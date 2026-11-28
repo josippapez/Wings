@@ -123,6 +123,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(2.0))
+                        .children(ui::spot(|| "open-in-control".into()))
                         // The redesign's outlined `.btn`: with its words, the button and its chevron share one line.
                         .when(full, |row| {
                             row.h(px(26.0))

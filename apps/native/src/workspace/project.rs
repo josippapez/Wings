@@ -28,8 +28,9 @@ const NAME_MIN: f32 = 44.0;
 const BRANCH_MIN: f32 = 12.0 + BAR_GAP + 36.0;
 const BAR_BUTTON: f32 = 28.0;
 const PLUGIN_GAP: f32 = 4.0;
-/// What "Open in <editor>" takes besides its editor's name, and a letter of the name.
-const EDITOR_LABEL: f32 = 40.0;
+/// What "Open in <editor>" takes besides its editor's name (its padding, icon, gap and "Open in "), and a letter of the
+/// name. Counted at 40, the bar kept the words of a 151 point button while the project's name was cut to four letters.
+const EDITOR_LABEL: f32 = 106.0;
 const LETTER: f32 = 6.5;
 /// What a plugin button with its title takes besides the title's letters: its padding, icon and the gap after it, and
 /// room for a count.
@@ -58,13 +59,7 @@ impl BarPlan {
         }
         if let Some((letters, more)) = editor {
             parts += 1;
-            width += match self.editor {
-                EditorForm::Full => EDITOR_LABEL + LETTER * letters as f32,
-                _ => BAR_BUTTON,
-            };
-            if more && self.editor != EditorForm::Merged {
-                width += BAR_BUTTON + 2.0;
-            }
+            width += editor_width(self.editor, letters, more);
         }
         if !plugins.letters.is_empty() {
             parts += 1;
@@ -72,6 +67,16 @@ impl BarPlan {
         }
         width + (parts - 1) as f32 * BAR_GAP
     }
+}
+
+/// What the bar counts for the Open in button in `form`, for an editor's name of `letters`, with its menu's chevron
+/// beside it when other editors are installed (`more`).
+pub(super) fn editor_width(form: EditorForm, letters: usize, more: bool) -> f32 {
+    let button = match form {
+        EditorForm::Full => EDITOR_LABEL + LETTER * letters as f32,
+        _ => BAR_BUTTON,
+    };
+    button + if more && form != EditorForm::Merged { BAR_BUTTON + 2.0 } else { 0.0 }
 }
 
 /// The plugin buttons the bar wants: the letters in each one's title, in the order the bar draws them, and whether its

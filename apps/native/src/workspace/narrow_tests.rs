@@ -10,7 +10,7 @@ use super::{
     context_menu::MenuTarget,
     editor::EditorForm,
     pane_card::{PaneAction::*, header_plan},
-    project::{BarPlan, Plugins, bar_plan},
+    project::{BarPlan, Plugins, bar_plan, editor_width},
     tests::open_sized,
 };
 use crate::ui;
@@ -163,4 +163,18 @@ fn an_unfocused_panes_hidden_header_buttons_leave_their_room_to_its_folder() {
     let detail = |pane: usize| ui::spot_at(&format!("pane-detail:{pane}")).expect("the folder shows").size.width;
     // The focused header's four buttons are in its row (about 4 x 28 points); the other's take none.
     assert!(detail(other) > detail(focused) + px(60.0), "{:?} beside {:?}", detail(other), detail(focused));
+}
+
+/// The bar decides what fits from what it counts for the Open in button, so it must count no less than the button takes:
+/// counting 90 for a 141 point button, it kept the words while the project's name was cut to four letters.
+#[test]
+fn the_project_bar_counts_the_open_in_button_at_its_drawn_width() {
+    let (_app, mut window) = open_sized(Some(size(px(1200.0), px(700.0))), |config| {
+        config.editors = Some(vec![editor("vscode", "VS Code"), editor("zed", "Zed")]);
+    });
+    window.draw();
+    let drawn = ui::spot_at("open-in-control").expect("the Open in button").size.width;
+    let letters = window.read(|w, _| w.default_editor().map(|e| e.name.chars().count())).unwrap();
+    let counted = editor_width(EditorForm::Full, letters, true);
+    assert!(f32::from(drawn) <= counted, "drawn {drawn:?}, counted {counted}");
 }
