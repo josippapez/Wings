@@ -24,6 +24,8 @@ const SIDE_BY_SIDE: u32 = 720;
 thread_local! {
     /// Whether the page is narrower than `SIDE_BY_SIDE`, as the split beside the choices says.
     static NARROW: Cell<bool> = const { Cell::new(false) };
+    /// Whether chats go on by themselves once a limit resets, once read.
+    static CONTINUES: Cell<bool> = const { Cell::new(false) };
     /// The Claude Code accounts, as Wings lists them, once read. The page shows a row of limits for each when there are two
     /// or more.
     static ACCOUNTS: RefCell<Vec<AccountChoice>> = const { RefCell::new(Vec::new()) };
@@ -112,7 +114,7 @@ fn kind_text(kind: Kind, label: &'static str) -> (&'static str, &'static str) {
     match kind {
         Kind::Steps => (label, "The line over a run of tool calls, like \"Ran 1 command · Read 1 file\". Open, it lists the calls. Verbose only."),
         Kind::Command => (label, "What a Bash command printed, under its call. Verbose only."),
-        Kind::Read => (label, "The file a Read gave back, under its call. Verbose only."),
+        Kind::Read => (label, "The file a Read gave back, under its call. Text in Verbose only, pictures in every view."),
         Kind::Edit => (label, "An edit's diff, or the content of a written file, under its call. Verbose only."),
         Kind::Search => (label, "What a Grep or a Glob found, under its call. Verbose only."),
         Kind::Web => (label, "The page a fetch got, or what a web search found, under its call. Verbose only."),
@@ -206,6 +208,16 @@ fn choices() -> Node {
             [
                 together([
                     setting_toggle(
+                        "Continue when the limit resets",
+                        "A chat a usage limit stopped goes on by itself once it resets, as its Continue button does. A chat's \u{2026} menu and the limit's card set one chat apart.",
+                        CONTINUES.with(Cell::get),
+                        set_continues,
+                    )
+                    .key("auto-continue"),
+                    preview(settings_preview::continues(CONTINUES.with(Cell::get))),
+                ]),
+                together([
+                    setting_toggle(
                         "Tell Claude to pause near the limit",
                         "When your plan's 5-hour or weekly usage passes the share you pick, Claude is told to pause and ask you before more work, in every Claude Code session in Wings. Past the limit, work is billed as extra usage.",
                         prefs::pause_near_limit().get(),
@@ -290,6 +302,11 @@ fn preview_plain(content: Node) -> Node {
 // A test build holds the main frame's `start` too: only the page's module exports this one.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub fn start() {
+    spawn(async {
+        if let Ok(answer) = wings_plugin::host::auto_continue(None).await {
+            CONTINUES.with(|on| on.set(crate::limit_wait::Choice::of(&answer).all));
+        }
+    });
     claude_version::check();
     spawn(async {
         if let Ok(accounts) = wings_plugin::host::accounts().await {
@@ -297,6 +314,16 @@ pub fn start() {
         }
     });
     wings_plugin::run(view);
+}
+
+/// Lets every chat go on by itself after a limit or not, which the host takes only right after the click this runs in.
+fn set_continues(on: bool) {
+    spawn(async move {
+        if let Ok(answer) = wings_plugin::host::set_auto_continue(None, Some(on)).await {
+            CONTINUES.with(|kept| kept.set(crate::limit_wait::Choice::of(&answer).all));
+            wings_plugin::messages::tell(crate::limit_wait::CHOICE_CHANGED, &serde_json::Value::Null);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -396,8 +423,8 @@ mod tests {
             ticks_seen += ticks;
             assert!(examples >= ticks, "a tick without its example: {row}");
         }
-        // The fold kinds, subagent reports, pause, stop and Remote Control.
-        assert_eq!(ticks_seen, KINDS.len() + 4);
+        // The fold kinds, subagent reports, continue, pause, stop and Remote Control.
+        assert_eq!(ticks_seen, KINDS.len() + 5);
         // Remote Control's example shows the lit (secondary) icon button only when it starts on.
         let json = |on| wings_plugin::ui::tree_json(settings_preview::remote(on)).to_string();
         assert!(json(true).contains("\"secondary\"") && !json(false).contains("\"secondary\""));
@@ -430,7 +457,7 @@ mod tests {
         let page = wings_plugin::ui::tree_json(stack().children(view()));
         let mut boxes = Vec::new();
         walk(&page, &mut boxes, "Checkbox");
-        assert_eq!(boxes.len(), KINDS.len() + 4);
+        assert_eq!(boxes.len(), KINDS.len() + 5);
         assert!(boxes.iter().all(|b| b["props"]["switch"] == true), "every boolean is a switch");
         let mut columns = Vec::new();
         walk(&page, &mut columns, "Stack");

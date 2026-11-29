@@ -19,7 +19,8 @@ pub fn card(c: &Chat) -> Option<Node> {
         return None;
     }
     let (head, small) = limit_wait::lines(&card, now);
-    let body = [text(head)].into_iter().chain(small.map(|small| muted(small).prop("size", "small")));
+    let tick = matches!(card.phase, Phase::Offer | Phase::Armed | Phase::Passed).then(|| crate::auto_continue::tick(c)).flatten();
+    let body = [text(head)].into_iter().chain(small.map(|small| muted(small).prop("size", "small"))).chain(tick);
     let not_now = button("Not now", "ghost", false, dismiss);
     let actions = row().prop("grow", true).prop("gap", "s").prop("justify", "end");
     let actions = match card.phase {
@@ -34,6 +35,11 @@ pub fn card(c: &Chat) -> Option<Node> {
 /// "Continue when it resets": sleeps until then, once. Wings lets the message go then without another click only
 /// because this click armed it (`processArm`), so it is armed with Wings here, in the click.
 pub fn arm() {
+    arm_as(None);
+}
+
+/// `arm`, in a click, or by the choice you made for the session `by_choice`.
+fn arm_as(by_choice: Option<String>) {
     let armed = chat::with(|c| {
         let resets = c.session.limit.resets_at(&c.session.limits)?;
         let (generation, delay) = c.session.limit.arm(resets, host::now())?;
@@ -43,7 +49,10 @@ pub fn arm() {
         return;
     };
     if let Some(input) = input {
-        let held = input.arm(Some(limit_wait::CONTINUE), resets);
+        let held = match &by_choice {
+            Some(session) => input.arm_by_choice(session, limit_wait::CONTINUE, resets),
+            None => input.arm(Some(limit_wait::CONTINUE), resets),
+        };
         task::spawn(async move {
             // A Wings that won't hold it would refuse the message at the reset: the card offers the button again.
             if held.await.is_err() {
@@ -58,6 +67,54 @@ pub fn arm() {
     }
     sleep(generation, delay);
     chat::save_tab();
+}
+
+/// The shortest time between two messages the chat sends by itself, should a limit be hit again at once.
+const AUTO_EVERY_MS: f64 = 600_000.0;
+
+/// Arms the continue where you let the chat go on by itself (`auto_continue`): a limit it was stopped by, with nothing
+/// left to do and no arm you took back.
+pub(crate) fn auto() {
+    if let Some(session) = auto_session() {
+        arm_as(Some(session));
+    }
+}
+
+fn auto_session() -> Option<String> {
+    chat::with(|c| {
+        let limit = &c.session.limit;
+        let waits = limit.hit.is_some() && limit.armed.is_none() && limit.skipped.is_none() && !limit.waived;
+        let now = host::now();
+        let may = c.auto_continue.on() && c.input.is_some() && !c.session.working && now - c.auto_sent >= AUTO_EVERY_MS;
+        (waits && may).then(|| c.session.id.clone()).flatten()
+    })
+}
+
+/// Claude Code runs again after a restart of the chat or of Wings: goes on by itself where you let it, at the reset or,
+/// when that has passed meanwhile, now. Only here: a limit hit again whose reset has passed already waits for your click.
+pub(crate) fn auto_after_start() {
+    auto();
+    let Some(session) = auto_session() else { return };
+    let passed = chat::with(|c| {
+        let resets = c.session.limit.resets_at(&c.session.limits).filter(|resets| *resets <= host::now())?;
+        Some((resets, c.run, c.input.clone()?))
+    });
+    let Some((resets, run, input)) = passed else { return };
+    let held = input.arm_by_choice(&session, limit_wait::CONTINUE, resets);
+    task::spawn(async move {
+        let go = held.await.is_ok() && chat::with(|c| c.run == run && !c.session.working && c.session.limit.hit.is_some() && c.draft.trim().is_empty() && c.images.is_empty());
+        if go {
+            send_now();
+            chat::save_tab();
+        }
+    });
+}
+
+/// You turned it off: a wait it armed is taken back.
+pub(crate) fn unarm_auto() {
+    if chat::with(|c| c.session.limit.armed.is_some()) {
+        unarm();
+    }
 }
 
 /// Takes the wait back, and keeps the card.
@@ -118,6 +175,7 @@ fn say(said: &'static str) {
     let written = chat::with(|c| {
         let input = c.input.clone()?;
         c.requests += 1;
+        c.auto_sent = host::now();
         let line = c.session.send(said, &[], host::now() as u64, c.requests);
         c.doing = (c.session.activity(), host::now() as u64);
         Some((input, line))
@@ -279,6 +337,88 @@ mod tests {
             chat::begin(c);
             assert!(card(c).is_some());
         });
+    }
+
+    /// A chat let go on by itself (`autoContinue`), its limit hit; what it asked Wings.
+    fn let_go_on() -> std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>> {
+        let calls = limited();
+        with(|c| {
+            c.session.id = Some("s-1".into());
+            c.session.working = false;
+            c.auto_continue = limit_wait::Choice { all: true, session: None };
+            c.auto_sent = f64::NEG_INFINITY;
+        });
+        calls
+    }
+
+    fn arms(calls: &std::cell::RefCell<Vec<(String, Value)>>) -> Vec<Value> {
+        calls.borrow().iter().filter(|(method, params)| method == "processArm" && !params["text"].is_null()).map(|(_, params)| params.clone()).collect()
+    }
+
+    /// Each hit limit waited for a click on the card, however often you would have pressed it.
+    #[test]
+    fn a_chat_let_go_on_arms_by_itself_once_and_continues_at_the_reset() {
+        let calls = let_go_on();
+        auto();
+        auto();
+        task::block_on(async {});
+        let armed = arms(&calls);
+        assert_eq!(armed.len(), 1);
+        assert_eq!((armed[0]["text"].as_str(), armed[0]["at"].as_f64(), armed[0]["session"].as_str()), (Some(limit_wait::CONTINUE), Some(RESET), Some("s-1")));
+        fire(with(|c| c.session.limit.generation));
+        task::block_on(async {});
+        assert_eq!(continues(&writes(&calls)), 1);
+        // Hit again at once: not before a while has passed.
+        with(|c| {
+            c.session.working = false;
+            c.session.limit.hit = Some(limit_wait::Hit { window: None, resets_at: Some(RESET) });
+        });
+        auto();
+        assert_eq!(arms(&calls).len(), 1);
+    }
+
+    #[test]
+    fn a_chat_not_let_go_on_working_or_whose_wait_you_took_back_arms_nothing() {
+        let calls = let_go_on();
+        with(|c| c.auto_continue = limit_wait::Choice { all: true, session: Some(false) });
+        auto();
+        with(|c| {
+            c.auto_continue.session = None;
+            c.session.working = true;
+        });
+        auto();
+        with(|c| c.session.working = false);
+        assert!(arms(&calls).is_empty());
+        auto();
+        unarm();
+        auto();
+        assert_eq!(arms(&calls).len(), 1, "Cancel holds for this limit");
+        with(|c| assert!(card(c).is_some()));
+    }
+
+    /// A reset that passed while Wings was closed goes on as the chat starts again; a limit hit with its reset in the past
+    /// waits for your click, so it can't go on and on.
+    #[test]
+    fn a_reset_that_passed_while_the_chat_was_closed_goes_on_as_it_starts_and_at_no_other_time() {
+        let calls = let_go_on();
+        host::testing::set_now(RESET + 60_000.0);
+        auto();
+        task::block_on(async {});
+        assert_eq!(continues(&writes(&calls)), 0);
+        auto_after_start();
+        task::block_on(async {});
+        assert_eq!((arms(&calls).len(), continues(&writes(&calls))), (1, 1));
+    }
+
+    #[test]
+    fn a_wings_that_refuses_the_choice_leaves_the_card_to_your_click() {
+        let _ = let_go_on();
+        host::testing::answer(|method, _| if method == "processArm" { Err("A page can write to a program only right after you click or type in it".into()) } else { Ok(Value::Null) });
+        auto();
+        task::block_on(async {});
+        with(|c| assert!(c.session.limit.armed.is_none() && c.session.limit.waived));
+        auto_after_start();
+        with(|c| assert!(c.session.limit.armed.is_none()));
     }
 
     /// The click arms the message with Wings, which lets it go at the reset without another click; Cancel takes it back.

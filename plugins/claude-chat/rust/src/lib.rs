@@ -16,6 +16,8 @@ pub const SESSION_SAVED: &str = "session-saved";
 
 mod actions;
 #[cfg(feature = "chat")]
+mod auto_continue;
+#[cfg(feature = "chat")]
 mod actions_view;
 mod blocked;
 mod builtin;

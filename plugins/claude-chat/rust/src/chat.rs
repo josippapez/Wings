@@ -212,6 +212,9 @@ pub struct Chat {
     /// The reset (ms) a wait for a usage limit was armed for before the tab last closed, which the next start arms again
     /// (`limit_view.rs`).
     pub limit_resume: Option<f64>,
+    /// Whether the chat goes on by itself once a limit resets, and when it last did (ms).
+    pub auto_continue: crate::limit_wait::Choice,
+    pub auto_sent: f64,
     /// The Claude Code accounts there are, for the picker in the message box. Empty until Wings lists them, and in a
     /// Wings that won't.
     pub accounts: Vec<host::AccountChoice>,
@@ -299,6 +302,8 @@ thread_local! {
         relaying: false,
         prompted: false,
         limit_resume: None,
+        auto_continue: Default::default(),
+        auto_sent: f64::NEG_INFINITY,
         accounts: Vec::new(),
         review: Vec::new(),
         review_note: None,
@@ -342,6 +347,7 @@ pub fn start() {
     }
     wings_plugin::run_filled(crate::view::view);
     crate::subagent_relay::start();
+    crate::auto_continue::start();
     crate::mod_pane::start();
     with(|c| {
         c.detailed = prefs::detailed().get();
@@ -589,6 +595,7 @@ pub(crate) async fn follow(run: u32, process: host::Process) {
     }
     // A chat moved into a worktree sends its first message once Claude Code runs there.
     crate::worktree::started(run);
+    crate::auto_continue::started();
     let ended = match process.await {
         Ok(exit) if exit["code"] == 0 => State::Ended,
         Ok(exit) => State::Failed(why(&exit)),
@@ -775,6 +782,12 @@ pub(crate) fn hear(run: u32, line: &Value) {
     });
     if limit_changed {
         save_tab();
+    }
+    if limit_changed || ended {
+        crate::limit_view::auto();
+    }
+    if named.is_some() {
+        crate::auto_continue::load();
     }
     // Pictures in what was heard go to Wings once, as the page names them by id.
     images::flush();

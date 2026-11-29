@@ -192,6 +192,12 @@ pub fn limit(label: &str, percent: f64, stops: bool) -> Node {
     gauge(label, percent, levels, None)
 }
 
+/// The card of a hit limit, as it waits for you or goes on by itself.
+pub fn continues(by_itself: bool) -> Node {
+    let next = if by_itself { "Continues by itself at 22:30." } else { "Waits for you to press Continue when it resets." };
+    stack().prop("gap", "xs").child(text("Usage limit reached").prop("weight", "medium")).child(muted("You've hit your 5-hour limit. It resets at 22:30.")).child(muted(next))
+}
+
 /// The session panel's two places as a mock of Wings' window: the chat's tab, and the sidebar beside it.
 pub fn places(sidebar: bool) -> Node {
     let panel = || card().child(stack().prop("gap", "xs").child(text("Session").prop("weight", "medium")).child(muted("Changes +3 −2")).child(muted("Context 42%")));

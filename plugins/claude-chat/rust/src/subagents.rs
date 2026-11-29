@@ -180,6 +180,12 @@ pub fn state_of(session: &Session, agent: &str, chat: Option<&str>, ready: bool)
 pub fn passed_line(line: &Value) -> Option<(String, Value)> {
     let agent = line["agent_id"].as_str().filter(|agent| is_agent_id(agent))?;
     line["parent_tool_use_id"].as_str()?;
+    // A picture a tool gave back (a Read of an image) is megabytes and not passed on: the tab reads its transcript again,
+    // where Wings keeps the picture for it.
+    let gave_picture = line["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result").any(|block| block["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "image")));
+    if gave_picture {
+        return Some((agent.to_owned(), json!({ "kind": "reload" })));
+    }
     let mut line = line.clone();
     line["parent_tool_use_id"] = Value::Null;
     if let Some(line) = line.as_object_mut() {
@@ -401,12 +407,16 @@ pub(crate) mod tests {
         assert_eq!((agent.as_str(), message["kind"].as_str()), ("a1b2c3d4e5f60718a", Some("line")));
         assert_eq!(message["line"]["parent_tool_use_id"], Value::Null);
         let mut long = lines[4].clone();
-        long["message"]["content"][0]["content"] = json!([{ "type": "text", "text": "x".repeat(10_000) }, { "type": "image", "source": { "type": "base64", "data": "AAAA" } }]);
+        long["message"]["content"][0]["content"] = json!([{ "type": "text", "text": "x".repeat(10_000) }]);
         long["tool_use_result"] = json!({ "file": { "content": "x".repeat(10_000) } });
         let (_, message) = passed_line(&long).unwrap();
         let output = message["line"]["message"]["content"][0]["content"].as_str().unwrap();
         assert_eq!(output.chars().count(), OUTPUT_PASSED + 1);
         assert_eq!(message["line"]["tool_use_result"], Value::Null);
+        // A Read of an image: the picture is not passed on, the tab reads its transcript again, where Wings kept it.
+        let mut picture = lines[4].clone();
+        picture["message"]["content"][0]["content"] = json!([{ "type": "image", "source": { "type": "base64", "data": "AAAA" } }]);
+        assert_eq!(passed_line(&picture).unwrap().1, json!({ "kind": "reload" }));
         // Too long even so: the tab reads its transcript again.
         let mut huge = lines[3].clone();
         huge["message"]["content"] = json!([{ "type": "text", "text": "y".repeat(70_000) }]);

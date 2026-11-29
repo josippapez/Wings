@@ -23,6 +23,26 @@ const WAIT_MOST_MS: f64 = 24.0 * 3_600_000.0;
 /// Slept past the reset, so the limit is over when the message goes.
 const AFTER_MS: f64 = 2_000.0;
 
+/// Told to the plugin's other pages when you let chats go on by themselves or not (`autoContinue`).
+pub const CHOICE_CHANGED: &str = "auto-continue";
+
+/// Whether chats go on by themselves once a limit resets, as you chose it for every chat and for one session alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub all: bool,
+    pub session: Option<bool>,
+}
+
+impl Choice {
+    pub fn on(self) -> bool {
+        self.session.unwrap_or(self.all)
+    }
+
+    pub fn of(answer: &Value) -> Self {
+        Self { all: answer["all"] == true, session: answer["session"].as_bool() }
+    }
+}
+
 /// The limit that was hit: its window ("5-hour", "weekly") and when it resets, in ms.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hit {
@@ -47,6 +67,8 @@ pub struct LimitWait {
     /// Counts the arms, so a sleep that outlived its arm knows.
     pub generation: u32,
     pub skipped: Option<Skipped>,
+    /// You took the arm back, or Wings wouldn't hold it: the chat arms no more by itself for this limit.
+    pub waived: bool,
 }
 
 /// The name a limit's window is called by.
@@ -107,6 +129,7 @@ impl LimitWait {
     pub fn clear(&mut self) {
         self.hit = None;
         self.skipped = None;
+        self.waived = false;
         if self.armed.take().is_some() {
             self.generation += 1;
         }
@@ -165,6 +188,7 @@ impl LimitWait {
 
     /// Takes the arm back and keeps the card.
     pub fn unarm(&mut self) {
+        self.waived = true;
         if self.armed.take().is_some() {
             self.generation += 1;
         }
@@ -287,6 +311,14 @@ mod tests {
     use wings_plugin::local_time;
 
     use super::*;
+
+    #[test]
+    fn a_sessions_own_choice_to_go_on_wins_over_every_chats() {
+        let of = |all: bool, session: Option<bool>| Choice { all, session }.on();
+        assert_eq!([of(false, None), of(true, None), of(false, Some(true)), of(true, Some(false))], [false, true, true, false]);
+        assert_eq!(Choice::of(&serde_json::json!({ "all": true, "session": null })), Choice { all: true, session: None });
+        assert_eq!(Choice::of(&Value::Null), Choice::default());
+    }
 
     const NOW: f64 = 1_795_000_000_000.0;
     const RESET: f64 = NOW + 2.0 * 3_600_000.0 + 14.0 * 60_000.0 - 30_000.0;

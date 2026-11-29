@@ -1304,3 +1304,39 @@ fn an_ambient_task_is_not_counted_as_running_in_the_side_panel_or_for_a_new_chat
         c.session = Session::default();
     });
 }
+
+/// Verbose with File reads off leaves a Read's picture out as it leaves its text, until you open the call.
+#[test]
+fn file_reads_off_leaves_a_reads_picture_out_in_verbose() {
+    let mut read = call("r", "Read", Detail::Read(None), "");
+    read.images = vec!["pabc".into()];
+    let drawn = |opened: bool, detailed: bool| chat::with(|c| {
+        c.detailed = detailed;
+        wings_plugin::ui::tree_json(step(&read, opened, c)).to_string().contains("pabc")
+    });
+    assert!(drawn(true, true), "File reads on");
+    assert!(!drawn(false, true), "File reads off");
+    assert!(drawn(false, false), "Compact shows it under the line as before");
+}
+
+/// A shut run shows the pictures its reads gave back under its line while File reads is on, and not twice once opened.
+#[test]
+fn a_shut_run_shows_its_reads_pictures_under_its_line_when_file_reads_is_on() {
+    let (mut a, mut b) = (call("a", "Read", Detail::Read(None), ""), call("b", "Read", Detail::Read(None), ""));
+    (a.images, b.images) = (vec!["pone".into()], vec!["ptwo".into()]);
+    let bash = call("c", "Bash", Detail::Command("ls".into()), "x");
+    let tools = [&bash, &a, &b];
+    let count = |c: &Chat, id: &str| wings_plugin::ui::tree_json(steps(0, &tools, c)).to_string().matches(id).count();
+    chat::with(|c| {
+        c.detailed = false;
+        c.opens = crate::folds::Opens::default();
+        c.open_steps.clear();
+        c.open_outputs.clear();
+        assert_eq!((count(c, "pone"), count(c, "ptwo")), (1, 1), "shut, File reads on");
+        c.opens.set(Kind::Read, false);
+        assert_eq!((count(c, "pone"), count(c, "ptwo")), (0, 0), "shut, File reads off");
+        c.opens.set(Kind::Read, true);
+        c.open_steps.insert(0);
+        assert_eq!((count(c, "pone"), count(c, "ptwo")), (1, 1), "opened: under each call, not again under the line");
+    });
+}

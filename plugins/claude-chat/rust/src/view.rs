@@ -323,6 +323,7 @@ fn more_menu(c: &Chat, tight: bool) -> Node {
         tight.then(|| remote_item(c)).flatten(),
         crate::titles_view::menu_item(c),
         crate::fork_view::menu_item(c),
+        crate::auto_continue::menu_item(c),
     ]
     .into_iter()
     .flatten()
@@ -723,7 +724,23 @@ pub(crate) fn steps(first: usize, tools: &[&Tool], c: &Chat) -> Node {
         Some(drawn) => Node::new("Disclosure").child(Node::new("Slot").prop("name", "summary").child(drawn)).child(Node::new("Slot").prop("name", "body").child(rows)),
         None => disclosure(said, rows),
     };
-    fold.prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first)).key(format!("steps-{first}"))
+    let fold = fold.prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
+    // A shut run shows the pictures its reads gave back under its line when File reads is on, in call order: opened, each
+    // shows under its own call instead.
+    let pictures: Vec<String> = tools.iter().filter(|tool| tool.name == "Read" && c.opens.get(Kind::Read)).flat_map(|tool| tool.images.iter().cloned()).collect();
+    match thumbs(&pictures, "Picture from a file read") {
+        Some(pictures) => stack().prop("gap", "xs").child(fold).maybe((!open).then(|| under(FOLD_MARK, pictures))).key(format!("steps-{first}")),
+        None => fold.key(format!("steps-{first}")),
+    }
+}
+
+/// How wide the mark before a call's name is, and the chevron before a run's line.
+const CALL_MARK: u32 = 16;
+const FOLD_MARK: u32 = 11;
+
+/// `node` under a line's words, not under its mark: past the line's inset, the `mark` and the gap after it.
+fn under(mark: u32, node: Node) -> Node {
+    inset(row().prop("gap", "s").prop("grow", true).child(stack().prop("width", mark)).child(node.prop("grow", true)))
 }
 
 /// What a run of tool calls did, by kind: "Ran 2 commands · Read 3 files".
@@ -805,14 +822,14 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
     let error = output.filter(|(_, failed)| *failed && !opened).map(|(said, _)| {
         let lines: Vec<&str> = said.trim_end().lines().collect();
         let tail = lines[lines.len().saturating_sub(4)..].join("\n");
-        // Under the name, not under the mark: past the line's inset, the 16 point box and the gap after it.
-        inset(row().prop("gap", "s").prop("grow", true).child(stack().prop("width", 16)).child(text(truncate(&tail, 600)).prop("mono", true).prop("size", "small").prop("tone", "danger").prop("grow", true)))
+        under(CALL_MARK, text(truncate(&tail, 600)).prop("mono", true).prop("size", "small").prop("tone", "danger"))
     });
-    // What it gave back as pictures (a Read of an image, a screenshot) shows under its line, closed or not.
-    let pictures = thumbs(&tool.images, "Picture from the tool");
+    // What it gave back as pictures (a Read of an image, a screenshot) shows under its line, closed or not. A file read
+    // is the file: Verbose leaves its picture out with its text when File reads is off, unless you opened it.
+    let pictures = thumbs(&tool.images, "Picture from the tool").filter(|_| opened || !c.detailed || tool.name != "Read").map(|pictures| under(CALL_MARK, pictures));
     let row_id = tool.id.clone();
     // Opened, the whole call under its line: its input whole, then what it printed. In the same inset as the error's tail.
-    let whole = opened.then(|| inset(row().prop("gap", "s").prop("grow", true).child(stack().prop("width", 16)).child(body(tool, output, c.session.ran_for(&tool.id), crate::diff_view::look(c)).prop("grow", true))));
+    let whole = opened.then(|| under(CALL_MARK, body(tool, output, c.session.ran_for(&tool.id), crate::diff_view::look(c))));
     // The call's line is what opens and shuts it, as a row of a list does.
     let head = list_button([head.prop("grow", true)], move || chat::toggle_output(&row_id));
     stack().prop("gap", "xs").child(head).maybe(mod_result).maybe(error).maybe(pictures).maybe(whole)

@@ -580,6 +580,20 @@ esac"##,
             "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": screen } }] }] } }),
         text("The third bar is a fraction of the first because the cart reloads and its counter starts again, as the checkout screen shows."),
     ]);
+    // Two reads of pictures beside a command, which fold into one line.
+    let folded_reads = opened(vec![
+        init.clone(),
+        user("Compare the checkout and the chart."),
+        tool("f1", "Bash", json!({ "command": "ls shots" })),
+        output("f1", "checkout.png\nchart.png", false),
+        tool("f2", "Read", json!({ "file_path": "/work/shop/shots/checkout.png" })),
+        json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "f2",
+            "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": screen } }] }] } }),
+        tool("f3", "Read", json!({ "file_path": "/work/shop/shots/chart.png" })),
+        json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "f3",
+            "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": chart } }] }] } }),
+        text("The chart's third bar is small; the checkout is fine."),
+    ]);
     // Three messages sent, so Up has prompts to recall, and a model with fast mode, whose menu also lists the output styles.
     let recalled = opened(vec![
         init.clone(),
@@ -1253,6 +1267,13 @@ esac"##,
         ),
         // The picture you attached shows in your message, and the one Read gave back under its line, once the run is opened.
         ("pictures", pictures.clone(), None, Some("disclose:Read 1 file"), "its counter starts again"),
+        // Compact with File reads on: the pictures Reads gave back show under the run's line, shut. Off, they stay inside it.
+        ("picture-folded", folded_reads.clone(), None, None, "Read 2 files"),
+        ("picture-folded-off", folded_reads.clone(), None, None, "Read 2 files"),
+        // Opened, each picture shows under its own call and not again under the line.
+        ("picture-folded-open", folded_reads, None, Some("disclose:Ran 1 command"), "Read 2 files"),
+        // Verbose with File reads on shows the Read's picture under its call, with no click.
+        ("picture-verbose", pictures.clone(), None, None, "its counter starts again"),
         // A click on a thumbnail shows it large in a dialog, which fits the window.
         ("picture-open", pictures, None, Some("disclose:Read 1 file;image:Picture from the tool"), "its counter starts again"),
         // A compaction leaves a divider with the tokens before and after, and a request Claude Code retries is the status line.
@@ -1284,6 +1305,8 @@ esac"##,
         // The terminal Claude opened, live in the side panel with what it runs and buttons to open it as a tab and close it.
         ("terminal", built.clone(), None, None, "beside the chat"),
         // The same, with the column dragged to 600 and kept by the tab (1,280 and 1,000 fold it under the conversation).
+        // The page's own dialog over a terminal beside the chat, which stays under it.
+        ("terminal-dialog", built.clone(), None, Some("press:Rename session"), "Generate a name"),
         ("terminal-wide", built.clone(), None, None, "beside the chat"),
         // The call that opened a terminal has an Open that shows it, here among others that name it: a read, and a message.
         ("terminal-open", opened(vec![
@@ -1416,6 +1439,8 @@ esac"##,
     let hash_host = host_as("fixture-storage-claude-chat-issues", &[], true);
     // Detailed output on: every run of calls open, with each command's output.
     let detailed = host_over("fixture-storage-claude-chat-detailed", &[("detailed-output", json!(true))]);
+    // File reads off: a Read's picture stays inside its run.
+    let reads_off = host_over("fixture-storage-claude-chat-reads-off", &[("open-read", json!(false))]);
     // Diffs side by side, with every run of calls open, as the Settings choice of the diff card's button keeps it.
     let split = host_over("fixture-storage-claude-chat-split", &[("diff-split", json!(true)), ("detailed-output", json!(true))]);
     // A newer Claude Code is out (2.1.331, against the fake `claude`'s 2.1.329): the header's pill is a button that updates.
@@ -1500,8 +1525,9 @@ esac"##,
             continue;
         }
         let host = match name {
-            "detailed" | "read-ts" => &detailed,
+            "detailed" | "read-ts" | "picture-verbose" => &detailed,
             "large-text" => &large,
+            "picture-folded-off" => &reads_off,
             "terminal-open" => &panes_host,
             "claude-update" | "claude-updated" => &update_host,
             "view-thinking" => &thinking_host,
@@ -1689,7 +1715,7 @@ esac"##,
         // 1,280 just under it.
         let widths: &[f32] = if name == "terminal-open" {
             &[1000.0, 640.0]
-        } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "folder", "long-message", "subagents", "subagent"].contains(&name) {
+        } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
@@ -1702,7 +1728,7 @@ esac"##,
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
             // page starts is found under the scene's own shell.
-            let shot_terminal = matches!(name, "terminal" | "terminal-wide").then(|| {
+            let shot_terminal = matches!(name, "terminal" | "terminal-wide" | "terminal-dialog").then(|| {
                 // A finished build, in lines that fit the card's columns, so nothing wraps mid-word and the card's Idle badge is true.
                 let printed = b"$ make all\r\n  Compiling shop v0.4.0\r\n  Compiling checkout v0.4.0\r\n  Compiling cart v0.4.0\r\n   Finished build in 2.4s\r\n".to_vec();
                 // SAFETY: nothing else reads the environment while the shell starts.
@@ -2138,6 +2164,8 @@ esac"##,
         let printed = [
             haiku(json!([{ "type": "tool_use", "id": "sg1", "name": "Grep", "input": { "pattern": "applyDiscount" } }])),
             output("sg1", "Found 3 files\nsrc/checkout.ts\nsrc/discount.ts\nsrc/cart.ts", false),
+            haiku(json!([{ "type": "tool_use", "id": "sg3", "name": "Read", "input": { "file_path": "/work/shop/shots/cart.png" } }])),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "sg3", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": chart } }] }] } }),
             haiku(json!([{ "type": "text", "text": "Found three callers:\n\n- `src/checkout.ts` re-exports it\n- `src/cart.ts` calls it once per line item, and rounds the total\n- `src/discount.ts` defines it" }])),
             haiku(json!([{ "type": "tool_use", "id": "sg2", "name": "Read", "input": { "file_path": "/work/shop/src/cart.ts" } }])),
         ];
