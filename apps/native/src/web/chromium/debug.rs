@@ -168,7 +168,7 @@ fn run(command: &str) -> String {
         },
         (Some("clear"), _) => match &first {
             Some(page) => {
-                page::clear_data(&page.profile, |_| eprintln!("[chromium-check] cleared"));
+                page::clear_data(&page.profile, || eprintln!("[chromium-check] cleared"));
                 "clearing".into()
             }
             None => "no page".into(),
