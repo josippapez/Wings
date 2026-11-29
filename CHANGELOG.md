@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.138 · 2026-11-29
+
+- **Agents ask before they use a site you imported sign-ins for** (Browser 0.7.0): an agent kept out of a site asks you in a dialog that names the site, the agent and why. Allow lets agents use that site signed in as you, and Browser settings lists every such site with a switch. Opening an address from a blocked site no longer blocks it too, and Clear browsing data empties the list.
+- **Chats can continue by themselves after a usage limit** (Claude chat 0.59.0): turn it on for every chat in its settings under Plan limit, or for one chat on the limit's card or in its … menu. It also continues when the limit reset while Wings was closed.
+- **Pictures Claude reads show without opening the line** (Claude chat 0.59.0): with File reads on, a folded "Read 4 files" shows its pictures under it, in a subagent's page too.
+- **A terminal beside the chat stays visible under a dialog**: it vanished while a dialog like Usage was open.
+- **Work items read better** (Work item 0.14.0): descriptions and criteria are grouped under their headings, pasted addresses are links, italics and strikethrough are kept, and mentions in comments show the person's name.
+
 ## 0.2.132 · 2026-11-28
 
 - **Downloads in the Browser** (Browser 0.5.0): links and files a site sends now download to your Downloads folder, never over a file that's there, with progress, Open and Show in Finder in a list under the page. A page can't start more than one download by itself; click its link for the rest. Agents see their downloads with the new `downloads` tool.
