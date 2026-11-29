@@ -825,6 +825,7 @@ impl Native for WebPage {
         unsafe {
             match go {
                 WebGo::Load(url) => {
+                    self.observer.ivars().addressed.replace(Some(url.clone()));
                     if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
                         self.view.loadRequest(&NSURLRequest::requestWithURL(&url));
                     }
@@ -1043,6 +1044,8 @@ struct Ivars {
     generation: std::cell::Cell<u64>,
     /// The main frame's navigation under way started from or passed through a site signed in with imported cookies.
     chain_tainted: std::cell::Cell<bool>,
+    /// The address its plugin last asked to load, until the main frame next goes anywhere (`web::same_address`).
+    addressed: RefCell<Option<String>>,
     /// The dialogs of the page now: its generation, how many it showed, and whether the person stopped them.
     dialogs: std::cell::Cell<(u64, u32, bool)>,
     /// Wings' own sheet showing the page's dialog, and its text field for a prompt.
@@ -1119,8 +1122,12 @@ define_class!(
             }
             // A page reached from a site signed in with imported cookies, or through one (a sign-in's redirects), may be
             // signed in by it: it counts as imported once it commits (`committed`).
-            if allowed && main_frame && super::carries_imported(&self.ivars().web_dir, &self.ivars().committed.borrow(), &url) {
-                self.ivars().chain_tainted.set(true);
+            if allowed && main_frame {
+                let afresh = self.ivars().addressed.take().is_some_and(|address| super::same_address(&address, &url));
+                let from = if afresh { String::new() } else { self.ivars().committed.borrow().clone() };
+                if super::carries_imported(&self.ivars().web_dir, &from, &url) {
+                    self.ivars().chain_tainted.set(true);
+                }
             }
             // A link that says to download what it leads to (`<a download>`).
             // SAFETY: the action's own flag, on the main thread.
@@ -1303,6 +1310,7 @@ impl Observer {
             dialog_frame: RefCell::new(None),
             generation: std::cell::Cell::new(0),
             chain_tainted: std::cell::Cell::new(false),
+            addressed: RefCell::default(),
             dialogs: std::cell::Cell::new((0, 0, false)),
             tab: RefCell::new(None),
             extensions: RefCell::default(),

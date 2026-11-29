@@ -1938,13 +1938,20 @@ fn run_web(job: crate::web::Job, answer: std::sync::mpsc::Sender<Result<String, 
                 })
                 .detach();
         }
+        Job::Sites(profile) => {
+            mac::refresh_buttons(&profile);
+            crate::web::chromium::page::tell_all(&profile);
+            let _ = answer.send(Ok("null".into()));
+        }
         Job::Clear(profile) => {
             // Chromium's data of the profile goes too, whichever engine it uses now. Chromium and both of WebKit's
             // stores answer; the third is when it is all gone.
             let left = std::cell::Cell::new(3);
+            let dir = profile.dir.clone();
             let one_gone = std::rc::Rc::new(move || {
                 left.set(left.get() - 1);
                 if left.get() == 0 {
+                    crate::web::forget_imported(&dir);
                     let _ = answer.send(Ok("null".into()));
                 }
             });

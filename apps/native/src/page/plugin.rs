@@ -489,14 +489,14 @@ impl Link for FrameLink {
         // open a file in your editor: what reaches an agent, like the answer to its permission prompt, is what you just
         // asked for in the page, never the plugin alone, and a picker never opens by itself. A write another page handed
         // on with your click there counts as one here (`pages`), and goes before a click of this page's own.
-        // Arming a message for later (`processArm`) needs a click too; taking it back, or arming what is armed already,
-        // doesn't.
+        // Arming a message for later (`processArm`) needs a click too; taking it back, arming what is armed already, or
+        // arming the one message of a chat you let continue by itself (`autoContinue`), doesn't.
         let unprompted = match method {
             "processWrite" => self.unprompted_write(&params),
-            "processArm" => params["text"].is_null() || self.armed_already(&params),
+            "processArm" => params["text"].is_null() || self.armed_already(&params) || self.shared.may_continue(&params),
             _ => false,
         };
-        let web_click = calls::web_needs_click(method, &params);
+        let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);
         if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "openLink")) && !unprompted {
             let handed = method == "processWrite" && self.role == Role::Page && self.shared.take_grant(self.id);
             let acted = handed
@@ -517,6 +517,8 @@ impl Link for FrameLink {
                     "webEngine" if params["action"].as_str() == Some("use") => "change the browser engine",
                     "webEngine" => "download or remove Chromium",
                     "webFolders" => "add a folder for agents' files",
+                    "webSites" => "let agents use a site",
+                    "autoContinue" => "let a chat continue by itself",
                     "webExtensions" if params["action"].as_str() == Some("remove") => "remove an extension",
                     "webExtensions" => "add an extension",
                     _ => "write to a program",

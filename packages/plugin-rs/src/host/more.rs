@@ -317,6 +317,36 @@ pub fn web_folders_remove(path: &str) -> Answer {
     call("webFolders", json!({ "action": "remove", "path": path }))
 }
 
+/// `wings.autoContinue` `get`: whether chats go on by themselves once a usage limit resets, `{ all, session }`: for every
+/// chat, and for `session` alone (null when it has no choice of its own). Wings' own chat's only. Wings 0.2.138.
+pub fn auto_continue(session: Option<&str>) -> Answer {
+    call("autoContinue", json!({ "action": "get", "session": session }))
+}
+
+/// `wings.autoContinue` `set`: lets every chat, or `session` alone, go on by itself or not; `None` takes a session's own
+/// choice away. Only right after a click, but for turning it off. Answers as `get`. Wings 0.2.138.
+pub fn set_auto_continue(session: Option<&str>, on: Option<bool>) -> Answer {
+    call("autoContinue", json!({ "action": "set", "session": session, "on": on }))
+}
+
+/// `wings.webSites` `list`: the sites with sign-ins imported from another browser, which agents can't use until the person
+/// lets them, and those they may, `[{ site, allowed }]` by name. Wings keeps the list, never the plugin. Needs
+/// `permissions.webView`. Wings 0.2.138.
+pub fn web_sites() -> Answer {
+    call("webSites", json!({ "action": "list" }))
+}
+
+/// `wings.webSites` `allow`: agents may use the site of `url`, and those under it, signed in as the person. The Browser's
+/// only, right after a click. Answers the list now. Wings 0.2.138.
+pub fn web_sites_allow(url: &str) -> Answer {
+    call("webSites", json!({ "action": "allow", "url": url }))
+}
+
+/// `wings.webSites` `block`: agents may not use the site of `url` any more. Answers the list now. Wings 0.2.138.
+pub fn web_sites_block(url: &str) -> Answer {
+    call("webSites", json!({ "action": "block", "url": url }))
+}
+
 /// `wings.webExtensions` `list`: `{ supported, keychain, extensions: [{ id, name, version, description, enabled, icon,
 /// permissions, hosts, error }] }`. `supported` is false before macOS 15.4, `icon` is an image id an `ui::image` draws,
 /// and `error` says why one doesn't load (its files or record changed since it was added, or Wings couldn't read its

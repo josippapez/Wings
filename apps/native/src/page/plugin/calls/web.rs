@@ -1,4 +1,4 @@
-//! `webData`, `webExtensions`, `webEngine`, `webFolders` and `browserCookies`: what a plugin that shows web pages (`permissions.webView`) may do
+//! `webData`, `webExtensions`, `webEngine`, `webFolders`, `webSites` and `browserCookies`: what a plugin that shows web pages (`permissions.webView`) may do
 //! with them beyond its pages' `WebView` nodes. What reads the disk or the network runs off the frame's thread; what
 //! WebKit does runs on the window's (`Env::web`).
 
@@ -10,7 +10,7 @@ use wings_plugins::permissions::{may_import_browser_cookies, may_show_web_views}
 use super::{Shared, to_json};
 use crate::{
     page::{plugin::env::Access, runtime::Reply},
-    web::{Job, Profile, engine, extensions, folders},
+    web::{Job, Profile, engine, extensions, folders, sites},
 };
 
 /// The folders of the extensions `installed` last found for each plugin, in the order it listed them.
@@ -293,6 +293,23 @@ impl Shared {
                 Some(path) => self.off_thread(reply, move |_| to_json(&folder_names(&folders::remove(&profile, std::path::Path::new(&path))?))),
                 None => reply.err("remove takes the path".into()),
             },
+            ("webSites", "list") => self.off_thread(reply, move |_| site_list(&profile)),
+            // Only Wings' own Browser asks the person for one, and only right after their click in it.
+            ("webSites", "allow" | "block") => {
+                let on = action == "allow";
+                if on && !(access.builtin && id == "browser") {
+                    return reply.err("Only the Browser can let agents use a site".into());
+                }
+                let Some(site) = text("url").and_then(|url| engine::site::Site::of(&url)) else {
+                    return reply.err(format!("{action} takes the address of a web page"));
+                };
+                let env = access.env.clone();
+                self.off_thread(reply, move |_| {
+                    sites::set(&profile.dir, &site.host, on)?;
+                    env.web(Job::Sites(profile.clone()), Box::new(|_| {}));
+                    site_list(&profile)
+                })
+            }
             ("webEngine", "status") => {
                 let (kind, installed, available) = (engine::choice(&profile), engine::bundle().is_some(), engine::available());
                 let engine_name = if kind == engine::Kind::Chromium { "chromium" } else { "webkit" };
@@ -424,10 +441,17 @@ pub(in crate::page::plugin) fn needs_click(method: &str, params: &Value) -> bool
         (method, action),
         ("webExtensions", Some("stage" | "add" | "installed" | "setEnabled" | "remove" | "checkAgain"))
             | ("webFolders", Some("add"))
+            | ("webSites", Some("allow"))
             | ("webData", Some("clear" | "clearSite"))
             | ("webEngine", Some("download" | "use" | "remove"))
             | ("browserCookies", Some("import"))
     )
+}
+
+/// The sites agents are kept out of and those they may use, as the page lists them.
+fn site_list(profile: &Profile) -> Result<String, String> {
+    let sites = crate::web::agent_sites(&profile.dir)?;
+    to_json(&sites.into_iter().map(|(site, allowed)| json!({ "site": site, "allowed": allowed })).collect::<Vec<_>>())
 }
 
 /// The folders as the page lists them: their full paths.
@@ -695,6 +719,29 @@ mod tests {
             true => assert_eq!(kept, Err("That browser profile isn't on this Mac any more".into())),
             false => assert_eq!(kept, Err(crate::web::keeps_refusal(true, false).unwrap().into())),
         }
+    }
+
+    /// A site agents are kept out of is the person's to open to them: only Wings' own Browser does, right after a click.
+    #[test]
+    fn only_the_browser_lets_agents_use_a_site_and_only_right_after_a_click() {
+        use crate::page::plugin::testing::plugin;
+        let manifest = |id: &str| plugin(json!({ "id": id, "permissions": { "webView": true, "webScripts": true, "browserCookies": true } }));
+        let allow = json!({ "action": "allow", "url": "https://github.com/a/b" });
+        for (rig, what) in [(Rig::with(manifest("probe"), true, vec![]), "another of Wings' plugins"), (Rig::with(manifest("browser"), false, vec![]), "a plugin named browser")] {
+            let page = Caller::start(&rig.host);
+            assert_eq!(page.call_after_click("webSites", allow.clone()), Err("Only the Browser can let agents use a site".into()), "{what}");
+            assert_eq!(page.call("webSites", json!({ "action": "list" })), Ok(json!([])), "{what}");
+        }
+        let browser = Rig::with(manifest("browser"), true, vec![]);
+        let page = Caller::start(&browser.host);
+        assert_eq!(page.call("webSites", allow.clone()), Err("A page can let agents use a site only right after you click or type in it".into()));
+        assert_eq!(page.call("webSites", json!({ "action": "list" })), Ok(json!([])));
+        assert_eq!(page.call_after_click("webSites", allow), Ok(json!([{ "site": "github.com", "allowed": true }])));
+        for url in ["about:blank", "", "file:///etc/passwd"] {
+            assert_eq!(page.call_after_click("webSites", json!({ "action": "allow", "url": url })), Err("allow takes the address of a web page".into()));
+        }
+        // Keeping them out again only narrows what they reach, so it needs no click.
+        assert_eq!(page.call("webSites", json!({ "action": "block", "url": "https://github.com/" })), Ok(json!([])));
     }
 
     /// The folders agents may use are the person's to add: the plugin needs `webView`, adding waits for a click and opens

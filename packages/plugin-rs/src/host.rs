@@ -986,6 +986,12 @@ impl ProcessInput {
         call("processArm", json!({ "token": self.0, "text": text, "at": at }))
     }
 
+    /// `arm` without a click, for Wings' own chat: the one message it continues with after a usage limit, in a session the
+    /// person lets go on by itself (`auto_continue`). Needs Wings 0.2.138.
+    pub fn arm_by_choice(&self, session: &str, text: &str, at: f64) -> Pending<Result<Value, String>> {
+        call("processArm", json!({ "token": self.0, "text": text, "at": at, "session": session }))
+    }
+
     /// Closes the program's input once the writes before it have gone, which tells a program like Claude to finish.
     /// Wings kills it if it is still running 3 s later.
     pub fn stop(&self) {

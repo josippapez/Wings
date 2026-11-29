@@ -91,6 +91,8 @@ impl Root {
             std::process::id(),
             COUNT.fetch_add(1, Ordering::Relaxed)
         ));
+        // In a data folder of its own, as the app keeps it: what Wings keeps beside the storage is this root's alone.
+        let path = path.join("plugin-storage");
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -122,7 +124,7 @@ impl Root {
 
 impl Drop for Root {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(self.0.parent().unwrap_or(&self.0));
     }
 }
 

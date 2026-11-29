@@ -184,6 +184,13 @@ pub fn pages_of(profile: &Profile) -> Vec<Rc<Shared>> {
     })
 }
 
+/// Tells each page of `profile` where it is again: whether agents may use a site changed.
+pub fn tell_all(profile: &Profile) {
+    for page in pages_of(profile) {
+        page.tell();
+    }
+}
+
 /// Where the page is, as it last heard.
 #[derive(Default, Clone)]
 struct Now {
@@ -211,6 +218,8 @@ pub struct Shared {
     pub(super) generation: Cell<u64>,
     /// The main frame's navigation under way started from or passed through a site signed in with imported cookies.
     chain_tainted: Cell<bool>,
+    /// The address its plugin last asked to load, until the main frame next goes anywhere (`web::same_address`).
+    addressed: RefCell<Option<String>>,
     /// Its plugin's scripts, pictures and logs.
     pub(super) agent: agent::Agent,
     /// Its browser exists and, for a plugin that may run scripts in its pages, its DevTools channel is readied: until
@@ -321,6 +330,7 @@ impl Shared {
             committed: RefCell::default(),
             generation: Cell::new(0),
             chain_tainted: Cell::new(false),
+            addressed: RefCell::default(),
             agent: agent::Agent::default(),
             ready: Cell::new(false),
             clear_first: Cell::new(false),
@@ -645,6 +655,7 @@ impl Shared {
         match go {
             WebGo::Load(url) => {
                 if let Some(frame) = browser.main_frame() {
+                    self.addressed.replace(Some(url.clone()));
                     frame.load_url(Some(&CefString::from(url.as_str())));
                 }
             }
@@ -1312,9 +1323,12 @@ wrap_request_handler! {
             if let Some(page) = self.page.upgrade().filter(|page| page.browser_is(browser))
                 && allowed
                 && main_frame
-                && crate::web::carries_imported(&page.web_dir, &page.committed.borrow(), &url)
             {
-                page.chain_tainted.set(true);
+                let afresh = page.addressed.take().is_some_and(|address| crate::web::same_address(&address, &url));
+                let from = if afresh { String::new() } else { page.committed.borrow().clone() };
+                if crate::web::carries_imported(&page.web_dir, &from, &url) {
+                    page.chain_tainted.set(true);
+                }
             }
             i32::from(!allowed)
         }

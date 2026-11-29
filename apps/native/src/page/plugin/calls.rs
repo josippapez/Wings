@@ -600,7 +600,8 @@ impl Shared {
                 let multiple = params.get("multiple") == Some(&Value::Bool(true));
                 access.env.pick_files(multiple, reply)
             }
-            "webData" | "webExtensions" | "webEngine" | "webFolders" | "browserCookies" => self.web_call(access, method, params, reply),
+            "webData" | "webExtensions" | "webEngine" | "webFolders" | "webSites" | "browserCookies" => self.web_call(access, method, params, reply),
+            "autoContinue" => self.auto_continue_call(&access, &params, reply),
             _ => reply.err(format!("unknown method {method}")),
         }
     }
@@ -1244,6 +1245,7 @@ fn open_url(access: &Access, params: &Value) -> Result<String, String> {
     Ok("null".into())
 }
 
+mod auto_continue;
 #[cfg(test)]
 mod claude;
 mod pictures;
@@ -1264,6 +1266,7 @@ mod processes;
 mod schedules;
 mod session_detail;
 mod web;
+pub(super) use auto_continue::needs_click as continue_needs_click;
 pub(super) use web::needs_click as web_needs_click;
 #[cfg(test)]
 mod tests;

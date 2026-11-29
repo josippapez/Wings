@@ -19,21 +19,22 @@ pub fn record_of(web: &Path) -> Option<(PathBuf, String)> {
     Some((web.parent()?.parent()?.join(FILE), key))
 }
 
-fn read(file: &Path) -> BTreeMap<String, Vec<PathBuf>> {
+/// What `file` lists by profile: nothing when it can't be read.
+pub(super) fn read<T: serde::de::DeserializeOwned>(file: &Path) -> BTreeMap<String, Vec<T>> {
     std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
 /// Written whole beside the file and renamed over it, so a crash leaves the old list or the new, never half.
-fn write(file: &Path, all: &BTreeMap<String, Vec<PathBuf>>) -> Result<(), String> {
+pub(super) fn write<T: serde::Serialize>(file: &Path, all: &BTreeMap<String, Vec<T>>) -> Result<(), String> {
     let part = file.with_extension("json.part");
     let bytes = serde_json::to_vec_pretty(all).map_err(|error| error.to_string())?;
     if let Some(folder) = file.parent() {
-        std::fs::create_dir_all(folder).map_err(|error| format!("Couldn't save the folders: {error}"))?;
+        std::fs::create_dir_all(folder).map_err(|error| format!("Couldn't save the list: {error}"))?;
     }
-    std::fs::write(&part, bytes).map_err(|error| format!("Couldn't save the folders: {error}"))?;
+    std::fs::write(&part, bytes).map_err(|error| format!("Couldn't save the list: {error}"))?;
     std::fs::rename(&part, file).map_err(|error| {
         let _ = std::fs::remove_file(&part);
-        format!("Couldn't save the folders: {error}")
+        format!("Couldn't save the list: {error}")
     })
 }
 
@@ -53,7 +54,7 @@ pub fn add(profile: &Profile, path: &Path) -> Result<Vec<PathBuf>, String> {
     let (file, key) = record_of(&profile.dir).ok_or("Wings has no data folder")?;
     let real = super::policy::check_folder(path)?;
     let mut all = read(&file);
-    let list = all.entry(key).or_default();
+    let list: &mut Vec<PathBuf> = all.entry(key).or_default();
     if !list.contains(&real) {
         list.push(real);
     }
@@ -66,7 +67,7 @@ pub fn add(profile: &Profile, path: &Path) -> Result<Vec<PathBuf>, String> {
 pub fn remove(profile: &Profile, path: &Path) -> Result<Vec<PathBuf>, String> {
     let (file, key) = record_of(&profile.dir).ok_or("Wings has no data folder")?;
     let mut all = read(&file);
-    let list = all.entry(key.clone()).or_default();
+    let list: &mut Vec<PathBuf> = all.entry(key.clone()).or_default();
     list.retain(|listed| listed != path);
     let now = list.clone();
     if now.is_empty() {
