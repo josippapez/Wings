@@ -9,5 +9,10 @@ pub fn cmd_name(id: &str) -> String {
     format!("browser:cmd:{id}")
 }
 
+/// The asks to use a site that wait for the person, which main publishes, and what the modal answers one with
+/// (`{ id, allow }`).
+pub const ACCESS: &str = "browser:access";
+pub const ACCESS_ASK: &str = "browser:access:answer";
+
 /// How often a wait looks again: the page's state changes by itself, a script has to be asked.
 pub const WAIT_POLL_MS: u32 = 250;

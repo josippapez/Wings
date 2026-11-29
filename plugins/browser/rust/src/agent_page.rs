@@ -33,6 +33,8 @@ const LOAD_POLL_MS: u32 = 100;
 const LOAD_START_MS: f64 = 1000.0;
 const LOAD_MAX_MS: f64 = 20_000.0;
 
+/// What a tool that failed on a site agents are kept out of adds.
+const KEPT_OUT: &str = "The person hasn't let agents use this site: browser__request_access asks them.";
 const NO_TAB: &str = "You have no Browser tab yet. Call browser__open with an address first.";
 
 #[derive(Default)]
@@ -527,7 +529,7 @@ pub async fn run(op: Value) -> Result<Value, String> {
             _ => "The page waits for the person to type a name and a password in the sheet over the window. Use handoff to ask them.".into(),
         });
     }
-    match name_of {
+    let done = match name_of {
         "status" => Ok(tab_status(&tab)),
         "screenshot" => {
             let mut shot = command(&tab, |token| wings_plugin::ui::web_snapshot(token)).await?;
@@ -560,7 +562,9 @@ pub async fn run(op: Value) -> Result<Value, String> {
         "demonstrate" => demonstrate(&tab, &op, &name).await,
         "webmcp" => webmcp(&tab, &op).await,
         other => Err(format!("The page doesn't know {other}")),
-    }
+    };
+    let kept_out = with(|page| page.tabs.get(&tab).is_some_and(|tab| tab.state.imported));
+    done.map_err(|error| if kept_out { format!("{error}. {KEPT_OUT}") } else { error })
 }
 
 /// Done pressed on the banner.
@@ -824,6 +828,17 @@ mod tests {
         testing::fire_timers();
         testing::settle();
         assert!(out.borrow().clone().unwrap().unwrap_err().contains("didn't press Done"));
+    }
+
+    #[test]
+    fn a_tool_that_fails_on_a_kept_out_site_says_how_to_ask() {
+        record();
+        with(|page| page.tabs.active_mut().state.imported = true);
+        let out = run_op(json!({ "op": "eval", "script": "return 1" }));
+        let command = with(|page| page.tabs.active_tab().commands.last().cloned()).unwrap();
+        result(&json!({ "token": command["token"], "error": "no plugin reads or acts on it" }));
+        testing::settle();
+        assert_eq!(out.borrow().clone().unwrap().unwrap_err(), format!("no plugin reads or acts on it. {KEPT_OUT}"));
     }
 
     fn caller_for(key: &str, name: &str) -> Value {

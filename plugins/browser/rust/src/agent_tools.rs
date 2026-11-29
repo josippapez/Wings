@@ -4,7 +4,7 @@
 //! `WebView`'s commands. Every ask carries who is calling, so the page works in that agent's group of tabs.
 
 use crate::{
-    agent_webmcp,
+    access, agent_webmcp,
     protocol::{ANNOUNCE, WAIT_POLL_MS, WHO, cmd_name},
     wait::within,
 };
@@ -160,6 +160,7 @@ fn candidates(project: &str) -> Vec<Info> {
 }
 
 pub fn start() {
+    access::start();
     messages::on(ANNOUNCE, hear);
     // Pages that were there before this main started tell it again.
     messages::tell(WHO, &Value::Null);
@@ -443,6 +444,7 @@ async fn run(tool: String, input: Value, context: Value) -> Result<Value, String
         "pop_out" | "resize" | "emulate" => sizing(&tool, &project, &caller, &input).await,
         "pop_in" => pop_in(&project, &caller).await,
         "status" => status(&project, &caller).await,
+        "request_access" => request_access(&project, &caller, &input).await,
         // With no page, a navigation is an open.
         "navigate" if input["url"].is_string() && route(&project, &caller).await.is_none() => open(&project, &caller, &input).await,
         _ => forward(&tool, &project, &caller, &input).await,
@@ -567,6 +569,22 @@ async fn status(project: &str, caller: &Caller) -> Result<Value, String> {
     }
     let lines: Vec<String> = candidates(project).iter().map(|page| describe(page, false)).collect();
     Ok(if lines.is_empty() { "No Browser page is open for this project. browser__open opens one.".into() } else { lines.join("\n") }.into())
+}
+
+/// Asks the person to let agents use the site of the caller's tab, and says where the tab is then.
+async fn request_access(project: &str, caller: &Caller, input: &Value) -> Result<Value, String> {
+    let page = route(project, caller).await.ok_or(caller.nothing())?;
+    let op = json!({ "op": "status", "caller": caller.json() });
+    let site = host_of(&text(&ask(&page.id, op.clone(), PING_MS).await?, "url")).ok_or("Your tab shows no site yet.")?;
+    access::request(&site, &text(input, "reason"), &caller.name).await?;
+    Ok(format!("Agents can use {site}. {}", describe(&info_of(&ask(&page.id, op, PING_MS).await?), true)).into())
+}
+
+/// The host of a web address, without its port.
+fn host_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?;
+    (matches!(scheme, "http" | "https") && !host.is_empty()).then(|| host.to_lowercase())
 }
 
 fn cut(text: String, max: usize) -> String {
@@ -706,9 +724,18 @@ mod tests {
     }
 
     #[test]
+    fn a_site_is_asked_for_by_its_host() {
+        assert_eq!(host_of("https://me@GitHub.com:8443/a?b=c://d"), Some("github.com".into()));
+        assert_eq!(host_of("https://docs.stripe.com"), Some("docs.stripe.com".into()));
+        for none in ["", "about:blank", "file:///etc/passwd", "https:///x"] {
+            assert_eq!(host_of(none), None, "{none}");
+        }
+    }
+
+    #[test]
     fn every_tool_in_the_manifest_has_a_schema_and_a_route() {
         let names: Vec<String> = schemas().into_iter().map(|(name, _)| name).collect();
-        for tool in ["open", "tabs", "pop_out", "pop_in", "resize", "navigate", "status", "screenshot", "snapshot", "click", "fill", "type", "press", "wait_for", "eval", "hover", "select", "scroll", "drag", "handoff", "emulate", "console", "network", "dialog", "upload", "screenshot_diff", "recording", "demonstrate", "webmcp", "downloads"] {
+        for tool in ["open", "tabs", "pop_out", "pop_in", "resize", "navigate", "status", "screenshot", "snapshot", "click", "fill", "type", "press", "wait_for", "eval", "hover", "select", "scroll", "drag", "handoff", "emulate", "console", "network", "dialog", "upload", "screenshot_diff", "recording", "demonstrate", "webmcp", "downloads", "request_access"] {
             assert!(names.iter().any(|name| name == tool), "{tool} is in the manifest");
         }
         let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
@@ -1132,7 +1159,7 @@ mod tests {
             }
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));
-        assert_eq!(manifest["minWingsVersion"], "0.2.133");
+        assert_eq!(manifest["minWingsVersion"], "0.2.138");
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.chars().count() <= 500 && instructions.contains("upload") && instructions.contains("recording") && instructions.contains("/tmp") && instructions.contains("demonstrate"), "{instructions}");
         // The tools are checked against their schema before they run, so the schema's own limits match the ones main checks.

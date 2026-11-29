@@ -1,13 +1,18 @@
 //! A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs,
 //! sign-in copied from another browser on this Mac and Safari web extensions.
 //!
-//! The crate builds three frames. The main script (`--features main`, `main_frame.rs`) has nothing to do: the plugin
+//! The crate builds four frames. The main script (`--features main`, `main_frame.rs`) has nothing to do: the plugin
 //! needs one to load. Each browser tab (`--features browser`, `browser_page.rs`) and the settings page
-//! (`--features settings`, `settings_page.rs`) read what is kept (history, settings) from storage themselves.
+//! (`--features settings`, `settings_page.rs`) read what is kept (history, settings) from storage themselves. The modal
+//! (`--features access`, `access_page.rs`) asks the person to let agents use a site.
 
 // Each frame uses its own part of the crate.
 #![allow(dead_code)]
 
+#[cfg(feature = "main")]
+mod access;
+#[cfg(feature = "access")]
+mod access_page;
 mod address;
 mod agent_demo;
 mod agent_input;
@@ -32,6 +37,8 @@ mod main_frame;
 mod settings;
 #[cfg(feature = "settings")]
 mod settings_page;
+#[cfg(feature = "settings")]
+mod site_settings;
 mod protocol;
 mod start_page;
 #[cfg(feature = "browser")]

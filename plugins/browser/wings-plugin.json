@@ -1,8 +1,8 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.6.2",
-  "minWingsVersion": "0.2.133",
+  "version": "0.7.0",
+  "minWingsVersion": "0.2.138",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
   "api": 1,
@@ -12,7 +12,8 @@
     "webView": true,
     "browserCookies": true,
     "webScripts": true,
-    "ports": true
+    "ports": true,
+    "notify": true
   },
   "contributes": {
     "views": [
@@ -26,6 +27,17 @@
         ],
         "newTab": true,
         "multiple": true
+      },
+      {
+        "id": "access",
+        "title": "Let agents use a site?",
+        "page": "dist/native/access.wasm",
+        "opens": [
+          "modal"
+        ],
+        "width": 520,
+        "height": 420,
+        "button": false
       }
     ],
     "settings": {
@@ -348,7 +360,7 @@
       },
       {
         "name": "eval",
-        "description": "Runs JavaScript in the Browser page's own world, with access to its globals, and returns the result as JSON. The script is the body of an async function, so write `return document.title`, not a bare expression. Refused on sites the person signed in to by importing cookies from another browser, and on any page that has shown a password, card or one-time-code field, filled or not, until it goes to a new page: there use browser__snapshot, click, type and fill, and browser__handoff for sign-ins. A field inside a closed shadow root can't be seen, so don't count on a page being clear of them. Use browser__snapshot and click for ordinary interaction.",
+        "description": "Runs JavaScript in the Browser page's own world, with access to its globals, and returns the result as JSON. The script is the body of an async function, so write `return document.title`, not a bare expression. Refused on any page that has shown a password, card or one-time-code field, filled or not, until it goes to a new page: there use browser__snapshot, click, type and fill, and browser__handoff for sign-ins. A field inside a closed shadow root can't be seen, so don't count on a page being clear of them. Use browser__snapshot and click for ordinary interaction.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -467,6 +479,24 @@
         }
       },
       {
+        "name": "request_access",
+        "description": "Asks the person to let agents use the site your tab is on, in a dialog in Wings with Allow and Don't allow, and waits up to 100 seconds for their answer. A site with sign-ins imported from another browser, or reached from one, is kept from agents until then: you can open it, and every tool that reads or acts on it is refused. Call it when a tool says so, once per site.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "description": "What you need the site for, in one sentence the person reads.",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      },
+      {
         "name": "handoff",
         "description": "Shows a banner in the Browser page asking the person to do a step only they can (sign in, solve a captcha, approve a payment) with a Done button, and waits until they press it. Use it instead of trying to do these yourself.",
         "inputSchema": {
@@ -493,7 +523,7 @@
       },
       {
         "name": "console",
-        "description": "Lists the Browser page's recent console messages (up to the last 400 since it loaded), each with its level (error, warning, info, debug, log), text and source file:line:column, and uncaught exceptions with their stack. Use it to see why a page misbehaves. Refused on sites the person signed in to by importing cookies.",
+        "description": "Lists the Browser page's recent console messages (up to the last 400 since it loaded), each with its level (error, warning, info, debug, log), text and source file:line:column, and uncaught exceptions with their stack. Use it to see why a page misbehaves.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -501,7 +531,7 @@
       },
       {
         "name": "network",
-        "description": "Lists the Browser page's recent requests (the last 500 since it opened, of every kind: documents, scripts, images, fetch, XHR) with method, URL, type, status, MIME type, sizes, start time, duration, failure and initiator. Filter with url, status, type, since. With detail (a request's id from the list) it gives the request and response headers, and with body also the response text (1 MB at most). Authorization, Cookie and Set-Cookie values show as (hidden). Chromium engine only (WebKit answers that it needs it). A body is refused on a page with a password or card field. Refused on sites the person signed in to by importing cookies.",
+        "description": "Lists the Browser page's recent requests (the last 500 since it opened, of every kind: documents, scripts, images, fetch, XHR) with method, URL, type, status, MIME type, sizes, start time, duration, failure and initiator. Filter with url, status, type, since. With detail (a request's id from the list) it gives the request and response headers, and with body also the response text (1 MB at most). Authorization, Cookie and Set-Cookie values show as (hidden). Chromium engine only (WebKit answers that it needs it). A body is refused on a page with a password or card field.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -540,7 +570,7 @@
       },
       {
         "name": "dialog",
-        "description": "Answers the alert, confirm or prompt the Browser page shows (browser__status says when one is open): accept true for OK, false for Cancel, with text for a prompt. The person sees the same dialog in Wings and may answer it first. Refused on sites the person signed in to by importing cookies.",
+        "description": "Answers the alert, confirm or prompt the Browser page shows (browser__status says when one is open): accept true for OK, false for Cancel, with text for a prompt. The person sees the same dialog in Wings and may answer it first.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -789,6 +819,6 @@
         }
       }
     ],
-    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group, never the user's tabs. browser__open a url (new_tab; browser__tabs), browser__snapshot for refs, then click, fill, type, press (real input on Chromium), wait_for; screenshot to see. Also network (requests, headers, bodies), console, upload, screenshot_diff, recording, webmcp, downloads; demonstrate to have the user show a flow; handoff for sign-in. Paths: /tmp or $TMPDIR."
+    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group, never the user's tabs. browser__open a url (new_tab; browser__tabs), browser__snapshot for refs, then click, fill, type, press (real input on Chromium), wait_for; screenshot to see. Also network (requests, headers, bodies), console, upload, screenshot_diff, recording, webmcp, downloads; demonstrate to have the user show a flow; handoff for sign-in; request_access if blocked. Paths: /tmp or $TMPDIR."
   }
 }

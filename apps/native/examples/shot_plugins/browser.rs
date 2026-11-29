@@ -432,6 +432,61 @@ pub(super) fn browser(out: PathBuf) {
     }
     let _ = std::fs::remove_file(&record);
     *super::PICKED_FOLDER.lock().unwrap() = None;
+    // The modal of an agent's ask to use a site, as wide as Wings draws it and in a narrow window: what main publishes as
+    // it waits, a second after, when Allow can be pressed, and a longer ask with another waiting.
+    let ask = json!({ "id": "1", "site": "docs.stripe.com", "reason": "To read which test card numbers make a payment fail.", "agent": "Fix login bug" });
+    let long = json!({ "id": "1", "site": "a-rather-long-name-for-an-internal-dashboard.staging.company.example", "agent": "Write the API docs for the billing service and check every example in them",
+        "reason": "To compare the totals the dashboard shows for October with the ones the new report computes, and note every account where the two differ by more than a cent." });
+    for (name, waiting) in [("ask", json!([ask])), ("long", json!([long, ask]))] {
+        for width in [520.0, 400.0] {
+            let handle = cx.open_offscreen_window(size(px(width), px(420.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &module("access"), cx))).unwrap();
+            let window = handle.into();
+            handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !handle.read_with(&cx, |view, _| view.text().contains("Let agents use")).unwrap() {
+                assert!(Instant::now() < deadline, "the ask did not show: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+                asks.lock().unwrap().push(json!({ "publish": "browser:access", "value": waiting }));
+                wait(&mut cx, window, Duration::from_millis(100));
+            }
+            wait(&mut cx, window, Duration::from_millis(1400));
+            save(&mut cx, window, out.join(format!("browser-access-{name}-{width}.png")));
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+        }
+    }
+    // The sites with imported sign-ins, two of which agents may use: the few that show first, then all of them.
+    let sites = ["bank.example", "calendar.example", "docs.example", "github.com", "gitlab.example", "mail.example", "maps.example", "news.example", "a-rather-long-name-for-an-internal-dashboard.staging.company.example", "shop.example"];
+    std::fs::write(profile.join("imported-sites.json"), json!(sites).to_string()).unwrap();
+    for site in ["github.com", "docs.example"] {
+        wings_native::web::sites::set(&profile, site, true).unwrap();
+    }
+    for width in [1000.0, 640.0] {
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(1100.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&host, &module("settings"), None, cx)))
+            .unwrap();
+        let window = handle.into();
+        handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while handle.read_with(&cx, |view, _| view.trees_sent()).unwrap() == 0 || !handle.read_with(&cx, |view, _| view.text().contains("4 more sites")).unwrap() {
+            assert!(Instant::now() < deadline, "the sites did not show: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+            wait(&mut cx, window, Duration::from_millis(20));
+        }
+        for (name, press) in [("few", None), ("all", Some("Show all"))] {
+            if let Some(button) = press {
+                assert!(handle.read_with(&cx, |view, _| view.press(button, 0)).unwrap(), "no {button}");
+                wait(&mut cx, window, Duration::from_millis(500));
+            }
+            cx.simulate_event(window, gpui::ScrollEvent {
+                position: point(px(width / 2.0), px(300.0)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-100_000.0))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
+            });
+            wait(&mut cx, window, Duration::from_millis(500));
+            save(&mut cx, window, out.join(format!("browser-sites-{name}-{width}.png")));
+        }
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
 }
 
 /// Main's part for an agent's banner: it hears the pages say who they are (`browser:page`) and asks the newest of them
@@ -455,6 +510,10 @@ fn agent_main(asks: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) ->
         fn timer(&mut self, cx: &mut Cx<'_>, _id: u32) {
             if let Some(page) = self.page.clone() {
                 for op in std::mem::take(&mut *self.asks.lock().unwrap()) {
+                    if let Some(name) = op["publish"].as_str() {
+                        cx.link().broadcast(json!({ "wings:sdk": 1, "kind": "tell", "name": name, "payload": op["value"] }).to_string()).unwrap();
+                        continue;
+                    }
                     self.sent += 1;
                     let ask = json!({ "wings:sdk": 1, "kind": "tell", "name": format!("browser:cmd:{page}"), "payload": { "id": format!("shot:{}", self.sent), "payload": op } });
                     cx.link().broadcast(ask.to_string()).unwrap();

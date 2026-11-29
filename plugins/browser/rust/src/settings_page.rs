@@ -3,7 +3,7 @@
 
 use crate::{
     address::Engine,
-    agent_settings, engine_settings,
+    agent_settings, engine_settings, site_settings,
     extension::{Staged, dialog_for},
     history, settings,
 };
@@ -212,7 +212,10 @@ fn import(source: Source) {
     let (keep, signins) = (settings::keep_data().get(), settings::keep_signins().get());
     spawn(async move {
         let result = match host::browser_cookies_import(&source.id, keep, signins).await {
-            Ok(answer) => Import::Done(imported(&source, &answer)),
+            Ok(answer) => {
+                site_settings::load();
+                Import::Done(imported(&source, &answer))
+            }
             Err(error) => Import::Failed(error),
         };
         with(|page| page.imports.insert(source.id, result));
@@ -498,9 +501,9 @@ fn view() -> Vec<Node> {
         });
         // A toast floats over the page's foot wherever it is scrolled to: below a long list of extensions a notice went unseen.
         let problem = (page.staged.is_none()).then(|| page.problem.as_deref().map(|problem| toast("danger", problem, dismiss).key("problem"))).flatten();
-        let column = stack().prop("gap", "l").children(engine_settings::view()).children([search, privacy]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view());
+        let column = stack().prop("gap", "l").children(engine_settings::view()).children([search, privacy]).maybe(ask).maybe(cleared).children(cookies(&page, keep, signins)).children(extensions(&page)).children(agent_settings::view()).maybe(site_settings::view());
         let dialog = page.staged.as_ref().map(|staged| dialog_for(staged, page.adding, page.problem.as_deref(), cancel, add));
-        vec![column_page(toolbar("Browser", None), std::iter::once(column).chain(dialog).chain(remove_dialog(&page))).toasts(problem.into_iter().chain(agent_settings::problem()))]
+        vec![column_page(toolbar("Browser", None), std::iter::once(column).chain(dialog).chain(remove_dialog(&page))).toasts(problem.into_iter().chain(agent_settings::problem()).chain(site_settings::problem()))]
     })
 }
 
@@ -508,6 +511,7 @@ fn view() -> Vec<Node> {
 pub fn start() {
     engine_settings::load();
     agent_settings::load();
+    site_settings::load();
     load_sources();
     load_extensions();
     wings_plugin::run(view);
