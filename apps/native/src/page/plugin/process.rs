@@ -66,6 +66,8 @@ const ARMED_TEXT_MAX: usize = 4096;
 pub(super) struct Armed {
     text: String,
     from: u64,
+    /// Armed by the choice made for this session (`autoContinue`) and not by a click, so it goes only while that is on.
+    session: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -433,7 +435,7 @@ fn armed_of(params: &Value) -> Result<Option<Armed>, String> {
     if from > now_ms() + ARM_AHEAD_MOST_MS {
         return Err("processArm's at is at most 25 hours ahead".into());
     }
-    Ok(Some(Armed { text, from }))
+    Ok(Some(Armed { text, from, session: params["session"].as_str().map(str::to_owned) }))
 }
 
 impl Shared {
@@ -623,7 +625,11 @@ impl Shared {
                     Some("user") => {
                         let fits = !sent_armed
                             && line["message"]["role"] == "user"
-                            && armed.as_ref().is_some_and(|armed| line["message"]["content"] == armed.text.as_str() && (armed.from..armed.from + ARMED_FOR_MS).contains(&now));
+                            && armed.as_ref().is_some_and(|armed| {
+                                line["message"]["content"] == armed.text.as_str()
+                                    && (armed.from..armed.from + ARMED_FOR_MS).contains(&now)
+                                    && armed.session.as_deref().is_none_or(|session| self.continues(session))
+                            });
                         sent_armed |= fits;
                         fits
                     }

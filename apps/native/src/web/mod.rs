@@ -142,14 +142,18 @@ pub const IMPORTED: &str = "This page is signed in with cookies you imported, so
 /// (`holds_imported`). Written before the cookies go in, and an import fails when it can't be: a cookie never goes where
 /// the note doesn't name it. What this run knows is kept even when the file can't be written.
 pub fn note_imported(profile_dir: &std::path::Path, domains: impl IntoIterator<Item = String>) -> Result<(), String> {
-    let mut known = match imported_sites(profile_dir) {
-        Some(known) => known,
-        None => return Err("The list of imported sites is unreadable".into()),
-    };
-    known.extend(domains.into_iter().map(|domain| site(&domain)).filter(|domain| !domain.is_empty()));
-    IMPORTED_SITES.with_borrow_mut(|cache| cache.insert(profile_dir.to_path_buf(), Some(known.clone())));
+    let noted: std::collections::BTreeSet<String> = domains.into_iter().map(|domain| site(&domain)).filter(|domain| !domain.is_empty()).collect();
+    let kept: std::collections::BTreeSet<String> = imports(profile_dir, |imports| {
+        imports.noted += 1;
+        let known = imports.known.as_mut()?;
+        known.extend(noted.iter().cloned());
+        // What a clearing took off the list for the next run stays off it, but for what is noted again.
+        imports.forgotten.retain(|domain| !noted.contains(domain));
+        Some(known.difference(&imports.forgotten).cloned().collect())
+    })
+    .ok_or("The list of imported sites is unreadable")?;
     std::fs::create_dir_all(profile_dir).map_err(|error| error.to_string())?;
-    let json = serde_json::to_vec(&known).map_err(|error| error.to_string())?;
+    let json = serde_json::to_vec(&kept).map_err(|error| error.to_string())?;
     // Written whole beside it and moved over, so a crash never leaves half a list.
     let (file, next) = (profile_dir.join("imported-sites.json"), profile_dir.join("imported-sites.json.next"));
     std::fs::write(&next, json).and_then(|()| std::fs::rename(&next, &file)).map_err(|error| format!("Couldn't note the imported sites: {error}"))
@@ -158,8 +162,10 @@ pub fn note_imported(profile_dir: &std::path::Path, domains: impl IntoIterator<I
 /// Whether a main-frame navigation from the page at `from` to `to` (or a redirect's hop to it) starts from or passes
 /// through a site signed in with imported cookies, so where it ends may be signed in by it (a "Continue with" sign-in
 /// coming back).
+/// A site the person lets agents use (`sites`) carries it too: where a sign-in with it lands is a site of its own, which
+/// they weren't asked about.
 pub fn carries_imported(profile_dir: &std::path::Path, from: &str, to: &str) -> bool {
-    holds_imported(profile_dir, from) || holds_imported(profile_dir, to)
+    [from, to].into_iter().filter_map(host_of).any(|host| names_imported(profile_dir, &site(host)))
 }
 
 /// Whether `url`, where a navigation goes, is `address`, which a plugin's `load` asked for: such a navigation starts
@@ -173,22 +179,30 @@ fn site(domain: &str) -> String {
     domain.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// Every cookie and all site data of the profile in `profile_dir` went, its imported sign-ins too: no site counts as
-/// signed in by them any more.
-pub fn forget_imported(profile_dir: &std::path::Path) {
-    match std::fs::remove_file(profile_dir.join("imported-sites.json")) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!("[web] the list of imported sites stays: {error}"),
-        _ => {
-            IMPORTED_SITES.with_borrow_mut(|cache| cache.insert(profile_dir.to_path_buf(), Some(Default::default())));
+/// How often the profile's sites were noted as imported in this run (`note_imported`): what `forget_imported` takes.
+pub fn imports_noted(profile_dir: &std::path::Path) -> u64 {
+    imports(profile_dir, |imports| imports.noted)
+}
+
+/// Every cookie and all site data of the profile in `profile_dir` went, its imported sign-ins too: from the next run on no
+/// site counts as signed in by them. Not in this one, whose open pages still show what they loaded, and not when a site was
+/// noted since the clearing began (`imports_noted` then), as its cookies may have come after.
+pub fn forget_imported(profile_dir: &std::path::Path, noted: u64) {
+    imports(profile_dir, |imports| {
+        if noted != imports.noted {
+            return;
         }
-    }
+        match std::fs::remove_file(profile_dir.join("imported-sites.json")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!("[web] the list of imported sites stays: {error}"),
+            _ => imports.forgotten = imports.known.clone().unwrap_or_default(),
+        }
+    })
 }
 
 /// The sites agents are kept out of, and those the person lets them use (`sites`), each with whether they may: not one
 /// under another listed. Fails when the list can't be read, which keeps them out of every site.
 pub fn agent_sites(profile_dir: &std::path::Path) -> Result<Vec<(String, bool)>, String> {
-    // As it is on disk: this runs on a frame's thread, and the cached one is the main thread's.
-    let known = read_imported(profile_dir).ok_or("Wings can't read its list of sites with imported sign-ins, so agents can't use any site")?;
+    let known = imports(profile_dir, |imports| imports.known.clone()).ok_or("Wings can't read its list of sites with imported sign-ins, so agents can't use any site")?;
     let allowed = sites::list(profile_dir);
     let top = |host: &String| !known.iter().any(|other| other != host && sites::under(host, other));
     let all: std::collections::BTreeSet<String> = known.iter().filter(|host| top(host)).chain(&allowed).cloned().collect();
@@ -199,37 +213,44 @@ pub fn agent_sites(profile_dir: &std::path::Path) -> Result<Vec<(String, bool)>,
 /// person doesn't let agents use (`sites`). A list that is there but can't be read counts as naming every site; none at all means nothing was ever imported, as it is
 /// written before any cookie goes in.
 pub fn holds_imported(profile_dir: &std::path::Path, url: &str) -> bool {
-    let Some(host) = url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next()) else { return false };
+    host_of(url).is_some_and(|host| holds_imported_host(profile_dir, host))
+}
+
+/// The host of `url`, without its port.
+fn host_of(url: &str) -> Option<&str> {
+    let host = url.split_once("://").and_then(|(_, rest)| rest.split(['/', '?', '#']).next())?;
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-    holds_imported_host(profile_dir, host.split(':').next().unwrap_or_default())
+    host.split(':').next()
 }
 
 /// `holds_imported` for a host. One with no host (a frame of `about:`, `data:`, `blob:` or a `srcdoc`, whose origin
 /// says nothing of the site) counts as imported, as it may be on one.
 pub fn holds_imported_host(profile_dir: &std::path::Path, host: &str) -> bool {
     let host = site(host);
-    if host.is_empty() {
-        return true;
-    }
-    let imported = imported_sites(profile_dir).is_none_or(|known| known.iter().any(|domain| sites::under(&host, domain)));
-    imported && !sites::allows(profile_dir, &host)
+    names_imported(profile_dir, &host) && (host.is_empty() || !sites::allows(profile_dir, &host))
 }
 
-thread_local! {
-    /// Each profile's list of imported sites, read once: a page's every console line asks, on the main thread.
-    static IMPORTED_SITES: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, Option<std::collections::BTreeSet<String>>>> =
-        std::cell::RefCell::default();
+/// Whether the list of imported sites names `host`, whatever the person lets agents use.
+fn names_imported(profile_dir: &std::path::Path, host: &str) -> bool {
+    host.is_empty() || imports(profile_dir, |imports| imports.known.as_ref().is_none_or(|known| known.iter().any(|domain| sites::under(host, domain))))
 }
 
-/// The domains of the sites whose cookies were imported into the profile in `profile_dir`: none when nothing was, and
-/// `None` when the list is there but can't be read, which counts as every site.
-fn imported_sites(profile_dir: &std::path::Path) -> Option<std::collections::BTreeSet<String>> {
-    IMPORTED_SITES.with_borrow_mut(|cache| {
-        cache
-            .entry(profile_dir.to_path_buf())
-            .or_insert_with(|| read_imported(profile_dir))
-            .clone()
-    })
+/// What a profile's imports are in this run.
+struct Imports {
+    /// The domains of the sites whose cookies were imported: none when nothing was, and `None` when the list is there but
+    /// can't be read, which counts as every site.
+    known: Option<std::collections::BTreeSet<String>>,
+    /// Those that go at the next run (`forget_imported`), and still count in this one.
+    forgotten: std::collections::BTreeSet<String>,
+    noted: u64,
+}
+
+/// Each profile's imports, its list read once: a page's every console line asks.
+static IMPORTS: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, Imports>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn imports<R>(profile_dir: &std::path::Path, with: impl FnOnce(&mut Imports) -> R) -> R {
+    let mut all = IMPORTS.lock().unwrap();
+    with(all.entry(profile_dir.to_path_buf()).or_insert_with(|| Imports { known: read_imported(profile_dir), forgotten: Default::default(), noted: 0 }))
 }
 
 fn read_imported(profile_dir: &std::path::Path) -> Option<std::collections::BTreeSet<String>> {
@@ -733,7 +754,7 @@ mod tests {
         assert!(holds_imported(&profile.dir, "https://github.com./x") && holds_imported_host(&profile.dir, "Example.org."));
         // A list it can't read names every site, and no import goes in past it.
         std::fs::write(profile.dir.join("imported-sites.json"), b"{not json").unwrap();
-        IMPORTED_SITES.with_borrow_mut(|cache| cache.clear());
+        IMPORTS.lock().unwrap().remove(&profile.dir);
         assert!(holds_imported(&profile.dir, "https://anything.example/"));
         assert!(note_imported(&profile.dir, ["a.com".to_owned()]).is_err());
     }
@@ -764,8 +785,9 @@ mod tests {
         assert!(!blocked("https://mail.google.com/u/0") && blocked("https://google.com/"));
         let on = |site: &str| (site.to_owned(), true);
         assert_eq!(agent_sites(&profile.dir).unwrap(), [on("github.com"), off("google.com"), on("mail.google.com")]);
-        // Leaving an allowed site taints nothing; coming back from a blocked one still does.
-        assert!(!carries_imported(&profile.dir, "https://github.com/a", "https://npmjs.com/"));
+        // A sign-in with it opens no other site: where it lands counts as imported, and is asked about on its own.
+        assert!(carries_imported(&profile.dir, "https://github.com/login/oauth", "https://app.example/"));
+        assert!(carries_imported(&profile.dir, "https://app.example/", "https://github.com/login/oauth"));
         assert!(carries_imported(&profile.dir, "https://google.com/oauth", "https://app.example/"));
 
         let other = Profile::of("other", "s", &dir.path().join("plugin-storage"));
@@ -781,24 +803,33 @@ mod tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&kept).unwrap(), serde_json::json!({ "browser.s": ["mail.google.com"] }));
         // A list of imports that can't be read keeps agents out of all but what the person let them use.
         std::fs::write(profile.dir.join("imported-sites.json"), b"{not json").unwrap();
-        IMPORTED_SITES.with_borrow_mut(|cache| cache.clear());
+        IMPORTS.lock().unwrap().remove(&profile.dir);
         assert!(blocked("https://example.com/") && !blocked("https://mail.google.com/") && agent_sites(&profile.dir).is_err());
     }
 
     /// Nothing took a site off the list, whatever became of its sign-in.
     #[test]
-    fn clearing_the_browsing_data_takes_every_site_off_the_imported_list() {
+    fn clearing_the_browsing_data_takes_every_site_off_the_imported_list_from_the_next_run_on() {
         let dir = tempfile::tempdir().unwrap();
         let profile = Profile::of("browser", "s", &dir.path().join("plugin-storage"));
-        forget_imported(&profile.dir);
+        let next_run = || drop(IMPORTS.lock().unwrap().remove(&profile.dir));
+        let held = || holds_imported(&profile.dir, "https://github.com/");
+        forget_imported(&profile.dir, imports_noted(&profile.dir));
+        let before = imports_noted(&profile.dir);
         note_imported(&profile.dir, [".github.com".to_owned()]).unwrap();
-        forget_imported(&profile.dir);
-        assert!(!holds_imported(&profile.dir, "https://github.com/"));
-        // Nor does the next run find them again.
-        IMPORTED_SITES.with_borrow_mut(|cache| cache.clear());
-        assert!(!holds_imported(&profile.dir, "https://github.com/"));
+        // An import while the data was being cleared: its cookies may have come after.
+        forget_imported(&profile.dir, before);
+        next_run();
+        assert!(held());
+        // In this run the pages open now still show what they loaded.
+        forget_imported(&profile.dir, imports_noted(&profile.dir));
         note_imported(&profile.dir, [".a.com".to_owned()]).unwrap();
-        assert!(holds_imported(&profile.dir, "https://a.com/") && !holds_imported(&profile.dir, "https://github.com/"));
+        assert!(held());
+        next_run();
+        assert!(holds_imported(&profile.dir, "https://a.com/") && !held(), "noting another brings back none of them");
+        note_imported(&profile.dir, [".github.com".to_owned()]).unwrap();
+        next_run();
+        assert!(held());
     }
 
     #[test]

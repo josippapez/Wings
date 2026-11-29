@@ -43,6 +43,7 @@ fn arm_as(by_choice: Option<String>) {
     let armed = chat::with(|c| {
         let resets = c.session.limit.resets_at(&c.session.limits)?;
         let (generation, delay) = c.session.limit.arm(resets, host::now())?;
+        c.session.limit.by_choice = by_choice.is_some();
         Some((generation, delay, resets, c.input.clone()))
     });
     let Some((generation, delay, resets, input)) = armed else {
@@ -110,10 +111,11 @@ pub(crate) fn auto_after_start() {
     });
 }
 
-/// You turned it off: a wait it armed is taken back.
+/// You turned it off: a wait it armed is taken back, and turned on again it may arm once more.
 pub(crate) fn unarm_auto() {
-    if chat::with(|c| c.session.limit.armed.is_some()) {
+    if chat::with(|c| c.session.limit.armed.is_some() && c.session.limit.by_choice) {
         unarm();
+        chat::with(|c| c.session.limit.waived = false);
     }
 }
 
@@ -394,6 +396,24 @@ mod tests {
         auto();
         assert_eq!(arms(&calls).len(), 1, "Cancel holds for this limit");
         with(|c| assert!(card(c).is_some()));
+    }
+
+    /// Turning it off for every chat left a chat that had armed by it armed, so it went on anyway.
+    #[test]
+    fn turning_it_off_takes_back_what_it_armed_and_leaves_what_you_armed_by_hand() {
+        let calls = let_go_on();
+        auto();
+        task::block_on(async {});
+        unarm_auto();
+        task::block_on(async {});
+        assert_eq!(with(|c| c.session.limit.armed), None);
+        assert_eq!(calls.borrow().iter().rev().find(|(method, _)| method == "processArm").map(|(_, params)| params["text"].clone()), Some(Value::Null));
+        auto();
+        assert_eq!(arms(&calls).len(), 2, "on again, it arms again");
+        unarm_auto();
+        arm();
+        unarm_auto();
+        assert_eq!(with(|c| c.session.limit.armed), Some(RESET), "armed by your click");
     }
 
     /// A reset that passed while Wings was closed goes on as the chat starts again; a limit hit with its reset in the past

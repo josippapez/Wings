@@ -57,6 +57,11 @@ impl Shared {
         if params["text"] != CONTINUE || !self.access.as_ref().is_some_and(|access| self.is_chat(access)) {
             return false;
         }
+        self.continues(session)
+    }
+
+    /// Whether the person lets `session` go on by itself.
+    pub(in crate::page::plugin) fn continues(&self, session: &str) -> bool {
         let record = self.auto_continue_record();
         record.of(session).unwrap_or(record.all)
     }
@@ -157,7 +162,14 @@ mod tests {
         assert_eq!(page.call("processArm", arm(CONTINUE, json!("s-1"))), Ok(Value::Null));
         // Taken back, so what is armed already isn't what lets the next through.
         page.call("processArm", json!({ "token": "chat", "text": null })).unwrap();
+        // What it armed goes only while it is on.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
+        let due = json!({ "token": "chat", "text": CONTINUE, "at": now - 1_000.0, "session": "s-1" });
+        assert_eq!(page.call("processArm", due), Ok(Value::Null));
         page.call("autoContinue", json!({ "action": "set", "session": "s-1", "on": false })).unwrap();
+        let message = json!({ "type": "user", "message": { "role": "user", "content": CONTINUE } }).to_string();
+        assert_eq!(page.call("processWrite", json!({ "token": "chat", "text": format!("{message}\n") })), refused, "armed, then turned off");
+        page.call("processArm", json!({ "token": "chat", "text": null })).unwrap();
         assert_eq!(page.call("processArm", arm(CONTINUE, json!("s-1"))), refused, "off again");
         page.call_after_click("autoContinue", json!({ "action": "set", "on": true })).unwrap();
         assert_eq!(page.call("processArm", arm(CONTINUE, json!("s-1"))), refused, "the session's own choice wins");

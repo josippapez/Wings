@@ -33,7 +33,7 @@ fn read(then: fn()) {
         // A Wings that doesn't know the call has no such choice.
         if let Ok(answer) = host::auto_continue(Some(&id)).await {
             chat::with(|c| c.auto_continue = Choice::of(&answer));
-            then();
+            if Choice::of(&answer).on() { then() } else { limit_view::unarm_auto() }
         }
     });
 }

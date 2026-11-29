@@ -69,6 +69,8 @@ pub struct LimitWait {
     pub skipped: Option<Skipped>,
     /// You took the arm back, or Wings wouldn't hold it: the chat arms no more by itself for this limit.
     pub waived: bool,
+    /// What is armed was armed by your choice (`Choice`) and not by a click: turning that off takes it back.
+    pub by_choice: bool,
 }
 
 /// The name a limit's window is called by.
@@ -168,6 +170,7 @@ impl LimitWait {
         }
         self.hit.as_mut()?.resets_at = Some(resets);
         self.armed = Some(resets);
+        self.by_choice = false;
         self.skipped = None;
         self.generation += 1;
         Some((self.generation, (resets - now + AFTER_MS) as u32))

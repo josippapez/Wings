@@ -94,7 +94,7 @@ mod check {
             super::extensions::unload(&profile, &id, || eprintln!("taken out"));
         }
         if std::env::var_os("WINGS_CHECK_CLEAR").is_some() {
-            super::page::clear_data(&profile, || eprintln!("cleared"));
+            super::page::clear_data(&profile, |_| eprintln!("cleared"));
         }
     }
 }

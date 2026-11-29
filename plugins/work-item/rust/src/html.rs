@@ -82,8 +82,11 @@ fn tokens(html: &str) -> Vec<Token<'_>> {
             at += end;
         } else if rest.starts_with("<!--") && let Some(end) = rest[4..].find("-->") {
             at += 4 + end + 3;
-        } else if let Some(len) = bracketed_id(rest).map(|_| 38).filter(|_| matches!(out.last(), Some(Token::Text(text)) if text.ends_with('@'))) {
-            // `@<id>` in a Markdown comment is no tag, whatever letter the id starts with: the text joins the `@` before it.
+        } else if let Some(len) = bracketed_id(rest).map(|_| 38)
+            .filter(|_| html[..at].ends_with('@') && matches!(out.last(), Some(Token::Text(_))))
+        {
+            // `@<id>` in a Markdown comment is no tag, whatever letter the id starts with: the text joins the `@` before it,
+            // which is the last text's end, as a tag or a comment between them would end in `>`.
             let Some(Token::Text(before)) = out.pop() else { unreachable!("a text") };
             out.push(Token::Text(&html[at - before.len()..at + len]));
             at += len;
@@ -468,6 +471,16 @@ pub fn blocks_of(html: &str) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A comment or a tag between the `@` and the id put the join's start in the middle of it, where a letter of several
+    /// bytes ended the page.
+    #[test]
+    fn an_id_after_something_between_it_and_the_at_joins_no_text() {
+        let id = "<0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10>";
+        for html in [format!("llo@<!-- \u{17e}-->{id} hi"), format!("a@<b>{id}</b>"), format!("\u{17e}@{id}"), format!("@{id}"), format!("<{id}")] {
+            blocks_of(&html);
+        }
+    }
 
     fn lines(html: &str) -> Vec<(Kind, usize, Option<String>, String)> {
         blocks_of(html).iter().map(|b| (b.kind, b.depth, b.marker.clone(), b.text())).collect()

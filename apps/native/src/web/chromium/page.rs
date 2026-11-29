@@ -80,30 +80,36 @@ pub fn close_all() {
 /// site's storage and service workers, and its extensions' data. Its folder goes while no context of Chromium's holds it
 /// open (Chromium isn't running, or not for it); the contexts CEF holds are cleared through Chromium, their sites'
 /// storage over one of their pages' DevTools, or before their next page loads when none is open. `done` hears when it
-/// is all gone.
-pub fn clear_data(profile: &Profile, done: impl FnOnce() + 'static) {
+/// is over, and whether it is all gone by then.
+pub fn clear_data(profile: &Profile, done: impl FnOnce(bool) + 'static) {
     let live = if runtime::running() { runtime::live(profile) } else { Vec::new() };
+    let gone = Rc::new(Cell::new(true));
     if !live.iter().any(|(keep_data, _)| *keep_data)
         && let Some(root) = runtime::profiles_root()
     {
-        let _ = std::fs::remove_dir_all(super::homes::home(&root, &runtime::dir_name(profile)));
+        let removed = std::fs::remove_dir_all(super::homes::home(&root, &runtime::dir_name(profile)));
+        gone.set(removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound));
     }
     let left = Rc::new(Cell::new(1));
-    let done: Rc<RefCell<Option<Box<dyn FnOnce()>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
-    let counted = left.clone();
+    let done: Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    let (counted, all) = (left.clone(), gone.clone());
     let one_done = move || {
         counted.set(counted.get() - 1);
         if counted.get() == 0
             && let Some(done) = done.borrow_mut().take()
         {
-            done();
+            done(all.get());
         }
     };
     let one_done: Rc<dyn Fn()> = Rc::new(one_done);
     let pages = pages_of(profile);
     for (keep_data, context) in live {
-        if let Some(cookies) = context.cookie_manager(None) {
-            cookies.delete_cookies(None, None, None);
+        left.set(left.get() + 1);
+        let mut heard = CookiesDeleted::new(one_done.clone());
+        let asked = context.cookie_manager(None).is_some_and(|cookies| cookies.delete_cookies(None, None, Some(&mut heard)) != 0);
+        if !asked {
+            gone.set(false);
+            one_done();
         }
         // With a callback: CEF 156 runs it unasked (`ClearHttpCacheInternal` binds `OnComplete` on it), and Wings
         // crashed as the cache was cleared with none.
@@ -112,15 +118,19 @@ pub fn clear_data(profile: &Profile, done: impl FnOnce() + 'static) {
         match pages.iter().find(|page| page.keep_data == keep_data).and_then(|page| page.browser.borrow().clone()) {
             Some(browser) => {
                 left.set(left.get() + 1);
-                let one_done = one_done.clone();
+                let (one_done, gone) = (one_done.clone(), gone.clone());
                 super::devtools::once(&browser, "Storage.clearDataForOrigin", clear_all(), move |cleared| {
                     if let Err(why) = cleared {
+                        gone.set(false);
                         eprintln!("[chromium] a page's sites' storage wasn't cleared: {why}");
                     }
                     one_done();
                 });
             }
-            None => CLEAR_NEXT.with_borrow_mut(|next| next.push((profile.clone(), keep_data))),
+            None => {
+                gone.set(false);
+                CLEAR_NEXT.with_borrow_mut(|next| next.push((profile.clone(), keep_data)));
+            }
         }
     }
     if runtime::global().as_ref() == Some(profile) {
@@ -1082,6 +1092,18 @@ fn cef_rect(frame: NSRect) -> Rect {
 
 fn text(value: Option<&CefString>) -> String {
     value.map(CefString::to_string).unwrap_or_default()
+}
+
+wrap_delete_cookies_callback! {
+    struct CookiesDeleted {
+        done: Rc<dyn Fn()>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _deleted: ::std::os::raw::c_int) {
+            (self.done)();
+        }
+    }
 }
 
 wrap_completion_callback! {
