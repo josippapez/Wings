@@ -410,7 +410,6 @@ impl PageView {
             former_inputs: RefCell::default(),
             terminals: Vec::new(),
             terminals_told: None,
-            terminals_covered: Cell::new(false),
             spin_in_layer: Cell::new(false),
             hovered_card: None,
             drawing_card: Cell::new(None),

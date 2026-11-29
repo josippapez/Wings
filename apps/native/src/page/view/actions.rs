@@ -16,6 +16,26 @@ impl PageView {
         cx.notify();
     }
 
+    /// Whether the page draws a dialog or sheet of its own over what is in it.
+    pub(super) fn covered(&self) -> bool {
+        self.tree.as_ref().is_some_and(|tree| dialog_in(&tree.children).is_some() || sheet_in(&tree.children))
+    }
+
+    /// Whether that is over terminals of the page, so it draws after the window's layer of them (`over_terminals`): what
+    /// the window draws over the page has to draw later still.
+    pub fn covers_terminals(&self) -> bool {
+        !self.terminals.is_empty() && self.covered()
+    }
+
+    /// The page's dialog or sheet `element`: in a page with terminals, which the window draws in a layer over the page, it
+    /// draws after that layer.
+    pub(super) fn over_terminals(&self, element: AnyElement) -> AnyElement {
+        match self.terminals.is_empty() {
+            true => element,
+            false => gpui::deferred(element).into_any_element(),
+        }
+    }
+
     /// Draws the page's terminals over it with `draw`, as the workspace does, for the screenshots of a page alone.
     #[cfg(feature = "test-support")]
     pub fn draw_terminals_for_shots(
@@ -37,8 +57,7 @@ impl PageView {
     }
 
     /// Where a `Terminal` shows: the workspace draws the terminal over this place, in the `TERMINALS` layer, so what it
-    /// prints never draws the page again. One the tab wasn't handed draws a line saying so, and one under the page's own
-    /// dialog or sheet is left out, as it would draw over them.
+    /// prints never draws the page again. One the tab wasn't handed draws a line saying so.
     pub(super) fn terminal(&self, terminal: &tree::Terminal) -> AnyElement {
         let Some(pane) = embeddable(&self.terminals, &terminal.pane) else {
             return div()
@@ -51,9 +70,6 @@ impl PageView {
             true => div().w_full().flex_1().min_h_0(),
             false => div().w_full().flex_none().h(px(terminal.height)),
         };
-        if self.terminals_covered.get() {
-            return place.into_any_element();
-        }
         place.child(ui::slot(TERMINALS, terminal_slot(pane), None)).into_any_element()
     }
 

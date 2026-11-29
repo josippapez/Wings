@@ -341,8 +341,6 @@ pub struct PageView {
     terminals: Vec<usize>,
     /// The list of them the page was last told, which a page that starts again is told again.
     terminals_told: Option<String>,
-    /// A dialog or sheet of the page is over its terminals, which are then not drawn: they draw over the page.
-    terminals_covered: Cell<bool>,
     /// The page's spinners, working dots and shimmers move in the window's layer for them (`ui::view_spinner_layer`) in
     /// this render: a step of them then draws the layer, not the whole page. Only while a piece of the window puts the page on screen and draws
     /// that layer (`ui::place_view`), and nothing of the page's own is over them.
@@ -455,7 +453,7 @@ impl Render for PageView {
                 .map(|tree| view.nodes(&tree.children, cx))
                 .unwrap_or_default()
         };
-        let covered = dialog.is_some() || self.tree.as_ref().is_some_and(|tree| sheet_in(&tree.children));
+        let covered = self.covered();
         let id = window.window_handle().window_id();
         #[cfg(feature = "test-support")]
         if !self.shot_layers.is_empty() {
@@ -465,9 +463,6 @@ impl Render for PageView {
         let placed = ui::view_placed(cx.entity_id(), id);
         // Under a dialog or sheet of its own, the page's spinners turn in place: the layer would draw them over it.
         self.spin_in_layer.set(placed && !covered);
-        if !self.terminals.is_empty() {
-            self.terminals_covered.set(covered);
-        }
         // Its terminals' and spinners' places are kept from this draw until the page draws again, which a terminal's
         // output or a spinner's step doesn't make it do.
         let body = if placed {
@@ -480,7 +475,7 @@ impl Render for PageView {
         let overlay = dialog
             .and(self.tree.as_ref())
             .and_then(|tree| dialog_in(&tree.children))
-            .map(|dialog| self.dialog(dialog, cx));
+            .map(|dialog| self.over_terminals(self.dialog(dialog, cx)));
         let fill = self.tree.as_ref().is_some_and(|tree| tree.fill);
         self.settle_sheets(window, cx);
         // A field that took the keyboard in the last render is brought into view once it has been drawn.

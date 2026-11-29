@@ -4673,6 +4673,101 @@ fn a_chat_tabs_agent_opens_a_terminal_without_taking_you_from_what_you_look_at()
     assert_eq!(looking_at(&mut window), before, "a project not entered yet");
 }
 
+/// A chat page that shows each terminal Wings tells it of, and a dialog or sheet (`kind`) of its own over them once its
+/// button is pressed, which counts how often it was asked to close.
+fn terminals_under(kind: &'static str) -> String {
+    fake::script("page", move || {
+        let (mut panes, mut open, mut closed) = (Vec::new(), false, 0);
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            match hear {
+                Hear::Deliver("terminals", _, text) => panes = said(text).as_array().unwrap().clone(),
+                Hear::Event("90:click", _) => open = true,
+                Hear::Event("91:close", _) => {
+                    closed += 1;
+                    cx.save("closed", &json!(closed));
+                }
+                _ => return,
+            }
+            let mut nodes: Vec<Value> = panes
+                .iter()
+                .enumerate()
+                .map(|(at, pane)| json!({ "id": at + 1, "type": "Terminal", "props": { "pane": pane["paneId"], "height": 300 }, "children": [] }))
+                .collect();
+            nodes.push(json!({ "id": 90, "type": "Button", "props": { "onClick": "90:click" }, "children": [{ "id": 92, "type": "#text", "text": "Usage" }] }));
+            if open {
+                nodes.push(json!({ "id": 91, "type": kind, "props": { "title": "Usage", "width": 200, "onClose": "91:close" }, "children": [] }));
+            }
+            cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": nodes }));
+        }
+    })
+}
+
+/// A terminal beside the chat disappeared while the page had a dialog of its own open (Usage), so what lies behind the page
+/// showed in its place. It stays, under the dialog, which takes the clicks over it, and its output draws no page.
+#[test]
+fn a_pages_terminal_stays_under_the_pages_own_dialog_which_takes_the_clicks_over_it() {
+    for kind in ["Dialog", "Sheet"] {
+        let data = Data::temp();
+        let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+        data.install_script("chatty", json!({ "contributes": { "ui": ["agents", "terminals"], "views": views } }), &fake::idle("main"),
+            &[("chat", &terminals_under(kind))], "chatty-scope");
+        let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+        let chat = window.update(|w, window, cx| {
+            assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+            w.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+        });
+        window.update(|w, window, cx| w.sample_page_terminal(chat, "make all", window, cx));
+        let id = window.update(|_, window, _| window.window_handle().window_id());
+        let places = || crate::ui::slots::shown(id, crate::page::TERMINALS).into_iter().map(|(_, slot)| slot.bounds).collect::<Vec<_>>();
+        until(&app, &mut window, "the terminal never showed", |_| places().len() == 1);
+        let page = window.read(|w, _| w.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.clone());
+        assert!(window.update(|_, _, cx| page.read(cx).press("Usage", 0)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !window.read(|_, cx| page.read(cx).covers_terminals()) {
+            assert!(std::time::Instant::now() < deadline, "{kind} never opened");
+            std::thread::sleep(Duration::from_millis(5));
+            app.run_until_parked();
+            window.draw();
+        }
+        for _ in 0..5 {
+            app.run_until_parked();
+            window.draw();
+        }
+        assert_eq!(places().len(), 1, "{kind}: the terminal is drawn under it");
+
+        // Its output draws the terminal and not the page.
+        let renders = window.read(|_, cx| page.read(cx).renders());
+        let pane = window.read(|w, _| w.page_terminals_of(chat)[0]);
+        for _ in 0..3 {
+            window.update(|w, _, cx| w.terminal(pane).unwrap().update(cx, |_, cx| cx.notify()));
+            window.draw();
+        }
+        assert_eq!(window.read(|_, cx| page.read(cx).renders()) - renders, 0, "{kind}");
+
+        // A click on the terminal is one on the backdrop over it.
+        let place = places()[0];
+        let on_terminal = point(place.left() + px(30.0), place.top() + px(100.0));
+        let keys = looking_at(&mut window).2;
+        window.simulate_click(on_terminal, MouseButton::Left);
+        until(&app, &mut window, "the backdrop never took the click", |_| data.saved("chatty", "chatty-scope", "closed") == Some(json!(1)));
+        assert_eq!(looking_at(&mut window).2, keys, "{kind}: the terminal took no keys");
+
+        // What Wings draws over the page is over the dialog too: a click with Settings open is Settings'.
+        window.update(|w, window, cx| w.open_settings(window, cx));
+        for _ in 0..5 {
+            app.run_until_parked();
+            window.draw();
+        }
+        window.simulate_click(on_terminal, MouseButton::Left);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(5));
+            app.run_until_parked();
+            window.draw();
+        }
+        assert_eq!(data.saved("chatty", "chatty-scope", "closed"), Some(json!(1)), "{kind}: under Settings");
+    }
+}
+
 /// A page that saves the terminals Wings tells it of, under `key`.
 fn terminals_page_saving(key: &'static str) -> String {
     fake::script("page", move || {

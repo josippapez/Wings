@@ -441,7 +441,7 @@ impl PageView {
             Node::Code(code) => self.code(code, cx),
             // Drawn over the whole page by `render`, not where it sits.
             Node::Dialog(_) => div().into_any_element(),
-            Node::Sheet(sheet) => self.sheet(sheet, cx),
+            Node::Sheet(sheet) => self.over_terminals(self.sheet(sheet, cx)),
             Node::Terminal(terminal) => self.terminal(terminal),
             Node::WebView(web) => self.web_view(web, cx),
             // At the end of the line whether it is in a column (a dialog) or a row (a confirm's actions).

@@ -1218,6 +1218,13 @@ impl Render for Workspace {
         let right = self.right_panel(window.viewport_size().width, window.window_handle().window_id(), cx);
         let notices = self.notices_layer(cx);
         let (under, over) = self.layers(window, cx);
+        // The dialog or sheet of a page with terminals draws after their layer (`PageView::over_terminals`): what the window
+        // draws over the page then draws after that, in the same order.
+        let lifts = match self.active {
+            Active::Plugin(id) => self.plugin_tabs.iter().any(|tab| tab.id == id && tab.page.read(cx).covers_terminals()),
+            _ => false,
+        };
+        let lift = move |element: AnyElement| if lifts { deferred(element).into_any_element() } else { element };
         div()
             .size_full()
             .flex()
@@ -1404,7 +1411,7 @@ impl Render for Workspace {
                             .map(|(name, float)| (name, ui::cover(float).into_any_element()))
                             .collect(),
                     ))
-                    .child(ui::slot_layer(
+                    .child(lift(ui::slot_layer(
                         QUICK,
                         self.quick_layer(cx)
                             .map(|quick| {
@@ -1413,23 +1420,23 @@ impl Render for Workspace {
                             })
                             .into_iter()
                             .collect(),
-                    ))
+                    ).into_any_element()))
                     // The terminals a chat's agent opened, where its session sidebar shows them: after the sidebar, so
                     // they draw over its card and find the places it left in this draw.
                     .child(ui::slot_layer(
                         crate::page::TERMINALS,
                         self.page_terminals_layer(cx),
                     ))
-                    .children(self.sidebar_diff(window.viewport_size().width, cx).map(ui::cover))
-                    .children(self.sidebar_peek(cx).into_iter().map(ui::cover)),
+                    .children(self.sidebar_diff(window.viewport_size().width, cx).map(|diff| lift(ui::cover(diff).into_any_element())))
+                    .children(self.sidebar_peek(cx).into_iter().map(|peek| lift(ui::cover(peek).into_any_element()))),
             )
             // The sidebar's spinners, which turn here so the sidebar keeps its last drawing (see `parts`).
             .children(self.parts.as_ref().map(|parts| parts.spinners.clone()))
-            .children(self.readout_layer(cx))
-            .children(under.into_iter().map(ui::cover))
-            .children(notices.map(ui::cover))
-            .children(over.into_iter().map(ui::cover))
-            .child(self.plugin_drop_layer(cx))
+            .children(self.readout_layer(cx).into_iter().map(lift))
+            .children(under.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
+            .children(notices.map(|layer| lift(ui::cover(layer).into_any_element())))
+            .children(over.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
+            .child(lift(self.plugin_drop_layer(cx)))
             .child(deferred(crate::ui::tooltip_exit()).with_priority(10))
             // Last: hands the spinners this draw shows to what turns them over the window's drawing, once every
             // overlay above has its place.
