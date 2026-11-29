@@ -52,8 +52,11 @@ pub async fn az_run(org: &str, args: &[String], quiet: bool) -> Result<String, C
 /// The arguments of `az devops invoke`, a call of Azure DevOps' REST API. `query` are the URL's query parameters, and
 /// `jmes` cuts the answer with a JMESPath.
 pub fn invoke(area: &str, resource: &str, route: &[(&str, &str)], query: &[&str], jmes: Option<&str>) -> Vec<String> {
-    let mut args: Vec<String> = ["devops", "invoke", "--area", area, "--resource", resource, "--route-parameters"].map(str::to_owned).into();
-    args.extend(route.iter().map(|(name, value)| format!("{name}={value}")));
+    let mut args: Vec<String> = ["devops", "invoke", "--area", area, "--resource", resource].map(str::to_owned).into();
+    if !route.is_empty() {
+        args.push("--route-parameters".into());
+        args.extend(route.iter().map(|(name, value)| format!("{name}={value}")));
+    }
     if !query.is_empty() {
         args.push("--query-parameters".into());
         args.extend(query.iter().map(|q| (*q).to_owned()));

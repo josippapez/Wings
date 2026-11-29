@@ -39,6 +39,8 @@ pub(super) fn work_item(out: PathBuf) {
     };
     let (item, sprint) = (module("item"), module("sprint"));
     let args = json!({ "id": 1432, "org": "https://dev.azure.com/acme" });
+    // A story with acceptance criteria and comments that mention people.
+    let criteria = json!({ "id": 1440, "org": "https://dev.azure.com/acme" });
     // The fake `az` has no work item 9999.
     let missing = json!({ "id": 9999, "org": "https://dev.azure.com/acme" });
     use wings_native::page::plugin::StatePlace::{Block, Tab};
@@ -50,6 +52,9 @@ pub(super) fn work_item(out: PathBuf) {
             ("no-item", &item, None, Tab, &[], "Open a work item from a pane's badge"),
             ("missing", &item, Some(&missing), Tab, &[], "doesn't exist, or you can't see it"),
             ("overview", &item, Some(&args), Tab, &[], "Pull request is up"),
+            ("overview-end", &item, Some(&args), Tab, &["scroll:down"], "Pull request is up"),
+            ("criteria", &item, Some(&criteria), Tab, &[], "AC1: Retry on a failed request"),
+            ("criteria-end", &item, Some(&criteria), Tab, &["scroll:down"], "I added it"),
             ("links", &item, Some(&args), Tab, &["Links"], "Make the sync client reliable"),
             ("history", &item, Some(&args), Tab, &["History"], "Remaining work"),
             ("sprint", &sprint, None, Block, &[], "Add retry with backoff"),

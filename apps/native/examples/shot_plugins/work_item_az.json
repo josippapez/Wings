@@ -1,4 +1,105 @@
 {
+  "workitems?ids=1440": {
+    "value": [
+      {
+        "id": 1440,
+        "fields": {
+          "System.Title": "A notice shows while the sync client retries",
+          "System.TeamProject": "Web",
+          "System.WorkItemType": "User Story",
+          "System.State": "Active",
+          "System.AreaPath": "Web\\Platform",
+          "System.IterationPath": "Web\\Sprint 14",
+          "System.AssignedTo": {
+            "displayName": "Ada Lovelace",
+            "id": "0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10"
+          },
+          "System.CreatedBy": {
+            "displayName": "Grace Hopper",
+            "id": "5d6e7f80-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+          },
+          "System.CreatedDate": "2026-10-31T09:00:00Z",
+          "System.ChangedBy": {
+            "displayName": "Ada Lovelace"
+          },
+          "System.ChangedDate": "2026-11-06T08:25:00Z",
+          "Microsoft.VSTS.Common.AcceptanceCriteria": "<div><b>AC1: Retry on a failed request</b></div><div>Given a request fails with a 503</div><div>When the client retries</div><div>Then it waits 200 ms, doubling each time</div><div><br></div><div><b>AC2: The user sees a notice</b></div><div><b>Given the client is retrying</b></div><div><b>When more than one second has passed</b></div><div>Then a notice says so, and goes when it works</div><ul><li>Applies to sync and to upload</li><li>Not to sign-in</li></ul><div><br></div><div><b>AC3: Gives up</b></div><div><br></div><div>After five tries the notice has a <b>Try again</b> button, in <i>both</i> themes, and <s>no timeout</s>.</div>",
+          "Microsoft.VSTS.Common.Priority": 2
+        },
+        "relations": []
+      }
+    ]
+  },
+  "--resource updates --route-parameters project=Web id=1440": {
+    "value": [
+      {
+        "id": 1,
+        "revisedBy": {
+          "displayName": "Grace Hopper"
+        },
+        "fields": {
+          "System.ChangedDate": {
+            "newValue": "2026-10-31T09:00:00Z"
+          },
+          "System.State": {
+            "newValue": "New"
+          },
+          "System.Title": {
+            "newValue": "Sync client gives up after the first failed request"
+          }
+        }
+      },
+      {
+        "id": 3,
+        "revisedBy": {
+          "displayName": "Ada Lovelace",
+          "id": "0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10"
+        },
+        "fields": {
+          "System.ChangedDate": {
+            "newValue": "2026-11-02T11:00:00Z"
+          },
+          "System.State": {
+            "oldValue": "New",
+            "newValue": "Active"
+          },
+          "System.History": {
+            "newValue": "<p>Thanks, adding the criteria.</p>"
+          }
+        }
+      },
+      {
+        "id": 4,
+        "revisedBy": {
+          "displayName": "Grace Hopper",
+          "id": "5d6e7f80-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+        },
+        "fields": {
+          "System.ChangedDate": {
+            "newValue": "2026-11-06T09:00:00Z"
+          },
+          "System.History": {
+            "newValue": "<div><a href=\"#\" data-vss-mention=\"version:2.0,0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10\">@Ada Lovelace</a> can you take a look at the jitter?</div><div><br></div><div>Notes in https://example.com/notes/syncretryjitterandbackoffdecisions20261106draftthreewithmoredetailsandmoredetailsandmoredetailsandevenmore</div>"
+          }
+        }
+      },
+      {
+        "id": 5,
+        "revisedBy": {
+          "displayName": "Ada Lovelace",
+          "id": "0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10"
+        },
+        "fields": {
+          "System.ChangedDate": {
+            "newValue": "2026-11-06T10:00:00Z"
+          },
+          "System.History": {
+            "newValue": "<div>@<5d6e7f80-2c3d-4e5f-8a9b-0c1d2e3f4a5b> and @<7c1e2a3b-4d5f-4a6b-9c7d-8e9f0a1b2c3d> I added it. Equal jitter is in.</div>"
+          }
+        }
+      }
+    ]
+  },
   "_comment": "Made-up answers of `az` for the native app's tests and screenshots of the Work item plugin (apps/native/examples/shot_plugins.rs --work-item and the work_item tests of src/page/plugin/shipped.rs), by the words in the call. No two keys match one call. Sprint 14 runs from 2020 to 2099, so it is always the sprint running now.",
   "workitems?ids=": {
     "value": [
@@ -13,10 +114,12 @@
           "System.IterationPath": "Web\\Sprint 14",
           "System.Parent": 1400,
           "System.AssignedTo": {
-            "displayName": "Ada Lovelace"
+            "displayName": "Ada Lovelace",
+            "id": "0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10"
           },
           "System.CreatedBy": {
-            "displayName": "Grace Hopper"
+            "displayName": "Grace Hopper",
+            "id": "5d6e7f80-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
           },
           "System.CreatedDate": "2026-10-31T09:00:00Z",
           "System.ChangedBy": {
@@ -24,7 +127,7 @@
           },
           "System.ChangedDate": "2026-11-06T08:25:00Z",
           "System.Tags": "sync; reliability; customer-reported",
-          "System.Description": "<p>When the server answers <code>503</code> the sync client stops and the user sees stale data until they reload.</p><ul><li>Reproduces on the staging server</li><li>Does not happen on a clean network</li></ul><p>Expected: the client retries with a growing delay.</p><pre><code>const wait = Math.min(this.base * 2 ** attempt, 30_000);</code></pre>",
+          "System.Description": "<p>When the server answers <code>503</code> the sync client stops and the user sees stale data until they reload.</p><ul><li>Reproduces on the staging server</li><li>Does not happen on a clean network</li></ul><p>Expected: the client retries with a growing delay.</p><pre><code>const wait = Math.min(this.base * 2 ** attempt, 30_000);</code></pre><div><br></div><div><b>Context</b></div><div>Seen by two customers on the staging server.</div><div>Both were on a train.</div><div><br></div><div>Design: https://example.com/design/files/sync-notice-states/frames?node-id=1234-5678&amp;version=aBcDeFgHiJkLmNoP0123456789abcdef</div>",
           "Microsoft.VSTS.TCM.ReproSteps": "<ol><li>Start the web app</li><li>Stop the API for ten seconds</li><li>Start it again and watch the list</li></ol>",
           "Microsoft.VSTS.Common.AcceptanceCriteria": "<p>Five retries, doubling from 200 ms, and the user sees a notice while it retries.</p>",
           "Microsoft.VSTS.Common.Priority": 2,
@@ -102,7 +205,8 @@
       {
         "id": 2,
         "revisedBy": {
-          "displayName": "Grace Hopper"
+          "displayName": "Grace Hopper",
+          "id": "5d6e7f80-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
         },
         "fields": {
           "System.ChangedDate": {
@@ -122,7 +226,8 @@
       {
         "id": 3,
         "revisedBy": {
-          "displayName": "Ada Lovelace"
+          "displayName": "Ada Lovelace",
+          "id": "0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10"
         },
         "fields": {
           "System.ChangedDate": {
@@ -332,6 +437,15 @@
           "finishDate": "2099-12-31T00:00:00Z"
         },
         "children": []
+      }
+    ]
+  },
+  "identityIds=": {
+    "value": [
+      {
+        "id": "7c1e2a3b-4d5f-4a6b-9c7d-8e9f0a1b2c3d",
+        "providerDisplayName": "Joan Clarke",
+        "customDisplayName": "Joan Clarke"
       }
     ]
   }

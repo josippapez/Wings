@@ -4,12 +4,12 @@
 
 use crate::{
     az::{az, az_run, invoke, query, work_item},
-    html::{Block, blocks_of},
+    html::{Block, blocks_of, is_id, mentions},
     item::{
         Activity, Change, Comment, ItemArgs, LinkIds, LinkedItem, PrLink, Revision, all_link_ids, comments_of, discussion_of, ids_query, item_args, item_tab_args, js_number, last_segment, link_ids, linked_items,
         pr_status, pull_request_links, revisions_of, summary_of, tags_of,
     },
-    parts::{avatar, badge, card_of, fact, gap, pill, pill_button, skeleton, skeletons, strong, time_text, tone_dot, type_dot},
+    parts::{Names, avatar, badge, card_of, fact, gap, pill, pill_button, skeleton, skeletons, strong, time_text, tone_dot, type_dot},
     sections::state_tone,
     type_color::type_tone,
     urls::{pr_url, work_item_url},
@@ -82,13 +82,16 @@ struct Page {
     tab: Tab,
     all_prs: bool,
     menu_open: bool,
+    /// The people a mention can name, kept across reloads: from the item and its updates, the author's own words, and one
+    /// lookup of the rest. A person who couldn't be found is an empty name.
+    names: Names,
 }
 
 thread_local! {
-    static PAGE: RefCell<Page> = const { RefCell::new(Page {
+    static PAGE: RefCell<Page> = RefCell::new(Page {
         args: None, item: None, error: None, states: Vec::new(), linked: Part::Pending, updates: Part::Pending, prs: Vec::new(), moving: None,
-        move_error: None, open_error: None, tab: Tab::Overview, all_prs: false, menu_open: false,
-    }) };
+        move_error: None, open_error: None, tab: Tab::Overview, all_prs: false, menu_open: false, names: HashMap::new(),
+    });
 }
 
 fn with<T>(change: impl FnOnce(&mut Page) -> T) -> T {
@@ -97,6 +100,60 @@ fn with<T>(change: impl FnOnce(&mut Page) -> T) -> T {
 
 fn blocks(field: &Value) -> Vec<Block> {
     field.as_str().map(str::trim).filter(|html| !html.is_empty()).map(blocks_of).unwrap_or_default()
+}
+
+/// Adds every person in `value` that has an id and a name, like an assignee or the one who revised.
+fn learn_people(value: &Value, names: &mut Names) {
+    match value {
+        Value::Object(map) => {
+            if let (Some(id), Some(name)) = (map.get("id").and_then(Value::as_str).filter(|id| is_id(id)), map.get("displayName").and_then(Value::as_str).filter(|name| !name.is_empty())) {
+                names.insert(id.to_lowercase(), name.to_owned());
+            }
+            map.values().for_each(|part| learn_people(part, names));
+        }
+        Value::Array(list) => list.iter().for_each(|part| learn_people(part, names)),
+        _ => {}
+    }
+}
+
+/// Adds the names the authors wrote after an `@` that nothing better names, and returns the ids of the mentions that still have none.
+fn learn_mentions<'a>(blocks: impl Iterator<Item = &'a Vec<Block>>, names: &mut Names) -> Vec<String> {
+    let mut unknown = Vec::new();
+    for (id, name) in blocks.flat_map(|blocks| mentions(blocks)) {
+        match name {
+            // What the directory says, an assignee's full name, beats the short name an author typed.
+            Some(name) => {
+                if names.get(&id).is_none_or(String::is_empty) {
+                    names.insert(id, name);
+                }
+            }
+            None if !names.contains_key(&id) && !unknown.contains(&id) => unknown.push(id),
+            None => {}
+        }
+    }
+    unknown.retain(|id| !names.contains_key(id));
+    unknown
+}
+
+/// One identity lookup for the people nothing on the page names, which `names` keeps. A person who isn't found, or a
+/// lookup that fails, stays nameless and reads `@someone`.
+async fn lookup_people(org: &str, ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    let args = invoke("ims", "identities", &[], &[&format!("identityIds={}", ids.join(","))], None);
+    let found = az(org, &args, true, Some(json!({ "value": [] }))).await.ok();
+    with(|p| {
+        for id in &ids {
+            p.names.entry(id.clone()).or_default();
+        }
+        for person in found.iter().flat_map(|answer| answer["value"].as_array().into_iter().flatten()) {
+            let name = ["customDisplayName", "providerDisplayName"].iter().find_map(|key| person[key].as_str().filter(|name| !name.is_empty()));
+            if let (Some(id), Some(name)) = (person["id"].as_str(), name) {
+                p.names.insert(id.to_lowercase(), name.to_owned());
+            }
+        }
+    });
 }
 
 // ---------- loading ----------
@@ -120,14 +177,17 @@ async fn load() {
     let (project, kind) = (text("System.TeamProject"), text("System.WorkItemType"));
     let parent = fields["System.Parent"].as_u64();
     with(|p| {
-        p.item = Some(Shown {
+        let item = Shown {
             id: wi["id"].as_u64().unwrap_or(args.id),
             description: blocks(&fields["System.Description"]),
             repro: blocks(&fields["Microsoft.VSTS.TCM.ReproSteps"]),
             acceptance: blocks(&fields["Microsoft.VSTS.Common.AcceptanceCriteria"]),
             fields,
             relations: relations.clone(),
-        })
+        };
+        learn_people(&item.fields, &mut p.names);
+        learn_mentions([&item.description, &item.repro, &item.acceptance].into_iter(), &mut p.names);
+        p.item = Some(item);
     });
     // The rest is independent: each part shows when it arrives, and one failing doesn't blank the others.
     let (org, id) = (args.org, args.id);
@@ -163,7 +223,20 @@ async fn load_updates(org: String, project: String, id: u64) {
             let list = answer["value"].as_array().cloned().unwrap_or_default();
             let comments = comments_of(&list);
             let revisions = revisions_of(&list);
-            Part::Ready(Updates { comment_blocks: comments.iter().map(|c| blocks_of(&c.html)).collect(), feed: discussion_of(&comments, &revisions), comments, revisions })
+            let comment_blocks: Vec<Vec<Block>> = comments.iter().map(|c| blocks_of(&c.html)).collect();
+            let unknown = with(|p| {
+                learn_people(&answer, &mut p.names);
+                let mut shown: Vec<&Vec<Block>> = comment_blocks.iter().collect();
+                if let Some(item) = &p.item {
+                    shown.extend([&item.description, &item.repro, &item.acceptance]);
+                }
+                let mut names = std::mem::take(&mut p.names);
+                let unknown = learn_mentions(shown.into_iter(), &mut names);
+                p.names = names;
+                unknown
+            });
+            lookup_people(&org, unknown).await;
+            Part::Ready(Updates { comment_blocks, feed: discussion_of(&comments, &revisions), comments, revisions })
         }
         Err(error) => Part::Failed(error.message),
     };
@@ -445,8 +518,8 @@ fn part_error(message: &str) -> Node {
 }
 
 /// A page section: a small muted label over the card that holds its text.
-fn section(label: &str, blocks: &[Block]) -> Node {
-    gap(stack(), "s").child(section_label(label)).child(card_of(vec![crate::parts::html(blocks)]))
+fn section(label: &str, blocks: &[Block], names: &Names) -> Node {
+    gap(stack(), "s").child(section_label(label)).child(card_of(vec![crate::parts::html(blocks, names)]))
 }
 
 fn overview(p: &Page, item: &Shown) -> Node {
@@ -456,7 +529,7 @@ fn overview(p: &Page, item: &Shown) -> Node {
         let created = f["System.CreatedDate"].as_str().and_then(time_text).unwrap_or_default();
         gap(row(), "s").prop("wrap", true).child(avatar(author, false)).child(strong(author)).child(muted(format!("created this {created}")).prop("size", "small"))
     });
-    let description = if item.description.is_empty() { muted("No description provided.") } else { crate::parts::html(&item.description) };
+    let description = if item.description.is_empty() { muted("No description provided.") } else { crate::parts::html(&item.description, &p.names) };
     let comments = match &p.updates {
         Part::Ready(u) => Some(u.comments.len()),
         _ => None,
@@ -465,12 +538,12 @@ fn overview(p: &Page, item: &Shown) -> Node {
         Part::Failed(error) => part_error(error),
         Part::Pending => loading("Loading discussion"),
         Part::Ready(u) if !u.feed.iter().any(|a| matches!(a, Activity::Comment { .. })) && u.feed.len() <= 1 => empty("No comments yet", "Comments and changes to the state, assignee and sprint show up here."),
-        Part::Ready(u) => gap(stack(), "m").children(u.feed.iter().map(|activity| activity_node(activity, u, author))),
+        Part::Ready(u) => gap(stack(), "m").children(u.feed.iter().map(|activity| activity_node(activity, u, author, &p.names))),
     };
     gap(stack(), "l")
         .child(card().child(gap(stack(), "m").maybe(head).child(description)))
-        .maybe((!item.repro.is_empty()).then(|| section("Repro steps", &item.repro)))
-        .maybe((!item.acceptance.is_empty()).then(|| section("Acceptance criteria", &item.acceptance)))
+        .maybe((!item.repro.is_empty()).then(|| section("Repro steps", &item.repro, &p.names)))
+        .maybe((!item.acceptance.is_empty()).then(|| section("Acceptance criteria", &item.acceptance, &p.names)))
         .child(section_label(format!("Discussion{}", comments.map_or(String::new(), |n| format!(" · {n}")))))
         .child(discussion)
 }
@@ -489,7 +562,7 @@ fn describe(note: Node, c: &Change) -> Node {
     }
 }
 
-fn activity_node(activity: &Activity, updates: &Updates, author: Option<&str>) -> Node {
+fn activity_node(activity: &Activity, updates: &Updates, author: Option<&str>, names: &Names) -> Node {
     match activity {
         Activity::Comment { key, author: by, at, comment } => card().key(key.clone()).child(
             gap(stack(), "s")
@@ -500,7 +573,7 @@ fn activity_node(activity: &Activity, updates: &Updates, author: Option<&str>) -
                         .maybe((Some(by.as_str()) == author).then(|| pill("Author", "outline", None)))
                         .maybe(time_text(at).map(|ago| muted(ago).prop("size", "small").prop("grow", true))),
                 )
-                .child(crate::parts::html(&updates.comment_blocks[*comment])),
+                .child(crate::parts::html(&updates.comment_blocks[*comment], names)),
         ),
         Activity::Change { key, author: by, at, created, changes } => {
             let mut note = Node::new("Text").prop("tone", "muted");
@@ -731,6 +804,46 @@ mod tests {
         assert_eq!(page.matches("#1432").count(), 1, "{page}");
         assert!(!page.contains(r#""type":"Heading""#) && page.contains("Discussion"), "{page}");
         assert!(!page.contains(r#""variant":"secondary""#) && !page.contains(r#""size":"large""#), "{page}");
+    }
+
+    /// A Markdown comment holds `@<id>`, which showed as the id. Whoever the item or its updates already name costs no call,
+    /// the rest is one lookup, and one that finds nobody reads `@someone`.
+    #[test]
+    fn a_mention_by_id_is_the_name_the_item_knows_else_one_lookup_else_someone() {
+        let (ada, ana, lost) = ("0f3a9c52-1b7e-4d68-9a21-5c4e8d7b6a10", "1a2b3c4d-1111-4222-8333-444455556666", "9e8d7c6b-5a49-4838-8272-615049382716");
+        for found in [true, false] {
+            let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+            let seen = asked.clone();
+            host::testing::answer(move |_, params| {
+                let args: Vec<String> = params["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_owned()).collect();
+                let ok = |answer: Value| Ok(json!({ "code": 0, "stdout": answer.to_string(), "stderr": "" }));
+                if args[0] == "rest" {
+                    let fields = json!({ "System.Title": "T", "System.TeamProject": "Web", "System.WorkItemType": "Bug", "System.State": "Active", "System.AssignedTo": { "displayName": "Ada Lovelace", "id": ada },
+                        "System.Description": format!("<p>cc @<{ada}></p>") });
+                    return ok(json!({ "value": [{ "id": 1432, "fields": fields }] }));
+                }
+                if args.iter().any(|a| a == "updates") {
+                    let history = format!("<p>@<{ana}> and @<{lost}> and <a href=\"#\" data-vss-mention=\"version:2.0,{ada}\">@Ada</a></p>");
+                    return ok(json!({ "value": [{ "id": 2, "revisedBy": { "displayName": "Ana Pop", "id": ana }, "fields": { "System.ChangedDate": { "newValue": "2026-11-01T09:00:00Z" }, "System.History": { "newValue": history } } }] }));
+                }
+                if args.iter().any(|a| a == "identities") {
+                    seen.borrow_mut().push(args.join(" "));
+                    return ok(json!({ "value": if found { vec![json!({ "id": lost, "providerDisplayName": "Lee Marsh" })] } else { vec![] } }));
+                }
+                ok(json!({ "value": [] }))
+            });
+            opened();
+            with(|p| p.names.clear());
+            block_on(load());
+            block_on(async {});
+            assert_eq!(asked.borrow().len(), 1, "one lookup, for the one nobody names: {:?}", asked.borrow());
+            assert!(asked.borrow()[0].contains(&format!("identityIds={lost}")) && !asked.borrow()[0].contains(ana) && !asked.borrow()[0].contains(ada), "{:?}", asked.borrow());
+            let page: String = view().into_iter().map(|n| wings_plugin::ui::tree_json(n).to_string()).collect();
+            for shown in ["cc ", "@Ada Lovelace", "@Ana Pop", if found { "@Lee Marsh" } else { "@someone" }] {
+                assert!(page.contains(shown), "{shown}: {page}");
+            }
+            assert!(![ada, ana, lost].iter().any(|id| page.contains(id)), "no id on the page: {page}");
+        }
     }
 
     #[test]
