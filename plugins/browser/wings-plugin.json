@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "minWingsVersion": "0.2.138",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -244,7 +244,7 @@
       },
       {
         "name": "snapshot",
-        "description": "Reads the Browser page as a compact outline of text, headings, links, buttons and fields. Interactive elements have refs like e12, which browser__click, fill, hover, select and drag take. A select shows its options. Refs go stale when the page changes: take a new snapshot after navigating or acting. The outline is cut at 12,000 characters.",
+        "description": "Reads the Browser page as a compact outline of text, headings, links, buttons and fields. Interactive elements have refs like e12, which browser__click, fill, hover, select and drag take. A select shows its options, which browser__click chooses. Refs go stale when the page changes: take a new snapshot after navigating or acting. The outline is cut at 12,000 characters.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -252,7 +252,7 @@
       },
       {
         "name": "click",
-        "description": "Clicks the element with this ref from browser__snapshot (scrolls it into view first). Use it for links, buttons, checkboxes and radios, and browser__select for a select. Take a new snapshot after to see the result.",
+        "description": "Clicks the element with this ref from browser__snapshot (scrolls it into view first). Use it for links, buttons, checkboxes, radios and a select's options (a select itself isn't clicked). Take a new snapshot after to see the result.",
         "inputSchema": {
           "type": "object",
           "properties": {

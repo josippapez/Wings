@@ -35,7 +35,8 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
     return t.replace(/\s+/g, ' ').trim().slice(0, 80);
   }
   function texts(o) { return Array.prototype.map.call(o, function (x) { return '"' + x.text.slice(0, 100) + '"'; }); }
-  function options(e) { var n = e.options.length - 20; return texts(e.options).slice(0, 20).join(', ') + (n > 0 ? ' and ' + n + ' more' : ''); }
+  // With refs to click, as the system's menu has none of them in the page.
+  function options(e) { var n = e.options.length - 20, o = Array.prototype.slice.call(e.options, 0, 20); return texts(o).map(function (t, i) { return '[' + ref(o[i]) + '] ' + t; }).join(', ') + (n > 0 ? ' and ' + n + ' more' : ''); }
   // A select that shows its options in the system's menu, over whatever app is in front.
   function menu(e) { return !!e && e.tagName === 'SELECT' && !e.multiple && e.size < 2; }
   function snapshot(max) {
@@ -70,6 +71,13 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
     Object.getOwnPropertyDescriptor(p, 'value').set.call(e, v);
   }
   function input(e, extra) { e.dispatchEvent(new InputEvent('input', Object.assign({ bubbles: true }, extra))); e.dispatchEvent(new Event('change', { bubbles: true })); }
+  // A single select left with none chosen goes back to its first option by itself, so one is only ever chosen.
+  function choose(e, hits) {
+    if (e.multiple) Array.prototype.forEach.call(e.options, function (o) { o.selected = hits.indexOf(o) >= 0; });
+    else hits[0].selected = true;
+    input(e);
+    return 'Selected ' + texts(hits).join(', ') + ' in ' + ref(e);
+  }
   return {
     snapshot: snapshot,
     element: get,
@@ -77,7 +85,8 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
     has: function (q) { return !!((q.text && document.body.innerText.indexOf(q.text) >= 0) || (q.selector && document.querySelector(q.selector))); },
     click: function (id) {
       var e = get(id);
-      if (menu(e)) throw new Error(id + ' is a select, whose menu only the person can use: choose with browser__select, one of ' + options(e));
+      if (menu(e)) throw new Error(id + ' is a select, whose menu only the person can use: click one of its options, or choose it with browser__select: ' + options(e));
+      if (e.tagName === 'OPTION' && menu(e.closest('select'))) return choose(e.closest('select'), [e]);
       e.scrollIntoView({ block: 'center', inline: 'center' });
       var o = at(e); fire(e, ['pointerdown', 'mousedown'], o); e.focus && e.focus(); fire(e, ['pointerup', 'mouseup'], o); e.click();
       return 'Clicked ' + id;
@@ -131,7 +140,7 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
       return { plain: plain };
     },
     // Before keys that open a focused select's menu.
-    no_menu: function () { var e = document.activeElement; if (menu(e)) throw new Error('The focus is on ' + ref(e) + ', a select, and keys open its menu on the screen: choose with browser__select, one of ' + options(e)); return true; },
+    no_menu: function () { var e = document.activeElement; if (menu(e)) throw new Error('The focus is on ' + ref(e) + ', a select, and keys open its menu on the screen: click one of its options, or choose it with browser__select: ' + options(e)); return true; },
     focused: function () { this.no_menu(); var e = document.activeElement; if (!e || e === document.body) throw new Error('Nothing has focus: click or fill a field first'); return true; },
     hover: function (id) { var e = get(id); e.scrollIntoView({ block: 'center' }); fire(e, ['pointerover', 'mouseover', 'pointermove', 'mousemove'], at(e)); return 'Hovered ' + id; },
     select: function (id, wanted) {
@@ -143,11 +152,7 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
         if (!o) throw new Error('No option of ' + id + ' has the value or label "' + v + '". It has ' + options(e));
         return o;
       });
-      // A single select left with none chosen goes back to its first option by itself, so one is only ever chosen.
-      if (e.multiple) all.forEach(function (o) { o.selected = hits.indexOf(o) >= 0; });
-      else hits[0].selected = true;
-      input(e);
-      return 'Selected ' + texts(hits).join(', ') + ' in ' + id;
+      return choose(e, hits);
     },
     scroll: function (a) {
       var e = a.ref ? get(a.ref) : null;
@@ -224,9 +229,10 @@ mod tests {
     fn a_select_is_changed_only_once_every_wanted_option_is_found() {
         // One with a wrong option went back to its first one, said "Selected 1 option(s)", and told the page it had changed.
         let select = function("select: function", "scroll: function");
-        let (missing, chosen, told) = (select.find("No option of").unwrap(), select.find(".selected = ").unwrap(), select.find("input(e)").unwrap());
-        assert!(missing < chosen && chosen < told, "{select}");
-        assert!(select.contains("'Selected ' + texts(hits)"), "it names what it chose");
+        assert!(select.find("No option of").unwrap() < select.find("return choose(e, hits)").unwrap() && !select.contains(".selected ="), "{select}");
+        let choose = function("function choose", "return {");
+        assert!(choose.find(".selected = ").unwrap() < choose.find("input(e)").unwrap());
+        assert!(choose.contains("'Selected ' + texts(hits)"), "it names what it chose");
         assert!(function("fill: function", "type: function").contains("return this.select(id, [v])"), "a select is filled by the same rules");
     }
 
@@ -235,8 +241,10 @@ mod tests {
         let click = function("click: function", "fill: function");
         assert!(click.find("menu(e)").unwrap() < click.find("pointerdown").unwrap(), "a select is refused before it is pressed");
         assert!(function("no_menu: function", "focused: function").contains("if (menu(e)) throw"));
-        // What it can be set to is in the outline, so nobody has to open it to see.
+        // What it can be set to is in the outline, so nobody has to open it to see, and a click on an option chooses it.
         assert!(function("function snapshot", "function at(e)").contains("' options: ' + options(e)"));
+        assert!(function("function options", "function menu").contains("ref(o[i])"));
+        assert!(click.contains("return choose(e.closest('select'), [e])"));
     }
 
     #[test]
