@@ -9,7 +9,8 @@
 #[cfg(feature = "chat")]
 use wings_plugin::{
     host,
-    ui::{Node, button, muted, row, stack, text},
+    task,
+    ui::{Node, button, icon_button, icons, muted, row, stack, text},
 };
 
 #[cfg(feature = "chat")]
@@ -27,20 +28,23 @@ pub struct Blocked {
     pub summary: String,
     /// The message that approves it.
     pub approval: String,
-    /// Whether you allowed it.
-    pub allowed: bool,
-    /// When it was blocked (ms): the side panel lists it for `LISTED_FOR` after.
+    /// When you allowed it (ms): the side panel lists it for `LISTED_FOR` after.
+    pub allowed: Option<u64>,
+    /// You took it off the side panel's list.
+    pub dismissed: bool,
+    /// When it was blocked (ms), 0 for one of a conversation read back, which the side panel doesn't list.
     pub at: u64,
     /// The subagent that made the call, as its row in the Subagents names it; None for this chat's own.
     pub subagent: Option<String>,
 }
 
-/// How long the side panel's Recently blocked lists a block (ms). The note under the call keeps its button.
+/// How long the side panel's Recently blocked goes on listing a block you allowed (ms). One you didn't stays until you allow
+/// or dismiss it: a subagent's has its button nowhere else, and left the list while you were away.
 pub const LISTED_FOR: u64 = 5 * 60 * 1000;
 
 /// A block the classifier made on `tool` at `at` (ms), said as `notice`.
 pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
-    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: false, at, subagent: None }
+    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: None, dismissed: false, at, subagent: None }
 }
 
 /// A block the classifier made on `tool`, a call of the subagent `agent` (the description its row shows) at `at` (ms).
@@ -53,23 +57,25 @@ pub fn of_subagent(notice: &str, tool: &Tool, agent: &str, at: u64) -> Blocked {
 /// The most of a subagent's name an approval carries.
 const AGENT_NAMED: usize = 80;
 
-/// Marks block `at` allowed and gives the message that approves it, or None when it is not kept or was allowed already.
-pub fn allow_one(session: &mut Session, at: usize) -> Option<String> {
-    let blocked = session.blocked.get_mut(at).filter(|blocked| !blocked.allowed)?;
-    blocked.allowed = true;
+/// Marks block `at` allowed at `now` (ms) and gives the message that approves it, or None when it is not kept or was allowed
+/// already.
+pub fn allow_one(session: &mut Session, at: usize, now: u64) -> Option<String> {
+    let blocked = session.blocked.get_mut(at).filter(|blocked| blocked.allowed.is_none())?;
+    blocked.allowed = Some(now);
     Some(blocked.approval.clone())
 }
 
-/// The blocks the side panel lists at `now` (ms), with where each is kept: the ones from the last `LISTED_FOR`.
+/// The blocks the side panel lists at `now` (ms), with where each is kept: those you neither allowed nor dismissed, and those
+/// you allowed in the last `LISTED_FOR`.
 pub fn listed(session: &Session, now: u64) -> Vec<(usize, &Blocked)> {
-    session.blocked.iter().enumerate().filter(|(_, blocked)| now.saturating_sub(blocked.at) < LISTED_FOR).collect()
+    let open = |blocked: &Blocked| blocked.at > 0 && !blocked.dismissed && blocked.allowed.is_none_or(|at| now.saturating_sub(at) < LISTED_FOR);
+    session.blocked.iter().enumerate().filter(|(_, blocked)| open(blocked)).collect()
 }
 
 /// Keeps `blocked`, unless the same call was blocked already.
 pub fn keep(session: &mut Session, blocked: Blocked) {
     if !session.blocked.iter().any(|kept| kept.tool_id == blocked.tool_id) {
         session.blocked.push(blocked);
-        session.blocked_fresh = true;
     }
 }
 
@@ -122,18 +128,35 @@ pub fn allowed_row(what: &str, said: &str) -> Node {
 /// Sends the approval of block `at` and marks it allowed.
 fn allow(at: usize) {
     chat::write(|c, n| {
-        let approval = allow_one(&mut c.session, at)?;
+        let approval = allow_one(&mut c.session, at, host::now() as u64)?;
         let line = c.session.send(&approval, &[], host::now() as u64, n);
         c.doing = (c.session.activity(), host::now() as u64);
         Some(line)
     });
     chat::report_agent();
+    // It leaves the side panel's list once its time is up: one redraw then.
+    task::spawn(async {
+        host::sleep(LISTED_FOR as u32 + 50).await;
+        chat::with(|_| ());
+    });
+}
+
+#[cfg(feature = "chat")]
+/// The button that takes block `at` off the side panel's list.
+fn dismiss(at: usize) -> Node {
+    icon_button("Dismiss", &icons::CLOSE, move || {
+        chat::with(|c| {
+            if let Some(blocked) = c.session.blocked.get_mut(at) {
+                blocked.dismissed = true;
+            }
+        })
+    })
 }
 
 #[cfg(feature = "chat")]
 /// The button for block `at`, or "Allowed" once it is.
 fn action(at: usize, blocked: &Blocked) -> Node {
-    if blocked.allowed {
+    if blocked.allowed.is_some() {
         return muted("Allowed").prop("size", "small");
     }
     button("Allow and retry", "outline", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone())
@@ -152,14 +175,14 @@ pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
         return line;
     };
     // Allowed, the line says so after a separator, as the lines around it join their parts.
-    if c.session.blocked[at].allowed {
+    if c.session.blocked[at].allowed.is_some() {
         return muted(format!("{said} · Allowed")).prop("size", "small");
     }
     row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(line).child(action(at, &c.session.blocked[at]))
 }
 
 #[cfg(feature = "chat")]
-/// The side panel's Recently blocked, newest first, while there is any from the last `LISTED_FOR`.
+/// The side panel's Recently blocked, newest first, while there is any to list (`listed`).
 pub fn section(c: &Chat) -> Option<Node> {
     let listed = listed(&c.session, host::now() as u64);
     if listed.is_empty() {
@@ -170,7 +193,7 @@ pub fn section(c: &Chat) -> Option<Node> {
         let said = text(blocked.summary.clone()).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", format!("{}\n{}", blocked.summary, blocked.notice));
         // A subagent's block says whose it is, on a line under.
         let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
-        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(row().prop("gap", "s").prop("align", "center").child(said).child(action(at, blocked))).maybe(by)).key(format!("blocked-{at}"))
+        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(row().prop("gap", "s").prop("align", "center").child(said).child(action(at, blocked)).maybe(blocked.allowed.is_none().then(|| dismiss(at)))).maybe(by)).key(format!("blocked-{at}"))
     });
     Some(crate::view::fold(c, "blocked", format!("Recently blocked · {count}"), rows))
 }
@@ -226,19 +249,37 @@ mod tests {
         assert!(session.blocked[1].approval.contains("git push -f"));
     }
 
+    /// A block was off the list after five minutes, acted on or not: one of a subagent's could be allowed nowhere any more.
     #[test]
-    fn the_side_panel_lists_a_block_for_five_minutes_and_keeps_where_each_is() {
+    fn the_side_panel_lists_a_block_until_it_is_dismissed_or_five_minutes_after_it_is_allowed() {
         let mut session = Session::default();
         let push = tool("Bash", "git push", Detail::Command("git push".into()));
         let force = Tool { id: "t2".into(), ..tool("Bash", "git push -f", Detail::Command("git push -f".into())) };
         keep(&mut session, of("Auto mode blocked Bash: push", &push, 1_000));
         keep(&mut session, of("Auto mode blocked Bash: push", &force, 61_000));
-        let ids = |now| listed(&session, now).into_iter().map(|(at, blocked)| (at, blocked.tool_id.clone())).collect::<Vec<_>>();
-        assert_eq!(ids(1_000 + LISTED_FOR - 1), [(0, "t1".to_owned()), (1, "t2".to_owned())]);
-        assert_eq!(ids(1_000 + LISTED_FOR), [(1, "t2".to_owned())]);
-        assert!(ids(61_000 + LISTED_FOR).is_empty());
+        let ids = |session: &Session, now| listed(session, now).into_iter().map(|(at, blocked)| (at, blocked.tool_id.clone())).collect::<Vec<_>>();
+        let later = 61_000 + 20 * LISTED_FOR;
+        assert_eq!(ids(&session, later), [(0, "t1".to_owned()), (1, "t2".to_owned())], "however long ago");
+        allow_one(&mut session, 0, later);
+        assert_eq!(ids(&session, later + LISTED_FOR - 1), [(0, "t1".to_owned()), (1, "t2".to_owned())]);
+        assert_eq!(ids(&session, later + LISTED_FOR), [(1, "t2".to_owned())]);
+        session.blocked[1].dismissed = true;
+        assert!(ids(&session, later).iter().all(|(at, _)| *at == 0));
         // Gone from the list, a block is still kept, for the button under its call.
         assert_eq!(session.blocked.len(), 2);
+        assert!(allow_one(&mut session, 1, later).is_some());
+        // One of a conversation read back isn't listed: what became of it isn't known.
+        keep(&mut session, of("Auto mode blocked Bash: push", &Tool { id: "t3".into(), ..tool("Bash", "ls", Detail::Plain) }, 0));
+        assert!(ids(&session, later).iter().all(|(at, _)| *at != 2));
+    }
+
+    /// A conversation cleared kept the last one's blocks, whose approval would go to one that knows nothing of them.
+    #[test]
+    fn a_new_conversation_in_the_tab_lists_none_of_the_last_ones_blocks() {
+        let mut session = Session::default();
+        keep(&mut session, of("n", &tool("Bash", "git push", Detail::Command("git push".into())), 1_000));
+        session.reset("new");
+        assert!(listed(&session, 2_000).is_empty());
     }
 
     const AUTO: &str = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you have other tasks that don't depend on this action, continue working on those.";
@@ -269,8 +310,8 @@ mod tests {
         let (_, blocked) = listed[0];
         assert_eq!((blocked.tool_id.as_str(), blocked.subagent.as_deref(), blocked.at), ("s1", Some("Probe Vaultwarden"), 5_000));
         assert_eq!(blocked.approval, "Auto mode blocked this command in the subagent “Probe Vaultwarden”:\n\n```\ncontainer run x\n```\n\nI meant it and approve it: go ahead and retry it.");
-        // Gone from the list after its time, as the chat's own.
-        assert!(super::listed(&session, 5_000 + LISTED_FOR).is_empty());
+        // Still there much later, as the chat's own.
+        assert_eq!(super::listed(&session, 5_000 + 20 * LISTED_FOR).len(), 1);
     }
 
     #[test]
@@ -309,8 +350,8 @@ mod tests {
         let mut session = Session::default();
         let bash = tool("Bash", "ls", Detail::Command("ls".into()));
         keep(&mut session, of_subagent("n", &bash, "Probe", 1));
-        assert!(allow_one(&mut session, 0).is_some_and(|text| text.contains("the subagent “Probe”")));
-        assert!(session.blocked[0].allowed);
-        assert_eq!(allow_one(&mut session, 0), None);
+        assert!(allow_one(&mut session, 0, 7).is_some_and(|text| text.contains("the subagent “Probe”")));
+        assert_eq!(session.blocked[0].allowed, Some(7));
+        assert_eq!(allow_one(&mut session, 0, 8), None);
     }
 }

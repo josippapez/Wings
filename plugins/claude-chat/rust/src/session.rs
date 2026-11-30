@@ -488,8 +488,6 @@ pub const TASK_STOP: &str = "task-stop-";
 pub struct Session {
     /// What auto mode blocked in this chat, for "Allow and retry" (`blocked.rs`).
     pub blocked: Vec<crate::blocked::Blocked>,
-    /// Set when a block was kept, so the chat redraws once its time in Recently blocked is up (`chat.rs`).
-    pub blocked_fresh: bool,
     /// Every call Claude Code refused on this session, for the side panel's Blocked (`refused.rs`).
     pub refusals: Vec<crate::refused::Refusal>,
     /// Whether this chat is on claude.ai and in the Claude app too.
@@ -1028,6 +1026,7 @@ impl Session {
         self.creating.clear();
         self.subagents.clear();
         self.refusals.clear();
+        self.blocked.clear();
         self.agents.clear();
         self.tasks.clear();
         self.goal = None;
