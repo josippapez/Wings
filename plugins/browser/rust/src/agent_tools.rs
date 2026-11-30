@@ -22,6 +22,8 @@ const MANIFEST: &str = include_str!("../../wings-plugin.json");
 const PING_MS: u32 = 1500;
 /// Most of what a page does answers in seconds; a wait or a handoff says how long it will take.
 const OP_MS: u32 = 40_000;
+/// How long a memory snapshot may take, under the two minutes Wings gives a tool.
+const MEMORY_MS: u32 = 110_000;
 /// How long a window or tab takes to open and tell main it is there.
 const OPEN_MS: f64 = 10_000.0;
 /// The most characters of an `eval` answer.
@@ -312,6 +314,15 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             (op("navigate", &["url", "action", "ignoreCache"]), OP_MS)
         }
         "pdf" => (op("pdf", &["path", "landscape", "background", "scale", "pageRanges"]), OP_MS),
+        "logpoints" => (op("logpoints", &["points"]), OP_MS),
+        "memory" => match input["action"].as_str() {
+            Some("take") => (op("memory", &["action", "path"]), MEMORY_MS),
+            Some("compare") if has("before") && has("after") => (op("memory", &["action", "before", "after"]), MEMORY_MS),
+            Some("compare") => return Err("memory compare takes before and after, the paths of two snapshots.".into()),
+            Some("retainers") if has("path") && has("name") => (op("memory", &["action", "path", "name", "limit"]), MEMORY_MS),
+            Some("retainers") => return Err("memory retainers takes path, a snapshot's, and name, a class from its summary.".into()),
+            _ => return Err("memory takes an action of take, compare or retainers.".into()),
+        },
         "mock_network" => {
             let Some(mocks) = input.get("mocks") else { return Ok((json!({ "op": "mock_network", "mocks": null }), OP_MS)) };
             let mocks = mocks.as_array().ok_or("mocks is a list.")?.iter().map(mock).collect::<Result<Vec<_>, _>>()?;
@@ -752,7 +763,17 @@ fn present(tool: &str, input: &Value, answer: Value) -> Value {
         }
         "eval" => cut(serde_json::to_string_pretty(&answer).unwrap_or_default(), EVAL_MAX).into(),
         "console" => console_text(&answer, input).into(),
-        "performance" | "styles" => cut(serde_json::to_string_pretty(&answer).unwrap_or_default(), EVAL_MAX).into(),
+        "logpoints" => {
+            let lines: Vec<String> = answer.as_array().into_iter().flatten().map(|point| {
+                let bound = match point["bound"].as_u64().unwrap_or(0) {
+                    0 => "not loaded yet, it starts when the script loads".to_owned(),
+                    n => format!("set at {n} place(s)"),
+                };
+                format!("{}:{} logs {} ({bound})", text(point, "url"), point["line"], text(point, "expression"))
+            }).collect();
+            if lines.is_empty() { "No logpoints in your tab.".into() } else { format!("{}\nTheir output is in console.", lines.join("\n")).into() }
+        }
+        "performance" | "styles" | "memory" => cut(serde_json::to_string_pretty(&answer).unwrap_or_default(), EVAL_MAX).into(),
         "emulate" => format!("Emulating now: {answer}").into(),
         "pdf" => format!("Saved a PDF of the page ({} bytes) to {}.", answer["bytes"].as_u64().unwrap_or(0), text(&answer, "path")).into(),
         "mock_network" => {
@@ -1049,6 +1070,21 @@ mod tests {
         );
         assert_eq!(op_for("mock_network", &json!({ "mocks": [] })).unwrap().0["mocks"], json!([]), "an empty list removes them all");
         assert!(op_for("mock_network", &json!({ "mocks": [{ "body": "x" }] })).is_err() && op_for("mock_network", &json!({ "mocks": "x" })).is_err());
+    }
+
+    /// The debugger's tools, as the page takes them.
+    #[test]
+    fn logpoints_and_memory_are_sent_as_the_page_takes_them() {
+        let points = json!([{ "url": "app.js", "line": 12, "expression": "user.id" }]);
+        assert_eq!(given("logpoints", json!({ "points": points })), json!({ "op": "logpoints", "points": points }));
+        assert_eq!(op_for("logpoints", &json!({})).unwrap().0["points"], Value::Null, "none given lists them");
+        assert_eq!(given("memory", json!({ "action": "take" })), json!({ "op": "memory", "action": "take" }));
+        assert_eq!(given("memory", json!({ "action": "compare", "before": "/tmp/x/a", "after": "/tmp/x/b" })), json!({ "op": "memory", "action": "compare", "before": "/tmp/x/a", "after": "/tmp/x/b" }));
+        assert_eq!(given("memory", json!({ "action": "retainers", "path": "/tmp/x/a", "name": "Row", "limit": 2 }))["name"], "Row");
+        for refused in [json!({}), json!({ "action": "compare", "before": "/tmp/x/a" }), json!({ "action": "retainers", "path": "/tmp/x/a" }), json!({ "action": "query" })] {
+            assert!(op_for("memory", &refused).is_err(), "{refused}");
+        }
+        assert!(op_for("memory", &json!({ "action": "take" })).unwrap().1 > OP_MS);
     }
 
     /// What a tool sends its page, without the fields it wasn't given.
@@ -1449,7 +1485,7 @@ mod tests {
             assert_eq!(wings_plugin::tools::check(&find(tool)["inputSchema"], &sample, "", tool), Ok(()), "{tool}");
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));
-        assert_eq!(manifest["minWingsVersion"], "0.2.144");
+        assert_eq!(manifest["minWingsVersion"], "0.2.145");
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.chars().count() <= 500 && instructions.contains("upload") && instructions.contains("recording") && instructions.contains("/tmp") && instructions.contains("demonstrate"), "{instructions}");
         // The tools are checked against their schema before they run, so the schema's own limits match the ones main checks.

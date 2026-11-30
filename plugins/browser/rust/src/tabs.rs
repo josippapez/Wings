@@ -49,6 +49,8 @@ pub struct Tab {
     pub emulated: Option<Value>,
     /// How many fake responses an agent set for the tab (`mock_network`), which its notice tells the person.
     pub mocked: usize,
+    /// How many logpoints an agent set for the tab (`logpoints`), told there too.
+    pub logged: usize,
     /// The address of the last window its page opened by itself, which wasn't opened.
     pub blocked: Option<String>,
     /// The text of the find bar while it is open under the toolbar, and how often the bar or the address field was asked
@@ -70,6 +72,7 @@ impl Tab {
             loads: 0,
             emulated: None,
             mocked: 0,
+            logged: 0,
             typed: None,
             history: Vec::new(),
             store: false,

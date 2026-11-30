@@ -1,8 +1,8 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.9.0",
-  "minWingsVersion": "0.2.144",
+  "version": "0.10.0",
+  "minWingsVersion": "0.2.145",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
   "api": 1,
@@ -1108,6 +1108,105 @@
               }
             }
           }
+        }
+      },
+      {
+        "name": "logpoints",
+        "description": "Logs an expression each time a line of your tab's page runs, without pausing it or changing the source; the output is in browser__console. A list replaces the logpoints before it, an empty list removes them all, and none lists them. They hold while the tab stays on the site they were set on, after a reload once the page has loaded (what runs as it loads isn't logged), and come off when the page shows a password, card or one-time-code field, on a site with imported sign-ins, and before handoff and demonstrate. The person sees that the tab has them. Chromium engine only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "points": {
+              "type": "array",
+              "maxItems": 20,
+              "description": "The logpoints.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "description": "The script's address, or how it ends after a /, like app.js: as browser__network or a stack in browser__console gives it."
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000000,
+                    "description": "Its line, from 1."
+                  },
+                  "column": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000000,
+                    "description": "Its column, from 1, for a line with several statements."
+                  },
+                  "expression": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "JavaScript on one line, with what is in scope there, like items.length."
+                  }
+                },
+                "required": [
+                  "url",
+                  "line",
+                  "expression"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "memory",
+        "description": "Finds what your tab's page keeps in memory. take saves a heap snapshot and sums it up by class; compare says which classes grew between two snapshots (take one, do what you suspect leaks, take another); retainers says what keeps objects of a class alive, from the roots. It names classes and properties, and neither it nor the saved file holds any text of the page. Refused on a page that has shown a password, card or one-time-code field. Chromium engine only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "take",
+                "compare",
+                "retainers"
+              ],
+              "description": "What to do."
+            },
+            "path": {
+              "type": "string",
+              "maxLength": 1000,
+              "minLength": 1,
+              "description": "take: where to save it, as browser__pdf's path; with the screenshots when left out. retainers: the snapshot to read."
+            },
+            "before": {
+              "type": "string",
+              "maxLength": 1000,
+              "minLength": 1,
+              "description": "compare: the earlier snapshot."
+            },
+            "after": {
+              "type": "string",
+              "maxLength": 1000,
+              "minLength": 1,
+              "description": "compare: the later snapshot."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "retainers: a class from a summary."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "description": "retainers: how many objects. Default 3."
+            }
+          },
+          "required": [
+            "action"
+          ]
         }
       },
       {

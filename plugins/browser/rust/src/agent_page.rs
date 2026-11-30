@@ -210,14 +210,25 @@ pub fn closed(tokens: &[u64]) {
     }
 }
 
+/// What a command answers that got no answer in time. It may still be carried out.
+const SLOW: &str = "The page took too long to answer. It may be busy loading: wait_for it, then try again.";
+
+/// How long a memory snapshot may take: a big page's is hundreds of MB.
+const MEMORY_MS: u32 = 100_000;
+
 /// Sends a tab's view a command made from its token and waits for what it answers.
 async fn command(tab: &str, make: impl FnOnce(u64) -> Value) -> Result<Value, String> {
+    command_in(RESULT_MS, tab, make).await
+}
+
+/// `command` that waits `ms` for its answer.
+async fn command_in(ms: u32, tab: &str, make: impl FnOnce(u64) -> Value) -> Result<Value, String> {
     let (sender, receiver) = oneshot();
     let token = with(|page| page.tabs.run(tab, make)).ok_or("That tab is closed.")?;
     agent(|agent| agent.waiting.insert(token, (tab.to_owned(), sender)));
-    let answer = within(RESULT_MS, receiver).await;
+    let answer = within(ms, receiver).await;
     agent(|agent| agent.waiting.remove(&token));
-    answer.ok_or("The page took too long to answer. It may be busy loading: wait_for it, then try again.")?.ok_or_else(|| "The page closed before it answered.".to_owned())?
+    answer.ok_or(SLOW)?.ok_or_else(|| "The page closed before it answered.".to_owned())?
 }
 
 /// Runs a call of the JavaScript helper in the tab's isolated world.
@@ -732,22 +743,48 @@ async fn resize(size: Option<(f64, f64)>) -> Result<Value, String> {
     host::resize_window(width, height).await
 }
 
-/// Asks the person for a step (a sign-in, a captcha) in a banner on the page, and waits for them to press Done. It needs the
-/// person, so the agent's tab comes forward.
-/// Takes an agent's fake responses off its tab before the person works in it (`handoff`, `demonstrate`): a page they sign in
-/// to runs as the site sent it. Nothing is asked of them when that fails.
-async fn unmock(tab: &str) -> Result<(), String> {
-    if with(|page| page.tabs.get(tab).is_none_or(|tab| tab.mocked == 0)) {
-        return Ok(());
+/// Sends the tab's fake responses or logpoints (`list`, null to list them) and counts those on it. They count from before they
+/// are asked for, and still do when no answer came: a page kept busy answers late, and what is put on it then has to come off
+/// before the person works there (`as_sent`).
+async fn put_on(tab: &str, action: &str, key: &str, list: &Value, count: impl Fn(&mut crate::tabs::Tab) -> &mut usize) -> Result<Value, String> {
+    let set = |n: usize| with(|page| page.tabs.get_mut(tab).map(|tab| std::mem::replace(count(tab), n)));
+    let before = with(|page| page.tabs.get_mut(tab).map_or(0, |tab| *count(tab)));
+    set(before.max(list.as_array().map_or(0, Vec::len)));
+    let now = command(tab, |token| {
+        let mut ask = json!({ "action": action, "token": token });
+        ask[key] = list.clone();
+        ask
+    })
+    .await;
+    match &now {
+        Ok(now) => drop(set(now.as_array().map_or(0, Vec::len))),
+        Err(why) if why == SLOW => {}
+        Err(_) => drop(set(before)),
     }
-    command(tab, |token| json!({ "action": "mock", "mocks": [], "token": token })).await.map_err(|why| format!("The tab's fake responses couldn't be taken off, so nothing was asked of the person: {why}"))?;
-    with(|page| page.tabs.get_mut(tab).into_iter().for_each(|tab| tab.mocked = 0));
+    now
+}
+
+/// Takes an agent's fake responses and logpoints off its tab before the person works in it (`handoff`, `demonstrate`): a
+/// page they sign in to runs as the site sent it. Nothing is asked of them when that fails.
+async fn as_sent(tab: &str) -> Result<(), String> {
+    let (mocked, logged) = with(|page| page.tabs.get(tab).map_or((0, 0), |tab| (tab.mocked, tab.logged)));
+    let off = |what: &'static str| move |why| format!("The tab's {what} couldn't be taken off, so nothing was asked of the person: {why}");
+    if mocked > 0 {
+        command(tab, |token| json!({ "action": "mock", "mocks": [], "token": token })).await.map_err(off("fake responses"))?;
+        with(|page| page.tabs.get_mut(tab).into_iter().for_each(|tab| tab.mocked = 0));
+    }
+    if logged > 0 {
+        command(tab, |token| json!({ "action": "logpoints", "points": [], "token": token })).await.map_err(off("logpoints"))?;
+        with(|page| page.tabs.get_mut(tab).into_iter().for_each(|tab| tab.logged = 0));
+    }
     Ok(())
 }
 
+/// Asks the person for a step (a sign-in, a captcha) in a banner on the page, and waits for them to press Done. It needs the
+/// person, so the agent's tab comes forward.
 async fn handoff(tab: &str, op: &Value, key: &str, name: &str) -> Result<Value, String> {
     let message = text(op, "message")?.to_owned();
-    unmock(tab).await?;
+    as_sent(tab).await?;
     let (done, receiver) = oneshot();
     with(|page| page.tabs.activate(tab));
     tabs_changed();
@@ -870,13 +907,15 @@ pub async fn run(op: Value) -> Result<Value, String> {
         })
         .await,
         "mock_network" if key.is_empty() => Err("mock_network is for an agent's own tab, not the person's.".into()),
-        "mock_network" => {
-            let now = command(&tab, |token| json!({ "action": "mock", "mocks": op["mocks"], "token": token })).await;
-            if let Ok(now) = &now {
-                let count = now.as_array().map_or(0, Vec::len);
-                with(|page| page.tabs.get_mut(&tab).into_iter().for_each(|tab| tab.mocked = count));
-            }
-            now
+        "mock_network" => put_on(&tab, "mock", "mocks", &op["mocks"], |tab| &mut tab.mocked).await,
+        "logpoints" if key.is_empty() => Err("logpoints is for an agent's own tab, not the person's.".into()),
+        "logpoints" => put_on(&tab, "logpoints", "points", &op["points"], |tab| &mut tab.logged).await,
+        "memory" if key.is_empty() => Err("memory is for an agent's own tab, not the person's.".into()),
+        "memory" => {
+            command_in(MEMORY_MS, &tab, |token| {
+                json!({ "action": "memory", "do": op["action"], "path": op["path"], "before": op["before"], "after": op["after"], "name": op["name"], "limit": op["limit"], "token": token })
+            })
+            .await
         }
         "emulate" if key.is_empty() => Err("emulate is for an agent's own tab, not the person's.".into()),
         "emulate" => {
@@ -939,7 +978,7 @@ async fn demonstrate(tab: &str, op: &Value, name: &str) -> Result<Value, String>
     if agent(|agent| agent.demo.is_some()) {
         return Err("The person is already showing something in this page: try again once they have pressed Done.".into());
     }
-    unmock(tab).await?;
+    as_sent(tab).await?;
     let limit = op["timeout_ms"].as_f64().unwrap_or(600_000.0);
     let url_of = || with(|page| page.tabs.get(tab).map(|tab| agent_url(&tab.state)));
     let mut recorder = Recorder::new(&url_of().unwrap_or_default());
@@ -1843,6 +1882,28 @@ mod tests {
         assert!(handoff_banner().is_none(), "not before they are off");
         answer_last("t2", json!([]));
         assert!(handoff_banner().is_some() && with(|page| page.tabs.get("t2").unwrap().mocked) == 0);
+        done();
+        testing::settle();
+        assert!(asked.borrow().clone().unwrap().is_ok());
+        // So do its logpoints, which run the agent's code in the page.
+        run_op(json!({ "op": "logpoints", "points": [{ "url": "app.js", "line": 3, "expression": "x" }], "caller": caller.clone() }));
+        answer_last("t2", json!([{ "url": "app.js", "line": 3, "expression": "x", "bound": 1 }]));
+        assert_eq!(with(|page| page.tabs.get("t2").unwrap().logged), 1);
+        let asked = run_op(json!({ "op": "handoff", "message": "Sign in", "timeout_ms": 5000, "caller": caller.clone() }));
+        assert_eq!((last_command("t2")["action"].clone(), last_command("t2")["points"].clone(), handoff_banner().is_none()), (json!("logpoints"), json!([]), true));
+        answer_last("t2", json!([]));
+        assert!(handoff_banner().is_some() && with(|page| page.tabs.get("t2").unwrap().logged) == 0);
+        done();
+        testing::settle();
+        assert!(asked.borrow().clone().unwrap().is_ok());
+        // A page kept busy past the wait may put them on later: they come off all the same.
+        let late = run_op(json!({ "op": "logpoints", "points": [{ "url": "app.js", "line": 3, "expression": "x" }], "caller": caller.clone() }));
+        testing::fire_timers();
+        testing::settle();
+        assert_eq!(late.borrow().clone(), Some(Err(SLOW.into())));
+        let asked = run_op(json!({ "op": "handoff", "message": "Sign in", "timeout_ms": 5000, "caller": caller.clone() }));
+        assert_eq!((last_command("t2")["points"].clone(), handoff_banner().is_none()), (json!([]), true));
+        answer_last("t2", json!([]));
         done();
         testing::settle();
         assert!(asked.borrow().clone().unwrap().is_ok());

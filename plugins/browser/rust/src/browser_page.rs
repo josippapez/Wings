@@ -491,16 +491,18 @@ fn inset(key: &str, notice: Node) -> Node {
 
 /// That an agent has the tab emulate a phone, dark mode or no network, and Reset: without it the person saw a page that was
 /// small or offline with nothing to say why.
-fn emulated_notice(id: &str, set: &Value, mocked: usize) -> Node {
+fn emulated_notice(id: &str, set: &Value, mocked: usize, logged: usize) -> Node {
     let id = id.to_owned();
-    let words = text(format!("An agent changed how this tab shows its page: {}.", emulated_words(set, mocked)));
+    let words = text(format!("An agent changed how this tab shows its page: {}.", emulated_words(set, mocked, logged)));
     let reset = button("Reset", "secondary", false, move || {
         with(|page| drop(page.tabs.run(&id, |token| json!({ "action": "emulate", "set": { "reset": true }, "token": token }))));
         with(|page| page.tabs.run(&id, |token| json!({ "action": "mock", "mocks": [], "token": token })));
+        with(|page| page.tabs.run(&id, |token| json!({ "action": "logpoints", "points": [], "token": token })));
         with(|page| {
             page.tabs.get_mut(&id).into_iter().for_each(|tab| {
                 tab.emulated = None;
                 tab.mocked = 0;
+                tab.logged = 0;
             })
         });
     });
@@ -508,7 +510,7 @@ fn emulated_notice(id: &str, set: &Value, mocked: usize) -> Node {
 }
 
 /// What is emulated, in words: a size, dark mode, a network.
-fn emulated_words(set: &Value, mocked: usize) -> String {
+fn emulated_words(set: &Value, mocked: usize, logged: usize) -> String {
     let mut words = Vec::new();
     if let Some(view) = set["viewport"].as_object() {
         let kind = if view.get("mobile") == Some(&json!(true)) { " as on a phone" } else { "" };
@@ -532,6 +534,11 @@ fn emulated_words(set: &Value, mocked: usize) -> String {
         0 => {}
         1 => words.push("fake responses for 1 address pattern".into()),
         n => words.push(format!("fake responses for {n} address patterns")),
+    }
+    match logged {
+        0 => {}
+        1 => words.push("logs at 1 line of its code".into()),
+        n => words.push(format!("logs at {n} lines of its code")),
     }
     words.join(", ")
 }
@@ -1015,7 +1022,7 @@ fn view() -> Vec<Node> {
             find_bar(tab),
             problem.map(|problem| inset("problem", notice("danger", problem))),
             tab.added.as_deref().map(|added| inset("added", notice("success", added))),
-            (tab.emulated.is_some() || tab.mocked > 0).then(|| inset("emulated", emulated_notice(&tab.id, tab.emulated.as_ref().unwrap_or(&Value::Null), tab.mocked))),
+            (tab.emulated.is_some() || tab.mocked + tab.logged > 0).then(|| inset("emulated", emulated_notice(&tab.id, tab.emulated.as_ref().unwrap_or(&Value::Null), tab.mocked, tab.logged))),
             agent_page::handoff_banner(),
         ];
         let cleared = page.cleared.as_ref().map(|(tone, words)| toast(tone, words.as_str(), || with(|page| page.cleared = None)).key("cleared"));
@@ -1095,11 +1102,11 @@ mod tests {
     /// An extension's badge, or any other change of the view's state, ended the wait for a load that hadn't begun.
     #[test]
     fn what_a_tab_emulates_is_said_in_words() {
-        assert_eq!(emulated_words(&json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "offline", "cpu": 4 }), 0), "390x844 as on a phone, colors dark, network offline, CPU 4x slower");
-        assert_eq!(emulated_words(&json!({ "viewport": { "width": 800, "height": 600, "mobile": false }, "userAgent": "X" }), 0), "800x600, another user agent");
+        assert_eq!(emulated_words(&json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "offline", "cpu": 4 }), 0, 0), "390x844 as on a phone, colors dark, network offline, CPU 4x slower");
+        assert_eq!(emulated_words(&json!({ "viewport": { "width": 800, "height": 600, "mobile": false }, "userAgent": "X" }), 0, 0), "800x600, another user agent");
         // A fake location and fake responses are told too: the page shows what isn't so.
-        assert_eq!(emulated_words(&json!({ "geolocation": { "latitude": 48.8584, "longitude": 2.2945, "accuracy": 10 } }), 2), "location 48.8584, 2.2945, fake responses for 2 address patterns");
-        assert_eq!(emulated_words(&Value::Null, 1), "fake responses for 1 address pattern");
+        assert_eq!(emulated_words(&json!({ "geolocation": { "latitude": 48.8584, "longitude": 2.2945, "accuracy": 10 } }), 2, 0), "location 48.8584, 2.2945, fake responses for 2 address patterns");
+        assert_eq!(emulated_words(&Value::Null, 1, 3), "fake responses for 1 address pattern, logs at 3 lines of its code");
     }
 
     #[test]
