@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 pub const LONGEST: u32 = 1600;
 /// The most on a whole page's, whose text `LONGEST` would leave unreadable.
 pub const LONGEST_PAGE: u32 = 8000;
-/// The snapshots kept in a folder: the oldest go past this.
-const KEPT: usize = 20;
+/// The snapshots, and the PDFs, kept in a folder: the oldest go past this.
+pub const KEPT: usize = 20;
 
 /// Saves `png` in `dir`, scaled down to `longest` pixels on its long side if it is bigger: `{ path, width, height }`.
 pub fn save(dir: &Path, png: &[u8], longest: u32) -> Result<Value, String> {
@@ -26,7 +26,7 @@ pub fn save(dir: &Path, png: &[u8], longest: u32) -> Result<Value, String> {
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let path = dir.join(name("png"));
     image.save_with_format(&path, image::ImageFormat::Png).map_err(|error| error.to_string())?;
-    prune(dir, "png");
+    prune(dir, "png", KEPT);
     Ok(json!({ "path": path, "width": image.width(), "height": image.height() }))
 }
 
@@ -39,15 +39,15 @@ pub fn name(extension: &str) -> String {
     format!("{now}x{next}.{extension}")
 }
 
-/// Keeps the newest `KEPT` files of `extension` Wings named (`name`) in `dir`, and every file an agent named there (a
+/// Keeps the newest `kept` files of `extension` Wings named (`name`) in `dir`, and every file an agent named there (a
 /// `snapshot`'s `path`): twenty of those, whose names sort after the times, had the snapshot just saved removed.
-pub fn prune(dir: &Path, extension: &str) {
+pub fn prune(dir: &Path, extension: &str, kept: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let ours = |path: &Path| path.extension().is_some_and(|ext| ext == extension) && path.file_stem().is_some_and(|stem| stem.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit() || byte == b'x'));
     let mut shots: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| ours(path)).collect();
     // Named by the time they were taken, so their names sort oldest first.
     shots.sort();
-    let extra = shots.len().saturating_sub(KEPT);
+    let extra = shots.len().saturating_sub(kept);
     for old in &shots[..extra] {
         let _ = std::fs::remove_file(old);
     }
@@ -130,7 +130,7 @@ mod tests {
         for name in &names {
             std::fs::write(shots.join(name), b"%PDF").unwrap();
         }
-        prune(&shots, "pdf");
+        prune(&shots, "pdf", KEPT);
         let pdfs: Vec<String> = std::fs::read_dir(&shots).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".pdf")).collect();
         assert_eq!(pdfs.len(), KEPT + 1, "the newest, and the one an agent named");
         assert!(pdfs.contains(&"report.pdf".to_owned()) && pdfs.contains(names.last().unwrap()) && !pdfs.contains(&names[0]));

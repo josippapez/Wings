@@ -5,7 +5,8 @@
 //! - [`page`]: one web view, its browser and what it tells its page.
 //! - [`devtools`] and [`agent`]: the page's own DevTools channel, and a plugin's scripts, pictures and logs over it;
 //!   [`emulate`] and [`styles`]: what its `emulate` settings are to the protocol, and what it answers of an element's styles;
-//!   [`mock`]: the fake responses a `mock` command sets, and how each paused request is answered.
+//!   [`mock`]: the fake responses a `mock` command sets, and how each paused request is answered; [`logpoint`]: the logpoints
+//!   of a `logpoints` command, and which scripts each is in.
 //! - [`runtime`]: starting CEF for the first page, its work, and closing it as Wings quits; [`homes`]: each profile's data
 //!   in a folder of its own.
 //! - [`extensions`]: the profile's extensions, their buttons and popups.
@@ -23,6 +24,7 @@ mod focus;
 mod homes;
 mod input;
 pub mod keys;
+mod logpoint;
 mod mock;
 mod net;
 pub mod page;

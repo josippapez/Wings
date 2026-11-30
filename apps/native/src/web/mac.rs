@@ -872,7 +872,7 @@ impl Native for WebPage {
                 WebGo::Certificate { .. } | WebGo::Find { .. } | WebGo::StopFind | WebGo::Zoom(_) | WebGo::Inspect => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
-                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) | WebGo::Emulate(_) | WebGo::Styles { .. } | WebGo::Pdf(_) | WebGo::Mock(_) => {
+                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) | WebGo::Emulate(_) | WebGo::Styles { .. } | WebGo::Pdf(_) | WebGo::Mock(_) | WebGo::Logpoints(_) | WebGo::Memory(_) => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
                 // Done by `views::update`, whichever engine wrote the file.

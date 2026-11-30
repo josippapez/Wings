@@ -107,7 +107,7 @@ pub enum Incoming {
 
 /// The events a page follows (`Shared::devtools`): any other is left unread. The `Network` events, which come for every
 /// request, are handed on unread to a thread of their own (`net::EVENTS`), and the page never hears of them.
-const FOLLOWED: [&str; 11] = [
+const FOLLOWED: [&str; 13] = [
     "Runtime.executionContextCreated",
     "Runtime.executionContextDestroyed",
     "Runtime.executionContextsCleared",
@@ -121,7 +121,13 @@ const FOLLOWED: [&str; 11] = [
     "CSS.styleSheetAdded",
     // Only while a `mock` command has fake responses in force (`agent::mock`), each waiting for its answer.
     "Fetch.requestPaused",
+    // Only while a `logpoints` command has some in force (`agent::logpoints`).
+    "Debugger.scriptParsed",
+    "Debugger.paused",
 ];
+
+/// A part of a memory snapshot, about a megabyte, handed on unread to the thread that writes it (`agent::feed_heap`).
+const HEAP_CHUNK: &[u8] = b"HeapProfiler.addHeapSnapshotChunk";
 
 /// The name of the event `message` is, read from its first bytes, before any of it is parsed: none for an answer, or for
 /// one written another way than Chromium writes it.
@@ -164,6 +170,8 @@ wrap_dev_tools_message_observer! {
             if let Some(message) = message {
                 if event_name(message).is_some_and(|name| super::net::EVENTS.iter().any(|event| event.as_bytes() == name)) {
                     super::agent::feed_net(&page, message);
+                } else if event_name(message) == Some(HEAP_CHUNK) {
+                    super::agent::feed_heap(&page, message);
                 } else if let Some(incoming) = parse(message) {
                     page.devtools(incoming);
                 }
@@ -225,6 +233,13 @@ mod tests {
         assert!(matches!(parse(br#"{"method":"Runtime.exceptionThrown","params":{}}"#), Some(Incoming::Event { .. })));
         // A request paused for a fake response waits until the page answers it.
         assert!(matches!(parse(br#"{"method":"Fetch.requestPaused","params":{"requestId":"interception-job-1.0"}}"#), Some(Incoming::Event { .. })));
+        // A script logpoints may be in, and a pause that nothing may leave the page in.
+        for event in ["Debugger.scriptParsed", "Debugger.paused"] {
+            assert!(matches!(parse(format!(r#"{{"method":"{event}","params":{{}}}}"#).as_bytes()), Some(Incoming::Event { .. })), "{event}");
+        }
+        // A part of a memory snapshot is never parsed here.
+        let chunk = br#"{"method":"HeapProfiler.addHeapSnapshotChunk","params":{"chunk":"{"}}"#;
+        assert_eq!((event_name(chunk), parse(chunk)), (Some(HEAP_CHUNK), None));
         assert_eq!(parse(br#"{"method":"Network.requestWillBeSent","params":{"requestId":"1"}}"#), None);
         for event in super::super::net::EVENTS {
             assert_eq!(event_name(format!(r#"{{"method":"{event}","params":{{}}}}"#).as_bytes()), Some(event.as_bytes()));

@@ -100,6 +100,8 @@ pub fn import(profile: &Profile, keep_data: bool, keep_signins: bool, cookies: &
     if let Err(why) = crate::web::note_imported(&profile.dir, cookies.iter().map(|cookie| cookie.domain.clone())) {
         return done(Err(why));
     }
+    // A tab may be on one of them, with what agents have on it.
+    super::page::tell_all(profile);
     let made: Vec<Made> = cookies.iter().filter_map(|cookie| made(cookie, keep_signins)).collect();
     // Chromium does its work while one is waiting, as while a page is open.
     runtime::opened();

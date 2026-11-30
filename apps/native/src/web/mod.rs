@@ -18,6 +18,8 @@ pub mod diff;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod guard;
 #[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod heap;
+#[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod record;
 pub mod policy;
 pub mod prompts;
@@ -84,20 +86,25 @@ pub struct Confirm {
 /// one committed, or the dialog's own frame), and waits while a new page is on its way (`settled`), as it would act on
 /// whichever page is there when it runs. Each command is named here, so a new one has to say which it is.
 pub fn gate(go: &crate::page::tree::WebGo, scripts: bool, imported: bool, settled: bool) -> Result<(), &'static str> {
-    use crate::page::tree::{WebGo, WebRecord};
+    use crate::page::tree::{WebGo, WebMemory, WebRecord};
     match go {
         WebGo::Load(_) | WebGo::Back | WebGo::Forward | WebGo::Reload { .. } | WebGo::Stop => Ok(()),
-        // A PDF shows what the page holds, as a picture does.
-        WebGo::Eval { .. } | WebGo::Snapshot(_) | WebGo::Pdf(_) | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
+        // A PDF shows what the page holds, as a picture does, and a memory snapshot is made of it.
+        WebGo::Eval { .. } | WebGo::Snapshot(_) | WebGo::Pdf(_) | WebGo::Memory(WebMemory::Take { .. }) | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
             (true, false, true) => Ok(()),
         },
-        // Files in the page, a picture compared, a recording, what it is told it shows on, fake responses, its styles: they
-        // read or act on the page as a script does. A recording runs on through the pages it moves to, so asking after it,
-        // or ending it, needs nothing of the page it is on.
-        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Emulate(_) | WebGo::Mock(_) | WebGo::Styles { .. } | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
+        // What an agent has on the tab comes off, and is told, whatever page it is on and while that loads: the person isn't
+        // asked for anything while it is on.
+        WebGo::Mock(list) | WebGo::Logpoints(list) if list.as_ref().is_none_or(Vec::is_empty) => if scripts { Ok(()) } else { Err(NO_SCRIPTS) },
+        // What is read of memory snapshots is read of their files.
+        WebGo::Memory(WebMemory::Compare { .. } | WebMemory::Retainers { .. }) => if scripts { Ok(()) } else { Err(NO_SCRIPTS) },
+        // Files in the page, a picture compared, a recording, what it is told it shows on, fake responses, logpoints, its
+        // styles: they read or act on the page as a script does. A recording runs on through the pages it moves to, so asking
+        // after it, or ending it, needs nothing of the page it is on.
+        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Emulate(_) | WebGo::Mock(_) | WebGo::Logpoints(_) | WebGo::Styles { .. } | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
@@ -129,7 +136,7 @@ pub fn needs_click(go: &crate::page::tree::WebGo) -> bool {
 pub const NO_CLICK: &str = "A page can do that only right after you click or type in it: an extension's button, a certificate choice, the inspector";
 
 /// What WebKit says to a command only Chromium does (`upload`, `screenshotDiff`, `record`, `input`, `network`, `emulate`,
-/// `styles`, `pdf`, `mock`, and a `snapshot` of more than what shows or with a `path`).
+/// `styles`, `pdf`, `mock`, `logpoints`, `memory`, and a `snapshot` of more than what shows or with a `path`).
 pub const NEEDS_CHROMIUM: &str = "This needs the Chromium engine: turn it on in Browser settings.";
 
 /// Why one didn't run while a page loads.
@@ -611,6 +618,7 @@ mod tests {
             WebGo::Snapshot(Default::default()),
             WebGo::Snapshot(crate::page::tree::WebShot { full_page: true, path: Some("/tmp/x/a.png".into()), ..Default::default() }),
             WebGo::Pdf(crate::page::tree::WebPdf { path: None, landscape: false, background: false, scale: 1.0, page_ranges: None }),
+            WebGo::Memory(crate::page::tree::WebMemory::Take { path: None }),
             WebGo::Logs,
             WebGo::Dialog { accept: true, text: None },
             WebGo::Network(Default::default()),
@@ -640,8 +648,8 @@ mod tests {
             WebGo::Record(WebRecord::Start { path: "/tmp/a.mp4".into(), fps: 30, max_ms: 1000 }),
             WebGo::Input(vec![crate::page::tree::WebInput::Text("a".into())]),
             WebGo::Emulate(serde_json::json!({ "colorScheme": "dark" }).as_object().unwrap().clone()),
-            WebGo::Mock(None),
-            WebGo::Mock(Some(vec![])),
+            WebGo::Mock(Some(vec![Default::default()])),
+            WebGo::Logpoints(Some(vec![Default::default()])),
             WebGo::Styles { reference: "e1".into(), properties: vec![] },
         ];
         for go in &acts {
@@ -655,6 +663,26 @@ mod tests {
             let go = WebGo::Record(record);
             assert_eq!(gate(&go, false, false, true), Err(NO_SCRIPTS), "{go:?}");
             assert_eq!(gate(&go, true, true, false), Ok(()), "{go:?}");
+        }
+    }
+
+    /// A page that was loading kept an agent's fake responses on, and the person was asked for nothing: what comes off does so
+    /// on any page, and what is read of files already saved needs none.
+    #[test]
+    fn what_an_agent_has_on_a_tab_comes_off_on_any_page_and_saved_snapshots_are_read_on_any() {
+        use crate::page::tree::{WebGo, WebMemory};
+        let gos = [
+            WebGo::Mock(None),
+            WebGo::Mock(Some(vec![])),
+            WebGo::Logpoints(None),
+            WebGo::Logpoints(Some(vec![])),
+            WebGo::Memory(WebMemory::Compare { before: "a".into(), after: "b".into() }),
+            WebGo::Memory(WebMemory::Retainers { path: "a".into(), name: "Row".into(), limit: 3 }),
+        ];
+        for go in gos {
+            assert_eq!(gate(&go, false, false, true), Err(NO_SCRIPTS), "{go:?}");
+            assert_eq!(gate(&go, true, true, false), Ok(()), "{go:?}");
+            assert!(!needs_click(&go));
         }
     }
 

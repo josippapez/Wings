@@ -659,12 +659,21 @@ impl Shared {
         let imported = crate::web::holds_imported(&self.web_dir, &committed);
         let (imported, settled) = match go {
             WebGo::Dialog { .. } => (imported || dialog.is_some_and(|site| crate::web::holds_imported_host(&self.web_dir, site)), true),
-            _ => {
-                let now = self.now.borrow();
-                (imported, !now.loading && crate::web::origin(&committed) == crate::web::origin(&now.url))
-            }
+            _ => (imported, self.settled()),
         };
         crate::web::gate(go, self.scripts, imported, settled)
+    }
+
+    /// Whether the document committed is the one that shows, with no other on its way.
+    pub(super) fn settled(&self) -> bool {
+        let now = self.now.borrow();
+        !now.loading && crate::web::origin(&self.committed.borrow()) == crate::web::origin(&now.url)
+    }
+
+    /// Has it show `url`, loaded.
+    #[cfg(test)]
+    pub(super) fn settle(&self, url: &str) {
+        self.now.replace(Now { url: url.to_owned(), loading: false, ..Now::default() });
     }
 
     fn go(&self, go: &WebGo, token: u64) {
@@ -719,6 +728,8 @@ impl Shared {
             WebGo::Styles { reference, properties } => agent::styles(self, reference, properties, token),
             WebGo::Pdf(wanted) => agent::pdf(self, wanted, token),
             WebGo::Mock(mocks) => agent::mock(self, mocks.as_deref(), token),
+            WebGo::Logpoints(points) => agent::logpoints(self, points.as_deref(), token),
+            WebGo::Memory(wanted) => agent::memory(self, wanted, token),
             // Done by `views::update`, whichever engine wrote the file.
             WebGo::Download { .. } => {}
             WebGo::Certificate { proceed } => {
@@ -873,6 +884,8 @@ impl Shared {
     pub(super) fn tell(&self) {
         let now = self.now.borrow().clone();
         let imported = crate::web::holds_imported(&self.web_dir, &self.committed.borrow());
+        // The site may have become one while the page is on it.
+        agent::hold_logpoints(self);
         let extensions = if self.keep_data { super::extensions::buttons(&self.profile, imported, &now.url) } else { Vec::new() };
         let state = State {
             url: now.url,
@@ -977,8 +990,9 @@ impl Shared {
     }
 
     /// The main frame committed a new document at `url`.
-    fn committed(&self, url: String) {
-        if self.chain_tainted.replace(false)
+    pub(super) fn committed(&self, url: String) {
+        let tainted = self.chain_tainted.replace(false);
+        if tainted
             && let Some(host) = crate::web::origin(&url).and_then(|origin| origin.split_once("://").map(|(_, host)| host.split(':').next().unwrap_or_default().to_owned()))
         {
             let _ = crate::web::note_imported(&self.web_dir, [host]);
@@ -986,6 +1000,11 @@ impl Shared {
         self.committed.replace(url);
         self.agent.clear_logs();
         self.generation.set(self.generation.get() + 1);
+        agent::hold_logpoints(self);
+        if tainted {
+            // Another tab may be on the site.
+            tell_all(&self.profile);
+        }
     }
 
     /// The page waits on a dialog: Wings shows it in a sheet of its own on the window, naming the site, which the person
@@ -1275,6 +1294,7 @@ wrap_load_handler! {
                 }
             }
             page.tell();
+            agent::rearm(&page);
         }
 
         /// The main frame committed a new document: commands act on it from now.
@@ -1724,6 +1744,25 @@ mod tests {
         assert!(page.on_imported_site(), "until it is on another");
         page.committed.replace("https://shop.example/".into());
         assert!(!page.on_imported_site());
+    }
+
+    /// A sign-in carried over from an imported site makes the one it lands on imported too: another tab there hears it, as
+    /// what agents have on it comes off with that (`agent::hold_logpoints`).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_tab_hears_that_its_site_became_imported_in_another_tab() {
+        use crate::web;
+        let dir = tempfile::tempdir().unwrap();
+        let profile = web::Profile::of("browser", "s", &dir.path().join("plugin-storage"));
+        let (tell, heard) = web::testing::tell();
+        let (there, other) = (super::Shared::new(tell, &profile, false, true, None, None), super::Shared::new(web::testing::tell().0, &profile, false, true, None, None));
+        there.committed("https://app.example/".into());
+        there.tell();
+        let last = || std::iter::from_fn(|| heard.try_recv().ok()).filter_map(|(_, heard)| if let super::Heard::State(state) = heard { Some(state.imported) } else { None }).last();
+        assert_eq!(last(), Some(false));
+        other.chain_tainted.set(true);
+        other.committed("https://app.example/home".into());
+        assert_eq!(last(), Some(true));
     }
 
     /// Fake responses answer on the origin they were set on, and not while the page is on its way to another, whose first

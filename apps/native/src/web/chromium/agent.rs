@@ -9,7 +9,10 @@
 //! (`styles`) follow a script's rules in the plugin's world: they read and type nothing a field holds. A PDF of the page
 //! (`pdf`) is a picture that can't have a field painted over, so a page that showed one isn't printed. A fake response
 //! (`mock`) is only ever data the page's scripts asked for, never a script, style sheet or page of the agent's that would
-//! run in the page's own world, and only on the site it was set on, never on a page that showed one either.
+//! run in the page's own world, and only on the site it was set on, never on a page that showed one either. A logpoint
+//! (`logpoints`) is an agent's script in the page's own world each time it is hit, so it is set only in a document checked as
+//! for one, and Wings takes it off once the page may not have it (`hold_logpoints`). A memory snapshot (`memory`) is of all
+//! its process holds, so none is taken of a page that showed a secret field, and no text is kept of any (`web::heap`).
 //!
 //! The guard's watch runs in Wings' own world of every frame as it starts (`Page.addScriptToEvaluateOnNewDocument`),
 //! the frames of other sites too, each in a process of its own that the page's session attaches to before it runs
@@ -29,14 +32,15 @@ use serde_json::{Map, Value, json};
 
 use super::{
     devtools::{Channel, Incoming},
-    emulate, input, mock, net,
+    emulate, input, logpoint, mock, net,
     page::{Shared, weak_of},
     styles,
 };
 use crate::{
-    page::tree::{WebFile, WebInput, WebNetwork, WebPdf, WebRecord, WebShot},
+    page::tree::{WebFile, WebInput, WebMemory, WebNetwork, WebPdf, WebRecord, WebShot},
     web::{
         diff, guard::{self, FUNCTIONS, WATCH_FUNCTION, WORLD},
+        heap,
         mac::{LOGS_KEPT, MOVED_ON},
         policy::{self, Files},
         record::Recording,
@@ -78,8 +82,21 @@ pub struct Agent {
     /// another comes (`emulate::requests`).
     emulated: RefCell<Map<String, Value>>,
     place_script: RefCell<Option<String>>,
-    /// The fake responses in force (`mock`), and the site they answer on.
+    /// The fake responses in force (`mock`), and the site they answer on, and how many lists were set.
     mocks: RefCell<mock::Mocks>,
+    mock_lists: Cell<u64>,
+    /// The logpoints in force (`logpoints`), how many lists were set, and how often they were taken off, which ends what was
+    /// setting some.
+    logpoints: RefCell<logpoint::Points>,
+    logpoint_lists: Cell<u64>,
+    logpoints_off: Cell<u64>,
+    /// Its `logpoints` lists, and its documents' checks for them, one at a time in the order they came.
+    setting_logpoints: Rc<Turns>,
+    /// Chromium's debugger was ever on for the page, and is on for logpoints now.
+    debugged: Cell<bool>,
+    debugger_on: Cell<bool>,
+    /// The memory snapshot being taken.
+    heap: RefCell<Option<Rc<heap::Taking>>>,
     /// Its `styles` commands: each turns the page's `DOM` and `CSS` domains on, which forget the other's element.
     reading: Rc<Turns>,
     /// The style sheets the one under way heard of.
@@ -161,6 +178,7 @@ impl Agent {
         if let Some(recording) = self.recording.take() {
             recording.end("the page closed");
         }
+        self.heap.take();
     }
 
     fn channel(&self) -> Option<Rc<Channel>> {
@@ -476,6 +494,14 @@ pub fn heard(page: &Shared, incoming: Incoming) {
                 }
                 if page.agent.contexts.borrow().doc() != before {
                     interrupted(page);
+                    page.agent.logpoints.borrow_mut().new_document();
+                    if let Some(taking) = page.agent.heap.take() {
+                        taking.end(Err(MOVED_ON.into()));
+                    }
+                }
+                hold_logpoints(page);
+                if params["context"]["name"] == WORLD {
+                    rearm(page);
                 }
             }
             "Runtime.executionContextDestroyed" => {
@@ -489,6 +515,14 @@ pub fn heard(page: &Shared, incoming: Incoming) {
             "Runtime.exceptionThrown" => console(page, session, &params, net::exception_line),
             "Page.screencastFrame" => screencast_frame(page, session, &params),
             "Fetch.requestPaused" => paused(page, session, &params),
+            "Debugger.scriptParsed" => script_parsed(page, session, &params),
+            // Nothing of a logpoint's pauses the page (`logpoints`), but V8 pauses one about to run out of memory. A pause told
+            // of while the debugger is turned on is the person's, in their inspector.
+            "Debugger.paused" if page.agent.debugger_on.get() => {
+                if let Some(channel) = page.agent.channel.borrow().clone() {
+                    channel.ask(session, "Debugger.resume", json!({}), |_| {});
+                }
+            }
             "CSS.styleSheetAdded" => {
                 if let Some((id, sheet)) = styles::sheet(&params["header"]).filter(|_| session.is_none()) {
                     page.agent.sheets.borrow_mut().insert(id, sheet);
@@ -525,7 +559,7 @@ fn bound(page: &Shared, session: Option<&str>, params: &Value) {
         GUARD_BINDING => {
             let (doc, in_frame) = (contexts.doc(), contexts.in_frame(session, context.as_ref()));
             drop(contexts);
-            page.agent.seen.note(doc, in_frame);
+            secret_seen(page, doc, in_frame);
             // A recording can't paint a field over: it ends where one shows.
             if let Some(recording) = page.agent.recording.borrow().as_ref() {
                 recording.end(RECORDING_SECRET);
@@ -575,12 +609,19 @@ fn attached(page: &Shared, params: &Value) {
                     && let Some(page) = weak.upgrade()
                 {
                     let doc = page.agent.contexts.borrow().doc();
-                    page.agent.seen.note(doc, true);
+                    secret_seen(&page, doc, true);
                 }
             });
         }
     }
     channel.ask(Some(session), "Runtime.runIfWaitingForDebugger", json!({}), |_| {});
+}
+
+/// A secret field was seen in the document `doc`, in a frame in the page if `foreign`: what of an agent's runs in the page's
+/// own world goes at once.
+fn secret_seen(page: &Shared, doc: u64, foreign: bool) {
+    page.agent.seen.note(doc, foreign);
+    hold_logpoints(page);
 }
 
 /// Whether the page moved on since a command started: another document committed, or came to its main frame.
@@ -616,7 +657,7 @@ pub fn eval(page: &Shared, script: &str, in_page_world: bool, token: u64) {
         let Some(page) = weak.upgrade() else { return };
         let found = value_of(found);
         if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-            page.agent.seen.note(doc, false);
+            secret_seen(&page, doc, false);
         }
         let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)) };
         if let Err(why) = allowed {
@@ -1190,7 +1231,7 @@ pub fn record(page: &Shared, record: &WebRecord, token: u64) {
                 let Some(page) = weak.upgrade() else { return };
                 let found = value_of(found);
                 if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-                    page.agent.seen.note(doc, false);
+                    secret_seen(&page, doc, false);
                 }
                 let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)) };
                 if let Err(why) = allowed {
@@ -1281,7 +1322,7 @@ fn check_held(page: &Shared) {
         page.agent.held.borrow_mut().checking = false;
         let found = value_of(found);
         if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-            page.agent.seen.note(doc, false);
+            secret_seen(&page, doc, false);
             page.agent.held.take();
             if let Some(recording) = page.agent.recording.borrow().as_ref() {
                 recording.end(RECORDING_SECRET);
@@ -1356,7 +1397,7 @@ pub fn network(page: &Shared, wanted: &WebNetwork, token: u64) {
         let Some(page) = weak.upgrade() else { return };
         let found = value_of(found);
         if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-            page.agent.seen.note(doc, false);
+            secret_seen(&page, doc, false);
         }
         let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)) };
         if let Err(why) = allowed {
@@ -1430,7 +1471,7 @@ pub fn input(page: &Shared, events: &[WebInput], token: u64) {
         let Some(page) = weak.upgrade() else { return };
         let found = value_of(found);
         if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-            page.agent.seen.note(doc, false);
+            secret_seen(&page, doc, false);
         }
         let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)) };
         if let Err(why) = allowed {
@@ -1617,7 +1658,7 @@ pub fn pdf(page: &Shared, wanted: &WebPdf, token: u64) {
             let Some(page) = weak.upgrade() else { return };
             let found = value_of(found);
             if found.as_ref().is_ok_and(|found| found["secret"] == true) {
-                page.agent.seen.note(doc, false);
+                secret_seen(&page, doc, false);
             }
             let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { may_print(&found, started.elapsed(), page.agent.seen.secret(doc)) };
             if let Err(why) = allowed {
@@ -1654,7 +1695,7 @@ pub fn pdf(page: &Shared, wanted: &WebPdf, token: u64) {
                         }
                         Files::of(&web).write(&path, &pdf)?;
                         if !named {
-                            crate::web::snapshot::prune(&web.join(policy::SCREENSHOTS), "pdf");
+                            crate::web::snapshot::prune(&web.join(policy::SCREENSHOTS), "pdf", crate::web::snapshot::KEPT);
                         }
                         Ok(json!({ "path": path, "bytes": pdf.len() }))
                     });
@@ -1687,13 +1728,19 @@ pub fn mock(page: &Shared, set: Option<&[Map<String, Value>]>, token: u64) {
     }
     let (method, params) = mock::enable(&list);
     let mocks = mock::Mocks { site, list };
-    // In force before Chromium pauses a request for them, and back as they were if it took none.
+    // In force before Chromium pauses a request for them, and off before it stops, so a removal holds whatever it answers.
+    let (off, list) = (mocks.list.is_empty(), page.agent.mock_lists.get() + 1);
+    page.agent.mock_lists.set(list);
     let before = page.agent.mocks.replace(mocks);
     let weak = weak_of(page);
     channel.ask(None, method, params, move |answer| {
         let Some(page) = weak.upgrade() else { return };
         if let Err(why) = answer {
-            page.agent.mocks.replace(before);
+            // Back as they were, but not over what came since: Chromium answers a removal before the list it took off, which
+            // waits for a busy page.
+            if !off && page.agent.mock_lists.get() == list {
+                page.agent.mocks.replace(before);
+            }
             return tell(Err(why));
         }
         tell(Ok(mock::listed(&page.agent.mocks.borrow())));
@@ -1729,6 +1776,326 @@ fn paused(page: &Shared, session: Option<&str>, params: &Value) {
             channel.ask(session_again.as_deref(), method, again, |_| {});
         }
     });
+}
+
+/// Asks all of `requests` at once: `heard` each one's answer by its place, and `done` once all were answered.
+fn all_at_once(channel: &Channel, requests: Vec<(&'static str, Value)>, heard: impl Fn(usize, Result<Value, String>) + 'static, done: impl FnOnce() + 'static) {
+    if requests.is_empty() {
+        return done();
+    }
+    let (left, heard, done) = (Rc::new(Cell::new(requests.len())), Rc::new(heard), Rc::new(Cell::new(Some(done))));
+    for (at, (method, params)) in requests.into_iter().enumerate() {
+        let (left, heard, done) = (left.clone(), heard.clone(), done.clone());
+        channel.ask(None, method, params, move |answer| {
+            heard(at, answer);
+            left.set(left.get() - 1);
+            if left.get() == 0
+                && let Some(done) = done.take()
+            {
+                done();
+            }
+        });
+    }
+}
+
+/// Why logpoints aren't set on a page with no site of its own, and why some weren't that were taken off meanwhile.
+const LOGPOINT_NO_SITE: &str = "Logpoints hold for the site they are set on: open the site first";
+const LOGPOINT_OFF: &str = "The logpoints were taken off before they were set";
+
+/// What turns Chromium's debugger on for logpoints. The page skips every pause from before it is on, so a `debugger` statement
+/// in it stops nothing, and a pause of the person's in their inspector is never resumed for them.
+fn debugging() -> [(&'static str, Value); 3] {
+    [("Debugger.setSkipAllPauses", json!({ "skip": true })), ("Debugger.enable", json!({})), ("Debugger.setBreakpointsActive", json!({ "active": true }))]
+}
+
+/// Whether the page may have logpoints of the origin `site`.
+fn may_log(page: &Shared, site: &str) -> Result<(), &'static str> {
+    if crate::web::origin(&page.committed.borrow()).as_deref() != Some(site) {
+        return Err(MOVED_ON);
+    }
+    if page.on_imported_site() {
+        return Err(crate::web::IMPORTED);
+    }
+    if page.agent.seen.secret(page.agent.contexts.borrow().doc()) {
+        return Err(guard::SECRET_FIELDS);
+    }
+    Ok(())
+}
+
+/// Takes the tab's logpoints off once its page may not have them, with no agent asking: it is of another origin, or signed in
+/// with imported cookies, or its document showed a secret field.
+pub fn hold_logpoints(page: &Shared) {
+    let held = page.agent.logpoints.borrow().site.as_deref().is_none_or(|site| may_log(page, site).is_ok());
+    if !held {
+        logpoints_off(page, |_| {});
+    }
+}
+
+/// Takes the tab's logpoints off, and ends what was setting some; `then` hears once none can run.
+fn logpoints_off(page: &Shared, then: impl FnOnce(Result<(), String>) + 'static) {
+    page.agent.logpoints_off.set(page.agent.logpoints_off.get() + 1);
+    unset_logpoints(page, then);
+}
+
+/// Stops every breakpoint, then takes each away and the debugger off. Chromium runs the first two in a page whose scripts keep
+/// it busy, in the order they came with those that set them, and the last only once it is free: `then` hears of the first two.
+fn unset_logpoints(page: &Shared, then: impl FnOnce(Result<(), String>) + 'static) {
+    let points = page.agent.logpoints.take();
+    page.agent.debugger_on.set(false);
+    let channel = page.agent.channel.borrow().clone();
+    let Some(channel) = channel.filter(|_| page.agent.debugged.get()) else { return then(Ok(())) };
+    let mut requests = vec![("Debugger.setBreakpointsActive", json!({ "active": false }))];
+    requests.extend(points.list.into_iter().flat_map(|point| point.bound).map(|id| ("Debugger.removeBreakpoint", json!({ "breakpointId": id }))));
+    let stopped: Rc<RefCell<Result<(), String>>> = Rc::new(RefCell::new(Ok(())));
+    let heard = stopped.clone();
+    let hear = move |at, answer: Result<Value, String>| {
+        // One that is there no more was taken away with its script.
+        if at == 0 {
+            drop(heard.replace(answer.map(drop)));
+        }
+    };
+    all_at_once(&channel, requests, hear, move || then(stopped.replace(Ok(()))));
+    channel.ask(None, "Debugger.disable", json!({}), |_| {});
+}
+
+/// Sets the tab's logpoints (`logpoint::parse`), all at once, takes them off with an empty list, or with none only answers
+/// which are in force. They are an agent's code in the page's own world, so the page is checked as for a script there, and
+/// they hold on the origin it is on now: another document of it has them once it has loaded and was checked too (`rearm`).
+pub fn logpoints(page: &Shared, points: Option<&[Map<String, Value>]>, token: u64) {
+    let told = page.told.clone();
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    let Some(points) = points else { return tell(Ok(logpoint::listed(&page.agent.logpoints.borrow()))) };
+    if points.is_empty() {
+        return logpoints_off(page, move |off| tell(off.map(|()| json!([]))));
+    }
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let list = match logpoint::parse(points) {
+        Ok(list) => list,
+        Err(why) => return tell(Err(why)),
+    };
+    let Some(site) = crate::web::origin(&page.committed.borrow()) else { return tell(Err(LOGPOINT_NO_SITE.into())) };
+    let (weak, generation, doc, off) = (weak_of(page), page.generation.get(), page.agent.contexts.borrow().doc(), page.agent.logpoints_off.get());
+    let (of_page, of_site) = (weak.clone(), site.clone());
+    let still: Rc<dyn Fn() -> Result<(), &'static str>> = Rc::new(move || {
+        let page = of_page.upgrade().ok_or(MOVED_ON)?;
+        if page.agent.logpoints_off.get() != off {
+            return Err(LOGPOINT_OFF);
+        }
+        if moved(&page, generation, doc) { Err(MOVED_ON) } else { may_log(&page, &of_site) }
+    });
+    page.agent.setting_logpoints.take(move |turn| {
+        let Some(page) = weak.upgrade() else { return };
+        if let Err(why) = still() {
+            return tell(Err(why.into()));
+        }
+        let Some(wings) = page.agent.contexts.borrow().of_main(Some(WORLD)).map(|context| context.unique.clone()) else {
+            return tell(Err(crate::web::LOADING.into()));
+        };
+        let (started, asked) = (Instant::now(), channel.clone());
+        channel.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |found| {
+            let Some(page) = weak.upgrade() else { return };
+            let found = value_of(found);
+            if found.as_ref().is_ok_and(|found| found["secret"] == true) {
+                secret_seen(&page, doc, false);
+            }
+            let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)).and_then(|()| still()) };
+            if let Err(why) = allowed {
+                return tell(Err(why.into()));
+            }
+            // The list before it goes.
+            unset_logpoints(&page, |_| {});
+            let set = page.agent.logpoint_lists.get() + 1;
+            page.agent.logpoint_lists.set(set);
+            page.agent.logpoints.replace(logpoint::Points { set, site: Some(site), list, ..Default::default() });
+            page.agent.debugged.set(true);
+            let again = still.clone();
+            in_order(asked, debugging().into(), still, Box::new(move |done| {
+                let Some(page) = weak.upgrade() else { return };
+                if let Err(why) = done.and_then(|()| again().map_err(str::to_owned)) {
+                    if page.agent.logpoints.borrow().set == set {
+                        unset_logpoints(&page, |_| {});
+                    }
+                    return tell(Err(why));
+                }
+                let weak = weak_of(&page);
+                arm(&page, set, doc, move || {
+                    let _turn = turn;
+                    let Some(page) = weak.upgrade() else { return };
+                    tell(again().map_err(str::to_owned).map(|()| logpoint::listed(&page.agent.logpoints.borrow())));
+                });
+            }));
+        });
+    });
+}
+
+/// The document `doc` was checked: the points of the list `set` are set in its scripts, those told of and those to come.
+/// `then` hears once the first are.
+fn arm(page: &Shared, set: u64, doc: u64, then: impl FnOnce() + 'static) {
+    page.agent.debugger_on.set(true);
+    let scripts = {
+        let mut points = page.agent.logpoints.borrow_mut();
+        points.armed = Some(doc);
+        points.scripts.clone()
+    };
+    set_in(page, set, doc, &scripts, then);
+}
+
+/// Sets the points of the list `set` in those of `scripts` they are in.
+fn set_in(page: &Shared, set: u64, doc: u64, scripts: &[logpoint::Script], then: impl FnOnce() + 'static) {
+    let Some(channel) = page.agent.channel() else { return then() };
+    let (mut places, mut requests) = (Vec::new(), Vec::new());
+    for script in scripts {
+        for (at, point) in page.agent.logpoints.borrow().list.iter().enumerate().filter(|(_, point)| point.is_in(script)) {
+            places.push(at);
+            requests.push(("Debugger.setBreakpoint", point.request(script)));
+        }
+    }
+    let weak = weak_of(page);
+    let hear = move |at: usize, answer: Result<Value, String>| {
+        let Some(page) = weak.upgrade() else { return };
+        let Some(id) = answer.ok().and_then(|answer| answer["breakpointId"].as_str().map(str::to_owned)) else { return };
+        let mut points = page.agent.logpoints.borrow_mut();
+        if points.set == set && points.armed == Some(doc) {
+            return points.list[places[at]].bound.push(id);
+        }
+        drop(points);
+        // Set as they were taken off.
+        if let Some(channel) = page.agent.channel.borrow().clone() {
+            channel.ask(None, "Debugger.removeBreakpoint", json!({ "breakpointId": id }), |_| {});
+        }
+    };
+    all_at_once(&channel, requests, hear, then);
+}
+
+/// A script of the page, which the debugger tells of as it is turned on and as more come. Only the main frame's own in the
+/// document there now: never one of Wings' worlds, an extension's, or a frame's.
+fn script_parsed(page: &Shared, session: Option<&str>, params: &Value) {
+    let Some(script) = logpoint::Script::of(params).filter(|_| session.is_none()) else { return };
+    let doc = {
+        let contexts = page.agent.contexts.borrow();
+        if !contexts.get(None, script.context).is_some_and(|context| context.default && context.doc == contexts.doc() && contexts.is_main(None, &context.frame)) {
+            return;
+        }
+        contexts.doc()
+    };
+    let (set, armed) = {
+        let mut points = page.agent.logpoints.borrow_mut();
+        if !points.keep(&script) {
+            return;
+        }
+        (points.set, points.armed)
+    };
+    if armed == Some(doc) {
+        set_in(page, set, doc, &[script], || {});
+    }
+}
+
+/// Another document of the site the logpoints hold on has loaded: they are set in its scripts once it is checked as their
+/// first was. Not as it loads, when its password field may not be there yet and a logpoint of a script it shares with the
+/// page before would run first.
+pub fn rearm(page: &Shared) {
+    let doc = page.agent.contexts.borrow().doc();
+    let set = page.agent.logpoints.borrow().set;
+    let wanted = move |page: &Shared| {
+        let points = page.agent.logpoints.borrow();
+        points.site.is_some() && points.set == set && points.armed.is_none() && page.settled() && page.agent.contexts.borrow().doc() == doc
+    };
+    if !wanted(page) {
+        return;
+    }
+    let weak = weak_of(page);
+    page.agent.setting_logpoints.take(move |turn| {
+        let Some(page) = weak.upgrade().filter(|page| wanted(page)) else { return };
+        hold_logpoints(&page);
+        let wings = page.agent.contexts.borrow().of_main(Some(WORLD)).map(|context| context.unique.clone());
+        let (Some(channel), Some(wings)) = (page.agent.channel().filter(|_| wanted(&page)), wings) else { return };
+        let started = Instant::now();
+        channel.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |found| {
+            let Some(page) = weak.upgrade() else { return };
+            let found = value_of(found);
+            if found.as_ref().is_ok_and(|found| found["secret"] == true) {
+                secret_seen(&page, doc, false);
+            }
+            if wanted(&page) && guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)).is_ok() {
+                arm(&page, set, doc, move || drop(turn));
+            }
+        });
+    });
+}
+
+/// Why no memory snapshot is taken of a page that showed a secret field, or while one is.
+const HEAP_SECRET: &str = "This page has shown a password, card or one-time-code field, and a memory snapshot holds what was typed in it, so none is taken";
+const HEAP_BUSY: &str = "A memory snapshot of this page is being taken already: wait for it";
+
+/// Takes a memory snapshot of the page, or answers what is in one (`web::heap`).
+pub fn memory(page: &Shared, wanted: &WebMemory, token: u64) {
+    let (told, web) = (page.told.clone(), page.web_dir.clone());
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    match wanted.clone() {
+        WebMemory::Take { path } => take_memory(page, path.as_deref(), tell),
+        WebMemory::Compare { before, after } => drop(std::thread::spawn(move || tell(heap::compare(&Files::of(&web), &before, &after)))),
+        WebMemory::Retainers { path, name, limit } => drop(std::thread::spawn(move || tell(heap::retainers(&Files::of(&web), &path, &name, limit)))),
+    }
+}
+
+/// Takes one into `path`, or beside the snapshots: `{ path, bytes, summary }`. Only of a page that never showed a secret
+/// field, checked as for a script in its own world, and again once Chromium sent all of it.
+fn take_memory(page: &Shared, path: Option<&str>, tell: impl FnOnce(Result<Value, String>) + Send + 'static) {
+    let (named, fresh) = (path.is_some(), crate::web::snapshot::name("heapsnapshot"));
+    let path = match Files::of(&page.web_dir).output(path.unwrap_or(&fresh), policy::SCREENSHOTS) {
+        Ok(path) => path,
+        Err(why) => return tell(Err(why)),
+    };
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let (generation, weak) = (page.generation.get(), weak_of(page));
+    let (doc, wings) = {
+        let contexts = page.agent.contexts.borrow();
+        (contexts.doc(), contexts.of_main(Some(WORLD)).map(|context| context.unique.clone()))
+    };
+    let Some(wings) = wings else { return tell(Err(crate::web::LOADING.into())) };
+    let (started, asked) = (Instant::now(), channel.clone());
+    channel.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |found| {
+        let Some(page) = weak.upgrade() else { return };
+        let found = value_of(found);
+        if found.as_ref().is_ok_and(|found| found["secret"] == true) {
+            secret_seen(&page, doc, false);
+        }
+        let may = || guard::may_run(&found, started.elapsed(), page.agent.seen.secret(doc)).map_err(|why| if why == guard::SECRET_FIELDS { HEAP_SECRET } else { why });
+        let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else if page.agent.heap.borrow().is_some() { Err(HEAP_BUSY) } else { may() };
+        if let Err(why) = allowed {
+            return tell(Err(why.into()));
+        }
+        let taking = Rc::new(heap::Taking::start(&page.web_dir, path, named, tell));
+        page.agent.heap.replace(Some(taking.clone()));
+        asked.ask(None, "HeapProfiler.enable", json!({}), |_| {});
+        let weak = weak_of(&page);
+        // Its chunks all come before its answer.
+        asked.ask(None, "HeapProfiler.takeHeapSnapshot", json!({ "reportProgress": false, "captureNumericValue": false }), move |taken| {
+            let Some(page) = weak.upgrade() else { return };
+            if page.agent.heap.borrow().as_ref().is_some_and(|now| Rc::ptr_eq(now, &taking)) {
+                page.agent.heap.take();
+            }
+            if let Some(channel) = page.agent.channel() {
+                channel.ask(None, "HeapProfiler.disable", json!({}), |_| {});
+            }
+            taking.end(if moved(&page, generation, doc) {
+                Err(MOVED_ON.into())
+            } else if page.on_imported_site() {
+                Err(crate::web::IMPORTED.into())
+            } else if page.agent.seen.secret(doc) {
+                Err(HEAP_SECRET.into())
+            } else {
+                taken.map(drop)
+            });
+        });
+    });
+}
+
+/// Hands a part of a memory snapshot to the thread that writes it.
+pub fn feed_heap(page: &Shared, message: &[u8]) {
+    if let Some(taking) = page.agent.heap.borrow().as_ref() {
+        taking.chunk(message);
+    }
 }
 
 #[cfg(test)]
@@ -2557,6 +2924,443 @@ mod tests {
             assert_eq!(methods(&asked), ["Fetch.disable"]);
             rig.answer(asked[0].2, Ok(json!({})));
             assert_eq!((rig.told(), rig.page.agent.mocks.borrow().clone()), ((4, Ok(json!([]))), mock::Mocks::default()));
+        }
+
+        /// Chromium answers a removal before the list it took off, which waits for a page kept busy: what that list was put
+        /// over is never back on, whatever it answers.
+        #[test]
+        fn a_removal_of_mocks_holds_though_the_list_it_took_off_answers_after_it() {
+            let rig = rig();
+            mock(&rig.page, Some(&[set(json!({ "url": "https://api.test/first" }))]), 1);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            assert!(rig.told().1.is_ok());
+            mock(&rig.page, Some(&[set(json!({ "url": "https://api.test/*" }))]), 2);
+            mock(&rig.page, Some(&[]), 3);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Fetch.enable", "Fetch.disable"], "in the order they came");
+            requested(&rig, "r1", "https://api.test/first", "XHR");
+            assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"], "nothing answers from the moment it was sent");
+            assert!(rig.heard.is_empty(), "told once Chromium took it");
+            rig.answer(asked[1].2, Ok(json!({})));
+            assert_eq!(rig.told(), (3, Ok(json!([]))));
+            rig.answer(asked[0].2, Err("no".into()));
+            assert_eq!((rig.told(), rig.page.agent.mocks.borrow().clone()), ((2, Err("no".into())), mock::Mocks::default()));
+            // One Chromium refuses leaves nothing on either.
+            mock(&rig.page, Some(&[set(json!({ "url": "*" }))]), 4);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            mock(&rig.page, Some(&[]), 5);
+            rig.answer(rig.asked()[0].2, Err("gone".into()));
+            assert!(rig.page.agent.mocks.borrow().list.is_empty());
+        }
+
+        fn points(url: &str) -> Vec<Map<String, Value>> {
+            vec![set(json!({ "url": url, "line": 3, "expression": "user.id" }))]
+        }
+
+        fn parsed(rig: &Rig, id: &str, context: i64, url: &str) {
+            let params = json!({ "scriptId": id, "url": url, "executionContextId": context, "startLine": 0, "endLine": 99, "scriptLanguage": "JavaScript" });
+            heard(&rig.page, Incoming::Event { method: "Debugger.scriptParsed".into(), params, session: None });
+        }
+
+        /// The next request, which is all there is.
+        fn next(rig: &Rig, method: &str) -> (Value, u64) {
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), [method]);
+            (asked[0].1.clone(), asked[0].2)
+        }
+
+        /// Has a list checked and the debugger turned on, which tells of `scripts` on the way: what is asked then.
+        fn turned_on(rig: &Rig, scripts: &[(&str, i64)]) -> Vec<(String, Value, u64)> {
+            rig.checked(next(rig, "Runtime.evaluate").1, json!([]), 0.0);
+            // What the list before it left is taken off first, and not waited for.
+            let mut asked = rig.asked();
+            let skip = asked.pop().unwrap();
+            assert_eq!((skip.0.as_str(), &skip.1), ("Debugger.setSkipAllPauses", &json!({ "skip": true })), "before it is on");
+            rig.answer(skip.2, Ok(json!({})));
+            let on = next(rig, "Debugger.enable").1;
+            for (id, context) in scripts {
+                parsed(rig, id, *context, "https://a.example/app.js");
+            }
+            rig.answer(on, Ok(json!({})));
+            let (active, id) = next(rig, "Debugger.setBreakpointsActive");
+            assert_eq!(active, json!({ "active": true }));
+            rig.answer(id, Ok(json!({})));
+            asked
+        }
+
+        /// One logpoint on, bound as `b1`, in the document whose contexts are 10 to 12.
+        fn logging() -> Rig {
+            let rig = rig();
+            logpoints(&rig.page, Some(&points("app.js")), 1);
+            assert!(turned_on(&rig, &[("7", 10)]).is_empty());
+            rig.answer(next(&rig, "Debugger.setBreakpoint").1, Ok(json!({ "breakpointId": "b1" })));
+            assert_eq!(rig.told().1.unwrap()[0]["bound"], 1);
+            rig
+        }
+
+        fn off(rig: &Rig) -> Vec<(String, Value)> {
+            rig.asked().into_iter().map(|(method, params, _)| (method, params)).collect()
+        }
+
+        /// What takes `b1` off: first all at once, which reaches a page kept busy.
+        fn taken_off() -> Vec<(String, Value)> {
+            vec![
+                ("Debugger.setBreakpointsActive".into(), json!({ "active": false })),
+                ("Debugger.removeBreakpoint".into(), json!({ "breakpointId": "b1" })),
+                ("Debugger.disable".into(), json!({})),
+            ]
+        }
+
+        /// A logpoint is an agent's code in the page's own world. It is set only in scripts of that world, in the main frame's
+        /// document that was checked: never in Wings' worlds, an extension's, or a frame's.
+        #[test]
+        fn logpoints_are_set_in_the_checked_documents_own_scripts_alone() {
+            let rig = rig();
+            let mut extension = context(40, "x40", "MAIN", false, "Password manager");
+            extension["origin"] = json!("chrome-extension://nngceckbapebfimnlniiiahkandclblb");
+            for made in [extension, context(41, "f41", "SUB", true, "")] {
+                heard(&rig.page, Incoming::Event { method: "Runtime.executionContextCreated".into(), params: json!({ "context": made }), session: None });
+            }
+            logpoints(&rig.page, Some(&points("app.js")), 1);
+            let check = rig.asked();
+            assert_eq!((methods(&check), &check[0].1["uniqueContextId"]), (vec!["Runtime.evaluate"], &json!("u11")), "in Wings' world");
+            rig.sent.borrow_mut().push_back(json!({ "id": check[0].2, "method": "Runtime.evaluate", "params": {} }));
+            // The page's own, Wings' and the plugin's worlds, an extension's, a frame's, and none that is known.
+            assert!(turned_on(&rig, &[("7", 10), ("8", 11), ("9", 12), ("10", 40), ("11", 41), ("12", 99)]).is_empty());
+            let (set_there, id) = next(&rig, "Debugger.setBreakpoint");
+            assert_eq!(set_there["location"], json!({ "scriptId": "7", "lineNumber": 2 }));
+            assert!(set_there["condition"].as_str().unwrap().contains("[logpoint app.js:3]"));
+            assert!(rig.heard.is_empty(), "told once it is set");
+            rig.answer(id, Ok(json!({ "breakpointId": "b1" })));
+            assert_eq!(rig.told(), (1, Ok(json!([{ "url": "app.js", "line": 3, "column": null, "expression": "user.id", "site": "https://a.example", "bound": 1 }]))));
+            // A script that comes later, one of another address, and one V8 can't set it in.
+            parsed(&rig, "20", 10, "https://a.example/lazy/app.js");
+            rig.answer(next(&rig, "Debugger.setBreakpoint").1, Err("Could not resolve breakpoint".into()));
+            parsed(&rig, "21", 10, "https://a.example/other.js");
+            parsed(&rig, "22", 11, "https://a.example/app.js");
+            assert!(rig.asked().is_empty());
+            logpoints(&rig.page, None, 2);
+            assert_eq!((rig.told().1.unwrap()[0]["bound"].clone(), rig.asked().len()), (json!(1), 0), "listing changes nothing");
+        }
+
+        #[test]
+        fn a_list_of_logpoints_replaces_the_one_before_and_an_empty_one_takes_them_off() {
+            let rig = logging();
+            logpoints(&rig.page, Some(&points("other.js")), 2);
+            let before: Vec<(String, Value)> = turned_on(&rig, &[]).into_iter().map(|(method, params, _)| (method, params)).collect();
+            assert_eq!(before, taken_off(), "the one before goes first");
+            assert_eq!(rig.told().1.unwrap()[0], json!({ "url": "other.js", "line": 3, "column": null, "expression": "user.id", "site": "https://a.example", "bound": 0 }));
+            // One it can't take, one on a page with no site: the one before stays.
+            logpoints(&rig.page, Some(&[set(json!({ "url": "a.js", "line": 0, "expression": "1" }))]), 3);
+            assert!(rig.told().1.is_err_and(|why| why.contains("points[0]: line")));
+            assert!(rig.asked().is_empty());
+            assert_eq!(rig.page.agent.logpoints.borrow().list[0].url, "other.js");
+            logpoints(&rig.page, Some(&[]), 4);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Debugger.setBreakpointsActive", "Debugger.disable"]);
+            assert!(rig.heard.is_empty(), "told once none can run");
+            rig.answer(asked[0].2, Ok(json!({})));
+            assert_eq!(rig.told(), (4, Ok(json!([]))), "not waiting for what a busy page does only once it is free");
+            assert!(rig.page.agent.logpoints.borrow().site.is_none());
+            // Chromium refuses the debugger: none are on.
+            logpoints(&rig.page, Some(&points("app.js")), 5);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([]), 0.0);
+            rig.answer(rig.asked().last().unwrap().2, Err("no".into()));
+            assert_eq!(rig.told(), (5, Err("no".into())));
+            assert!(rig.page.agent.logpoints.borrow().list.is_empty());
+            rig.asked();
+            rig.page.committed.replace("about:blank".into());
+            logpoints(&rig.page, Some(&points("app.js")), 6);
+            assert_eq!(rig.told(), (6, Err(LOGPOINT_NO_SITE.into())));
+        }
+
+        /// As an agent's script in the page's own world: not on a page that shows a password field, has shown one, or is on a
+        /// site signed in with imported cookies, and not once the check came late.
+        #[test]
+        fn logpoints_are_refused_where_a_script_in_the_pages_world_is() {
+            let rig = rig();
+            logpoints(&rig.page, Some(&points("app.js")), 1);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([[10, 10, 100, 20]]), 0.0);
+            assert_eq!((rig.told(), rig.asked().len()), ((1, Err(guard::SECRET_FIELDS.into())), 0));
+            logpoints(&rig.page, Some(&points("app.js")), 2);
+            assert_eq!((rig.told(), rig.asked().len()), ((2, Err(guard::SECRET_FIELDS.into())), 0), "one it showed before");
+            rig.document(20);
+            logpoints(&rig.page, Some(&points("app.js")), 3);
+            let check = next(&rig, "Runtime.evaluate").1;
+            rig.document(30);
+            rig.checked(check, json!([]), 0.0);
+            assert_eq!((rig.told(), rig.asked().len()), ((3, Err(MOVED_ON.into())), 0));
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            logpoints(&rig.page, Some(&points("app.js")), 4);
+            assert_eq!((rig.told(), rig.asked().len()), ((4, Err(web::IMPORTED.into())), 0));
+        }
+
+        /// Wings takes them off with no agent asking: as a frame's watch says it holds a password field, as a check finds one, as
+        /// the page goes to another origin or its site is signed in with imported cookies, and as a document that showed one
+        /// comes back.
+        #[test]
+        fn logpoints_come_off_as_soon_as_the_page_may_not_have_them() {
+            let told_of = |rig: &Rig| heard(&rig.page, Incoming::Event { method: "Runtime.bindingCalled".into(), params: json!({ "name": GUARD_BINDING, "payload": "1", "executionContextId": 11 }), session: None });
+            let rig = logging();
+            told_of(&rig);
+            assert_eq!(off(&rig), taken_off(), "a field showed");
+            logpoints(&rig.page, None, 9);
+            assert_eq!(rig.told(), (9, Ok(json!([]))));
+            parsed(&rig, "30", 10, "https://a.example/app.js");
+            assert!(rig.asked().is_empty(), "and no script that comes gets one");
+
+            let rig = logging();
+            input(&rig.page, &[WebInput::Text("a".into())], 2);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([[10, 10, 100, 20]]), 0.0);
+            assert_eq!(off(&rig), taken_off(), "a check found one");
+
+            for other in ["https://b.example/", "http://a.example/", "https://a.example:8443/", "about:blank"] {
+                let rig = logging();
+                rig.page.committed(other.into());
+                assert_eq!(off(&rig), taken_off(), "{other}");
+            }
+            let rig = logging();
+            rig.page.committed("https://a.example/next".into());
+            assert!(off(&rig).is_empty(), "the same site");
+
+            let rig = logging();
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            super::super::super::page::tell_all(&rig.page.profile);
+            assert_eq!(off(&rig), taken_off(), "its site is signed in with imported cookies now");
+
+            // Back to a document kept since: which it was isn't known.
+            let rig = logging();
+            rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc() - 1, false);
+            let event = |method: &str, params: Value| heard(&rig.page, Incoming::Event { method: method.into(), params, session: None });
+            event("Runtime.executionContextsCleared", json!({}));
+            event("Runtime.executionContextCreated", json!({ "context": context(51, "u51", "MAIN", false, WORLD) }));
+            event("Runtime.executionContextCreated", json!({ "context": context(50, "u50", "MAIN", true, "") }));
+            assert!(rig.page.agent.logpoints.borrow().site.is_none(), "it may have shown one");
+        }
+
+        /// A logpoint of a script two pages share ran in a sign-in page as that loaded, before its password field was there for
+        /// anything to find: none is set in another document until it has loaded and was checked, as an agent's script isn't run.
+        #[test]
+        fn the_next_document_of_the_site_has_them_once_it_has_loaded_and_was_checked() {
+            let rig = logging();
+            rig.page.committed("https://a.example/next".into());
+            rig.document(20);
+            parsed(&rig, "60", 20, "https://a.example/app.js");
+            assert!(rig.asked().is_empty(), "not as it loads");
+            logpoints(&rig.page, None, 2);
+            assert_eq!(rig.told().1.unwrap()[0]["bound"], 0);
+            rearm(&rig.page);
+            assert!(rig.asked().is_empty(), "it is still loading");
+            rig.page.settle("https://a.example/next");
+            rearm(&rig.page);
+            let check = rig.asked();
+            assert_eq!((methods(&check), &check[0].1["uniqueContextId"]), (vec!["Runtime.evaluate"], &json!("u21")));
+            rig.checked(check[0].2, json!([]), 0.0);
+            let (there, id) = next(&rig, "Debugger.setBreakpoint");
+            assert_eq!(there["location"]["scriptId"], "60");
+            rig.answer(id, Ok(json!({ "breakpointId": "b2" })));
+            parsed(&rig, "61", 20, "https://a.example/lazy/app.js");
+            rig.answer(next(&rig, "Debugger.setBreakpoint").1, Ok(json!({ "breakpointId": "b3" })));
+            rearm(&rig.page);
+            assert!(rig.asked().is_empty(), "once");
+            logpoints(&rig.page, None, 3);
+            assert_eq!(rig.told().1.unwrap()[0]["bound"], 2);
+            // One with a password field: none are set, and they are off.
+            rig.document(30);
+            parsed(&rig, "70", 30, "https://a.example/app.js");
+            rearm(&rig.page);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([[10, 10, 100, 20]]), 0.0);
+            assert_eq!(off(&rig).iter().map(|(method, _)| method.as_str()).collect::<Vec<_>>(), ["Debugger.setBreakpointsActive", "Debugger.disable"]);
+            assert!(rig.page.agent.logpoints.borrow().site.is_none());
+        }
+
+        /// An agent kept its page busy, so that the check for its logpoints waited, and the person was asked to sign in: the
+        /// removal sent meanwhile holds, whatever of the list it took off is answered later, and is told once none can run.
+        #[test]
+        fn a_removal_of_logpoints_holds_though_the_list_it_took_off_is_still_being_set() {
+            // While it is checked.
+            let rig = rig();
+            logpoints(&rig.page, Some(&points("app.js")), 1);
+            let check = next(&rig, "Runtime.evaluate").1;
+            logpoints(&rig.page, Some(&[]), 2);
+            assert_eq!(rig.told(), (2, Ok(json!([]))), "nothing was on");
+            rig.checked(check, json!([]), 0.0);
+            assert_eq!((rig.told(), rig.asked().len()), ((1, Err(LOGPOINT_OFF.into())), 0));
+
+            // While the debugger is turned on.
+            logpoints(&rig.page, Some(&points("app.js")), 3);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([]), 0.0);
+            rig.answer(next(&rig, "Debugger.setSkipAllPauses").1, Ok(json!({})));
+            let on = next(&rig, "Debugger.enable").1;
+            logpoints(&rig.page, Some(&[]), 4);
+            let stop = rig.asked();
+            assert_eq!(methods(&stop), ["Debugger.setBreakpointsActive", "Debugger.disable"]);
+            assert_eq!((&stop[0].1, rig.heard.is_empty()), (&json!({ "active": false }), true));
+            rig.answer(stop[0].2, Ok(json!({})));
+            assert_eq!(rig.told(), (4, Ok(json!([]))));
+            parsed(&rig, "7", 10, "https://a.example/app.js");
+            rig.answer(on, Ok(json!({})));
+            assert_eq!((rig.told(), rig.asked().len()), ((3, Err(LOGPOINT_OFF.into())), 0), "nothing is made active again");
+
+            // While they are set: what is set as they are taken off goes too.
+            logpoints(&rig.page, Some(&points("app.js")), 5);
+            turned_on(&rig, &[("8", 10)]);
+            let there = next(&rig, "Debugger.setBreakpoint").1;
+            logpoints(&rig.page, Some(&[]), 6);
+            let stop = rig.asked();
+            rig.answer(there, Ok(json!({ "breakpointId": "b9" })));
+            assert_eq!(next(&rig, "Debugger.removeBreakpoint").0, json!({ "breakpointId": "b9" }));
+            assert_eq!(rig.told(), (5, Err(LOGPOINT_OFF.into())));
+            rig.answer(stop[0].2, Ok(json!({})));
+            assert_eq!((rig.told(), rig.page.agent.logpoints.borrow().list.len()), ((6, Ok(json!([]))), 0));
+
+            // A second removal isn't told before the first was carried out either, and one Chromium can't do says so.
+            logpoints(&rig.page, Some(&[]), 7);
+            let again = rig.asked();
+            assert_eq!((methods(&again)[0], rig.heard.is_empty()), ("Debugger.setBreakpointsActive", true));
+            rig.answer(again[0].2, Err("gone".into()));
+            assert_eq!(rig.told(), (7, Err("gone".into())));
+        }
+
+        /// Two lists are set one after the other, in the order they came, and the page's own removal ends both.
+        #[test]
+        fn lists_of_logpoints_are_set_in_the_order_they_came() {
+            let rig = rig();
+            logpoints(&rig.page, Some(&points("first.js")), 1);
+            logpoints(&rig.page, Some(&points("second.js")), 2);
+            turned_on(&rig, &[]);
+            assert_eq!(rig.told().1.unwrap()[0]["url"], "first.js");
+            turned_on(&rig, &[]);
+            assert_eq!((rig.told().1.unwrap()[0]["url"].clone(), rig.page.agent.logpoints.borrow().list.len()), (json!("second.js"), 1));
+            logpoints(&rig.page, Some(&points("third.js")), 3);
+            logpoints(&rig.page, Some(&points("fourth.js")), 4);
+            let check = next(&rig, "Runtime.evaluate").1;
+            rig.page.committed("https://b.example/".into());
+            rig.asked();
+            rig.checked(check, json!([]), 0.0);
+            assert!(rig.told().1.is_err() && rig.told().1.is_err());
+            assert!(rig.asked().is_empty() && rig.page.agent.logpoints.borrow().list.is_empty());
+        }
+
+        /// V8 pauses a page about to run out of memory for any debugger: it goes on. A pause told of while the debugger is turned
+        /// on is the person's, in their inspector, and stays.
+        #[test]
+        fn a_page_with_logpoints_never_stays_paused_and_the_persons_own_pause_does() {
+            let rig = rig();
+            let paused = || heard(&rig.page, Incoming::Event { method: "Debugger.paused".into(), params: json!({ "reason": "OOM", "callFrames": [] }), session: None });
+            logpoints(&rig.page, Some(&points("app.js")), 1);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([]), 0.0);
+            rig.answer(next(&rig, "Debugger.setSkipAllPauses").1, Ok(json!({})));
+            let on = next(&rig, "Debugger.enable").1;
+            paused();
+            assert!(rig.asked().is_empty());
+            rig.answer(on, Ok(json!({})));
+            rig.answer(next(&rig, "Debugger.setBreakpointsActive").1, Ok(json!({})));
+            paused();
+            assert_eq!(methods(&rig.asked()), ["Debugger.resume"]);
+            logpoints(&rig.page, Some(&[]), 2);
+            rig.asked();
+            paused();
+            assert!(rig.asked().is_empty());
+        }
+
+        /// Feeds a small snapshot as Chromium sends one.
+        fn chunks(rig: &Rig) {
+            let file = heap::tests::file(&[("synthetic", "", 0, &[("shortcut", "window", 1)]), ("object", "Row", 56, &[("property", "text", 2)]), ("string", "hunter2", 900, &[])]);
+            for part in file.as_bytes().chunks(50) {
+                let event = json!({ "method": "HeapProfiler.addHeapSnapshotChunk", "params": { "chunk": String::from_utf8_lossy(part) } });
+                feed_heap(&rig.page, event.to_string().as_bytes());
+            }
+        }
+
+        /// Has one taken up to Chromium's answer: the request that waits for it.
+        fn snapshot_to(rig: &Rig, path: &std::path::Path, token: u64) -> u64 {
+            memory(&rig.page, &WebMemory::Take { path: Some(path.to_string_lossy().into_owned()) }, token);
+            rig.checked(next(rig, "Runtime.evaluate").1, json!([]), 0.0);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["HeapProfiler.enable", "HeapProfiler.takeHeapSnapshot"]);
+            assert_eq!(asked[1].1, json!({ "reportProgress": false, "captureNumericValue": false }));
+            asked[1].2
+        }
+
+        #[test]
+        fn a_memory_snapshot_is_taken_once_the_page_is_checked_and_holds_none_of_its_text() {
+            let rig = rig();
+            let folder = std::fs::canonicalize(rig.dir.path()).unwrap().join("out");
+            let path = folder.join("a.heapsnapshot");
+            memory(&rig.page, &WebMemory::Take { path: Some("/etc/a.heapsnapshot".into()) }, 1);
+            assert!(rig.told().1.is_err_and(|why| why.contains("outside the file roots")));
+            assert!(rig.asked().is_empty());
+            let taken = snapshot_to(&rig, &path, 2);
+            chunks(&rig);
+            memory(&rig.page, &WebMemory::Take { path: None }, 3);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([]), 0.0);
+            assert_eq!(rig.told(), (3, Err(HEAP_BUSY.into())));
+            rig.answer(taken, Ok(json!({})));
+            assert_eq!(methods(&rig.asked()), ["HeapProfiler.disable"]);
+            let saved = rig.told().1.unwrap();
+            assert_eq!((saved["path"].as_str(), &saved["summary"]["classes"][1]), (path.to_str(), &json!({ "name": "Row", "count": 1, "selfSize": 56 })));
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("hunter2"));
+            // What it says is read of the file.
+            let path = path.to_string_lossy().into_owned();
+            memory(&rig.page, &WebMemory::Retainers { path: path.clone(), name: "Row".into(), limit: 3 }, 4);
+            assert_eq!(rig.told().1.unwrap()["paths"][0]["steps"][1], json!({ "class": "Row", "edge": "window" }));
+            memory(&rig.page, &WebMemory::Compare { before: path.clone(), after: path }, 5);
+            assert_eq!(rig.told().1.unwrap()["classes"], json!([]));
+            // With no path, beside the snapshots.
+            memory(&rig.page, &WebMemory::Take { path: None }, 6);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([]), 0.0);
+            let taken = rig.asked()[1].2;
+            chunks(&rig);
+            rig.answer(taken, Ok(json!({})));
+            let saved = std::path::PathBuf::from(rig.told().1.unwrap()["path"].as_str().unwrap());
+            let shots = std::fs::canonicalize(rig.page.web_dir.join(policy::SCREENSHOTS)).unwrap();
+            assert_eq!((saved.parent(), saved.extension()), (Some(shots.as_path()), Some("heapsnapshot".as_ref())));
+        }
+
+        #[test]
+        fn no_memory_snapshot_is_kept_of_a_page_that_showed_a_secret_field_or_moved() {
+            let rig = rig();
+            let folder = std::fs::canonicalize(rig.dir.path()).unwrap().join("out");
+            let path = folder.join("a.heapsnapshot");
+            let nothing = || std::fs::read_dir(&folder).map_or(true, |mut files| files.next().is_none());
+            memory(&rig.page, &WebMemory::Take { path: Some(path.to_string_lossy().into_owned()) }, 1);
+            rig.checked(next(&rig, "Runtime.evaluate").1, json!([[10, 10, 100, 20]]), 0.0);
+            assert_eq!((rig.told(), rig.asked().len()), ((1, Err(HEAP_SECRET.into())), 0), "never taken");
+            // A field shows while it is taken.
+            rig.document(20);
+            let taken = snapshot_to(&rig, &path, 2);
+            chunks(&rig);
+            rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc(), true);
+            rig.answer(taken, Ok(json!({})));
+            assert_eq!((rig.told(), nothing()), ((2, Err(HEAP_SECRET.into())), true));
+            rig.asked();
+            // Another document comes, which Chromium may never answer for: the next can be taken.
+            rig.document(30);
+            let late = snapshot_to(&rig, &path, 3);
+            chunks(&rig);
+            rig.document(40);
+            assert_eq!((rig.told(), nothing()), ((3, Err(MOVED_ON.into())), true));
+            let taken = snapshot_to(&rig, &path, 4);
+            rig.answer(late, Ok(json!({})));
+            rig.asked();
+            chunks(&rig);
+            rig.answer(taken, Ok(json!({})));
+            assert!(rig.told().1.is_ok() && path.exists(), "the one before didn't end it");
+            rig.asked();
+            std::fs::remove_file(&path).unwrap();
+            // Committed, and its document not told of yet.
+            let taken = snapshot_to(&rig, &path, 5);
+            chunks(&rig);
+            rig.page.committed("https://a.example/next".into());
+            rig.answer(taken, Ok(json!({})));
+            assert_eq!((rig.told(), nothing()), ((5, Err(MOVED_ON.into())), true));
+            rig.asked();
+            let taken = snapshot_to(&rig, &path, 6);
+            chunks(&rig);
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            rig.answer(taken, Ok(json!({})));
+            assert_eq!((rig.told(), nothing()), ((6, Err(web::IMPORTED.into())), true));
         }
 
         /// Has a PDF printed up to Chromium's answer: the request that waits for it.

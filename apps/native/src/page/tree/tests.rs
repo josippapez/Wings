@@ -1714,6 +1714,54 @@ fn mocks_are_a_short_list_of_objects_or_none_to_only_ask_which_are_in_force() {
 }
 
 #[test]
+fn logpoints_are_a_short_list_of_objects_or_none_to_only_ask_which_are_in_force() {
+    let points = json!([{"url":"app.js","line":3,"expression":"x"},{"url":"b.js","line":1,"column":null,"expression":"y","anything":"read where it is used"}]);
+    let listed: Vec<Map<String, Value>> = points.as_array().unwrap().iter().map(|point| point.as_object().unwrap().clone()).collect();
+    assert_eq!(web_go(json!({"action":"logpoints","points":points,"token":1})), Some(WebGo::Logpoints(Some(listed))));
+    assert_eq!(web_go(json!({"action":"logpoints","points":[],"token":1})), Some(WebGo::Logpoints(Some(vec![]))), "none in force");
+    assert_eq!(web_go(json!({"action":"logpoints","points":null,"token":1})), Some(WebGo::Logpoints(None)));
+    assert_eq!(web_go(json!({"action":"logpoints","token":1})), Some(WebGo::Logpoints(None)));
+    for refused in [json!("app.js"), json!([1]), json!(vec![json!({"url":"a"}); WEB_LOGPOINTS_MAX + 1]), json!({"url":"a"})] {
+        assert_eq!(web_go(json!({"action":"logpoints","points":refused,"token":1})), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_memory_command_takes_one_compares_two_or_asks_what_keeps_a_class_alive() {
+    // What a plugin leaves out is null.
+    let memory = |what: &str, given: serde_json::Value| {
+        let mut command = json!({"action":"memory","do":what,"path":null,"before":null,"after":null,"name":null,"limit":null,"token":1});
+        for (key, value) in given.as_object().unwrap() {
+            command[key] = value.clone();
+        }
+        web_go(command)
+    };
+    assert_eq!(memory("take", json!({})), Some(WebGo::Memory(WebMemory::Take { path: None })));
+    assert_eq!(web_go(json!({"action":"memory","do":"take","token":1})), Some(WebGo::Memory(WebMemory::Take { path: None })));
+    assert_eq!(memory("take", json!({"path":"/tmp/x/a.heapsnapshot"})), Some(WebGo::Memory(WebMemory::Take { path: Some("/tmp/x/a.heapsnapshot".into()) })));
+    assert_eq!(memory("compare", json!({"before":"a.heapsnapshot","after":"/tmp/x/b"})), Some(WebGo::Memory(WebMemory::Compare { before: "a.heapsnapshot".into(), after: "/tmp/x/b".into() })));
+    assert_eq!(memory("retainers", json!({"path":"/tmp/x/a","name":"Row"})), Some(WebGo::Memory(WebMemory::Retainers { path: "/tmp/x/a".into(), name: "Row".into(), limit: 3 })));
+    assert_eq!(memory("retainers", json!({"path":"/tmp/x/a","name":"Row","limit":5})), Some(WebGo::Memory(WebMemory::Retainers { path: "/tmp/x/a".into(), name: "Row".into(), limit: 5 })));
+    for (what, refused) in [
+        ("take", json!({"path":""})),
+        ("take", json!({"path":7})),
+        ("compare", json!({"before":"a"})),
+        ("compare", json!({"before":"a","after":"/tmp/a\u{0}b"})),
+        ("retainers", json!({"path":"a"})),
+        ("retainers", json!({"name":"Row"})),
+        ("retainers", json!({"path":"a","name":""})),
+        ("retainers", json!({"path":"a","name":"a".repeat(201)})),
+        ("retainers", json!({"path":"a","name":"Row","limit":0})),
+        ("retainers", json!({"path":"a","name":"Row","limit":6})),
+        ("retainers", json!({"path":"a","name":"Row","limit":"3"})),
+        ("dump", json!({})),
+    ] {
+        assert_eq!(memory(what, refused.clone()), None, "{what} {refused}");
+    }
+    assert_eq!(web_go(json!({"action":"memory","token":1})), None);
+}
+
+#[test]
 fn a_certificate_choice_find_zoom_and_inspect_are_commands_in_bounds() {
     assert_eq!(web_go(json!({"action":"certificate","proceed":true,"token":1})), Some(WebGo::Certificate { proceed: true }));
     assert_eq!(web_go(json!({"action":"certificate","proceed":false,"token":1})), Some(WebGo::Certificate { proceed: false }));

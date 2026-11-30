@@ -319,6 +319,53 @@ pub fn web_mock(mocks: Option<&Value>, token: u64) -> Value {
     json!({ "action": "mock", "mocks": mocks, "token": token })
 }
 
+/// The `command` prop that sets logpoints in the page's scripts (needs `permissions.webScripts`): each logs what its
+/// expression comes to, in the page's console, as its line runs, and never stops the page. `points` is a list of
+/// at most 20, each `{ url, line, column, expression }`: `url` a script's address or how it ends after a `/`, with or without
+/// its query, up to 1,000 characters; `line` and `column` from 1, `column` optional; `expression` JavaScript on one line, up to
+/// 500 characters, which sees what its line sees. A list replaces every logpoint of the view, an empty one takes them off, and
+/// `None` changes nothing; those two work on any page, while it loads too, and the empty one is answered once none can run.
+/// An expression is a script in the page's own world, so setting some is refused as `web_eval`'s is there, and they are set in
+/// the main frame's own scripts alone. They hold on the site (scheme, host and port) they were set on: its next document has
+/// them once it has loaded and was checked, so not as it loads. Wings takes them off as soon as the page goes to another site
+/// or one signed in with imported cookies, or shows a password, card or one-time-code field. `onResult` gets `{ token, value
+/// }`, those in force as `{ url, line, column, expression, site, bound }`, `bound` in how many scripts each is now (0 for one
+/// whose script isn't loaded, or whose page isn't checked yet), or `{ token, error }`, which names each it can't take and
+/// changes nothing. (Needs Wings 0.2.145; Chromium only)
+pub fn web_logpoints(points: Option<&Value>, token: u64) -> Value {
+    json!({ "action": "logpoints", "points": points, "token": token })
+}
+
+/// What `web_memory` does. A path is as `web_shot`'s; a relative one is beside the snapshots.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebMemory<'a> {
+    /// Takes a memory snapshot of the page, saved at `path`, or beside the snapshots, where the newest 5 are kept: `{ path,
+    /// bytes, summary }`, the summary `{ nodes, selfSize, classes }` with the 30 classes that take the most as `{ name, count,
+    /// selfSize }`.
+    Take { path: Option<&'a str> },
+    /// What grew from the one at `before` to the one at `after`: `{ before, after, classes }`, the totals of each and the 30
+    /// classes that grew the most as `{ name, countBefore, countAfter, sizeBefore, sizeAfter }`.
+    Compare { before: &'a str, after: &'a str },
+    /// What keeps objects of the class `name` alive in the one at `path`: `{ count, paths }`, for up to `limit` of them (1 to
+    /// 5, 3 when `None`), the largest first, `{ selfSize, steps }`: the shortest path from the root as `{ class, edge }`, none
+    /// for one nothing keeps.
+    Retainers { path: &'a str, name: &'a str, limit: Option<u32> },
+}
+
+/// The `command` prop that takes a memory snapshot of the page or reads one (needs `permissions.webScripts`). V8 takes one of
+/// all its process holds, so no text is kept: the file opens in Chromium's DevTools with the names of classes, properties and
+/// variables that read as code, and every other string empty. Taking one stops the page for as long as it takes, and is refused
+/// on a page that has shown a password, card or one-time-code field, on one signed in with imported cookies, and past 1 GB;
+/// reading one needs nothing of the page. `onResult` gets `{ token, value }` or `{ token, error }`. (Needs Wings 0.2.145;
+/// Chromium only)
+pub fn web_memory(wanted: &WebMemory, token: u64) -> Value {
+    match wanted {
+        WebMemory::Take { path } => json!({ "action": "memory", "do": "take", "path": path, "token": token }),
+        WebMemory::Compare { before, after } => json!({ "action": "memory", "do": "compare", "before": before, "after": after, "token": token }),
+        WebMemory::Retainers { path, name, limit } => json!({ "action": "memory", "do": "retainers", "path": path, "name": name, "limit": limit, "token": token }),
+    }
+}
+
 /// A file for `web_upload`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebUploadFile<'a> {
@@ -760,6 +807,19 @@ mod tests {
         let mocks = json!([{ "url": "https://api.test/*", "status": 404, "body": "{}" }, { "url": "*.png", "fail": true }]);
         assert_eq!(web_mock(Some(&mocks), 7), json!({ "action": "mock", "mocks": mocks, "token": 7 }));
         assert_eq!(web_mock(None, 8), json!({ "action": "mock", "mocks": null, "token": 8 }));
+    }
+
+    #[test]
+    fn logpoints_and_memory_are_commands_with_a_token() {
+        let points = json!([{ "url": "app.js", "line": 3, "expression": "user.id" }]);
+        assert_eq!(web_logpoints(Some(&points), 3), json!({ "action": "logpoints", "points": points, "token": 3 }));
+        assert_eq!(web_logpoints(None, 4), json!({ "action": "logpoints", "points": null, "token": 4 }));
+        assert_eq!(web_memory(&WebMemory::Take { path: None }, 5), json!({ "action": "memory", "do": "take", "path": null, "token": 5 }));
+        assert_eq!(web_memory(&WebMemory::Compare { before: "a", after: "b" }, 6), json!({ "action": "memory", "do": "compare", "before": "a", "after": "b", "token": 6 }));
+        assert_eq!(
+            web_memory(&WebMemory::Retainers { path: "a", name: "Row", limit: Some(2) }, 7),
+            json!({ "action": "memory", "do": "retainers", "path": "a", "name": "Row", "limit": 2, "token": 7 })
+        );
     }
 
     #[test]

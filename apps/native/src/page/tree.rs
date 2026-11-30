@@ -473,6 +473,12 @@ pub enum WebGo {
     /// them, an empty one takes them off, and none only answers which are in force. What each holds is read where it is
     /// used, which names what it can't take (`web::chromium::mock`).
     Mock(Option<Vec<Map<String, Value>>>),
+    /// Logpoints in the page's scripts (Chromium only): an agent's code that runs where a line does and logs what it comes
+    /// to, so it is checked as a script in the page's own world is. A list replaces all of the tab's, an empty one takes them
+    /// off, and none only answers which are in force; what each holds is read where it is used (`web::chromium::logpoint`).
+    Logpoints(Option<Vec<Map<String, Value>>>),
+    /// A memory snapshot of the page, or what one says (Chromium only).
+    Memory(WebMemory),
     /// The person's choice about the page's certificate notice (`State::certificate`): open the site anyway, for this run,
     /// or give up the load. Only right after the person's click (`web::needs_click`), so no script and no agent decides it.
     Certificate { proceed: bool },
@@ -512,6 +518,17 @@ pub struct WebPdf {
     pub scale: f64,
     /// Which pages, one based, as `1-5, 8, 11-13`: all of them for none.
     pub page_ranges: Option<String>,
+}
+
+/// What a `memory` command does, by its `do`. Paths are as a picture's (`WebShot::path`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebMemory {
+    /// Takes one, saved at `path`, or beside the snapshots.
+    Take { path: Option<String> },
+    /// What grew from one to another.
+    Compare { before: String, after: String },
+    /// What keeps up to `limit` objects of the class `name` alive in one.
+    Retainers { path: String, name: String, limit: usize },
 }
 
 /// What a `zoom` command does, by its `do`.
@@ -627,8 +644,14 @@ const WEB_PROPERTY_MAX: usize = 64;
 /// The most characters of a `pdf` command's `pageRanges`.
 const WEB_PAGE_RANGES_MAX: usize = 100;
 
-/// The most fake responses a `mock` command sets.
+/// The most fake responses a `mock` command sets, and logpoints a `logpoints` one.
 pub const WEB_MOCKS_MAX: usize = 20;
+pub const WEB_LOGPOINTS_MAX: usize = 20;
+
+/// The most characters of a class's name in a `memory` command, and objects it asks after, and when it doesn't say.
+const WEB_CLASS_MAX: usize = 200;
+const WEB_RETAINERS_MAX: u64 = 5;
+const WEB_RETAINERS: usize = 3;
 
 /// The most bytes of a script an `eval` command runs: a page's helper, not a library.
 const WEB_SCRIPT_MAX: usize = 256 * 1024;
@@ -872,14 +895,30 @@ fn web_pdf(value: &Value) -> Option<WebGo> {
     Some(WebGo::Pdf(WebPdf { path: web_optional_path(value, "path")?, landscape: flag("landscape")?, background: flag("background")?, scale, page_ranges }))
 }
 
-/// A `mock` command's list: missing or null asks which are in force, and each of at most `WEB_MOCKS_MAX` is an object,
-/// whose keys `web::chromium::mock` reads.
-fn web_mock(value: &Value) -> Option<WebGo> {
-    let mocks = match value.get("mocks") {
-        None | Some(Value::Null) => None,
-        Some(list) => Some(list.as_array().filter(|list| list.len() <= WEB_MOCKS_MAX)?.iter().map(|mock| mock.as_object().cloned()).collect::<Option<Vec<_>>>()?),
-    };
-    Some(WebGo::Mock(mocks))
+/// A `mock` or `logpoints` command's list: missing or null asks which are in force (the inner `None`), and each of at most
+/// `most` is an object, whose keys are read where it is used (`web::chromium::mock`, `logpoint`).
+fn web_list(value: &Value, key: &str, most: usize) -> Option<Option<Vec<Map<String, Value>>>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(list) => list.as_array().filter(|list| list.len() <= most)?.iter().map(|one| one.as_object().cloned()).collect::<Option<Vec<_>>>().map(Some),
+    }
+}
+
+fn web_memory(value: &Value) -> Option<WebGo> {
+    let path = |key: &str| web_optional_path(value, key);
+    Some(WebGo::Memory(match value.get("do")?.as_str()? {
+        "take" => WebMemory::Take { path: path("path")? },
+        "compare" => WebMemory::Compare { before: path("before")??, after: path("after")?? },
+        "retainers" => WebMemory::Retainers {
+            path: path("path")??,
+            name: web_optional_text(value, "name", WEB_CLASS_MAX)??,
+            limit: match value.get("limit") {
+                None | Some(Value::Null) => WEB_RETAINERS,
+                Some(limit) => limit.as_u64().filter(|limit| (1..=WEB_RETAINERS_MAX).contains(limit))? as usize,
+            },
+        },
+        _ => return None,
+    }))
 }
 
 fn web_command(value: &Value) -> Option<WebCommand> {
@@ -918,7 +957,9 @@ fn web_command(value: &Value) -> Option<WebCommand> {
         "emulate" => WebGo::Emulate(value.get("set")?.as_object().filter(|set| serde_json::to_string(set).is_ok_and(|set| set.len() <= WEB_EMULATE_MAX))?.clone()),
         "styles" => web_styles(value)?,
         "pdf" => web_pdf(value)?,
-        "mock" => web_mock(value)?,
+        "mock" => WebGo::Mock(web_list(value, "mocks", WEB_MOCKS_MAX)?),
+        "logpoints" => WebGo::Logpoints(web_list(value, "points", WEB_LOGPOINTS_MAX)?),
+        "memory" => web_memory(value)?,
         "certificate" => WebGo::Certificate { proceed: value.get("proceed")?.as_bool()? },
         "find" => WebGo::Find {
             text: value.get("text")?.as_str().filter(|text| !text.is_empty() && text.chars().count() <= WEB_FIND_MAX && !text.chars().any(char::is_control))?.to_owned(),

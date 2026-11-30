@@ -285,15 +285,21 @@ impl Files {
 
     /// The bytes of the file `raw` names, at most `max`: opened without following a link and checked again once open.
     pub fn read(&self, raw: &str, folder: &str, max: u64) -> Result<Vec<u8>, String> {
-        let path = self.input(raw, folder)?;
-        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        self.check_open(&file, &path)?;
+        let file = self.open(raw, folder)?;
         let mut bytes = Vec::new();
         file.take(max + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
         if bytes.len() as u64 > max {
-            return Err(format!("{} is larger than {} MiB", path.display(), max / 1024 / 1024));
+            return Err(format!("{raw} is larger than {} MiB", max / 1024 / 1024));
         }
         Ok(bytes)
+    }
+
+    /// The file `raw` names, to read: opened without following a link and checked again once open.
+    pub fn open(&self, raw: &str, folder: &str) -> Result<std::fs::File, String> {
+        let path = self.input(raw, folder)?;
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        self.check_open(&file, &path)?;
+        Ok(file)
     }
 
     /// The files of an upload by their paths, each checked, at most `UPLOAD_MAX_BYTES` together.
@@ -373,10 +379,7 @@ impl Files {
         let created = self.prepare(path)?;
         let partial = partial_path(path, "tmp");
         let result = (|| {
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&partial).map_err(|error| error.to_string())?;
-            // Default ACLs can widen the mode create gave it.
-            file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|error| error.to_string())?;
-            self.check_open(&file, &partial)?;
+            let mut file = self.new_file(&partial)?;
             file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|error| error.to_string())?;
             drop(file);
             self.check(path)?;
@@ -387,6 +390,23 @@ impl Files {
             remove_created(&created);
         }
         result
+    }
+
+    /// A new 0600 file, checked once open.
+    fn new_file(&self, path: &Path) -> Result<std::fs::File, String> {
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|error| error.to_string())?;
+        // Default ACLs can widen the mode create gave it.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|error| error.to_string())?;
+        self.check_open(&file, path)?;
+        Ok(file)
+    }
+
+    /// A new file beside `path` (from `output`) for what is written to it over time, and where it is: `commit` puts it there
+    /// once it is whole.
+    pub fn create(&self, path: &Path, extension: &str) -> Result<(std::fs::File, PathBuf), String> {
+        self.prepare(path)?;
+        let partial = partial_path(path, extension);
+        Ok((self.new_file(&partial)?, partial))
     }
 
     /// Makes a file another part of the app wrote (a recording) private and checked: 0600 through its descriptor, then
