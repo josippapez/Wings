@@ -131,7 +131,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
                 }
             }
             match at {
-                Some(at) if session.items.get(at + 1) != Some(&Item::Notice(said.clone())) => session.items.insert(at + 1, Item::Notice(said)),
+                Some(at) if session.items.get(at + 1) != Some(&Item::Notice(said.clone())) => session.insert_item(at + 1, Item::Notice(said)),
                 Some(_) => {}
                 None => note(session, Some(said)),
             }

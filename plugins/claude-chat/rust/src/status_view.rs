@@ -4,8 +4,9 @@
 //! asked for it: the text is not known until Claude Code answers.
 
 use wings_plugin::{
-    format::plural,
+    format::{MONTHS, plural},
     host,
+    local_time::local,
     markdown::{code_block, markdown},
     ui::{Node, button, dialog as panel, heading, icon, icons, loading, muted, notice, row, stack, text, text_input},
 };
@@ -243,8 +244,22 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
     if blocks.is_empty() {
         nodes.push(crate::edits_view::prose(said, c));
     }
-    let foot = row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c));
-    stack().prop("gap", "xs").child(stack().prop("gap", "m").children(nodes)).child(foot)
+    let done = c.session.done_at(at).map(|done| muted(done_words(done as i64, host::now() as i64)).prop("size", "small").prop("select", false).prop("showOnHover", true));
+    let buttons = row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c));
+    let foot = row().prop("gap", "s").prop("align", "center").child(buttons).maybe(done);
+    stack().prop("gap", "xs").prop("hoverGroup", true).child(stack().prop("gap", "m").children(nodes)).child(foot)
+}
+
+/// When a reply was done (`at`, ms since the epoch), as pointing at it says: the time today, with the date on another day.
+fn done_words(at: i64, now: i64) -> String {
+    let (at, now) = (local(at), local(now));
+    let clock = format!("{:02}:{:02}", at.hour, at.minute);
+    let date = format!("{} {}", at.day, MONTHS[(at.month - 1) as usize]);
+    match ((at.year, at.month, at.day) == (now.year, now.month, now.day), at.year == now.year) {
+        (true, _) => clock,
+        (false, true) => format!("{date}, {clock}"),
+        (false, false) => format!("{date} {}, {clock}", at.year),
+    }
 }
 
 /// Puts `text` on the clipboard, from your click on a Copy button, and marks that button Copied.
@@ -305,6 +320,40 @@ fn copy_code(at: usize, n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pointing at a reply says when it was done. One with no time known (a session from before) says none.
+    #[test]
+    fn a_reply_says_when_it_was_done_only_while_it_is_pointed_at() {
+        use serde_json::json;
+        wings_plugin::local_time::testing::zone(|_| 60);
+        let found = || {
+            fn texts(tree: &serde_json::Value, grouped: bool, found: &mut Vec<(bool, String)>) {
+                let grouped = grouped || tree["props"]["hoverGroup"] == true;
+                if tree["props"]["showOnHover"] == true {
+                    found.push((grouped, tree["children"][0]["text"].as_str().unwrap_or_default().to_owned()));
+                }
+                tree["children"].as_array().into_iter().flatten().for_each(|child| texts(child, grouped, found));
+            }
+            let mut found = Vec::new();
+            texts(&serde_json::to_value(chat::with(|c| wings_plugin::ui::tree_json(reply(0, "Done.", c)))).unwrap(), false, &mut found);
+            found
+        };
+        chat::with(|c| c.session = Default::default());
+        assert!(found().is_empty());
+        chat::with(|c| c.session.hear(&json!({ "type": "assistant", "timestamp": "1970-01-01T18:42:10.000Z", "message": { "content": [{ "type": "text", "text": "Done." }] } })));
+        assert_eq!(found(), [(true, "19:42".to_owned())]);
+        chat::with(|c| c.session = Default::default());
+    }
+
+    #[test]
+    fn when_a_reply_was_done_has_the_date_on_another_day() {
+        wings_plugin::local_time::testing::zone(|_| 60);
+        let at = |year, month, day, hour, minute| wings_plugin::local_time::at(year, month, day, hour, minute);
+        let now = at(2026, 11, 30, 20, 5);
+        assert_eq!(done_words(at(2026, 11, 30, 9, 4), now), "09:04");
+        assert_eq!(done_words(at(2026, 11, 29, 23, 59), now), "29 Nov, 23:59");
+        assert_eq!(done_words(at(2025, 11, 30, 9, 4), now), "30 Nov 2025, 09:04");
+    }
 
     #[test]
     fn the_working_folder_is_named_in_plain_words() {

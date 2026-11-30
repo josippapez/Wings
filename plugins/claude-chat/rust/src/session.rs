@@ -486,6 +486,8 @@ pub const TASK_STOP: &str = "task-stop-";
 
 #[derive(Debug, Default)]
 pub struct Session {
+    /// When each reply of Claude's and each report was done (ms since the epoch), by its place in `items`.
+    done: HashMap<usize, u64>,
     /// What auto mode blocked in this chat, for "Allow and retry" (`blocked.rs`).
     pub blocked: Vec<crate::blocked::Blocked>,
     /// Every call Claude Code refused on this session, for the side panel's Blocked (`refused.rs`).
@@ -748,9 +750,9 @@ impl Session {
             }
             // A subagent's report to this chat. Claude Code adds it in the session's name (`isMeta` in the transcript), and it
             // is read before the arms that skip such lines.
-            "user" if line["origin"]["handback"] == true => self.handed_back(&line["origin"]),
+            "user" if line["origin"]["handback"] == true => self.handed_back(&line["origin"], line["timestamp"].as_str().and_then(parse_time)),
             // The same report when it came while Claude worked: the transcript keeps it as an attachment of that turn.
-            "attachment" if line["attachment"]["type"] == "queued_command" && line["attachment"]["origin"]["handback"] == true => self.handed_back(&line["attachment"]["origin"]),
+            "attachment" if line["attachment"]["type"] == "queued_command" && line["attachment"]["origin"]["handback"] == true => self.handed_back(&line["attachment"]["origin"], line["timestamp"].as_str().and_then(parse_time)),
             // A message you sent while Claude worked, or a task's notice, as a session read back has it: the transcript
             // keeps it as an attachment of the turn that read it, not as a message. What another agent sent stays out.
             "attachment" if line["attachment"]["type"] == "queued_command" => {
@@ -1027,6 +1029,7 @@ impl Session {
         self.subagents.clear();
         self.refusals.clear();
         self.blocked.clear();
+        self.done.clear();
         self.agents.clear();
         self.tasks.clear();
         self.goal = None;
@@ -1072,6 +1075,7 @@ impl Session {
 
     fn cut(&mut self, at: usize) {
         self.items.truncate(at);
+        self.done.retain(|of, _| *of < at);
         self.prompts.retain(|prompt| prompt.at < at);
         self.mods.cut(at);
         self.edits.cut(at);
@@ -1152,7 +1156,7 @@ impl Session {
     }
 
     /// A subagent's hand-back as an item of its own, once: the live line and the transcript's entry for the same call are one.
-    fn handed_back(&mut self, origin: &Value) {
+    fn handed_back(&mut self, origin: &Value, at: Option<f64>) {
         let text = origin["handbackReportText"].as_str().map(str::trim).unwrap_or_default();
         if text.is_empty() {
             return;
@@ -1165,7 +1169,7 @@ impl Session {
         self.reports_seen.push(key.to_owned());
         let note = origin["handbackNote"].as_str().map(str::trim).filter(|note| !note.is_empty()).map(str::to_owned);
         let text_of = |key: &str| origin[key].as_str().unwrap_or_default().to_owned();
-        self.items.push(Item::Report(Report { from: text_of("from"), name: text_of("name"), text: text.to_owned(), note, call: call.to_owned() }));
+        self.push_done(Item::Report(Report { from: text_of("from"), name: text_of("name"), text: text.to_owned(), note, call: call.to_owned() }), at);
     }
 
     /// Claude Code's answer to one of the chat's requests.
@@ -1300,7 +1304,7 @@ impl Session {
                     self.live.clear();
                     let text = block["text"].as_str().unwrap_or_default().trim();
                     if !text.is_empty() {
-                        self.items.push(Item::Text(text.to_owned()));
+                        self.push_done(Item::Text(text.to_owned()), at);
                     }
                 }
                 "thinking" => {
@@ -1326,7 +1330,7 @@ impl Session {
                     if name == HANDBACK
                         && let Some(report) = block["input"]["message"].as_str().map(str::trim).filter(|report| !report.is_empty())
                     {
-                        self.items.push(Item::Text(report.to_owned()));
+                        self.push_done(Item::Text(report.to_owned()), at);
                         continue;
                     }
                     self.items.push(Item::Tool(Tool { id, summary: summary(&name, &block["input"]), detail: detail(&name, &block["input"]), input: input_of(&name, &block["input"]), name, output: None, images: Vec::new() }));
@@ -1337,6 +1341,26 @@ impl Session {
                 _ => {}
             }
         }
+    }
+
+    /// Adds a reply or a report, done at `at`, as its transcript says, or now as it is heard live.
+    fn push_done(&mut self, item: Item, at: Option<f64>) {
+        let at = at.map_or(self.now, |at| at as u64);
+        if at > 0 {
+            self.done.insert(self.items.len(), at);
+        }
+        self.items.push(item);
+    }
+
+    /// When the reply or the report at `at` was done (ms since the epoch), when that is known.
+    pub fn done_at(&self, at: usize) -> Option<u64> {
+        self.done.get(&at).copied()
+    }
+
+    /// Adds `item` at `at`, among items already there.
+    pub fn insert_item(&mut self, at: usize, item: Item) {
+        self.items.insert(at, item);
+        self.done = std::mem::take(&mut self.done).into_iter().map(|(of, done)| (if of >= at { of + 1 } else { of }, done)).collect();
     }
 
     fn user(&mut self, content: &Value, at: Option<f64>) {
@@ -1407,7 +1431,7 @@ impl Session {
                         self.items[first + at] = Item::UserImages(text, pictures);
                     }
                 }
-                None => self.items.insert(first, Item::UserImages(String::new(), pictures)),
+                None => self.insert_item(first, Item::UserImages(String::new(), pictures)),
             }
         }
     }

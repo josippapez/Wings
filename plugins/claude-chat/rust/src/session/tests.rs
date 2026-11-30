@@ -2067,3 +2067,34 @@ fn a_subagents_forwarded_text_and_thinking_are_kept_with_its_tool_calls() {
     assert!(sub.items.iter().any(|item| matches!(item, Item::Thought(..))), "{:?}", sub.items);
     assert!(session.items.is_empty(), "and out of the conversation");
 }
+
+/// Each reply keeps when it was done: as it is heard, or as the transcript of a session read back says, also once a note goes
+/// in above it, and it goes with the reply when the conversation is cut or cleared.
+#[test]
+fn a_reply_keeps_when_it_was_done() {
+    let reply = |text: &str| json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } });
+    let mut session = Session::default();
+    session.hear(&reply("Read back, with no time"));
+    assert_eq!(session.done_at(0), None);
+    session.hear(&json!({ "type": "assistant", "timestamp": "2026-11-30T18:42:10.500Z", "message": { "content": [{ "type": "text", "text": "Read back" }] } }));
+    session.now = 1_796_100_000_000;
+    session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }] } }));
+    session.hear(&reply("Heard"));
+    assert_eq!((session.done_at(1), session.done_at(2), session.done_at(3)), (Some(1_796_064_130_500), None, Some(1_796_100_000_000)));
+    session.hear(&json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "t1", "decision_reason_type": "classifier", "decision_reason": "No" }));
+    assert!(matches!(&session.items[4], Item::Text(said) if said == "Heard"));
+    assert_eq!((session.done_at(3), session.done_at(4)), (None, Some(1_796_100_000_000)), "it moves with its reply");
+    session.cut(4);
+    assert_eq!((session.done_at(1), session.done_at(4)), (Some(1_796_064_130_500), None));
+    session.reset("new");
+    assert_eq!(session.done_at(1), None);
+}
+
+/// A subagent's report has the time it came.
+#[test]
+fn a_report_keeps_when_it_came() {
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "user", "isMeta": true, "timestamp": "2026-11-30T18:42:10.500Z", "origin": { "handback": true, "handbackReportText": "Done.", "handbackToolUseId": "h1", "from": "a1", "name": "general-purpose" }, "message": { "role": "user", "content": "x" } }));
+    assert!(matches!(session.items[0], Item::Report(_)));
+    assert_eq!(session.done_at(0), Some(1_796_064_130_500));
+}
