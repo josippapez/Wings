@@ -183,6 +183,30 @@ pub fn preset(name: &str) -> Option<(f64, f64)> {
 }
 
 /// The window size a call asks for: its `width` and `height`, which win over a `preset`, or none.
+/// A fake location for emulate, `latitude,longitude` as chrome-devtools takes it, as the app's `{ latitude, longitude }`.
+pub fn location(place: &str) -> Result<Value, String> {
+    let wrong = || format!("geolocation is latitude,longitude, like 48.8584,2.2945, or real, not {place}.");
+    let (latitude, longitude) = place.split_once(',').ok_or_else(wrong)?;
+    let (latitude, longitude): (f64, f64) = (latitude.trim().parse().map_err(|_| wrong())?, longitude.trim().parse().map_err(|_| wrong())?);
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err("latitude goes from -90 to 90, and longitude from -180 to 180.".into());
+    }
+    Ok(json!({ "latitude": latitude, "longitude": longitude }))
+}
+
+/// One fake response for the app: a status (200 unless given) with a body, or a failure, for the addresses `url` matches.
+fn mock(given: &Value) -> Result<Value, String> {
+    let url = given["url"].as_str().filter(|url| !url.is_empty()).ok_or("Each mock takes url, a pattern of addresses.")?;
+    if given["fail"] == true {
+        return Ok(json!({ "url": url, "fail": true }));
+    }
+    let mut mock = json!({ "url": url, "status": given["status"].as_u64().unwrap_or(200), "body": given["body"].as_str().unwrap_or_default() });
+    if let Some(kind) = given["contentType"].as_str() {
+        mock["contentType"] = json!(kind);
+    }
+    Ok(mock)
+}
+
 pub fn size_of(input: &Value) -> Result<Option<(f64, f64)>, String> {
     match (input["width"].as_f64(), input["height"].as_f64(), input["preset"].as_str()) {
         (Some(width), Some(height), _) => Ok(Some((width, height))),
@@ -282,7 +306,16 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             if has("url") == has("action") {
                 return Err("navigate takes a url, or an action of back, forward or reload, and not both.".into());
             }
-            (op("navigate", &["url", "action"]), OP_MS)
+            if input["ignoreCache"] == true && input["action"] != "reload" {
+                return Err("ignoreCache is for action reload.".into());
+            }
+            (op("navigate", &["url", "action", "ignoreCache"]), OP_MS)
+        }
+        "pdf" => (op("pdf", &["path", "landscape", "background", "scale", "pageRanges"]), OP_MS),
+        "mock_network" => {
+            let Some(mocks) = input.get("mocks") else { return Ok((json!({ "op": "mock_network", "mocks": null }), OP_MS)) };
+            let mocks = mocks.as_array().ok_or("mocks is a list.")?.iter().map(mock).collect::<Result<Vec<_>, _>>()?;
+            (json!({ "op": "mock_network", "mocks": mocks }), OP_MS)
         }
         "snapshot" => (op("snapshot", &["find", "within", "interactive", "diff", "from"]), OP_MS),
         "screenshot" => {
@@ -299,22 +332,30 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             (shot, OP_MS)
         }
         "click" | "hover" => {
-            if has("ref") == (has("x") && has("y")) {
-                return Err(format!("{tool} takes a ref, or x and y, and not both."));
+            if [has("ref"), has("selector"), has("x") && has("y")].into_iter().filter(|one| *one).count() != 1 {
+                return Err(format!("{tool} takes one of a ref, a selector, or x and y."));
             }
-            if input["button"] == "right" && !has("ref") {
-                return Err("A right click takes a ref.".into());
+            if input["button"] == "right" && has("x") {
+                return Err("A right click takes a ref or a selector.".into());
             }
-            (op(tool, &["ref", "x", "y", "button", "count", "modifiers", "force"]), OP_MS)
+            (op(tool, &["ref", "selector", "x", "y", "button", "count", "modifiers", "force"]), OP_MS)
         }
         "fill" => {
-            if has("ref") == has("fields") {
-                return Err("fill takes a ref with a value or checked, or fields, and not both.".into());
+            if (has("ref") || has("selector")) == has("fields") {
+                return Err("fill takes a ref or a selector with a value or checked, or fields, and not both.".into());
             }
-            (op("fill", &["ref", "value", "checked", "fields", "submit"]), OP_MS)
+            let fields = input["fields"].as_array().map_or(&[][..], Vec::as_slice);
+            if fields.iter().chain([input]).any(|field| field.get("ref").is_some() && field.get("selector").is_some()) {
+                return Err("A field takes a ref or a selector, and not both.".into());
+            }
+            if fields.iter().any(|field| field.get("ref").is_none() && field.get("selector").is_none()) {
+                return Err("Each field takes a ref or a selector.".into());
+            }
+            (op("fill", &["ref", "selector", "value", "checked", "fields", "submit"]), OP_MS)
         }
-        "type" => (op("type", &["text", "ref", "submit"]), OP_MS),
-        "press" => (op("press", &["key", "ref", "count"]), OP_MS),
+        "type" | "press" if has("ref") && has("selector") => return Err(format!("{tool} takes a ref or a selector, and not both.")),
+        "type" => (op("type", &["text", "ref", "selector", "submit"]), OP_MS),
+        "press" => (op("press", &["key", "ref", "selector", "count"]), OP_MS),
         "performance" => (op("performance", &["reload"]), OP_MS),
         "styles" => {
             if has("ref") == has("selector") {
@@ -327,6 +368,10 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             let (mut set, size) = (input.as_object().cloned().unwrap_or_default(), if real { None } else { size_of(input)? });
             for key in ["preset", "width", "height"] {
                 set.remove(key);
+            }
+            if let Some(place) = set.get("geolocation").and_then(Value::as_str).filter(|place| *place != "real") {
+                let place = location(place)?;
+                set.insert("geolocation".into(), place);
             }
             // What puts one back is null to the app: a tool's schema has no null.
             for (key, value) in &mut set {
@@ -346,18 +391,29 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
             }
             (json!({ "op": "emulate", "set": set }), OP_MS)
         }
-        "select" => (op("select", &["ref", "values"]), OP_MS),
-        "scroll" => {
-            if !has("ref") && !has("to") && !has("x") && !has("y") {
-                return Err("scroll takes a ref, a to of top or bottom, or x and y pixels.".into());
+        "select" => {
+            if has("ref") == has("selector") {
+                return Err("select takes a ref or a selector of the select, and not both.".into());
             }
-            (op("scroll", &["ref", "to", "x", "y"]), OP_MS)
+            (op("select", &["ref", "selector", "values"]), OP_MS)
+        }
+        "scroll" => {
+            if has("ref") && has("selector") {
+                return Err("scroll takes a ref or a selector, and not both.".into());
+            }
+            if !["ref", "selector", "to", "x", "y"].into_iter().any(has) {
+                return Err("scroll takes a ref or a selector, a to of top or bottom, or x and y pixels.".into());
+            }
+            (op("scroll", &["ref", "selector", "to", "x", "y"]), OP_MS)
         }
         "drag" => {
-            if has("to") == (has("dx") || has("dy")) {
-                return Err("drag takes a ref to drag to, or dx and dy, and not both.".into());
+            if has("from") == has("fromSelector") {
+                return Err("drag takes from, a ref, or fromSelector, and not both.".into());
             }
-            (op("drag", &["from", "to", "dx", "dy"]), OP_MS)
+            if [has("to"), has("toSelector"), has("dx") || has("dy")].into_iter().filter(|one| *one).count() != 1 {
+                return Err("drag takes one of to, a ref to drag to, toSelector, or dx and dy.".into());
+            }
+            (op("drag", &["from", "fromSelector", "to", "toSelector", "dx", "dy"]), OP_MS)
         }
         "tabs" => (op("tabs", &["action", "tab"]), OP_MS),
         "downloads" => (op("downloads", &[]), OP_MS),
@@ -698,6 +754,14 @@ fn present(tool: &str, input: &Value, answer: Value) -> Value {
         "console" => console_text(&answer, input).into(),
         "performance" | "styles" => cut(serde_json::to_string_pretty(&answer).unwrap_or_default(), EVAL_MAX).into(),
         "emulate" => format!("Emulating now: {answer}").into(),
+        "pdf" => format!("Saved a PDF of the page ({} bytes) to {}.", answer["bytes"].as_u64().unwrap_or(0), text(&answer, "path")).into(),
+        "mock_network" => {
+            let lines: Vec<String> = answer.as_array().into_iter().flatten().map(|mock| {
+                let how = if mock["fail"] == true { "fails".to_owned() } else { format!("answers {}", mock["status"]) };
+                format!("{} {how}, {} hit(s)", text(mock, "url"), mock["hits"].as_u64().unwrap_or(0))
+            }).collect();
+            if lines.is_empty() { "No fake responses in your tab.".into() } else { lines.join("\n").into() }
+        }
         "network" => network_text(&answer).into(),
         "dialog" => "Answered the page's dialog.".into(),
         "downloads" => {
@@ -930,7 +994,7 @@ mod tests {
             "what puts one back"
         );
         assert!(op_for("emulate", &json!({})).is_err() && op_for("emulate", &json!({ "width": 400 })).is_err());
-        assert_eq!(op_for("navigate", &json!({ "action": "back" })).unwrap().0, json!({ "op": "navigate", "url": null, "action": "back" }));
+        assert_eq!(given("navigate", json!({ "action": "back" })), json!({ "op": "navigate", "action": "back" }));
         assert!(op_for("navigate", &json!({})).is_err());
         assert!(op_for("navigate", &json!({ "url": "a.com", "action": "back" })).is_err());
         assert!(op_for("scroll", &json!({})).is_err());
@@ -938,6 +1002,53 @@ mod tests {
         let (wait, ms) = op_for("wait_for", &json!({ "text": "Done", "timeout_ms": 2000 })).unwrap();
         assert_eq!((wait["timeout_ms"].clone(), ms), (json!(2000), 7000));
         assert!(SNAPSHOT_MAX > 1000);
+    }
+
+    /// An element a snapshot gives no ref, or one an agent knows without a snapshot, is named by a selector: one of ref,
+    /// selector and a point, and a field of fill takes one too.
+    #[test]
+    fn the_tools_that_act_on_an_element_take_a_selector_instead_of_a_ref() {
+        assert_eq!(given("click", json!({ "selector": "main h1" })), json!({ "op": "click", "selector": "main h1" }));
+        assert_eq!(given("select", json!({ "selector": "#kind", "values": ["a"] })), json!({ "op": "select", "selector": "#kind", "values": ["a"] }));
+        assert_eq!(given("drag", json!({ "fromSelector": "#a", "toSelector": "#b" })), json!({ "op": "drag", "fromSelector": "#a", "toSelector": "#b" }));
+        assert_eq!(given("fill", json!({ "fields": [{ "selector": "#a", "value": "x" }, { "ref": "e2", "checked": true }] }))["fields"][0]["selector"], "#a");
+        for (tool, refused) in [
+            ("click", json!({ "ref": "e1", "selector": "a" })),
+            ("click", json!({ "selector": "a", "x": 1, "y": 2 })),
+            ("click", json!({ "x": 1, "y": 2, "button": "right" })),
+            ("hover", json!({})),
+            ("fill", json!({ "ref": "e1", "selector": "a", "value": "x" })),
+            ("fill", json!({ "fields": [{ "value": "x" }] })),
+            ("fill", json!({ "fields": [{ "ref": "e1", "selector": "a", "value": "x" }] })),
+            ("type", json!({ "text": "x", "ref": "e1", "selector": "a" })),
+            ("press", json!({ "key": "Enter", "ref": "e1", "selector": "a" })),
+            ("select", json!({ "values": ["a"] })),
+            ("scroll", json!({ "ref": "e1", "selector": "a" })),
+            ("drag", json!({ "from": "e1", "fromSelector": "a", "to": "e2" })),
+            ("drag", json!({ "fromSelector": "a", "to": "e2", "toSelector": "b" })),
+        ] {
+            assert!(op_for(tool, &refused).is_err(), "{tool} {refused}");
+        }
+    }
+
+    /// A fake location, a reload past the cache, a PDF and fake responses, as the page takes them.
+    #[test]
+    fn location_cache_pdf_and_mocks_are_sent_as_the_page_takes_them() {
+        assert_eq!(given("emulate", json!({ "geolocation": "48.8584, 2.2945" })), json!({ "op": "emulate", "set": { "geolocation": { "latitude": 48.8584, "longitude": 2.2945 } } }));
+        assert_eq!(op_for("emulate", &json!({ "geolocation": "real" })).unwrap().0, json!({ "op": "emulate", "set": { "geolocation": null } }));
+        for wrong in ["48.8", "91,0", "0,181", "a,b", "NaN,1", "inf,1"] {
+            assert!(op_for("emulate", &json!({ "geolocation": wrong })).is_err(), "{wrong}");
+        }
+        assert_eq!(given("navigate", json!({ "action": "reload", "ignoreCache": true })), json!({ "op": "navigate", "action": "reload", "ignoreCache": true }));
+        assert!(op_for("navigate", &json!({ "action": "back", "ignoreCache": true })).is_err());
+        assert_eq!(given("pdf", json!({ "path": "/tmp/x/a.pdf", "landscape": true })), json!({ "op": "pdf", "path": "/tmp/x/a.pdf", "landscape": true }));
+        assert_eq!(op_for("mock_network", &json!({})).unwrap().0, json!({ "op": "mock_network", "mocks": null }), "none given lists them");
+        assert_eq!(
+            op_for("mock_network", &json!({ "mocks": [{ "url": "*/items*", "body": "[]" }, { "url": "*/save*", "fail": true, "status": 500 }, { "url": "*/a", "status": 404, "contentType": "text/html" }] })).unwrap().0["mocks"],
+            json!([{ "url": "*/items*", "status": 200, "body": "[]" }, { "url": "*/save*", "fail": true }, { "url": "*/a", "status": 404, "body": "", "contentType": "text/html" }])
+        );
+        assert_eq!(op_for("mock_network", &json!({ "mocks": [] })).unwrap().0["mocks"], json!([]), "an empty list removes them all");
+        assert!(op_for("mock_network", &json!({ "mocks": [{ "body": "x" }] })).is_err() && op_for("mock_network", &json!({ "mocks": "x" })).is_err());
     }
 
     /// What a tool sends its page, without the fields it wasn't given.
@@ -1338,7 +1449,7 @@ mod tests {
             assert_eq!(wings_plugin::tools::check(&find(tool)["inputSchema"], &sample, "", tool), Ok(()), "{tool}");
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));
-        assert_eq!(manifest["minWingsVersion"], "0.2.143");
+        assert_eq!(manifest["minWingsVersion"], "0.2.144");
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.chars().count() <= 500 && instructions.contains("upload") && instructions.contains("recording") && instructions.contains("/tmp") && instructions.contains("demonstrate"), "{instructions}");
         // The tools are checked against their schema before they run, so the schema's own limits match the ones main checks.

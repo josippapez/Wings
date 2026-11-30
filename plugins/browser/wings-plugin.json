@@ -1,8 +1,8 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.8.1",
-  "minWingsVersion": "0.2.143",
+  "version": "0.9.0",
+  "minWingsVersion": "0.2.144",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
   "api": 1,
@@ -184,7 +184,7 @@
       },
       {
         "name": "emulate",
-        "description": "Changes how your tab presents itself to its page: a size (preset phone and tablet also touch and lay out as a phone; no window is popped out), dark mode, reduced motion, contrast, forced colors, print, a slow or no network, a slow CPU, a user agent. What you give changes, real puts one back, reset puts back all; it lasts until the tab closes. Chromium engine only.",
+        "description": "Changes how your tab presents itself to its page: a size (preset phone and tablet also touch and lay out as a phone; no window is popped out), dark mode, reduced motion, contrast, forced colors, print, a slow or no network, a slow CPU, a user agent, a location. What you give changes, real puts one back, reset puts back all; it lasts until the tab closes. Chromium engine only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -316,6 +316,11 @@
               "maxLength": 500,
               "description": "Another user agent; empty is real."
             },
+            "geolocation": {
+              "type": "string",
+              "maxLength": 60,
+              "description": "A fake location, latitude,longitude like 48.8584,2.2945, that the page gets when it asks for one, with no permission to grant; real puts it back. A page already open gets it from its next load."
+            },
             "reset": {
               "type": "boolean",
               "description": "Everything back to real first."
@@ -342,6 +347,10 @@
                 "reload"
               ],
               "description": "History move or reload."
+            },
+            "ignoreCache": {
+              "type": "boolean",
+              "description": "With action reload: load it all again from the network, not the cache."
             }
           }
         }
@@ -447,6 +456,12 @@
               "minLength": 1,
               "maxLength": 20
             },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
+            },
             "x": {
               "type": "number",
               "description": "With y: a point of the visible area in CSS pixels, as in a screenshot, instead of a ref."
@@ -502,6 +517,12 @@
               "minLength": 1,
               "maxLength": 20
             },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
+            },
             "value": {
               "type": "string",
               "description": "The new value.",
@@ -522,6 +543,12 @@
                     "minLength": 1,
                     "maxLength": 20
                   },
+                  "selector": {
+                    "type": "string",
+                    "description": "Instead of a ref: a CSS selector that matches one element.",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
                   "value": {
                     "type": "string",
                     "description": "Text, or a select's option.",
@@ -531,10 +558,7 @@
                     "type": "boolean",
                     "description": "For a checkbox, radio or switch."
                   }
-                },
-                "required": [
-                  "ref"
-                ]
+                }
               },
               "minItems": 1,
               "maxItems": 50,
@@ -564,6 +588,12 @@
               "description": "Focus this first.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
             },
             "submit": {
               "type": "boolean",
@@ -606,6 +636,12 @@
               "description": "Focus this first.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
             },
             "count": {
               "type": "integer",
@@ -704,6 +740,12 @@
               "minLength": 1,
               "maxLength": 20
             },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
+            },
             "x": {
               "type": "number",
               "description": "With y: a point of the visible area, instead of a ref."
@@ -727,6 +769,12 @@
               "minLength": 1,
               "maxLength": 20
             },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
+            },
             "values": {
               "type": "array",
               "maxItems": 50,
@@ -738,7 +786,6 @@
             }
           },
           "required": [
-            "ref",
             "values"
           ]
         }
@@ -754,6 +801,12 @@
               "description": "An element: alone it is scrolled into view; with to, x or y the box it is in is scrolled.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
             },
             "to": {
               "type": "string",
@@ -792,11 +845,23 @@
               "minLength": 1,
               "maxLength": 20
             },
+            "fromSelector": {
+              "type": "string",
+              "description": "Instead of from: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
+            },
             "to": {
               "type": "string",
               "description": "A ref like e12 from browser__snapshot.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "toSelector": {
+              "type": "string",
+              "description": "Instead of to: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
             },
             "dx": {
               "type": "number",
@@ -806,10 +871,7 @@
               "type": "number",
               "description": "With dx."
             }
-          },
-          "required": [
-            "from"
-          ]
+          }
         }
       },
       {
@@ -963,6 +1025,87 @@
               },
               "maxItems": 40,
               "description": "More computed properties to list."
+            }
+          }
+        }
+      },
+      {
+        "name": "pdf",
+        "description": "Saves the Browser page as a PDF file, as Chromium prints it, and says where. Refused on a page that has shown a password, card or one-time-code field, as a PDF can't paint them over. Chromium engine only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where to save it, a .pdf file: in a temporary folder (a subfolder of /tmp or $TMPDIR) or a folder listed in WINGS_BROWSER_FILE_ROOTS; a relative path is saved in the Browser's folder. Without one it goes with the screenshots.",
+              "maxLength": 1000
+            },
+            "landscape": {
+              "type": "boolean",
+              "description": "Wide pages."
+            },
+            "background": {
+              "type": "boolean",
+              "description": "Print background colors and pictures."
+            },
+            "scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 2,
+              "description": "Default 1."
+            },
+            "pageRanges": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Only these pages, like 1-3, 5."
+            }
+          }
+        }
+      },
+      {
+        "name": "mock_network",
+        "description": "Fakes responses in your tab, to try a page's error, empty or loading states without a server: each mock answers the requests whose address matches its url pattern with a status and body, or fails them. The page itself is never faked, only what it loads. A list replaces the mocks before it, an empty list removes them all, and none lists them with how many requests each answered. They last until changed or the tab closes, and the person sees that the tab has them. Chromium engine only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "mocks": {
+              "type": "array",
+              "maxItems": 20,
+              "description": "The mocks, first match wins.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "Addresses to answer, with * and ? as wildcards, like *://api.example.com/items*."
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599,
+                    "description": "Default 200."
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 1000000,
+                    "description": "The response's text."
+                  },
+                  "contentType": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "Default application/json when the body is JSON, else text/plain."
+                  },
+                  "fail": {
+                    "type": "boolean",
+                    "description": "Fail the request as a network error instead."
+                  }
+                },
+                "required": [
+                  "url"
+                ]
+              }
             }
           }
         }

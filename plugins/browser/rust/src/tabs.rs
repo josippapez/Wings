@@ -47,6 +47,8 @@ pub struct Tab {
     pub opened_by: Option<String>,
     /// What an agent has it emulate, as its view answered: none for a tab that shows as it is.
     pub emulated: Option<Value>,
+    /// How many fake responses an agent set for the tab (`mock_network`), which its notice tells the person.
+    pub mocked: usize,
     /// The address of the last window its page opened by itself, which wasn't opened.
     pub blocked: Option<String>,
     /// The text of the find bar while it is open under the toolbar, and how often the bar or the address field was asked
@@ -67,6 +69,7 @@ impl Tab {
             commands: Vec::new(),
             loads: 0,
             emulated: None,
+            mocked: 0,
             typed: None,
             history: Vec::new(),
             store: false,

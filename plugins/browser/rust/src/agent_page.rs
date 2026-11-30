@@ -146,7 +146,10 @@ const IN_DIALOG: [&str; 7] = ["status", "dialog", "handoff", "logs", "network", 
 const DIALOG: &str = "The page shows a dialog, ";
 
 /// The ops an agent runs while it waits for the person, to see how far they are. Any other is the agent going on.
-const LOOKS: [&str; 9] = ["status", "screenshot", "snapshot", "styles", "wait_for", "handoff", "logs", "network", "downloads"];
+const LOOKS: [&str; 10] = ["status", "screenshot", "snapshot", "styles", "pdf", "wait_for", "handoff", "logs", "network", "downloads"];
+
+/// The tools whose element a selector can name instead of a ref: `refs_for` gives it one.
+const TARGETS: [&str; 9] = ["click", "hover", "fill", "type", "press", "select", "scroll", "drag", "styles"];
 
 /// This page as main wants it: who, where, which groups it has, and what the person's own tab shows.
 fn status() -> Value {
@@ -575,6 +578,11 @@ async fn navigate(op: &Value, key: &str, name: &str) -> Result<Value, String> {
                 }
             })
         }
+        (None, Some("reload")) if op["ignoreCache"] == true => {
+            let tab = target(key)?;
+            with(|page| page.tabs.run(&tab, |token| json!({ "action": "reload", "ignoreCache": true, "token": token })));
+            tab
+        }
         (None, Some(action @ ("back" | "forward" | "reload"))) => {
             let tab = target(key)?;
             with(|page| page.tabs.send(&tab, action, None));
@@ -782,10 +790,26 @@ fn tabs(op: &Value, key: &str) -> Result<Value, String> {
     Ok(tab_list(key))
 }
 
+/// `op` with each selector it has as the ref of the one element it matches (`refOf`), so an element the snapshot gave no
+/// ref, like a heading, can be named, and one can be acted on without a snapshot first.
+async fn refs_for(tab: &str, op: &Value) -> Result<Value, String> {
+    let mut op = op.clone();
+    for (selector, reference) in [("selector", "ref"), ("fromSelector", "from"), ("toSelector", "to")] {
+        if let Some(selector) = op[selector].as_str().map(str::to_owned) {
+            op[reference] = helper(tab, "refOf", &[json!(selector)]).await?;
+        }
+    }
+    for at in 0..op["fields"].as_array().map_or(0, Vec::len) {
+        if let Some(selector) = op["fields"][at]["selector"].as_str().map(str::to_owned) {
+            op["fields"][at]["ref"] = helper(tab, "refOf", &[json!(selector)]).await?;
+        }
+    }
+    Ok(op)
+}
+
 /// Runs one thing main asked.
 pub async fn run(op: Value) -> Result<Value, String> {
     let (key, name) = caller(&op);
-    let string = |key: &str| text(&op, key).map(|value| json!(value));
     let name_of = op["op"].as_str().unwrap_or_default();
     if !LOOKS.contains(&name_of) && !(name_of == "tabs" && op["action"].as_str().unwrap_or("list") == "list") {
         went_on(&key);
@@ -815,6 +839,8 @@ pub async fn run(op: Value) -> Result<Value, String> {
             ready(&tab).await;
         }
     }
+    let op = if TARGETS.contains(&name_of) { refs_for(&tab, &op).await? } else { op.clone() };
+    let string = |key: &str| text(&op, key).map(|value| json!(value));
     let done = match name_of {
         "status" => Ok(tab_status(&tab)),
         "screenshot" => screenshot(&tab, &op).await,
@@ -826,13 +852,19 @@ pub async fn run(op: Value) -> Result<Value, String> {
         "press" => and_then(&tab, &key, press(&tab, &op)).await,
         "select" => and_then(&tab, &key, helper(&tab, "select", &[string("ref")?, op["values"].clone()])).await,
         "performance" => performance(&tab, &op).await,
-        "styles" => {
-            // Text and other parts the snapshot gives no ref get one from a selector.
-            let reference = match op["selector"].as_str() {
-                Some(selector) => helper(&tab, "refOf", &[json!(selector)]).await?,
-                None => op["ref"].clone(),
-            };
-            command(&tab, |token| json!({ "action": "styles", "ref": reference, "properties": op["properties"], "token": token })).await
+        "styles" => command(&tab, |token| json!({ "action": "styles", "ref": op["ref"], "properties": op["properties"], "token": token })).await,
+        "pdf" => command(&tab, |token| {
+            json!({ "action": "pdf", "path": op["path"], "landscape": op["landscape"], "background": op["background"], "scale": op["scale"], "pageRanges": op["pageRanges"], "token": token })
+        })
+        .await,
+        "mock_network" if key.is_empty() => Err("mock_network is for an agent's own tab, not the person's.".into()),
+        "mock_network" => {
+            let now = command(&tab, |token| json!({ "action": "mock", "mocks": op["mocks"], "token": token })).await;
+            if let Ok(now) = &now {
+                let count = now.as_array().map_or(0, Vec::len);
+                with(|page| page.tabs.get_mut(&tab).into_iter().for_each(|tab| tab.mocked = count));
+            }
+            now
         }
         "emulate" if key.is_empty() => Err("emulate is for an agent's own tab, not the person's.".into()),
         "emulate" => {
