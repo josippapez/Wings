@@ -115,8 +115,9 @@ pub(super) fn claude_chat(out: PathBuf) {
     // of its input, and refuses it with the text of `$CHAT_ANSWERS/<subcommand>` when the scene has one, as Claude Code does.
     // `$CHAT_DRIP`, when set, is printed again every 20 ms, as Claude Code streams a reply.
     // A request the chat writes whose subtype names a file in `$CHAT_ANSWERS` gets that file as its answer, as Claude Code
-    // answers a request made after it started. One that draws a mod's `instance_id` gets `instance-<id>`'s, under its own id,
-    // or `component-<Component>-<id>`'s, for one of the component.
+    // answers a request made after it started, and the same request made again `<file>.again`, where there is one. One that
+    // draws a mod's `instance_id` gets `instance-<id>`'s, or `component-<Component>-<id>`'s, for one of the component. Each is
+    // under the request's own id where it says REQUEST_ID: a fixed number goes stale once the chat writes a line more first.
     std::fs::write(root.join("available.json"), include_str!("../../../../plugins/claude-chat/rust/tests/available.json")).unwrap();
     script(
         bin.join("claude"),
@@ -126,9 +127,11 @@ if [ "$1" = plugin ]; then case "$2" in list) cat "$CHAT_AVAILABLE";; install) e
 case "$1" in edit-*) cat >/dev/null; if [ -f "$CHAT_ANSWERS/$1" ]; then cat "$CHAT_ANSWERS/$1" >&2; exit 1; fi; echo '{"ok":true}'; exit 0;; esac
 cat "$CHAT_FIXTURE"; if [ -n "$CHAT_DRIP" ]; then (n=0; while [ $n -lt 2000 ] && cat "$CHAT_DRIP" 2>/dev/null; do n=$((n+1)); sleep 0.02; done) & fi
 if [ -n "$CHAT_EXIT" ]; then echo "$CHAT_STDERR" >&2; exit "$CHAT_EXIT"; fi
-while IFS= read -r line; do for answer in "$CHAT_ANSWERS"/*; do [ -f "$answer" ] && case "$line" in *"\"subtype\":\"${answer##*/}\""*) cat "$answer";; esac; done
-for answer in "$CHAT_ANSWERS"/instance-*; do [ -f "$answer" ] && case "$line" in *"\"instance_id\":\"${answer##*/instance-}\""*) id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'); sed "s/REQUEST_ID/$id/" "$answer";; esac; done
-for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer##*/component-} && case "$line" in *"\"component\":\"${name%%-*}\",\"instance_id\":\"${name#*-}\""*) id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'); sed "s/REQUEST_ID/$id/" "$answer";; esac; done; done"##,
+reply() { id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p'); sed "s/REQUEST_ID/$id/" "$1"; }
+asked=' '
+while IFS= read -r line; do for answer in "$CHAT_ANSWERS"/*; do name=${answer##*/}; [ -f "$answer" ] && case "$line" in *"\"subtype\":\"$name\""*) case "$asked" in *" $name "*) [ -f "$answer.again" ] && answer=$answer.again;; esac; asked="$asked$name "; reply "$answer";; esac; done
+for answer in "$CHAT_ANSWERS"/instance-*; do [ -f "$answer" ] && case "$line" in *"\"instance_id\":\"${answer##*/instance-}\""*) reply "$answer";; esac; done
+for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer##*/component-} && case "$line" in *"\"component\":\"${name%%-*}\",\"instance_id\":\"${name#*-}\""*) reply "$answer";; esac; done; done"##,
     );
     // `git` answers the branch switcher's reads and its switch from `$CHAT_BRANCHES`, a made-up list of refs, when a scene sets it:
     // the folder is on main, and a switch is refused as git refuses one with changes in the way. Else it is the Mac's own git.
@@ -1129,7 +1132,7 @@ esac"##,
         // A click on a mod-drawn MCP row opens the chat's own call under it: its input, then what it printed.
         ("mods-call-open", mods.clone(), None, Some("disclose:Ran 1 command · Used 1 tool;row:claude_ai_Figma"), "Session started"),
         ("mods-noside", mods.clone(), None, Some("press:Side panel;disclose:Ran 1 command · Used 1 tool"), "deploy pane"),
-        ("mods-menu", mods_menu, None, Some("rightclick:140,130"), "Summarize this page"),
+        ("mods-menu", mods_menu, None, Some("rightclick:Staging has it now"), "Open linkSummarize this page"),
         ("mentioned", mentioned.clone(), None, None, "Mentioned"),
         ("mentioned-long-label", mentioned_long_label, None, None, "Mentioned"),
         ("long-lists", long_lists, None, None, "Subagents"),
@@ -1310,7 +1313,7 @@ esac"##,
         // /status, /btw and /export open a dialog over the chat that the conversation never gets.
         ("status", opened(vec![init.clone()]), None, Some("type:/status;keys:enter"), "Setting sources"),
         ("btw", work.clone(), None, Some("type:/btw what does the rounding fix change?;keys:enter"), "It rounds once, at the end"),
-        ("btw-follow", work.clone(), None, Some("type:/btw what does the rounding fix change?;keys:enter;type:and what about negative prices?;keys:enter"), "negative prices"),
+        ("btw-follow", work.clone(), None, Some("type:/btw what does the rounding fix change?;keys:enter;type:and what about negative prices?;keys:enter"), "A negative price rounds the same way"),
         ("export", work, None, Some("type:/export;keys:enter"), "Copy to clipboard"),
         // A bare /model, /copy and /tasks open the chat's own screen.
         ("model-dialog", opened(vec![init.clone()]), None, Some("type:/model;keys:enter"), "Most capable for complex work"),
@@ -1585,9 +1588,8 @@ esac"##,
             let check = answer(&format!("rewind-check-{FIRST}"), json!({ "canRewind": true, "filesChanged": [format!("{project}/src/checkout.ts")], "insertions": 2, "deletions": 1 }));
             std::fs::write(answers.join("rewind_files"), format!("{check}\n")).unwrap();
         }
-        // Sign in is the chat's second request (the dialog's reads were the first), so Claude Code's answer is under its id.
         if name == "mcp-sign-in" {
-            let page = answer("server-auth-2", json!({ "authUrl": "https://auth.issues.example.com/authorize?response_type=code&state=x", "requiresUserAction": true, "callbackExpected": true }));
+            let page = answer("REQUEST_ID", json!({ "authUrl": "https://auth.issues.example.com/authorize?response_type=code&state=x", "requiresUserAction": true, "callbackExpected": true }));
             std::fs::write(answers.join("mcp_authenticate"), format!("{page}\n")).unwrap();
         }
         // Claude Code's answers to the reads of /hooks, /memory and /permissions, made up, each under the subtype it answers.
@@ -1658,8 +1660,7 @@ esac"##,
         if name == "permissions-refused" {
             std::fs::write(answers.join("edit-permission-rules"), "the rule looks like it contains a secret, so it was not saved to settings\n").unwrap();
         }
-        // Claude Code's answers to the reads of /status, /btw and /export, made up, each under the subtype it answers. A side
-        // question's id ends with the number of the write that asked it, which is the first.
+        // Claude Code's answers to the reads of /status, /btw and /export, made up, each under the subtype it answers.
         if name == "status" {
             let status = answer("status-dialog", json!({ "sections": [
                 { "title": "Session", "rows": [
@@ -1674,15 +1675,13 @@ esac"##,
                     { "value": "Your organization may apply global configuration to Claude Code." } ] } ] }));
             std::fs::write(answers.join("get_status"), format!("{status}\n")).unwrap();
         }
-        if name == "btw" {
-            let side = answer("side-question-1", json!({ "response": "It rounds once, at the end, in cents, so `100 * 0.9` is exactly 90 instead of 89.99999999999999.", "synthetic": false }));
-            std::fs::write(answers.join("side_question"), format!("{side}\n")).unwrap();
-        }
-        if name == "btw-follow" {
-            // The follow-up is the chat's second write, but the line for each id that might be its own is printed with every answer.
-            let said = ["It rounds once, at the end, in cents, so `100 * 0.9` is exactly 90 instead of 89.99999999999999.", "A negative price rounds the same way: toward zero, so -0.005 stays -0.01 only if you ask for it.", "Same rule for negative prices.", "Same rule for negative prices."];
-            let lines: String = said.iter().enumerate().map(|(at, said)| format!("{}\n", answer(&format!("side-question-{}", at + 1), json!({ "response": said, "synthetic": false })))).collect();
-            std::fs::write(answers.join("side_question"), lines).unwrap();
+        if name.starts_with("btw") {
+            let said = |file: &str, said: &str| {
+                let side = answer("REQUEST_ID", json!({ "response": said, "synthetic": false }));
+                std::fs::write(answers.join(file), format!("{side}\n")).unwrap();
+            };
+            said("side_question", "It rounds once, at the end, in cents, so `100 * 0.9` is exactly 90 instead of 89.99999999999999.");
+            said("side_question.again", "A negative price rounds the same way: toward zero, so -0.005 stays -0.01 only if you ask for it.");
         }
         if name == "export" {
             let export = answer("export-dialog", json!({ "text": "User: Move the discount maths into its own module and test it.\n\nClaude: The discount maths is in src/discount.ts now, and checkout.ts re-exports it.\n", "default_filename": "conversation-2026-11-18-101500.txt" }));
@@ -1867,7 +1866,6 @@ esac"##,
                             wait(&mut cx, window, Duration::from_millis(300));
                             save(&mut cx, window, out.join(format!("claude-chat-{name}-midway-{width}.png")));
                         }
-                        // The right button at a point of the page, after the pointer moved there.
                         // A left click at a point of the window, like a menu row.
                         Some(("click", at)) => {
                             let (x, y) = at.split_once(',').unwrap();
@@ -1878,9 +1876,11 @@ esac"##,
                             cx.simulate_event(window, gpui::MouseUpEvent { button: gpui::MouseButton::Left, position, modifiers: gpui::Modifiers::default(), click_count: 1 });
                             wait(&mut cx, window, Duration::from_millis(100));
                         }
-                        Some(("rightclick", at)) => {
-                            let (x, y) = at.split_once(',').unwrap();
-                            let position = point(px(x.parse().unwrap()), px(y.parse().unwrap()));
+                        // The right button on the start of the line that starts with these words, after the pointer moved there.
+                        Some(("rightclick", words)) => {
+                            until(&mut cx, words);
+                            let line = handle.read_with(&cx, |view, _| view.line_bounds(words)).unwrap().unwrap_or_else(|| panic!("{words:?} wasn't drawn"));
+                            let position = point(line.left() + px(12.0), line.center().y);
                             cx.simulate_event(window, gpui::MouseMoveEvent { position, pressed_button: None, modifiers: gpui::Modifiers::default() });
                             wait(&mut cx, window, Duration::from_millis(100));
                             cx.simulate_event(window, gpui::MouseDownEvent { button: gpui::MouseButton::Right, position, modifiers: gpui::Modifiers::default(), click_count: 1, first_mouse: false });

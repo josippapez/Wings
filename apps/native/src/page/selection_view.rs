@@ -425,8 +425,8 @@ impl PageView {
     }
 
     /// Where the first line of text that starts with `words` was drawn in the last frame.
-    #[cfg(all(test, feature = "test-support"))]
-    pub(in crate::page) fn line_bounds(&self, words: &str) -> Option<Bounds<Pixels>> {
+    #[cfg(feature = "test-support")]
+    pub fn line_bounds(&self, words: &str) -> Option<Bounds<Pixels>> {
         self.lines.borrow().drawing.iter().find(|line| line.text.starts_with(words))?.bounds.get()
     }
 
