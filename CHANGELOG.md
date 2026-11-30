@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.146 · 2026-11-30
+
+- **Point at a reply to see when it was done** (Claude chat 0.61.0): the time shows beside its Copy button, with the date on another day, also in a session you open again.
+- **Recently blocked keeps a block until you allow or dismiss it** (Claude chat 0.60.1): it left the list after five minutes, acted on or not. A new conversation in the tab starts with an empty list.
+
 ## 0.2.145 · 2026-11-30
 
 - **Agents log what a page's code does** (Browser 0.10.0): an expression at a line, each time it runs, without stopping the page. Logpoints come off when the page shows a password or card field, when the tab leaves the site, and before you sign in or show the agent something, and the tab's notice says so, with Reset.
