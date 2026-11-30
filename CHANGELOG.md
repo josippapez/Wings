@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.140 · 2026-11-30
+
+- **A Sessions sidebar**: every agent in one list of cards, with its state, age, project, branch and what it does, grouped by status, project or date, or not at all. Projects stays the default. Switch with the button beside the sidebar's heading, in Settings, Text, or with "Sidebar: Sessions" in the command palette.
+- **A long Agents list no longer hides the projects**: it scrolls, and the first projects and Settings stay in view. Agents' ages line up at the right.
+- **Terminals sit in a rounded card**, as chats and pages do. Panes of a split still share one line, and floating terminals are round at the bottom too.
+- **Search in a chat marks the words it found** (Claude chat 0.60.0): in messages, tool calls and code, and solid in the match you are at.
+
 ## 0.2.139 · 2026-11-30
 
 - **Letting agents use a site opens that site only**: a sign-in with it on another site, like "Continue with", opened the other site too. That site now asks on its own, and so does one reached by a link.

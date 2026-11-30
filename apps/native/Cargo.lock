@@ -8679,7 +8679,7 @@ dependencies = [
 
 [[package]]
 name = "wings-native"
-version = "0.2.139"
+version = "0.2.140"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
