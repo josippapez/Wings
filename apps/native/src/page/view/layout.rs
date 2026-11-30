@@ -196,7 +196,10 @@ impl PageView {
             .child(
                 div()
                     .flex_none()
+                    // More of them than a line of their own holds wrap: the plan page's four buttons ran off a narrow tab.
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .children(self.nodes(&toolbar.actions, cx)),

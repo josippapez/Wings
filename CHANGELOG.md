@@ -8,6 +8,7 @@ What changed in each Wings release, newest first.
 - **A long Agents list no longer hides the projects**: it scrolls, and the first projects and Settings stay in view. Agents' ages line up at the right.
 - **Terminals sit in a rounded card**, as chats and pages do. Panes of a split still share one line, and floating terminals are round at the bottom too.
 - **Search in a chat marks the words it found** (Claude chat 0.60.0): in messages, tool calls and code, and solid in the match you are at.
+- **A page's header buttons wrap in a narrow tab**: a plan's main button ran off the right edge.
 
 ## 0.2.139 · 2026-11-30
 

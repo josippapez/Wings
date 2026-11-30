@@ -730,6 +730,33 @@ fn a_stack_with_a_max_width_is_a_centred_column_that_narrow_frames_fill() {
     settle(&app, &mut window, shows("Pressed 1 1."));
 }
 
+/// Four header buttons side by side ran off a narrow page: Claude chat's plan page cut off its main button.
+#[test]
+fn header_buttons_that_do_not_fit_on_one_line_wrap_onto_more() {
+    let source = counting(|pressed| {
+        let buttons: Vec<Value> = (0..4)
+            .map(|n| json!({ "id": 20 + n, "type": "Button", "props": { "onClick": if n == 3 { "23:click" } else { "" } }, "children": [text_node(30 + n, &"An action with a long name ".repeat(2))] }))
+            .collect();
+        json!({ "id": 0, "type": "#root", "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "toolbar" }, "children": [{ "id": 10, "type": "Toolbar", "children": [
+                { "id": 13, "type": "Slot", "props": { "name": "actions" }, "children": buttons }] }] },
+            { "id": 5, "type": "Slot", "props": { "name": "body" }, "children": [text(8, 9, format!("Pressed {pressed}."))] }] }] })
+    });
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let host = hosted(&mut app);
+    let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(640.0), px(400.0)));
+    let mut window = app.open_window_with_options(
+        gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+        |_, cx| PageView::in_plugin(&host, &source, cx),
+    );
+    settle(&app, &mut window, shows("Pressed 0."));
+    for y in (4..240).step_by(8) {
+        window.simulate_click(point(px(40.0), px(y as f32)), MouseButton::Left);
+    }
+    settle(&app, &mut window, |view| !view.text().contains("Pressed 0."));
+}
+
 /// A list row opened to a card of three lines, as Session detail's activity rows open to their detail.
 fn opened_row() -> String {
     counting(|opened| {
