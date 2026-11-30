@@ -171,11 +171,21 @@ pub fn first() -> Option<Rc<Shared>> {
     PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).find(|page| !page.closed.get()))
 }
 
+/// What lies over the page `window` is of, if it is a page's: a dialog's backdrop, or a menu or the like over a part of it.
+fn over(window: &NSWindow, is: impl Fn(&Overlaid) -> bool) -> bool {
+    PAGES.with_borrow(|pages| {
+        pages.iter().filter_map(Weak::upgrade).any(|page| is(&page.over.borrow()) && page.ns.borrow().as_deref().is_some_and(|ns| std::ptr::eq(ns, window)))
+    })
+}
+
 /// Whether `window` is a page's a dialog's backdrop lies over.
 pub fn is_dimmed(window: &NSWindow) -> bool {
-    PAGES.with_borrow(|pages| {
-        pages.iter().filter_map(Weak::upgrade).any(|page| page.over.borrow().dimmed && page.ns.borrow().as_deref().is_some_and(|ns| std::ptr::eq(ns, window)))
-    })
+    over(window, |over| over.dimmed)
+}
+
+/// Whether `window` is a page's a menu, a popover or a notice lies over a part of.
+pub fn is_covered(window: &NSWindow) -> bool {
+    over(window, |over| !over.holes.is_empty())
 }
 
 /// The page `page` is, as the list of pages holds it.

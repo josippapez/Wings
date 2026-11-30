@@ -3,7 +3,7 @@
 //! shortcuts pressed in the page go back to it (`keys`, `to_wings`). A click anywhere in Wings makes Wings' window key
 //! again, which AppKit does by itself.
 
-use objc2::{Message, msg_send, runtime::AnyObject};
+use objc2::{Message, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSWindow};
 use objc2_foundation::NSPoint;
 use wings_chromium::window as frameless;
@@ -90,12 +90,12 @@ fn under_dialog(kind: NSEventType) -> UnderDialog {
     }
 }
 
-/// Hands `event`, the mouse over the page `window`, to Wings' window `parent` where it is there.
-fn hand_over(event: &NSEvent, window: &NSWindow, parent: &NSWindow) {
+/// `event`, the mouse over the page `window`, as a mouse event of `kind` where it is in Wings' window `parent`.
+fn in_wings(event: &NSEvent, kind: NSEventType, window: &NSWindow, parent: &NSWindow) -> Option<Retained<NSEvent>> {
     let at = parent.convertPointFromScreen(window.convertPointToScreen(event.locationInWindow()));
     let moved = event.r#type() == NSEventType::MouseMoved;
-    let copy = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        event.r#type(),
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,
         at,
         event.modifierFlags(),
         event.timestamp(),
@@ -105,12 +105,35 @@ fn hand_over(event: &NSEvent, window: &NSWindow, parent: &NSWindow) {
         // AppKit throws when asked for a move's clicks.
         if moved { 0 } else { event.clickCount() },
         if moved { 0.0 } else { event.pressure() },
-    );
-    let Some(copy) = copy else { return };
+    )
+}
+
+/// Hands `event`, the mouse over the page `window`, to Wings' window `parent` where it is there.
+fn hand_over(event: &NSEvent, window: &NSWindow, parent: &NSWindow) {
+    let kind = event.r#type();
+    let Some(copy) = in_wings(event, kind, window, parent) else { return };
     // A move reaches a window's view through its tracking area, which is the page's here.
     match parent.contentView().as_deref().and_then(crate::web::mac::gpui_among) {
-        Some(gpui) if moved => gpui.mouseMoved(&copy),
+        Some(gpui) if kind == NSEventType::MouseMoved => gpui.mouseMoved(&copy),
         _ => parent.sendEvent(&copy),
+    }
+}
+
+/// Whether Wings hears of a mouse event the page gets: a press beside what lies over the page.
+fn beside_an_overlay(kind: NSEventType, covered: bool) -> bool {
+    covered && matches!(kind, NSEventType::LeftMouseDown | NSEventType::RightMouseDown)
+}
+
+/// Tells GPUI of the press `event` in the page `window`, so a menu over the page closes, as it does for a press anywhere
+/// else beside it: it stayed open over the page. As a left press whichever button it was, so nothing else opens, and
+/// straight to GPUI's view, as Wings' window would take the keyboard from the page for it.
+fn pressed_beside(event: &NSEvent, window: &NSWindow, parent: &NSWindow) {
+    let Some(gpui) = parent.contentView().as_deref().and_then(crate::web::mac::gpui_among) else { return };
+    if let Some(down) = in_wings(event, NSEventType::LeftMouseDown, window, parent) {
+        gpui.mouseDown(&down);
+    }
+    if let Some(up) = in_wings(event, NSEventType::LeftMouseUp, window, parent) {
+        gpui.mouseUp(&up);
     }
 }
 
@@ -135,6 +158,11 @@ pub fn follow_mouse() {
                 hand_over(event_ref, &window, &parent);
             }
             return std::ptr::null_mut();
+        }
+        if in_page && beside_an_overlay(event_ref.r#type(), super::page::is_covered(&window))
+            && let Some(parent) = window.parentWindow()
+        {
+            pressed_beside(event_ref, &window, &parent);
         }
         if matches!(event_ref.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown) {
             let app = NSApplication::sharedApplication(mtm);
@@ -223,7 +251,7 @@ pub fn to_wings(event: &NSEvent, parent: &NSWindow, take: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{UnderDialog, press_of, takes_keys_on_press, under_dialog};
+    use super::{UnderDialog, beside_an_overlay, press_of, takes_keys_on_press, under_dialog};
 
     /// A menu's items over a page took no click: a window that was ever told, false included, keeps the presses on its
     /// clear parts (tried on macOS 27 with two windows and `+[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]`),
@@ -232,6 +260,18 @@ mod tests {
     #[test]
     fn a_pages_window_is_never_told_to_ignore_the_mouse_so_its_clear_parts_let_presses_through() {
         assert!(!include_str!("page.rs").contains("setIgnoresMouseEvents("));
+    }
+
+    /// A menu over a page stayed open when the page beside it was pressed: only the page heard the press.
+    #[test]
+    fn wings_hears_of_a_press_in_a_page_something_lies_over_and_of_nothing_else_there() {
+        use objc2_app_kit::NSEventType as Kind;
+        for kind in [Kind::LeftMouseDown, Kind::RightMouseDown] {
+            assert!(beside_an_overlay(kind, true) && !beside_an_overlay(kind, false));
+        }
+        for kind in [Kind::MouseMoved, Kind::LeftMouseUp, Kind::ScrollWheel, Kind::LeftMouseDragged] {
+            assert!(!beside_an_overlay(kind, true), "{kind:?}");
+        }
     }
 
     #[test]
