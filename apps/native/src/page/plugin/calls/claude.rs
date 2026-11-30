@@ -55,7 +55,7 @@ fn tasks(rig: &Rig) -> Arc<PluginHost> {
         "contributes": {
             "mcpTools": [
                 { "name": "where", "description": "where", "inputSchema": { "type": "object" } },
-                { "name": "quiet", "description": "quiet", "inputSchema": { "type": "object" }, "cliOnly": true },
+                { "name": "quiet", "description": "quiet", "inputSchema": { "type": "object" }, "cliOnly": true, "maxSeconds": 615 },
             ],
             "hooks": ["SessionStart", "PreToolUse", "UserPromptSubmit"],
         },
@@ -155,6 +155,8 @@ fn a_cli_only_tool_is_marked_in_the_list_and_still_answers_claude_and_other_plug
     let listed = rig.env.running.mcp_tools();
     assert!(listed[0].get("cliOnly").is_none());
     assert_eq!((listed[1]["name"].as_str(), listed[1]["cliOnly"].as_bool()), (Some("tasks__quiet"), Some(true)));
+    // The bridge hears how long a tool that waits on the person may take: without it, it cut a handoff off at 310 s.
+    assert_eq!((listed[0].get("maxSeconds"), listed[1]["maxSeconds"].as_u64()), (None, Some(615)));
     // Claude's call (the `wings tasks quiet` command and a direct MCP call both come this way) is checked against all tools.
     ask(&rig, "where", json!({}), false);
     let (reply, answer) = Reply::channel();

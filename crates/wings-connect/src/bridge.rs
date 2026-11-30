@@ -39,6 +39,24 @@ const TOOL_WAIT: Duration = Duration::from_secs(310);
 const SETUP_WORKTREE_WAIT: Duration = Duration::from_secs(1_210);
 const INSTRUCTIONS_WAIT: Duration = Duration::from_secs(2);
 
+/// Why a request to Wings has no answer.
+#[derive(Debug, PartialEq)]
+enum Unanswered {
+    /// Wings isn't running, or quit before it answered.
+    Closed,
+    /// Wings runs, and didn't answer in this long.
+    Late(Duration),
+}
+
+impl Unanswered {
+    fn said(&self) -> String {
+        match self {
+            Unanswered::Closed => "Wings isn't running. Open Wings to use its tools.".into(),
+            Unanswered::Late(waited) => format!("Wings didn't answer within {} seconds. It may still be working on it: look before you try again.", waited.as_secs()),
+        }
+    }
+}
+
 struct Bridge {
     /// Where the MCP messages to Claude Code go: stdout.
     stdout: Mutex<Box<dyn Write + Send>>,
@@ -65,14 +83,20 @@ impl Bridge {
         }
     }
 
-    /// One request to the Wings app; `None` when Wings isn't running or doesn't answer in time.
-    fn ask(&self, mut request: Value, timeout: Duration) -> Option<Value> {
+    /// One request to the Wings app.
+    fn ask(&self, mut request: Value, timeout: Duration) -> Result<Value, Unanswered> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(id);
         let (done, answer) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, done);
         let sent = self.app.lock().unwrap().as_mut().is_some_and(|app| writeln!(app, "{request}").is_ok());
-        let reply = if sent { answer.recv_timeout(timeout).ok() } else { None };
+        let reply = match sent {
+            true => answer.recv_timeout(timeout).map_err(|why| match why {
+                mpsc::RecvTimeoutError::Timeout => Unanswered::Late(timeout),
+                mpsc::RecvTimeoutError::Disconnected => Unanswered::Closed,
+            }),
+            false => Err(Unanswered::Closed),
+        };
         self.pending.lock().unwrap().remove(&id);
         reply
     }
@@ -174,6 +198,8 @@ fn link(bridge: &Arc<Bridge>, socket: PathBuf) {
                     }
                 }
                 *link.app.lock().unwrap() = None;
+                // Nobody is left to answer these.
+                link.pending.lock().unwrap().clear();
                 link.tools_changed();
             }
         }
@@ -195,7 +221,7 @@ fn handle(bridge: &Bridge, message: Value) {
             let version = PROTOCOLS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOLS[0]);
             // Wings closed or slow: the static text alone.
             let reply = bridge.ask(json!({ "op": "list" }), INSTRUCTIONS_WAIT);
-            let lines: Vec<&str> = reply.as_ref().and_then(|r| r["instructions"].as_array()).map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
+            let lines: Vec<&str> = reply.as_ref().ok().and_then(|r| r["instructions"].as_array()).map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).collect());
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": true } },
@@ -205,7 +231,7 @@ fn handle(bridge: &Bridge, message: Value) {
         }
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let tools = bridge.ask(json!({ "op": "list" }), Duration::from_secs(5)).and_then(|r| r.get("tools").cloned());
+            let tools = bridge.ask(json!({ "op": "list" }), Duration::from_secs(5)).ok().and_then(|r| r.get("tools").cloned());
             *bridge.waits.lock().unwrap() = waits(&tools);
             Ok(json!({ "tools": listed(tools) }))
         }
@@ -219,11 +245,11 @@ fn handle(bridge: &Bridge, message: Value) {
             });
             let timeout = call_wait(&bridge.waits.lock().unwrap(), message["params"]["name"].as_str());
             Ok(match bridge.ask(request, timeout) {
-                Some(reply) => reply.get("result").cloned().unwrap_or_else(|| {
+                Ok(reply) => reply.get("result").cloned().unwrap_or_else(|| {
                     let error = reply.get("error").and_then(Value::as_str).unwrap_or("Wings couldn't run the tool");
                     json!({ "content": [{ "type": "text", "text": error }], "isError": true })
                 }),
-                None => json!({ "content": [{ "type": "text", "text": "Wings isn't running. Open Wings to use its tools." }], "isError": true }),
+                Err(why) => json!({ "content": [{ "type": "text", "text": why.said() }], "isError": true }),
             })
         }
         _ => Err(json!({ "code": -32601, "message": format!("Method not found: {method}") })),
@@ -348,6 +374,39 @@ mod tests {
         handle(&bridge, json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "echo", "arguments": { "a": 1 } } }));
         assert_eq!(replies(4)[3], json!({ "jsonrpc": "2.0", "id": 3, "result": { "content": [{ "type": "text", "text": "echo {\"a\":1}" }], "isError": false } }));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A call that ran out of time said Wings wasn't running, while it ran.
+    #[test]
+    fn a_late_answer_is_told_from_no_wings_and_from_one_that_quit() {
+        let bridge = |app| Bridge {
+            stdout: Mutex::new(Box::new(std::io::sink())),
+            app: Mutex::new(app),
+            pending: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+            initialized: AtomicBool::new(false),
+            version: "0.0.0",
+            waits: Mutex::new(HashMap::new()),
+        };
+        let (app, _peer) = UnixStream::pair().unwrap();
+        let late = bridge(Some(app));
+        let why = late.ask(json!({ "op": "call" }), Duration::from_millis(20)).unwrap_err();
+        assert_eq!(why, Unanswered::Late(Duration::from_millis(20)));
+        assert!(!why.said().contains("isn't running") && Unanswered::Late(Duration::from_secs(625)).said().contains("within 625 seconds"));
+        assert!(late.pending.lock().unwrap().is_empty());
+        let closed = bridge(None).ask(json!({ "op": "call" }), Duration::from_secs(5)).unwrap_err();
+        assert!(closed == Unanswered::Closed && closed.said().contains("isn't running"));
+        // Wings quits while a call waits: it ends at once, not when its time is out.
+        let (app, _peer) = UnixStream::pair().unwrap();
+        let quit = bridge(Some(app));
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| quit.ask(json!({ "op": "call" }), Duration::from_secs(60)));
+            while quit.pending.lock().unwrap().is_empty() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            quit.pending.lock().unwrap().clear();
+            assert_eq!(waiting.join().unwrap(), Err(Unanswered::Closed));
+        });
     }
 
     /// A tool that waits on the person (the Browser's demonstrate, up to an hour) is waited for as long as Wings gives it,

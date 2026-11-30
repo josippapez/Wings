@@ -171,7 +171,7 @@ impl Running {
         }
     }
 
-    /// Every running plugin's MCP tools, as Claude Code lists them: `<plugin>__<tool>`.
+    /// Every running plugin's MCP tools, as Claude Code lists them, `<plugin>__<tool>`, and what only Wings' bridge reads.
     pub fn mcp_tools(&self) -> Vec<serde_json::Value> {
         let running = self.0.lock().unwrap();
         let mut ids: Vec<&String> = running.keys().collect();
@@ -185,11 +185,15 @@ impl Running {
                     .mcp_tools
                     .iter()
                     .map(move |tool| {
-                        let listed = serde_json::json!({
+                        let mut listed = serde_json::json!({
                             "name": format!("{id}__{}", tool.name),
                             "description": tool.description,
                             "inputSchema": tool.input_schema,
                         });
+                        // The MCP bridge waits this long for the tool (`wings_connect::bridge`), and tells Claude nothing of it.
+                        if let Some(seconds) = tool.max_seconds {
+                            listed["maxSeconds"] = seconds.into();
+                        }
                         if tool.cli_only { wings_connect::server::cli_only(listed) } else { listed }
                     })
             })
