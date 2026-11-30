@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.141 · 2026-11-30
+
+- **Menus over a Chromium page take clicks**: the … menu's items, a notice or a dialog over a page in the Chromium Browser showed, but a click on one went to the page under it. A press on a page dimmed by a dialog closes the dialog.
+- **Agents choose from a dropdown without opening it** (Browser 0.7.1): a page's dropdown could open over whatever you had in front. Agents now read its options and choose one directly, and an option it doesn't have changes nothing and says so, where it could report success and pick another.
+- **"Your turn" goes away when its agent goes on** (Browser 0.7.1): the banner stayed over the page after the agent had stopped waiting for your Done.
+- **Agents wait for you as long as they asked**: a step asked of you was cut off after five minutes with "Wings isn't running". Claude sessions open during the update need a restart to get this.
+
 ## 0.2.140 · 2026-11-30
 
 - **A Sessions sidebar**: every agent in one list of cards, with its state, age, project, branch and what it does, grouped by status, project or date, or not at all. Projects stays the default. Switch with the button beside the sidebar's heading, in Settings, Text, or with "Sidebar: Sessions" in the command palette.
