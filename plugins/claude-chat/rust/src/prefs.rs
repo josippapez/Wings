@@ -238,6 +238,11 @@ pub fn backdrop(kind: &str) -> Option<String> {
     (kind != "plain").then(|| kind.to_owned())
 }
 
+/// The login's end you put away, and how close it was (`signin::ending_line`): closer, it shows again.
+pub fn login_hidden() -> Setting<String> {
+    Setting::new("login-hidden", String::new(), |stored| stored.as_str().map(str::to_owned), |key| json!(key))
+}
+
 /// Diffs in the chat (a permission card's, a finished edit's) show the old lines on the left and the new on the right, in every
 /// chat. Off, they are one column.
 pub const DIFF_SPLIT: &str = "diff-split";

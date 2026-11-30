@@ -4,8 +4,9 @@
 //! signed in. The chat then starts Claude Code again and sends the message that was refused.
 
 use wings_plugin::{
-    host, task,
-    ui::{Node, button, muted, notice, row, stack},
+    format::{MONTHS, iso_of},
+    host, local_time, task,
+    ui::{Node, button, muted, notice, row, stack, text},
 };
 
 use crate::{
@@ -22,6 +23,10 @@ const WAIT_MS: u32 = 300_000;
 pub struct SignIn {
     pub busy: bool,
     pub error: Option<String>,
+    /// It signs in again before the login ends (`renew`).
+    renewing: bool,
+    /// The login's end you signed in again for, which a Claude Code started before that still says.
+    renewed: Option<f64>,
 }
 
 /// Whether what Claude Code said is that nobody is signed in: "Not logged in · Please run /login", "Invalid API key ·
@@ -37,11 +42,21 @@ fn last_line(out: &serde_json::Value) -> Option<String> {
 
 /// Signs in to the chat's account in the browser, then goes on. One at a time.
 pub fn start() {
+    sign_in(false, go_on);
+}
+
+/// Signs in again before the login ends. Claude Code runs on: its turn isn't cut, and it reads the new login itself.
+fn renew() {
+    let ends = chat::with(|c| c.session.login_ends);
+    sign_in(true, move || chat::with(|c| c.signin.renewed = ends));
+}
+
+fn sign_in(renewing: bool, done: impl FnOnce() + 'static) {
     let started = chat::with(|c| {
         if c.signin.busy {
             return None;
         }
-        c.signin = SignIn { busy: true, error: None };
+        c.signin = SignIn { busy: true, error: None, renewing, renewed: c.signin.renewed };
         Some((chat::account(c, c.session.id.as_deref()), c.cwd.clone()))
     });
     let Some((account, cwd)) = started else { return };
@@ -52,9 +67,9 @@ pub fn start() {
             Err(error) => Err(error),
         };
         let signed_in = result.is_ok();
-        chat::with(|c| c.signin = SignIn { busy: false, error: result.err() });
+        chat::with(|c| (c.signin.busy, c.signin.error) = (false, result.err()));
         if signed_in {
-            go_on();
+            done();
         }
     });
 }
@@ -77,7 +92,8 @@ fn go_on() {
 
 /// The Sign in button, which spins while the browser sign-in runs.
 fn sign_in_button(c: &Chat) -> Node {
-    row().child(button("Sign in", "default", c.signin.busy, start).prop("size", "sm"))
+    let again: fn() = if c.signin.renewing { renew } else { start };
+    row().child(button("Sign in", "default", c.signin.busy, again).prop("size", "sm"))
 }
 
 /// An error line of the conversation: with a Sign in button under it when it says nobody is signed in, and it is the last.
@@ -97,6 +113,48 @@ pub fn status(c: &Chat) -> Option<Node> {
         return Some(muted("Signing in. Finish in your browser, and this chat goes on by itself.").key("signin"));
     }
     c.signin.error.as_ref().map(|error| stack().prop("gap", "s").child(notice("danger", format!("Couldn't sign in: {error}"))).child(sign_in_button(c)).key("signin"))
+}
+
+const DAY_MS: f64 = 86_400_000.0;
+/// How much earlier than it says a login can end, as Claude Code tells it.
+const EARLIER: f64 = 3.0 * DAY_MS;
+/// Claude Code warns from a week before that.
+const WARNED: f64 = EARLIER + 7.0 * DAY_MS;
+
+/// What is said of a login that ends at `ends` at the latest, with how close that is (0 to 2): nothing until it is.
+fn ending(ends: f64, now: f64) -> Option<(u8, String)> {
+    let day = |ms: f64| {
+        let local = local_time::local(ms as i64);
+        format!("{} {}", MONTHS[(local.month - 1) as usize], local.day)
+    };
+    match ends - now {
+        left if left >= WARNED => None,
+        left if left > EARLIER => Some((0, format!("Your Claude login ends between {} and {}.", day(ends - EARLIER), day(ends)))),
+        left if left > 0.0 => Some((1, format!("Your Claude login can end any time until {}.", day(ends)))),
+        _ => Some((2, format!("Your Claude login may have ended on {}.", day(ends)))),
+    }
+}
+
+/// Above the message box while the login is about to end: when, Sign in, and Not now, which puts it away until it is closer.
+pub fn ending_line(c: &Chat) -> Option<Node> {
+    let ends = c.session.login_ends.filter(|ends| c.signin.renewed != Some(*ends) && !c.signin.busy)?;
+    let (close, said) = ending(ends, host::now())?;
+    let key = format!("{}:{close}", iso_of(ends));
+    (c.login_hidden != key).then(|| {
+        row()
+            .prop("gap", "s")
+            .prop("align", "center")
+            .prop("wrap", true)
+            .child(text(said).prop("tone", if close == 0 { "muted" } else { "warn" }).prop("size", "small"))
+            .child(button("Sign in", "ghost", false, renew).prop("size", "sm").prop("title", "Opens your browser. Claude goes on meanwhile."))
+            .child(button("Not now", "ghost", false, move || hide(&key)).prop("size", "sm"))
+            .key("login-ends")
+    })
+}
+
+fn hide(key: &str) {
+    chat::with(|c| c.login_hidden = key.to_owned());
+    drop(crate::prefs::login_hidden().set(key.to_owned()));
 }
 
 #[cfg(test)]
@@ -178,6 +236,57 @@ mod tests {
         let first: Value = serde_json::from_str(started[0]["input"].as_str().unwrap().lines().find(|line| line.contains("\"user\"")).unwrap()).unwrap();
         assert_eq!(first["message"]["content"], "hi");
         assert!(with(|c| !c.signin.busy && c.signin.error.is_none()));
+    }
+
+    /// A chat whose turn ended with the login ending at `ends`, on the last of Nov 2026.
+    fn ends_at(ends: &str) {
+        host::testing::set_now(wings_plugin::format::parse_time("2026-11-30T12:00:00Z").unwrap());
+        with(|c| {
+            c.signin = SignIn::default();
+            c.login_hidden = String::new();
+            c.session.hear(&json!({ "type": "result", "subtype": "success", "result": "", "credential_expires_at": ends }));
+        });
+    }
+
+    fn line() -> Option<String> {
+        with(|c| ending_line(c).map(|node| wings_plugin::ui::export(vec![node]).0.to_string()))
+    }
+
+    #[test]
+    fn a_login_about_to_end_says_when_as_claude_code_does_from_ten_days_before() {
+        ends_at("2026-12-20T17:36:23.870Z");
+        assert_eq!(line(), None);
+        ends_at("2026-12-06T17:36:23.870Z");
+        assert!(line().unwrap().contains("Your Claude login ends between Dec 3 and Dec 6."), "{:?}", line());
+        ends_at("2026-12-02T17:36:23.870Z");
+        assert!(line().unwrap().contains("can end any time until Dec 2."));
+        ends_at("2026-11-29T17:36:23.870Z");
+        assert!(line().unwrap().contains("may have ended on Nov 29."));
+        // A result that doesn't know keeps what the last one said.
+        with(|c| c.session.hear(&json!({ "type": "result", "subtype": "success", "result": "" })));
+        assert!(line().is_some());
+        with(|c| c.session.login_ends = None);
+        assert_eq!(line(), None, "no login to end, as with an API key");
+    }
+
+    #[test]
+    fn not_now_puts_it_away_until_it_is_closer_and_signing_in_leaves_claude_code_running() {
+        let calls = wings(0);
+        refused();
+        ends_at("2026-12-06T17:36:23.870Z");
+        let key = format!("{}:0", iso_of(with(|c| c.session.login_ends).unwrap()));
+        hide(&key);
+        assert_eq!(line(), None);
+        assert_eq!(with(|c| c.login_hidden.clone()), key);
+        host::testing::set_now(wings_plugin::format::parse_time("2026-12-04T12:00:00Z").unwrap());
+        assert!(line().is_some(), "closer, it shows again");
+        renew();
+        assert!(with(|c| c.signin.busy) && line().is_none());
+        wings_plugin::task::block_on(async {});
+        assert_eq!((logins(&calls).len(), starts(&calls).len()), (1, 0), "Claude Code isn't started again");
+        // The Claude Code that runs still says the old end; a new one is a new login's.
+        with(|c| c.session.hear(&json!({ "type": "result", "subtype": "success", "result": "", "credential_expires_at": "2026-12-06T17:36:23.870Z" })));
+        assert_eq!(line(), None);
     }
 
     #[test]

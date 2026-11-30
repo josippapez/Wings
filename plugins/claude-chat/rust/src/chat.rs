@@ -202,6 +202,8 @@ pub struct Chat {
     pub first_prompt: Option<String>,
     /// The sign-in `/login` or the Sign in button started (`signin.rs`).
     pub signin: crate::signin::SignIn,
+    /// `prefs::login_hidden`.
+    pub login_hidden: String,
     /// That message is a tool's (`open_chat`), not something you wrote, which Claude Code is told when it is sent.
     first_relayed: bool,
     /// The message `take_agent_message` is sending now, which is another agent's and goes to Claude Code as not yours.
@@ -298,6 +300,7 @@ thread_local! {
         bring: false,
         first_prompt: None,
         signin: Default::default(),
+        login_hidden: String::new(),
         first_relayed: false,
         relaying: false,
         prompted: false,
@@ -359,6 +362,7 @@ pub fn start() {
         c.panel_closed = prefs::panel_closed().get();
         c.backdrop = prefs::backdrop(&prefs::background().get());
         c.background_hint = !prefs::background_hint_seen().get();
+        c.login_hidden = prefs::login_hidden().get();
         c.side_in_wings = prefs::in_sidebar(&prefs::session_panel().get());
     });
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
@@ -368,6 +372,7 @@ pub fn start() {
     prefs::panel_closed().on_change(|closed| with(|c| c.panel_closed = closed.clone()));
     prefs::background().on_change(|kind| with(|c| c.backdrop = prefs::backdrop(kind)));
     prefs::background_hint_seen().on_change(|seen| with(|c| c.background_hint = !seen));
+    prefs::login_hidden().on_change(|key| with(|c| c.login_hidden = key.clone()));
     // The panel moves with the setting, in every open chat.
     prefs::session_panel().on_change(|place| session_panel_moved(place));
     // After your setting is read: a chat in front opens the session sidebar with it.

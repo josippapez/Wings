@@ -1326,6 +1326,7 @@ fn composer(c: &Chat) -> Node {
             .maybe(queued(c))
             .maybe(crate::branch::panel(c))
             .maybe(crate::trust::declined_line(c))
+            .maybe(crate::signin::ending_line(c))
             .child(message_box)
             .maybe(crate::mods_view::under_prompt(c)),
     )

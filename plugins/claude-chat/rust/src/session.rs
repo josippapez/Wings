@@ -517,6 +517,9 @@ pub struct Session {
     default_effort: Option<String>,
     /// How much of your plan's limits is used: ("5h", percent, when it resets in milliseconds) and the week's.
     pub limits: Vec<(&'static str, u64, Option<f64>)>,
+    /// When the account's login ends for good, as the last result that knew said it: a few days before it, at worst
+    /// (`signin::ending_line`).
+    pub login_ends: Option<f64>,
     /// The windows the chat stopped Claude's turn for near the limit, each once (`plan_limit::stop_for`).
     pub limit_stops: Vec<crate::plan_limit::Stopped>,
     /// The permission mode, one of `MODES`' or another Claude Code has.
@@ -935,6 +938,9 @@ impl Session {
             }
             "result" => {
                 self.status = None;
+                if let Some(ends) = line["credential_expires_at"].as_str().and_then(wings_plugin::format::parse_time) {
+                    self.login_ends = Some(ends);
+                }
                 // With `session_state_changed` its `idle` ends the turn, else the result does. The messages it answered are
                 // done, whether or not their `completed` line comes.
                 self.turn_open = self.reports_state && self.turn_open;

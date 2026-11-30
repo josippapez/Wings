@@ -1076,6 +1076,21 @@ esac"##,
             row("<bash-stdout>starting</bash-stdout><bash-stderr>warning</bash-stderr><bash-exit-code>7</bash-exit-code>"),
         ])
     };
+    let login_ends = |days: i64| {
+        let ends = (chrono::Utc::now() + chrono::Duration::days(days)).format("%Y-%m-%dT%H:%M:%S.000Z").to_string();
+        opened(vec![
+            init.clone(),
+            user("Does the release build pass?"),
+            text("It does. The bundle is 1.2 MB, 40 KB smaller than the last one."),
+            json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02, "credential_expires_at": ends }),
+        ])
+    };
+    let quoted_code = opened(vec![
+        init.clone(),
+        user("Draft a reply that has them check the build."),
+        text("Draft:\n\n> Thanks for the report! **Don't restart it until you're done.**\n> 1. Open the card and press **Turn off**.\n> 2. Paste this:\n>\n> ```sh\n> curl -fsSL https://example.com/releases/latest/download/check-the-build-and-report-what-it-found.sh | sh -s -- --every-step\n>\n> grep . build/parameters/*\n> ```\n>\n> The first line should end in `check: ok`.\n\nOutside the quote:\n\n```sh\npnpm build\n```\n\nSend it?"),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02 }),
+    ]);
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
         ("workflow", workflow, None, None, "check claim 2"),
@@ -1184,6 +1199,11 @@ esac"##,
         // Words found in several messages and calls: marked in all of them, and solid in the hit in use.
         ("search-words", work.clone(), None, Some("press:Search;type:discount;keys:shift-enter"), "4 of 5"),
         ("search-none", work.clone(), None, Some("press:Search;type:zzz"), "No matches"),
+        // The account's login ends in days, as the last turn's result says, and can end any time.
+        ("login-ends", login_ends(6), None, None, "Your Claude login ends between"),
+        ("login-ends-soon", login_ends(2), None, None, "can end any time until"),
+        // A reply that quotes a draft with code in it: the code is a card with its own Copy button, as outside a quote.
+        ("quoted-code", quoted_code, None, None, "Paste this"),
         // Two bookmarks the session kept (`bookmarks_host`): the panel's section lists them, and their buttons are lit.
         ("bookmarks", worked.clone(), None, None, "Bookmarks · 2"),
         ("work", worked, None, None, "Worked for 1m 23s"),

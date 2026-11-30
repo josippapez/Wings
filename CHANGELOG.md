@@ -8,6 +8,8 @@ What changed in each Wings release, newest first.
 - **A long Agents list no longer hides the projects**: it scrolls, and the first projects and Settings stay in view. Agents' ages line up at the right.
 - **Terminals sit in a rounded card**, as chats and pages do. Panes of a split still share one line, and floating terminals are round at the bottom too.
 - **Search in a chat marks the words it found** (Claude chat 0.60.0): in messages, tool calls and code, and solid in the match you are at.
+- **Code in a chat copies as code** (Claude chat 0.60.0): select a code block with words around it and it copies as Markdown, the code fenced, with lists, bold and links kept; inside one block you get the code alone. A code block in a quote has its Copy button and looks like any other, a drag past a block's edge takes the whole line rather than the line above, and an empty line copies empty.
+- **A chat says when your Claude login is about to end** (Claude chat 0.60.0): from ten days before, as Claude Code does, with Sign in beside it, which leaves Claude running.
 - **A page's header buttons wrap in a narrow tab**: a plan's main button ran off the right edge.
 
 ## 0.2.139 · 2026-11-30
