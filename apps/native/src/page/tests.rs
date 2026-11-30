@@ -3188,6 +3188,39 @@ fn a_dialog_is_drawn_over_the_page_and_escape_or_the_backdrop_sends_on_close() {
     settle(&app, &mut window, shows("Closed 2."));
 }
 
+/// A dialog the page puts last in its body takes no room there: a Browser page got shorter by the body's gap while one
+/// showed, and its web page with it.
+#[test]
+fn a_dialog_moves_nothing_of_the_page_under_it() {
+    let mut open_it = false;
+    let source = fake::page("page", move |event| {
+        match event {
+            Some(("3:onClick", _)) => open_it = true,
+            Some(("6:onClose", _)) => open_it = false,
+            _ => {}
+        }
+        let mut body = vec![
+            json!({ "id": 3, "type": "Button", "props": { "onClick": "3:onClick" }, "children": [text_node(4, "Open")] }),
+            json!({ "id": 5, "type": "Stack", "props": { "fill": true }, "children": [] }),
+            json!({ "id": 9, "type": "Card", "props": { "scroll": true }, "children": [text(10, 11, "At the foot".into())] }),
+        ];
+        if open_it {
+            body.push(json!({ "id": 6, "type": "Dialog", "props": { "title": "Clear?", "width": 360, "onClose": "6:onClose" },
+                "children": [text(7, 8, "Inside the dialog".into())] }));
+        }
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": body }] }] })
+    });
+    let (app, mut window) = open(source);
+    settle(&app, &mut window, shows("At the foot"));
+    window.draw();
+    let foot = crate::ui::spot_at("page-card-9").expect("the card is drawn");
+    click(&mut window, OPEN_BUTTON);
+    settle(&app, &mut window, shows("Inside the dialog"));
+    window.draw();
+    assert_eq!(crate::ui::spot_at("page-card-9"), Some(foot));
+}
+
 /// A dialog that holds only a select, as Claude chat's Background in Settings: its menu hangs past the panel's foot.
 fn dialog_with_select() -> String {
     let (mut picked, mut closed) = ("a".to_owned(), 0);
