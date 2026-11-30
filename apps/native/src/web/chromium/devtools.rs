@@ -107,7 +107,7 @@ pub enum Incoming {
 
 /// The events a page follows (`Shared::devtools`): any other is left unread. The `Network` events, which come for every
 /// request, are handed on unread to a thread of their own (`net::EVENTS`), and the page never hears of them.
-const FOLLOWED: [&str; 10] = [
+const FOLLOWED: [&str; 11] = [
     "Runtime.executionContextCreated",
     "Runtime.executionContextDestroyed",
     "Runtime.executionContextsCleared",
@@ -119,6 +119,8 @@ const FOLLOWED: [&str; 10] = [
     "Runtime.exceptionThrown",
     // Only while a `styles` command reads them (`agent::styles`).
     "CSS.styleSheetAdded",
+    // Only while a `mock` command has fake responses in force (`agent::mock`), each waiting for its answer.
+    "Fetch.requestPaused",
 ];
 
 /// The name of the event `message` is, read from its first bytes, before any of it is parsed: none for an answer, or for
@@ -221,6 +223,8 @@ mod tests {
         // A console call and an exception are followed; a request's events are handed on whole and never parsed here.
         assert!(matches!(parse(br#"{"method":"Runtime.consoleAPICalled","params":{"args":[]}}"#), Some(Incoming::Event { .. })));
         assert!(matches!(parse(br#"{"method":"Runtime.exceptionThrown","params":{}}"#), Some(Incoming::Event { .. })));
+        // A request paused for a fake response waits until the page answers it.
+        assert!(matches!(parse(br#"{"method":"Fetch.requestPaused","params":{"requestId":"interception-job-1.0"}}"#), Some(Incoming::Event { .. })));
         assert_eq!(parse(br#"{"method":"Network.requestWillBeSent","params":{"requestId":"1"}}"#), None);
         for event in super::super::net::EVENTS {
             assert_eq!(event_name(format!(r#"{{"method":"{event}","params":{{}}}}"#).as_bytes()), Some(event.as_bytes()));

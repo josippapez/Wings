@@ -320,7 +320,7 @@ fn two_commands_sent_before_the_next_tree_both_run_in_order() {
         _ => None,
     }).collect();
     use crate::page::tree::WebGo;
-    assert_eq!(went, [(WebGo::Load("https://example.com/a".into()), 1), (WebGo::Reload, 2)]);
+    assert_eq!(went, [(WebGo::Load("https://example.com/a".into()), 1), (WebGo::Reload { ignore_cache: false }, 2)]);
 }
 
 /// A page with an extension's button over its web view: the command to click it goes out as the page opens (with no click

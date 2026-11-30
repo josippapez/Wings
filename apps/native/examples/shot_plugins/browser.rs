@@ -257,11 +257,11 @@ pub(super) fn browser(out: PathBuf) {
                 save(&mut cx, window, out.join(format!("browser-handoff-{width}.png")));
                 assert!(handle.read_with(&cx, |view, _| view.press("Done", 0)).unwrap(), "no Done button");
                 wait(&mut cx, window, Duration::from_millis(500));
-                // The agent's tab shown as on a phone, dark and on a slow network, as its view answers: whichever token the
+                // The agent's tab shown as on a phone, dark, on a slow network and in Paris, as its view answers: whichever token the
                 // page sent with it.
                 ask(json!({ "op": "emulate", "set": { "colorScheme": "dark" }, "caller": caller }));
                 wait(&mut cx, window, Duration::from_millis(500));
-                let emulated = json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "slow-3g" });
+                let emulated = json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "slow-3g", "geolocation": { "latitude": 48.8584, "longitude": 2.2945, "accuracy": 10 } });
                 for (tab, token) in (1..12).flat_map(|tab| (1..60).map(move |token| (tab, token))) {
                     handle.read_with(&cx, |view, _| view.tell_web(&format!("tab-t{tab}"), "result", &json!({ "token": token, "value": emulated }))).unwrap();
                 }

@@ -86,17 +86,18 @@ pub struct Confirm {
 pub fn gate(go: &crate::page::tree::WebGo, scripts: bool, imported: bool, settled: bool) -> Result<(), &'static str> {
     use crate::page::tree::{WebGo, WebRecord};
     match go {
-        WebGo::Load(_) | WebGo::Back | WebGo::Forward | WebGo::Reload | WebGo::Stop => Ok(()),
-        WebGo::Eval { .. } | WebGo::Snapshot(_) | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
+        WebGo::Load(_) | WebGo::Back | WebGo::Forward | WebGo::Reload { .. } | WebGo::Stop => Ok(()),
+        // A PDF shows what the page holds, as a picture does.
+        WebGo::Eval { .. } | WebGo::Snapshot(_) | WebGo::Pdf(_) | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
             (true, false, true) => Ok(()),
         },
-        // Files in the page, a picture compared, a recording, what it is told it shows on, its styles: they read or act on
-        // the page as a script does. A recording runs on through the pages it moves to, so asking after it, or ending it,
-        // needs nothing of the page it is on.
-        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Emulate(_) | WebGo::Styles { .. } | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
+        // Files in the page, a picture compared, a recording, what it is told it shows on, fake responses, its styles: they
+        // read or act on the page as a script does. A recording runs on through the pages it moves to, so asking after it,
+        // or ending it, needs nothing of the page it is on.
+        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Emulate(_) | WebGo::Mock(_) | WebGo::Styles { .. } | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
@@ -128,7 +129,7 @@ pub fn needs_click(go: &crate::page::tree::WebGo) -> bool {
 pub const NO_CLICK: &str = "A page can do that only right after you click or type in it: an extension's button, a certificate choice, the inspector";
 
 /// What WebKit says to a command only Chromium does (`upload`, `screenshotDiff`, `record`, `input`, `network`, `emulate`,
-/// `styles`, and a `snapshot` of more than what shows or with a `path`).
+/// `styles`, `pdf`, `mock`, and a `snapshot` of more than what shows or with a `path`).
 pub const NEEDS_CHROMIUM: &str = "This needs the Chromium engine: turn it on in Browser settings.";
 
 /// Why one didn't run while a page loads.
@@ -603,12 +604,13 @@ mod tests {
     #[test]
     fn every_command_that_reads_or_acts_on_a_page_needs_scripts_and_a_page_without_imported_cookies() {
         use crate::page::tree::WebGo;
-        let moves = [WebGo::Load("https://a.com/".into()), WebGo::Back, WebGo::Forward, WebGo::Reload, WebGo::Stop];
+        let moves = [WebGo::Load("https://a.com/".into()), WebGo::Back, WebGo::Forward, WebGo::Reload { ignore_cache: false }, WebGo::Reload { ignore_cache: true }, WebGo::Stop];
         let reads = [
             WebGo::Eval { script: "1".into(), page: false },
             WebGo::Eval { script: "1".into(), page: true },
             WebGo::Snapshot(Default::default()),
             WebGo::Snapshot(crate::page::tree::WebShot { full_page: true, path: Some("/tmp/x/a.png".into()), ..Default::default() }),
+            WebGo::Pdf(crate::page::tree::WebPdf { path: None, landscape: false, background: false, scale: 1.0, page_ranges: None }),
             WebGo::Logs,
             WebGo::Dialog { accept: true, text: None },
             WebGo::Network(Default::default()),
@@ -638,6 +640,8 @@ mod tests {
             WebGo::Record(WebRecord::Start { path: "/tmp/a.mp4".into(), fps: 30, max_ms: 1000 }),
             WebGo::Input(vec![crate::page::tree::WebInput::Text("a".into())]),
             WebGo::Emulate(serde_json::json!({ "colorScheme": "dark" }).as_object().unwrap().clone()),
+            WebGo::Mock(None),
+            WebGo::Mock(Some(vec![])),
             WebGo::Styles { reference: "e1".into(), properties: vec![] },
         ];
         for go in &acts {

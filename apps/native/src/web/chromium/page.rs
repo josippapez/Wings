@@ -688,11 +688,11 @@ impl Shared {
             }
             WebGo::Back => browser.go_back(),
             WebGo::Forward => browser.go_forward(),
-            WebGo::Reload => {
+            WebGo::Reload { ignore_cache } => {
                 if self.now.borrow().error.as_deref() == Some(CRASHED) {
                     self.now.borrow_mut().error = None;
                 }
-                browser.reload()
+                if *ignore_cache { browser.reload_ignore_cache() } else { browser.reload() }
             }
             WebGo::Stop => browser.stop_load(),
             WebGo::Logs => self.told.tell(Heard::Result { token, result: agent::logs(self) }),
@@ -714,6 +714,8 @@ impl Shared {
             WebGo::Network(wanted) => agent::network(self, wanted, token),
             WebGo::Emulate(set) => agent::emulate(self, set, token),
             WebGo::Styles { reference, properties } => agent::styles(self, reference, properties, token),
+            WebGo::Pdf(wanted) => agent::pdf(self, wanted, token),
+            WebGo::Mock(mocks) => agent::mock(self, mocks.as_deref(), token),
             // Done by `views::update`, whichever engine wrote the file.
             WebGo::Download { .. } => {}
             WebGo::Certificate { proceed } => {
@@ -842,6 +844,13 @@ impl Shared {
     /// The address it shows now.
     pub(super) fn url_now(&self) -> String {
         self.now.borrow().url.clone()
+    }
+
+    /// Whether the main frame's document is on a site signed in with imported cookies, or is on its way to one: a new
+    /// document's first requests may come before CEF says it committed.
+    pub(super) fn on_imported_site(&self) -> bool {
+        let going = self.navigating.borrow();
+        crate::web::holds_imported(&self.web_dir, &self.committed.borrow()) || (!going.is_empty() && crate::web::holds_imported(&self.web_dir, &format!("https://{going}/")))
     }
 
     /// What a debug build's checks read of where it is (`debug`).
@@ -1681,6 +1690,30 @@ mod tests {
         assert_eq!(page.gate(&go, None), Err(web::IMPORTED), "the page itself is one");
         web::sites::set(&profile.dir, "bank.example", true).unwrap();
         assert_eq!(page.gate(&go, None), Ok(()), "and the person lets agents use it");
+    }
+
+    /// A new document's first requests may come before CEF says it committed: a page on its way to a site signed in with
+    /// imported cookies counts as on it, for the fake responses that answer no such site's requests.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_page_on_its_way_to_an_imported_site_is_on_it() {
+        use crate::web;
+        let dir = tempfile::tempdir().unwrap();
+        let profile = web::Profile::of("browser", "s", &dir.path().join("plugin-storage"));
+        web::note_imported(&profile.dir, ["bank.example".to_owned()]).unwrap();
+        let page = super::Shared::new(web::testing::tell().0, &profile, false, true, None, None);
+        assert!(!page.on_imported_site(), "nowhere yet");
+        page.committed.replace("https://shop.example/".into());
+        page.navigating.replace("shop.example".into());
+        assert!(!page.on_imported_site());
+        page.navigating.replace("www.bank.example:8443".into());
+        assert!(page.on_imported_site(), "on its way there, with a port");
+        page.committed.replace("https://bank.example/home".into());
+        assert!(page.on_imported_site());
+        page.navigating.replace("shop.example".into());
+        assert!(page.on_imported_site(), "until it is on another");
+        page.committed.replace("https://shop.example/".into());
+        assert!(!page.on_imported_site());
     }
 
     #[test]

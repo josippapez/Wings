@@ -427,7 +427,9 @@ pub enum WebGo {
     Load(String),
     Back,
     Forward,
-    Reload,
+    /// Loads the page again; with `ignore_cache` everything it loads comes from the network rather than the cache (WebKit
+    /// revalidates each with the server instead, which it calls a reload from the origin).
+    Reload { ignore_cache: bool },
     Stop,
     /// Runs `script`, the body of an async function, in the page's own world (`page`, where its scripts' variables are)
     /// or one of the plugin's that sees only the page's document, and answers what it returns, as JSON.
@@ -464,6 +466,13 @@ pub enum WebGo {
     /// The CSS rules that match an element of the page (Chromium only), the one a `ref` of the plugin's helper names, and
     /// its computed values: a few, those of `properties` and those the rules set.
     Styles { reference: String, properties: Vec<String> },
+    /// The page printed to a PDF file (Chromium only), refused on a page that showed a password, card or one-time-code
+    /// field, as a PDF can't have them painted over.
+    Pdf(WebPdf),
+    /// Fake responses to the tab's requests (Chromium only): a list replaces all of them, an empty one takes them off, and
+    /// none only answers which are in force. What each holds is read where it is used, which names what it can't take
+    /// (`web::chromium::mock`).
+    Mock(Option<Vec<Map<String, Value>>>),
     /// The person's choice about the page's certificate notice (`State::certificate`): open the site anyway, for this run,
     /// or give up the load. Only right after the person's click (`web::needs_click`), so no script and no agent decides it.
     Certificate { proceed: bool },
@@ -489,6 +498,20 @@ pub struct WebShot {
     pub clip: Option<[f64; 4]>,
     /// Saved here at its own resolution, rather than in the plugin's screenshots no bigger than Claude reads.
     pub path: Option<String>,
+}
+
+/// What a `pdf` command prints, and where it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebPdf {
+    /// Saved here, by a picture's rules (`WebShot::path`); without it, beside the snapshots.
+    pub path: Option<String>,
+    pub landscape: bool,
+    /// The page's background colours and pictures too.
+    pub background: bool,
+    /// 0.1 to 2 times the page's size.
+    pub scale: f64,
+    /// Which pages, one based, as `1-5, 8, 11-13`: all of them for none.
+    pub page_ranges: Option<String>,
 }
 
 /// What a `zoom` command does, by its `do`.
@@ -600,6 +623,12 @@ const WEB_EMULATE_MAX: usize = 4096;
 /// The most properties a `styles` command asks for, and the most characters of one's name.
 const WEB_PROPERTIES_MAX: usize = 40;
 const WEB_PROPERTY_MAX: usize = 64;
+
+/// The most characters of a `pdf` command's `pageRanges`.
+const WEB_PAGE_RANGES_MAX: usize = 100;
+
+/// The most fake responses a `mock` command sets.
+pub const WEB_MOCKS_MAX: usize = 20;
 
 /// The most bytes of a script an `eval` command runs: a page's helper, not a library.
 const WEB_SCRIPT_MAX: usize = 256 * 1024;
@@ -823,13 +852,48 @@ fn web_styles(value: &Value) -> Option<WebGo> {
     Some(WebGo::Styles { reference: web_optional_text(value, "ref", 64)??, properties })
 }
 
+fn web_pdf(value: &Value) -> Option<WebGo> {
+    let flag = |key: &str| match value.get(key) {
+        None | Some(Value::Null) => Some(false),
+        Some(flag) => flag.as_bool(),
+    };
+    let scale = match value.get("scale") {
+        None | Some(Value::Null) => 1.0,
+        Some(scale) => scale.as_f64().filter(|scale| (0.1..=2.0).contains(scale))?,
+    };
+    // Only what Chromium reads as pages: an empty one is all of them.
+    let page_ranges = match value.get("pageRanges") {
+        None | Some(Value::Null) => None,
+        Some(ranges) => {
+            let ranges = ranges.as_str().filter(|ranges| ranges.len() <= WEB_PAGE_RANGES_MAX && ranges.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'-' | b' ')))?;
+            (!ranges.trim().is_empty()).then(|| ranges.to_owned())
+        }
+    };
+    Some(WebGo::Pdf(WebPdf { path: web_optional_path(value, "path")?, landscape: flag("landscape")?, background: flag("background")?, scale, page_ranges }))
+}
+
+/// A `mock` command's list: missing or null asks which are in force, and each of at most `WEB_MOCKS_MAX` is an object,
+/// whose keys `web::chromium::mock` reads.
+fn web_mock(value: &Value) -> Option<WebGo> {
+    let mocks = match value.get("mocks") {
+        None | Some(Value::Null) => None,
+        Some(list) => Some(list.as_array().filter(|list| list.len() <= WEB_MOCKS_MAX)?.iter().map(|mock| mock.as_object().cloned()).collect::<Option<Vec<_>>>()?),
+    };
+    Some(WebGo::Mock(mocks))
+}
+
 fn web_command(value: &Value) -> Option<WebCommand> {
     let token = value.get("token")?.as_u64()?;
     let go = match value.get("action")?.as_str()? {
         "load" => WebGo::Load(web_address(value.get("url")?.as_str()?)?),
         "back" => WebGo::Back,
         "forward" => WebGo::Forward,
-        "reload" => WebGo::Reload,
+        "reload" => WebGo::Reload {
+            ignore_cache: match value.get("ignoreCache") {
+                None | Some(Value::Null) => false,
+                Some(ignore) => ignore.as_bool()?,
+            },
+        },
         "stop" => WebGo::Stop,
         "eval" => WebGo::Eval {
             script: value.get("script")?.as_str().filter(|script| script.len() <= WEB_SCRIPT_MAX)?.to_owned(),
@@ -853,6 +917,8 @@ fn web_command(value: &Value) -> Option<WebCommand> {
         // What it holds is read where it is used, which answers what it can't take (`web::chromium::emulate`).
         "emulate" => WebGo::Emulate(value.get("set")?.as_object().filter(|set| serde_json::to_string(set).is_ok_and(|set| set.len() <= WEB_EMULATE_MAX))?.clone()),
         "styles" => web_styles(value)?,
+        "pdf" => web_pdf(value)?,
+        "mock" => web_mock(value)?,
         "certificate" => WebGo::Certificate { proceed: value.get("proceed")?.as_bool()? },
         "find" => WebGo::Find {
             text: value.get("text")?.as_str().filter(|text| !text.is_empty() && text.chars().count() <= WEB_FIND_MAX && !text.chars().any(char::is_control))?.to_owned(),

@@ -199,6 +199,13 @@ pub fn web_command(action: &str, url: Option<&str>, token: u64) -> Value {
     json!({ "action": action, "url": url, "token": token })
 }
 
+/// The `command` prop that loads the page again; with `ignore_cache` everything it loads comes from the network, none of it
+/// from the cache (Chromium), and WebKit asks the server whether each is still the same instead. (Needs Wings 0.2.144 for
+/// `ignore_cache`; an older Wings reloads as `web_command`'s `reload` does)
+pub fn web_reload(ignore_cache: bool, token: u64) -> Value {
+    json!({ "action": "reload", "ignoreCache": ignore_cache, "token": token })
+}
+
 /// The `command` prop that runs `script` in the page (Wings 0.2.114, needs `permissions.webScripts`). `script` is the body of
 /// an async JavaScript function: what it returns comes back as JSON in `onResult` as `{ token, value }`, or `{ token, error }`.
 /// By default it runs in an isolated world that shares the page's DOM but not its globals; `page_world` runs it in the page's
@@ -244,9 +251,12 @@ pub fn web_shot(shot: &WebShot, token: u64) -> Value {
 /// of `viewport` `{ width, height, scale, mobile, touch }` (200 to 4000, a scale of 0.5 to 4), `colorScheme` `light` or
 /// `dark`, `reducedMotion` `reduce` or `no-preference`, `forcedColors` `active` or `none`, `contrast` `more`, `less`,
 /// `custom` or `no-preference`, `media` `print` or `screen`, `network` `offline`, `slow-3g`, `fast-3g`, `slow-4g` or
-/// `fast-4g`, `cpu` (1 to 20 times slower) and `userAgent`. A key given as null goes back to what it really is, one not given
-/// stays, and `reset: true` takes all of them off first. They hold for every page the view goes to, until they are set again
-/// or the view is closed, and not for frames of other sites. `onResult` gets `{ token, value }`, the settings in force, or
+/// `fast-4g`, `cpu` (1 to 20 times slower), `userAgent` and `geolocation` `{ latitude, longitude, accuracy }` (-90 to 90,
+/// -180 to 180, accuracy in meters above 0 and up to 100,000, 10 when left out; Needs Wings 0.2.144). A fake place is what
+/// the page's `navigator.geolocation` answers, and its permission reads as granted, though Wings never grants it: a page
+/// already open when it is taken off keeps it until it loads again. A key given as null goes back to what it really is, one
+/// not given stays, and `reset: true` takes all of them off first. They hold for every page the view goes to, until they
+/// are set again or the view is closed, and not for frames of other sites. `onResult` gets `{ token, value }`, the settings in force, or
 /// `{ token, error }`, which names each key it can't take and changes nothing. Refused as `web_eval` is, on a page signed in
 /// with imported cookies. (Needs Wings 0.2.143; Chromium only)
 pub fn web_emulate(set: &Value, token: u64) -> Value {
@@ -262,6 +272,49 @@ pub fn web_emulate(set: &Value, token: u64) -> Value {
 /// `web_eval` is, on a page signed in with imported cookies. (Needs Wings 0.2.143; Chromium only)
 pub fn web_styles(reference: &str, properties: &[&str], token: u64) -> Value {
     json!({ "action": "styles", "ref": reference, "properties": properties, "token": token })
+}
+
+/// What `web_pdf` prints, and where it goes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebPdf<'a> {
+    /// Saves it there: a path as `web_shot`'s, checked before it is printed. Without it the PDF is saved beside the
+    /// snapshots, where the newest 20 are kept.
+    pub path: Option<&'a str>,
+    pub landscape: bool,
+    /// The page's background colours and pictures too.
+    pub background: bool,
+    /// 0.1 to 2 times the page's size (1 when `None`).
+    pub scale: Option<f64>,
+    /// Which pages, one based, as `1-5, 8, 11-13`: digits, commas, dashes and spaces, up to 100 characters (all of them
+    /// when `None`).
+    pub page_ranges: Option<&'a str>,
+}
+
+/// The `command` prop that prints the page to a PDF, at the size its CSS asks for (needs `permissions.webScripts`).
+/// `onResult` gets `{ token, value: { path, bytes } }`, or `{ token, error }`. It is refused on a page that has shown a
+/// password, card or one-time-code field, which a PDF can't have painted over as a picture does, on one signed in with
+/// imported cookies, and when the PDF is over 50 MB. (Needs Wings 0.2.144; Chromium only)
+pub fn web_pdf(pdf: &WebPdf, token: u64) -> Value {
+    json!({
+        "action": "pdf", "path": pdf.path, "landscape": pdf.landscape, "background": pdf.background, "scale": pdf.scale,
+        "pageRanges": pdf.page_ranges, "token": token,
+    })
+}
+
+/// The `command` prop that sets fake responses for the page's requests (needs `permissions.webScripts`). `mocks` is a list
+/// of at most 20, each `{ url, status, body, contentType }` (`status` 100 to 599, 200 when left out; `body` text of up to
+/// 1 MB; `contentType` `application/json` when the body is JSON, else `text/plain`) or `{ url, fail: true }` for a network
+/// error. `url` is a pattern of up to 500 characters, `*` for any characters and `?` for one at most. The first mock whose
+/// pattern matches a request answers it, with `Access-Control-Allow-Origin` for the page that asked, and a CORS preflight
+/// for it is let through. A page itself is never answered, so the address bar always shows the real site. A list replaces
+/// every mock of the view, an empty one takes them off, and `None` changes nothing. They hold for every page the view goes
+/// to until set again or the view is closed, not for frames of other sites, and answer nothing on a site signed in with
+/// imported cookies or on a page that has shown a password, card or one-time-code field. `onResult` gets `{ token, value }`,
+/// the mocks in force as `{ url, status, contentType, bytes, hits }` or `{ url, fail: true, hits }`, `hits` counting the
+/// requests each answered, or `{ token, error }`, which names each mock it can't take and changes nothing. (Needs Wings
+/// 0.2.144; Chromium only)
+pub fn web_mock(mocks: Option<&Value>, token: u64) -> Value {
+    json!({ "action": "mock", "mocks": mocks, "token": token })
 }
 
 /// A file for `web_upload`.
@@ -688,6 +741,23 @@ mod tests {
         let set = json!({ "viewport": { "width": 390, "height": 844 }, "cpu": null });
         assert_eq!(web_emulate(&set, 6), json!({ "action": "emulate", "set": set, "token": 6 }));
         assert_eq!(web_styles("e12", &["color", "margin-top"], 7), json!({ "action": "styles", "ref": "e12", "properties": ["color", "margin-top"], "token": 7 }));
+    }
+
+    #[test]
+    fn a_reload_a_pdf_and_mocks_are_commands_with_a_token() {
+        assert_eq!(web_reload(true, 3), json!({ "action": "reload", "ignoreCache": true, "token": 3 }));
+        assert_eq!(web_reload(false, 4)["ignoreCache"], false);
+        assert_eq!(
+            web_pdf(&WebPdf::default(), 5),
+            json!({ "action": "pdf", "path": null, "landscape": false, "background": false, "scale": null, "pageRanges": null, "token": 5 })
+        );
+        assert_eq!(
+            web_pdf(&WebPdf { path: Some("/tmp/x/a.pdf"), landscape: true, background: true, scale: Some(0.5), page_ranges: Some("1-3, 5") }, 6),
+            json!({ "action": "pdf", "path": "/tmp/x/a.pdf", "landscape": true, "background": true, "scale": 0.5, "pageRanges": "1-3, 5", "token": 6 })
+        );
+        let mocks = json!([{ "url": "https://api.test/*", "status": 404, "body": "{}" }, { "url": "*.png", "fail": true }]);
+        assert_eq!(web_mock(Some(&mocks), 7), json!({ "action": "mock", "mocks": mocks, "token": 7 }));
+        assert_eq!(web_mock(None, 8), json!({ "action": "mock", "mocks": null, "token": 8 }));
     }
 
     #[test]

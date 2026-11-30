@@ -24,21 +24,26 @@ pub fn save(dir: &Path, png: &[u8], longest: u32) -> Result<Value, String> {
         image
     };
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let path = dir.join(name("png"));
+    image.save_with_format(&path, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    prune(dir, "png");
+    Ok(json!({ "path": path, "width": image.width(), "height": image.height() }))
+}
+
+/// The name of a new file of `extension` Wings saves in a snapshots folder, by the time it is saved.
+pub fn name(extension: &str) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
     // Two in the same millisecond (two pages at once) each keep their own.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = dir.join(format!("{now}x{next}.png"));
-    image.save_with_format(&path, image::ImageFormat::Png).map_err(|error| error.to_string())?;
-    prune(dir);
-    Ok(json!({ "path": path, "width": image.width(), "height": image.height() }))
+    format!("{now}x{next}.{extension}")
 }
 
-/// Keeps the newest `KEPT` snapshots in `dir`, and every picture an agent named there (a `snapshot`'s `path`): twenty of
-/// those, whose names sort after the times, had the snapshot just saved removed.
-fn prune(dir: &Path) {
+/// Keeps the newest `KEPT` files of `extension` Wings named (`name`) in `dir`, and every file an agent named there (a
+/// `snapshot`'s `path`): twenty of those, whose names sort after the times, had the snapshot just saved removed.
+pub fn prune(dir: &Path, extension: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let ours = |path: &Path| path.extension().is_some_and(|ext| ext == "png") && path.file_stem().is_some_and(|stem| stem.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit() || byte == b'x'));
+    let ours = |path: &Path| path.extension().is_some_and(|ext| ext == extension) && path.file_stem().is_some_and(|stem| stem.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit() || byte == b'x'));
     let mut shots: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| ours(path)).collect();
     // Named by the time they were taken, so their names sort oldest first.
     shots.sort();
@@ -109,5 +114,26 @@ mod tests {
         }
         let left = std::fs::read_dir(&shots).unwrap().count();
         assert_eq!(left, 30 + KEPT, "the named ones stay, and the newest snapshots");
+    }
+
+    /// A PDF saved with no path goes beside the snapshots, and the newest of those are kept as the snapshots are, apart
+    /// from them.
+    #[test]
+    fn pdfs_wings_named_are_kept_as_snapshots_are_and_apart_from_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let shots = dir.path().join("screenshots");
+        let saved = save(&shots, &png(10, 10), LONGEST).unwrap();
+        std::fs::write(shots.join("report.pdf"), b"%PDF").unwrap();
+        let fresh = [name("pdf"), name("pdf")];
+        assert!(fresh[0] != fresh[1] && fresh[0].ends_with(".pdf"), "each its own name");
+        let names: Vec<String> = (0..KEPT + 5).map(|at| format!("{}x0.pdf", 1_700_000_000_000u64 + at as u64)).collect();
+        for name in &names {
+            std::fs::write(shots.join(name), b"%PDF").unwrap();
+        }
+        prune(&shots, "pdf");
+        let pdfs: Vec<String> = std::fs::read_dir(&shots).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".pdf")).collect();
+        assert_eq!(pdfs.len(), KEPT + 1, "the newest, and the one an agent named");
+        assert!(pdfs.contains(&"report.pdf".to_owned()) && pdfs.contains(names.last().unwrap()) && !pdfs.contains(&names[0]));
+        assert!(std::path::Path::new(saved["path"].as_str().unwrap()).exists(), "no snapshot goes for them");
     }
 }

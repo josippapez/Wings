@@ -2,6 +2,11 @@
 //! as the requests of the DevTools protocol. Chromium keeps them for the page's channel until they are set again, through a
 //! navigation to another site, which another process shows, and through a crash (measured in 158), so nothing sends them
 //! again as the page moves.
+//!
+//! A `geolocation` is never the permission granted: Chromium keeps a grant for the site in the profile for good, which the
+//! person's own tabs share, so a site an agent was shown a fake place on would later get the person's real one. The page's
+//! own `navigator.geolocation` answers the fake place instead (`geolocation_script`), and Chromium's override is set to it
+//! too, so nothing real is answered even where that script doesn't reach.
 
 use serde_json::{Map, Value, json};
 
@@ -20,7 +25,7 @@ const FEATURES: [(&str, &str); 4] =
     [("colorScheme", "prefers-color-scheme"), ("reducedMotion", "prefers-reduced-motion"), ("forcedColors", "forced-colors"), ("contrast", "prefers-contrast")];
 
 /// What an error says there is.
-const KNOWN: &str = "viewport, colorScheme, reducedMotion, forcedColors, contrast, media, network, cpu, userAgent and reset";
+const KNOWN: &str = "viewport, colorScheme, reducedMotion, forcedColors, contrast, media, network, cpu, userAgent, geolocation and reset";
 
 const USER_AGENT_MAX: usize = 500;
 
@@ -45,8 +50,9 @@ fn setting(key: &str, value: &Value) -> Result<Option<Value>, String> {
     let allowed = match (key, words) {
         ("reset", _) if value.is_boolean() || value.is_null() => return Ok(None),
         ("reset", _) => return Err("reset has to be true or false".into()),
-        ("viewport" | "cpu" | "userAgent", _) | (_, Some(_)) if value.is_null() => return Ok(None),
+        ("viewport" | "cpu" | "userAgent" | "geolocation", _) | (_, Some(_)) if value.is_null() => return Ok(None),
         ("viewport", _) => return viewport(value).map(Some),
+        ("geolocation", _) => return geolocation(value).map(Some),
         ("cpu", _) => value.as_f64().is_some_and(|rate| (1.0..=20.0).contains(&rate)).then_some(()).ok_or("a number from 1 to 20".to_owned()),
         ("userAgent", _) => {
             let plain = |text: &str| !text.is_empty() && text.chars().count() <= USER_AGENT_MAX && !text.chars().any(char::is_control);
@@ -75,6 +81,76 @@ fn viewport(value: &Value) -> Result<Value, String> {
     Ok(kept)
 }
 
+fn geolocation(value: &Value) -> Result<Value, String> {
+    let given = value.as_object().ok_or("geolocation has to be { latitude, longitude, accuracy }, or null")?;
+    if let Some(key) = given.keys().find(|key| !["latitude", "longitude", "accuracy"].contains(&key.as_str())) {
+        return Err(format!("geolocation has no {key}, only latitude, longitude and accuracy"));
+    }
+    let number = |key: &str, from: f64, to: f64| given.get(key).and_then(Value::as_f64).filter(|number| (from..=to).contains(number));
+    let latitude = number("latitude", -90.0, 90.0).ok_or("geolocation.latitude has to be a number from -90 to 90")?;
+    let longitude = number("longitude", -180.0, 180.0).ok_or("geolocation.longitude has to be a number from -180 to 180")?;
+    let accuracy = match given.get("accuracy") {
+        None | Some(Value::Null) => GEOLOCATION_ACCURACY,
+        Some(accuracy) => accuracy.as_f64().filter(|accuracy| *accuracy > 0.0 && *accuracy <= ACCURACY_MOST).ok_or("geolocation.accuracy has to be a number of meters above 0 and up to 100000")?,
+    };
+    Ok(json!({ "latitude": latitude, "longitude": longitude, "accuracy": accuracy }))
+}
+
+/// How many meters a fake place is sure to, when it doesn't say, and the most it may say.
+const GEOLOCATION_ACCURACY: f64 = 10.0;
+const ACCURACY_MOST: f64 = 100_000.0;
+
+/// What each document of the page runs as it starts, in its own world, for a fake place (`geolocation`): its
+/// `navigator.geolocation` answers that place, a moment later as a real one does, and its permission reads as granted,
+/// asked of `navigator.permissions` (other permissions are asked of the real one). Only the three numbers come from the
+/// command, as JSON numbers: nothing an agent writes is run.
+pub fn geolocation_script(place: &Value) -> String {
+    let number = |key: &str| serde_json::to_string(&place[key].as_f64().unwrap_or(0.0)).expect("a finite number is JSON");
+    let (latitude, longitude, accuracy) = (number("latitude"), number("longitude"), number("accuracy"));
+    format!(
+        r#"(() => {{
+const coords = {{ latitude: {latitude}, longitude: {longitude}, accuracy: {accuracy}, altitude: null, altitudeAccuracy: null, heading: null, speed: null }};
+const later = globalThis.setTimeout, stop = globalThis.clearTimeout;
+const position = () => {{
+  const timestamp = Date.now();
+  const shown = {{ ...coords, toJSON() {{ return {{ ...coords }}; }} }};
+  return {{ coords: shown, timestamp, toJSON() {{ return {{ coords: {{ ...coords }}, timestamp }}; }} }};
+}};
+const needs = (name, success) => {{
+  if (typeof success !== 'function') throw new TypeError("Failed to execute '" + name + "' on 'Geolocation': parameter 1 is not of type 'Function'.");
+}};
+const define = (proto, name, value) => Object.defineProperty(proto, name, {{ value, writable: true, enumerable: true, configurable: true }});
+if (typeof Geolocation === 'function') {{
+  const watches = new Map();
+  let next = 0;
+  define(Geolocation.prototype, 'getCurrentPosition', function getCurrentPosition(success) {{
+    needs('getCurrentPosition', success);
+    later.call(globalThis, () => success(position()), 0);
+  }});
+  define(Geolocation.prototype, 'watchPosition', function watchPosition(success) {{
+    needs('watchPosition', success);
+    const id = ++next;
+    watches.set(id, later.call(globalThis, () => {{ watches.delete(id); success(position()); }}, 0));
+    return id;
+  }});
+  define(Geolocation.prototype, 'clearWatch', function clearWatch(id) {{
+    stop.call(globalThis, watches.get(id));
+    watches.delete(id);
+  }});
+}}
+if (typeof Permissions === 'function' && typeof Permissions.prototype.query === 'function') {{
+  const real = Permissions.prototype.query;
+  define(Permissions.prototype, 'query', function query(descriptor) {{
+    if (!descriptor || descriptor.name !== 'geolocation') return real.apply(this, arguments);
+    const status = new EventTarget();
+    Object.defineProperties(status, {{ name: {{ value: 'geolocation', enumerable: true }}, state: {{ value: 'granted', enumerable: true }}, onchange: {{ value: null, writable: true, enumerable: true }} }});
+    return Promise.resolve(status);
+  }});
+}}
+}})();"#
+    )
+}
+
 /// The request that has the page's view be as the settings in force say, or as it is.
 pub fn view(now: &Map<String, Value>) -> (&'static str, Value) {
     match now.get("viewport") {
@@ -87,8 +163,10 @@ pub fn view(now: &Map<String, Value>) -> (&'static str, Value) {
     }
 }
 
-/// The requests that put in force what `set` names of the settings `now`, all of them for a reset.
-pub fn requests(set: &Map<String, Value>, now: &Map<String, Value>) -> Vec<(&'static str, Value)> {
+/// The requests that put in force what `set` names of the settings `now`, all of them for a reset. `script` is the
+/// identifier of the fake place's script in force (`geolocation_script`), which goes before another comes: a document
+/// already open keeps the place it was given until it loads again.
+pub fn requests(set: &Map<String, Value>, now: &Map<String, Value>, script: Option<&str>) -> Vec<(&'static str, Value)> {
     let names = |keys: &[&str]| set.get("reset") == Some(&Value::Bool(true)) || keys.iter().any(|key| set.contains_key(*key));
     let mut requests = Vec::new();
     if names(&["viewport"]) {
@@ -115,6 +193,19 @@ pub fn requests(set: &Map<String, Value>, now: &Map<String, Value>) -> Vec<(&'st
     }
     if names(&["userAgent"]) {
         requests.push(("Emulation.setUserAgentOverride", json!({ "userAgent": now.get("userAgent").unwrap_or(&json!("")) })));
+    }
+    if names(&["geolocation"]) {
+        if let Some(identifier) = script {
+            requests.push(("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": identifier })));
+        }
+        match now.get("geolocation") {
+            Some(place) => {
+                requests.push(("Emulation.setGeolocationOverride", json!({ "latitude": place["latitude"], "longitude": place["longitude"], "accuracy": place["accuracy"] })));
+                // In the page's own world, where its scripts ask, and in the document open now too.
+                requests.push(("Page.addScriptToEvaluateOnNewDocument", json!({ "source": geolocation_script(place), "runImmediately": true })));
+            }
+            None => requests.push(("Emulation.clearGeolocationOverride", json!({}))),
+        }
     }
     requests
 }
@@ -178,7 +269,7 @@ mod tests {
     fn each_setting_is_the_protocols_request_and_the_media_are_sent_whole() {
         let now = map(json!({ "viewport": { "width": 390, "height": 844, "scale": 3.0, "mobile": true, "touch": true }, "colorScheme": "dark", "contrast": "more", "media": "print", "network": "fast-3g", "cpu": 4, "userAgent": "Test/1" }));
         assert_eq!(
-            requests(&map(json!({ "viewport": {}, "userAgent": "Test/1", "cpu": 4, "network": "fast-3g" })), &now),
+            requests(&map(json!({ "viewport": {}, "userAgent": "Test/1", "cpu": 4, "network": "fast-3g" })), &now, None),
             [
                 ("Emulation.setDeviceMetricsOverride", json!({ "width": 390, "height": 844, "deviceScaleFactor": 3.0, "mobile": true })),
                 ("Emulation.setTouchEmulationEnabled", json!({ "enabled": true })),
@@ -189,12 +280,12 @@ mod tests {
         );
         // One media setting changed sends the others with it: the call replaces them all.
         let media = json!({ "media": "print", "features": [{ "name": "prefers-color-scheme", "value": "dark" }, { "name": "prefers-contrast", "value": "more" }] });
-        assert_eq!(requests(&map(json!({ "contrast": "more" })), &now), [("Emulation.setEmulatedMedia", media)]);
-        assert_eq!(requests(&map(json!({ "network": "offline" })), &map(json!({ "network": "offline" })))[0].1["offline"], true);
-        assert!(requests(&map(json!({})), &now).is_empty());
+        assert_eq!(requests(&map(json!({ "contrast": "more" })), &now, None), [("Emulation.setEmulatedMedia", media)]);
+        assert_eq!(requests(&map(json!({ "network": "offline" })), &map(json!({ "network": "offline" })), None)[0].1["offline"], true);
+        assert!(requests(&map(json!({})), &now, None).is_empty());
         assert_eq!(view(&map(json!({ "viewport": { "width": 390, "height": 844, "mobile": false, "touch": false } }))).1["deviceScaleFactor"], 0);
         assert_eq!(
-            requests(&map(json!({ "reset": true })), &Map::new()),
+            requests(&map(json!({ "reset": true })), &Map::new(), Some("7")),
             [
                 ("Emulation.clearDeviceMetricsOverride", json!({})),
                 ("Emulation.setTouchEmulationEnabled", json!({ "enabled": false })),
@@ -202,7 +293,66 @@ mod tests {
                 ("Network.emulateNetworkConditions", json!({ "offline": false, "latency": 0.0, "downloadThroughput": -1.0, "uploadThroughput": -1.0 })),
                 ("Emulation.setCPUThrottlingRate", json!({ "rate": 1 })),
                 ("Emulation.setUserAgentOverride", json!({ "userAgent": "" })),
+                ("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": "7" })),
+                ("Emulation.clearGeolocationOverride", json!({})),
             ]
         );
+    }
+
+    #[test]
+    fn a_fake_place_is_three_numbers_in_bounds_until_it_is_null_or_reset() {
+        let place = merged(&Map::new(), &map(json!({ "geolocation": { "latitude": 45.815, "longitude": 15.98 } }))).unwrap();
+        assert_eq!(Value::Object(place.clone()), json!({ "geolocation": { "latitude": 45.815, "longitude": 15.98, "accuracy": 10.0 } }), "10 meters when it doesn't say");
+        let exact = merged(&place, &map(json!({ "geolocation": { "latitude": -90, "longitude": 180, "accuracy": 100000 } }))).unwrap();
+        assert_eq!(exact["geolocation"], json!({ "latitude": -90.0, "longitude": 180.0, "accuracy": 100000.0 }));
+        assert_eq!(merged(&exact, &map(json!({ "geolocation": null }))), Ok(Map::new()));
+        assert_eq!(merged(&exact, &map(json!({ "reset": true }))), Ok(Map::new()));
+        assert_eq!(merged(&exact, &map(json!({ "cpu": 2 }))).unwrap()["geolocation"], exact["geolocation"], "it stays while others change");
+        for (set, named) in [
+            (json!({ "latitude": 90.5, "longitude": 0 }), "geolocation.latitude"),
+            (json!({ "latitude": 0, "longitude": -180.1 }), "geolocation.longitude"),
+            (json!({ "latitude": "45", "longitude": 0 }), "geolocation.latitude"),
+            (json!({ "longitude": 0 }), "geolocation.latitude"),
+            (json!({ "latitude": 0, "longitude": 0, "accuracy": 0 }), "geolocation.accuracy"),
+            (json!({ "latitude": 0, "longitude": 0, "accuracy": -5 }), "geolocation.accuracy"),
+            (json!({ "latitude": 0, "longitude": 0, "accuracy": 100001 }), "geolocation.accuracy"),
+            (json!({ "latitude": 0, "longitude": 0, "altitude": 3 }), "geolocation has no altitude"),
+            (json!("Zagreb"), "geolocation has to be"),
+        ] {
+            let why = merged(&Map::new(), &map(json!({ "geolocation": set.clone() }))).unwrap_err();
+            assert!(why.contains(named), "{set}: {why}");
+        }
+    }
+
+    /// A fake place is the page's own script and Chromium's override, never the permission, which Chromium would keep for
+    /// the site in the profile the person's own tabs share. Its script goes before the next comes.
+    #[test]
+    fn a_fake_place_is_a_script_in_the_page_and_the_override_and_goes_before_another_comes() {
+        let at = |latitude: f64| map(json!({ "geolocation": { "latitude": latitude, "longitude": 15.98, "accuracy": 25.0 } }));
+        let first = requests(&at(45.815), &at(45.815), None);
+        assert_eq!(first.iter().map(|(method, _)| *method).collect::<Vec<_>>(), ["Emulation.setGeolocationOverride", "Page.addScriptToEvaluateOnNewDocument"]);
+        assert_eq!(first[0].1, json!({ "latitude": 45.815, "longitude": 15.98, "accuracy": 25.0 }));
+        let script = &first[1].1;
+        assert_eq!(script["runImmediately"], true, "the document open now too");
+        assert!(script.get("worldName").is_none(), "the page's own world, where its scripts ask");
+        assert_eq!(script["source"].as_str(), Some(geolocation_script(&at(45.815)["geolocation"]).as_str()));
+        let moved = requests(&at(-33.9), &at(-33.9), Some("3"));
+        assert_eq!(moved[0], ("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": "3" })));
+        assert_eq!(moved.iter().map(|(method, _)| *method).collect::<Vec<_>>()[1..], ["Emulation.setGeolocationOverride", "Page.addScriptToEvaluateOnNewDocument"]);
+        let gone = requests(&map(json!({ "geolocation": null })), &Map::new(), Some("4"));
+        assert_eq!(gone, [("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": "4" })), ("Emulation.clearGeolocationOverride", json!({}))]);
+        assert!(requests(&map(json!({ "cpu": 2 })), &at(1.0), Some("4")).iter().all(|(method, _)| !method.contains("Geolocation") && !method.contains("Script")), "only when it is named");
+    }
+
+    #[test]
+    fn the_fake_places_script_holds_only_its_numbers() {
+        let script = geolocation_script(&json!({ "latitude": -33.8688, "longitude": 151.2093, "accuracy": 1e-3 }));
+        assert!(script.contains("latitude: -33.8688, longitude: 151.2093, accuracy: 0.001,"), "{script}");
+        for answered in ["getCurrentPosition", "watchPosition", "clearWatch", "Permissions.prototype.query", "state: { value: 'granted'"] {
+            assert!(script.contains(answered), "{answered}");
+        }
+        // Nothing but numbers reaches it: a place that isn't one is never written in.
+        let odd = geolocation_script(&json!({ "latitude": "1; alert(1)", "longitude": 2, "accuracy": 3 }));
+        assert!(odd.contains("latitude: 0.0, longitude: 2.0, accuracy: 3.0,") && !odd.contains("alert"), "{odd}");
     }
 }

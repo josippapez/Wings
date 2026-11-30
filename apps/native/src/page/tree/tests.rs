@@ -1658,6 +1658,62 @@ fn an_emulation_is_a_small_object_and_styles_name_a_ref_and_a_few_properties() {
 }
 
 #[test]
+fn a_reload_may_skip_the_cache() {
+    assert_eq!(web_go(json!({"action":"reload","token":1})), Some(WebGo::Reload { ignore_cache: false }));
+    assert_eq!(web_go(json!({"action":"reload","url":null,"ignoreCache":null,"token":1})), Some(WebGo::Reload { ignore_cache: false }));
+    assert_eq!(web_go(json!({"action":"reload","ignoreCache":true,"token":1})), Some(WebGo::Reload { ignore_cache: true }));
+    assert_eq!(web_go(json!({"action":"reload","ignoreCache":"yes","token":1})), None);
+}
+
+#[test]
+fn a_pdf_has_a_pictures_path_a_sane_scale_and_plain_page_ranges() {
+    let pdf = |extra: serde_json::Value| {
+        let mut command = json!({"action":"pdf","token":1});
+        for (key, value) in extra.as_object().unwrap() {
+            command[key] = value.clone();
+        }
+        web_go(command)
+    };
+    let plain = WebPdf { path: None, landscape: false, background: false, scale: 1.0, page_ranges: None };
+    assert_eq!(pdf(json!({})), Some(WebGo::Pdf(plain.clone())));
+    assert_eq!(pdf(json!({"path":null,"landscape":null,"background":null,"scale":null,"pageRanges":""})), Some(WebGo::Pdf(plain.clone())), "no ranges is every page");
+    assert_eq!(
+        pdf(json!({"path":"/tmp/x/a.pdf","landscape":true,"background":true,"scale":0.1,"pageRanges":"1-5, 8,11-13"})),
+        Some(WebGo::Pdf(WebPdf { path: Some("/tmp/x/a.pdf".into()), landscape: true, background: true, scale: 0.1, page_ranges: Some("1-5, 8,11-13".into()) }))
+    );
+    assert_eq!(pdf(json!({"path":"out.pdf","scale":2})), Some(WebGo::Pdf(WebPdf { path: Some("out.pdf".into()), scale: 2.0, ..plain })), "a relative path is the web folder's");
+    for refused in [
+        json!({"scale":0.09}),
+        json!({"scale":2.01}),
+        json!({"scale":"1"}),
+        json!({"landscape":"yes"}),
+        json!({"background":1}),
+        json!({"pageRanges":"1-2; 3"}),
+        json!({"pageRanges":"first"}),
+        json!({"pageRanges":"1,".repeat(51)}),
+        json!({"pageRanges":3}),
+        json!({"path":""}),
+        json!({"path":7}),
+        json!({"path":"/tmp/a\u{0}b.pdf"}),
+    ] {
+        assert_eq!(pdf(refused.clone()), None, "{refused}");
+    }
+}
+
+#[test]
+fn mocks_are_a_short_list_of_objects_or_none_to_only_ask_which_are_in_force() {
+    let mocks = json!([{"url":"https://api.test/*","status":404,"body":"{}"},{"url":"*.png","fail":true,"anything":"read where it is used"}]);
+    let listed: Vec<Map<String, Value>> = mocks.as_array().unwrap().iter().map(|mock| mock.as_object().unwrap().clone()).collect();
+    assert_eq!(web_go(json!({"action":"mock","mocks":mocks,"token":1})), Some(WebGo::Mock(Some(listed))));
+    assert_eq!(web_go(json!({"action":"mock","mocks":[],"token":1})), Some(WebGo::Mock(Some(vec![]))), "none in force");
+    assert_eq!(web_go(json!({"action":"mock","mocks":null,"token":1})), Some(WebGo::Mock(None)));
+    assert_eq!(web_go(json!({"action":"mock","token":1})), Some(WebGo::Mock(None)));
+    for refused in [json!("*"), json!([1]), json!([{"url":"*"}, "*"]), json!(vec![json!({"url":"*"}); WEB_MOCKS_MAX + 1]), json!({"url":"*"})] {
+        assert_eq!(web_go(json!({"action":"mock","mocks":refused,"token":1})), None, "{refused}");
+    }
+}
+
+#[test]
 fn a_certificate_choice_find_zoom_and_inspect_are_commands_in_bounds() {
     assert_eq!(web_go(json!({"action":"certificate","proceed":true,"token":1})), Some(WebGo::Certificate { proceed: true }));
     assert_eq!(web_go(json!({"action":"certificate","proceed":false,"token":1})), Some(WebGo::Certificate { proceed: false }));

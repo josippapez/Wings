@@ -6,7 +6,9 @@
 //! Real input (`input`) and the page's requests (`network`, kept by `net` from the moment the page lives) are read and
 //! acted on under the same rules as a script: not on a site signed in with imported cookies, and no input or response body
 //! on a page that shows a secret field. What the page is told it shows on (`emulate`) and the CSS rules of an element
-//! (`styles`) follow a script's rules in the plugin's world: they read and type nothing a field holds.
+//! (`styles`) follow a script's rules in the plugin's world: they read and type nothing a field holds. A PDF of the page
+//! (`pdf`) is a picture that can't have a field painted over, so a page that showed one isn't printed, and a fake response
+//! (`mock`) could run a script of the agent's in the page's own world, so none answers on such a page either.
 //!
 //! The guard's watch runs in Wings' own world of every frame as it starts (`Page.addScriptToEvaluateOnNewDocument`),
 //! the frames of other sites too, each in a process of its own that the page's session attaches to before it runs
@@ -26,12 +28,12 @@ use serde_json::{Map, Value, json};
 
 use super::{
     devtools::{Channel, Incoming},
-    emulate, input, net,
+    emulate, input, mock, net,
     page::{Shared, weak_of},
     styles,
 };
 use crate::{
-    page::tree::{WebFile, WebInput, WebNetwork, WebRecord, WebShot},
+    page::tree::{WebFile, WebInput, WebNetwork, WebPdf, WebRecord, WebShot},
     web::{
         diff, guard::{self, FUNCTIONS, WATCH_FUNCTION, WORLD},
         mac::{LOGS_KEPT, MOVED_ON},
@@ -71,8 +73,12 @@ pub struct Agent {
     pictures: Rc<Turns>,
     /// The picture under way.
     shooting: RefCell<Option<Rc<Shooting>>>,
-    /// The `emulate` settings in force.
+    /// The `emulate` settings in force, and the identifier of the fake place's script among them, which goes before
+    /// another comes (`emulate::requests`).
     emulated: RefCell<Map<String, Value>>,
+    place_script: RefCell<Option<String>>,
+    /// The fake responses in force (`mock`).
+    mocks: RefCell<Vec<mock::Mock>>,
     /// Its `styles` commands: each turns the page's `DOM` and `CSS` domains on, which forget the other's element.
     reading: Rc<Turns>,
     /// The style sheets the one under way heard of.
@@ -481,6 +487,7 @@ pub fn heard(page: &Shared, incoming: Incoming) {
             "Runtime.consoleAPICalled" => console(page, session, &params, net::console_line),
             "Runtime.exceptionThrown" => console(page, session, &params, net::exception_line),
             "Page.screencastFrame" => screencast_frame(page, session, &params),
+            "Fetch.requestPaused" => paused(page, session, &params),
             "CSS.styleSheetAdded" => {
                 if let Some((id, sheet)) = styles::sheet(&params["header"]).filter(|_| session.is_none()) {
                     page.agent.sheets.borrow_mut().insert(id, sheet);
@@ -1370,15 +1377,26 @@ pub fn network(page: &Shared, wanted: &WebNetwork, token: u64) {
 /// Sends `requests` one after another, each once the one before was answered, and `done` hears how it went.
 /// `still` says before each whether the page may still take it: one that went to another document, or showed a secret
 /// field, while the earlier ones were sent stops the rest.
-fn in_order(channel: Rc<Channel>, mut requests: VecDeque<(&'static str, Value)>, still: Rc<dyn Fn() -> Result<(), &'static str>>, done: Box<dyn FnOnce(Result<(), String>)>) {
+fn in_order(channel: Rc<Channel>, requests: VecDeque<(&'static str, Value)>, still: Rc<dyn Fn() -> Result<(), &'static str>>, done: Box<dyn FnOnce(Result<(), String>)>) {
+    in_order_noting(channel, requests, still, Rc::new(|_, _| {}), done);
+}
+
+/// What hears each request's answer as it comes, by the request's method.
+type Noted = Rc<dyn Fn(&'static str, &Result<Value, String>)>;
+
+/// `in_order`, with `noted` hearing each answer.
+fn in_order_noting(channel: Rc<Channel>, mut requests: VecDeque<(&'static str, Value)>, still: Rc<dyn Fn() -> Result<(), &'static str>>, noted: Noted, done: Box<dyn FnOnce(Result<(), String>)>) {
     let Some((method, params)) = requests.pop_front() else { return done(Ok(())) };
     if let Err(why) = still() {
         return done(Err(why.into()));
     }
     let next = channel.clone();
-    channel.ask(None, method, params, move |answer| match answer {
-        Ok(_) => in_order(next, requests, still, done),
-        Err(why) => done(Err(why)),
+    channel.ask(None, method, params, move |answer| {
+        noted(method, &answer);
+        match answer {
+            Ok(_) => in_order_noting(next, requests, still, noted, done),
+            Err(why) => done(Err(why)),
+        }
     });
 }
 
@@ -1437,20 +1455,22 @@ pub fn emulate(page: &Shared, set: &Map<String, Value>, token: u64) {
             Ok(now) => now,
             Err(why) => return tell(Err(why)),
         };
-        let requests = emulate::requests(&set, &now).into();
-        let (checked, asked) = (weak.clone(), channel.clone());
+        let requests = emulate::requests(&set, &now, page.agent.place_script.borrow().as_deref()).into();
+        let (checked, asked, noted) = (weak.clone(), channel.clone(), place_noted(&page));
         // Not on a page it went to while it waited.
         let still = Rc::new(move || {
             let imported = checked.upgrade().is_none_or(|page| crate::web::holds_imported(&page.web_dir, &page.committed.borrow()));
             if imported { Err(crate::web::IMPORTED) } else { Ok(()) }
         });
-        in_order(channel, requests, still, Box::new(move |done| {
+        in_order_noting(channel, requests, still, noted.clone(), Box::new(move |done| {
             let _turn = turn;
             let Some(page) = weak.upgrade() else { return };
             if let Err(why) = done {
                 // What some of them changed is as it was.
-                for (method, params) in emulate::requests(&set, &page.agent.emulated.borrow()) {
-                    asked.ask(None, method, params, |_| {});
+                let undo = emulate::requests(&set, &page.agent.emulated.borrow(), page.agent.place_script.borrow().as_deref());
+                for (method, params) in undo {
+                    let noted = noted.clone();
+                    asked.ask(None, method, params, move |answer| noted(method, &answer));
                 }
                 return tell(Err(why));
             }
@@ -1458,6 +1478,20 @@ pub fn emulate(page: &Shared, set: &Map<String, Value>, token: u64) {
             tell(Ok(Value::Object(now)));
         }));
     });
+}
+
+/// Keeps the identifier of the fake place's script as Chromium adds one or takes it away: a removal that failed found
+/// none to take away.
+fn place_noted(page: &Shared) -> Noted {
+    let weak = weak_of(page);
+    Rc::new(move |method, answer| {
+        let Some(page) = weak.upgrade() else { return };
+        match (method, answer) {
+            ("Page.removeScriptToEvaluateOnNewDocument", _) => drop(page.agent.place_script.take()),
+            ("Page.addScriptToEvaluateOnNewDocument", Ok(added)) => drop(page.agent.place_script.replace(added["identifier"].as_str().map(str::to_owned))),
+            _ => {}
+        }
+    })
 }
 
 /// An element whose styles are read: let go, and the page's `DOM` and `CSS` domains off again, once this is dropped.
@@ -1536,6 +1570,152 @@ pub fn styles(page: &Shared, reference: &str, properties: &[String], token: u64)
                 });
             }));
         });
+    });
+}
+
+/// Why a PDF isn't made of a page that showed a password, card or one-time-code field.
+const PDF_SECRET: &str = "This page has shown a password, card or one-time-code field, and a PDF can't have them painted over as a picture does, so it isn't printed: take a snapshot instead";
+
+/// The most bytes of a PDF Wings saves.
+const PDF_MOST: usize = 50 * 1024 * 1024;
+
+/// What a `pdf` command answers, of whether the page may be printed now: a refusal that names a secret field says why a
+/// PDF, which a picture's guard can't paint over, is refused.
+fn may_print(found: &Result<Value, String>, took: Duration, seen: bool) -> Result<(), &'static str> {
+    guard::may_run(found, took, seen).map_err(|why| if why == guard::SECRET_FIELDS { PDF_SECRET } else { why })
+}
+
+/// The page printed to a PDF (`WebPdf`), saved at its `path` or beside the snapshots: `{ path, bytes }`. Only of a page
+/// that never showed a password, card or one-time-code field, checked as a script in the page's own world is, and again
+/// once it is printed. In a picture's turn, as printing lays the page out for paper meanwhile.
+pub fn pdf(page: &Shared, wanted: &WebPdf, token: u64) {
+    let told = page.told.clone();
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    // Checked before it is printed.
+    let (access, fresh) = (Files::of(&page.web_dir), crate::web::snapshot::name("pdf"));
+    let path = match access.output(wanted.path.as_deref().unwrap_or(&fresh), policy::SCREENSHOTS) {
+        Ok(path) => path,
+        Err(why) => return tell(Err(why)),
+    };
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let (generation, doc, weak, named) = (page.generation.get(), page.agent.contexts.borrow().doc(), weak_of(page), wanted.path.is_some());
+    let params = json!({
+        "landscape": wanted.landscape, "printBackground": wanted.background, "scale": wanted.scale,
+        "pageRanges": wanted.page_ranges.as_deref().unwrap_or_default(), "preferCSSPageSize": true,
+    });
+    page.agent.pictures.take(move |turn| {
+        let Some(page) = weak.upgrade() else { return };
+        if moved(&page, generation, doc) {
+            return tell(Err(MOVED_ON.into()));
+        }
+        let Some(wings) = page.agent.contexts.borrow().of_main(Some(WORLD)).map(|context| context.unique.clone()) else {
+            return tell(Err(crate::web::LOADING.into()));
+        };
+        let (started, asked) = (Instant::now(), channel.clone());
+        channel.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |found| {
+            let Some(page) = weak.upgrade() else { return };
+            let found = value_of(found);
+            if found.as_ref().is_ok_and(|found| found["secret"] == true) {
+                page.agent.seen.note(doc, false);
+            }
+            let allowed = if moved(&page, generation, doc) { Err(MOVED_ON) } else { may_print(&found, started.elapsed(), page.agent.seen.secret(doc)) };
+            if let Err(why) = allowed {
+                return tell(Err(why.into()));
+            }
+            asked.ask(None, "Page.printToPDF", params, move |printed| {
+                let _turn = turn;
+                let Some(page) = weak.upgrade() else { return };
+                // As a picture's: none of a page that came while it was printed, one signed in with imports, or one that
+                // showed a secret field meanwhile.
+                let data = if moved(&page, generation, doc) {
+                    Err(MOVED_ON.to_owned())
+                } else if crate::web::holds_imported(&page.web_dir, &page.committed.borrow()) {
+                    Err(crate::web::IMPORTED.to_owned())
+                } else if page.agent.seen.secret(doc) {
+                    Err(PDF_SECRET.to_owned())
+                } else {
+                    printed.and_then(|mut printed| match printed["data"].take() {
+                        Value::String(data) => Ok(data),
+                        _ => Err("Chromium made no PDF".to_owned()),
+                    })
+                };
+                let web = page.web_dir.clone();
+                // Decoded and written off the main thread: up to 50 MB.
+                std::thread::spawn(move || {
+                    let saved = data.and_then(|data| {
+                        let too_big = || format!("The PDF is larger than {} MB: print fewer pages (pageRanges)", PDF_MOST / 1024 / 1024);
+                        if data.len() / 4 * 3 > PDF_MOST + 2 {
+                            return Err(too_big());
+                        }
+                        let pdf = base64::engine::general_purpose::STANDARD.decode(data).map_err(|error| error.to_string())?;
+                        if pdf.len() > PDF_MOST {
+                            return Err(too_big());
+                        }
+                        Files::of(&web).write(&path, &pdf)?;
+                        if !named {
+                            crate::web::snapshot::prune(&web.join(policy::SCREENSHOTS), "pdf");
+                        }
+                        Ok(json!({ "path": path, "bytes": pdf.len() }))
+                    });
+                    tell(saved);
+                });
+            });
+        });
+    });
+}
+
+/// Sets the tab's fake responses (`mock::parse`), all at once, or with none only answers which are in force, each with
+/// how many requests it answered since it was set. They hold for every page the view goes to until they are set again or
+/// it closes; an error names each mock it can't take, and changes nothing.
+pub fn mock(page: &Shared, set: Option<&[Map<String, Value>]>, token: u64) {
+    let told = page.told.clone();
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    let Some(set) = set else { return tell(Ok(mock::listed(&page.agent.mocks.borrow()))) };
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let mocks = match mock::parse(set) {
+        Ok(mocks) => mocks,
+        Err(why) => return tell(Err(why)),
+    };
+    let (method, params) = mock::enable(&mocks);
+    // In force before Chromium pauses a request for them, and back as they were if it took none.
+    let before = page.agent.mocks.replace(mocks);
+    let weak = weak_of(page);
+    channel.ask(None, method, params, move |answer| {
+        let Some(page) = weak.upgrade() else { return };
+        if let Err(why) = answer {
+            page.agent.mocks.replace(before);
+            return tell(Err(why));
+        }
+        tell(Ok(mock::listed(&page.agent.mocks.borrow())));
+    });
+}
+
+/// Whether a fake response may answer the page's requests now: never on a site signed in with imported cookies, nor in a
+/// document that showed a password, card or one-time-code field, where a fake script would run as an agent's script in the
+/// page's own world does, which neither allows.
+fn may_mock(page: &Shared) -> bool {
+    !page.on_imported_site() && !page.agent.seen.secret(page.agent.contexts.borrow().doc())
+}
+
+/// A request the tab's fake responses paused (`mock::answer`), answered at once: one never answered never loads. A
+/// response Chromium won't take as it is (a status it has no reason phrase for) goes again with one.
+fn paused(page: &Shared, session: Option<&str>, params: &Value) {
+    let Some(channel) = page.agent.channel.borrow().clone() else { return };
+    let Some((which, method, answer)) = mock::answer(&page.agent.mocks.borrow(), params, may_mock(page)) else { return };
+    if let Some(at) = which
+        && let Some(mock) = page.agent.mocks.borrow_mut().get_mut(at)
+    {
+        mock.hits += 1;
+    }
+    let again = (method == "Fetch.fulfillRequest").then(|| answer.clone());
+    let (weak, session_again) = (weak_of(page), session.map(str::to_owned));
+    channel.ask(session, method, answer, move |done| {
+        if let (Err(_), Some(mut again)) = (done, again)
+            && let Some(channel) = weak.upgrade().and_then(|page| page.agent.channel.borrow().clone())
+        {
+            again["responsePhrase"] = json!(mock::PHRASE);
+            channel.ask(session_again.as_deref(), method, again, |_| {});
+        }
     });
 }
 
@@ -2220,6 +2400,179 @@ mod tests {
             rig.answer(picture[0].2, Err("gone".into()));
             assert_eq!((rig.told(), rig.told()), ((3, Err(guard::UNCHECKED.into())), (4, Err(web::IMPORTED.into()))));
             assert!(rig.page.agent.emulated.borrow().is_empty());
+        }
+
+        /// A fake place is the page's own script, kept by its identifier, which goes before the next comes and when it is
+        /// taken off; the permission is never granted, as Chromium keeps a grant for the site in the person's profile.
+        #[test]
+        fn a_fake_places_script_is_kept_by_its_identifier_and_goes_before_the_next() {
+            let rig = rig();
+            let place = |latitude: f64| set(json!({ "geolocation": { "latitude": latitude, "longitude": 15.98 } }));
+            let mut all = Vec::new();
+            let mut answer = |method: &str, answer: Result<Value, String>| {
+                let asked = rig.asked();
+                assert_eq!(methods(&asked), [method], "one after the other");
+                all.push(method.to_owned());
+                rig.answer(asked[0].2, answer);
+                asked[0].1.clone()
+            };
+            emulate(&rig.page, &place(45.8), 1);
+            assert_eq!(answer("Emulation.setGeolocationOverride", Ok(json!({}))), json!({ "latitude": 45.8, "longitude": 15.98, "accuracy": 10.0 }));
+            let script = answer("Page.addScriptToEvaluateOnNewDocument", Ok(json!({ "identifier": "9" })));
+            assert_eq!((&script["runImmediately"], script.get("worldName")), (&json!(true), None), "the page's own world, the document open now too");
+            assert_eq!(rig.told(), (1, Ok(json!({ "geolocation": { "latitude": 45.8, "longitude": 15.98, "accuracy": 10.0 } }))));
+            assert_eq!(rig.page.agent.place_script.borrow().as_deref(), Some("9"));
+            emulate(&rig.page, &place(-33.9), 2);
+            assert_eq!(answer("Page.removeScriptToEvaluateOnNewDocument", Ok(json!({}))), json!({ "identifier": "9" }));
+            answer("Emulation.setGeolocationOverride", Ok(json!({})));
+            answer("Page.addScriptToEvaluateOnNewDocument", Ok(json!({ "identifier": "10" })));
+            assert_eq!((rig.told().0, rig.page.agent.place_script.borrow().clone()), (2, Some("10".into())));
+            // Chromium refuses the next one after the script went: the place before is back, by a script of its own.
+            emulate(&rig.page, &place(10.0), 3);
+            answer("Page.removeScriptToEvaluateOnNewDocument", Ok(json!({})));
+            answer("Emulation.setGeolocationOverride", Err("no".into()));
+            assert_eq!(rig.told(), (3, Err("no".into())));
+            let undone = rig.asked();
+            assert_eq!(methods(&undone), ["Emulation.setGeolocationOverride", "Page.addScriptToEvaluateOnNewDocument"]);
+            assert_eq!(undone[0].1["latitude"], -33.9);
+            rig.answer(undone[1].2, Ok(json!({ "identifier": "11" })));
+            assert_eq!(rig.page.agent.place_script.borrow().as_deref(), Some("11"));
+            emulate(&rig.page, &set(json!({ "geolocation": null })), 4);
+            assert_eq!(answer("Page.removeScriptToEvaluateOnNewDocument", Ok(json!({}))), json!({ "identifier": "11" }));
+            answer("Emulation.clearGeolocationOverride", Ok(json!({})));
+            assert_eq!((rig.told(), rig.page.agent.place_script.borrow().clone()), ((4, Ok(json!({}))), None));
+            assert!(all.iter().all(|method| !method.contains("Permission")), "{all:?}");
+        }
+
+        fn requested(rig: &Rig, id: &str, url: &str, kind: &str) {
+            let params = json!({ "requestId": id, "frameId": "MAIN", "resourceType": kind, "request": { "url": url, "method": "GET", "headers": {} } });
+            heard(&rig.page, Incoming::Event { method: "Fetch.requestPaused".into(), params, session: None });
+        }
+
+        /// Each request a mock paused is answered at once and counted, a page itself is never answered, and none is on a
+        /// page that showed a password or on a site signed in with imported cookies.
+        #[test]
+        fn mocks_pause_their_requests_answer_each_and_count_them() {
+            let rig = rig();
+            let mocks = vec![set(json!({ "url": "https://api.test/*", "status": 599, "body": "{}" })), set(json!({ "url": "*.png", "fail": true }))];
+            mock(&rig.page, Some(&mocks), 1);
+            let asked = rig.asked();
+            assert_eq!((methods(&asked), &asked[0].1["patterns"][1]), (vec!["Fetch.enable"], &json!({ "urlPattern": "*.png", "requestStage": "Request" })));
+            rig.answer(asked[0].2, Ok(json!({})));
+            assert_eq!(rig.told().1.unwrap()[1], json!({ "url": "*.png", "fail": true, "hits": 0 }));
+            requested(&rig, "r1", "https://api.test/users", "XHR");
+            let asked = rig.asked();
+            assert_eq!((methods(&asked), &asked[0].1["requestId"], &asked[0].1["responseCode"]), (vec!["Fetch.fulfillRequest"], &json!("r1"), &json!(599)));
+            // Chromium has no reason phrase for that status, and takes the response only with one.
+            rig.answer(asked[0].2, Err("Invalid http status code or phrase".into()));
+            let again = rig.asked();
+            assert_eq!((methods(&again), &again[0].1["responsePhrase"], &again[0].1["body"]), (vec!["Fetch.fulfillRequest"], &json!(mock::PHRASE), &asked[0].1["body"]));
+            requested(&rig, "r2", "https://api.test/", "Document");
+            assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"], "a page itself is the real one");
+            // They hold on the next page.
+            rig.document(20);
+            requested(&rig, "r3", "https://cdn.test/a.png", "Image");
+            assert_eq!(methods(&rig.asked()), ["Fetch.failRequest"]);
+            mock(&rig.page, None, 2);
+            let listed = rig.told().1.unwrap();
+            assert_eq!((&listed[0]["hits"], &listed[1]["hits"]), (&json!(1), &json!(1)));
+            assert!(rig.asked().is_empty(), "listing changes nothing");
+            // Not in a document that showed a password field.
+            rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc(), false);
+            requested(&rig, "r4", "https://api.test/users", "XHR");
+            assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"]);
+            rig.document(30);
+            requested(&rig, "r5", "https://api.test/users", "XHR");
+            assert_eq!(methods(&rig.asked()), ["Fetch.fulfillRequest"], "the next document is answered again");
+            // Not on a site signed in with imported cookies.
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            requested(&rig, "r6", "https://api.test/users", "XHR");
+            assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"]);
+        }
+
+        #[test]
+        fn mocks_chromium_wont_take_change_nothing_and_none_turn_the_domain_off() {
+            let rig = rig();
+            let one = vec![set(json!({ "url": "*" }))];
+            mock(&rig.page, Some(&one), 1);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            assert_eq!(rig.told().0, 1);
+            mock(&rig.page, Some(&[set(json!({ "url": "*" })), set(json!({ "url": "" }))]), 2);
+            assert!(rig.told().1.is_err_and(|why| why.contains("mocks[1]: url")));
+            assert!(rig.asked().is_empty(), "nothing is asked of a list it can't take");
+            mock(&rig.page, Some(&[set(json!({ "url": "*.js" }))]), 3);
+            rig.answer(rig.asked()[0].2, Err("no".into()));
+            assert_eq!(rig.told(), (3, Err("no".into())));
+            assert_eq!(rig.page.agent.mocks.borrow()[0].url, "*", "the ones before are in force");
+            mock(&rig.page, Some(&[]), 4);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Fetch.disable"]);
+            rig.answer(asked[0].2, Ok(json!({})));
+            assert_eq!(rig.told(), (4, Ok(json!([]))));
+        }
+
+        /// Has a PDF printed up to Chromium's answer: the request that waits for it.
+        fn printed(rig: &Rig, wanted: &WebPdf, token: u64) -> u64 {
+            pdf(&rig.page, wanted, token);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Runtime.evaluate"]);
+            rig.checked(asked[0].2, json!([]), 0.0);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Page.printToPDF"]);
+            asked[0].2
+        }
+
+        const PLAIN: fn() -> WebPdf = || WebPdf { path: None, landscape: false, background: false, scale: 1.0, page_ranges: None };
+
+        #[test]
+        fn a_pdf_is_printed_once_the_page_is_checked_and_saved_where_it_was_asked() {
+            let rig = rig();
+            pdf(&rig.page, &WebPdf { path: Some("/etc/page.pdf".into()), ..PLAIN() }, 1);
+            assert!(rig.told().1.is_err_and(|why| why.contains("outside the file roots")));
+            assert!(rig.asked().is_empty(), "before anything is asked of the page");
+
+            let path = std::fs::canonicalize(rig.dir.path()).unwrap().join("out/page.pdf");
+            let wanted = WebPdf { path: Some(path.to_string_lossy().into_owned()), landscape: true, background: true, scale: 0.5, page_ranges: Some("1-2".into()) };
+            pdf(&rig.page, &wanted, 2);
+            let check = rig.asked();
+            assert_eq!(check[0].1["uniqueContextId"], "u11", "checked in Wings' world");
+            rig.checked(check[0].2, json!([]), 0.0);
+            let asked = rig.asked();
+            assert_eq!(asked[0].1, json!({ "landscape": true, "printBackground": true, "scale": 0.5, "pageRanges": "1-2", "preferCSSPageSize": true }));
+            rig.answer(asked[0].2, Ok(json!({ "data": base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.7 two pages") })));
+            assert_eq!(rig.told(), (2, Ok(json!({ "path": path, "bytes": 18 }))));
+            assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7 two pages");
+
+            // With no path, beside the snapshots.
+            let print = printed(&rig, &PLAIN(), 3);
+            rig.answer(print, Ok(json!({ "data": base64::engine::general_purpose::STANDARD.encode(b"%PDF") })));
+            let (_, saved) = rig.told();
+            let saved = std::path::PathBuf::from(saved.unwrap()["path"].as_str().unwrap());
+            let shots = std::fs::canonicalize(rig.page.web_dir.join(policy::SCREENSHOTS)).unwrap();
+            assert_eq!((saved.parent(), saved.extension()), (Some(shots.as_path()), Some("pdf".as_ref())));
+            assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF");
+        }
+
+        /// A PDF can't have a password, card or one-time-code field painted over as a picture does: a page that showed one,
+        /// before or while it was printed, isn't printed, and says why.
+        #[test]
+        fn no_pdf_is_made_of_a_page_that_showed_a_secret_field() {
+            let rig = rig();
+            pdf(&rig.page, &PLAIN(), 1);
+            rig.checked(rig.asked()[0].2, json!([[10, 10, 100, 20]]), 0.0);
+            assert_eq!(rig.told(), (1, Err(PDF_SECRET.into())));
+            assert!(rig.asked().is_empty(), "never printed");
+            assert_eq!(may_print(&Ok(json!({ "secret": false })), Duration::ZERO, true), Err(PDF_SECRET), "one it showed before");
+            assert_eq!(may_print(&Err("gone".into()), Duration::ZERO, false), Err(guard::UNCHECKED));
+
+            rig.document(20);
+            let print = printed(&rig, &PLAIN(), 2);
+            // A field shows while it is printed.
+            rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc(), true);
+            rig.answer(print, Ok(json!({ "data": base64::engine::general_purpose::STANDARD.encode(b"%PDF") })));
+            assert_eq!(rig.told(), (2, Err(PDF_SECRET.into())));
+            let shots = rig.page.web_dir.join(policy::SCREENSHOTS);
+            assert!(std::fs::read_dir(&shots).map_or(true, |mut files| files.next().is_none()), "nothing is written");
         }
 
         const OFF: [&str; 3] = ["CSS.disable", "DOM.disable", "Runtime.releaseObject"];

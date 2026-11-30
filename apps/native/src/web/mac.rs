@@ -832,7 +832,8 @@ impl Native for WebPage {
                 }
                 WebGo::Back => drop(self.view.goBack()),
                 WebGo::Forward => drop(self.view.goForward()),
-                WebGo::Reload => drop(self.view.reload()),
+                WebGo::Reload { ignore_cache: false } => drop(self.view.reload()),
+                WebGo::Reload { ignore_cache: true } => drop(self.view.reloadFromOrigin()),
                 WebGo::Stop => self.view.stopLoading(),
                 // The plugin's own world: its helper, which reads no secret field's value.
                 WebGo::Eval { script, page: false } => {
@@ -871,7 +872,7 @@ impl Native for WebPage {
                 WebGo::Certificate { .. } | WebGo::Find { .. } | WebGo::StopFind | WebGo::Zoom(_) | WebGo::Inspect => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
-                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) | WebGo::Emulate(_) | WebGo::Styles { .. } => {
+                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) | WebGo::Emulate(_) | WebGo::Styles { .. } | WebGo::Pdf(_) | WebGo::Mock(_) => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
                 // Done by `views::update`, whichever engine wrote the file.
