@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.142 · 2026-11-30
+
+- **A press on the page closes a menu over it**: the … menu in the Chromium Browser stayed open when you clicked the page beside it.
+- **A dialog no longer makes the page under it shorter**: a Browser page lost 10 points at its foot while one was open.
+- **Agents click a dropdown's options** (Browser 0.7.3): reading a page lists them, and a click on one chooses it. 0.7.2 also keeps a dropdown's menu shut whatever name its key is pressed by.
+
 ## 0.2.141 · 2026-11-30
 
 - **Menus over a Chromium page take clicks**: the … menu's items, a notice or a dialog over a page in the Chromium Browser showed, but a click on one went to the page under it. A press on a page dimmed by a dialog closes the dialog.
