@@ -47,9 +47,18 @@ struct Agent {
     sent: Option<Value>,
     /// The scripts and pictures the views are asked for, by token (one count for all the tabs).
     waiting: HashMap<u64, Sender<Result<Value, String>>>,
-    /// The step the person was asked to do, the agent that asked, and who waits for them to say it is done.
-    handoff: Option<(String, String, Option<Sender<()>>)>,
+    handoff: Option<Handoff>,
     demo: Option<Demo>,
+}
+
+/// The step the person was asked to do, while their agent waits for it.
+struct Handoff {
+    message: String,
+    /// The agent that asked: the key its calls come with, and the name the banner gives.
+    key: String,
+    agent: String,
+    /// Told that the step is done. Dropped without a word, it says that nobody waits for it any more.
+    done: Sender<()>,
 }
 
 /// What the person was asked to show, while they show it.
@@ -121,6 +130,9 @@ fn waiting_on(state: &WebState) -> Option<(&'static str, String)> {
 
 /// The ops that only look at the page or move its window, which go on while it waits on the person.
 const WHILE_WAITING: [&str; 8] = ["status", "screenshot", "wait_for", "handoff", "pop_out", "pop_in", "resize", "logs"];
+
+/// The ops an agent runs while it waits for the person, to see how far they are. Any other is the agent going on.
+const LOOKS: [&str; 8] = ["status", "screenshot", "snapshot", "wait_for", "handoff", "logs", "network", "downloads"];
 
 /// This page as main wants it: who, where, which groups it has, and what the person's own tab shows.
 fn status() -> Value {
@@ -233,6 +245,9 @@ async fn type_text(tab: &str, typed: &str) -> Result<Value, String> {
 
 /// `press`: a key the table knows is real input; any other goes to the helper.
 async fn press(tab: &str, combo: &str) -> Result<Value, String> {
+    if agent_input::opens_menus(combo) {
+        helper(tab, "no_menu", &[]).await?;
+    }
     if let Ok(events) = agent_input::press(combo)
         && let Some(done) = real(tab, events).await
     {
@@ -459,18 +474,26 @@ async fn resize(size: Option<(f64, f64)>) -> Result<Value, String> {
 
 /// Asks the person for a step (a sign-in, a captcha) in a banner on the page, and waits for them to press Done. It needs the
 /// person, so the agent's tab comes forward.
-async fn handoff(tab: &str, op: &Value, name: &str) -> Result<Value, String> {
+async fn handoff(tab: &str, op: &Value, key: &str, name: &str) -> Result<Value, String> {
     let message = text(op, "message")?.to_owned();
-    let (sender, receiver) = oneshot();
+    let (done, receiver) = oneshot();
     with(|page| page.tabs.activate(tab));
     tabs_changed();
-    agent(|agent| agent.handoff = Some((message, name.to_owned(), Some(sender))));
-    let done = within(op["timeout_ms"].as_f64().unwrap_or(120_000.0) as u32, receiver).await;
-    agent(|agent| agent.handoff = None);
-    match done {
-        Some(_) => Ok(tab_status(tab)),
-        None => Err("The person didn't press Done in time. Ask them again, or carry on without that step.".into()),
+    drop(agent(|agent| agent.handoff.replace(Handoff { message, key: key.to_owned(), agent: name.to_owned(), done })));
+    match within(op["timeout_ms"].as_f64().unwrap_or(120_000.0) as u32, receiver).await {
+        Some(Some(())) => Ok(tab_status(tab)),
+        Some(None) => Err("The person hasn't pressed Done: you went on with the page or another step was asked of them, so the banner is gone.".into()),
+        None => {
+            drop(agent(|agent| agent.handoff.take()));
+            Err("The person didn't press Done in time. Ask them again, or carry on without that step.".into())
+        }
     }
+}
+
+/// The agent acts on the page while the person is asked for a step, so it no longer waits for them: its call gave up (the
+/// link to Wings did after five minutes, and the banner stayed) or it never waited.
+fn went_on(key: &str) {
+    drop(agent(|agent| agent.handoff.take_if(|handoff| handoff.key == key)));
 }
 
 /// The caller's tabs, for `browser__tabs`.
@@ -512,6 +535,9 @@ pub async fn run(op: Value) -> Result<Value, String> {
     let (key, name) = caller(&op);
     let string = |key: &str| text(&op, key).map(|value| json!(value));
     let name_of = op["op"].as_str().unwrap_or_default();
+    if !LOOKS.contains(&name_of) && !(name_of == "tabs" && op["action"].as_str().unwrap_or("list") == "list") {
+        went_on(&key);
+    }
     // Main's own look at the page has no caller; a tool's look is at the caller's tab.
     match name_of {
         "status" if op.get("caller").is_none() => return Ok(status()),
@@ -555,7 +581,7 @@ pub async fn run(op: Value) -> Result<Value, String> {
         "pop_out" => pop_out(&tab, size_of(&op)).await,
         "pop_in" => pop_in(&tab).await,
         "resize" => resize(size_of(&op)).await,
-        "handoff" => handoff(&tab, &op, &name).await,
+        "handoff" => handoff(&tab, &op, &key, &name).await,
         "upload" => command(&tab, |token| json!({ "action": "upload", "ref": op["ref"], "selector": op["selector"], "files": op["files"], "token": token })).await,
         "screenshot_diff" => command(&tab, |token| json!({ "action": "screenshotDiff", "baseline": op["baseline"], "threshold": op["threshold"], "clip": op["clip"], "current": op["current"], "diff": op["diff"], "token": token })).await,
         "recording" => command(&tab, |token| json!({ "action": "record", "do": op["do"], "path": op["path"], "fps": op["fps"], "maxMs": op["maxMs"], "token": token })).await,
@@ -569,8 +595,8 @@ pub async fn run(op: Value) -> Result<Value, String> {
 
 /// Done pressed on the banner.
 fn done() {
-    if let Some(sender) = agent(|agent| agent.handoff.as_mut().and_then(|(_, _, sender)| sender.take())) {
-        sender.send(());
+    if let Some(handoff) = agent(|agent| agent.handoff.take()) {
+        handoff.done.send(());
     }
 }
 
@@ -686,7 +712,7 @@ pub fn handoff_banner() -> Option<Node> {
         let buttons = vec![button("Cancel", "ghost", false, || demo_end(false)), button("Done", "default", false, || demo_end(true))];
         return Some(banner("demo", "danger", "Recording your steps", format!("for {name}"), message, note, buttons));
     }
-    let (message, name) = agent(|agent| agent.handoff.as_ref().map(|(message, name, _)| (message.clone(), name.clone())))?;
+    let (message, name) = agent(|agent| agent.handoff.as_ref().map(|handoff| (handoff.message.clone(), handoff.agent.clone())))?;
     let note = "Do it in the page below, then press Done.".to_owned();
     Some(banner("handoff", "warn", "Your turn", format!("{name} is waiting"), message, note, vec![button("Done", "default", false, done)]))
 }
@@ -828,6 +854,51 @@ mod tests {
         testing::fire_timers();
         testing::settle();
         assert!(out.borrow().clone().unwrap().unwrap_err().contains("didn't press Done"));
+    }
+
+    #[test]
+    fn a_handoff_ends_when_its_agent_goes_on_without_it_and_not_when_it_only_looks() {
+        record();
+        person_at("https://mine.com/");
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        navigate_as("ses-b", "B", "https://b.com/", false).unwrap();
+        let ask = |key: &str, name: &str| run_op(json!({ "op": "handoff", "message": format!("{name}'s step"), "timeout_ms": 600000, "caller": caller_for(key, name) }));
+        let out = ask("ses-a", "A");
+        for op in ["status", "screenshot", "snapshot", "logs", "network", "downloads"] {
+            run_op(json!({ "op": op, "caller": caller_for("ses-a", "A") }));
+        }
+        run_op(json!({ "op": "tabs", "action": null, "caller": caller_for("ses-a", "A") }));
+        run_op(json!({ "op": "click", "ref": "e1", "caller": caller_for("ses-b", "B") }));
+        assert!(handoff_banner().is_some() && out.borrow().is_none(), "looking, and another agent's click, leave it");
+        // The link to Wings gave up on the call, and the agent filled in the form: the banner stayed over the page.
+        run_op(json!({ "op": "select", "ref": "e1", "values": ["x"], "caller": caller_for("ses-a", "A") }));
+        assert!(handoff_banner().is_none());
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("you went on"));
+        // Another step asked takes the place of the one before, whose end leaves the new one.
+        let (first, second) = (ask("ses-a", "A"), ask("ses-b", "B"));
+        assert!(first.borrow().clone().unwrap().is_err() && second.borrow().is_none());
+        assert!(wings_plugin::ui::tree_json(handoff_banner().unwrap()).to_string().contains("B's step"));
+        done();
+        testing::settle();
+        assert!(second.borrow().clone().unwrap().is_ok() && handoff_banner().is_none());
+    }
+
+    #[test]
+    fn a_key_that_opens_a_selects_menu_asks_first_whether_a_select_has_the_focus() {
+        record();
+        person_at("https://mine.com/");
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        for key in ["ArrowDown", "ArrowUp", "Space", "Shift+ArrowDown"] {
+            let out = run_op(json!({ "op": "press", "key": key, "caller": caller_for("ses-a", "A") }));
+            let asked = with(|page| page.tabs.get("t2").unwrap().commands.last().cloned()).unwrap();
+            assert!(asked["script"].as_str().unwrap().ends_with("return w.no_menu();"), "{key}");
+            result(&json!({ "token": asked["token"], "error": "The focus is on e1, a select" }));
+            testing::settle();
+            assert!(out.borrow().clone().unwrap().unwrap_err().contains("a select"), "{key} isn't sent");
+            assert_eq!(with(|page| page.tabs.get("t2").unwrap().commands.last().cloned()).unwrap()["token"], asked["token"]);
+        }
+        run_op(json!({ "op": "press", "key": "Enter", "caller": caller_for("ses-a", "A") }));
+        assert_eq!(with(|page| page.tabs.get("t2").unwrap().commands.last().cloned()).unwrap()["action"], "input", "any other key goes out at once");
     }
 
     #[test]

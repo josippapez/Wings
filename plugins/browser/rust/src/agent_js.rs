@@ -34,6 +34,10 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
     var t = e.getAttribute('aria-label') || (l && l.innerText) || e.placeholder || e.alt || e.title || (/^(button|submit|reset)$/.test(e.type) ? e.value : '') || e.innerText || '';
     return t.replace(/\s+/g, ' ').trim().slice(0, 80);
   }
+  function texts(o) { return Array.prototype.map.call(o, function (x) { return '"' + x.text.slice(0, 100) + '"'; }); }
+  function options(e) { var n = e.options.length - 20; return texts(e.options).slice(0, 20).join(', ') + (n > 0 ? ' and ' + n + ' more' : ''); }
+  // A select that shows its options in the system's menu, over whatever app is in front.
+  function menu(e) { return !!e && e.tagName === 'SELECT' && !e.multiple && e.size < 2; }
   function snapshot(max) {
     var out = [], size = 0;
     function line(d, s) { size += s.length + 1; if (size <= max) out.push('  '.repeat(Math.min(d, 8)) + s); }
@@ -44,7 +48,8 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
       if (e.matches(HIT)) {
         var r = role(e), n = name(e), s = '- ' + r + ' [' + ref(e) + ']' + (n ? ' "' + n + '"' : '');
         if (e.href) s += ' -> ' + e.getAttribute('href').slice(0, 100);
-        if (/^(textbox|combobox)$/.test(r) && e.value) s += secret(e) ? ' value=(hidden)' : ' value="' + String(e.value).slice(0, 60) + '"';
+        if (t === 'select') s += (secret(e) ? ' value=(hidden)' : ' value=' + texts(e.selectedOptions).join(', ')) + ' options: ' + options(e);
+        else if (/^(textbox|combobox)$/.test(r) && e.value) s += secret(e) ? ' value=(hidden)' : ' value="' + String(e.value).slice(0, 60) + '"';
         if (e.checked) s += ' checked';
         if (e.disabled) s += ' disabled';
         return line(d, s);
@@ -71,12 +76,15 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
     describe: function (e) { return { role: role(e), name: name(e), secret: secret(e) }; },
     has: function (q) { return !!((q.text && document.body.innerText.indexOf(q.text) >= 0) || (q.selector && document.querySelector(q.selector))); },
     click: function (id) {
-      var e = get(id); e.scrollIntoView({ block: 'center', inline: 'center' });
+      var e = get(id);
+      if (menu(e)) throw new Error(id + ' is a select, whose menu only the person can use: choose with browser__select, one of ' + options(e));
+      e.scrollIntoView({ block: 'center', inline: 'center' });
       var o = at(e); fire(e, ['pointerdown', 'mousedown'], o); e.focus && e.focus(); fire(e, ['pointerup', 'mouseup'], o); e.click();
       return 'Clicked ' + id;
     },
     fill: function (id, v) {
       var e = get(id); e.focus();
+      if (e.tagName === 'SELECT') return this.select(id, [v]);
       if (e.isContentEditable) e.textContent = v;
       else if ('value' in e && !/^(checkbox|radio|file)$/.test(e.type)) setv(e, v);
       else throw new Error(id + ' is not a text field: use click for checkboxes, radios and buttons');
@@ -122,15 +130,24 @@ const HELPER: &str = r#"var w = window.__wingsAgent || (window.__wingsAgent = (f
       if (plain) e.select();
       return { plain: plain };
     },
-    focused: function () { var e = document.activeElement; if (!e || e === document.body) throw new Error('Nothing has focus: click or fill a field first'); return true; },
+    // Before keys that open a focused select's menu.
+    no_menu: function () { var e = document.activeElement; if (menu(e)) throw new Error('The focus is on ' + ref(e) + ', a select, and keys open its menu on the screen: choose with browser__select, one of ' + options(e)); return true; },
+    focused: function () { this.no_menu(); var e = document.activeElement; if (!e || e === document.body) throw new Error('Nothing has focus: click or fill a field first'); return true; },
     hover: function (id) { var e = get(id); e.scrollIntoView({ block: 'center' }); fire(e, ['pointerover', 'mouseover', 'pointermove', 'mousemove'], at(e)); return 'Hovered ' + id; },
     select: function (id, wanted) {
-      var e = get(id), hit = 0;
+      var e = get(id);
       if (e.tagName !== 'SELECT') throw new Error(id + ' is not a select element: use click');
-      Array.prototype.forEach.call(e.options, function (o) { o.selected = wanted.indexOf(o.value) >= 0 || wanted.indexOf(o.text.trim()) >= 0; hit += o.selected ? 1 : 0; });
-      if (!hit) throw new Error('No option of ' + id + ' has that value or label: ' + Array.prototype.map.call(e.options, function (o) { return o.text.trim(); }).slice(0, 20).join(', '));
+      if (wanted.length > 1 && !e.multiple) throw new Error(id + ' takes one option');
+      var all = Array.prototype.slice.call(e.options), hits = wanted.map(function (v) {
+        var o = all.find(function (o) { return o.value === v; }) || all.find(function (o) { return o.text === v.trim(); });
+        if (!o) throw new Error('No option of ' + id + ' has the value or label "' + v + '". It has ' + options(e));
+        return o;
+      });
+      // A single select left with none chosen goes back to its first option by itself, so one is only ever chosen.
+      if (e.multiple) all.forEach(function (o) { o.selected = hits.indexOf(o) >= 0; });
+      else hits[0].selected = true;
       input(e);
-      return 'Selected ' + hit + ' option(s) of ' + id;
+      return 'Selected ' + texts(hits).join(', ') + ' in ' + id;
     },
     scroll: function (a) {
       var e = a.ref ? get(a.ref) : null;
@@ -172,12 +189,12 @@ mod tests {
 
     #[test]
     fn the_helper_is_small_and_balanced_and_has_every_function_the_tools_call() {
-        assert!(HELPER.len() < 10_500, "{} bytes", HELPER.len());
+        assert!(HELPER.len() < 12_000, "{} bytes", HELPER.len());
         for (open, close) in [('(', ')'), ('{', '}'), ('[', ']')] {
             // Brackets in the regexes and strings are few and paired, so the counts match.
             assert_eq!(HELPER.matches(open).count(), HELPER.matches(close).count(), "{open}{close}");
         }
-        for func in ["snapshot:", "element:", "describe:", "has:", "click:", "fill:", "type:", "press:", "hover:", "select:", "scroll:", "drag:", "locate:", "focus_all:", "focused:"] {
+        for func in ["snapshot:", "element:", "describe:", "has:", "click:", "fill:", "type:", "press:", "hover:", "select:", "scroll:", "drag:", "locate:", "focus_all:", "focused:", "no_menu:"] {
             assert!(HELPER.contains(func), "{func}");
         }
         // It runs in an isolated world and leaves one global, and nothing in it loads or sends anything.
@@ -195,6 +212,31 @@ mod tests {
             assert!(secret.contains(kind), "{kind} is hidden");
         }
         assert_eq!(HELPER.matches("String(e.value)").count(), 1, "no other place prints a field's value");
+    }
+
+    /// The body of one of the helper's functions, to the next one.
+    fn function(name: &str, next: &str) -> &'static str {
+        let from = &HELPER[HELPER.find(name).unwrap()..];
+        &from[..from.find(next).unwrap()]
+    }
+
+    #[test]
+    fn a_select_is_changed_only_once_every_wanted_option_is_found() {
+        // One with a wrong option went back to its first one, said "Selected 1 option(s)", and told the page it had changed.
+        let select = function("select: function", "scroll: function");
+        let (missing, chosen, told) = (select.find("No option of").unwrap(), select.find(".selected = ").unwrap(), select.find("input(e)").unwrap());
+        assert!(missing < chosen && chosen < told, "{select}");
+        assert!(select.contains("'Selected ' + texts(hits)"), "it names what it chose");
+        assert!(function("fill: function", "type: function").contains("return this.select(id, [v])"), "a select is filled by the same rules");
+    }
+
+    #[test]
+    fn nothing_opens_a_selects_menu_on_the_persons_screen() {
+        let click = function("click: function", "fill: function");
+        assert!(click.find("menu(e)").unwrap() < click.find("pointerdown").unwrap(), "a select is refused before it is pressed");
+        assert!(function("no_menu: function", "focused: function").contains("if (menu(e)) throw"));
+        // What it can be set to is in the outline, so nobody has to open it to see.
+        assert!(function("function snapshot", "function at(e)").contains("' options: ' + options(e)"));
     }
 
     #[test]

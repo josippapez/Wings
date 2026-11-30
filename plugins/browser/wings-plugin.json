@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "minWingsVersion": "0.2.138",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -244,7 +244,7 @@
       },
       {
         "name": "snapshot",
-        "description": "Reads the Browser page as a compact outline of text, headings, links, buttons and fields. Interactive elements have refs like e12, which browser__click, fill, hover, select and drag take. Refs go stale when the page changes: take a new snapshot after navigating or acting. The outline is cut at 12,000 characters.",
+        "description": "Reads the Browser page as a compact outline of text, headings, links, buttons and fields. Interactive elements have refs like e12, which browser__click, fill, hover, select and drag take. A select shows its options. Refs go stale when the page changes: take a new snapshot after navigating or acting. The outline is cut at 12,000 characters.",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -252,7 +252,7 @@
       },
       {
         "name": "click",
-        "description": "Clicks the element with this ref from browser__snapshot (scrolls it into view first). Use it for links, buttons, checkboxes and radios. Take a new snapshot after to see the result.",
+        "description": "Clicks the element with this ref from browser__snapshot (scrolls it into view first). Use it for links, buttons, checkboxes and radios, and browser__select for a select. Take a new snapshot after to see the result.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -396,7 +396,7 @@
       },
       {
         "name": "select",
-        "description": "Chooses options of a select element by ref, by value or visible label.",
+        "description": "Chooses options of a select element by ref, by value or visible label, and says what it chose. A value or label it doesn't have changes nothing and lists the options it has.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -498,7 +498,7 @@
       },
       {
         "name": "handoff",
-        "description": "Shows a banner in the Browser page asking the person to do a step only they can (sign in, solve a captcha, approve a payment) with a Done button, and waits until they press it. Use it instead of trying to do these yourself.",
+        "description": "Shows a banner in the Browser page asking the person to do a step only they can (sign in, solve a captcha, approve a payment) with a Done button, and waits until they press it. Use it instead of trying to do these yourself. Looking at the page meanwhile is fine; acting on it ends the wait and takes the banner away.",
         "inputSchema": {
           "type": "object",
           "properties": {
