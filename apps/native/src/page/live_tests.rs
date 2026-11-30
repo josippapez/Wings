@@ -156,6 +156,22 @@ fn a_count_that_grows_wider_draws_its_page_once_for_it() {
     assert_eq!(pages(&window) - before, 1, "the page draws once for the wider count");
 }
 
+/// A subagent's "Opus 5.5 · 58 tool calls · 35m 40s" beside its "3 blocked", in a side panel too narrow for both on one
+/// line: the page wraps the words, and so does the layer that counts them. It drew them on one line, over the badge.
+#[test]
+fn a_count_that_wraps_in_its_page_wraps_in_its_layer() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let node = |width: u32| json!({ "id": 5, "type": "Stack", "props": { "width": width }, "children": [{ "id": 3, "type": "Text", "props": { "tone": "muted", "since": now - 2_140_300 },
+        "children": [{ "id": 4, "type": "#text", "text": "Opus 5.5 · 58 tool calls" }] }] });
+    for (width, lines) in [(120, 2..=4), (400, 1..=1)] {
+        let (_app, mut window) = open_tab(node(width));
+        window.draw();
+        let laid = crate::ui::laid_lines();
+        assert!(lines.contains(&laid.len()), "{width} points wide: {laid:?}");
+        assert!(laid.concat().contains("58 tool") && laid.concat().contains("35m"), "all of it shows: {laid:?}");
+    }
+}
+
 /// A hover card's trigger with a card, in the body of the page.
 fn hover_card_node() -> Value {
     json!({ "id": 5, "type": "HoverCard", "props": { "width": 240 }, "children": [

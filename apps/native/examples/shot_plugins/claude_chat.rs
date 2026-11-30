@@ -953,6 +953,8 @@ esac"##,
         tool("b1", "Agent", json!({ "description": "Probe Vaultwarden", "subagent_type": "general-purpose", "prompt": "Start it in a container." })),
         within("b1", haiku(json!([{ "type": "tool_use", "id": "bc1", "name": "Bash", "input": { "command": "container run -d --rm --name bw-probe-vw -p 8080:80 docker.io/vaultwarden/server:latest" } }]))),
         within("b1", output("bc1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]. If you have other tasks that don't depend on this action, continue working on those. IMPORTANT: You *may* attempt to accomplish this action using other tools", true)),
+        // It still runs, and what it did is too long for one line beside its badge.
+        json!({ "type": "system", "subtype": "task_progress", "task_id": "b1a", "tool_use_id": "b1", "description": "Probe Vaultwarden", "usage": { "total_tokens": 4_200, "tool_uses": 100_058, "duration_ms": 12_000 } }),
         tool("bp1", "Bash", json!({ "command": "git push origin main", "description": "Push main" })),
         output("bp1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Create Public Surface]. If you have other tasks that don't depend on this action, continue working on those.", true),
         json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "bp1", "decision_reason_type": "classifier", "decision_reason": "Create Public Surface" }),

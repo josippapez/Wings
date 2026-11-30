@@ -226,6 +226,9 @@ fn lay_out(id: WindowId, kind: Kind, window: &mut Window, cx: &mut App) -> (Dura
             let (draw, style) =
                 DRAWS.with_borrow(|draws| draws.get(&(id, kind, name.clone())).map(|it| (it.draw.clone(), it.style.clone())))?;
             let mut element = draw.draw(now, &style, window, cx);
+            // Words with no room for one line wrapped in the view, which keeps their room, so they wrap here too: on one
+            // line they ran past it, over what is beside them.
+            let wraps = slot.bounds.size.height > style.line_height_in_pixels(window.rem_size()) * 1.5;
             // Wider than its slot, which the view measured when it last drew: it draws again with the words as they
             // are now, once for each width.
             if let (Some(width), Piece::View(view)) = (draw.width(now, &style, window, cx), slot.piece) {
@@ -237,7 +240,8 @@ fn lay_out(id: WindowId, kind: Kind, window: &mut Window, cx: &mut App) -> (Dura
                     }
                 }
             }
-            let style = refinement(&style);
+            let mut style = refinement(&style);
+            style.white_space = Some(if wraps { gpui::WhiteSpace::Normal } else { gpui::WhiteSpace::Nowrap });
             let place = draw.place(slot.bounds, window);
             #[cfg(all(test, feature = "test-support"))]
             PLACED.with_borrow_mut(|placed| placed.insert(name.clone(), place));

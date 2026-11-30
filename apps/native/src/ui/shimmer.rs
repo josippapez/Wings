@@ -63,12 +63,14 @@ impl live::Draw for Line {
 
     fn draw(&self, now: Duration, style: &TextStyle, window: &Window, cx: &App) -> AnyElement {
         let opacity = if self.pulsing(window, cx) { opacity_at(now.as_secs_f32()) } else { 1.0 };
+        let words = gpui::StyledText::new((self.words)());
+        #[cfg(all(test, feature = "test-support"))]
+        LAID.with_borrow_mut(|laid| *laid = Some(words.layout().clone()));
         div()
             .size_full()
-            .whitespace_nowrap()
             .text_color(style.color.opacity(opacity))
             .when(style.text_align == gpui::TextAlign::Right, |line| line.text_right())
-            .child((self.words)())
+            .child(words)
             .into_any_element()
     }
 
@@ -77,6 +79,18 @@ impl live::Draw for Line {
         let run = style.to_run(words.len());
         Some(window.text_system().shape_line(words, style.font_size.to_pixels(window.rem_size()), &[run], None).width)
     }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+thread_local! {
+    /// The words a layer last laid out, for tests of how they are set.
+    static LAID: std::cell::RefCell<Option<gpui::TextLayout>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The words a layer last laid out, a line each.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn laid_lines() -> Vec<String> {
+    LAID.with_borrow(|laid| laid.as_ref().map(|laid| laid.wrapped_text().lines().map(str::to_owned).collect()).unwrap_or_default())
 }
 
 /// One pulse, from full to faint and back, in seconds.

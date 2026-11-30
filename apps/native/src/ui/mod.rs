@@ -68,6 +68,8 @@ pub use sheet::{
     search_mark, SHEET_SEARCH_WIDTH, SHEET_WIDTH, search_box, segment, segmented, sheet, sheet_corner,
     sheet_header, sheet_list,
 };
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use shimmer::laid_lines;
 pub use shimmer::{count_slot, shimmer, shimmer_slot};
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use status_dot::SPIN_STEP;
