@@ -1064,7 +1064,7 @@
       },
       {
         "name": "mock_network",
-        "description": "Fakes responses in your tab, to try a page's error, empty or loading states without a server: each mock answers the requests whose address matches its url pattern with a status and body, or fails them. The page itself is never faked, only what it loads. A list replaces the mocks before it, an empty list removes them all, and none lists them with how many requests each answered. They last until changed or the tab closes, and the person sees that the tab has them. Chromium engine only.",
+        "description": "Fakes the data your tab's page fetches, to try its error, empty or loading states without a server: each mock answers the fetch and XHR requests whose address matches its url pattern with a status and body, or fails them. Nothing else a page loads is faked (its document, scripts, styles, pictures), only while the tab stays on the site they were set on, and none on a site with imported sign-ins. A list replaces the mocks before it, an empty list removes them all, and none lists them with how many requests each answered. handoff and demonstrate take them off first, and the person sees that the tab has them. Chromium engine only.",
         "inputSchema": {
           "type": "object",
           "properties": {

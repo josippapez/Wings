@@ -1,8 +1,12 @@
 //! The fake responses a `mock` command sets for a page's requests: the list as it is checked, the `Fetch` domain's patterns
-//! that pause the requests it names, and how each paused request is answered. A page itself (a `Document`, the main frame's
-//! or a frame's) always loads from its site, so the address bar never shows a site's name over what an agent wrote. The
-//! list holds for every page the view goes to until it is set again or the view closes; the page's own requests only, as
-//! a frame of another site runs in a process of its own that this never pauses.
+//! that pause the requests it names, and how each paused request is answered.
+//!
+//! Only data is faked: what the page's scripts ask for with `fetch`, `XMLHttpRequest` or `EventSource` (Chromium's `XHR`).
+//! A script, a style sheet, a page or anything else the page loads always comes from its site: a fake one would be an
+//! agent's code in the page's own world, which an agent's script may not reach on a page with a password field, and a
+//! fake page would show a site's name over what an agent wrote. The list holds for the site it was set on (`Mocks::site`)
+//! until it is set again or the view closes; the page's own requests only, as a frame of another site runs in a process
+//! of its own that this never pauses.
 
 use base64::Engine;
 use serde_json::{Map, Value, json};
@@ -18,6 +22,19 @@ const KEYS: &str = "url, status, body, contentType and fail";
 
 /// The reason phrase of a mock's status that Chromium has none of its own for (a 599), without which it takes no response.
 pub const PHRASE: &str = "Mocked";
+
+/// The fake responses in force, and the origin of the page they were set on (`https://host:port`), the only one they
+/// answer on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mocks {
+    pub site: Option<String>,
+    pub list: Vec<Mock>,
+}
+
+/// The type Chromium gives a request of the page's scripts for data (`fetch`, `XMLHttpRequest`, `EventSource`), as a
+/// pattern takes it and a paused request says it. Its `Fetch` type is a prefetch, of anything, a script too. A CORS
+/// preflight has the type of the request it is for.
+const DATA: &str = "XHR";
 
 /// One fake response, and how many requests it answered since it was set.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,38 +107,43 @@ fn one(given: &Map<String, Value>) -> Result<Mock, String> {
     Ok(Mock { url, answer, hits: 0 })
 }
 
-/// What has the page pause the requests `mocks` answer, at their start, before any of them is sent: none pause, and the
-/// domain is off, with none.
+/// What has the page pause the data requests `mocks` answer, at their start, before any of them is sent: no other request
+/// even pauses. None pause, and the domain is off, with none.
 pub fn enable(mocks: &[Mock]) -> (&'static str, Value) {
     if mocks.is_empty() {
         return ("Fetch.disable", json!({}));
     }
-    let patterns: Vec<Value> = mocks.iter().map(|mock| json!({ "urlPattern": mock.url, "requestStage": "Request" })).collect();
+    let patterns: Vec<Value> = mocks.iter().map(|mock| json!({ "urlPattern": mock.url, "resourceType": DATA, "requestStage": "Request" })).collect();
     ("Fetch.enable", json!({ "patterns": patterns }))
 }
 
-/// The mocks in force, as a `mock` command answers them: each without its body, which the agent wrote.
-pub fn listed(mocks: &[Mock]) -> Value {
+/// The mocks in force, as a `mock` command answers them: each with the site it answers on, and without its body, which
+/// the agent wrote.
+pub fn listed(mocks: &Mocks) -> Value {
     Value::Array(
         mocks
+            .list
             .iter()
             .map(|mock| match &mock.answer {
-                Answer::Fulfill { status, content_type, bytes, .. } => json!({ "url": mock.url, "status": status, "contentType": content_type, "bytes": bytes, "hits": mock.hits }),
-                Answer::Fail => json!({ "url": mock.url, "fail": true, "hits": mock.hits }),
+                Answer::Fulfill { status, content_type, bytes, .. } => {
+                    json!({ "url": mock.url, "site": mocks.site, "status": status, "contentType": content_type, "bytes": bytes, "hits": mock.hits })
+                }
+                Answer::Fail => json!({ "url": mock.url, "site": mocks.site, "fail": true, "hits": mock.hits }),
             })
             .collect(),
     )
 }
 
 /// The answer to the request `Fetch.requestPaused` told of (`paused`): which mock answers it, if one does, and the request
-/// that answers it. The first mock whose pattern matches answers, unless the request is for a page itself or no mock may
-/// answer on the page now (`may`); a CORS preflight for a mocked address is let through, as the server it never reaches
-/// can't. Every other request goes on as it was.
+/// that answers it. The first mock whose pattern matches answers a request for data, when a mock may answer on the page
+/// now (`may`); a CORS preflight for a mocked address is let through, as the server it never reaches can't. Every other
+/// request goes on as it was: a script, a style sheet, a page, a picture, whatever paused it.
 pub fn answer(mocks: &[Mock], paused: &Value, may: bool) -> Option<(Option<usize>, &'static str, Value)> {
     let id = paused["requestId"].as_str()?;
     let go_on = Some((None, "Fetch.continueRequest", json!({ "requestId": id })));
     let request = &paused["request"];
-    if !may || paused["resourceType"] == "Document" {
+    // Only data, though the patterns pause nothing else: a newer Chromium may name a preflight for itself.
+    if !may || !(paused["resourceType"] == DATA || paused["resourceType"] == "Preflight") {
         return go_on;
     }
     let Some(at) = request["url"].as_str().and_then(|url| mocks.iter().position(|mock| matches(&mock.url, url))) else { return go_on };
@@ -303,23 +325,32 @@ mod tests {
         assert!(parse(&list(edges)).is_ok());
     }
 
+    /// Only the page's requests for data pause: Chromium's `XHR` is `fetch`, `XMLHttpRequest` and `EventSource`, and its
+    /// `Fetch` would pause a prefetch of anything, a script too.
     #[test]
-    fn the_patterns_pause_each_mocks_requests_and_none_turn_the_domain_off() {
+    fn the_patterns_pause_only_each_mocks_data_requests_and_none_turn_the_domain_off() {
         let mocks = parse(&list(json!([{ "url": "https://api.test/*", "body": "{}" }, { "url": "*.png", "fail": true }]))).unwrap();
         assert_eq!(
             enable(&mocks),
-            ("Fetch.enable", json!({ "patterns": [{ "urlPattern": "https://api.test/*", "requestStage": "Request" }, { "urlPattern": "*.png", "requestStage": "Request" }] }))
+            (
+                "Fetch.enable",
+                json!({ "patterns": [
+                    { "urlPattern": "https://api.test/*", "resourceType": "XHR", "requestStage": "Request" },
+                    { "urlPattern": "*.png", "resourceType": "XHR", "requestStage": "Request" },
+                ] })
+            )
         );
         assert_eq!(enable(&[]), ("Fetch.disable", json!({})));
-        let mut counted = mocks.clone();
-        counted[1].hits = 3;
+        let mut counted = Mocks { site: Some("https://app.test".into()), list: mocks };
+        counted.list[1].hits = 3;
         assert_eq!(
             listed(&counted),
             json!([
-                { "url": "https://api.test/*", "status": 200, "contentType": "application/json", "bytes": 2, "hits": 0 },
-                { "url": "*.png", "fail": true, "hits": 3 },
+                { "url": "https://api.test/*", "site": "https://app.test", "status": 200, "contentType": "application/json", "bytes": 2, "hits": 0 },
+                { "url": "*.png", "site": "https://app.test", "fail": true, "hits": 3 },
             ])
         );
+        assert_eq!(listed(&Mocks::default()), json!([]));
     }
 
     #[test]
@@ -331,7 +362,7 @@ mod tests {
         ])))
         .unwrap();
         let go_on = |paused: &Value| (None, "Fetch.continueRequest", json!({ "requestId": paused["requestId"] }));
-        let users = paused("https://api.test/users/7", "Fetch", "GET", json!({ "Origin": "https://app.test", "Accept": "*/*" }));
+        let users = paused("https://api.test/users/7", "XHR", "GET", json!({ "Origin": "https://app.test", "Accept": "*/*" }));
         assert_eq!(
             answer(&mocks, &users, true),
             Some((Some(0), "Fetch.fulfillRequest", json!({
@@ -342,14 +373,19 @@ mod tests {
         // The same site's own request has no Origin to echo.
         let all = paused("https://api.test/items", "XHR", "GET", json!({}));
         assert_eq!(answer(&mocks, &all, true).map(|(at, method, params)| (at, method, params["responseHeaders"].clone())), Some((Some(1), "Fetch.fulfillRequest", json!([{ "name": "Content-Type", "value": "application/json" }]))));
-        let picture = paused("https://cdn.test/a.png", "Image", "GET", json!({}));
+        let picture = paused("https://cdn.test/a.png", "XHR", "GET", json!({}));
         assert_eq!(answer(&mocks, &picture, true), Some((Some(2), "Fetch.failRequest", json!({ "requestId": "interception-job-1.0", "errorReason": "Failed" }))));
         // Nothing matches.
-        let other = paused("https://other.test/", "Script", "GET", json!({}));
+        let other = paused("https://other.test/", "XHR", "GET", json!({}));
         assert_eq!(answer(&mocks, &other, true), Some(go_on(&other)));
-        // A page itself is always the real one, the main frame's or a frame's, whatever matches it.
-        let page = paused("https://api.test/users", "Document", "GET", json!({}));
-        assert_eq!(answer(&mocks, &page, true), Some(go_on(&page)));
+        // Only data is faked, whatever paused the request: a page itself, the main frame's or a frame's, is the real one,
+        // and so is a script, a style sheet or a prefetch (Chromium's `Fetch`), which would run or show as the site's own.
+        for kind in ["Document", "Script", "Stylesheet", "Image", "Font", "Media", "Fetch", "Other", "Ping", "Manifest", ""] {
+            for url in ["https://api.test/users/7", "https://cdn.test/a.png"] {
+                let loaded = paused(url, kind, "GET", json!({}));
+                assert_eq!(answer(&mocks, &loaded, true), Some(go_on(&loaded)), "{kind} {url}");
+            }
+        }
         // No mock answers on a page they may not (a site signed in with imported cookies, a page that showed a password).
         assert_eq!(answer(&mocks, &users, false), Some(go_on(&users)));
         assert_eq!(answer(&mocks, &json!({ "request": { "url": "https://api.test/x" } }), true), None, "no request to answer");
@@ -359,7 +395,8 @@ mod tests {
     fn a_preflight_for_a_mocked_address_is_let_through_with_what_it_asked() {
         let mocks = parse(&list(json!([{ "url": "https://api.test/*", "body": "{}" }]))).unwrap();
         let asked = json!({ "origin": "https://app.test", "access-control-request-method": "PUT", "Access-Control-Request-Headers": "content-type,x-token" });
-        let preflight = paused("https://api.test/items/1", "Other", "OPTIONS", asked.clone());
+        // It has the type of the request it is for.
+        let preflight = paused("https://api.test/items/1", "XHR", "OPTIONS", asked.clone());
         let expected = json!({
             "requestId": "interception-job-1.0", "responseCode": 204,
             "responseHeaders": [
@@ -371,7 +408,7 @@ mod tests {
         assert_eq!(answer(&mocks, &preflight, true), Some((None, "Fetch.fulfillRequest", expected.clone())), "it answers no request of the page's, so it is no hit");
         assert_eq!(answer(&mocks, &paused("https://api.test/items/1", "Preflight", "OPTIONS", asked), true), Some((None, "Fetch.fulfillRequest", expected)));
         // An OPTIONS request of the page's own is answered by the mock.
-        let own = paused("https://api.test/items/1", "Fetch", "OPTIONS", json!({}));
+        let own = paused("https://api.test/items/1", "XHR", "OPTIONS", json!({}));
         assert_eq!(answer(&mocks, &own, true).map(|(at, _, params)| (at, params["responseCode"].clone())), Some((Some(0), json!(200))));
         // Not for an address no mock has.
         let elsewhere = paused("https://other.test/", "Preflight", "OPTIONS", json!({ "Origin": "https://app.test", "Access-Control-Request-Method": "PUT" }));

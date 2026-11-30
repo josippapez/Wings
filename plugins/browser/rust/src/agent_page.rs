@@ -734,8 +734,20 @@ async fn resize(size: Option<(f64, f64)>) -> Result<Value, String> {
 
 /// Asks the person for a step (a sign-in, a captcha) in a banner on the page, and waits for them to press Done. It needs the
 /// person, so the agent's tab comes forward.
+/// Takes an agent's fake responses off its tab before the person works in it (`handoff`, `demonstrate`): a page they sign in
+/// to runs as the site sent it. Nothing is asked of them when that fails.
+async fn unmock(tab: &str) -> Result<(), String> {
+    if with(|page| page.tabs.get(tab).is_none_or(|tab| tab.mocked == 0)) {
+        return Ok(());
+    }
+    command(tab, |token| json!({ "action": "mock", "mocks": [], "token": token })).await.map_err(|why| format!("The tab's fake responses couldn't be taken off, so nothing was asked of the person: {why}"))?;
+    with(|page| page.tabs.get_mut(tab).into_iter().for_each(|tab| tab.mocked = 0));
+    Ok(())
+}
+
 async fn handoff(tab: &str, op: &Value, key: &str, name: &str) -> Result<Value, String> {
     let message = text(op, "message")?.to_owned();
+    unmock(tab).await?;
     let (done, receiver) = oneshot();
     with(|page| page.tabs.activate(tab));
     tabs_changed();
@@ -927,6 +939,7 @@ async fn demonstrate(tab: &str, op: &Value, name: &str) -> Result<Value, String>
     if agent(|agent| agent.demo.is_some()) {
         return Err("The person is already showing something in this page: try again once they have pressed Done.".into());
     }
+    unmock(tab).await?;
     let limit = op["timeout_ms"].as_f64().unwrap_or(600_000.0);
     let url_of = || with(|page| page.tabs.get(tab).map(|tab| agent_url(&tab.state)));
     let mut recorder = Recorder::new(&url_of().unwrap_or_default());
@@ -1813,6 +1826,34 @@ mod tests {
         run_op(json!({ "op": "emulate", "set": { "reset": true }, "caller": caller_for("ses-a", "A") }));
         answer_last("t2", json!({}));
         assert_eq!(emulated(), None);
+    }
+
+    /// A faked script on a page the person signs in to could read what they type: an agent's fake responses come off its
+    /// tab before the person is asked for a step there, and nothing is asked when they don't.
+    #[test]
+    fn fake_responses_come_off_before_the_person_works_in_the_tab() {
+        record();
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        let caller = caller_for("ses-a", "A");
+        let out = run_op(json!({ "op": "mock_network", "mocks": [{ "url": "*/items*", "status": 200, "body": "[]" }], "caller": caller.clone() }));
+        answer_last("t2", json!([{ "url": "*/items*", "status": 200, "hits": 0 }]));
+        assert!(out.borrow().clone().unwrap().is_ok() && with(|page| page.tabs.get("t2").unwrap().mocked) == 1);
+        let asked = run_op(json!({ "op": "handoff", "message": "Sign in", "timeout_ms": 5000, "caller": caller.clone() }));
+        assert_eq!((last_command("t2")["action"].clone(), last_command("t2")["mocks"].clone()), (json!("mock"), json!([])));
+        assert!(handoff_banner().is_none(), "not before they are off");
+        answer_last("t2", json!([]));
+        assert!(handoff_banner().is_some() && with(|page| page.tabs.get("t2").unwrap().mocked) == 0);
+        done();
+        testing::settle();
+        assert!(asked.borrow().clone().unwrap().is_ok());
+        // When they can't be taken off, the person isn't asked.
+        run_op(json!({ "op": "mock_network", "mocks": [{ "url": "*/items*", "status": 200, "body": "[]" }], "caller": caller.clone() }));
+        answer_last("t2", json!([{ "url": "*/items*", "status": 200, "hits": 0 }]));
+        let asked = run_op(json!({ "op": "handoff", "message": "Sign in", "timeout_ms": 5000, "caller": caller }));
+        let token = last_command("t2")["token"].clone();
+        result(&json!({ "token": token, "error": "The page closed" }));
+        testing::settle();
+        assert!(asked.borrow().clone().unwrap().unwrap_err().contains("couldn't be taken off") && handoff_banner().is_none());
     }
 
     #[test]

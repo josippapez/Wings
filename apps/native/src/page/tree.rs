@@ -469,9 +469,9 @@ pub enum WebGo {
     /// The page printed to a PDF file (Chromium only), refused on a page that showed a password, card or one-time-code
     /// field, as a PDF can't have them painted over.
     Pdf(WebPdf),
-    /// Fake responses to the tab's requests (Chromium only): a list replaces all of them, an empty one takes them off, and
-    /// none only answers which are in force. What each holds is read where it is used, which names what it can't take
-    /// (`web::chromium::mock`).
+    /// Fake responses to the data the tab's scripts ask for, on the site it is on (Chromium only): a list replaces all of
+    /// them, an empty one takes them off, and none only answers which are in force. What each holds is read where it is
+    /// used, which names what it can't take (`web::chromium::mock`).
     Mock(Option<Vec<Map<String, Value>>>),
     /// The person's choice about the page's certificate notice (`State::certificate`): open the site anyway, for this run,
     /// or give up the load. Only right after the person's click (`web::needs_click`), so no script and no agent decides it.

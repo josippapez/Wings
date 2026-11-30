@@ -301,18 +301,20 @@ pub fn web_pdf(pdf: &WebPdf, token: u64) -> Value {
     })
 }
 
-/// The `command` prop that sets fake responses for the page's requests (needs `permissions.webScripts`). `mocks` is a list
-/// of at most 20, each `{ url, status, body, contentType }` (`status` 100 to 599, 200 when left out; `body` text of up to
-/// 1 MB; `contentType` `application/json` when the body is JSON, else `text/plain`) or `{ url, fail: true }` for a network
-/// error. `url` is a pattern of up to 500 characters, `*` for any characters and `?` for one at most. The first mock whose
-/// pattern matches a request answers it, with `Access-Control-Allow-Origin` for the page that asked, and a CORS preflight
-/// for it is let through. A page itself is never answered, so the address bar always shows the real site. A list replaces
-/// every mock of the view, an empty one takes them off, and `None` changes nothing. They hold for every page the view goes
-/// to until set again or the view is closed, not for frames of other sites, and answer nothing on a site signed in with
-/// imported cookies or on a page that has shown a password, card or one-time-code field. `onResult` gets `{ token, value }`,
-/// the mocks in force as `{ url, status, contentType, bytes, hits }` or `{ url, fail: true, hits }`, `hits` counting the
-/// requests each answered, or `{ token, error }`, which names each mock it can't take and changes nothing. (Needs Wings
-/// 0.2.144; Chromium only)
+/// The `command` prop that sets fake responses for the data the page's scripts ask for with `fetch`, `XMLHttpRequest` or
+/// `EventSource` (needs `permissions.webScripts`). A script, style sheet, page, picture or anything else it loads is never
+/// faked: it always comes from the site. `mocks` is a list of at most 20, each `{ url, status, body, contentType }` (`status`
+/// 100 to 599, 200 when left out; `body` text of up to 1 MB; `contentType` `application/json` when the body is JSON, else
+/// `text/plain`) or `{ url, fail: true }` for a network error. `url` is a pattern of up to 500 characters, `*` for any
+/// characters and `?` for one at most. The first mock whose pattern matches a request answers it, with
+/// `Access-Control-Allow-Origin` for the page that asked, and a CORS preflight for it is let through. A list replaces every
+/// mock of the view, an empty one takes them off, and `None` changes nothing. They answer only on the site (scheme, host and
+/// port) the page was on when they were set, as it moves within it, until set again or the view is closed: on another site
+/// every request goes to the network. They answer nothing for frames of other sites, on a site signed in with imported
+/// cookies, or on a page that has shown a password, card or one-time-code field, and a page with no site (`about:blank`)
+/// takes none. `onResult` gets `{ token, value }`, the mocks in force as `{ url, site, status, contentType, bytes, hits }` or
+/// `{ url, site, fail: true, hits }`, `site` the origin they answer on and `hits` counting the requests each answered, or
+/// `{ token, error }`, which names each mock it can't take and changes nothing. (Needs Wings 0.2.144; Chromium only)
 pub fn web_mock(mocks: Option<&Value>, token: u64) -> Value {
     json!({ "action": "mock", "mocks": mocks, "token": token })
 }

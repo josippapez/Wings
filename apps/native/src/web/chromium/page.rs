@@ -269,6 +269,8 @@ pub struct Shared {
     /// and the address the main frame is going to, which tells a main page's certificate from a picture's.
     certificate: RefCell<Option<(Callback, prompts::Notice)>>,
     navigating: RefCell<String>,
+    /// The origin the main frame is going to, or last went to (`web::origin`), empty for one with none (`about:blank`).
+    heading: RefCell<String>,
     /// A server's request for a name and a password, waiting on Wings' sheet: how to answer it, the site, and the sheet.
     /// What is typed goes from the sheet to `AuthCallback` and nowhere else.
     auth: RefCell<Option<(AuthCallback, String)>>,
@@ -366,6 +368,7 @@ impl Shared {
             sheet: RefCell::new(None),
             certificate: RefCell::new(None),
             navigating: RefCell::default(),
+            heading: RefCell::default(),
             auth: RefCell::new(None),
             auth_sheet: RefCell::new(None),
             zoom: Cell::new(100),
@@ -851,6 +854,12 @@ impl Shared {
     pub(super) fn on_imported_site(&self) -> bool {
         let going = self.navigating.borrow();
         crate::web::holds_imported(&self.web_dir, &self.committed.borrow()) || (!going.is_empty() && crate::web::holds_imported(&self.web_dir, &format!("https://{going}/")))
+    }
+
+    /// Whether the main frame's document is of `origin` and on its way to no other, for the same reason.
+    pub(super) fn on_origin(&self, origin: &str) -> bool {
+        let going = self.heading.borrow();
+        crate::web::origin(&self.committed.borrow()).as_deref() == Some(origin) && (going.is_empty() || *going == origin)
     }
 
     /// What a debug build's checks read of where it is (`debug`).
@@ -1357,6 +1366,7 @@ wrap_request_handler! {
                 // A new address gives up the certificate choice the last one waited on, and says where the main frame goes.
                 page.resolve_certificate(prompts::Choice::Back);
                 page.navigating.replace(prompts::site_of(&url).unwrap_or_default());
+                page.heading.replace(crate::web::origin(&url).unwrap_or_default());
             }
             if let Some(page) = self.page.upgrade().filter(|page| page.browser_is(browser))
                 && allowed
@@ -1714,6 +1724,33 @@ mod tests {
         assert!(page.on_imported_site(), "until it is on another");
         page.committed.replace("https://shop.example/".into());
         assert!(!page.on_imported_site());
+    }
+
+    /// Fake responses answer on the origin they were set on, and not while the page is on its way to another, whose first
+    /// requests may come before CEF says it committed.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_page_is_on_an_origin_while_it_is_there_and_on_its_way_to_no_other() {
+        use crate::web;
+        let dir = tempfile::tempdir().unwrap();
+        let profile = web::Profile::of("browser", "s", &dir.path().join("plugin-storage"));
+        let page = super::Shared::new(web::testing::tell().0, &profile, false, true, None, None);
+        assert!(!page.on_origin("https://app.test"), "nowhere yet");
+        page.committed.replace("https://app.test/a?b#c".into());
+        assert!(page.on_origin("https://app.test"));
+        page.heading.replace("https://app.test".into());
+        assert!(page.on_origin("https://app.test"), "on its way within it");
+        for (other, why) in [("https://evil.test", "another site"), ("http://app.test", "another scheme"), ("https://app.test:8443", "another port")] {
+            page.heading.replace(other.into());
+            assert!(!page.on_origin("https://app.test"), "on its way to {why}");
+            page.heading.replace("https://app.test".into());
+            page.committed.replace(format!("{other}/"));
+            assert!(!page.on_origin("https://app.test"), "on {why}");
+            page.committed.replace("https://app.test/".into());
+        }
+        page.committed.replace("about:blank".into());
+        page.heading.replace(String::new());
+        assert!(!page.on_origin("https://app.test"));
     }
 
     #[test]

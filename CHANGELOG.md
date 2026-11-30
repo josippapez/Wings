@@ -4,7 +4,7 @@ What changed in each Wings release, newest first.
 
 ## 0.2.144 · 2026-11-30
 
-- **Agents can fake responses in their tab** (Browser 0.9.0): to try a page's error, empty or loading states without a server. The page itself is never faked, nothing is faked on a site with your imported sign-ins, and the tab's notice says so, with Reset.
+- **Agents can fake the data a page fetches** (Browser 0.9.0): to try its error, empty or loading states without a server. Only fetched data is faked, never the page or its scripts, only on the site they were set on, never on a site with your imported sign-ins, and not while you sign in or show the agent something. The tab's notice says so, with Reset.
 - **Agents can fake their tab's location** (Browser 0.9.0): the page gets the place it asks for. Wings never grants the permission, so no site gets your real location from it.
 - **Agents save a page as a PDF** (Browser 0.9.0), except a page that has shown a password or card field.
 - **Agents act on an element by a CSS selector** (Browser 0.9.0), with no snapshot first, and read the styles of text that has no ref (Browser 0.8.1).

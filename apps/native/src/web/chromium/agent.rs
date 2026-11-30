@@ -7,8 +7,9 @@
 //! acted on under the same rules as a script: not on a site signed in with imported cookies, and no input or response body
 //! on a page that shows a secret field. What the page is told it shows on (`emulate`) and the CSS rules of an element
 //! (`styles`) follow a script's rules in the plugin's world: they read and type nothing a field holds. A PDF of the page
-//! (`pdf`) is a picture that can't have a field painted over, so a page that showed one isn't printed, and a fake response
-//! (`mock`) could run a script of the agent's in the page's own world, so none answers on such a page either.
+//! (`pdf`) is a picture that can't have a field painted over, so a page that showed one isn't printed. A fake response
+//! (`mock`) is only ever data the page's scripts asked for, never a script, style sheet or page of the agent's that would
+//! run in the page's own world, and only on the site it was set on, never on a page that showed one either.
 //!
 //! The guard's watch runs in Wings' own world of every frame as it starts (`Page.addScriptToEvaluateOnNewDocument`),
 //! the frames of other sites too, each in a process of its own that the page's session attaches to before it runs
@@ -77,8 +78,8 @@ pub struct Agent {
     /// another comes (`emulate::requests`).
     emulated: RefCell<Map<String, Value>>,
     place_script: RefCell<Option<String>>,
-    /// The fake responses in force (`mock`).
-    mocks: RefCell<Vec<mock::Mock>>,
+    /// The fake responses in force (`mock`), and the site they answer on.
+    mocks: RefCell<mock::Mocks>,
     /// Its `styles` commands: each turns the page's `DOM` and `CSS` domains on, which forget the other's element.
     reading: Rc<Turns>,
     /// The style sheets the one under way heard of.
@@ -1664,19 +1665,28 @@ pub fn pdf(page: &Shared, wanted: &WebPdf, token: u64) {
     });
 }
 
+/// Why fake responses aren't set on a page with no site of its own.
+const MOCK_NO_SITE: &str = "Fake responses hold for the site they are set on: open the site first";
+
 /// Sets the tab's fake responses (`mock::parse`), all at once, or with none only answers which are in force, each with
-/// how many requests it answered since it was set. They hold for every page the view goes to until they are set again or
-/// it closes; an error names each mock it can't take, and changes nothing.
+/// the site it answers on and how many requests it answered since it was set. They answer the data requests of the
+/// origin the page is on now (`may_mock`), as it moves within it, until they are set again or the view closes; an error
+/// names each mock it can't take, and changes nothing.
 pub fn mock(page: &Shared, set: Option<&[Map<String, Value>]>, token: u64) {
     let told = page.told.clone();
     let tell = move |result| told.tell(Heard::Result { token, result });
     let Some(set) = set else { return tell(Ok(mock::listed(&page.agent.mocks.borrow()))) };
     let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
-    let mocks = match mock::parse(set) {
-        Ok(mocks) => mocks,
+    let list = match mock::parse(set) {
+        Ok(list) => list,
         Err(why) => return tell(Err(why)),
     };
-    let (method, params) = mock::enable(&mocks);
+    let site = crate::web::origin(&page.committed.borrow()).filter(|_| !list.is_empty());
+    if !list.is_empty() && site.is_none() {
+        return tell(Err(MOCK_NO_SITE.into()));
+    }
+    let (method, params) = mock::enable(&list);
+    let mocks = mock::Mocks { site, list };
     // In force before Chromium pauses a request for them, and back as they were if it took none.
     let before = page.agent.mocks.replace(mocks);
     let weak = weak_of(page);
@@ -1690,20 +1700,22 @@ pub fn mock(page: &Shared, set: Option<&[Map<String, Value>]>, token: u64) {
     });
 }
 
-/// Whether a fake response may answer the page's requests now: never on a site signed in with imported cookies, nor in a
-/// document that showed a password, card or one-time-code field, where a fake script would run as an agent's script in the
-/// page's own world does, which neither allows.
+/// Whether a fake response may answer the page's requests now: only on the origin it was set on (a site that took it, as
+/// the page moves within it, never one the page goes on to), never on a site signed in with imported cookies, nor in a
+/// document that showed a password, card or one-time-code field, which an agent's script in the page's world may not reach.
 fn may_mock(page: &Shared) -> bool {
-    !page.on_imported_site() && !page.agent.seen.secret(page.agent.contexts.borrow().doc())
+    let on_site = page.agent.mocks.borrow().site.as_deref().is_some_and(|site| page.on_origin(site));
+    on_site && !page.on_imported_site() && !page.agent.seen.secret(page.agent.contexts.borrow().doc())
 }
 
 /// A request the tab's fake responses paused (`mock::answer`), answered at once: one never answered never loads. A
 /// response Chromium won't take as it is (a status it has no reason phrase for) goes again with one.
 fn paused(page: &Shared, session: Option<&str>, params: &Value) {
     let Some(channel) = page.agent.channel.borrow().clone() else { return };
-    let Some((which, method, answer)) = mock::answer(&page.agent.mocks.borrow(), params, may_mock(page)) else { return };
+    let may = may_mock(page);
+    let Some((which, method, answer)) = mock::answer(&page.agent.mocks.borrow().list, params, may) else { return };
     if let Some(at) = which
-        && let Some(mock) = page.agent.mocks.borrow_mut().get_mut(at)
+        && let Some(mock) = page.agent.mocks.borrow_mut().list.get_mut(at)
     {
         mock.hits += 1;
     }
@@ -2449,17 +2461,17 @@ mod tests {
             heard(&rig.page, Incoming::Event { method: "Fetch.requestPaused".into(), params, session: None });
         }
 
-        /// Each request a mock paused is answered at once and counted, a page itself is never answered, and none is on a
-        /// page that showed a password or on a site signed in with imported cookies.
+        /// Each data request a mock paused is answered at once and counted; a script or a page itself never is, and none is
+        /// on a page that showed a password or on a site signed in with imported cookies.
         #[test]
-        fn mocks_pause_their_requests_answer_each_and_count_them() {
+        fn mocks_pause_their_data_requests_answer_each_and_count_them() {
             let rig = rig();
             let mocks = vec![set(json!({ "url": "https://api.test/*", "status": 599, "body": "{}" })), set(json!({ "url": "*.png", "fail": true }))];
             mock(&rig.page, Some(&mocks), 1);
             let asked = rig.asked();
-            assert_eq!((methods(&asked), &asked[0].1["patterns"][1]), (vec!["Fetch.enable"], &json!({ "urlPattern": "*.png", "requestStage": "Request" })));
+            assert_eq!((methods(&asked), &asked[0].1["patterns"][1]), (vec!["Fetch.enable"], &json!({ "urlPattern": "*.png", "resourceType": "XHR", "requestStage": "Request" })));
             rig.answer(asked[0].2, Ok(json!({})));
-            assert_eq!(rig.told().1.unwrap()[1], json!({ "url": "*.png", "fail": true, "hits": 0 }));
+            assert_eq!(rig.told().1.unwrap()[1], json!({ "url": "*.png", "site": "https://a.example", "fail": true, "hits": 0 }));
             requested(&rig, "r1", "https://api.test/users", "XHR");
             let asked = rig.asked();
             assert_eq!((methods(&asked), &asked[0].1["requestId"], &asked[0].1["responseCode"]), (vec!["Fetch.fulfillRequest"], &json!("r1"), &json!(599)));
@@ -2467,27 +2479,61 @@ mod tests {
             rig.answer(asked[0].2, Err("Invalid http status code or phrase".into()));
             let again = rig.asked();
             assert_eq!((methods(&again), &again[0].1["responsePhrase"], &again[0].1["body"]), (vec!["Fetch.fulfillRequest"], &json!(mock::PHRASE), &asked[0].1["body"]));
-            requested(&rig, "r2", "https://api.test/", "Document");
-            assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"], "a page itself is the real one");
-            // They hold on the next page.
+            for (id, kind) in [("r2", "Document"), ("r3", "Script"), ("r4", "Stylesheet")] {
+                requested(&rig, id, "https://api.test/app", kind);
+                assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"], "a {kind} is the site's own");
+            }
+            // They hold on the next page of the site.
+            rig.page.committed.replace("https://a.example/next".into());
             rig.document(20);
-            requested(&rig, "r3", "https://cdn.test/a.png", "Image");
+            requested(&rig, "r5", "https://cdn.test/a.png", "XHR");
             assert_eq!(methods(&rig.asked()), ["Fetch.failRequest"]);
             mock(&rig.page, None, 2);
             let listed = rig.told().1.unwrap();
-            assert_eq!((&listed[0]["hits"], &listed[1]["hits"]), (&json!(1), &json!(1)));
+            assert_eq!((&listed[0]["hits"], &listed[1]["hits"], &listed[0]["site"]), (&json!(1), &json!(1), &json!("https://a.example")));
             assert!(rig.asked().is_empty(), "listing changes nothing");
             // Not in a document that showed a password field.
             rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc(), false);
-            requested(&rig, "r4", "https://api.test/users", "XHR");
+            requested(&rig, "r6", "https://api.test/users", "XHR");
             assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"]);
             rig.document(30);
-            requested(&rig, "r5", "https://api.test/users", "XHR");
+            requested(&rig, "r7", "https://api.test/users", "XHR");
             assert_eq!(methods(&rig.asked()), ["Fetch.fulfillRequest"], "the next document is answered again");
             // Not on a site signed in with imported cookies.
             web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
-            requested(&rig, "r6", "https://api.test/users", "XHR");
+            requested(&rig, "r8", "https://api.test/users", "XHR");
             assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"]);
+        }
+
+        /// Mocks set on one site answer nothing once the tab is on another, which never asked for them, and count nothing
+        /// there; back on their site they answer again.
+        #[test]
+        fn mocks_answer_only_on_the_site_they_were_set_on() {
+            let rig = rig();
+            mock(&rig.page, Some(&[set(json!({ "url": "https://api.test/*", "body": "{}" }))]), 1);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            assert_eq!(rig.told().1.unwrap()[0]["site"], "https://a.example");
+            for other in ["https://b.example/", "http://a.example/", "https://a.example:8443/", "about:blank"] {
+                rig.page.committed.replace(other.into());
+                requested(&rig, "r1", "https://api.test/users", "XHR");
+                assert_eq!(methods(&rig.asked()), ["Fetch.continueRequest"], "{other}");
+            }
+            rig.page.committed.replace("https://a.example/again".into());
+            requested(&rig, "r2", "https://api.test/users", "XHR");
+            assert_eq!(methods(&rig.asked()), ["Fetch.fulfillRequest"]);
+            mock(&rig.page, None, 2);
+            assert_eq!(rig.told().1.unwrap()[0]["hits"], 1, "only the one on its site");
+            // Set again on another site, they are that site's.
+            rig.page.committed.replace("https://b.example/".into());
+            mock(&rig.page, Some(&[set(json!({ "url": "*" }))]), 3);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            assert_eq!(rig.told().1.unwrap()[0]["site"], "https://b.example");
+            // A page with no site of its own takes none.
+            rig.page.committed.replace("about:blank".into());
+            mock(&rig.page, Some(&[set(json!({ "url": "*" }))]), 4);
+            assert_eq!(rig.told(), (4, Err(MOCK_NO_SITE.into())));
+            assert!(rig.asked().is_empty());
+            assert_eq!(rig.page.agent.mocks.borrow().site.as_deref(), Some("https://b.example"), "the ones before are in force");
         }
 
         #[test]
@@ -2503,12 +2549,14 @@ mod tests {
             mock(&rig.page, Some(&[set(json!({ "url": "*.js" }))]), 3);
             rig.answer(rig.asked()[0].2, Err("no".into()));
             assert_eq!(rig.told(), (3, Err("no".into())));
-            assert_eq!(rig.page.agent.mocks.borrow()[0].url, "*", "the ones before are in force");
+            assert_eq!(rig.page.agent.mocks.borrow().list[0].url, "*", "the ones before are in force");
+            // None hold for no site, on any page.
+            rig.page.committed.replace("about:blank".into());
             mock(&rig.page, Some(&[]), 4);
             let asked = rig.asked();
             assert_eq!(methods(&asked), ["Fetch.disable"]);
             rig.answer(asked[0].2, Ok(json!({})));
-            assert_eq!(rig.told(), (4, Ok(json!([]))));
+            assert_eq!((rig.told(), rig.page.agent.mocks.borrow().clone()), ((4, Ok(json!([]))), mock::Mocks::default()));
         }
 
         /// Has a PDF printed up to Chromium's answer: the request that waits for it.
