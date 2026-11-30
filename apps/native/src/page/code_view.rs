@@ -13,7 +13,7 @@ use std::{
 use gpui::{FontStyle, HighlightStyle, StyledText};
 
 use super::*;
-use super::selection_view::{with_found, with_selection};
+use super::selection_view::{Written, with_found, with_selection};
 use crate::diff::highlight::{self, FOREGROUND, Span};
 
 /// What is kept: blocks by what they say, and the bytes of their text. The oldest go first.
@@ -141,6 +141,7 @@ impl PageView {
         let column = system.ch_advance(system.resolve_font(&gpui::font(DEFAULT_FONT_FAMILY)), size).unwrap_or(size * 0.6);
         // Each source line on its own, its indent drawn as a margin, so a line that wraps goes on under its first
         // character and not at the block's left edge. Each line selects as a line of its own, and a drag runs over them.
+        let block = (if code.tone.is_some() || code.band { 0 } else { id }, code.language.clone().unwrap_or_default());
         let mut start = 0;
         let mut rows = Vec::new();
         for (at, line) in text.split('\n').enumerate() {
@@ -159,7 +160,8 @@ impl PageView {
             let marks = with_selection(with_found(colours, shown), self.selection_in(line_id, shown));
             let styled = StyledText::new(shown.to_owned()).with_highlights(marks);
             let layout = styled.layout().clone();
-            let row = self.selectable_after(line_id, shown.to_owned(), line[..lead].to_owned(), layout, styled.into_any_element(), cx);
+            let written = Written { lead: line[..lead].to_owned(), empty: lead == line.len(), code: Some(block.clone()), marks: Vec::new() };
+            let row = self.selectable(line_id, shown.to_owned(), written, layout, styled.into_any_element(), cx);
             rows.push(div().pl(column * columns as f32).child(row).into_any_element());
             start += line.len() + 1;
         }

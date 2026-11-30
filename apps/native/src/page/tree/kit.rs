@@ -157,6 +157,7 @@ fn about(id: u64, description: Vec<Node>, inset: bool) -> Node {
         shimmer: false,
         mark: false,
         since: None,
+        select: true,
         links: false,
         href: None,
         children: description,

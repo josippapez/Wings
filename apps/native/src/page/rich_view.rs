@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
     PageView,
-    selection_view::{with_found, with_selection},
+    selection_view::{Mark, Written, with_found, with_selection},
     tone_color,
     tree::{Avatar, Length, Node, Skeleton, Tone, Weight},
 };
@@ -42,6 +42,12 @@ struct Style {
 struct Span {
     range: Range<usize>,
     style: Style,
+}
+
+/// How a copy writes a line with these runs.
+fn written(spans: &[Span]) -> Written {
+    let mark = |style: &Style| Mark { strong: style.weight == Weight::Strong, italic: style.italic, strike: style.strike, mono: style.mono, href: style.href.clone() };
+    Written { marks: spans.iter().map(|span| (span.range.clone(), mark(&span.style))).filter(|(_, mark)| *mark != Mark::default()).collect(), ..Written::default() }
 }
 
 /// Joins the strings under `nodes` into one line of `text`, with the runs that look unlike the rest. Nested `Text` adds
@@ -151,13 +157,14 @@ impl PageView {
         if !families.is_empty() {
             styled = styled.with_font_family_overrides(families);
         }
+        let written = written(&spans);
         let (ranges, handlers): (Vec<_>, Vec<_>) = spans
             .into_iter()
             .filter_map(|span| span.style.click.map(|handler| (span.range, handler)))
             .unzip();
         let finish = |element: AnyElement, cx: &mut Context<Self>| {
             let element = with_chips(element, layout.clone(), &text, &chips);
-            if select { self.selectable(id, text.clone(), layout.clone(), element, cx) } else { element }
+            if select { self.selectable(id.into(), text.clone(), written.clone(), layout.clone(), element, cx) } else { element }
         };
         if ranges.is_empty() {
             return Some(finish(styled.into_any_element(), cx));
@@ -371,7 +378,7 @@ impl PageView {
                 })
                 .into_any_element();
         let linked = with_chips(linked, layout.clone(), &text, &chips);
-        Some(self.selectable(id, text, layout, linked, cx))
+        Some(self.selectable(id.into(), text, written(&spans), layout, linked, cx))
     }
 }
 

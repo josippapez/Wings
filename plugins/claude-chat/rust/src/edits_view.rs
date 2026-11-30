@@ -200,13 +200,13 @@ pub fn prose_in(scope: &str, said: &str, c: &Chat) -> Node {
     // `links` also gives Wings' own links (an issue key) in every text below.
     stack().prop("gap", "m").prop("links", true).children({
         let parsed = parse_blocks(said, 0);
-        let nodes = parsed.iter().map(|block| block_node(block, &c.cwd, &known, scope, &blocks)).collect();
+        let nodes = parsed.iter().map(|block| block_node(block, c, &known, scope, &blocks)).collect();
         wings_plugin::markdown::gap_above(&parsed, nodes)
     })
 }
 
-fn block_node(block: &Block, cwd: &str, known: &dyn Fn(&str) -> bool, scope: &str, blocks: &Cell<usize>) -> Node {
-    let spans = |source: &str| spans_node(source, cwd, known);
+fn block_node(block: &Block, c: &Chat, known: &dyn Fn(&str) -> bool, scope: &str, blocks: &Cell<usize>) -> Node {
+    let spans = |source: &str| spans_node(source, &c.cwd, known);
     match block {
         Block::Heading(level, source) => wings_plugin::markdown::heading_node(*level, spans(source)),
         Block::Paragraph(source) => spans(source),
@@ -214,16 +214,16 @@ fn block_node(block: &Block, cwd: &str, known: &dyn Fn(&str) -> bool, scope: &st
         Block::Code { lang, text: code } => {
             let at = blocks.get();
             blocks.set(at + 1);
-            crate::code_view::scrolling_block(&format!("{scope}-{at}"), code, crate::code_view::fence_language(lang))
+            crate::status_view::inner_code_block(format!("{scope}-{at}"), crate::code_view::fence_language(lang), code, c)
         }
-        Block::Quote(inner) => wings_plugin::markdown::quote_node(inner, |block| block_node(block, cwd, known, scope, blocks)),
+        Block::Quote(inner) => wings_plugin::markdown::quote_node(inner, |block| block_node(block, c, known, scope, blocks)),
         Block::Rule => text("────────────────").prop("tone", "muted"),
         Block::Table { head, rows } => wings_plugin::ui::table(
             std::iter::once(row().children(head.iter().map(|cell| spans(cell).prop("tone", "muted").prop("size", "small").prop("weight", "strong"))))
                 .chain(rows.iter().map(|cells| row().children(cells.iter().map(|cell| spans(cell))))),
         ),
         Block::Details { summary, blocks: blocks_in } => {
-            let body = stack().prop("gap", "m").children(blocks_in.iter().map(|block| block_node(block, cwd, known, scope, blocks)));
+            let body = stack().prop("gap", "m").children(blocks_in.iter().map(|block| block_node(block, c, known, scope, blocks)));
             Node::new("Disclosure").child(Node::new("Slot").prop("name", "summary").child(spans(summary))).child(Node::new("Slot").prop("name", "body").child(body))
         }
     }

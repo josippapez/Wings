@@ -78,10 +78,10 @@ impl PageView {
                             let took = Node::Str { id: text.id, text: format!(" · {}", took(since, now_ms())) };
                             self.inline(&[text.children.clone(), vec![took]].concat(), cx)
                         }
-                        None if text.links || LINKED.with(Cell::get) => self
+                        None if text.select && (text.links || LINKED.with(Cell::get)) => self
                             .linked_text(&text.children, text.id, cx)
                             .unwrap_or_else(|| self.inline_of(&text.children, true, cx)),
-                        None => self.inline_of(&text.children, true, cx),
+                        None => self.inline_of(&text.children, text.select, cx),
                     };
                     if !in_layer {
                         return el.child(content);

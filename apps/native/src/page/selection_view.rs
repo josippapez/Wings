@@ -12,7 +12,7 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, prelude::*, rgb, rgba,
+    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, point, prelude::*, px, rgb, rgba,
 };
 
 use super::{FIND, PageView, tree::Node};
@@ -75,13 +75,135 @@ impl Selection {
     }
 }
 
+/// What a copy of a line writes that its text alone doesn't say.
+#[derive(Clone, Default)]
+pub(super) struct Written {
+    /// What the line starts with that isn't drawn as text, a code line's indent, which a copy of the whole line keeps.
+    pub(super) lead: String,
+    /// The line's text is a space that stands in for an empty line, which a copy leaves out.
+    pub(super) empty: bool,
+    /// The block of code the line is in, and its language, if any. A diff's bands are all one block, 0.
+    pub(super) code: Option<(u64, String)>,
+    pub(super) marks: Vec<(Range<usize>, Mark)>,
+}
+
+/// How Markdown writes a run of a line.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Mark {
+    pub(super) strong: bool,
+    pub(super) italic: bool,
+    pub(super) strike: bool,
+    pub(super) mono: bool,
+    pub(super) href: Option<String>,
+}
+
+impl Mark {
+    /// `words` as Markdown, the spaces around them outside the marks, where Markdown wants them.
+    fn markdown(&self, words: &str) -> String {
+        let inner = words.trim();
+        if inner.is_empty() {
+            return words.to_owned();
+        }
+        let mut out = match self.mono {
+            true => {
+                let ticks = "`".repeat(ticks_in(inner) + 1);
+                let pad = if inner.starts_with('`') || inner.ends_with('`') { " " } else { "" };
+                format!("{ticks}{pad}{inner}{pad}{ticks}")
+            }
+            false => inner.to_owned(),
+        };
+        for (on, mark) in [(self.italic, "*"), (self.strong, "**"), (self.strike, "~~")] {
+            if on {
+                out = format!("{mark}{out}{mark}");
+            }
+        }
+        if let Some(href) = self.href.as_deref().filter(|href| *href != inner) {
+            out = format!("[{out}]({href})");
+        }
+        let (before, after) = (&words[..words.len() - words.trim_start().len()], &words[words.trim_end().len()..]);
+        format!("{before}{out}{after}")
+    }
+}
+
+/// The longest run of backticks in `text`.
+fn ticks_in(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// A selected part of a line: where the line was drawn, how it is written, its words and where they start in it.
+type Part<'a> = (Option<Bounds<Pixels>>, &'a Written, &'a str, usize);
+
+/// Parts of a selection that takes in code and words around it, as Markdown: each block of code fenced, lists, code in a
+/// line, links and bold as they were written.
+fn markdown(parts: &[Part]) -> String {
+    #[derive(PartialEq)]
+    enum Last {
+        Nothing,
+        Code,
+        Item,
+        Words,
+    }
+    let (mut out, mut last, mut at) = (String::new(), Last::Nothing, 0);
+    while at < parts.len() {
+        let mut end = at + 1;
+        if let Some((block, language)) = &parts[at].1.code {
+            while end < parts.len() && parts[end].1.code.as_ref().is_some_and(|(next, _)| next == block) {
+                end += 1;
+            }
+            let code = parts[at..end].iter().map(|part| plain(part)).collect::<Vec<_>>().join("\n");
+            let fence = "`".repeat((ticks_in(&code) + 1).max(3));
+            out.push_str(if last == Last::Nothing { "" } else { "\n" });
+            out.push_str(&format!("{fence}{language}\n{code}\n{fence}"));
+            last = Last::Code;
+        } else {
+            while end < parts.len() && parts[end - 1].0.zip(parts[end].0).is_some_and(|(before, after)| beside(before, after)) {
+                end += 1;
+            }
+            let mark = parts[at].2;
+            let bullet = mark == "\u{2022}";
+            let item = end > at + 1 && (bullet || mark.strip_suffix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
+            let row: Vec<String> = parts[at..end].iter().enumerate().map(|(n, part)| if n == 0 && bullet { "-".to_owned() } else { marked(part) }).collect();
+            out.push_str(match (&last, item) {
+                (Last::Nothing, _) => "",
+                (Last::Code, _) | (_, true) => "\n",
+                _ => "\n\n",
+            });
+            out.push_str(&row.join(" "));
+            last = if item { Last::Item } else { Last::Words };
+        }
+        at = end;
+    }
+    out
+}
+
+/// A part as it is, with the indent its line starts with.
+fn plain((_, written, words, from): &Part) -> String {
+    let lead = if *from == 0 { written.lead.as_str() } else { "" };
+    format!("{lead}{}", if written.empty { "" } else { words })
+}
+
+/// A part with its line's marks written out.
+fn marked((_, written, words, from): &Part) -> String {
+    let (mut out, mut at) = (String::new(), 0);
+    for (range, mark) in &written.marks {
+        let (start, end) = (range.start.max(*from) - from, range.end.saturating_sub(*from).min(words.len()));
+        if start >= end || start < at {
+            continue;
+        }
+        out.push_str(&words[at..start]);
+        out.push_str(&mark.markdown(&words[start..end]));
+        at = end;
+    }
+    out.push_str(&words[at..]);
+    out
+}
+
 /// A line of text a person can select, as the page drew it: its text, how it was laid out, and where it was drawn,
 /// known once it has been (a line scrolled out of a list may not be).
 pub(super) struct Line {
     id: u128,
     text: String,
-    /// What the line starts with that isn't drawn as text, a code line's indent, which a copy of the whole line keeps.
-    lead: String,
+    written: Written,
     layout: TextLayout,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -106,7 +228,8 @@ fn order_of(lines: &[Line]) -> HashMap<u128, usize> {
 }
 
 /// Where the pointer `at` is among `lines`, keeping to those in the `column` the selection started in: in the line it is
-/// over, else at the end of the last line above it, else at the start of the first.
+/// over, else at the near end of the row of the line it is beside, else at the end of the last line above it, else at the
+/// start of the first.
 fn spot_at(lines: &[Line], at: Point<Pixels>, column: Bounds<Pixels>) -> Option<Spot> {
     let shown: Vec<(&Line, Bounds<Pixels>)> = lines
         .iter()
@@ -116,11 +239,21 @@ fn spot_at(lines: &[Line], at: Point<Pixels>, column: Bounds<Pixels>) -> Option<
     if let Some((line, _)) = shown.iter().find(|(_, bounds)| bounds.contains(&at)) {
         return Some(Spot { id: line.id, at: line.layout.index_for_position(at).unwrap_or_else(|edge| edge) });
     }
+    // Past a line's right edge, its row goes on to its end, also the part of a line that scrolls sideways out of sight.
+    let off = |bounds: &Bounds<Pixels>| (bounds.left() - at.x).max(at.x - bounds.right());
+    let beside = shown.iter().filter(|(_, bounds)| bounds.top() <= at.y && at.y < bounds.bottom());
+    if let Some((line, bounds)) = beside.min_by(|a, b| off(&a.1).partial_cmp(&off(&b.1)).unwrap_or(std::cmp::Ordering::Equal)) {
+        let end = point(if at.x < bounds.left() { -FAR } else { FAR }, at.y);
+        return Some(Spot { id: line.id, at: line.layout.index_for_position(end).unwrap_or_else(|edge| edge) });
+    }
     if let Some((line, _)) = shown.iter().filter(|(_, bounds)| bounds.bottom() <= at.y).max_by(|a, b| a.1.bottom().partial_cmp(&b.1.bottom()).unwrap_or(std::cmp::Ordering::Equal)) {
         return Some(Spot { id: line.id, at: line.text.len() });
     }
     shown.iter().min_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap_or(std::cmp::Ordering::Equal)).map(|(line, _)| Spot { id: line.id, at: 0 })
 }
+
+/// Further sideways than any line is drawn.
+const FAR: Pixels = px(1_000_000.0);
 
 /// Whether a line drawn at `after` is on the same row as one drawn at `before`, to the right of it.
 fn beside(before: Bounds<Pixels>, after: Bounds<Pixels>) -> bool {
@@ -242,7 +375,8 @@ pub(super) fn has_node(nodes: &[Node], id: u128) -> bool {
 
 impl PageView {
     /// The words selected on the page, lines apart on lines of their own, None when there are none. Lines drawn side by
-    /// side, a list item's mark and its words or a table row's cells, are one line, a space apart.
+    /// side, a list item's mark and its words or a table row's cells, are one line, a space apart. Code with words around
+    /// it is Markdown, so it stays code where it is pasted; inside one block it is the code alone, to run.
     pub(crate) fn selected_text(&self) -> Option<String> {
         let selection = self.selection.borrow();
         let selection = selection.as_ref()?;
@@ -252,20 +386,23 @@ impl PageView {
         }
         let lines = self.lines.borrow();
         let order = order_of(&lines.drawing);
-        let parts: Vec<(Option<Bounds<Pixels>>, String)> = lines
+        let parts: Vec<Part> = lines
             .drawing
             .iter()
             .filter_map(|line| {
                 let range = selection.range_in(line.id, line.text.len(), &order)?;
-                let lead = if range.start == 0 { line.lead.as_str() } else { "" };
-                Some((line.bounds.get(), format!("{lead}{}", line.text.get(range)?)))
+                Some((line.bounds.get(), &line.written, line.text.get(range.clone())?, range.start))
             })
             .collect();
-        let mut text = parts.first()?.1.clone();
+        let block = |part: &Part| part.1.code.as_ref().map(|(block, _)| *block);
+        let first = block(parts.first()?);
+        if parts.iter().any(|part| block(part).is_some()) && parts.iter().any(|part| block(part) != first) {
+            return Some(markdown(&parts));
+        }
+        let mut text = plain(&parts[0]);
         for pair in parts.windows(2) {
-            let ((before, _), (after, words)) = (&pair[0], &pair[1]);
-            text.push(if before.zip(*after).is_some_and(|(before, after)| beside(before, after)) { ' ' } else { '\n' });
-            text.push_str(words);
+            text.push(if pair[0].0.zip(pair[1].0).is_some_and(|(before, after)| beside(before, after)) { ' ' } else { '\n' });
+            text.push_str(&plain(&pair[1]));
         }
         Some(text)
     }
@@ -313,7 +450,7 @@ impl PageView {
         let marks = with_selection(with_found(Vec::new(), &text), self.selection_in(id.into(), &text));
         let styled = StyledText::new(text.clone()).with_highlights(marks);
         let layout = styled.layout().clone();
-        self.selectable(id, text, layout, styled.into_any_element(), cx)
+        self.selectable(id.into(), text, Written::default(), layout, styled.into_any_element(), cx)
     }
 
     /// `element`, the line of `text` that `layout` draws, with a press on it starting a selection. A press without a
@@ -322,27 +459,15 @@ impl PageView {
     /// (`drag_selection`), over this line and the ones after or before it.
     pub(super) fn selectable(
         &self,
-        id: u64,
-        text: String,
-        layout: TextLayout,
-        element: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.selectable_after(id.into(), text, String::new(), layout, element, cx)
-    }
-
-    /// `selectable`, for a line drawn after a `lead` that isn't part of its text, which a copy of the whole line keeps.
-    pub(super) fn selectable_after(
-        &self,
         id: u128,
         text: String,
-        lead: String,
+        written: Written,
         layout: TextLayout,
         element: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = Rc::new(Cell::new(None));
-        self.lines.borrow_mut().drawing.push(Line { id, text: text.clone(), lead, layout: layout.clone(), bounds: bounds.clone() });
+        self.lines.borrow_mut().drawing.push(Line { id, text: text.clone(), written, layout: layout.clone(), bounds: bounds.clone() });
         // While the screenshot examples check a frame for what it cuts off, the line says what it drew and where.
         #[cfg(feature = "test-support")]
         let noted = crate::ui::cutoff::watching().then(|| (text.clone(), layout.clone()));

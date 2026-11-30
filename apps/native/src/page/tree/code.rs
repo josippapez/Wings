@@ -18,7 +18,7 @@ pub struct Code {
     /// none, or it isn't a plain name.
     pub language: Option<String>,
     /// `tone: "success"` or `"danger"`: the code is a run of added or removed lines of a diff, drawn as a tinted band in
-    /// place of a card. Another tone is drawn in its colour the same way.
+    /// place of a card. Another tone but `"muted"`, which is a card, is drawn in its colour the same way.
     pub tone: Option<Tone>,
     /// `variant: "band"`: a diff's unchanged lines, drawn flush like a tinted band but untinted, for the same card.
     pub band: bool,
@@ -45,7 +45,8 @@ pub(super) fn parse(id: u64, props: &Map<String, Value>, tone: Option<Tone>) -> 
         id,
         text: text.to_owned(),
         language,
-        tone,
+        // A Markdown quote mutes what it holds, and its code stays a card: as a band it looked like a diff's.
+        tone: tone.filter(|tone| *tone != Tone::Muted),
         band: str_prop(props, "variant") == Some("band"),
         scroll: props.get("scroll").and_then(Value::as_bool).unwrap_or(false),
     }
@@ -103,6 +104,8 @@ mod tests {
             Some(Tone::Danger)
         );
         assert_eq!(parsed(json!({ "code": "x" })).tone, None);
+        let quoted = parse(1, json!({ "code": "x" }).as_object().unwrap(), Some(Tone::Muted));
+        assert_eq!(quoted.tone, None, "code in a quote is a card");
     }
 
     #[test]

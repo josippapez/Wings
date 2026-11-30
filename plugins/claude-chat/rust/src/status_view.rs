@@ -208,6 +208,22 @@ pub fn copy_button(key: &str, label: &str, c: &Chat, on_click: impl Fn() + 'stat
     button("", "ghost", false, on_click).prop("size", "icon-sm").prop("label", label).prop("title", label).child(icon(24, 2.0, paths).prop("size", 14)).key(key)
 }
 
+/// A code block over a line with its language and a Copy button. `key` names it among the page's blocks.
+fn copied_block(key: &str, lang: &str, code: &str, c: &Chat, on_copy: impl Fn() + 'static) -> Node {
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(stack().prop("grow", true).child(muted(if lang.is_empty() { "text" } else { lang }).prop("size", "small").prop("select", false)))
+        .child(copy_button(key, "Copy this code", c, on_copy));
+    stack().prop("gap", "xs").child(head).child(crate::code_view::scrolling_block(key, code, lang)).key(key)
+}
+
+/// A code block inside a quote, which a reply isn't cut at (`parts`): its Copy button copies `code`.
+pub fn inner_code_block(key: String, lang: &str, code: &str, c: &Chat) -> Node {
+    let (copied, text) = (key.clone(), code.to_owned());
+    copied_block(&key, lang, code, c, move || copy(copied.clone(), &text))
+}
+
 /// A reply with its code blocks, each over a line with its language and a Copy button, and a Copy button under the reply
 /// that copies all of it. A reply without code is Markdown as before, with the one button.
 pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
@@ -219,15 +235,7 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
             // Words that name something in Wings, like an issue key, open it there.
             Part::Text(markdown_text) => nodes.push(crate::edits_view::prose(markdown_text, c)),
             Part::Code { lang, text } => {
-                let head = row()
-                    .prop("gap", "s")
-                    .prop("align", "center")
-                    .child(stack().prop("grow", true).child(muted(if lang.is_empty() { "text" } else { lang.as_str() }).prop("size", "small")))
-                    .child(copy_button(&format!("code-{at}-{n}"), "Copy this code", c, {
-                        let n = n;
-                        move || copy_code(at, n)
-                    }));
-                nodes.push(stack().prop("gap", "xs").child(head).child(crate::code_view::scrolling_block(&format!("code-{at}-{n}"), text, lang)).key(format!("code-{at}-{n}")));
+                nodes.push(copied_block(&format!("code-{at}-{n}"), lang, text, c, move || copy_code(at, n)));
                 n += 1;
             }
         }
@@ -320,6 +328,39 @@ mod tests {
         forget_copied("reply-2");
         assert!(label("reply-2").contains("Copy this reply"));
         assert!(!label("reply-2").contains("Copied"));
+    }
+
+    /// Code in a quote had no Copy button.
+    #[test]
+    fn code_in_a_quote_has_a_copy_button_that_copies_what_is_in_it_as_code_outside_one_does() {
+        use std::{cell::RefCell, rc::Rc};
+        use wings_plugin::{host::testing, ui};
+        let copied = Rc::new(RefCell::new(Vec::new()));
+        let seen = copied.clone();
+        testing::answer(move |method, params| {
+            if method == "copyText" {
+                seen.borrow_mut().push(params["text"].clone());
+            }
+            Ok(serde_json::Value::Null)
+        });
+        fn handlers_of(tree: &serde_json::Value, found: &mut Vec<String>) {
+            if tree["props"]["label"] == "Copy this code" {
+                found.extend(tree["props"]["onClick"].as_str().map(str::to_owned));
+            }
+            tree.as_array().or_else(|| tree["children"].as_array()).into_iter().flatten().for_each(|child| handlers_of(child, found));
+        }
+        for said in ["> Paste this:\n>\n> ```sh\n> one --flag\n>\n>   two\n> ```\n> Then wait.", "Before.\n\n```sh\none --flag\n\n  two\n```\nThen wait."] {
+            let (tree, handlers) = ui::export(vec![chat::with(|c| reply(0, said, c))]);
+            let mut buttons = Vec::new();
+            handlers_of(&tree, &mut buttons);
+            assert_eq!(buttons.len(), 1, "{tree}");
+            chat::with(|c| c.session.items = vec![Item::Text(said.into())]);
+            assert!(handlers.call(&buttons[0], &serde_json::Value::Null));
+            testing::settle();
+            assert_eq!(copied.borrow_mut().pop().as_ref().and_then(|text| text.as_str()), Some("one --flag\n\n  two"), "{said}");
+        }
+        chat::with(|c| c.session.items.clear());
+        chat::with(|c| c.session.cmds.copied = None);
     }
 
     #[test]

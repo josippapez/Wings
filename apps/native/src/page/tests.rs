@@ -3685,6 +3685,81 @@ fn a_copy_of_code_lines_keeps_their_indent() {
     assert!(selected.ends_with("\n    let x = 1;"), "{selected:?}");
 }
 
+/// An empty line in a code block copies as an empty line: it was drawn, and copied, as a space.
+#[test]
+fn a_copy_of_code_lines_keeps_an_empty_line_empty() {
+    let (app, mut window) = open(code_page("no-such-language", "one\n\ntwo"));
+    settle(&app, &mut window, |view| view.text().contains("two"));
+    drag(&mut window, point(px(14.0), px(14.0)), point(px(300.0), px(52.0)));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert!(selected.ends_with("\n\ntwo"), "{selected:?}");
+}
+
+/// A long line of a block that scrolls sideways runs on past what shows of it: a drag past the block's edge takes all of
+/// the line, not only as far as the pointer is over the part out of sight.
+#[test]
+fn a_drag_past_the_edge_of_a_block_that_scrolls_sideways_takes_the_whole_line() {
+    let line = "curl -fsSL https://example.com/a/long/path/to/a/script/that/does/not/fit/in/the/block.sh | sh -s -- --every --flag --there --is";
+    let (app, mut window) = open(fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Stack", "props": { "width": 300 }, "children": [
+                { "id": 2, "type": "Code", "props": { "code": line, "scroll": true } }] }] })
+    }));
+    settle(&app, &mut window, |view| view.text().contains("curl"));
+    // Over the part in sight, it takes only as far as the pointer.
+    drag(&mut window, point(px(14.0), px(14.0)), point(px(150.0), px(14.0)));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert!(!selected.is_empty() && selected.len() < 60, "{selected:?}");
+    drag(&mut window, point(px(14.0), px(14.0)), point(px(330.0), px(14.0)));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert!(selected.ends_with("--there --is") && line.ends_with(&selected), "{selected:?}");
+    // And back past its start, all before where the drag began.
+    drag(&mut window, point(px(150.0), px(14.0)), point(px(0.0), px(14.0)));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert!(selected.starts_with("curl"), "{selected:?}");
+}
+
+/// A draft as a chat's reply draws it: a paragraph with bold words and code in it, a list, a block of code under its
+/// language, which can't be selected, and words after it.
+fn draft_page() -> String {
+    let words = |id: usize, pieces: Value| json!({ "id": id, "type": "Text", "props": { "grow": true }, "children": pieces });
+    let bold = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "weight": "strong" }, "children": [text_node(id + 1, text)] });
+    let mono = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "mono": true }, "children": [text_node(id + 1, text)] });
+    let item = |id: usize, mark: &str, said: Value| json!({ "id": id, "type": "Row", "props": { "gap": "s" }, "children": [{ "id": id + 1, "type": "Text", "children": [text_node(id + 2, mark)] }, said] });
+    fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Stack", "props": { "gap": "m" }, "children": [
+            words(10, json!([text_node(11, "Thanks! "), bold(12, "Don't restart"), text_node(14, " it. Type "), mono(15, "reboot"), text_node(17, ".")])),
+            words(20, json!([text_node(21, "Then:")])),
+            item(30, "1.", words(33, json!([text_node(34, "Press "), bold(35, "Enable")]))),
+            item(40, "2.", words(43, json!([text_node(44, "Paste this:")]))),
+            { "id": 50, "type": "Text", "props": { "select": false }, "children": [text_node(51, "sh")] },
+            { "id": 52, "type": "Code", "props": { "code": "clear\n  echo 8 > es_ch\n\ngrep . es_*", "language": "sh", "scroll": true } },
+            words(60, json!([text_node(61, "You want "), mono(62, "es_ch:8")])) ] }] })
+    })
+}
+
+/// A selection over a code block and the words around it copied as plain lines, so pasted it was no code any more.
+#[test]
+fn a_copy_of_code_with_words_around_it_is_markdown_and_one_inside_a_block_is_the_code() {
+    let (app, mut window) = open(draft_page());
+    settle(&app, &mut window, |view| view.text().contains("You want"));
+    let at = |window: &View, words: &str| window.read(|view, _| view.line_bounds(words)).unwrap_or_else(|| panic!("{words} wasn't drawn"));
+    let (first, last) = (at(&window, "Thanks"), at(&window, "You want"));
+    drag(&mut window, point(first.left(), first.center().y), point(last.right() - px(1.0), last.center().y));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert_eq!(selected, "Thanks! **Don't restart** it. Type `reboot`.\n\nThen:\n1. Press **Enable**\n2. Paste this:\n```sh\nclear\n  echo 8 > es_ch\n\ngrep . es_*\n```\nYou want `es_ch:8`");
+    // Inside the block, the code to run.
+    let (first, last) = (at(&window, "clear"), at(&window, "grep"));
+    drag(&mut window, point(first.left(), first.center().y), point(last.right() - px(1.0), last.center().y));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert_eq!(selected, "clear\n  echo 8 > es_ch\n\ngrep . es_*");
+    // And words without code stay plain.
+    let (first, last) = (at(&window, "Thanks"), at(&window, "Then"));
+    drag(&mut window, point(first.left(), first.center().y), point(last.right() - px(1.0), last.center().y));
+    let selected = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert_eq!(selected, "Thanks! Don't restart it. Type reboot.\nThen:");
+}
+
 /// A stack with `onContextMenu` of two 40 point blocks and a `Code`, over a line that says what the page heard.
 fn context_menu_page() -> String {
     let mut heard = "nothing".to_owned();
