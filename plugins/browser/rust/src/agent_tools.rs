@@ -316,7 +316,12 @@ fn op_for(tool: &str, input: &Value) -> Result<(Value, u32), String> {
         "type" => (op("type", &["text", "ref", "submit"]), OP_MS),
         "press" => (op("press", &["key", "ref", "count"]), OP_MS),
         "performance" => (op("performance", &["reload"]), OP_MS),
-        "styles" => (op("styles", &["ref", "properties"]), OP_MS),
+        "styles" => {
+            if has("ref") == has("selector") {
+                return Err("styles takes a ref or a selector, and not both.".into());
+            }
+            (op("styles", &["ref", "selector", "properties"]), OP_MS)
+        }
         "emulate" => {
             let real = input["preset"] == "real";
             let (mut set, size) = (input.as_object().cloned().unwrap_or_default(), if real { None } else { size_of(input)? });
@@ -1218,6 +1223,16 @@ mod tests {
         assert!(instructions.contains("own tab group") && instructions.contains("new_tab") && instructions.contains("browser__tabs"), "{instructions}");
     }
 
+    /// A heading or a paragraph has no ref, so its styles couldn't be read.
+    #[test]
+    fn styles_take_a_ref_or_a_selector() {
+        assert_eq!(op_for("styles", &json!({ "selector": "main h1" })).unwrap().0, json!({ "op": "styles", "ref": null, "selector": "main h1", "properties": null }));
+        assert_eq!(op_for("styles", &json!({ "ref": "e4" })).unwrap().0["ref"], "e4");
+        for bad in [json!({}), json!({ "ref": "e4", "selector": "h1" })] {
+            assert!(op_for("styles", &bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn upload_takes_a_ref_or_a_selector_and_paths_or_inline_files_and_sends_them_on_unchanged() {
         let inline = json!({ "name": "a.png", "data": "AAAA" });
@@ -1319,7 +1334,7 @@ mod tests {
             }
         }
         // A tool is checked against its schema before it runs, which knows no null and no list of types.
-        for (tool, sample) in [("emulate", json!({ "colorScheme": "real", "viewport": { "width": 400, "height": 800 }, "cpu": 4, "network": "slow-3g", "preset": "phone" })), ("press", json!({ "key": ["Tab", "Enter"] })), ("click", json!({ "x": 1, "y": 2.5, "modifiers": ["Meta"] })), ("fill", json!({ "fields": [{ "ref": "e1", "checked": true }] })), ("screenshot", json!({ "clip": { "x": 0, "y": 0, "width": 5, "height": 5 } })), ("wait_for", json!({ "settle": true })), ("styles", json!({ "ref": "e1", "properties": ["margin-top"] }))] {
+        for (tool, sample) in [("styles", json!({ "selector": "main h1" })), ("emulate", json!({ "colorScheme": "real", "viewport": { "width": 400, "height": 800 }, "cpu": 4, "network": "slow-3g", "preset": "phone" })), ("press", json!({ "key": ["Tab", "Enter"] })), ("click", json!({ "x": 1, "y": 2.5, "modifiers": ["Meta"] })), ("fill", json!({ "fields": [{ "ref": "e1", "checked": true }] })), ("screenshot", json!({ "clip": { "x": 0, "y": 0, "width": 5, "height": 5 } })), ("wait_for", json!({ "settle": true })), ("styles", json!({ "ref": "e1", "properties": ["margin-top"] }))] {
             assert_eq!(wings_plugin::tools::check(&find(tool)["inputSchema"], &sample, "", tool), Ok(()), "{tool}");
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));

@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "minWingsVersion": "0.2.143",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -939,7 +939,7 @@
       },
       {
         "name": "styles",
-        "description": "Says why an element looks as it does: its computed styles and the CSS rules that match it, strongest first, with their file and line, media queries and layers, and which declarations another overrides. Chromium engine only.",
+        "description": "Says why an element looks as it does: its computed styles and the CSS rules that match it, strongest first, with their file and line, media queries and layers, and which declarations another overrides. Give a ref, or a selector for what has no ref, like a heading or a paragraph. Chromium engine only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -948,6 +948,12 @@
               "description": "A ref like e12 from browser__snapshot.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "selector": {
+              "type": "string",
+              "description": "Instead of a ref: a CSS selector that matches one element.",
+              "minLength": 1,
+              "maxLength": 500
             },
             "properties": {
               "type": "array",
@@ -958,10 +964,7 @@
               "maxItems": 40,
               "description": "More computed properties to list."
             }
-          },
-          "required": [
-            "ref"
-          ]
+          }
         }
       },
       {

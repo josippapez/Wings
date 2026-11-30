@@ -826,7 +826,14 @@ pub async fn run(op: Value) -> Result<Value, String> {
         "press" => and_then(&tab, &key, press(&tab, &op)).await,
         "select" => and_then(&tab, &key, helper(&tab, "select", &[string("ref")?, op["values"].clone()])).await,
         "performance" => performance(&tab, &op).await,
-        "styles" => command(&tab, |token| json!({ "action": "styles", "ref": op["ref"], "properties": op["properties"], "token": token })).await,
+        "styles" => {
+            // Text and other parts the snapshot gives no ref get one from a selector.
+            let reference = match op["selector"].as_str() {
+                Some(selector) => helper(&tab, "refOf", &[json!(selector)]).await?,
+                None => op["ref"].clone(),
+            };
+            command(&tab, |token| json!({ "action": "styles", "ref": reference, "properties": op["properties"], "token": token })).await
+        }
         "emulate" if key.is_empty() => Err("emulate is for an agent's own tab, not the person's.".into()),
         "emulate" => {
             let now = command(&tab, |token| json!({ "action": "emulate", "set": op["set"], "token": token })).await;

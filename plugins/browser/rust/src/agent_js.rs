@@ -209,6 +209,12 @@ const HELPER: &str = r#"var w = window.__wingsAgent && window.__wingsAgent.v ===
     v: V,
     snapshot: snapshot,
     element: get,
+    // The ref of the one element a CSS selector matches, for a tool that takes a ref: text and other parts the snapshot gives none.
+    refOf: function (selector) {
+      var found = document.querySelectorAll(selector);
+      if (found.length !== 1) throw new Error(found.length ? found.length + ' elements match ' + selector + ': use one that matches exactly one.' : 'Nothing in the page matches ' + selector + '.');
+      return ref(found[0]);
+    },
     describe: function (e) { return { role: role(e), name: name(e), secret: secret(e) }; },
     // Whether all that `wait_for` was given holds.
     has: function (q) {
@@ -347,7 +353,9 @@ const HELPER: &str = r#"var w = window.__wingsAgent && window.__wingsAgent.v ===
         all.forEach(function (o) { if (o) o.disconnect(); });
         var ms = function (n) { return n == null ? null : Math.round(n); }, nav = performance.getEntriesByType('navigation')[0] || {}, res = performance.getEntriesByType('resource'), g = function (k) { return got[k] || []; };
         var lcp = g('largest-contentful-paint').pop(), fcp = g('paint').find(function (p) { return p.name === 'first-contentful-paint'; }), shifts = g('layout-shift').filter(function (s) { return !s.hadRecentInput; }), slow = g('event').filter(function (e) { return e.interactionId; }).sort(function (a, b) { return b.duration - a.duration; })[0], long = g('longtask'), kind = {};
-        res.forEach(function (r) { var k = kind[r.initiatorType] = kind[r.initiatorType] || { count: 0, bytes: 0 }; k.count++; k.bytes += r.transferSize || 0; });
+        // What a request is, by what came back rather than what asked for it: a stylesheet was once counted as "other".
+        var type = function (r) { var t = r.contentType || ''; return /^(fetch|xmlhttprequest|beacon)$/.test(r.initiatorType) ? 'fetch' : /css/.test(t) ? 'css' : /javascript|ecmascript/.test(t) ? 'script' : /^image\//.test(t) ? 'image' : /^font\/|woff|opentype|truetype/.test(t) ? 'font' : /html/.test(t) ? 'document' : r.initiatorType || 'other'; };
+        res.forEach(function (r) { var k = kind[type(r)] = kind[type(r)] || { count: 0, bytes: 0 }; k.count++; k.bytes += r.transferSize || 0; });
         var row = function (r) { return { url: r.name.slice(0, 200), ms: ms(r.duration), bytes: r.transferSize, startedAt: ms(r.startTime) }; };
         return {
           url: location.href, ttfbMs: ms(nav.responseStart), domContentLoadedMs: ms(nav.domContentLoadedEventEnd), loadMs: ms(nav.loadEventEnd), fcpMs: fcp ? ms(fcp.startTime) : null,
@@ -423,7 +431,7 @@ mod tests {
             // Brackets in the regexes and strings are few and paired, so the counts match.
             assert_eq!(HELPER.matches(open).count(), HELPER.matches(close).count(), "{open}{close}");
         }
-        for func in ["snapshot:", "element:", "describe:", "has:", "click:", "context:", "fill:", "now:", "checked:", "type:", "press:", "hover:", "select:", "scroll:", "drag:", "locate:", "point:", "area:", "focus_all:", "focus:", "focused:", "no_menu:", "vitals:"] {
+        for func in ["snapshot:", "element:", "describe:", "has:", "click:", "context:", "fill:", "now:", "checked:", "type:", "press:", "hover:", "select:", "scroll:", "drag:", "locate:", "point:", "area:", "focus_all:", "focus:", "focused:", "no_menu:", "vitals:", "refOf:"] {
             assert!(HELPER.contains(&format!("\n    {func}")), "{func}");
         }
         // It runs in an isolated world and leaves one global, and nothing in it loads or sends anything.
@@ -543,7 +551,15 @@ mod tests {
             step('select click', function () { return w.click(ref('Kind')); });
             step('box', function () { return w.scroll({ ref: ref('Deep'), to: 'bottom' }); });
             step('has', function () { return [w.has({ text: 'frame  BUTTON' }), w.has({ gone: 'Orders' }), w.has({ selector: '#nope', state: 'hidden' }), w.has({ selector: '#off', state: 'visible' }), w.has({ text: 'Shadow button' })]; });
-            var p = document.createElement('pre'); p.id = 'out'; p.textContent = JSON.stringify(out); document.body.appendChild(p);"#;
+            step('ref of', function () { return w.element(w.refOf('#card h3')).tagName; });
+            step('ref of many', function () { return w.refOf('#card h3, #card button'); });
+            step('ref of none', function () { return w.refOf('#nope'); });
+            // Requests by what they are, whatever asked for them: Wings' Chromium once said "other" for a linked stylesheet.
+            var real = performance.getEntriesByType.bind(performance), sent = function (by, type) { return { name: 'x', initiatorType: by, contentType: type, transferSize: 1, duration: 1, startTime: 1 }; };
+            performance.getEntriesByType = function (t) { return t === 'resource' ? [sent('other', 'text/css'), sent('link', 'text/css'), sent('css', 'font/woff2'), sent('fetch', 'application/json'), sent('script', 'text/javascript'), sent('img', '')] : real(t); };
+            w.vitals().then(function (v) { out.kinds = v.requests.byType; }, function (x) { out.kinds = 'ERR ' + x.message; }).then(function () {
+                var p = document.createElement('pre'); p.id = 'out'; p.textContent = JSON.stringify(out); document.body.appendChild(p);
+            });"#;
         let dir = std::env::temp_dir().join(format!("wings-helper-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let page = dir.join("page.html");
@@ -589,5 +605,9 @@ mod tests {
         assert!(text("select click").contains("is a select, whose menu only the person can use"));
         assert!(text("box").ends_with("its end"), "{}", text("box"));
         assert_eq!(out["has"], json!([true, false, true, true, true]));
+        assert_eq!(text("ref of"), "H3");
+        assert!(text("ref of many").starts_with("ERR 2 elements match") && text("ref of none").starts_with("ERR Nothing in the page matches #nope"), "{} {}", text("ref of many"), text("ref of none"));
+        let kinds: Vec<(String, u64)> = out["kinds"].as_object().unwrap().iter().map(|(kind, k)| (kind.clone(), k["count"].as_u64().unwrap())).collect();
+        assert_eq!(kinds, [("css".into(), 2), ("fetch".into(), 1), ("font".into(), 1), ("img".into(), 1), ("script".into(), 1)], "{}", out["kinds"]);
     }
 }
