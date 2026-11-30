@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.139 · 2026-11-30
+
+- **Letting agents use a site opens that site only**: a sign-in with it on another site, like "Continue with", opened the other site too. That site now asks on its own, and so does one reached by a link.
+- **Clear browsing data no longer empties the list of sites agents ask about**: in 0.2.138 it could while a sign-in was still there. A site opens to agents with its switch in Browser settings or when you answer their ask.
+- **Turning off continuing by itself stops a chat that waits on it** (Claude chat 0.59.1).
+- **A work item with a crafted comment no longer ends its page** (Work item 0.14.1).
+
 ## 0.2.138 · 2026-11-29
 
 - **Agents ask before they use a site you imported sign-ins for** (Browser 0.7.0): an agent kept out of a site asks you in a dialog that names the site, the agent and why. Allow lets agents use that site signed in as you, and Browser settings lists every such site with a switch. Opening an address from a blocked site no longer blocks it too, and Clear browsing data empties the list.
