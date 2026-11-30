@@ -68,22 +68,29 @@ impl Workspace {
                 .id("agents")
                 .role(Role::List)
                 .aria_label("Agents")
-                .flex_none()
+                // As tall as its rows while they fit. Over that it gives way before the projects do (`project_list`),
+                // down to its heading, and its rows scroll.
+                .min_h(scale.px(18.0) + px(14.0))
+                .map(|mut section| {
+                    section.style().flex_shrink = Some(100.0);
+                    section
+                })
                 .flex()
                 .flex_col()
-                .gap(px(1.0))
                 // The desktop's `mx-2 border-t pt-2`: the line stops 8px short of each side.
                 .mx(px(8.0))
                 .pt(px(8.0))
                 .border_t_1()
                 .border_color(rgba(HAIRLINE))
+                .children(crate::ui::spot(|| "agents-section".into()))
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .justify_between()
                         .px(px(8.0))
-                        .pb(px(4.0))
+                        .pb(px(5.0))
                         .line_height(scale.px(18.0))
                         .text_size(scale.px(12.0))
                         .font_weight(FontWeight::MEDIUM)
@@ -91,7 +98,16 @@ impl Workspace {
                         .child("Agents")
                         .child(count.to_string()),
                 )
-                .children(rows)
+                .child(
+                    div()
+                        .id("agent-rows")
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
                 .into_any_element(),
         )
     }
@@ -103,20 +119,39 @@ impl Workspace {
         focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = Scale::of(cx);
-        let name = agent
-            .name
-            .clone()
-            .unwrap_or_else(|| agents::label(agent.kind).into());
-        // A one-off terminal's agent is in no project: its row names the folder the terminal is in, as its sidebar row does.
-        let project = match at {
+        self.agent_entry(at, agent, focused, Shape::Row, cx)
+    }
+
+    /// The project an agent runs in, as its row names it. A one-off terminal's agent is in no project: it names the
+    /// folder the terminal is in, as its sidebar row does.
+    pub(super) fn agent_project(&self, at: At, agent: &Agent, cx: &mut Context<Self>) -> String {
+        match at {
             At::Pane(_) => self
                 .projects
                 .iter()
                 .find(|p| p.path.as_os_str() == agent.space_id.as_str())
                 .map_or_else(|| agent.space_id.clone(), |p| p.name.clone()),
             At::Loose(key) => self.loose_terminal(key).map_or_else(|| "~".to_owned(), |quick| quick.title(cx)),
-        };
+        }
+    }
+
+    /// An agent as a row of the Agents section, or as a card of the Sessions list: the same button, label, clicks and
+    /// menu, with the lines inside it laid out as `shape` says.
+    pub(super) fn agent_entry(
+        &self,
+        at: At,
+        agent: &Agent,
+        focused: bool,
+        shape: Shape,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = Scale::of(cx);
+        let card = shape == Shape::Card;
+        let name = agent
+            .name
+            .clone()
+            .unwrap_or_else(|| agents::label(agent.kind).into());
+        let project = self.agent_project(at, agent, cx);
         let blocked = agent.state == AgentState::Blocked;
         let key = match at { At::Pane(pane) => AgentKey::Pane(pane), At::Loose(key) => AgentKey::Loose(key) };
         let unread = self.agent_unread(key, agent.state);
@@ -143,7 +178,22 @@ impl Workspace {
         if let Some(summary) = &agent.summary {
             label.push_str(&format!(". {summary}"));
         }
-        div()
+        let since = agent.state_since.or((agent.started_at > 0).then_some(agent.started_at));
+        let line2 = match at {
+            At::Pane(_) => self.card_place(&project, Some(std::path::Path::new(&agent.space_id))),
+            At::Loose(_) => project.clone(),
+        };
+        let line3 = match agent.state {
+            AgentState::Blocked => agent.waiting_for.clone().or_else(|| agent.summary.clone()),
+            AgentState::Working => agent.summary.clone(),
+            _ => None,
+        };
+        let name_text = crate::ui::behaviors::cut_text("name", name)
+            .min_w_0().flex_1()
+            .text_size(scale.px(13.0))
+            .font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM })
+            .when(unread, |name| name.children(crate::ui::spot(move || format!("agent-unread:{id}"))));
+        let row = div()
             .id(("agent", id))
             .role(Role::Button)
             .aria_label(label)
@@ -153,9 +203,9 @@ impl Workspace {
             .items_center()
             .gap(px(10.0))
             .px(px(8.0))
-            .py(px(6.0))
+            .py(px(if card { 8.0 } else { 6.0 }))
             .border_1()
-            .border_color(rgba(0))
+            .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
             .when(focused, |row| row.bg(rgba(SIDEBAR_ACCENT)))
@@ -178,17 +228,24 @@ impl Workspace {
                     }),
                 )
             })
-            .child(
+            ;
+        let kind = glyph(agent.kind);
+        if card {
+            let age = agent_metadata(scale, format!("agent-age-{id}"), None, since);
+            let spot = summary_spot.clone();
+            return row.child(super::sidebar::card(scale, super::sidebar::CardParts {
+                glyph: kind, name: name_text.into_any_element(), age: age.into_any_element(), state: agent.state, slot, line2,
+                line3: line3.map(|text| (text, spot)),
+            })).into_any_element();
+        }
+        row.child(
                 div()
                     .size(px(16.0))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child({
-                        let (glyph, color) = glyph(agent.kind);
-                        icon(glyph, 14.0, color)
-                    }),
+                    .child(icon(kind.0, 14.0, kind.1)),
             )
             .child(
                 div()
@@ -201,14 +258,8 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(
-                                crate::ui::behaviors::cut_text("name", name)
-                                    .min_w_0().flex_1()
-                                    .text_size(scale.px(13.0))
-                                    .font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                                    .when(unread, |name| name.children(crate::ui::spot(move || format!("agent-unread:{id}")))),
-                             )
-                            .child(agent_metadata(scale, format!("agent-age-{id}"), model, agent.state_since.or((agent.started_at > 0).then_some(agent.started_at)))),
+                            .child(name_text)
+                            .child(agent_metadata(scale, format!("agent-age-{id}"), model, since)),
                     )
                     .child(
                         div()
@@ -271,12 +322,29 @@ impl Workspace {
         state: AgentState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = Scale::of(cx);
-        let project = self
-            .projects
+        self.tab_agent_entry(path, tab, agent, state, Shape::Row, cx)
+    }
+
+    /// The name of the project at `path`, as the tab agents' rows say it.
+    pub(super) fn tab_agent_project(&self, path: &std::path::Path) -> String {
+        self.projects
             .iter()
             .find(|p| p.path == path)
-            .map_or_else(|| path.to_string_lossy().into_owned(), |p| p.name.clone());
+            .map_or_else(|| path.to_string_lossy().into_owned(), |p| p.name.clone())
+    }
+
+    pub(super) fn tab_agent_entry(
+        &self,
+        path: PathBuf,
+        tab: usize,
+        agent: TabAgent,
+        state: AgentState,
+        shape: Shape,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = Scale::of(cx);
+        let card = shape == Shape::Card;
+        let project = self.tab_agent_project(&path);
         let shown = self.active == Active::Plugin(tab) && self.config.project == path;
         let blocked = state == AgentState::Blocked;
         let unread = self.agent_unread(AgentKey::Tab(tab), state);
@@ -287,7 +355,11 @@ impl Workspace {
             None => format!("{}, {project}, {status}", agent.name),
         };
         let (glyph, color) = glyph(AgentKind::Claude);
-        div()
+        let name_text = crate::ui::behaviors::cut_text("name", agent.name).min_w_0().flex_1().text_size(scale.px(13.0))
+            .font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM })
+            .when(unread, |name| name.children(crate::ui::spot(move || format!("tab-agent-unread:{tab}"))));
+        let line2 = self.card_place(&project, Some(&path));
+        let row = div()
             .id(("tab-agent", tab))
             .role(Role::Button)
             .aria_label(label)
@@ -296,9 +368,9 @@ impl Workspace {
             .items_center()
             .gap(px(10.0))
             .px(px(8.0))
-            .py(px(6.0))
+            .py(px(if card { 8.0 } else { 6.0 }))
             .border_1()
-            .border_color(rgba(0))
+            .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
             .when(shown, |row| row.bg(rgba(SIDEBAR_ACCENT)))
@@ -311,7 +383,19 @@ impl Workspace {
                 this.show(Active::Plugin(tab), window, cx);
                 cx.notify_workspace();
             }))
-            .child(
+            ;
+        if card {
+            let line3 = match state {
+                AgentState::Working | AgentState::Blocked => agent.summary,
+                _ => None,
+            };
+            let age = agent_metadata(scale, format!("tab-agent-age-{tab}"), None, self.tab_agent_since(tab));
+            return row.child(super::sidebar::card(scale, super::sidebar::CardParts {
+                glyph: (glyph, color), name: name_text.into_any_element(), age: age.into_any_element(), state, slot: format!("tab-agent-{tab}"), line2,
+                line3: line3.map(|text| (text, format!("tab-agent-summary:{tab}"))),
+            })).into_any_element();
+        }
+        row.child(
                 div()
                     .size(px(16.0))
                     .flex_none()
@@ -327,9 +411,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .child(div().flex().items_center().gap(px(6.0))
-                        .child(crate::ui::behaviors::cut_text("name", agent.name).min_w_0().flex_1().text_size(scale.px(13.0))
-                            .font_weight(if unread { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                            .when(unread, |name| name.children(crate::ui::spot(move || format!("tab-agent-unread:{tab}")))))
+                        .child(name_text)
                         .child(agent_metadata(scale, format!("tab-agent-age-{tab}"), model, self.tab_agent_since(tab))))
                     .child(
                         div()
@@ -461,6 +543,17 @@ impl Workspace {
         focused: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.pending_entry(row, focused, Shape::Row, cx)
+    }
+
+    /// `pending_row`, or in the Sessions list a slim one-line row: its icon, name and project.
+    pub(super) fn pending_entry(
+        &self,
+        row: PendingAgent,
+        focused: Option<usize>,
+        shape: Shape,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let scale = Scale::of(cx);
         let PendingAgent {
             pane,
@@ -483,7 +576,8 @@ impl Workspace {
             }
         };
         let resuming = phase == Phase::Resuming;
-        div()
+        let slim = shape == Shape::Card;
+        let row = div()
             .id(("agent", pane))
             .role(Role::Button)
             .aria_label(format!("{name}, {project}, {status}"))
@@ -491,7 +585,7 @@ impl Workspace {
             .items_center()
             .gap(px(10.0))
             .px(px(8.0))
-            .py(px(6.0))
+            .py(px(if slim { 4.0 } else { 6.0 }))
             .border_1()
             .border_color(rgba(0))
             .rounded(px(theme::RADIUS))
@@ -503,7 +597,31 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go_to_pane(path.clone(), pane, window, cx)
             }))
-            .child(
+            ;
+        if slim {
+            return row
+                .children(crate::ui::spot(move || format!("earlier-row:{pane}")))
+                .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(icon(glyph, 14.0, color)))
+                .child(
+                    crate::ui::behaviors::cut_text("name", name)
+                        .min_w_0()
+                        .flex_1()
+                        .text_size(scale.px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(!resuming, |name| name.text_color(rgb(theme::muted_foreground()))),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(relative(0.4))
+                        .truncate()
+                        .text_size(scale.px(11.0))
+                        .text_color(rgb(theme::muted_foreground()))
+                        .child(project),
+                )
+                .into_any_element();
+        }
+        row.child(
                 div()
                     .size(px(16.0))
                     .flex_none()
@@ -634,7 +752,7 @@ fn agent_metadata(scale: Scale, name: String, model: Option<String>, since: Opti
         .children(model.map(|model| crate::ui::behaviors::cut_text("model", model).max_w(scale.px(58.0))))
         .children(since.map(|since| {
             let said = move || -> SharedString { age(since, now_ms()).into() };
-            div().relative().w(scale.px(28.0)).h(scale.px(16.0))
+            div().relative().w(scale.px(28.0)).h(scale.px(16.0)).text_right()
                 .child(div().text_color(gpui::transparent_black()).child(said()))
                 .child(crate::ui::count_slot(name, said))
         }))
@@ -663,9 +781,16 @@ fn glyph(kind: AgentKind) -> (Icon, u32) {
     }
 }
 
+/// How an agent is drawn: a row of the Agents section, or a card of the Sessions list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+    Row,
+    Card,
+}
+
 /// Where an agent row's agent runs: a pane of a project's tab, or one of the sidebar's one-off terminals by its key.
 #[derive(Clone, Copy)]
-enum At {
+pub(super) enum At {
     Pane(usize),
     Loose(usize),
 }

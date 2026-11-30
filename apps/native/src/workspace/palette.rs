@@ -19,7 +19,7 @@ use crate::{
         IncreaseFontSize, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenHistory,
         OpenProjectInEditor, OpenSettings, PaletteFirst, PaletteLast, PaletteNext, PalettePrevious,
         PreviousTab, ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleQuickTerminal,
-        TogglePerformanceReadout, ToggleSidebar, ZoomPane,
+        TogglePerformanceReadout, ToggleSidebar, ZoomPane, SidebarProjects, SidebarSessions,
     },
     agents::{self, AgentState},
     icons::{Icon, icon},
@@ -340,6 +340,8 @@ impl Workspace {
             ("Focus Pane Above", "Pane", Rc::new(FocusUp), terminal),
             ("Focus Pane Below", "Pane", Rc::new(FocusDown), terminal),
             ("Toggle Sidebar", "View", Rc::new(ToggleSidebar), true),
+            ("Sidebar: Sessions", "View", Rc::new(SidebarSessions), true),
+            ("Sidebar: Projects", "View", Rc::new(SidebarProjects), true),
             ("Find in Pane", "View", Rc::new(Find), terminal),
             ("Past Sessions", "View", Rc::new(OpenHistory), true),
             (

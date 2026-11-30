@@ -38,12 +38,33 @@ impl Workspace {
     }
 }
 
+/// How agents not placed yet compare: by when their process started, then by kind and number.
+pub(super) fn creation(key: AgentKey, started: u64) -> (u64, u8, usize) {
+    match key {
+        AgentKey::Pane(id) => (started, 0, id),
+        AgentKey::Loose(id) => (started, 1, id),
+        AgentKey::Tab(id) => (started, 2, id),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Activity {
     seen_agents: HashSet<AgentKey>,
     seen_projects: HashSet<AgentKey>,
     tab_since: HashMap<usize, (AgentState, u64)>,
     completions: HashMap<AgentKey, (u64, Option<u64>, Option<String>)>,
+    /// Where each agent stands in the Sessions list, set when it is first seen and only changed by a new process.
+    order: HashMap<AgentKey, Placed>,
+    next_order: u64,
+}
+
+/// An agent's place in the Sessions list: when its process started (0 for a tab's), its turn in the order they were
+/// first seen, and the time of day it was first seen at or started, for Group by date.
+#[derive(Clone, Copy)]
+pub(super) struct Placed {
+    pub(super) started: u64,
+    pub(super) seq: u64,
+    pub(super) at: u64,
 }
 
 impl Workspace {
@@ -84,6 +105,7 @@ impl Workspace {
     /// State changes, not elapsed time, clear the acknowledgements for a new turn.
     pub(in crate::workspace) fn sync_sidebar_activity(&mut self) {
         let tabs = self.tab_agents();
+        self.place_sessions(&tabs);
         let activity = &mut self.side.activity;
         let live: HashSet<_> = self.agents.iter().map(|(pane, _)| AgentKey::Pane(*pane))
             .chain(self.loose_agents.iter().map(|(key, _)| AgentKey::Loose(*key))).collect();
@@ -133,6 +155,27 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// Gives every agent that has no place yet, or whose process is a new one, the next turn. Those found together
+    /// take theirs in the order they started, so the list is the same whichever scan found them.
+    fn place_sessions(&mut self, tabs: &[(std::path::PathBuf, usize, crate::page::plugin::TabAgent)]) {
+        let mut found: Vec<(AgentKey, u64)> = self.agents.iter().map(|(pane, agent)| (AgentKey::Pane(*pane), agent.started_at))
+            .chain(self.loose_agents.iter().map(|(key, agent)| (AgentKey::Loose(*key), agent.started_at)))
+            .chain(tabs.iter().map(|(_, tab, _)| (AgentKey::Tab(*tab), 0)))
+            .filter(|(key, started)| self.side.activity.order.get(key).is_none_or(|placed| placed.started != *started))
+            .collect();
+        found.sort_by_key(|(key, started)| creation(*key, *started));
+        let now = super::now_ms();
+        let activity = &mut self.side.activity;
+        for (key, started) in found {
+            activity.order.insert(key, Placed { started, seq: activity.next_order, at: if started > 0 { started } else { now } });
+            activity.next_order += 1;
+        }
+    }
+
+    pub(super) fn placed(&self, key: AgentKey) -> Option<Placed> {
+        self.side.activity.order.get(&key).copied()
     }
 
     pub(in crate::workspace) fn tab_agent_since(&self, tab: usize) -> Option<u64> {

@@ -123,7 +123,7 @@ impl Workspace {
     /// A menu or a question of the sidebar is open: they sit outside the panel, so the pointer leaving it for them
     /// mustn't hide it.
     fn peek_holds(&self) -> bool {
-        self.side.sort_menu || self.side.removing.is_some()
+        self.side.sort_menu || self.side.style_menu.is_some() || self.side.removing.is_some()
     }
 
     /// Runs `change` on the peek after `after`, unless the pointer moved on and that was replaced.

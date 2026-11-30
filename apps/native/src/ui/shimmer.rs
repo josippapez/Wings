@@ -67,6 +67,7 @@ impl live::Draw for Line {
             .size_full()
             .whitespace_nowrap()
             .text_color(style.color.opacity(opacity))
+            .when(style.text_align == gpui::TextAlign::Right, |line| line.text_right())
             .child((self.words)())
             .into_any_element()
     }

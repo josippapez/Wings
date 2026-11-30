@@ -105,7 +105,7 @@ use crate::{
         FocusRight, FocusUp, GoBack, GoForward, IncreaseFontSize, Minimize, MoveTabLeft,
         MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
         ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleFullScreen, TogglePalette,
-        ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar, Zoom, ZoomPane,
+        ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar, Zoom, ZoomPane, SidebarProjects, SidebarSessions,
     },
     agents::{Agent, PaneInfo},
     host::Config,
@@ -1322,6 +1322,8 @@ impl Render for Workspace {
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
             .on_action(
+            .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
+            .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
                 cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),
             )
             .on_action(

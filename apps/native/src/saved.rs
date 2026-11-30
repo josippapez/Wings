@@ -319,6 +319,18 @@ pub struct Settings {
     /// Whether the sidebar's "Older" group is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_open: Option<bool>,
+    /// `projects` or `sessions`: how the sidebar lists its work. Absent is `projects`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_style: Option<String>,
+    /// How the Sessions sidebar groups its list: `none`, `status`, `project` or `date`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_group: Option<String>,
+    /// Whether the Sessions sidebar's "Earlier" group is open. Absent is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_earlier_open: Option<bool>,
+    /// Whether the Sessions sidebar's "Projects" part is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions_projects_open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_show_idle: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

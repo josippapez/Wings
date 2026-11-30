@@ -479,6 +479,10 @@ fn scenes() {
     if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish")) {
         return sidebar(&mut cx, &config, &out);
     }
+    // `-- <out-dir> sidebar-sessions` renders only the Sessions style of the sidebar beside the Projects style.
+    if std::env::args().nth(2).as_deref() == Some("sidebar-sessions") {
+        return sidebar_sessions(&mut cx, &config, &out);
+    }
     // `-- <out-dir> tab-drag` renders only dragging a tab along the title bar.
     if std::env::args().nth(2).as_deref() == Some("tab-drag") {
         return tab_drag(&mut cx, &config, &out);

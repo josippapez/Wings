@@ -33,6 +33,8 @@ actions!(
         Copy,
         Paste,
         ToggleSidebar,
+        SidebarProjects,
+        SidebarSessions,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,

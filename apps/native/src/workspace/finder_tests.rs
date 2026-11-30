@@ -127,7 +127,7 @@ fn typing_in_the_palette_draws_the_window_and_none_of_its_pieces() {
     let mut counts = crate::ui::readout::Readout::new();
     counts.begin_measure().unwrap();
     counts.restart_measure().unwrap();
-    window.simulate_input("sidebar");
+    window.simulate_input("toggle sidebar");
     window.simulate_keystroke("down");
     window.simulate_keystroke("up");
     let renders = counts.end_measure().unwrap().renders;
@@ -143,7 +143,7 @@ fn the_palette_opens_by_its_shortcut_filters_and_runs_a_command_by_keyboard() {
     press(&mut window, "k");
     assert!(window.read(|w, _| w.palette.is_some()));
     // Typed words reach the search field, which has the keys.
-    window.simulate_input("sidebar");
+    window.simulate_input("toggle sidebar");
     assert_eq!(
         titles(&window).first().map(String::as_str),
         Some("Toggle Sidebar")

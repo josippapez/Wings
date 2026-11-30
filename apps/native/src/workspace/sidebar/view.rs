@@ -31,10 +31,13 @@ use crate::workspace::{
 };
 
 use super::{
-    MIN_WIDTH, now_ms,
+    MIN_WIDTH, SidebarStyle, now_ms,
     text::{Scale, text_size},
     order::{self, Context as OrderBy, Ordered, Sort},
 };
+
+/// How many project rows a long Agents section leaves in view.
+const ROWS_KEPT: usize = 4;
 
 impl Workspace {
     pub(in crate::workspace) fn current_project_group(&self, index: usize) -> bool {
@@ -116,10 +119,15 @@ impl Workspace {
             // The desktop's `nav px-2 pb-2` and its Terminals, the Projects heading, the list, the sections under it,
             // then Settings in `mx-2 mt-1` above the sidebar's `pb-2`.
             .children(self.sidebar_nav(cx))
-            .child(self.projects_header(cx))
-            .child(self.project_list(cx))
+            .children(match self.side.style {
+                SidebarStyle::Projects => vec![self.projects_header(cx), self.project_list(cx)],
+                SidebarStyle::Sessions => self.sessions_parts(cx),
+            })
             .children(self.plugin_list(cx))
-            .children(self.agent_list(cx))
+            .children(match self.side.style {
+                SidebarStyle::Projects => self.agent_list(cx),
+                SidebarStyle::Sessions => None,
+            })
             .child(
                 div()
                     .mx(px(8.0))
@@ -177,19 +185,15 @@ impl Workspace {
     }
 
     fn project_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scale = Scale::of(cx);
-        let Ordered { shown, older } = self.project_order();
-        let shown = self.dragged_order(shown);
-        let tops = older
-            .iter()
-            .filter(|&&row| !self.projects[row].child)
-            .count();
-        let open = self.side.older_open;
+        // Room for the first rows, which a long Agents section leaves it (`agent_list`): a row with its branch is 42px.
+        let order = self.project_order();
+        let kept = order.shown.len().min(ROWS_KEPT);
         div()
             .id("sidebar")
             .role(Role::Navigation)
             .aria_label("Projects")
             .flex_1()
+            .flex_basis(Scale::of(cx).px(43.0) * kept as f32 + px(8.0))
             .min_h_0()
             .flex()
             .flex_col()
@@ -198,34 +202,50 @@ impl Workspace {
             .pb(px(8.0))
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll)
-            .children(self.sidebar_rows(&shown, cx))
-            .when(tops > 0, |list| {
-                list.child(
-                    div()
-                        .id("older")
-                        .role(Role::Button)
-                        .aria_label(format!("Older, {tops}"))
-                        .mt(px(4.0))
-                        .h(px(24.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .px(px(8.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .text_size(scale.px(11.0))
-                        .text_color(rgb(theme::muted_foreground()))
-                        .hover(|style| style.bg(rgba(theme::hover())))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_older(cx)))
-                        .children(ui::spot(|| "older".into()))
-                        .child(crate::icons::disclosure("older", open, 12.0, theme::muted_foreground()))
-                        .child("Older")
-                        .child(tops.to_string()),
-                )
-            })
-            .when(open, |list| list.children(self.sidebar_rows(&older, cx)))
+            .children(self.project_rows(order, cx))
             .into_any_element()
+    }
+
+    /// The project rows, then the "Older" group and, while it is open, its rows.
+    pub(super) fn project_rows(&self, Ordered { shown, older }: Ordered, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let scale = Scale::of(cx);
+        let shown = self.dragged_order(shown);
+        let tops = older
+            .iter()
+            .filter(|&&row| !self.projects[row].child)
+            .count();
+        let open = self.side.older_open;
+        let mut rows = self.sidebar_rows(&shown, cx);
+        if tops > 0 {
+            rows.push(
+                div()
+                    .id("older")
+                    .role(Role::Button)
+                    .aria_label(format!("Older, {tops}"))
+                    .mt(px(4.0))
+                    .h(px(24.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .text_size(scale.px(11.0))
+                    .text_color(rgb(theme::muted_foreground()))
+                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_older(cx)))
+                    .children(ui::spot(|| "older".into()))
+                    .child(crate::icons::disclosure("older", open, 12.0, theme::muted_foreground()))
+                    .child("Older")
+                    .child(tops.to_string())
+                    .into_any_element(),
+            );
+        }
+        if open {
+            rows.extend(self.sidebar_rows(&older, cx));
+        }
+        rows
     }
 
     /// Scrolls the project list just enough to show the row of `path`, the project on screen, which is never under Older.
@@ -284,6 +304,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
+                    .child(self.style_button(cx))
                     .child(
                         div().relative()
                             .child(ui::icon_button("filter-projects", Icon::SlidersHorizontal, "Filter projects", ButtonSize::Xs)
