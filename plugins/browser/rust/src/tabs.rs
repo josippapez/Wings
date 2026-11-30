@@ -23,8 +23,8 @@ pub struct Tab {
     /// The commands sent lately, oldest first, which the view runs once each by `token`: two sent before the next tree
     /// (an agent's step and a click) both run.
     pub commands: Vec<Value>,
-    /// How many times the view's state changed.
-    pub updates: u64,
+    /// How many loads its view began.
+    pub loads: u64,
     /// What is in the address field while it is being edited, in place of the page's address.
     pub typed: Option<String>,
     /// History as of when typing began, for the suggestions.
@@ -45,6 +45,8 @@ pub struct Tab {
     /// The view Wings made for the window another tab's page opened, which this tab shows (`WebPopup::popup`), and that tab.
     pub popup: Option<u64>,
     pub opened_by: Option<String>,
+    /// What an agent has it emulate, as its view answered: none for a tab that shows as it is.
+    pub emulated: Option<Value>,
     /// The address of the last window its page opened by itself, which wasn't opened.
     pub blocked: Option<String>,
     /// The text of the find bar while it is open under the toolbar, and how often the bar or the address field was asked
@@ -63,7 +65,8 @@ impl Tab {
             blank: url.is_none(),
             state: WebState::default(),
             commands: Vec::new(),
-            updates: 0,
+            loads: 0,
+            emulated: None,
             typed: None,
             history: Vec::new(),
             store: false,

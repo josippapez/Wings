@@ -33,6 +33,13 @@ const LOAD_POLL_MS: u32 = 100;
 const LOAD_START_MS: f64 = 1000.0;
 const LOAD_MAX_MS: f64 = 20_000.0;
 
+/// How long a click waits for an element that is disabled, hidden or covered to come free.
+const FREE_MS: f64 = 3000.0;
+/// How long after a click, a key or a typed text what it did to the tab is looked at: a page it opened or went to, a dialog.
+const AFTER_MS: u32 = 150;
+/// How long an op waits for a page that is loading: one that loads for longer is asked as it is.
+const READY_MS: f64 = 10_000.0;
+
 /// What a tool that failed on a site agents are kept out of adds.
 const KEPT_OUT: &str = "The person hasn't let agents use this site: browser__request_access asks them.";
 const NO_TAB: &str = "You have no Browser tab yet. Call browser__open with an address first.";
@@ -45,10 +52,12 @@ struct Agent {
     project: String,
     /// What was last sent to main, so a change that doesn't matter to it isn't sent.
     sent: Option<Value>,
-    /// The scripts and pictures the views are asked for, by token (one count for all the tabs).
-    waiting: HashMap<u64, Sender<Result<Value, String>>>,
+    /// The scripts and pictures the views are asked for, by token (one count for all the tabs), and the tab each is of.
+    waiting: HashMap<u64, (String, Sender<Result<Value, String>>)>,
     handoff: Option<Handoff>,
     demo: Option<Demo>,
+    /// The highest ref each tab's pages were given, which its next page goes on from.
+    refs: HashMap<String, u64>,
 }
 
 /// The step the person was asked to do, while their agent waits for it.
@@ -113,7 +122,7 @@ fn tab_status(tab: &str) -> Value {
             "id": id, "project": project, "popped": popped, "tab": tab.id, "group": page.tabs.group_name(tab).unwrap_or_default(),
             "url": agent_url(&tab.state), "title": if tab.state.imported { "" } else { tab.state.title.as_str() },
             "loading": tab.state.loading, "canGoBack": tab.state.can_go_back, "canGoForward": tab.state.can_go_forward,
-            "dialog": tab.state.dialog, "waiting": waiting_on(&tab.state).map(|(what, site)| json!({ "for": what, "site": site })), "blockedPopup": tab.blocked.as_deref().map(origin_of),
+            "dialog": if tab.state.imported { Value::Null } else { json!(tab.state.dialog) }, "waiting": waiting_on(&tab.state).map(|(what, site)| json!({ "for": what, "site": site })), "blockedPopup": tab.blocked.as_deref().map(origin_of),
         })
     })
 }
@@ -131,8 +140,13 @@ fn waiting_on(state: &WebState) -> Option<(&'static str, String)> {
 /// The ops that only look at the page or move its window, which go on while it waits on the person.
 const WHILE_WAITING: [&str; 8] = ["status", "screenshot", "wait_for", "handoff", "pop_out", "pop_in", "resize", "logs"];
 
+/// The ops that don't ask the page, which answers nothing while it shows a dialog.
+const IN_DIALOG: [&str; 7] = ["status", "dialog", "handoff", "logs", "network", "pop_out", "pop_in"];
+/// How `dialog_words` begins, for a click that opened the dialog to say so as what it did.
+const DIALOG: &str = "The page shows a dialog, ";
+
 /// The ops an agent runs while it waits for the person, to see how far they are. Any other is the agent going on.
-const LOOKS: [&str; 8] = ["status", "screenshot", "snapshot", "wait_for", "handoff", "logs", "network", "downloads"];
+const LOOKS: [&str; 9] = ["status", "screenshot", "snapshot", "styles", "wait_for", "handoff", "logs", "network", "downloads"];
 
 /// This page as main wants it: who, where, which groups it has, and what the person's own tab shows.
 fn status() -> Value {
@@ -156,15 +170,30 @@ pub fn announce(force: bool) {
     messages::tell(ANNOUNCE, &now);
 }
 
-/// A view's state changed.
+/// A view's state changed. A page that shows a dialog answers nothing until it is answered, so what waits for that page hears
+/// of the dialog instead: a click on a button that asks "Sure?" waited until the person pressed OK.
 pub fn changed() {
+    let stopped: Vec<(u64, String)> = agent(|agent| agent.waiting.iter().map(|(token, (tab, _))| (*token, tab.clone())).collect());
+    for (token, tab) in stopped {
+        if let Some(words) = dialog_words(&tab) {
+            result(&json!({ "token": token, "error": words }));
+        }
+    }
     announce(false);
+}
+
+/// What the tab's page asks in a dialog that is open, and how to answer it.
+fn dialog_words(tab: &str) -> Option<String> {
+    let (dialog, imported) = with(|page| page.tabs.get(tab).and_then(|tab| Some((tab.state.dialog.clone()?, tab.state.imported))))?;
+    // What a site the person keeps agents out of says is theirs.
+    let message = if imported { String::new() } else { format!(": {:?}", dialog["message"].as_str().unwrap_or_default()) };
+    Some(format!("{DIALOG}{}{message}. Answer it with browser__dialog: the page waits until then", match dialog["kind"].as_str() { Some(kind @ ("confirm" | "prompt")) => kind, _ => "alert" }))
 }
 
 /// A view's answer to a script or a picture, by its token.
 pub fn result(event: &Value) {
     let Some(token) = event["token"].as_u64() else { return };
-    let Some(sender) = agent(|agent| agent.waiting.remove(&token)) else { return };
+    let Some((_, sender)) = agent(|agent| agent.waiting.remove(&token)) else { return };
     sender.send(match event["error"].as_str() {
         Some(error) => Err(error.to_owned()),
         None => Ok(event["value"].clone()),
@@ -182,7 +211,7 @@ pub fn closed(tokens: &[u64]) {
 async fn command(tab: &str, make: impl FnOnce(u64) -> Value) -> Result<Value, String> {
     let (sender, receiver) = oneshot();
     let token = with(|page| page.tabs.run(tab, make)).ok_or("That tab is closed.")?;
-    agent(|agent| agent.waiting.insert(token, sender));
+    agent(|agent| agent.waiting.insert(token, (tab.to_owned(), sender)));
     let answer = within(RESULT_MS, receiver).await;
     agent(|agent| agent.waiting.remove(&token));
     answer.ok_or("The page took too long to answer. It may be busy loading: wait_for it, then try again.")?.ok_or_else(|| "The page closed before it answered.".to_owned())?
@@ -190,8 +219,19 @@ async fn command(tab: &str, make: impl FnOnce(u64) -> Value) -> Result<Value, St
 
 /// Runs a call of the JavaScript helper in the tab's isolated world.
 async fn helper(tab: &str, func: &str, args: &[Value]) -> Result<Value, String> {
-    let script = agent_js::body(func, args);
-    command(tab, |token| wings_plugin::ui::web_eval(&script, false, token)).await
+    let script = agent_js::body(func, args, agent(|agent| agent.refs.get(tab).copied().unwrap_or(0)));
+    let answer = command(tab, |token| wings_plugin::ui::web_eval(&script, false, token)).await;
+    let words = match &answer {
+        Ok(Value::String(words)) | Err(words) => words.clone(),
+        Ok(other) => other.to_string(),
+    };
+    if let Some(highest) = agent_js::refs_in(&words).max() {
+        agent(|agent| {
+            let known = agent.refs.entry(tab.to_owned()).or_default();
+            *known = highest.max(*known);
+        });
+    }
+    answer
 }
 
 /// What the app answers to real input on WebKit (`web::NEEDS_CHROMIUM`), and on a page that shows a password or card field
@@ -209,64 +249,266 @@ async fn real(tab: &str, events: Vec<WebInput>) -> Option<Result<Value, String>>
     }
 }
 
-/// `click` or `hover` of a ref: the helper says where the element is (it is scrolled to first), and real input goes there.
-/// What a real click would open a system picker on, or an element with nothing to click, goes to the helper.
-async fn pointer(tab: &str, tool: &str, reference: &str) -> Result<Value, String> {
-    let at = helper(tab, "locate", &[json!(reference)]).await?;
-    if let (true, Some(x), Some(y)) = (at["plain"] == true, at["x"].as_f64(), at["y"].as_f64()) {
-        let events = if tool == "hover" { agent_input::hover(x, y) } else { agent_input::click(x, y) };
-        if let Some(done) = real(tab, events).await {
-            return done.map(|_| json!(format!("{} {reference}", if tool == "hover" { "Hovered" } else { "Clicked" })));
+/// Where a ref's element is, once a click reaches it: one that is disabled, hidden or covered gets a moment to come free, and
+/// then the answer says what keeps it, as a click there did nothing or something else and said "Clicked".
+async fn free(tab: &str, reference: &str, op: &Value, hover: bool) -> Result<Value, String> {
+    let begun = host::now();
+    loop {
+        let at = helper(tab, "locate", &[json!(reference)]).await?;
+        if at["frame"] == true {
+            return Err(format!("A frame of another site lies over {reference}, which no tool acts in."));
         }
+        let Some(why) = at["why"].as_str() else { return Ok(at) };
+        if op["force"] == true || (hover && why != "isn't shown") {
+            return Ok(at);
+        }
+        if host::now() - begun >= FREE_MS {
+            return Err(format!("{reference} {why}, so it was left alone. Take what is in the way off first, wait_for it, or pass force."));
+        }
+        host::sleep(LOAD_POLL_MS).await;
+    }
+}
+
+/// `click` or `hover` of a ref or a point: the helper says where the element is (it is scrolled to first), and real input goes
+/// there. What a real click would open a system picker or menu on, or an element with nothing to click, goes to the helper.
+async fn pointer(tab: &str, tool: &str, op: &Value) -> Result<Value, String> {
+    let hover = tool == "hover";
+    let names: Vec<&str> = op["modifiers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let (count, held) = (op["count"].as_u64().unwrap_or(1).clamp(1, 3) as u32, agent_input::held(&names)?);
+    let events = |x, y| if hover { agent_input::hover(x, y) } else { agent_input::click(x, y, count, held) };
+    let did = match (hover, count) {
+        (true, _) => "Hovered",
+        (false, 1) => "Clicked",
+        (false, 2) => "Double-clicked",
+        (false, _) => "Triple-clicked",
+    };
+    if let (Value::Null, Some(x), Some(y)) = (&op["ref"], op["x"].as_f64(), op["y"].as_f64()) {
+        let what = helper(tab, "point", &[json!(x), json!(y)]).await?;
+        return match real(tab, events(x, y)).await {
+            Some(done) => done.map(|_| json!(format!("{did} {} at {x}, {y}", what.as_str().unwrap_or_default()))),
+            None => Err("This page takes no real input (it shows a password or card field, or is a WebKit page): give a ref.".into()),
+        };
+    }
+    let reference = text(op, "ref")?;
+    let at = free(tab, reference, op, hover).await?;
+    if op["button"] == "right" {
+        return helper(tab, "context", &[json!(reference)]).await;
+    }
+    if let (true, Some(x), Some(y)) = (at["plain"] == true, at["x"].as_f64(), at["y"].as_f64())
+        && let Some(done) = real(tab, events(x, y)).await
+    {
+        return done.map(|_| json!(format!("{did} {reference}")));
     }
     helper(tab, tool, &[json!(reference)]).await
 }
 
-/// `fill`: the field is focused and its content selected, then the value is typed over it, so the page sees the typing.
-async fn fill(tab: &str, reference: &str, value: &str) -> Result<Value, String> {
+/// `fill`: one field or several, each with a value or, for a checkbox, `checked`, and Enter in the last with `submit`.
+async fn fill(tab: &str, op: &Value) -> Result<Value, String> {
+    let one = [op.clone()];
+    let fields = op["fields"].as_array().map_or(&one[..], Vec::as_slice);
+    let mut said = Vec::new();
+    for field in fields {
+        let reference = text(field, "ref")?;
+        let done = match (field["checked"].as_bool(), field["value"].as_str()) {
+            (Some(wanted), _) => check(tab, reference, wanted).await,
+            (None, Some(value)) => fill_one(tab, reference, value).await,
+            (None, None) => Err(format!("{reference} needs a value, or checked for a checkbox")),
+        };
+        // The fields before it are filled, which the agent has to hear.
+        said.push(done.map_err(|why| if said.is_empty() { why.clone() } else { format!("{}. Then: {why}", said.join(". ")) })?);
+    }
+    if op["submit"] == true {
+        press_key(tab, "Enter").await?;
+        said.push("Pressed Enter".into());
+    }
+    Ok(json!(said.join(". ")))
+}
+
+/// The field is focused and its content selected, then the value is typed over it, so the page sees the typing. A field that
+/// then holds something else (it formats what is typed, or takes only so much) says what.
+async fn fill_one(tab: &str, reference: &str, value: &str) -> Result<String, String> {
     let field = helper(tab, "focus_all", &[json!(reference)]).await?;
     if field["plain"] == true
         && let Some(done) = real(tab, agent_input::replace(value)).await
     {
-        return done.map(|_| json!(format!("Filled {reference}")));
+        done?;
+        let now = helper(tab, "now", &[json!(reference)]).await?;
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Ok(match now.as_str().filter(|now| words(now) != words(value)) {
+            Some(now) => format!("Filled {reference}, which now holds {now:?}"),
+            None => format!("Filled {reference}"),
+        });
     }
-    helper(tab, "fill", &[json!(reference), json!(value)]).await
+    helper(tab, "fill", &[json!(reference), json!(value)]).await.map(said)
 }
 
-/// `type`: into what has the focus.
-async fn type_text(tab: &str, typed: &str) -> Result<Value, String> {
+/// A checkbox, radio or switch is clicked when it isn't as wanted.
+async fn check(tab: &str, reference: &str, wanted: bool) -> Result<String, String> {
+    let is = async || helper(tab, "checked", &[json!(reference)]).await;
+    let word = if wanted { "checked" } else { "not checked" };
+    if is().await? == wanted {
+        return Ok(format!("{reference} was {word} already"));
+    }
+    pointer(tab, "click", &json!({ "ref": reference })).await?;
+    if is().await? != wanted {
+        return Err(format!("{reference} was clicked and still isn't {word}"));
+    }
+    Ok(format!("{reference} is {word} now"))
+}
+
+/// What the helper says it did.
+fn said(answer: Value) -> String {
+    answer.as_str().unwrap_or_default().to_owned()
+}
+
+/// `type`: into what has the focus, or the ref given.
+async fn type_text(tab: &str, op: &Value) -> Result<Value, String> {
+    let typed = text(op, "text")?;
     let events = agent_input::type_text(typed)?;
-    helper(tab, "focused", &[]).await?;
-    match real(tab, events).await {
-        Some(done) => done.map(|_| json!(format!("Typed {} characters", typed.chars().count()))),
-        None => helper(tab, "type", &[json!(typed)]).await,
+    if let Some(reference) = op["ref"].as_str() {
+        helper(tab, "focus", &[json!(reference)]).await?;
     }
+    helper(tab, "focused", &[]).await?;
+    let done = match real(tab, events).await {
+        Some(done) => done.map(|_| json!(format!("Typed {} characters", typed.chars().count())))?,
+        None => helper(tab, "type", &[json!(typed)]).await?,
+    };
+    if op["submit"] == true {
+        press_key(tab, "Enter").await?;
+        return Ok(json!(format!("{}. Pressed Enter", said(done))));
+    }
+    Ok(done)
 }
 
-/// `press`: a key the table knows is real input; any other goes to the helper.
-async fn press(tab: &str, combo: &str) -> Result<Value, String> {
+/// `press`: a key, or several in order, as often as asked, in what has the focus or the ref given.
+async fn press(tab: &str, op: &Value) -> Result<Value, String> {
+    let keys: Vec<&str> = match &op["key"] {
+        Value::String(key) => vec![key],
+        Value::Array(keys) => keys.iter().filter_map(Value::as_str).collect(),
+        _ => return Err("key is missing".into()),
+    };
+    if let Some(reference) = op["ref"].as_str() {
+        helper(tab, "focus", &[json!(reference)]).await?;
+    }
+    let times = op["count"].as_u64().unwrap_or(1).clamp(1, 50);
+    for _ in 0..times {
+        for key in &keys {
+            press_key(tab, key).await?;
+        }
+    }
+    Ok(json!(format!("Pressed {}{}", keys.join(", "), if times > 1 { format!(" {times} times") } else { String::new() })))
+}
+
+/// A key the table knows is real input; any other goes to the helper.
+async fn press_key(tab: &str, combo: &str) -> Result<Value, String> {
     if let Ok(events) = agent_input::press(combo) {
         if agent_input::opens_menus(&events) {
             helper(tab, "no_menu", &[]).await?;
         }
         if let Some(done) = real(tab, events).await {
-            return done.map(|_| json!(format!("Pressed {combo}")));
+            return done;
         }
     }
     helper(tab, "press", &[json!(combo)]).await
 }
 
-/// `drag` from one ref to another with the pointer, unless either has nothing to point at or the source would start the
-/// system's own drag (a link, an image, anything `draggable`), which the helper's page events do without.
-async fn drag(tab: &str, from: &str, to: &str) -> Result<Value, String> {
-    let (a, b) = (helper(tab, "locate", &[json!(from)]).await?, helper(tab, "locate", &[json!(to)]).await?);
+/// `drag` from one ref to another, or by `dx` and `dy` pixels (a slider's thumb), with the pointer, unless either has nothing
+/// to point at or the source would start the system's own drag (a link, an image, anything `draggable`), which the helper's
+/// page events do without.
+async fn drag(tab: &str, op: &Value) -> Result<Value, String> {
+    let from = text(op, "from")?;
+    let a = free(tab, from, op, false).await?;
     let point = |at: &Value| Some((at["x"].as_f64()?, at["y"].as_f64()?));
+    let Some(to) = op["to"].as_str() else {
+        let by = |key: &str| op[key].as_f64().unwrap_or_default();
+        let start = point(&a).ok_or("There is nothing to drag there")?;
+        let end = (start.0 + by("dx"), start.1 + by("dy"));
+        helper(tab, "point", &[json!(end.0), json!(end.1)]).await?;
+        return real(tab, agent_input::drag(start, end)).await.ok_or("This page takes no real input: give a ref to drag to.")?.map(|_| json!(format!("Dragged {from} by {}, {}", by("dx"), by("dy"))));
+    };
+    let b = helper(tab, "locate", &[json!(to)]).await?;
+    if b["frame"] == true {
+        return Err(format!("A frame of another site lies over {to}, which no tool acts in."));
+    }
     if let (true, true, false, Some(start), Some(end)) = (a["plain"] == true, b["plain"] == true, a["drag"] == true, point(&a), point(&b))
         && let Some(done) = real(tab, agent_input::drag(start, end)).await
     {
         return done.map(|_| json!(format!("Dragged {from} to {to}")));
     }
     helper(tab, "drag", &[json!(from), json!(to)]).await
+}
+
+/// A picture of what shows of the page, all of it, one element or a part, and where the page was.
+async fn screenshot(tab: &str, op: &Value) -> Result<Value, String> {
+    let clip = match op["ref"].as_str() {
+        Some(reference) => helper(tab, "area", &[json!(reference)]).await?,
+        None => op["clip"].clone(),
+    };
+    let mut shot = command(tab, |token| {
+        let mut ask = json!({ "action": "snapshot", "token": token });
+        for (key, value) in [("fullPage", &op["full_page"]), ("clip", &clip), ("path", &op["path"])] {
+            if !value.is_null() && value != &json!(false) {
+                ask[key] = value.clone();
+            }
+        }
+        ask
+    })
+    .await?;
+    shot["url"] = json!(with(|page| page.tabs.get(tab).map(|tab| agent_url(&tab.state)).unwrap_or_default()));
+    Ok(shot)
+}
+
+/// How the page loaded and runs, after loading it again when asked.
+async fn performance(tab: &str, op: &Value) -> Result<Value, String> {
+    if op["reload"] == true {
+        with(|page| page.tabs.send(tab, "reload", None));
+        loaded(tab).await;
+        // What comes in after the load event (a late largest paint, shifts) is measured too.
+        host::sleep(1000).await;
+    }
+    helper(tab, "vitals", &[]).await
+}
+
+/// What a click, a key or typed text did to the caller's tab beyond itself: a dialog it opened, a tab, another address. Said in
+/// its answer, so the agent neither looks for it nor goes on with refs of a page that is gone.
+async fn and_then(tab: &str, key: &str, did: impl Future<Output = Result<Value, String>>) -> Result<Value, String> {
+    let look = || with(|page| (page.tabs.get(tab).map(|tab| agent_url(&tab.state)).unwrap_or_default(), page.tabs.of(key).into_iter().map(|tab| tab.id.clone()).collect::<Vec<_>>()));
+    let (url, tabs) = look();
+    let mut words = match did.await {
+        Err(why) if why.starts_with(DIALOG) => return Ok(json!(format!("Done, and {}", lower_first(&why)))),
+        other => said(other?),
+    };
+    host::sleep(AFTER_MS).await;
+    let (now, open) = look();
+    if let Some(dialog) = dialog_words(tab) {
+        words += &format!(". {dialog}");
+    }
+    for new in open.iter().filter(|id| !tabs.contains(id)) {
+        let shown = with(|page| page.tabs.get(new).map(|tab| agent_url(&tab.state)).unwrap_or_default());
+        words += &format!(". It opened tab {new} ({shown})");
+        if with(|page| page.tabs.target(key)).as_deref() == Some(new.as_str()) {
+            words += ", your active tab now";
+        }
+    }
+    if now != url {
+        words += &format!(". The page went to {now}");
+    } else if with(|page| page.tabs.get(tab).is_some_and(|tab| tab.state.loading)) {
+        words += ". The page is loading";
+    }
+    Ok(json!(words))
+}
+
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |first| first.to_lowercase().chain(chars).collect())
+}
+
+/// Waits for a tab that is loading to finish, for a while: asked in the middle of it, an op failed and had to be sent again.
+async fn ready(tab: &str) {
+    let begun = host::now();
+    while with(|page| page.tabs.get(tab).is_some_and(|tab| tab.state.loading)) && host::now() - begun < READY_MS {
+        host::sleep(LOAD_POLL_MS).await;
+    }
 }
 
 /// The page's requests, kept by Chromium; WebKit answers that it needs Chromium.
@@ -289,11 +531,11 @@ fn text<'a>(op: &'a Value, key: &str) -> Result<&'a str, String> {
 
 /// Waits for the tab's view to start loading what a command asked for, and to finish it.
 async fn loaded(tab: &str) {
-    let updates = || with(|page| page.tabs.get(tab).map_or(0, |tab| tab.updates));
-    let (before, begun) = (updates(), host::now());
+    let loads = || with(|page| page.tabs.get(tab).map_or(0, |tab| tab.loads));
+    let (before, begun) = (loads(), host::now());
     loop {
         host::sleep(LOAD_POLL_MS).await;
-        let (changed, loading) = (updates() > before, with(|page| page.tabs.get(tab).is_some_and(|tab| tab.state.loading)));
+        let (changed, loading) = (loads() > before, with(|page| page.tabs.get(tab).is_some_and(|tab| tab.state.loading)));
         let waited = host::now() - begun;
         if (changed || waited > LOAD_START_MS) && !loading || waited > LOAD_MAX_MS {
             return;
@@ -347,23 +589,33 @@ async fn navigate(op: &Value, key: &str, name: &str) -> Result<Value, String> {
 }
 
 async fn wait_for(tab: &str, op: &Value) -> Result<Value, String> {
-    let (words, selector, url) = (op["text"].as_str(), op["selector"].as_str(), op["url"].as_str());
-    if words.is_none() && selector.is_none() && url.is_none() {
-        return Err("wait_for takes text, selector or url".into());
+    let asked: Vec<(&str, &str)> = [("text", "text"), ("gone", "text gone"), ("selector", "selector"), ("ref", "ref"), ("url", "an address with")].into_iter().filter(|(key, _)| op[*key].is_string()).collect();
+    if asked.is_empty() && op["settle"] != true {
+        return Err("wait_for takes text, gone, selector, ref, url or settle".into());
     }
+    let in_page = op["settle"] == true || asked.iter().any(|(key, _)| *key != "url");
     let limit = op["timeout_ms"].as_f64().unwrap_or(10_000.0);
     let begun = host::now();
     loop {
-        if url.is_some_and(|url| with(|page| page.tabs.get(tab).is_some_and(|tab| agent_url(&tab.state).contains(url)))) {
-            return Ok(tab_status(tab));
-        }
-        // A page that is loading has no document to ask yet, so a failed ask is "not yet".
-        if (words.is_some() || selector.is_some()) && helper(tab, "has", &[json!({ "text": words, "selector": selector })]).await.is_ok_and(|found| found == true) {
-            return Ok(tab_status(tab));
+        let there = op["url"].as_str().is_none_or(|url| with(|page| page.tabs.get(tab).is_some_and(|tab| agent_url(&tab.state).contains(url))));
+        if there {
+            let wanted = json!({ "text": op["text"], "gone": op["gone"], "selector": op["selector"], "ref": op["ref"], "state": op["state"], "settle": op["settle"] });
+            // A page that is loading has no document to ask yet, so a failed ask is "not yet".
+            match if in_page { helper(tab, "has", &[wanted]).await } else { Ok(json!(true)) } {
+                Ok(found) if found == true => return Ok(tab_status(tab)),
+                Err(why) if why.starts_with(DIALOG) => return Err(why),
+                _ => {}
+            }
         }
         if host::now() - begun >= limit {
-            let what = words.map(|w| format!("text {w:?}")).or(selector.map(|s| format!("selector {s}"))).or(url.map(|u| format!("an address with {u:?}")));
-            return Err(format!("Timed out after {} s waiting for {}.", (limit / 1000.0).round(), what.unwrap_or_default()));
+            let mut what: Vec<String> = asked.iter().map(|(key, words)| format!("{words} {:?}", op[*key].as_str().unwrap_or_default())).collect();
+            if let Some(state) = op["state"].as_str() {
+                what.push(format!("to be {state}"));
+            }
+            if op["settle"] == true {
+                what.push("the page to settle".into());
+            }
+            return Err(format!("Timed out after {} s waiting for {}.", limit / 1000.0, what.join(" and ")));
         }
         host::sleep(WAIT_POLL_MS).await;
     }
@@ -555,27 +807,47 @@ pub async fn run(op: Value) -> Result<Value, String> {
             _ => "The page waits for the person to type a name and a password in the sheet over the window. Use handoff to ask them.".into(),
         });
     }
+    if !IN_DIALOG.contains(&name_of) {
+        if let Some(words) = dialog_words(&tab) {
+            return Err(words);
+        }
+        if !WHILE_WAITING.contains(&name_of) && name_of != "emulate" {
+            ready(&tab).await;
+        }
+    }
     let done = match name_of {
         "status" => Ok(tab_status(&tab)),
-        "screenshot" => {
-            let mut shot = command(&tab, |token| wings_plugin::ui::web_snapshot(token)).await?;
-            shot["url"] = json!(with(|page| page.tabs.get(&tab).map(|tab| agent_url(&tab.state)).unwrap_or_default()));
-            Ok(shot)
+        "screenshot" => screenshot(&tab, &op).await,
+        "snapshot" => helper(&tab, "snapshot", &[json!(SNAPSHOT_MAX), json!({ "find": op["find"], "within": op["within"], "interactive": op["interactive"], "diff": op["diff"], "from": op["from"] })]).await,
+        "click" => and_then(&tab, &key, pointer(&tab, "click", &op)).await,
+        "hover" => pointer(&tab, "hover", &op).await,
+        "fill" => and_then(&tab, &key, fill(&tab, &op)).await,
+        "type" => and_then(&tab, &key, type_text(&tab, &op)).await,
+        "press" => and_then(&tab, &key, press(&tab, &op)).await,
+        "select" => and_then(&tab, &key, helper(&tab, "select", &[string("ref")?, op["values"].clone()])).await,
+        "performance" => performance(&tab, &op).await,
+        "styles" => command(&tab, |token| json!({ "action": "styles", "ref": op["ref"], "properties": op["properties"], "token": token })).await,
+        "emulate" if key.is_empty() => Err("emulate is for an agent's own tab, not the person's.".into()),
+        "emulate" => {
+            let now = command(&tab, |token| json!({ "action": "emulate", "set": op["set"], "token": token })).await;
+            if let Ok(now) = &now {
+                let set = now.as_object().is_some_and(|set| !set.is_empty()).then(|| now.clone());
+                with(|page| page.tabs.get_mut(&tab).into_iter().for_each(|tab| tab.emulated = set.clone()));
+            }
+            now
         }
-        "snapshot" => helper(&tab, "snapshot", &[json!(SNAPSHOT_MAX)]).await,
-        "click" | "hover" => pointer(&tab, name_of, text(&op, "ref")?).await,
-        "fill" => fill(&tab, text(&op, "ref")?, text(&op, "value")?).await,
-        "type" => type_text(&tab, text(&op, "text")?).await,
-        "press" => press(&tab, text(&op, "key")?).await,
-        "select" => helper(&tab, "select", &[string("ref")?, op["values"].clone()]).await,
         "scroll" => helper(&tab, "scroll", &[json!({ "ref": op["ref"], "to": op["to"], "x": op["x"], "y": op["y"] })]).await,
-        "drag" => drag(&tab, text(&op, "from")?, text(&op, "to")?).await,
+        "drag" => and_then(&tab, &key, drag(&tab, &op)).await,
         "network" => network(&tab, &op).await,
-        "eval" => command(&tab, |token| wings_plugin::ui::web_eval(op["script"].as_str().unwrap_or_default(), true, token)).await,
+        "eval" => command(&tab, |token| wings_plugin::ui::web_eval(&agent_js::returning(op["script"].as_str().unwrap_or_default()), true, token)).await,
         "logs" => command(&tab, |token| json!({ "action": "logs", "token": token })).await,
         "dialog" => {
             let accept = op["accept"].as_bool().ok_or("dialog takes accept: true for OK or false for Cancel")?;
-            command(&tab, |token| json!({ "action": "dialog", "accept": accept, "text": op["text"], "token": token })).await
+            // Asked of the page while its dialog is open, which ends every other wait (`changed`).
+            let (sender, receiver) = oneshot();
+            let token = with(|page| page.tabs.run(&tab, |token| json!({ "action": "dialog", "accept": accept, "text": op["text"], "token": token }))).ok_or("That tab is closed.")?;
+            agent(|agent| agent.waiting.insert(token, (String::new(), sender)));
+            within(RESULT_MS, receiver).await.flatten().unwrap_or_else(|| Err("The page took too long to answer.".into()))
         }
         "wait_for" => wait_for(&tab, &op).await,
         "pop_out" => pop_out(&tab, size_of(&op)).await,
@@ -1303,6 +1575,12 @@ mod tests {
         command["events"].as_array().unwrap().iter().map(|event| event["type"].as_str().unwrap_or("text").to_owned()).collect()
     }
 
+    /// The moment an op looks at what it did passes.
+    fn moment() {
+        testing::fire_timers();
+        testing::settle();
+    }
+
     /// On a Chromium page a click is the helper finding the element, then real mouse events at its centre, and the answer is
     /// the helper's own words; the helper's synthetic click isn't sent.
     #[test]
@@ -1317,12 +1595,196 @@ mod tests {
         assert_eq!(kinds_of(&sent), ["mouseMoved", "mousePressed", "mouseReleased"]);
         assert_eq!((sent["events"][1]["x"].clone(), sent["events"][1]["y"].clone(), sent["events"][1]["clickCount"].clone()), (json!(120.5), json!(44.0), json!(1)));
         answer_last("t1", json!({ "events": 3 }));
+        moment();
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Clicked e1"))));
         let out = run_op(json!({ "op": "hover", "ref": "e1" }));
         answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
         assert_eq!(kinds_of(&last_command("t1")), ["mouseMoved"]);
         answer_last("t1", json!({ "events": 1 }));
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Hovered e1"))));
+    }
+
+    /// A click on a disabled or covered button said "Clicked", and the cover got the click.
+    #[test]
+    fn a_click_waits_for_what_is_in_the_way_then_says_so_and_clicks_nothing() {
+        record();
+        person_at("https://mine.com/");
+        let out = run_op(json!({ "op": "click", "ref": "e1" }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true, "why": "is covered by [e8] div \"Veil\"" }));
+        assert!(out.borrow().is_none(), "it gets a moment to come free");
+        moment();
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        assert_eq!(last_command("t1")["action"], "input", "free now");
+        answer_last("t1", json!({ "events": 3 }));
+        moment();
+        assert_eq!(out.borrow().clone(), Some(Ok(json!("Clicked e1"))));
+        let out = run_op(json!({ "op": "click", "ref": "e1" }));
+        testing::set_now(host::now() + FREE_MS);
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true, "why": "is disabled" }));
+        assert!(out.borrow().clone().unwrap().unwrap_err().starts_with("e1 is disabled, so it was left alone"));
+        assert!(last_command("t1")["action"] != "input");
+        // Forced, it is clicked; but never through another site's frame.
+        run_op(json!({ "op": "click", "ref": "e1", "force": true }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true, "why": "is disabled" }));
+        assert_eq!(last_command("t1")["action"], "input");
+        let out = run_op(json!({ "op": "click", "ref": "e1", "force": true }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true, "frame": true, "why": "is covered by [e9] iframe" }));
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("another site"));
+    }
+
+    /// A click that opened a confirm waited until the person answered it, and every look at the page hung.
+    #[test]
+    fn a_click_that_opens_a_dialog_says_so_and_the_page_is_asked_nothing_else_until_it_is_answered() {
+        record();
+        person_at("https://mine.com/");
+        let out = run_op(json!({ "op": "click", "ref": "e1" }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        with(|page| page.tabs.get_mut("t1").unwrap().state.dialog = Some(json!({ "kind": "confirm", "message": "Delete it?" })));
+        changed();
+        testing::settle();
+        let said = out.borrow().clone().unwrap().unwrap();
+        assert!(said.as_str().unwrap().starts_with("Done, and the page shows a dialog, confirm: \"Delete it?\". Answer it with browser__dialog"), "{said}");
+        let before = last_command("t1");
+        let out = run_op(json!({ "op": "snapshot" }));
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("browser__dialog"));
+        assert_eq!(last_command("t1"), before, "the page wasn't asked");
+        // The answer's own wait isn't ended by the dialog it answers.
+        let out = run_op(json!({ "op": "dialog", "accept": true }));
+        changed();
+        testing::settle();
+        assert!(out.borrow().is_none());
+        answer_last("t1", Value::Null);
+        assert_eq!(out.borrow().clone(), Some(Ok(Value::Null)));
+        // On a site the person keeps agents out of, its words stay theirs.
+        with(|page| page.tabs.get_mut("t1").unwrap().state.imported = true);
+        assert!(!dialog_words("t1").unwrap().contains("Delete"));
+        assert_eq!(tab_status("t1")["dialog"], Value::Null);
+    }
+
+    /// A click that opened a tab or went to another page said only "Clicked".
+    #[test]
+    fn a_click_says_which_tab_it_opened_and_where_it_went() {
+        record();
+        person_at("https://mine.com/");
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        with(|page| page.tabs.get_mut("t2").unwrap().state.url = "https://a.com/".into());
+        let click = || run_op(json!({ "op": "click", "ref": "e1", "caller": caller_for("ses-a", "A") }));
+        let out = click();
+        answer_last("t2", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        answer_last("t2", json!({ "events": 3 }));
+        with(|page| page.tabs.get_mut("t2").unwrap().state.url = "https://a.com/next".into());
+        moment();
+        assert_eq!(out.borrow().clone(), Some(Ok(json!("Clicked e1. The page went to https://a.com/next"))));
+        let out = click();
+        answer_last("t2", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        answer_last("t2", json!({ "events": 3 }));
+        let new = with(|page| page.tabs.open(Some(("ses-a", "A")), Some("https://b.com/")));
+        moment();
+        let said = out.borrow().clone().unwrap().unwrap();
+        assert!(said.as_str().unwrap().starts_with(&format!("Clicked e1. It opened tab {new} (")), "{said}");
+    }
+
+    #[test]
+    fn a_double_click_a_point_and_a_right_click_are_sent_as_such() {
+        record();
+        person_at("https://mine.com/");
+        run_op(json!({ "op": "click", "ref": "e1", "count": 2, "modifiers": ["Shift"] }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        let sent = last_command("t1");
+        assert_eq!(kinds_of(&sent), ["mouseMoved", "mousePressed", "mouseReleased", "mousePressed", "mouseReleased"]);
+        assert_eq!((sent["events"][4]["clickCount"].clone(), sent["events"][4]["modifiers"].clone()), (json!(2), json!(8)));
+        let out = run_op(json!({ "op": "click", "x": 30.0, "y": 40.0 }));
+        assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.point(30.0, 40.0);"));
+        answer_last("t1", json!("[e4] canvas"));
+        answer_last("t1", json!({ "events": 3 }));
+        moment();
+        assert_eq!(out.borrow().clone(), Some(Ok(json!("Clicked [e4] canvas at 30, 40"))));
+        let out = run_op(json!({ "op": "click", "x": 30.0, "y": 40.0 }));
+        fail_last("t1", "A frame of another site is at that point, which no tool acts in.");
+        assert!(out.borrow().clone().unwrap().is_err(), "no real click is sent there");
+        run_op(json!({ "op": "click", "ref": "e1", "button": "right" }));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.context(\"e1\");"), "the browser's own menu never opens");
+    }
+
+    #[test]
+    fn fill_takes_several_fields_ticks_a_checkbox_only_when_it_isnt_as_wanted_and_says_what_it_filled_before_one_that_failed() {
+        record();
+        person_at("https://mine.com/");
+        let out = run_op(json!({ "op": "fill", "fields": [{ "ref": "e1", "checked": true }, { "ref": "e2", "checked": true }, { "ref": "e3", "value": "x" }] }));
+        answer_last("t1", json!(true));
+        answer_last("t1", json!(false));
+        answer_last("t1", json!({ "x": 1.0, "y": 2.0, "plain": true }));
+        answer_last("t1", json!({ "events": 3 }));
+        answer_last("t1", json!(true));
+        fail_last("t1", "e3 is read-only.");
+        assert_eq!(out.borrow().clone(), Some(Err("e1 was checked already. e2 is checked now. Then: e3 is read-only.".into())));
+    }
+
+    /// Refs began at e1 again in each page, so a ref of the page before was another element of the next.
+    #[test]
+    fn a_tabs_next_page_goes_on_from_the_refs_of_the_one_before() {
+        record();
+        person_at("https://mine.com/");
+        agent(|agent| agent.refs.clear());
+        run_op(json!({ "op": "snapshot" }));
+        assert!(last_command("t1")["script"].as_str().unwrap().contains(" N = 0;"));
+        answer_last("t1", json!("- button [e7] \"Save\"\n- combobox [e41] \"Kind\" options: [e42] \"A\""));
+        run_op(json!({ "op": "snapshot" }));
+        assert!(last_command("t1")["script"].as_str().unwrap().contains(" N = 42;"));
+        // A smaller one named later, and another tab's, leave it.
+        fail_last("t1", "e3 is covered by [e8] div");
+        run_op(json!({ "op": "snapshot" }));
+        assert!(last_command("t1")["script"].as_str().unwrap().contains(" N = 42;"));
+    }
+
+    #[test]
+    fn an_op_on_a_tab_that_is_loading_waits_for_it() {
+        record();
+        person_at("https://mine.com/");
+        with(|page| page.tabs.get_mut("t1").unwrap().state.loading = true);
+        let sent = || with(|page| page.tabs.get("t1").unwrap().commands.len());
+        let before = sent();
+        run_op(json!({ "op": "snapshot" }));
+        assert_eq!(sent(), before, "not asked in the middle of it");
+        with(|page| page.tabs.get_mut("t1").unwrap().state.loading = false);
+        moment();
+        assert!(last_command("t1")["script"].as_str().unwrap().contains("return w.snapshot(12000, "));
+    }
+
+    #[test]
+    fn a_picture_of_an_element_is_of_its_place_and_emulation_is_for_an_agents_own_tab() {
+        record();
+        person_at("https://mine.com/");
+        run_op(json!({ "op": "screenshot", "ref": "e1", "path": "/tmp/x/a.png" }));
+        answer_last("t1", json!([10.0, 900.0, 80.0, 20.0]));
+        let sent = last_command("t1");
+        assert_eq!((sent["action"].clone(), sent["clip"].clone(), sent["path"].clone(), sent.get("fullPage")), (json!("snapshot"), json!([10.0, 900.0, 80.0, 20.0]), json!("/tmp/x/a.png"), None));
+        run_op(json!({ "op": "screenshot", "full_page": true }));
+        assert_eq!(last_command("t1")["fullPage"], true);
+        let out = run_op(json!({ "op": "emulate", "set": { "colorScheme": "dark" } }));
+        assert!(out.borrow().clone().unwrap().unwrap_err().contains("agent's own tab"));
+        navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
+        run_op(json!({ "op": "emulate", "set": { "colorScheme": "dark" }, "caller": caller_for("ses-a", "A") }));
+        assert_eq!((last_command("t2")["action"].clone(), last_command("t2")["set"].clone()), (json!("emulate"), json!({ "colorScheme": "dark" })));
+        // The tab says so to the person, until nothing is emulated.
+        let emulated = || with(|page| page.tabs.get("t2").unwrap().emulated.clone());
+        answer_last("t2", json!({ "colorScheme": "dark" }));
+        assert_eq!(emulated(), Some(json!({ "colorScheme": "dark" })));
+        run_op(json!({ "op": "emulate", "set": { "reset": true }, "caller": caller_for("ses-a", "A") }));
+        answer_last("t2", json!({}));
+        assert_eq!(emulated(), None);
+    }
+
+    #[test]
+    fn wait_for_holds_out_for_all_it_was_given_and_says_what_it_waited_for() {
+        record();
+        person_at("https://mine.com/");
+        let out = run_op(json!({ "op": "wait_for", "gone": "Loading", "url": "mine", "timeout_ms": 500 }));
+        assert!(last_command("t1")["script"].as_str().unwrap().contains("\"gone\":\"Loading\""));
+        testing::set_now(host::now() + 500.0);
+        answer_last("t1", json!(false));
+        assert_eq!(out.borrow().clone(), Some(Err("Timed out after 0.5 s waiting for text gone \"Loading\" and an address with \"mine\".".into())));
     }
 
     /// WebKit says it needs Chromium, and a page with a password field refuses real input: the helper clicks, as before.
@@ -1337,6 +1799,7 @@ mod tests {
             fail_last("t1", why);
             assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.click(\"e1\");"), "{why}");
             answer_last("t1", json!("Clicked e1"));
+            moment();
             assert_eq!(out.borrow().clone(), Some(Ok(json!("Clicked e1"))));
         }
         record();
@@ -1345,6 +1808,7 @@ mod tests {
         answer_last("t1", json!({ "x": 5.0, "y": 5.0, "plain": false }));
         assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.click(\"e3\");"), "a select or a file input: no real click");
         answer_last("t1", json!("Clicked e3"));
+        moment();
         assert!(out.borrow().clone().unwrap().is_ok());
         // An error that isn't one of those two is the answer.
         let out = run_op(json!({ "op": "click", "ref": "e1" }));
@@ -1362,12 +1826,23 @@ mod tests {
         answer_last("t1", json!({ "plain": true }));
         assert_eq!(last_command("t1")["events"], json!([{ "t": "text", "text": "ana@example.com" }]));
         answer_last("t1", json!({ "events": 1 }));
+        assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.now(\"e2\");"));
+        answer_last("t1", json!("ana@example.com"));
+        moment();
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Filled e2"))));
+        // A field that holds something else after the typing says what.
+        let out = run_op(json!({ "op": "fill", "ref": "e2", "value": "12345678" }));
+        answer_last("t1", json!({ "plain": true }));
+        answer_last("t1", json!({ "events": 1 }));
+        answer_last("t1", json!("1234-5678"));
+        moment();
+        assert_eq!(out.borrow().clone(), Some(Ok(json!("Filled e2, which now holds \"1234-5678\""))));
         // A field real typing can't fill (a date) is filled by the helper.
         let out = run_op(json!({ "op": "fill", "ref": "e4", "value": "2026-01-02" }));
         answer_last("t1", json!({ "plain": false }));
         assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.fill(\"e4\", \"2026-01-02\");"));
         answer_last("t1", json!("Filled e4"));
+        moment();
         assert!(out.borrow().clone().unwrap().is_ok());
         // Typing needs a focused element first, then inserts the text.
         let out = run_op(json!({ "op": "type", "text": "héllo" }));
@@ -1375,6 +1850,7 @@ mod tests {
         answer_last("t1", json!(true));
         assert_eq!(last_command("t1")["events"], json!([{ "t": "text", "text": "héllo" }]));
         answer_last("t1", json!({ "events": 1 }));
+        moment();
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Typed 5 characters"))));
         let out = run_op(json!({ "op": "type", "text": "x" }));
         fail_last("t1", "Nothing has focus: click or fill a field first");
@@ -1383,6 +1859,7 @@ mod tests {
         let out = run_op(json!({ "op": "press", "key": "Control+a" }));
         assert_eq!(kinds_of(&last_command("t1")), ["rawKeyDown", "rawKeyDown", "keyUp", "keyUp"]);
         answer_last("t1", json!({ "events": 4 }));
+        moment();
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Pressed Control+a"))));
         run_op(json!({ "op": "press", "key": "Control+Enterr" }));
         assert!(last_command("t1")["script"].as_str().unwrap().ends_with("return w.press(\"Control+Enterr\");"));
@@ -1400,6 +1877,7 @@ mod tests {
         let kinds = kinds_of(&last_command("t1"));
         assert_eq!((kinds.first().map(String::as_str), kinds.get(1).map(String::as_str), kinds.last().map(String::as_str)), (Some("mouseMoved"), Some("mousePressed"), Some("mouseReleased")));
         answer_last("t1", json!({ "events": kinds.len() }));
+        moment();
         assert_eq!(out.borrow().clone(), Some(Ok(json!("Dragged e1 to e2"))));
         run_op(json!({ "op": "drag", "from": "e1", "to": "e2" }));
         answer_last("t1", json!({ "x": 10.0, "y": 10.0, "plain": true, "drag": true }));

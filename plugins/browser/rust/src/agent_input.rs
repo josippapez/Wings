@@ -23,9 +23,24 @@ pub fn hover(x: f64, y: f64) -> Vec<WebInput> {
     vec![mouse("mouseMoved", x, y, false, 0)]
 }
 
-/// A left click: the pointer comes, presses and lets go.
-pub fn click(x: f64, y: f64) -> Vec<WebInput> {
-    vec![mouse("mouseMoved", x, y, false, 0), mouse("mousePressed", x, y, true, 1), mouse("mouseReleased", x, y, false, 1)]
+/// The modifier keys a click holds, by the names `press` takes.
+pub fn held(names: &[&str]) -> Result<u32, String> {
+    names.iter().try_fold(0, |held, name| Ok(held | modifier(name)?))
+}
+
+/// A left click, `count` times (2 is a double click) with the modifiers `held`: the pointer comes, presses and lets go, each
+/// press counting one more.
+pub fn click(x: f64, y: f64, count: u32, held: u32) -> Vec<WebInput> {
+    let mut events = vec![mouse("mouseMoved", x, y, false, 0)];
+    for press in 1..=count {
+        events.extend([mouse("mousePressed", x, y, true, press), mouse("mouseReleased", x, y, false, press)]);
+    }
+    for event in &mut events {
+        if let WebInput::Mouse { modifiers, .. } = event {
+            *modifiers = held;
+        }
+    }
+    events
 }
 
 /// The pointer presses at `from`, moves to `to` in steps with the button down, and lets go there.
@@ -112,15 +127,19 @@ pub fn press(combo: &str) -> Result<Vec<WebInput>, String> {
     };
     let mut modifiers = 0;
     for part in parts {
-        modifiers |= match part.to_ascii_lowercase().as_str() {
-            "control" | "ctrl" => CTRL,
-            "shift" => SHIFT,
-            "alt" | "option" => ALT,
-            "meta" | "cmd" | "command" => META,
-            other => return Err(format!("{other} isn't a modifier: use Control, Shift, Alt or Meta")),
-        };
+        modifiers |= modifier(part)?;
     }
     key_press(key, modifiers)
+}
+
+fn modifier(name: &str) -> Result<u32, String> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "control" | "ctrl" => CTRL,
+        "shift" => SHIFT,
+        "alt" | "option" => ALT,
+        "meta" | "cmd" | "command" => META,
+        other => return Err(format!("{other} isn't a modifier: use Control, Shift, Alt or Meta")),
+    })
 }
 
 /// Whether `events` hold a key that opens the menu of a select that has the focus, which macOS draws over whatever app is
@@ -191,7 +210,7 @@ mod tests {
     /// A click is the pointer coming, pressing and letting go at the element's centre, once each, as a person's is.
     #[test]
     fn a_click_moves_presses_and_releases_at_one_point_with_a_click_count_of_one() {
-        let events = click(40.5, 22.0);
+        let events = click(40.5, 22.0, 1, 0);
         assert_eq!(kinds(&events), ["mouseMoved", "mousePressed", "mouseReleased"]);
         for event in &events {
             let WebInput::Mouse { x, y, .. } = event else { panic!("{event:?}") };
@@ -203,6 +222,17 @@ mod tests {
         );
         assert_eq!(events[2], WebInput::Mouse { kind: "mouseReleased", x: 40.5, y: 22.0, button: "left", buttons: 0, click_count: 1, modifiers: 0 });
         assert_eq!(hover(1.0, 2.0), [WebInput::Mouse { kind: "mouseMoved", x: 1.0, y: 2.0, button: "none", buttons: 0, click_count: 0, modifiers: 0 }]);
+    }
+
+    /// A page tells a double click by the count, and Cmd or Shift held by the modifiers of each event.
+    #[test]
+    fn a_double_click_counts_its_presses_and_a_click_with_keys_held_says_so() {
+        let presses: Vec<(String, u32)> = click(1.0, 2.0, 2, 0).iter().map(|event| match event { WebInput::Mouse { kind, click_count, .. } => ((*kind).to_owned(), *click_count), other => panic!("{other:?}") }).collect();
+        assert_eq!(presses, [("mouseMoved".to_owned(), 0), ("mousePressed".to_owned(), 1), ("mouseReleased".to_owned(), 1), ("mousePressed".to_owned(), 2), ("mouseReleased".to_owned(), 2)]);
+        let shift_meta = held(&["Shift", "cmd"]).unwrap();
+        assert_eq!(shift_meta, SHIFT | META);
+        assert!(click(1.0, 2.0, 1, shift_meta).iter().all(|event| matches!(event, WebInput::Mouse { modifiers, .. } if *modifiers == shift_meta)));
+        assert!(held(&["Hyper"]).unwrap_err().contains("isn't a modifier"));
     }
 
     /// A drag keeps the button down while it moves from one point to the other and lets go on the target.

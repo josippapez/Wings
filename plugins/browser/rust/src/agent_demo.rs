@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn the_script_is_the_helper_then_the_recorder_and_stop_ends_the_recording() {
         let go = script(false);
-        assert!(go.starts_with("var w = window.__wingsAgent") && go.ends_with("return d.drain(false);"));
+        assert!(go.starts_with("var V = ") && go.ends_with("return d.drain(false);"));
         assert!(script(true).ends_with("return d.drain(true);"));
         for (open, close) in [('(', ')'), ('{', '}'), ('[', ']')] {
             assert_eq!(RECORDER.matches(open).count(), RECORDER.matches(close).count(), "{open}{close}");

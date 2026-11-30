@@ -1,8 +1,8 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.7.3",
-  "minWingsVersion": "0.2.138",
+  "version": "0.8.0",
+  "minWingsVersion": "0.2.143",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
   "api": 1,
@@ -184,7 +184,7 @@
       },
       {
         "name": "emulate",
-        "description": "Sets the Browser window to a device size with a preset (desktop 1440x900, tablet 834x1194, phone 390x844). Same as browser__resize with a preset: needs a popped out page.",
+        "description": "Changes how your tab presents itself to its page: a size (preset phone and tablet also touch and lay out as a phone; no window is popped out), dark mode, reduced motion, contrast, forced colors, print, a slow or no network, a slow CPU, a user agent. What you give changes, real puts one back, reset puts back all; it lasts until the tab closes. Chromium engine only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -193,14 +193,134 @@
               "enum": [
                 "desktop",
                 "tablet",
-                "phone"
+                "phone",
+                "real"
               ],
-              "description": "Window size: desktop 1440x900, tablet 834x1194, phone 390x844."
+              "description": "A size: desktop 1440x900, tablet 834x1194, phone 390x844, or the tab's own."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 4000,
+              "description": "With height: a size."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 4000,
+              "description": "With width."
+            },
+            "viewport": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "minimum": 200,
+                  "maximum": 4000,
+                  "description": "CSS pixels."
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 200,
+                  "maximum": 4000,
+                  "description": "CSS pixels."
+                },
+                "scale": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 4,
+                  "description": "Device pixels to a CSS pixel."
+                },
+                "mobile": {
+                  "type": "boolean",
+                  "description": "Lay out as a phone."
+                },
+                "touch": {
+                  "type": "boolean",
+                  "description": "Touch instead of a mouse."
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ],
+              "description": "A size of its own for the page, whatever its tab's."
+            },
+            "colorScheme": {
+              "type": "string",
+              "enum": [
+                "light",
+                "dark",
+                "real"
+              ],
+              "description": "prefers-color-scheme."
+            },
+            "reducedMotion": {
+              "type": "string",
+              "enum": [
+                "reduce",
+                "no-preference",
+                "real"
+              ],
+              "description": "prefers-reduced-motion."
+            },
+            "contrast": {
+              "type": "string",
+              "enum": [
+                "more",
+                "less",
+                "custom",
+                "no-preference",
+                "real"
+              ],
+              "description": "prefers-contrast."
+            },
+            "forcedColors": {
+              "type": "string",
+              "enum": [
+                "active",
+                "none",
+                "real"
+              ],
+              "description": "forced-colors."
+            },
+            "media": {
+              "type": "string",
+              "enum": [
+                "print",
+                "screen",
+                "real"
+              ],
+              "description": "The CSS media type."
+            },
+            "network": {
+              "type": "string",
+              "enum": [
+                "offline",
+                "slow-3g",
+                "fast-3g",
+                "slow-4g",
+                "fast-4g",
+                "real"
+              ],
+              "description": "How fast its network is."
+            },
+            "cpu": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 20,
+              "description": "How many times slower its scripts run; 1 is real."
+            },
+            "userAgent": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "Another user agent; empty is real."
+            },
+            "reset": {
+              "type": "boolean",
+              "description": "Everything back to real first."
             }
-          },
-          "required": [
-            "preset"
-          ]
+          }
         }
       },
       {
@@ -236,23 +356,88 @@
       },
       {
         "name": "screenshot",
-        "description": "Takes a picture of what the Browser page shows on screen right now and returns it as an image (and its file path). It captures only the visible area, not the whole page: scroll with browser__scroll to see more. Password, card and one-time-code fields are painted over, and so are frames from other sites once one of the page's frames held one. Use browser__snapshot when you need text or refs to act on.",
+        "description": "Takes a picture of what the Browser page shows, of the whole page, of one element or of a part, and returns it as an image (and its file path). Password, card and one-time-code fields are painted over, and so are frames from other sites once one of the page's frames held one. Use browser__snapshot when you need text or refs to act on. More than the visible area needs the Chromium engine.",
         "inputSchema": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "fullPage": {
+              "type": "boolean",
+              "description": "The whole scrollable page, not only what shows."
+            },
+            "ref": {
+              "type": "string",
+              "description": "Only this element.",
+              "minLength": 1,
+              "maxLength": 20
+            },
+            "clip": {
+              "type": "object",
+              "description": "Only this part, in CSS pixels of the visible area.",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "height": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "description": "Save the PNG here at full resolution instead of returning it.",
+              "maxLength": 1000
+            }
+          }
         }
       },
       {
         "name": "snapshot",
-        "description": "Reads the Browser page as a compact outline of text, headings, links, buttons and fields. Interactive elements have refs like e12, which browser__click, fill, hover, select and drag take. A select shows its options, which browser__click chooses. Refs go stale when the page changes: take a new snapshot after navigating or acting. The outline is cut at 12,000 characters.",
+        "description": "Reads the Browser page as a compact outline of text, headings, tables, links, buttons and fields, with their values and states, through shadow DOM and frames of the page's own site (another site's frame is only named). Elements have refs like e12 for the other tools, until the page drops them. A select shows its options, which browser__click chooses. With a modal dialog open only that is shown. A long page is cut at 12,000 characters and says how to go on: from, find, within.",
         "inputSchema": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "find": {
+              "type": "string",
+              "description": "Only the lines with this text (any case), or matching /regex/flags, with two lines around each.",
+              "maxLength": 300
+            },
+            "within": {
+              "type": "string",
+              "description": "A ref or CSS selector: only that part of the page.",
+              "maxLength": 300
+            },
+            "interactive": {
+              "type": "boolean",
+              "description": "Only what has a ref."
+            },
+            "diff": {
+              "type": "boolean",
+              "description": "Only what changed since the last snapshot."
+            },
+            "from": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20000,
+              "description": "The line to go on from, when the one before was cut."
+            }
+          }
         }
       },
       {
         "name": "click",
-        "description": "Clicks the element with this ref from browser__snapshot (scrolls it into view first). Use it for links, buttons, checkboxes, radios and a select's options (a select itself isn't clicked). Take a new snapshot after to see the result.",
+        "description": "Clicks an element (scrolled into view first) or a point: links, buttons, checkboxes, radios and a select's options (a select itself isn't clicked). One that is disabled, hidden or covered gets 3 seconds to come free, then the answer says what is in the way. The answer also says what the click did: an address it went to, a tab it opened, a dialog that waits for browser__dialog.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -261,16 +446,53 @@
               "description": "A ref like e12 from browser__snapshot.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "x": {
+              "type": "number",
+              "description": "With y: a point of the visible area in CSS pixels, as in a screenshot, instead of a ref."
+            },
+            "y": {
+              "type": "number",
+              "description": "With x."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3,
+              "description": "2 for a double click."
+            },
+            "button": {
+              "type": "string",
+              "description": "right opens the page's own menu, never the browser's.",
+              "enum": [
+                "left",
+                "right"
+              ]
+            },
+            "modifiers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "Shift",
+                  "Control",
+                  "Alt",
+                  "Meta"
+                ]
+              },
+              "maxItems": 4,
+              "description": "Keys held during the click."
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Click even if it is disabled, hidden or covered."
             }
-          },
-          "required": [
-            "ref"
-          ]
+          }
         }
       },
       {
         "name": "fill",
-        "description": "Sets the value of a text field, textarea or select by ref and fires its input and change events, replacing what was there. For checkboxes and buttons use browser__click.",
+        "description": "Sets one field or several: text fields get the value typed over what was there, selects take an option, and checkboxes, radios and switches take checked. Says when a field then holds something else than was typed.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -284,17 +506,50 @@
               "type": "string",
               "description": "The new value.",
               "maxLength": 20000
+            },
+            "checked": {
+              "type": "boolean",
+              "description": "For a checkbox, radio or switch, in place of value."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "description": "A ref like e12 from browser__snapshot.",
+                    "minLength": 1,
+                    "maxLength": 20
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Text, or a select's option.",
+                    "maxLength": 20000
+                  },
+                  "checked": {
+                    "type": "boolean",
+                    "description": "For a checkbox, radio or switch."
+                  }
+                },
+                "required": [
+                  "ref"
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "description": "Several fields in order, in place of ref."
+            },
+            "submit": {
+              "type": "boolean",
+              "description": "Press Enter after the last."
             }
-          },
-          "required": [
-            "ref",
-            "value"
-          ]
+          }
         }
       },
       {
         "name": "type",
-        "description": "Types text into the element that has focus (click or fill a field first), at the cursor. Use browser__fill to replace a whole value.",
+        "description": "Types text at the cursor of the element that has focus, or of a ref. Use browser__fill to replace a whole value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -303,6 +558,16 @@
               "description": "Text to type.",
               "minLength": 1,
               "maxLength": 20000
+            },
+            "ref": {
+              "type": "string",
+              "description": "Focus this first.",
+              "minLength": 1,
+              "maxLength": 20
+            },
+            "submit": {
+              "type": "boolean",
+              "description": "Press Enter after."
             }
           },
           "required": [
@@ -312,15 +577,41 @@
       },
       {
         "name": "press",
-        "description": "Sends a key or combination to the focused element as keyboard events, like Enter, Escape, Tab, ArrowDown or Control+a. They are synthetic events for the page's own key handlers: they do not trigger browser shortcuts like Cmd+T or Cmd+L. Enter in a text field submits its form.",
+        "description": "Sends a key or combination, or several, to the focused element or a ref: Enter, Escape, Tab, ArrowDown, Control+a. They do not trigger browser shortcuts like Cmd+T. Keys that open a focused select's menu are refused: choose with browser__select.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "key": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "minItems": 1,
+                  "maxItems": 20
+                }
+              ],
+              "description": "A key, optionally with modifiers joined by +: Enter, Shift+Tab, Control+a; or several in order."
+            },
+            "ref": {
               "type": "string",
-              "description": "A key, optionally with modifiers joined by +: Enter, Shift+Tab, Control+a.",
+              "description": "Focus this first.",
               "minLength": 1,
-              "maxLength": 60
+              "maxLength": 20
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "How often."
             }
           },
           "required": [
@@ -330,24 +621,49 @@
       },
       {
         "name": "wait_for",
-        "description": "Waits until the Browser page shows some text, has an element matching a CSS selector, or its address contains some text, then returns. Checks every 250 ms, and only while waiting. Errors when the timeout passes. Give at least one of text, selector, url.",
+        "description": "Waits until all that is given holds in the Browser page, then returns. Checks every 250 ms, and only while waiting. Errors when the timeout passes.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "text": {
               "type": "string",
-              "description": "Text the page must show.",
+              "description": "Text the page must show (any case), in frames of its own site too.",
+              "maxLength": 500
+            },
+            "gone": {
+              "type": "string",
+              "description": "Text that must be gone.",
               "maxLength": 500
             },
             "selector": {
               "type": "string",
-              "description": "A CSS selector the page must match.",
+              "description": "A CSS selector.",
               "maxLength": 500
+            },
+            "ref": {
+              "type": "string",
+              "description": "A ref.",
+              "minLength": 1,
+              "maxLength": 20
+            },
+            "state": {
+              "type": "string",
+              "description": "What the selector or ref must be. Default attached.",
+              "enum": [
+                "attached",
+                "visible",
+                "hidden",
+                "detached"
+              ]
             },
             "url": {
               "type": "string",
               "description": "Text the page's address must contain.",
               "maxLength": 500
+            },
+            "settle": {
+              "type": "boolean",
+              "description": "Loaded, and nothing changed in it for half a second."
             },
             "timeout_ms": {
               "type": "integer",
@@ -360,7 +676,7 @@
       },
       {
         "name": "eval",
-        "description": "Runs JavaScript in the Browser page's own world, with access to its globals, and returns the result as JSON. The script is the body of an async function, so write `return document.title`, not a bare expression. Refused on any page that has shown a password, card or one-time-code field, filled or not, until it goes to a new page: there use browser__snapshot, click, type and fill, and browser__handoff for sign-ins. A field inside a closed shadow root can't be seen, so don't count on a page being clear of them. Use browser__snapshot and click for ordinary interaction.",
+        "description": "Runs JavaScript in the Browser page's own world, with access to its globals, and returns the result as JSON. The script is one expression (`document.title`) or the body of an async function with a `return`. Refused on any page that has shown a password, card or one-time-code field, filled or not, until it goes to a new page: there use browser__snapshot, click, type and fill, and browser__handoff for sign-ins. A field inside a closed shadow root can't be seen, so don't count on a page being clear of them. Use browser__snapshot and click for ordinary interaction.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -387,11 +703,16 @@
               "description": "A ref like e12 from browser__snapshot.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "x": {
+              "type": "number",
+              "description": "With y: a point of the visible area, instead of a ref."
+            },
+            "y": {
+              "type": "number",
+              "description": "With x."
             }
-          },
-          "required": [
-            "ref"
-          ]
+          }
         }
       },
       {
@@ -424,30 +745,36 @@
       },
       {
         "name": "scroll",
-        "description": "Scrolls the Browser page: an element into view by ref, to the top or bottom, or by x and y pixels. Says where it ended up.",
+        "description": "Scrolls the Browser page (or the box that scrolls in its place), an element into view by ref, or the box a ref is in. Says how far it is and whether that is the end.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "ref": {
               "type": "string",
-              "description": "A ref like e12 from browser__snapshot.",
+              "description": "An element: alone it is scrolled into view; with to, x or y the box it is in is scrolled.",
               "minLength": 1,
               "maxLength": 20
             },
             "to": {
               "type": "string",
+              "description": "Jump to an edge.",
               "enum": [
                 "top",
-                "bottom"
-              ],
-              "description": "Jump to the top or the bottom."
+                "bottom",
+                "left",
+                "right"
+              ]
             },
             "x": {
               "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000,
               "description": "Pixels to scroll right."
             },
             "y": {
               "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000,
               "description": "Pixels to scroll down; negative scrolls up."
             }
           }
@@ -455,7 +782,7 @@
       },
       {
         "name": "drag",
-        "description": "Drags the element with ref `from` onto the element with ref `to`, firing mouse and drag events.",
+        "description": "Drags an element onto another, or by some pixels, firing mouse and drag events.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -470,11 +797,18 @@
               "description": "A ref like e12 from browser__snapshot.",
               "minLength": 1,
               "maxLength": 20
+            },
+            "dx": {
+              "type": "number",
+              "description": "With dy, instead of to: drag by this many pixels, as a slider's thumb."
+            },
+            "dy": {
+              "type": "number",
+              "description": "With dx."
             }
           },
           "required": [
-            "from",
-            "to"
+            "from"
           ]
         }
       },
@@ -523,10 +857,32 @@
       },
       {
         "name": "console",
-        "description": "Lists the Browser page's recent console messages (up to the last 400 since it loaded), each with its level (error, warning, info, debug, log), text and source file:line:column, and uncaught exceptions with their stack. Use it to see why a page misbehaves.",
+        "description": "Lists the Browser page's recent console messages (of the last 400 since it loaded), a line each with its level, text and source file:line:column, and uncaught exceptions with their stack. Use it to see why a page misbehaves.",
         "inputSchema": {
           "type": "object",
-          "properties": {}
+          "properties": {
+            "level": {
+              "type": "string",
+              "description": "This and above.",
+              "enum": [
+                "debug",
+                "log",
+                "warning",
+                "error"
+              ]
+            },
+            "contains": {
+              "type": "string",
+              "description": "Only messages with this text (any case).",
+              "maxLength": 300
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 400,
+              "description": "The newest this many. Default 100."
+            }
+          }
         }
       },
       {
@@ -566,6 +922,46 @@
               "description": "With detail: also the response body, if it is text of at most 1 MB."
             }
           }
+        }
+      },
+      {
+        "name": "performance",
+        "description": "Measures how the Browser page loaded and runs: time to first byte, first and largest paint (and its element), layout shifts (and what moved), the slowest interaction, long tasks, requests by type, the slowest and the largest. reload loads it again first, for a fresh load. Use emulate for a slow network or CPU.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "reload": {
+              "type": "boolean",
+              "description": "Load the page again and measure that."
+            }
+          }
+        }
+      },
+      {
+        "name": "styles",
+        "description": "Says why an element looks as it does: its computed styles and the CSS rules that match it, strongest first, with their file and line, media queries and layers, and which declarations another overrides. Chromium engine only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "description": "A ref like e12 from browser__snapshot.",
+              "minLength": 1,
+              "maxLength": 20
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 60
+              },
+              "maxItems": 40,
+              "description": "More computed properties to list."
+            }
+          },
+          "required": [
+            "ref"
+          ]
         }
       },
       {
@@ -819,6 +1215,6 @@
         }
       }
     ],
-    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group, never the user's tabs. browser__open a url (new_tab; browser__tabs), browser__snapshot for refs, then click, fill, type, press (real input on Chromium), wait_for; screenshot to see. Also network (requests, headers, bodies), console, upload, screenshot_diff, recording, webmcp, downloads; demonstrate to have the user show a flow; handoff for sign-in; request_access if blocked. Paths: /tmp or $TMPDIR."
+    "mcpInstructions": "Browser (browser__*): the user's real browser in Wings. Each agent gets its own tab group, never the user's tabs. browser__open a url (new_tab; browser__tabs), snapshot for refs, then click, fill, type, press, wait_for; screenshot to see. Also network (requests, bodies), console, performance, styles, emulate, upload, screenshot_diff, recording, webmcp, downloads; demonstrate to have the user show a flow; handoff for sign-in; request_access if blocked. Paths: /tmp or $TMPDIR."
   }
 }

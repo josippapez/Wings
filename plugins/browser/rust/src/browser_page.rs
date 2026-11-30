@@ -12,7 +12,7 @@ use crate::{
     start_page::{self, RECENT},
     tabs::{Tab, Tabs},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use wings_plugin::{
     host::{self, Stage},
@@ -91,8 +91,9 @@ impl Page {
         let mut effects = Effects::default();
         let shown = self.tabs.active == id;
         let Some(tab) = self.tabs.get_mut(id) else { return effects };
-        tab.updates += 1;
         let moved = tab.state.url != new.url;
+        // Not any change of its state: an extension's badge ended a wait for a load that hadn't begun.
+        tab.loads += u64::from(moved || (new.loading && !tab.state.loading));
         if moved {
             tab.typed = None;
             tab.store = false;
@@ -486,6 +487,39 @@ fn find_bar(tab: &Tab) -> Option<Node> {
 /// A notice under the toolbar, in a bar of its own so it keeps the toolbar's padding instead of touching the page's edges.
 fn inset(key: &str, notice: Node) -> Node {
     Node::new("Toolbar").key(key).child(slot("children", stack().prop("grow", true).child(notice)))
+}
+
+/// That an agent has the tab emulate a phone, dark mode or no network, and Reset: without it the person saw a page that was
+/// small or offline with nothing to say why.
+fn emulated_notice(id: &str, set: &Value) -> Node {
+    let id = id.to_owned();
+    let words = text(format!("An agent changed how this tab shows its page: {}.", emulated_words(set)));
+    let reset = button("Reset", "secondary", false, move || {
+        with(|page| drop(page.tabs.run(&id, |token| json!({ "action": "emulate", "set": { "reset": true }, "token": token }))));
+        with(|page| page.tabs.get_mut(&id).into_iter().for_each(|tab| tab.emulated = None));
+    });
+    Node::new("Notice").prop("tone", "info").child(row().prop("gap", "m").prop("align", "center").prop("grow", true).child(stack().prop("grow", true).child(words)).child(reset))
+}
+
+/// What is emulated, in words: a size, dark mode, a network.
+fn emulated_words(set: &Value) -> String {
+    let mut words = Vec::new();
+    if let Some(view) = set["viewport"].as_object() {
+        let kind = if view.get("mobile") == Some(&json!(true)) { " as on a phone" } else { "" };
+        words.push(format!("{}x{}{kind}", view["width"], view["height"]));
+    }
+    for (key, name) in [("colorScheme", "colors"), ("contrast", "contrast"), ("reducedMotion", "motion"), ("forcedColors", "forced colors"), ("media", "media"), ("network", "network")] {
+        if let Some(value) = set[key].as_str() {
+            words.push(format!("{name} {value}"));
+        }
+    }
+    if !set["cpu"].is_null() {
+        words.push(format!("CPU {}x slower", set["cpu"]));
+    }
+    if !set["userAgent"].is_null() {
+        words.push("another user agent".into());
+    }
+    words.join(", ")
 }
 
 /// What the person has to choose when the site's certificate isn't valid: a notice that names the site and the reason, with
@@ -967,6 +1001,7 @@ fn view() -> Vec<Node> {
             find_bar(tab),
             problem.map(|problem| inset("problem", notice("danger", problem))),
             tab.added.as_deref().map(|added| inset("added", notice("success", added))),
+            tab.emulated.as_ref().map(|set| inset("emulated", emulated_notice(&tab.id, set))),
             agent_page::handoff_banner(),
         ];
         let cleared = page.cleared.as_ref().map(|(tone, words)| toast(tone, words.as_str(), || with(|page| page.cleared = None)).key("cleared"));
@@ -1043,6 +1078,28 @@ mod tests {
 
     /// The hint under the address field is for text being typed: with the loaded page's address in the field, and after
     /// Enter has submitted what was typed, it isn't there.
+    /// An extension's badge, or any other change of the view's state, ended the wait for a load that hadn't begun.
+    #[test]
+    fn what_a_tab_emulates_is_said_in_words() {
+        assert_eq!(emulated_words(&json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "offline", "cpu": 4 })), "390x844 as on a phone, colors dark, network offline, CPU 4x slower");
+        assert_eq!(emulated_words(&json!({ "viewport": { "width": 800, "height": 600, "mobile": false }, "userAgent": "X" })), "800x600, another user agent");
+    }
+
+    #[test]
+    fn only_a_load_counts_as_one_begun() {
+        with(|page| *page = Page::default());
+        let loads = || with(|page| page.tabs.get("t1").unwrap().loads);
+        with(|page| page.tabs.get_mut("t1").unwrap().state.url = "https://mine.com/".into());
+        let state = |loading: bool, url: &str| WebState { url: url.into(), loading, can_go_back: true, ..WebState::default() };
+        with(|page| drop(page.apply("t1", state(false, "https://mine.com/"))));
+        assert_eq!(loads(), 0, "it can go back now");
+        with(|page| drop(page.apply("t1", state(true, "https://mine.com/"))));
+        with(|page| drop(page.apply("t1", state(false, "https://mine.com/"))));
+        assert_eq!(loads(), 1, "loaded again");
+        with(|page| drop(page.apply("t1", state(false, "https://mine.com/next"))));
+        assert_eq!(loads(), 2, "another address");
+    }
+
     #[test]
     fn the_address_hint_shows_while_typing_and_not_once_the_page_is_loaded() {
         let hint = |tab: &Tab| wings_plugin::ui::tree_json(address(tab)).to_string().contains("Press Enter to search or go");

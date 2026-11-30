@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>helper</title>
+<style>body{font:16px sans-serif;margin:20px}.box{height:100px;overflow:auto}</style>
+<h1>Orders</h1><p id="log">nothing</p>
+<span id="lbl">Full name</span><input id="named" aria-labelledby="lbl" required>
+<label><input type="checkbox" id="agree"> Agree</label>
+<div style="position:relative;display:inline-block"><button id="covered">Covered</button><div style="position:absolute;inset:0">Veil</div></div>
+<button id="off" disabled>Off</button><button id="icon"><img alt="Trash"></button>
+<div id="editor" contenteditable="true" aria-label="Editor">edit <b>me</b></div>
+<input type="password" id="pass" aria-label="Pass" value="hunter2"><input id="code" autocomplete="one-time-code" aria-label="Code" value="424242"><input name="user_password" aria-label="Secret word" value="hunter2">
+<select id="kind" aria-label="Kind"><option value="">Pick one</option><option value="q">Questions</option><option value="x" disabled>Never</option></select>
+<select id="tags" aria-label="Tags" multiple><option>One</option><option>Two</option></select>
+<details><summary>More</summary><p>Folded away <button>Inside</button></p></details>
+<div id="card" onclick="log.textContent='card'"><h3>Card title</h3><button>Card button</button></div>
+<div style="cursor:pointer"><span>Pointer</span> row</div><p>Plain <b>bold</b> tail</p>
+<table><tr><th>Name</th><th>Age</th></tr><tr><td>Ana</td><td>31</td></tr></table>
+<div class="box"><div style="height:500px"><button id="deep" style="margin-top:400px">Deep</button></div></div>
+<x-el>Slotted words <button>Slotted button</button></x-el>
+<iframe id="own" title="Own" srcdoc="<button>Frame button</button><input aria-label='Frame field'>"></iframe>
+<iframe id="other" title="Other" src="data:text/html,<button>Other button</button>"></iframe>
+<ul id="long"></ul>
+<script>
+customElements.define('x-el', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button>Shadow button</button><slot></slot>'; } });
+document.getElementById('long').innerHTML = Array.from({ length: 200 }, (_, i) => '<li>Row ' + i + '</li>').join('');
+</script>
