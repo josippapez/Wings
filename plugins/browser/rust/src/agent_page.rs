@@ -245,13 +245,13 @@ async fn type_text(tab: &str, typed: &str) -> Result<Value, String> {
 
 /// `press`: a key the table knows is real input; any other goes to the helper.
 async fn press(tab: &str, combo: &str) -> Result<Value, String> {
-    if agent_input::opens_menus(combo) {
-        helper(tab, "no_menu", &[]).await?;
-    }
-    if let Ok(events) = agent_input::press(combo)
-        && let Some(done) = real(tab, events).await
-    {
-        return done.map(|_| json!(format!("Pressed {combo}")));
+    if let Ok(events) = agent_input::press(combo) {
+        if agent_input::opens_menus(&events) {
+            helper(tab, "no_menu", &[]).await?;
+        }
+        if let Some(done) = real(tab, events).await {
+            return done.map(|_| json!(format!("Pressed {combo}")));
+        }
     }
     helper(tab, "press", &[json!(combo)]).await
 }
@@ -888,7 +888,7 @@ mod tests {
         record();
         person_at("https://mine.com/");
         navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
-        for key in ["ArrowDown", "ArrowUp", "Space", "Shift+ArrowDown"] {
+        for key in ["ArrowDown", "ArrowUp", "Space", "Shift+ArrowDown", "Down", "up", " ", "Alt+Down", "f4"] {
             let out = run_op(json!({ "op": "press", "key": key, "caller": caller_for("ses-a", "A") }));
             let asked = with(|page| page.tabs.get("t2").unwrap().commands.last().cloned()).unwrap();
             assert!(asked["script"].as_str().unwrap().ends_with("return w.no_menu();"), "{key}");

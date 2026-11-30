@@ -123,11 +123,11 @@ pub fn press(combo: &str) -> Result<Vec<WebInput>, String> {
     key_press(key, modifiers)
 }
 
-/// Whether a key opens the menu of a select that has the focus, which macOS draws over whatever app is in front
-/// (Chromium's `MenuListSelectType::ShouldOpenPopupForKeyDownEvent` and `LayoutThemeMac`).
-pub fn opens_menus(combo: &str) -> bool {
-    let key = combo.rsplit('+').next().unwrap_or_default();
-    key == " " || ["ArrowUp", "ArrowDown", "Space", "F4"].iter().any(|name| name.eq_ignore_ascii_case(key))
+/// Whether `events` hold a key that opens the menu of a select that has the focus, which macOS draws over whatever app is
+/// in front (Chromium's `MenuListSelectType::ShouldOpenPopupForKeyDownEvent` and `LayoutThemeMac`): Space, Up, Down and
+/// F4. Told by the key sent, whatever name it was asked by.
+pub fn opens_menus(events: &[WebInput]) -> bool {
+    events.iter().any(|event| matches!(event, WebInput::Key { vk: 32 | 38 | 40 | 115, .. }))
 }
 
 fn key_press(key: &str, modifiers: u32) -> Result<Vec<WebInput>, String> {
