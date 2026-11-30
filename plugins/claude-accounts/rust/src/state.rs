@@ -35,6 +35,8 @@ pub struct State {
     pub shares: HashMap<String, bool>,
     /// The account a "Start Claude as" button was pressed for.
     pub starting: Option<String>,
+    /// The account whose "Sign out?" card is open, by its name or `DEFAULT`.
+    pub signing_out: Option<String>,
     pub actions: HashMap<String, Action>,
 }
 

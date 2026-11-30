@@ -1,9 +1,9 @@
 {
   "id": "claude-accounts",
   "name": "Claude accounts",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "minWingsVersion": "0.2.101",
-  "description": "Choose which Claude Code account each Wings project uses, start Claude as another account, and add a new one.",
+  "description": "Choose which Claude Code account each Wings project uses, start Claude as another account, add a new one, and sign out of one.",
   "api": 1,
   "icon": "icon.svg",
   "main": "dist/native/main.wasm",
@@ -11,7 +11,8 @@
     "claudeAccounts": true,
     "notify": true,
     "exec": [
-      "claude auth login []"
+      "claude auth login []",
+      "claude auth logout []"
     ],
     "panes": [
       "claude"

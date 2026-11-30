@@ -2,9 +2,13 @@
 //! front, so it is found before the first Claude session fails with "Not logged in". The Sign in button is in the
 //! Claude accounts sidebar and popover.
 
-use crate::accounts::{Account, account_label, load};
+use crate::{
+    accounts::{Account, account_label, load},
+    actions::SIGNED_OUT,
+};
+use serde_json::Value;
 use std::{cell::RefCell, collections::HashSet};
-use wings_plugin::{host, task::spawn};
+use wings_plugin::{host, messages, task::spawn};
 
 thread_local! {
     /// The accounts, by name (none: the default), already told about while they stayed signed out.
@@ -28,8 +32,14 @@ async fn check() {
     }
 }
 
+/// Counts the account the sidebar signed out, named in `payload` (null: the default), as told: you signed it out yourself.
+pub fn signed_out_here(told: &mut HashSet<Option<String>>, payload: &Value) {
+    told.insert(payload.as_str().map(str::to_owned));
+}
+
 /// Checks now and each time Wings comes to the front.
 pub fn watch() {
+    messages::on(SIGNED_OUT, |payload| TOLD.with(|told| signed_out_here(&mut told.borrow_mut(), payload)));
     spawn(check());
     host::on_focus(|focused| {
         if focused {

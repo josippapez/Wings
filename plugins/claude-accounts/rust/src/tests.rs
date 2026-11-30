@@ -358,3 +358,73 @@ fn the_accounts_sit_in_a_card_under_a_heading_row_that_centres_its_add_button() 
     let head = rows.iter().find(|row| row.to_string().contains("Add account")).expect("the heading row");
     assert_eq!((head["props"]["align"].as_str(), head["props"]["justify"].as_str()), (Some("center"), Some("between")));
 }
+
+#[test]
+fn signing_out_runs_claude_auth_logout_as_the_account_and_loads_the_accounts_again() {
+    let calls = wings(None);
+    with(|s| s.signing_out = Some("work".into()));
+    block_on(actions::sign_out(Some("work".into()), "/p/web".into()));
+    let ran = made(&calls, "exec");
+    assert_eq!((ran.len(), ran[0]["program"].clone(), ran[0]["args"].clone(), ran[0]["cwd"].clone()), (1, json!("claude"), json!(["auth", "logout"]), json!("/p/web")), "{ran:?}");
+    assert_eq!(ran[0]["account"]["pick"]["name"], "work");
+    assert_eq!(made(&calls, "claudeAccounts").len(), 1, "the list is read again, so the account shows Sign in");
+    with(|s| {
+        assert!(s.signing_out.is_none(), "the card closes");
+        assert!(s.action("signout:work").error.is_none());
+    });
+}
+
+#[test]
+fn a_sign_out_that_fails_says_why_and_keeps_the_card_open() {
+    let calls = wings(None);
+    with(|s| s.signing_out = Some(actions::DEFAULT.into()));
+    testing::answer(|method, _| Ok(if method == "exec" { json!({ "code": 1, "stdout": "", "stderr": "Keychain locked\n" }) } else { Value::Null }));
+    block_on(actions::sign_out(None, "/p/web".into()));
+    with(|s| {
+        assert_eq!(s.action(&actions::sign_out_key(None)).error.as_deref(), Some("Keychain locked"));
+        assert_eq!(s.signing_out.as_deref(), Some(actions::DEFAULT));
+    });
+    assert!(made(&calls, "claudeAccounts").is_empty());
+}
+
+/// The sidebar's tree with the accounts from `wings` loaded, the project `web` on screen and `asking` the account whose
+/// "Sign out?" card is open.
+fn sidebar_tree(asking: Option<&str>) -> Value {
+    wings(None);
+    block_on(actions::reload());
+    with(|s| {
+        s.project = Some(Some(web()));
+        s.signing_out = asking.map(str::to_owned);
+    });
+    json!({ "children": wings_plugin::ui::export(views::sidebar()).0 })
+}
+
+fn count(tree: &Value, kind: &str) -> usize {
+    usize::from(tree["type"] == kind) + tree["children"].as_array().into_iter().flatten().map(|child| count(child, kind)).sum::<usize>()
+}
+
+#[test]
+fn each_signed_in_account_has_a_sign_out_button_that_asks_first() {
+    let tree = sidebar_tree(None);
+    let mut found = vec![];
+    buttons(&tree, "Sign out", &mut found);
+    assert_eq!(found.len(), 2, "the default and work are signed in, client-a isn't: {found:?}");
+    assert_eq!(count(&tree, "Confirm"), 0, "nothing asks until you press it");
+
+    let tree = sidebar_tree(Some("work"));
+    assert_eq!(count(&tree, "Confirm"), 1);
+    let mut found = vec![];
+    buttons(&tree, "Sign out", &mut found);
+    assert_eq!(found.iter().filter(|b| b["props"]["variant"] == "destructive").count(), 1, "the card's own button signs out: {found:?}");
+}
+
+#[test]
+fn an_account_you_signed_out_here_is_not_told_about() {
+    use crate::signed_out::{newly_signed_out, signed_out_here};
+    use std::collections::HashSet;
+    let mut told = HashSet::new();
+    signed_out_here(&mut told, &json!("work"));
+    assert!(newly_signed_out(&mut told, &[account(None, None, true), account(Some("work"), None, false)]).is_empty());
+    signed_out_here(&mut told, &Value::Null);
+    assert!(newly_signed_out(&mut told, &[account(None, None, false)]).is_empty(), "the default account too");
+}

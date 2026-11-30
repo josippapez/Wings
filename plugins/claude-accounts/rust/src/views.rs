@@ -9,7 +9,7 @@ use serde_json::json;
 use wings_plugin::{
     host, messages,
     task::spawn,
-    ui::{Node, badge, button, card, checkbox, error_state, loading, muted, notice, row, rows_card, select, section_label, stack, text, text_input, title},
+    ui::{Node, actions, badge, button, card, checkbox, confirm, error_state, loading, muted, notice, row, rows_card, select, section_label, stack, text, text_input, title},
 };
 
 const OPEN_A_PROJECT: &str = "Open a project to choose its Claude account.";
@@ -224,6 +224,38 @@ fn not_signed_in(account: &Account, cwd: Option<&str>, place: &str, message: Str
         .maybe(action.error.map(|error| notice("danger", error)))
 }
 
+/// Who is signed in to `account`, with a Sign out button that asks first. `cwd` is the project folder to run it in, if
+/// there is one.
+fn signed_in(account: &Account, cwd: Option<&str>, s: &State) -> Node {
+    let key = account.name.clone().unwrap_or_else(|| DEFAULT.into());
+    let action = s.action(&actions::sign_out_key(account.name.as_deref()));
+    let asking = s.signing_out.as_deref() == Some(key.as_str());
+    let toggle = move || with(|s| s.signing_out = if asking { None } else { Some(key.clone()) });
+    let mut sign_out = button("Sign out", "ghost", false, toggle)
+        .prop("size", "xs")
+        .prop("aria-expanded", asking)
+        .prop("title", if cwd.is_none() { "Add a project first" } else { "Sign out of this account, to sign in again with another login" });
+    if cwd.is_none() {
+        sign_out = sign_out.prop("disabled", true);
+    }
+    let ask = (asking && cwd.is_some()).then(|| {
+        let (name, folder) = (account.name.clone(), cwd.unwrap_or_default().to_owned());
+        confirm(
+            format!("Sign out of {}?", start_label(account)),
+            [small(muted("New Claude sessions on this account won't use your plan until you sign in again. Its settings and history stay."))],
+            [actions(
+                Some(button("Cancel", "ghost", false, || with(|s| s.signing_out = None))),
+                [button("Sign out", "destructive", action.busy, move || spawn(actions::sign_out(name.clone(), folder.clone())))],
+            )],
+        )
+    });
+    stack()
+        .prop("gap", "xs")
+        .child(row().child(text(sign_in_label(account)).prop("truncate", true).prop("grow", true).prop("title", account.dir.as_str())).child(sign_out))
+        .maybe(ask)
+        .maybe(action.error.map(|error| notice("danger", error)))
+}
+
 /// Each account with who it is, or that it needs signing in, and the projects that use it. `project` is the one on screen, if any.
 fn account_list(data: &Loaded, s: &State) -> Node {
     let project = s.project.as_ref().and_then(|p| p.as_ref());
@@ -233,7 +265,7 @@ fn account_list(data: &Loaded, s: &State) -> Node {
         let name = account.name.as_deref();
         let here = now.is_some() && now == Some(name);
         let who = if account.signed_in {
-            small(muted(sign_in_label(account))).prop("truncate", true).prop("title", account.dir.as_str())
+            signed_in(account, sign_in_dir(data, s), s)
         } else {
             not_signed_in(account, sign_in_dir(data, s), "list", sign_in_label(account), s)
         };
@@ -242,7 +274,7 @@ fn account_list(data: &Loaded, s: &State) -> Node {
             .key(name.unwrap_or(DEFAULT))
             .prop("gap", "xs")
             .prop("grow", true)
-            .child(row().child(text(name.unwrap_or("Default")).prop("weight", "medium").prop("truncate", true)).maybe(here.then(|| badge("This project", Some("info")).prop("size", "sm"))))
+            .child(row().child(title(name.unwrap_or("Default")).prop("truncate", true)).maybe(here.then(|| badge("This project", Some("info")).prop("size", "sm"))))
             .child(who)
             .child(small(muted(used)).prop("clamp", true).prop("title", users.join(", ")))
             .maybe(name.map(|name| share_setup(name, account.shares_setup, s)))

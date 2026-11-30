@@ -12,6 +12,10 @@ Only new terminals use the account you pick. Claude sessions that are already op
 
 Claude Code keeps who an account was in the folder's `.claude.json` after its sign-in is gone, so an email alone doesn't mean the account is signed in, and a Claude session on it then runs without your plan (its banner says API Usage Billing). The plugin asks `claude auth status` for each account instead, through Wings. An account that isn't signed in shows "Not signed in" in the warning colour, with who it was when the config still names them, and a Sign in button that opens a new terminal as that account running `claude auth login`. If the project on screen uses such an account, its card says new Claude sessions there won't use your plan until you sign in, with the same button. The list loads again when `claude` ends in that terminal or the terminal closes, and when Wings comes to the front.
 
+## Sign out
+
+Each signed-in account in the list has a Sign out button, for when you signed in to it with the wrong login. It asks first, then runs `claude auth logout` as that account. The account then shows "Not signed in" with its Sign in button, so you can sign in again with the right login. Its settings, sessions and history stay. Claude accounts doesn't send a "signed out" notification for an account you signed out there.
+
 ## Start Claude as another account
 
 Under the picker, Start Claude as has a button for each account the project doesn't use. It opens a new terminal in the project running `claude` as that account, and leaves the project's own account as it is. An account that isn't signed in says so on its button. Handy for a quick session on your other account without switching the project and back.
@@ -28,6 +32,6 @@ The list refreshes when Wings comes to the front and when the popover opens, so 
 
 ## Install
 
-Turn it on in Plugins, under Browse. It asks for the Claude accounts permission, and to open `claude` and `claude auth login` in a terminal.
+Turn it on in Plugins, under Browse. It asks for the Claude accounts permission, to run `claude auth login` and `claude auth logout`, and to open `claude` in a terminal.
 
 The crate in `rust/` has one feature for each frame the manifest names (`main`, `sidebar`, `popover`). `sh build-rust.sh claude-accounts` in `plugins/` builds them into `dist/native/`. `cargo test` in `rust/` runs the tests.

@@ -15,6 +15,9 @@ use wings_plugin::{
 /// A project's account changed, or an account was added: the other page loads the list again.
 pub const CHANGED: &str = "accounts-changed";
 
+/// The sidebar signed out the account named in the payload (null: the default), so main doesn't tell you about it.
+pub const SIGNED_OUT: &str = "account-signed-out";
+
 /// The picker can't hold "no name", so the default account is this. It isn't a valid account name.
 pub const DEFAULT: &str = "~default";
 
@@ -116,12 +119,12 @@ pub async fn share_setup(name: String, on: bool) {
 /// How long the browser sign-in may take, the most Wings lets a program wait.
 const SIGN_IN_MS: u32 = 300_000;
 
-/// What `claude auth login` printed last, for why it didn't finish.
-fn why_not_signed_in(out: &Value) -> String {
+/// What `claude auth` printed last, for why it didn't finish, else `otherwise`.
+fn why_not(out: &Value, otherwise: &str) -> String {
     ["stderr", "stdout"]
         .iter()
         .find_map(|key| out[key].as_str()?.lines().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned()))
-        .unwrap_or_else(|| "Claude Code didn't finish signing in".into())
+        .unwrap_or_else(|| otherwise.into())
 }
 
 /// Runs `claude auth login` as the account (none: the default) in `cwd`, a project's folder. Claude Code opens the
@@ -131,12 +134,37 @@ pub async fn sign_in(key: String, name: Option<String>, cwd: String) {
         let account = host::Account::picked(None, name.as_deref());
         let out = host::exec_as(&account, &cwd, "claude", &["auth", "login"], Some(SIGN_IN_MS)).await?;
         if out["code"] != 0 {
-            return Err(why_not_signed_in(&out));
+            return Err(why_not(&out, "Claude Code didn't finish signing in"));
         }
         changed().await;
         Ok(())
     })
     .await;
+}
+
+/// The key of the action that signs out the account named `name` (none: the default).
+pub fn sign_out_key(name: Option<&str>) -> String {
+    format!("signout:{}", name.unwrap_or(DEFAULT))
+}
+
+/// Runs `claude auth logout` as the account (none: the default) in `cwd`, a project's folder, and loads the accounts
+/// again, so it shows as not signed in with its Sign in button. Main hears it first, so it doesn't send a notification
+/// about an account you signed out yourself.
+pub async fn sign_out(name: Option<String>, cwd: String) {
+    let worked = act(&sign_out_key(name.as_deref()), async {
+        let account = host::Account::picked(None, name.as_deref());
+        let out = host::exec_as(&account, &cwd, "claude", &["auth", "logout"], None).await?;
+        if out["code"] != 0 {
+            return Err(why_not(&out, "Claude Code didn't sign out"));
+        }
+        messages::tell(SIGNED_OUT, &json!(name));
+        changed().await;
+        Ok(())
+    })
+    .await;
+    if worked {
+        with(|s| s.signing_out = None);
+    }
 }
 
 /// Closes the form that adds an account, empty.

@@ -121,6 +121,12 @@ pub(super) fn claude_accounts(out: PathBuf) {
             }
             wait(&mut cx, window, Duration::from_millis(300));
             save(&mut cx, window, out.join(format!("claude-accounts-{frame}-{width}.png")));
+            // The default account's "Sign out?" card.
+            if frame == "sidebar" {
+                assert!(handle.read_with(&cx, |view, _| view.press("Sign out", 0)).unwrap(), "no Sign out button");
+                wait(&mut cx, window, Duration::from_millis(300));
+                save(&mut cx, window, out.join(format!("claude-accounts-sign-out-{width}.png")));
+            }
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }
