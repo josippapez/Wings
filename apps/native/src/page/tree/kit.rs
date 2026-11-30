@@ -33,6 +33,8 @@ fn stack(id: u64, gap: Gap, children: Vec<Node>) -> Stack {
         enter: false,
         links: false,
         on_context_menu: None,
+        find: None,
+        find_current: false,
         inset: false,
         measure: None,
         min_share: None,

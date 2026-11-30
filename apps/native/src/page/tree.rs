@@ -288,6 +288,10 @@ pub struct Stack {
     pub enter: bool,
     /// `links: true`: every `Text` in it finds Wings' links, as one with `links: true` does.
     pub links: bool,
+    /// `find: "words"`: the words are marked wherever a text or code in it holds them, in any case, as a search's hits. A
+    /// stack inside it with `findCurrent: true` marks them as the hit in use.
+    pub find: Option<String>,
+    pub find_current: bool,
     /// What to send back to the page when the right mouse button is pressed inside it: where, which of its children was
     /// under the pointer and what link or code was (`onContextMenu`).
     pub on_context_menu: Option<String>,
@@ -2062,6 +2066,8 @@ impl Walk {
                     .map(|width| width as f32),
                 enter: str_prop(&props, "enter") == Some("rise"),
                 links: on("links"),
+                find: str_prop(&props, "find").map(find_words).filter(|words| !words.is_empty()),
+                find_current: on("findCurrent"),
                 on_context_menu: handler("onContextMenu"),
                 inset: false,
                 measure: None,
@@ -2570,6 +2576,14 @@ fn cut(text: String) -> String {
         return text;
     }
     text.chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// The most characters of a `find` that are looked for.
+const MAX_FIND_CHARS: usize = 200;
+
+/// A `find` as it is looked for: trimmed and in lower case.
+fn find_words(words: &str) -> String {
+    words.trim().chars().take(MAX_FIND_CHARS).flat_map(char::to_lowercase).collect()
 }
 
 fn str_prop<'a>(props: &'a Map<String, Value>, name: &str) -> Option<&'a str> {

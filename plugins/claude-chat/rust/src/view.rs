@@ -109,6 +109,7 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
     // Where the open panel has no room beside the conversation, it sits above it in the flow, as tall as `INLINE_HEIGHT` at most.
     let inline = side_inline(c);
     let conversation = stack().prop("fill", true).prop("gap", "none").maybe(pill).maybe((inline && !side(c).is_empty()).then(|| in_bar(side(c)).key("side-inline"))).children(marks).child(body).maybe(latest(c));
+    let conversation = crate::search::marked(c, conversation);
     // The session panel is a card on the right that the app leaves out of a narrow tab and that shows by default; only the
     // header's button puts it away and brings it back, also where it covers the conversation in a narrow tab. A panel left
     // out leaves its terminals out with it. In Wings' sidebar (`session_side.rs`) the conversation has the tab's width.
@@ -708,7 +709,7 @@ pub(crate) fn steps(first: usize, tools: &[&Tool], c: &Chat) -> Node {
     let calls = |outputs_open: bool| {
         stack().prop("gap", "s").children(tools.iter().map(|tool| {
             let opened = prefs::is_open(outputs_open && c.opens.get(Kind::of_tool(&tool.name)), c.open_outputs.contains(&tool.id));
-            step(tool, opened, c)
+            crate::search::mark_call(c, &tool.id, step(tool, opened, c))
         }))
     };
     let rows = if open {

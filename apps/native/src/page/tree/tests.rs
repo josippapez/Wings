@@ -471,6 +471,18 @@ fn a_field_highlights_its_first_option_unless_the_page_sends_auto_highlight_fals
 }
 
 #[test]
+fn a_stack_marks_the_words_it_is_given_and_one_inside_it_marks_them_as_the_hit_in_use() {
+    let find = |props: Value| match parse_one(json!({"id":1,"type":"Stack","props":props,"children":[]})) {
+        Node::Stack(stack) => (stack.find, stack.find_current),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(find(json!({"find":"  Build IT "})), (Some("build it".into()), false));
+    assert_eq!(find(json!({"find":"   "})), (None, false));
+    assert_eq!(find(json!({"find":7,"findCurrent":true})), (None, true));
+    assert_eq!(find(json!({"find":"x".repeat(5_000)})).0.map(|words| words.len()), Some(200));
+}
+
+#[test]
 fn a_textarea_takes_tab_only_when_the_page_asks() {
     let takes = |props: Value| match parse_one(json!({"id":1,"type":"Textarea","props":props,"children":[]})) {
         Node::Input(input) => input.takes_tab,

@@ -68,8 +68,9 @@ impl PageView {
         watch: Option<popup_menu_view::ChildrenWatch>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let (parts, places) =
-            self.windowed_parts(&stack.children, px(gap(stack.gap)), stack.enter, stack.links, state, stuck, cx);
+        let (parts, places) = finding(stack, || {
+            self.windowed_parts(&stack.children, px(gap(stack.gap)), stack.enter, stack.links, state, stuck, cx)
+        });
         let element = Self::stack_box(stack).children(parts);
         self.with_context_menu(element, stack, watch, Some(places), cx)
     }

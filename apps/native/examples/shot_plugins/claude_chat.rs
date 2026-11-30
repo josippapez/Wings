@@ -1181,6 +1181,8 @@ esac"##,
         // Search over the conversation: the bar under the header, its count, and the run of calls opened at the match. The
         // header's button is pressed by its label, and the typing goes to the field it focuses.
         ("search", work.clone(), None, Some("press:Search;type:pnpm test"), "1 of 1"),
+        // Words found in several messages and calls: marked in all of them, and solid in the hit in use.
+        ("search-words", work.clone(), None, Some("press:Search;type:discount;keys:shift-enter"), "4 of 5"),
         ("search-none", work.clone(), None, Some("press:Search;type:zzz"), "No matches"),
         // Two bookmarks the session kept (`bookmarks_host`): the panel's section lists them, and their buttons are lit.
         ("bookmarks", worked.clone(), None, None, "Bookmarks · 2"),

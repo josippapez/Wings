@@ -13,6 +13,7 @@ use std::{
 use gpui::{FontStyle, HighlightStyle, StyledText};
 
 use super::*;
+use super::selection_view::{with_found, with_selection};
 use crate::diff::highlight::{self, FOREGROUND, Span};
 
 /// What is kept: blocks by what they say, and the bytes of their text. The oldest go first.
@@ -155,7 +156,7 @@ impl PageView {
                 })
                 .collect();
             let line_id = super::selection_view::line_id(id, at);
-            let marks = super::selection_view::with_selection(colours, self.selection_in(line_id, shown));
+            let marks = with_selection(with_found(colours, shown), self.selection_in(line_id, shown));
             let styled = StyledText::new(shown.to_owned()).with_highlights(marks);
             let layout = styled.layout().clone();
             let row = self.selectable_after(line_id, shown.to_owned(), line[..lead].to_owned(), layout, styled.into_any_element(), cx);

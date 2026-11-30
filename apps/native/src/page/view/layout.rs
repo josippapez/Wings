@@ -38,9 +38,11 @@ impl PageView {
         // The texts it holds find links when it asks, as a Scroll's take its `textScale`.
         let before = LINKED.with(Cell::get);
         LINKED.with(|cell| cell.set(before || stack.links));
-        let element = Self::stack_box(stack).map(|el| match stack.enter {
-            true => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
-            false => el.children(self.items(&stack.children, cx)),
+        let element = finding(stack, || {
+            Self::stack_box(stack).map(|el| match stack.enter {
+                true => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
+                false => el.children(self.items(&stack.children, cx)),
+            })
         });
         LINKED.with(|cell| cell.set(before));
         self.with_context_menu(element, stack, watch, None, cx)

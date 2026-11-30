@@ -8,7 +8,8 @@
 //!
 //! Cost: the conversation is read when the query changes and then only for items that arrive after, never once for each
 //! frame (`refresh`), and nothing is read while the bar is closed. A jump brings the hit into what the page shows
-//! (`view::show_item`), opens the run of tool calls it is in, and scrolls to it as a click on the prompt rail does.
+//! (`view::show_item`), opens the run of tool calls it is in, and scrolls to it as a click on the prompt rail does. The app
+//! marks the words in what the conversation shows (`find` on its stack).
 
 use wings_plugin::ui::{Node, badge, button, icon, icon_button, icons, muted, row, stack, text_input};
 
@@ -201,11 +202,28 @@ pub fn bar(c: &Chat) -> Option<Node> {
     Some(Node::new("Bar").prop("variant", "slim").child(line).key("search"))
 }
 
-/// The block of items `start..end` as the page builds it, with "3 of 12" over it when the hit in use is in it.
+/// `conversation` with the words looked for marked in it, while the bar is open. Needs Wings 0.2.140; an older one marks none.
+pub fn marked(c: &Chat, conversation: Node) -> Node {
+    match c.search.open && !c.search.needle.is_empty() {
+        true => conversation.prop("find", c.search.needle.as_str()),
+        false => conversation,
+    }
+}
+
+/// A call of a run as the page builds it, its words marked as the hit in use when it is that: a run can hold several.
+pub fn mark_call(c: &Chat, id: &str, node: Node) -> Node {
+    match c.search.current().and_then(|item| c.session.items.get(item)) {
+        Some(Item::Tool(tool)) if tool.id == id => stack().prop("gap", "none").prop("findCurrent", true).child(node).key(format!("hit-{id}")),
+        _ => node,
+    }
+}
+
+/// The block of items `start..end` as the page builds it, with "3 of 12" over it when the hit in use is in it, whose words
+/// are marked as the hit in use (`mark_call` for one in a run of calls).
 pub fn mark(c: &Chat, start: usize, end: usize, node: Node) -> Node {
     // Every block asks, so the count is only made for the one that has the hit.
     match c.search.current().filter(|item| (start..end).contains(item)).and_then(|_| c.search.count()) {
-        Some(said) => stack().prop("gap", "xs").child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{start}")),
+        Some(said) => stack().prop("gap", "xs").prop("findCurrent", !folds(&c.session.items[start])).child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{start}")),
         None => node,
     }
 }
@@ -313,6 +331,26 @@ mod tests {
         assert!(chat::with(|c| c.open_steps.contains(&2)));
         close();
         assert_eq!(chat::with(|c| mark(c, 2, 4, stack()).count()), plain, "closed, nothing is marked");
+    }
+
+    #[cfg(feature = "chat")]
+    #[test]
+    fn the_words_looked_for_are_marked_in_the_conversation_and_the_hit_in_use_apart_while_the_bar_is_open() {
+        chat::with(|c| c.session.items = talk());
+        let page = || wings_plugin::ui::tree_json(chat::with(|c| crate::view::chat_page(c))).to_string();
+        open_bar();
+        assert!(!page().contains("\"find"), "nothing is looked for yet");
+        set_query("  BUILD ".into());
+        let marked = || {
+            let shown = page();
+            (shown.matches("\"find\":\"build\"").count(), shown.matches("\"findCurrent\":true").count())
+        };
+        assert_eq!(marked(), (1, 1), "the newest hit, a message");
+        // The call before it: only its own row in the run.
+        step(false);
+        assert_eq!((marked(), chat::with(|c| c.search.current())), ((1, 1), Some(2)));
+        close();
+        assert!(!page().contains("\"find"), "closed, nothing is marked");
     }
 
     #[cfg(feature = "chat")]

@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
     PageView,
-    selection_view::with_selection,
+    selection_view::{with_found, with_selection},
     tone_color,
     tree::{Avatar, Length, Node, Skeleton, Tone, Weight},
 };
@@ -135,8 +135,9 @@ impl PageView {
             .iter()
             .filter_map(|span| Some((span.range.clone(), span.style.href.clone()?, text.get(span.range.clone())?.to_owned())))
             .collect();
+        let looks = spans.iter().map(|span| (span.range.clone(), highlight(&span.style))).collect();
         let marks = with_selection(
-            spans.iter().map(|span| (span.range.clone(), highlight(&span.style))).collect(),
+            if select { with_found(looks, &text) } else { looks },
             select.then(|| self.selection_in(id.into(), &text)).flatten(),
         );
         let mut styled = StyledText::new(text.clone()).with_highlights(marks);
@@ -331,7 +332,7 @@ impl PageView {
             .collect();
         let runs = with_links(&spans, &links);
         let marks = with_selection(
-            runs.iter().map(|run| (run.range.clone(), highlight(&run.style))).collect(),
+            with_found(runs.iter().map(|run| (run.range.clone(), highlight(&run.style))).collect(), &text),
             self.selection_in(id.into(), &text),
         );
         let mut styled = StyledText::new(text.clone()).with_highlights(marks);

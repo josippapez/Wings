@@ -111,6 +111,8 @@ thread_local! {
     static TEXT_SCALE: Cell<f32> = const { Cell::new(1.0) };
     /// A `Stack` being drawn asked for links in its texts (`links: true`).
     static LINKED: Cell<bool> = const { Cell::new(false) };
+    /// The words a `Stack` being drawn marks in its texts (`find`), and whether they are the hit in use's (`findCurrent`).
+    static FIND: RefCell<Option<(Rc<str>, bool)>> = const { RefCell::new(None) };
     /// What the `Dialog` being drawn leaves what it holds, for a picture that keeps within it (`fitWindow`).
     static DIALOG_ROOM: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
     /// How wide each character is at one point in each font a page measures text in (`char_width`).
@@ -118,6 +120,17 @@ thread_local! {
     /// How many characters `char_width` asked the text system for.
     #[cfg(feature = "test-support")]
     static CHARS_ASKED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `draw`, which draws what `stack` holds, with the words it marks in its texts (`find`).
+fn finding<T>(stack: &tree::Stack, draw: impl FnOnce() -> T) -> T {
+    let before = FIND.with_borrow(Clone::clone);
+    let words = stack.find.as_deref().map(Rc::from).or_else(|| before.as_ref().map(|(words, _)| words.clone()));
+    let current = stack.find_current || before.as_ref().is_some_and(|(_, current)| *current);
+    FIND.set(words.map(|words| (words, current)));
+    let drawn = draw();
+    FIND.set(before);
+    drawn
 }
 
 /// A text size in points as the `Scroll` being drawn scales it.

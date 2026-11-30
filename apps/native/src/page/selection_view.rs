@@ -12,10 +12,11 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, prelude::*, rgba,
+    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, prelude::*, rgb, rgba,
 };
 
-use super::{PageView, tree::Node};
+use super::{FIND, PageView, tree::Node};
+use crate::theme;
 
 /// The desktop terminal's `selectionBackground`, as a text field draws its selection.
 const SELECTED: u32 = 0xffffff33;
@@ -145,19 +146,70 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
     start..end
 }
 
-/// `highlights` with `selected` laid over them: runs cut where the selection starts and ends, in order and none
-/// overlapping another, as `StyledText` takes them.
+/// `highlights` with `selected` laid over them.
 pub(super) fn with_selection(
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     selected: Option<Range<usize>>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    let Some(selected) = selected else {
+    laid_over(highlights, selected.as_slice(), |style| style.background_color = Some(rgba(SELECTED).into()))
+}
+
+/// `highlights`, of `text`, with what the `Stack` being drawn marks (`find`) laid over them.
+pub(super) fn with_found(highlights: Vec<(Range<usize>, HighlightStyle)>, text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
+    let Some((words, current)) = FIND.with_borrow(Clone::clone) else {
         return highlights;
     };
+    // The hit in use is solid, with the page's ground for its words; the others read as Past sessions marks them.
+    let (color, ground) = match current {
+        true => (rgb(theme::palette().surface), rgb(theme::working())),
+        false => (rgb(theme::palette().foreground), rgba(crate::ui::search_mark())),
+    };
+    laid_over(highlights, &found_in(text, &words), |style| {
+        style.color = Some(color.into());
+        style.background_color = Some(ground.into());
+    })
+}
+
+/// Where `text` holds `words`, which are in lower case, in any case.
+fn found_in(text: &str, words: &str) -> Vec<Range<usize>> {
+    let ends = |from: usize| {
+        let mut want = words.chars().peekable();
+        for (at, letter) in text[from..].char_indices() {
+            if want.peek().is_none() {
+                return Some(from + at);
+            }
+            // A letter's lower case can be more than one.
+            if !letter.to_lowercase().all(|lower| want.next() == Some(lower)) {
+                return None;
+            }
+        }
+        want.peek().is_none().then_some(text.len())
+    };
+    let (mut found, mut past) = (Vec::new(), 0);
+    for (at, _) in text.char_indices() {
+        if at >= past && let Some(end) = ends(at) {
+            found.push(at..end);
+            past = end;
+        }
+    }
+    found
+}
+
+/// `highlights` with `over` laid over them, each run in it as `set` makes it: runs cut where one of `over` starts and ends,
+/// in order and none overlapping another, as `StyledText` takes them.
+fn laid_over(
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    over: &[Range<usize>],
+    set: impl Fn(&mut HighlightStyle),
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if over.is_empty() {
+        return highlights;
+    }
     let mut cuts: Vec<usize> = highlights
         .iter()
-        .flat_map(|(range, _)| [range.start, range.end])
-        .chain([selected.start, selected.end])
+        .map(|(range, _)| range)
+        .chain(over)
+        .flat_map(|range| [range.start, range.end])
         .collect();
     cuts.sort_unstable();
     cuts.dedup();
@@ -168,13 +220,13 @@ pub(super) fn with_selection(
                 .iter()
                 .find(|(range, _)| range.start <= start && end <= range.end)
                 .map(|(_, style)| *style);
-            let inside = selected.start <= start && end <= selected.end;
+            let inside = over.iter().any(|over| over.start <= start && end <= over.end);
             if base.is_none() && !inside {
                 return None;
             }
             let mut style = base.unwrap_or_default();
             if inside {
-                style.background_color = Some(rgba(SELECTED).into());
+                set(&mut style);
             }
             Some((start..end, style))
         })
@@ -258,7 +310,7 @@ impl PageView {
 
     /// `text`, a plain string of the node `id`, as a line a person can select words of.
     pub(super) fn selectable_string(&self, id: u64, text: String, cx: &mut Context<Self>) -> AnyElement {
-        let marks = with_selection(Vec::new(), self.selection_in(id.into(), &text));
+        let marks = with_selection(with_found(Vec::new(), &text), self.selection_in(id.into(), &text));
         let styled = StyledText::new(text.clone()).with_highlights(marks);
         let layout = styled.layout().clone();
         self.selectable(id, text, layout, styled.into_any_element(), cx)
@@ -381,7 +433,7 @@ impl PageView {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{*, super::finding};
 
     fn bold() -> HighlightStyle {
         HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() }
@@ -395,6 +447,43 @@ mod tests {
             .collect();
         assert_eq!(runs, [(2..4, true, false), (4..6, true, true), (6..9, false, true)]);
         assert_eq!(with_selection(vec![(2..6, bold())], None).len(), 1);
+    }
+
+    #[test]
+    fn found_words_are_marked_in_any_case_whole_and_over_what_they_had() {
+        assert_eq!(found_in("Build the build, REBUILD", "build"), [0..5, 10..15, 19..24]);
+        assert_eq!(found_in("aaaa", "aa"), [0..2, 2..4], "one never overlaps the next");
+        assert_eq!(found_in("ÉTÉ été", "été"), ["ÉTÉ".len() - 5..5, 6..11]);
+        // A letter whose lower case is two letters is marked whole or not at all.
+        assert_eq!(found_in("İstanbul", "i\u{307}stan"), [0..6]);
+        assert!(found_in("İstanbul", "i").is_empty());
+        assert!(found_in("", "a").is_empty());
+        assert_eq!(with_found(vec![(0..4, bold())], "plan").len(), 1, "nothing is looked for");
+        FIND.set(Some(("an".into(), false)));
+        let marked = with_found(vec![(0..3, bold())], "plan");
+        FIND.set(None);
+        assert_eq!(marked.iter().map(|(range, _)| range.clone()).collect::<Vec<_>>(), [0..2, 2..3, 3..4]);
+        assert!(marked[0].1.background_color.is_none() && marked[1].1.background_color.is_some() && marked[2].1.background_color.is_some());
+        assert_eq!(marked[1].1.font_weight, bold().font_weight, "the word keeps its weight");
+    }
+
+    #[test]
+    fn what_a_stack_marks_ends_with_it() {
+        let stack = |props: serde_json::Value| {
+            let page = serde_json::json!({ "id": 0, "type": "#root", "props": {}, "children": [{ "id": 1, "type": "Stack", "props": props, "children": [] }] });
+            match crate::page::tree::Tree::parse(&page.to_string()).unwrap().children.remove(0) {
+                Node::Stack(stack) => stack,
+                other => panic!("{other:?}"),
+            }
+        };
+        let now = || FIND.with_borrow(Clone::clone).map(|(words, current)| (words.to_string(), current));
+        let (outer, inner) = (stack(serde_json::json!({ "find": "Plan" })), stack(serde_json::json!({ "findCurrent": true })));
+        finding(&outer, || {
+            assert_eq!(now(), Some(("plan".to_owned(), false)));
+            finding(&inner, || assert_eq!(now(), Some(("plan".to_owned(), true))));
+            assert_eq!(now(), Some(("plan".to_owned(), false)));
+        });
+        assert_eq!(now(), None);
     }
 
     #[test]
