@@ -136,6 +136,12 @@ fn newer(kept: &Option<Window>, reported: &Option<Window>) -> Option<Window> {
     }
 }
 
+/// Whether limits kept with the login `kept` and a report from `reported` are one login's. An account signed out and in
+/// again as someone else has that login's limits, not newer data of the old one's. Unknown counts as the same.
+fn same_login(kept: Option<&str>, reported: Option<&str>) -> bool {
+    kept.is_none() || reported.is_none() || kept == reported
+}
+
 impl Statusline {
     /// Keeps what one status line run of `account` reported, at `now` in ms. `login` is who is signed in to that
     /// account, when known.
@@ -164,7 +170,7 @@ impl Statusline {
         // Absent before a session's first response, so that says nothing about the account.
         if (five_hour.is_some() || seven_day.is_some()) && !repeats {
             // Whichever session reports, what is kept is the newest data of each window, not the last report.
-            let kept = self.limits.iter().find(|l| l.account == account);
+            let kept = self.limits.iter().find(|l| l.account == account && same_login(l.login.as_deref(), login));
             let five_hour = kept.map_or(five_hour.clone(), |k| newer(&k.five_hour, &five_hour));
             let seven_day = kept.map_or(seven_day.clone(), |k| newer(&k.seven_day, &seven_day));
             self.limits.retain(|l| l.account != account);
@@ -206,6 +212,9 @@ impl Statusline {
         let account = account.filter(|name| wings_spaces::claude_accounts::valid_name(name)).map(str::to_string);
         let fetched = |kept: &Option<Window>, fetched: Option<Window>| if fetched.is_some() { newer(kept, &fetched) } else { kept.clone() };
         match self.limits.iter_mut().find(|l| l.account == account) {
+            Some(kept) if !same_login(kept.login.as_deref(), login) => {
+                *kept = Limits { account, login: login.map(str::to_string), five_hour, seven_day, at: now };
+            }
             Some(kept) => {
                 let (five_hour, seven_day) = (fetched(&kept.five_hour, five_hour), fetched(&kept.seven_day, seven_day));
                 if (&five_hour, &seven_day) != (&kept.five_hour, &kept.seven_day) {
@@ -448,6 +457,28 @@ mod tests {
             ]
         );
         assert!(view["rateLimits"][0].get("login").is_none());
+    }
+
+    /// An account signed out and in again as someone else: the new login's limits replace the old login's, though
+    /// their window resets earlier. Its sessions were told the old login's 5-hour limit was used up until it reset.
+    #[test]
+    fn another_login_on_an_account_replaces_its_limits() {
+        let window = |used: f64, resets_at: i64| Some(Window { used_percentage: used, resets_at: Some(resets_at) });
+        let five_hour = |s: &Statusline| s.view()["rateLimits"].as_array().unwrap().iter().find(|l| l["account"] == "work").map(|l| l["fiveHour"]["usedPercentage"].clone());
+        let status = |percent: u64, resets_at: i64| json!({ "session_id": ID, "rate_limits": { "five_hour": { "used_percentage": percent, "resets_at": resets_at } } });
+
+        // A status line.
+        let mut s = Statusline::default();
+        s.record(&status(100, 1738443600), &json!("work"), Some("personal-login"), 1000);
+        s.record(&status(40, 1738441200), &json!("work"), Some("work-login"), 2000);
+        assert_eq!(five_hour(&s), Some(json!(40.0)));
+
+        // Limits Wings read, or a chat heard, with the old login still kept for another account.
+        let mut s = Statusline::default();
+        s.record_usage(Some("personal"), Some("personal-login"), window(100.0, 1738443600), None, 1000);
+        s.record_usage(Some("work"), Some("personal-login"), window(100.0, 1738443600), None, 1000);
+        s.record_reported(Some("work"), Some("work-login"), window(40.0, 1738441200), None, 2000);
+        assert_eq!(five_hour(&s), Some(json!(40.0)));
     }
 
     /// Limits Wings read itself (`usage.rs`) and a status line's join by the newest-data rule, whichever comes first.
