@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.145 · 2026-11-30
+
+- **Agents log what a page's code does** (Browser 0.10.0): an expression at a line, each time it runs, without stopping the page. Logpoints come off when the page shows a password or card field, when the tab leaves the site, and before you sign in or show the agent something, and the tab's notice says so, with Reset.
+- **Agents find what a page keeps in memory** (Browser 0.10.0): a snapshot by class, what grew between two, and what keeps an object alive. None is taken of a page that has shown a password or card field, and a saved one holds no text.
+- **Fake responses always come off before you sign in** (Browser 0.10.0): ones set on a page too busy to answer in time weren't counted, so a handoff left them on.
+- **A running subagent's time no longer runs under its "blocked" badge**: a line that counts now wraps when there is no room for it, as one that stands still does.
+
 ## 0.2.144 · 2026-11-30
 
 - **Agents can fake the data a page fetches** (Browser 0.9.0): to try its error, empty or loading states without a server. Only fetched data is faked, never the page or its scripts, only on the site they were set on, never on a site with your imported sign-ins, and not while you sign in or show the agent something. The tab's notice says so, with Reset.
