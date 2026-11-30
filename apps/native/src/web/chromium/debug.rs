@@ -14,6 +14,8 @@
 //! - `windows`: every window of the app, with its frame, level and whether it shows and has the keyboard.
 //! - `focus page` / `focus wings`: makes the first page's window, or Wings', the key window.
 //! - `state`: which window has the keyboard, whether Wings counts as active, and whether a popup shows.
+//! - `hit <x> <y>`: which of the two a press of the mouse goes to at `x`, `y` points from the top left of Wings' window's
+//!   content, the page's window or Wings' under it, as the system tells it, whatever other app is over them.
 //! - `quit`: quits Wings as Cmd-Q does (`-[NSApplication terminate:]`).
 //! - `cookies <domain> <keep|session>`: imports a made-up cookie `wings_check` of `domain` into the first page's
 //!   profile, kept past this run or not, by the same code an import from another browser runs (`cookies::import`), so
@@ -180,6 +182,24 @@ fn run(command: &str) -> String {
         (Some("counts"), _) => {
             let (open, browsers) = super::runtime::counts();
             format!("open {open}, browsers {browsers}, work every 1/30 s: {}", wings_chromium::pump::fallback())
+        }
+        (Some("hit"), Some(x)) => {
+            let Some(page) = &first else { return "no page".into() };
+            let (Ok(x), Some(y)) = (x.parse::<f64>(), words.next().and_then(|y| y.parse::<f64>().ok())) else { return "hit takes x and y".into() };
+            let Some(parent) = page.parent.borrow().clone() else { return "no window".into() };
+            let height = parent.contentView().map_or(0.0, |content| content.frame().size.height);
+            let at = parent.convertPointToScreen(NSPoint::new(x, height - y));
+            let number = page.ns.borrow().as_ref().map(|ns| ns.windowNumber());
+            let mut hit = 0;
+            loop {
+                hit = objc2_app_kit::NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, hit, mtm);
+                match hit {
+                    0 => return "neither".into(),
+                    hit if Some(hit) == number => return "the page".into(),
+                    hit if hit == parent.windowNumber() => return "Wings".into(),
+                    _ => {}
+                }
+            }
         }
         (Some("windows"), _) => NSApplication::sharedApplication(mtm)
             .windows()

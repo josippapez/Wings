@@ -171,6 +171,13 @@ pub fn first() -> Option<Rc<Shared>> {
     PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).find(|page| !page.closed.get()))
 }
 
+/// Whether `window` is a page's a dialog's backdrop lies over.
+pub fn is_dimmed(window: &NSWindow) -> bool {
+    PAGES.with_borrow(|pages| {
+        pages.iter().filter_map(Weak::upgrade).any(|page| page.over.borrow().dimmed && page.ns.borrow().as_deref().is_some_and(|ns| std::ptr::eq(ns, window)))
+    })
+}
+
 /// The page `page` is, as the list of pages holds it.
 pub fn weak_of(page: &Shared) -> Weak<Shared> {
     PAGES.with_borrow(|pages| pages.iter().find(|kept| std::ptr::eq(kept.as_ptr(), page)).cloned()).unwrap_or_default()
@@ -240,7 +247,7 @@ pub struct Shared {
     /// What dims it under a dialog's backdrop, once one has.
     dim: RefCell<Option<Retained<NSView>>>,
     attached: Cell<bool>,
-    /// It is hidden but kept rendering: attached at its frame, clear and deaf to the mouse (`Native::keep_live`).
+    /// It is hidden but kept rendering: attached at its frame and clear, so the mouse goes to Wings (`Native::keep_live`).
     live: Cell<bool>,
     closed: Cell<bool>,
     /// Commands sent before it was ready.
@@ -489,7 +496,10 @@ impl Shared {
     /// Cuts what lies over it out of its window, which is clear there: the menu or popover the Wings window draws under it
     /// shows, and a click there goes to it, as a press on a window's clear part goes to the one under it. Hiding the whole
     /// page for a menu left it black under the menu. Under a dialog's backdrop it is dimmed as the window is, and the
-    /// clicks and keys go to the dialog.
+    /// clicks and keys go to the dialog (`focus::follow_mouse`).
+    ///
+    /// Never `setIgnoresMouseEvents` on it, not even back to false: once it was called, AppKit stops handing presses on
+    /// the window's clear parts to the one under it, and a menu's items over the page took no click.
     fn apply_over(&self) {
         use objc2_core_foundation::{CGPoint, CGRect, CGSize};
         use objc2_core_graphics::CGMutablePath;
@@ -501,7 +511,6 @@ impl Shared {
         // Chromium stops rendering a window that is ordered out, so a live one stays attached and wholly masked instead:
         // Chromium sets the window's own opacity as it shows it, which showed a live page whole over Wings at launch.
         let live = self.live.get();
-        ns.setIgnoresMouseEvents(over.dimmed || live);
         if (over.dimmed || live)
             && ns.isKeyWindow()
             && let Some(parent) = self.parent.borrow().as_ref()

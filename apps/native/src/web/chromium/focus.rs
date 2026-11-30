@@ -68,9 +68,56 @@ pub(super) fn takes_keys_on_press<W: PartialEq>(pressed: &W, key: Option<&W>, is
     key != Some(pressed) && (is_page(pressed) || key.is_some_and(&is_page))
 }
 
+/// What becomes of a mouse event of a page under a dialog's backdrop.
+#[derive(Debug, PartialEq)]
+enum UnderDialog {
+    /// Wings' window hears it, as it does the rest of the backdrop's.
+    Wings,
+    /// Nobody does: the page under it doesn't scroll or show what the pointer is on.
+    Nobody,
+}
+
+fn under_dialog(kind: NSEventType) -> UnderDialog {
+    match kind {
+        NSEventType::MouseMoved
+        | NSEventType::LeftMouseDown
+        | NSEventType::LeftMouseUp
+        | NSEventType::LeftMouseDragged
+        | NSEventType::RightMouseDown
+        | NSEventType::RightMouseUp
+        | NSEventType::RightMouseDragged => UnderDialog::Wings,
+        _ => UnderDialog::Nobody,
+    }
+}
+
+/// Hands `event`, the mouse over the page `window`, to Wings' window `parent` where it is there.
+fn hand_over(event: &NSEvent, window: &NSWindow, parent: &NSWindow) {
+    let at = parent.convertPointFromScreen(window.convertPointToScreen(event.locationInWindow()));
+    let moved = event.r#type() == NSEventType::MouseMoved;
+    let copy = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        event.r#type(),
+        at,
+        event.modifierFlags(),
+        event.timestamp(),
+        parent.windowNumber(),
+        None,
+        0,
+        // AppKit throws when asked for a move's clicks.
+        if moved { 0 } else { event.clickCount() },
+        if moved { 0.0 } else { event.pressure() },
+    );
+    let Some(copy) = copy else { return };
+    // A move reaches a window's view through its tracking area, which is the page's here.
+    match parent.contentView().as_deref().and_then(crate::web::mac::gpui_among) {
+        Some(gpui) if moved => gpui.mouseMoved(&copy),
+        _ => parent.sendEvent(&copy),
+    }
+}
+
 /// Follows the mouse over the pages' and popups' windows, from the mouse events the app hands out: a press gives the
 /// keyboard to the window pressed first (`takes_keys_on_press`), and the pointer going from another window into one of
-/// theirs tells GPUI it left (`pointer_left`), once each time. Installed once.
+/// theirs tells GPUI it left (`pointer_left`), once each time. Over a page a dialog's backdrop lies over, Wings' window
+/// hears them in the page's place (`under_dialog`). Installed once.
 pub fn follow_mouse() {
     thread_local!(static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     thread_local!(static IN_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
@@ -83,12 +130,21 @@ pub fn follow_mouse() {
         let event_ref = unsafe { event.as_ref() };
         let Some(window) = event_ref.window(mtm) else { return event.as_ptr() };
         let in_page = frameless::is_marked(&window);
+        if in_page && super::page::is_dimmed(&window) {
+            if let (UnderDialog::Wings, Some(parent)) = (under_dialog(event_ref.r#type()), window.parentWindow()) {
+                hand_over(event_ref, &window, &parent);
+            }
+            return std::ptr::null_mut();
+        }
         if matches!(event_ref.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown) {
             let app = NSApplication::sharedApplication(mtm);
             let key = app.keyWindow();
             if app.isActive() && takes_keys_on_press(&*window, key.as_deref(), |window| frameless::is_marked(window)) {
                 window.makeKeyWindow();
             }
+            return event.as_ptr();
+        }
+        if !matches!(event_ref.r#type(), NSEventType::MouseMoved | NSEventType::MouseEntered | NSEventType::LeftMouseDragged) {
             return event.as_ptr();
         }
         if in_page && !IN_PAGE.replace(true)
@@ -101,7 +157,18 @@ pub fn follow_mouse() {
         }
         event.as_ptr()
     });
-    let mask = NSEventMask::MouseMoved | NSEventMask::MouseEntered | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown;
+    let mask = NSEventMask::MouseMoved
+        | NSEventMask::MouseEntered
+        | NSEventMask::CursorUpdate
+        | NSEventMask::ScrollWheel
+        | NSEventMask::Magnify
+        | NSEventMask::LeftMouseDown
+        | NSEventMask::LeftMouseUp
+        | NSEventMask::LeftMouseDragged
+        | NSEventMask::RightMouseDown
+        | NSEventMask::RightMouseUp
+        | NSEventMask::RightMouseDragged
+        | NSEventMask::OtherMouseDown;
     // SAFETY: the block returns the event it was given. The monitor lasts as long as the app, so it is never removed.
     std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) });
 }
@@ -156,7 +223,27 @@ pub fn to_wings(event: &NSEvent, parent: &NSWindow, take: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{press_of, takes_keys_on_press};
+    use super::{UnderDialog, press_of, takes_keys_on_press, under_dialog};
+
+    /// A menu's items over a page took no click: a window that was ever told, false included, keeps the presses on its
+    /// clear parts (tried on macOS 27 with two windows and `+[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]`),
+    /// and pages were told at every overlay, to follow a dialog's backdrop. Chrome's own call is left out by
+    /// `frameless::leave_clear_parts`.
+    #[test]
+    fn a_pages_window_is_never_told_to_ignore_the_mouse_so_its_clear_parts_let_presses_through() {
+        assert!(!include_str!("page.rs").contains("setIgnoresMouseEvents("));
+    }
+
+    #[test]
+    fn under_a_dialogs_backdrop_wings_hears_presses_and_moves_and_the_page_hears_nothing() {
+        use objc2_app_kit::NSEventType as Kind;
+        for kind in [Kind::MouseMoved, Kind::LeftMouseDown, Kind::LeftMouseUp, Kind::LeftMouseDragged, Kind::RightMouseDown, Kind::RightMouseUp] {
+            assert_eq!(under_dialog(kind), UnderDialog::Wings, "{kind:?}");
+        }
+        for kind in [Kind::ScrollWheel, Kind::Magnify, Kind::MouseEntered, Kind::CursorUpdate, Kind::OtherMouseDown] {
+            assert_eq!(under_dialog(kind), UnderDialog::Nobody, "{kind:?}");
+        }
+    }
 
     /// Shift or Cmd pressed alone in a page reads as no press: CEF hands it as a key down, and asking AppKit for the
     /// characters of a modifier's event threw, which ended Wings.

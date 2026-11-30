@@ -173,6 +173,9 @@ pub fn open(url: &str, bounds: Rect, client: Option<Client>, context: Option<Req
 /// Puts `browser_view`, one CEF made for a window a page opened (`OnPopup`), in a new frameless window at `bounds`, as
 /// `open` puts a page's.
 pub fn host(browser_view: Option<BrowserView>, bounds: Rect, on_created: OnCreated, on_activation: OnActivation) {
+    if let Some(class) = AnyClass::get(c"CefNSWindow") {
+        leave_clear_parts(class);
+    }
     let mut delegate = FramelessWindow::new(RefCell::new(browser_view), bounds, on_created, on_activation);
     window_create_top_level(Some(&mut delegate));
 }
@@ -189,6 +192,32 @@ pub fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
             Retained::retain(handle.cast::<NSWindow>())
         } else {
             msg_send![handle, window]
+        }
+    }
+}
+
+/// Has the windows of `class`, CEF's, leave the presses on their clear parts to the window under them, as AppKit's do:
+/// what lies over a page shows through the page's window, which is clear there, and takes the clicks.
+///
+/// AppKit's windows do that only until `setIgnoresMouseEvents:` is called, NO included, and Chrome calls it with NO on
+/// each window it makes, so a menu's items over a page took no click. A call that changes nothing is now left out.
+pub fn leave_clear_parts(class: &AnyClass) {
+    static ORIGINAL: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+    extern "C-unwind" fn set(this: &AnyObject, cmd: Sel, ignores: Bool) {
+        let ignored: bool = unsafe { msg_send![this, ignoresMouseEvents] };
+        if ignored != ignores.as_bool() {
+            let original: extern "C-unwind" fn(&AnyObject, Sel, Bool) = unsafe { std::mem::transmute(ORIGINAL.load(Ordering::Relaxed)) };
+            original(this, cmd, ignores);
+        }
+    }
+    if !ORIGINAL.load(Ordering::Relaxed).is_null() {
+        return;
+    }
+    unsafe {
+        if let Some(original) = class_getMethodImplementation(class, sel!(setIgnoresMouseEvents:)) {
+            ORIGINAL.store(original as *mut (), Ordering::Relaxed);
+            let replacement: extern "C-unwind" fn(&AnyObject, Sel, Bool) = set;
+            class_replaceMethod(class, sel!(setIgnoresMouseEvents:), std::mem::transmute(replacement), c"v@:B".as_ptr());
         }
     }
 }
@@ -465,6 +494,41 @@ mod tests {
         delegate.on_theme_changed(Some(&mut view));
         delegate.on_theme_changed(Some(&mut view));
         std::mem::take(&mut *GIVEN.lock().unwrap())
+    }
+
+    objc2::define_class!(
+        // SAFETY: NSObject may be subclassed, and this has no `Drop`.
+        #[unsafe(super(objc2_foundation::NSObject))]
+        #[ivars = std::cell::RefCell<Vec<bool>>]
+        struct StandInWindow;
+
+        impl StandInWindow {
+            #[unsafe(method(ignoresMouseEvents))]
+            fn ignores(&self) -> Bool {
+                Bool::new(objc2::DefinedClass::ivars(self).borrow().last().copied().unwrap_or(false))
+            }
+            #[unsafe(method(setIgnoresMouseEvents:))]
+            fn set_ignores(&self, ignores: Bool) {
+                objc2::DefinedClass::ivars(self).borrow_mut().push(ignores.as_bool());
+            }
+        }
+    );
+
+    /// Chrome tells each window it makes not to ignore the mouse, which it doesn't, and AppKit then stops leaving the
+    /// presses on its clear parts to the window under it: a menu's items over a page took no click.
+    #[test]
+    fn a_window_told_not_to_ignore_the_mouse_that_doesnt_never_hears_it() {
+        leave_clear_parts(StandInWindow::class());
+        let window = <StandInWindow as objc2::AllocAnyThread>::alloc().set_ivars(Default::default());
+        let window: Retained<StandInWindow> = unsafe { msg_send![super(window), init] };
+        let set = |ignores: bool| unsafe { msg_send![&*window, setIgnoresMouseEvents: ignores] };
+        let heard = || objc2::DefinedClass::ivars(&*window).borrow().clone();
+        let () = set(false);
+        assert_eq!(heard(), Vec::<bool>::new());
+        let () = set(true);
+        let () = set(true);
+        let () = set(false);
+        assert_eq!(heard(), [true, false], "a change still goes through, once");
     }
 
     /// CEF sets a view's background to the theme's at every theme change (#1f1f1f on a dark Mac), which showed behind a
