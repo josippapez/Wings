@@ -960,6 +960,14 @@ esac"##,
         json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "bp1", "decision_reason_type": "classifier", "decision_reason": "Create Public Surface" }),
     ];
     let refused = opened(refused_lines);
+    // Two replies of a session read back, with the times its transcript has.
+    let timed = opened(vec![
+        init.clone(),
+        user("Fix the flaky login test"),
+        json!({ "type": "assistant", "timestamp": "2026-03-02T18:42:10.500Z", "message": { "content": [{ "type": "text", "text": "The login test waits on a timer. I'll make it wait for the page instead." }] } }),
+        json!({ "type": "assistant", "timestamp": "2026-03-02T18:44:31.000Z", "message": { "content": [{ "type": "text", "text": "It is fixed, and passes twenty times in a row." }] } }),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
+    ]);
     // A background agent that ended by handing its report back with SubagentHandback: the report reaches the chat as a message
     // Claude Code adds (`isMeta`), `origin.handback` holding the report as it wrote it, and a note when it flagged one.
     let handed = |note: Option<&str>| {
@@ -1116,6 +1124,9 @@ esac"##,
         ("handback-folded", handback, None, None, "Report from Audit the discount code"),
         ("allowed", allowed, None, Some("press:Allow and retry"), "You allowed this command"),
         ("blocked", refused, None, None, "1 blocked"),
+        // The pointer on the first of two replies, which shows when it was done: where it is at 1000 points, and at 640.
+        ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
+        ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
         ("limit-card", limit_hit, None, None, "Continue when it resets"),
         // Claude Code refused the message for want of a sign-in: its error line has a Sign in button, as the banner of a Claude Code that stopped for it does.
         ("not-logged-in", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0.0 })]), None, None, "Please run /login"),

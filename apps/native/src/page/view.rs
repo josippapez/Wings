@@ -360,6 +360,8 @@ pub struct PageView {
     spin_in_layer: Cell<bool>,
     /// The `Card` the pointer is on, whose `showOnHover` buttons show.
     hovered_card: Option<u64>,
+    /// While the children of a `Stack` with `hoverGroup` are drawn: the name its `showOnHover` texts go by.
+    hover_group: RefCell<Option<SharedString>>,
     /// While a `Card`'s children are drawn: its id, and whether one of them is a `showOnHover` button.
     drawing_card: Cell<Option<(u64, bool)>>,
     found_links: RefCell<FoundLinks>,

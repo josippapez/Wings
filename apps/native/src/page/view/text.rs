@@ -52,6 +52,8 @@ impl PageView {
                 el
             })
             .when(text.clamp, three_lines)
+            // GPUI shows it as the pointer comes onto the stack: the page sends nothing.
+            .when_some(self.hover_group.borrow().clone().filter(|_| text.show_on_hover), |el, group| el.opacity(0.0).group_hover(group, |style| style.opacity(1.0)))
             .when(text.mono, |el| el.font_family(DEFAULT_FONT_FAMILY))
             .map(|el| match text.size {
                 TextSize::Normal => el,

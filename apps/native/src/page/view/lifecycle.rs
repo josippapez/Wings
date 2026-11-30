@@ -412,6 +412,7 @@ impl PageView {
             terminals_told: None,
             spin_in_layer: Cell::new(false),
             hovered_card: None,
+            hover_group: RefCell::default(),
             drawing_card: Cell::new(None),
             found_links: RefCell::default(),
             web_profile,

@@ -172,6 +172,29 @@ fn a_count_that_wraps_in_its_page_wraps_in_its_layer() {
     }
 }
 
+/// A chat's reply shows when it was done while it is pointed at: the page sends nothing for it, and moving over one reply
+/// draws nothing more than coming onto it and leaving it do.
+#[test]
+fn a_text_that_shows_on_hover_draws_its_page_only_as_the_pointer_comes_and_goes() {
+    let node = json!({ "id": 5, "type": "Stack", "props": { "hoverGroup": true, "width": 300 }, "children": [
+        { "id": 3, "type": "Text", "children": [{ "id": 4, "type": "#text", "text": "The tests pass." }] },
+        { "id": 6, "type": "Text", "props": { "tone": "muted", "showOnHover": true }, "children": [{ "id": 7, "type": "#text", "text": "19:42" }] }] });
+    let (app, mut window) = open_tab(node);
+    let move_to = |window: &mut TestAppWindow<Tab>, x: f32, y: f32| {
+        window.simulate_mouse_move(gpui::point(gpui::px(x), gpui::px(y)));
+        app.run_until_parked();
+        window.draw();
+        window.read(|tab, cx| tab.page.read(cx).renders())
+    };
+    let away = move_to(&mut window, 500.0, 400.0);
+    let on = move_to(&mut window, 20.0, 12.0);
+    let over = (21..60).map(|x| move_to(&mut window, x as f32, 14.0)).last().unwrap();
+    let off = move_to(&mut window, 500.0, 400.0);
+    eprintln!("[measure] onto a reply {}, over it {}, off it {}", on - away, over - on, off - over);
+    assert!(on - away <= 1 && off - over <= 1, "one draw each: {away} {on} {over} {off}");
+    assert_eq!(over - on, 0, "nothing while it is on it");
+}
+
 /// A hover card's trigger with a card, in the body of the page.
 fn hover_card_node() -> Value {
     json!({ "id": 5, "type": "HoverCard", "props": { "width": 240 }, "children": [

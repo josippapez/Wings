@@ -1823,3 +1823,17 @@ fn a_page_says_which_of_its_keys_leave_the_keyboard_in_its_web_page() {
     let keeps: Vec<_> = page.claims.iter().map(|claim| (claim.name.as_str(), claim.keeps_page)).collect();
     assert_eq!(keeps, [("cmd-l", false), ("cmd-r", true), ("cmd-=", true)]);
 }
+
+/// A text that shows only while its stack is pointed at (a chat's reply and its time).
+#[test]
+fn a_stack_can_show_texts_of_its_own_on_hover() {
+    let parsed = tree(json!([
+        {"id":1,"type":"Stack","props":{"hoverGroup":true},"children":[{"id":2,"type":"Text","props":{"showOnHover":true},"children":[]}]},
+        {"id":3,"type":"Stack","props":{"hoverGroup":"yes"},"children":[{"id":4,"type":"Text","props":{},"children":[]}]}
+    ]));
+    let shown: Vec<(bool, bool)> = parsed.unwrap().children.iter().map(|node| match node {
+        Node::Stack(stack) => (stack.hover_group, matches!(&stack.children[0], Node::Text(text) if text.show_on_hover)),
+        other => panic!("{other:?}"),
+    }).collect();
+    assert_eq!(shown, [(true, true), (false, false)]);
+}

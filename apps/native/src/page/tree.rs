@@ -288,6 +288,8 @@ pub struct Stack {
     pub enter: bool,
     /// `links: true`: every `Text` in it finds Wings' links, as one with `links: true` does.
     pub links: bool,
+    /// `hoverGroup: true`: the `showOnHover` texts in it show while the pointer is on it.
+    pub hover_group: bool,
     /// `find: "words"`: the words are marked wherever a text or code in it holds them, in any case, as a search's hits. A
     /// stack inside it with `findCurrent: true` marks them as the hit in use.
     pub find: Option<String>,
@@ -353,6 +355,9 @@ pub struct Text {
     pub shimmer: bool,
     /// `mark: true`: a word a search found, marked as Past sessions marks it.
     pub mark: bool,
+    /// `showOnHover: true`: inside a `Stack` with `hoverGroup: true`, drawn only while the pointer is on that stack. It keeps
+    /// its room, and a screen reader reads it.
+    pub show_on_hover: bool,
     /// Milliseconds since the epoch: the text ends with how long ago that was, counting up while it shows, as in
     /// "Running pnpm test · 16s". The app counts, so the page needn't send a new tree each second.
     pub since: Option<i64>,
@@ -2235,6 +2240,7 @@ impl Walk {
                     .map(|width| width as f32),
                 enter: str_prop(&props, "enter") == Some("rise"),
                 links: on("links"),
+                hover_group: on("hoverGroup"),
                 find: str_prop(&props, "find").map(find_words).filter(|words| !words.is_empty()),
                 find_current: on("findCurrent"),
                 on_context_menu: handler("onContextMenu"),
@@ -2280,6 +2286,7 @@ impl Walk {
                 title: title(&props),
                 shimmer: on("shimmer"),
                 mark: on("mark"),
+                show_on_hover: on("showOnHover"),
                 since: props.get("since").and_then(Value::as_f64).map(|ms| ms as i64),
                 select: props.get("select") != Some(&Value::Bool(false)),
                 links: on("links"),

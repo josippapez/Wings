@@ -38,6 +38,8 @@ impl PageView {
         // The texts it holds find links when it asks, as a Scroll's take its `textScale`.
         let before = LINKED.with(Cell::get);
         LINKED.with(|cell| cell.set(before || stack.links));
+        let group = stack.hover_group.then(|| SharedString::from(format!("page-{}-hover-{}", cx.entity_id(), stack.id)));
+        let outer = group.clone().map(|group| self.hover_group.replace(Some(group)));
         let element = finding(stack, || {
             Self::stack_box(stack).map(|el| match stack.enter {
                 true => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
@@ -45,6 +47,10 @@ impl PageView {
             })
         });
         LINKED.with(|cell| cell.set(before));
+        if let Some(outer) = outer {
+            self.hover_group.replace(outer);
+        }
+        let element = element.when_some(group, |el, group| el.group(group));
         self.with_context_menu(element, stack, watch, None, cx)
     }
 
