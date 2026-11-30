@@ -2,6 +2,16 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.143 · 2026-11-30
+
+- **Agents can test a page as a phone, in dark mode or on a slow network** (Browser 0.8.0): in their own tab, also by size, reduced motion, contrast, print, a slow CPU or another user agent. The tab says what it emulates, with Reset.
+- **Agents read a page's CSS and speed, and picture all of it** (Browser 0.8.0): an element's computed styles and the rules that set them, with their file and line, the page's own timings, and a picture of the whole page, one element or a part. Password fields stay painted over.
+- **Agents' clicks say what happened** (Browser 0.8.0): a click on a disabled or covered button said "Clicked". It now says what is in the way, and a click that opens a tab, a dialog or another address says so. A click that opened a confirm box no longer hangs the page's tools.
+- **Agents read more of a page** (Browser 0.8.0): frames, what sits inside a site's own elements, an image button's name, and states like expanded or required. Folded content no longer reads as open, and a long page reads past its first part.
+- **Old refs no longer point at the wrong thing** (Browser 0.8.0): after a page loaded again, a ref from before could name another element. Tools no longer say "still loading" after Back, and open pages get a plugin update's new tools.
+- **Sign out of a Claude account** (Claude accounts 0.7.0): for an account you signed in to with the wrong login. Each account's email stands out in the list.
+- **A new login on a Claude account gets its own usage**: an account signed out and in again as someone else kept the old login's used-up limit, and its sessions were told to stop until it reset.
+
 ## 0.2.142 · 2026-11-30
 
 - **A press on the page closes a menu over it**: the … menu in the Chromium Browser stayed open when you clicked the page beside it.
