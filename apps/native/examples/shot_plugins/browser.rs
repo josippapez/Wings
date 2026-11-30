@@ -257,6 +257,19 @@ pub(super) fn browser(out: PathBuf) {
                 save(&mut cx, window, out.join(format!("browser-handoff-{width}.png")));
                 assert!(handle.read_with(&cx, |view, _| view.press("Done", 0)).unwrap(), "no Done button");
                 wait(&mut cx, window, Duration::from_millis(500));
+                // The agent's tab shown as on a phone, dark and on a slow network, as its view answers: whichever token the
+                // page sent with it.
+                ask(json!({ "op": "emulate", "set": { "colorScheme": "dark" }, "caller": caller }));
+                wait(&mut cx, window, Duration::from_millis(500));
+                let emulated = json!({ "viewport": { "width": 390, "height": 844, "mobile": true, "touch": true }, "colorScheme": "dark", "network": "slow-3g" });
+                for (tab, token) in (1..12).flat_map(|tab| (1..60).map(move |token| (tab, token))) {
+                    handle.read_with(&cx, |view, _| view.tell_web(&format!("tab-t{tab}"), "result", &json!({ "token": token, "value": emulated }))).unwrap();
+                }
+                wait(&mut cx, window, Duration::from_millis(800));
+                assert!(handle.read_with(&cx, |view, _| view.text().contains("changed how this tab shows")).unwrap(), "no emulation notice");
+                save(&mut cx, window, out.join(format!("browser-emulated-{width}.png")));
+                assert!(handle.read_with(&cx, |view, _| view.press("Reset", 0)).unwrap(), "no Reset button");
+                wait(&mut cx, window, Duration::from_millis(300));
             }
             if *name == "settings" {
                 // Look, as a click on it does, then Add on the first extension it lists.

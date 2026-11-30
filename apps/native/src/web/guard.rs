@@ -23,6 +23,8 @@ pub const WORLD: &str = "wings-guard";
 
 /// Why an agent's script didn't run.
 pub const SECRET_FIELDS: &str = "This page has a password or card field, so scripts can't run on it. Use handoff for sign-ins.";
+/// Why a picture of more than what shows wasn't taken: what it would paint over isn't where it was measured.
+pub const MOVED: &str = "The page moved while its picture was taken, and Wings paints over its password and card fields: try again";
 /// Why nothing ran when the check didn't answer, or not in time.
 pub const UNCHECKED: &str = "Wings couldn't check this page for password and card fields, so nothing ran: try again";
 
@@ -47,6 +49,14 @@ impl Seen {
         later(&self.secret);
         if foreign {
             later(&self.foreign);
+        }
+    }
+
+    /// A document kept since it was last shown came back as `generation`: which it was isn't known, so it counts as having
+    /// shown what any before did. A page may have taken its password field away and hold the password still.
+    pub fn again(&self, generation: u64) {
+        for cell in [&self.secret, &self.foreign] {
+            cell.set(cell.get().map(|_| generation));
         }
     }
 
@@ -110,20 +120,24 @@ pub fn masked(png: &[u8], rects: &[[f64; 4]], points_wide: f64, zoom: f64) -> Re
     }
     let mut image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|error| error.to_string())?.into_rgba8();
     let scale = f64::from(image.width()) / points_wide.max(1.0) * zoom;
-    let (wide, high) = (f64::from(image.width()), f64::from(image.height()));
     for [x, y, w, h] in rects {
-        let pad = 2.0 * scale;
-        let (left, top) = ((x * scale - pad).clamp(0.0, wide), (y * scale - pad).clamp(0.0, high));
-        let (right, bottom) = (((x + w) * scale + pad).clamp(0.0, wide), ((y + h) * scale + pad).clamp(0.0, high));
-        for py in top as u32..bottom.ceil() as u32 {
-            for px in left as u32..right.ceil() as u32 {
-                image.put_pixel(px, py, image::Rgba([128, 128, 128, 255]));
-            }
-        }
+        paint(&mut image, [x * scale, y * scale, w * scale, h * scale], 2.0 * scale);
     }
     let mut out = Vec::new();
     image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|error| error.to_string())?;
     Ok(out)
+}
+
+/// Paints over `rect` (the picture's own pixels) and `pad` pixels past its edges.
+pub fn paint(image: &mut image::RgbaImage, [x, y, w, h]: [f64; 4], pad: f64) {
+    let (wide, high) = (f64::from(image.width()), f64::from(image.height()));
+    let (left, top) = ((x - pad).clamp(0.0, wide), (y - pad).clamp(0.0, high));
+    let (right, bottom) = ((x + w + pad).clamp(0.0, wide), (y + h + pad).clamp(0.0, high));
+    for py in top as u32..bottom.ceil() as u32 {
+        for px in left as u32..right.ceil() as u32 {
+            image.put_pixel(px, py, image::Rgba([128, 128, 128, 255]));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +171,13 @@ mod tests {
         assert_eq!(may_run(&clean, fast, seen.secret(3)), Err(SECRET_FIELDS), "the same document, the field now plain text");
         assert_eq!(may_run(&clean, fast, seen.secret(4)), Ok(()), "the next document");
         assert!(!seen.foreign(3), "seen in the page's own origin");
+        // A document that came back as it was may be the one that showed it.
+        let back = Seen::default();
+        back.again(2);
+        assert!(!back.secret(2), "none showed one");
+        back.note(3, false);
+        back.again(5);
+        assert!(back.secret(5) && !back.foreign(5) && !back.secret(6));
         // The next document shows one too, then a check of the last one answers late: the newer one stays refused.
         seen.note(4, true);
         seen.note(3, true);
@@ -198,9 +219,10 @@ mod tests {
     /// objects with what they read of them, and a `MutationObserver` the test fires by hand.
     const FAKE: &str = r#"
         const all = (node, sel) => { const out = []; const walk = (n) => { for (const c of n.children) { if (sel === "*" || /^(INPUT|TEXTAREA|SELECT)$/.test(c.tagName)) out.push(c); walk(c); } }; walk(node); return out; };
-        const doc = (children) => ({ nodeType: 11, children, querySelectorAll(sel) { return all(this, sel); } });
+        const doc = (children, wide = 10) => ({ nodeType: 11, children, defaultView: { innerWidth: wide }, querySelectorAll(sel) { return all(this, sel); } });
         const el = (tag, o = {}) => ({ tagName: tag, type: o.type || "", nodeType: 1, children: o.children || [], shadowRoot: o.shadow || null,
             get contentDocument() { if (o.foreign) throw new Error("cross-origin"); return o.doc || null; }, clientLeft: 0, clientTop: 0,
+            offsetWidth: o.wide || (o.rect || { width: 10 }).width, offsetHeight: (o.rect || { height: 10 }).height, clientWidth: o.wide || (o.rect || { width: 10 }).width,
             getAttribute: (name) => (o.attrs || {})[name] || null, getClientRects: () => [o.rect || { left: 0, top: 0, width: 10, height: 10 }],
             getBoundingClientRect: () => o.rect || { left: 0, top: 0, width: 10, height: 10 }, querySelectorAll(sel) { return all(this, sel); } });
         const observed = [], told = [], listeners = {};
@@ -229,6 +251,20 @@ mod tests {
     /// `wingsScan` over the made-up `page`.
     fn scan(page: &str) -> Value {
         js(&format!("JSON.stringify(wingsScan({page}))"))
+    }
+
+    /// A picture painted over a password and not the same field once the page showed its text (Show password): it is known
+    /// as one from when it was first seen, by a check, as the page loaded or as the person went into it.
+    #[test]
+    fn a_password_field_the_page_shows_as_text_is_still_painted_over() {
+        let shown = "const field = el('INPUT', { type: 'password', rect: { left: 1, top: 2, width: 3, height: 4 } }); const page = doc([field, el('INPUT', { type: 'text' })]);";
+        let after = "field.type = 'text'; JSON.stringify(wingsScan(page))";
+        let painted = json!({ "secret": true, "rects": [[1, 2, 3, 4]], "foreign": [] });
+        assert_eq!(js(&format!("{shown} wingsScan(page); {after}")), painted, "seen by a check");
+        assert_eq!(js(&format!("{shown} {after}")), json!({ "secret": false, "rects": [], "foreign": [] }), "never seen as one");
+        let watch = WATCH_FUNCTION;
+        let focus = "listeners.focusin({ composedPath: () => [field] });";
+        assert_eq!(js(&format!("{shown} const document = doc([]); document.nodeType = 9;\n{watch}\n{focus} {after}")), painted, "the person went into one that came later");
     }
 
     /// A field that becomes a secret one inside an open shadow root after the page loaded (one there then, and one that
@@ -269,9 +305,24 @@ mod tests {
     #[test]
     fn frames_of_another_origin_are_listed_to_paint_over_and_those_of_the_pages_are_looked_into() {
         let found = scan(
-            "doc([el('IFRAME', { foreign: true, rect: { left: 5, top: 6, width: 300, height: 100 } }),              el('IFRAME', { rect: { left: 10, top: 20, width: 50, height: 50 }, doc: doc([el('INPUT', { type: 'password', rect: { left: 1, top: 2, width: 3, height: 4 } })]) })])",
+            "doc([el('IFRAME', { foreign: true, rect: { left: 5, top: 6, width: 300, height: 100 } }),              el('IFRAME', { rect: { left: 10, top: 20, width: 50, height: 50 }, doc: doc([el('INPUT', { type: 'password', rect: { left: 1, top: 2, width: 3, height: 4 } })], 50) })])",
         );
         assert_eq!(found, json!({ "secret": true, "rects": [[11, 22, 3, 4]], "foreign": [[5, 6, 300, 100]] }));
         assert_eq!(scan("doc([el('INPUT'), el('TEXTAREA')])"), json!({ "secret": false, "rects": [], "foreign": [] }));
+    }
+
+    /// A frame with a padding, or drawn larger than it is, showed its password field beside what was painted over (measured
+    /// in Chromium 158), and one in an `<object>` was never found: each is painted whole once it holds one.
+    #[test]
+    fn a_frame_that_shows_its_document_elsewhere_is_painted_whole_once_it_holds_a_secret_field() {
+        let frame = |tag: &str, extra: &str, inside: &str| format!("doc([el('{tag}', {{ rect: {{ left: 10, top: 20, width: 60, height: 50 }}, {extra} doc: doc([{inside}], 50) }})])");
+        let field = "el('INPUT', { type: 'password', rect: { left: 1, top: 2, width: 3, height: 4 } })";
+        let whole = json!({ "secret": true, "rects": [[10, 20, 60, 50]], "foreign": [] });
+        assert_eq!(scan(&frame("IFRAME", "", field)), whole, "its document is narrower than it: a padding");
+        assert_eq!(scan(&frame("IFRAME", "wide: 50,", field)), whole, "drawn wider than it is: a transform or a zoom");
+        assert_eq!(scan(&frame("IFRAME", "", &format!("{field}, {field}, el('IFRAME', {{ foreign: true }})"))), json!({ "secret": true, "rects": [[10, 20, 60, 50]], "foreign": [[10, 20, 60, 50]] }));
+        assert_eq!(scan(&frame("IFRAME", "", "el('INPUT', { type: 'text' })")), json!({ "secret": false, "rects": [], "foreign": [] }));
+        assert_eq!(scan(&frame("OBJECT", "", field)), whole);
+        assert_eq!(scan("doc([el('EMBED', { rect: { left: 5, top: 6, width: 300, height: 100 } })])")["foreign"], json!([[5, 6, 300, 100]]));
     }
 }

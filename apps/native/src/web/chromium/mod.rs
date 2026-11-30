@@ -3,7 +3,8 @@
 //! Chrome extensions only run in Chrome style, which CEF can't put inside another view on macOS.
 //!
 //! - [`page`]: one web view, its browser and what it tells its page.
-//! - [`devtools`] and [`agent`]: the page's own DevTools channel, and a plugin's scripts, pictures and logs over it.
+//! - [`devtools`] and [`agent`]: the page's own DevTools channel, and a plugin's scripts, pictures and logs over it;
+//!   [`emulate`] and [`styles`]: what its `emulate` settings are to the protocol, and what it answers of an element's styles.
 //! - [`runtime`]: starting CEF for the first page, its work, and closing it as Wings quits; [`homes`]: each profile's data
 //!   in a folder of its own.
 //! - [`extensions`]: the profile's extensions, their buttons and popups.
@@ -15,6 +16,7 @@ pub mod cookies;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod devtools;
+mod emulate;
 pub mod extensions;
 mod focus;
 mod homes;
@@ -23,6 +25,7 @@ pub mod keys;
 mod net;
 pub mod page;
 pub mod runtime;
+mod styles;
 
 pub use page::Chromium;
 

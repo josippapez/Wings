@@ -394,7 +394,8 @@ pub struct WebView {
     pub height: f32,
     pub fill: bool,
     pub on_state: Option<String>,
-    /// Hears what an `eval` or `snapshot` command came to: `{ token, value }` or `{ token, error }`.
+    /// Hears what a command that answers (`eval`, `snapshot`, `network`, `emulate`, `styles`...) came to: `{ token, value }`
+    /// or `{ token, error }`.
     pub on_result: Option<String>,
     /// Draws no place and takes no room, yet its view is made and keeps its commands and tellings: a tab in the
     /// background.
@@ -431,8 +432,8 @@ pub enum WebGo {
     /// Runs `script`, the body of an async function, in the page's own world (`page`, where its scripts' variables are)
     /// or one of the plugin's that sees only the page's document, and answers what it returns, as JSON.
     Eval { script: String, page: bool },
-    /// A picture of what shows of the page, as a PNG.
-    Snapshot,
+    /// A picture of the page, as a PNG.
+    Snapshot(WebShot),
     /// Answers the page's open `alert`, `confirm` or `prompt` (`State::dialog`): OK with `text` for a prompt, or Cancel.
     Dialog { accept: bool, text: Option<String> },
     /// The page's recent console messages and `fetch`/`XMLHttpRequest` calls, for a plugin that may run scripts.
@@ -457,6 +458,12 @@ pub enum WebGo {
     /// The page's requests, kept as they came (Chromium only): a list, filtered, or one request's headers and, on ask, its
     /// response body.
     Network(WebNetwork),
+    /// What the page is told it shows on (Chromium only): a viewport, media features, a slow network or processor, another
+    /// user agent, as `web::chromium::emulate` reads the `set` and names what it can't take.
+    Emulate(Map<String, Value>),
+    /// The CSS rules that match an element of the page (Chromium only), the one a `ref` of the plugin's helper names, and
+    /// its computed values: a few, those of `properties` and those the rules set.
+    Styles { reference: String, properties: Vec<String> },
     /// The person's choice about the page's certificate notice (`State::certificate`): open the site anyway, for this run,
     /// or give up the load. Only right after the person's click (`web::needs_click`), so no script and no agent decides it.
     Certificate { proceed: bool },
@@ -470,6 +477,18 @@ pub enum WebGo {
     /// Opens the engine's inspector for the page: Chromium's DevTools in a window of its own, and for WebKit Safari's
     /// Develop menu, which `State::inspectable` says is on.
     Inspect,
+}
+
+/// What a `snapshot` command is of, and where it goes. Anything but the default (what shows, in the plugin's screenshots)
+/// is Chromium's only.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WebShot {
+    /// The whole page, what is scrolled out too.
+    pub full_page: bool,
+    /// Only `[x, y, width, height]`, in CSS pixels of the viewport, which may reach outside it.
+    pub clip: Option<[f64; 4]>,
+    /// Saved here at its own resolution, rather than in the plugin's screenshots no bigger than Claude reads.
+    pub path: Option<String>,
 }
 
 /// What a `zoom` command does, by its `do`.
@@ -571,6 +590,16 @@ const WEB_INPUT_TEXT_MAX: usize = 100_000;
 /// The most requests a `network` command lists, and when it doesn't say.
 const WEB_NETWORK_MAX: usize = 500;
 const WEB_NETWORK_LIMIT: usize = 100;
+
+/// The farthest a `snapshot` command's clip reaches, in CSS pixels.
+const WEB_CLIP_MAX: f64 = 1_000_000.0;
+
+/// The most bytes of the `set` of an `emulate` command, as JSON.
+const WEB_EMULATE_MAX: usize = 4096;
+
+/// The most properties a `styles` command asks for, and the most characters of one's name.
+const WEB_PROPERTIES_MAX: usize = 40;
+const WEB_PROPERTY_MAX: usize = 64;
 
 /// The most bytes of a script an `eval` command runs: a page's helper, not a library.
 const WEB_SCRIPT_MAX: usize = 256 * 1024;
@@ -766,6 +795,34 @@ fn web_network(value: &Value) -> Option<WebGo> {
     }))
 }
 
+fn web_shot(value: &Value) -> Option<WebGo> {
+    let full_page = match value.get("fullPage") {
+        None | Some(Value::Null) => false,
+        Some(full) => full.as_bool()?,
+    };
+    let clip = match value.get("clip") {
+        None | Some(Value::Null) => None,
+        Some(clip) => {
+            let sides = clip.as_array()?.iter().map(|side| side.as_f64().filter(|side| side.is_finite() && side.abs() <= WEB_CLIP_MAX)).collect::<Option<Vec<_>>>()?;
+            let [x, y, width, height] = sides.try_into().ok()?;
+            (width > 0.0 && height > 0.0).then_some(Some([x, y, width, height]))?
+        }
+    };
+    if full_page && clip.is_some() {
+        return None;
+    }
+    Some(WebGo::Snapshot(WebShot { full_page, clip, path: web_optional_path(value, "path")? }))
+}
+
+fn web_styles(value: &Value) -> Option<WebGo> {
+    let plain = |name: &str| (1..=WEB_PROPERTY_MAX).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    let properties = match value.get("properties") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(list) => list.as_array().filter(|list| list.len() <= WEB_PROPERTIES_MAX)?.iter().map(|name| name.as_str().filter(|name| plain(name)).map(str::to_owned)).collect::<Option<Vec<_>>>()?,
+    };
+    Some(WebGo::Styles { reference: web_optional_text(value, "ref", 64)??, properties })
+}
+
 fn web_command(value: &Value) -> Option<WebCommand> {
     let token = value.get("token")?.as_u64()?;
     let go = match value.get("action")?.as_str()? {
@@ -778,7 +835,7 @@ fn web_command(value: &Value) -> Option<WebCommand> {
             script: value.get("script")?.as_str().filter(|script| script.len() <= WEB_SCRIPT_MAX)?.to_owned(),
             page: value.get("world").and_then(Value::as_str) == Some("page"),
         },
-        "snapshot" => WebGo::Snapshot,
+        "snapshot" => web_shot(value)?,
         "dialog" => WebGo::Dialog {
             accept: value.get("accept")?.as_bool()?,
             text: value.get("text").and_then(Value::as_str).map(|text| text.chars().take(10_000).collect()),
@@ -793,6 +850,9 @@ fn web_command(value: &Value) -> Option<WebCommand> {
         "record" => web_record(value)?,
         "input" => web_input(value)?,
         "network" => web_network(value)?,
+        // What it holds is read where it is used, which answers what it can't take (`web::chromium::emulate`).
+        "emulate" => WebGo::Emulate(value.get("set")?.as_object().filter(|set| serde_json::to_string(set).is_ok_and(|set| set.len() <= WEB_EMULATE_MAX))?.clone()),
+        "styles" => web_styles(value)?,
         "certificate" => WebGo::Certificate { proceed: value.get("proceed")?.as_bool()? },
         "find" => WebGo::Find {
             text: value.get("text")?.as_str().filter(|text| !text.is_empty() && text.chars().count() <= WEB_FIND_MAX && !text.chars().any(char::is_control))?.to_owned(),

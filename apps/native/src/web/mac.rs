@@ -39,7 +39,7 @@ use super::{
     Profile, downloads,
     views::{Heard, Maker, Native, State, Tell, make_with},
 };
-use crate::page::tree::WebGo;
+use crate::page::tree::{WebGo, WebShot};
 
 mod actions;
 mod data;
@@ -809,10 +809,10 @@ impl Native for WebPage {
         let (url, loading) = unsafe { (self.view.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string()).unwrap_or_default(), self.view.isLoading()) };
         let committed = self.observer.ivars().committed.borrow().clone();
         let (imported, settled) = match go {
-            // The page's own site and the dialog's frame's origin, either imported or unknown.
+            // The page's own site and the dialog's frame's origin, either imported or unknown; with no dialog, the page's own.
             WebGo::Dialog { .. } => {
                 let frame = self.observer.ivars().dialog_frame.borrow().clone();
-                let frame = frame.is_none_or(|host| super::holds_imported_host(&self.web_dir, &host));
+                let frame = self.observer.ivars().pending.borrow().is_some() && frame.is_none_or(|host| super::holds_imported_host(&self.web_dir, &host));
                 (frame || super::holds_imported(&self.web_dir, &committed), true)
             }
             // A page moving about within itself (`pushState`, a `#`) keeps its origin, and is the same page to act on.
@@ -871,7 +871,7 @@ impl Native for WebPage {
                 WebGo::Certificate { .. } | WebGo::Find { .. } | WebGo::StopFind | WebGo::Zoom(_) | WebGo::Inspect => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
-                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) => {
+                WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Record(_) | WebGo::Input(_) | WebGo::Network(_) | WebGo::Emulate(_) | WebGo::Styles { .. } => {
                     self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) });
                 }
                 // Done by `views::update`, whichever engine wrote the file.
@@ -882,7 +882,8 @@ impl Native for WebPage {
                     let result = Ok(serde_json::json!({ "console": of("console"), "network": of("network") }));
                     self.told.tell(Heard::Result { token, result });
                 }
-                WebGo::Snapshot => {
+                WebGo::Snapshot(shot) if *shot != WebShot::default() => self.told.tell(Heard::Result { token, result: Err(super::NEEDS_CHROMIUM.into()) }),
+                WebGo::Snapshot(_) => {
                     let (told, shots, observer, web_dir) = (self.told.clone(), self.shots.clone(), self.observer.clone(), self.web_dir.clone());
                     let sent = observer.ivars().generation.get();
                     // Its secret fields are painted over where they were just before and just after it was taken.
@@ -913,7 +914,7 @@ impl Native for WebPage {
                                 std::thread::spawn(move || {
                                     let result = rects
                                         .and_then(|rects| picture.and_then(|png| guard::masked(&png, &rects, wide, zoom)))
-                                        .and_then(|png| super::snapshot::save(&shots, &png));
+                                        .and_then(|png| super::snapshot::save(&shots, &png, super::snapshot::LONGEST));
                                     told.tell(Heard::Result { token, result });
                                 });
                             });

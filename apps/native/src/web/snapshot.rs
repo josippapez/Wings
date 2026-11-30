@@ -1,6 +1,6 @@
 //! A web view's snapshots: saved as PNGs in its plugin's web folder, no more than `LONGEST` pixels on their long side, so
-//! one goes to Claude as an image it reads whole. A plugin's tool hands one on by its path (`attach`), which has to be
-//! one of these files: a plugin can't have Wings read any other.
+//! one goes to Claude as an image it reads whole (`LONGEST_PAGE` for a whole page's). A plugin's tool hands one on by its
+//! path (`attach`), which has to be one of these files: a plugin can't have Wings read any other.
 
 use std::path::{Path, PathBuf};
 
@@ -9,15 +9,17 @@ use serde_json::{Value, json};
 
 /// The most pixels on a snapshot's long side.
 pub const LONGEST: u32 = 1600;
+/// The most on a whole page's, whose text `LONGEST` would leave unreadable.
+pub const LONGEST_PAGE: u32 = 8000;
 /// The snapshots kept in a folder: the oldest go past this.
 const KEPT: usize = 20;
 
-/// Saves `png` in `dir`, scaled down to `LONGEST` if it is bigger: `{ path, width, height }`.
-pub fn save(dir: &Path, png: &[u8]) -> Result<Value, String> {
+/// Saves `png` in `dir`, scaled down to `longest` pixels on its long side if it is bigger: `{ path, width, height }`.
+pub fn save(dir: &Path, png: &[u8], longest: u32) -> Result<Value, String> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|error| error.to_string())?;
     let (width, height) = (image.width(), image.height());
-    let image = if width.max(height) > LONGEST {
-        image.resize(LONGEST, LONGEST, image::imageops::FilterType::Triangle)
+    let image = if width.max(height) > longest {
+        image.resize(longest, longest, image::imageops::FilterType::Triangle)
     } else {
         image
     };
@@ -32,10 +34,12 @@ pub fn save(dir: &Path, png: &[u8]) -> Result<Value, String> {
     Ok(json!({ "path": path, "width": image.width(), "height": image.height() }))
 }
 
-/// Keeps the newest `KEPT` snapshots in `dir`.
+/// Keeps the newest `KEPT` snapshots in `dir`, and every picture an agent named there (a `snapshot`'s `path`): twenty of
+/// those, whose names sort after the times, had the snapshot just saved removed.
 fn prune(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut shots: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| path.extension().is_some_and(|ext| ext == "png")).collect();
+    let ours = |path: &Path| path.extension().is_some_and(|ext| ext == "png") && path.file_stem().is_some_and(|stem| stem.to_string_lossy().bytes().all(|byte| byte.is_ascii_digit() || byte == b'x'));
+    let mut shots: Vec<PathBuf> = entries.filter_map(|entry| Some(entry.ok()?.path())).filter(|path| ours(path)).collect();
     // Named by the time they were taken, so their names sort oldest first.
     shots.sort();
     let extra = shots.len().saturating_sub(KEPT);
@@ -73,9 +77,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let web = dir.path().join("plugin-web/browser.s");
         let shots = web.join("screenshots");
-        let saved = save(&shots, &png(3200, 1000)).unwrap();
+        let saved = save(&shots, &png(3200, 1000), LONGEST).unwrap();
         assert_eq!((saved["width"].as_u64(), saved["height"].as_u64()), (Some(1600), Some(500)), "the long side at 1600");
-        let small = save(&shots, &png(390, 844)).unwrap();
+        let small = save(&shots, &png(390, 844), LONGEST).unwrap();
         assert_ne!(small["path"], saved["path"], "each its own file");
         assert_eq!((small["width"].as_u64(), small["height"].as_u64()), (Some(390), Some(844)), "never scaled up");
         let path = saved["path"].as_str().unwrap();
@@ -85,5 +89,25 @@ mod tests {
         assert!(attach(&web, &web.join("secret.png").to_string_lossy()).is_err());
         assert!(attach(&web, &format!("{}/../secret.png", shots.display())).is_err());
         assert!(attach(&web, "/etc/passwd").is_err());
+        let page = save(&shots, &png(100, 9000), LONGEST_PAGE).unwrap();
+        assert_eq!((page["width"].as_u64(), page["height"].as_u64()), (Some(89), Some(8000)), "a whole page keeps more");
+        assert_eq!(attach(&web, page["path"].as_str().unwrap()).unwrap()["type"], "image");
+    }
+
+    #[test]
+    fn pictures_an_agent_named_are_no_snapshots_to_make_room_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let shots = dir.path().join("screenshots");
+        std::fs::create_dir_all(&shots).unwrap();
+        for n in 0..30 {
+            std::fs::write(shots.join(format!("page{n}.png")), b"x").unwrap();
+        }
+        let saved = save(&shots, &png(10, 10), LONGEST).unwrap();
+        assert!(std::path::Path::new(saved["path"].as_str().unwrap()).exists(), "the one just saved went to make room");
+        for _ in 0..25 {
+            save(&shots, &png(10, 10), LONGEST).unwrap();
+        }
+        let left = std::fs::read_dir(&shots).unwrap().count();
+        assert_eq!(left, 30 + KEPT, "the named ones stay, and the newest snapshots");
     }
 }

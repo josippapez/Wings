@@ -9,6 +9,10 @@
       webkit.messageHandlers.wingsGuard.postMessage(true);
     } catch (_) {}
   };
+  // For as long as the frame lives: a password field the person is in is known as one when the page then shows its text.
+  const keep = (event) => event.composedPath().forEach((n) => n.nodeType === 1 && n.tagName === "INPUT" && wingsSecret(n));
+  addEventListener("focusin", keep, true);
+  addEventListener("input", keep, true);
   if (wingsScan(document).secret) return tell();
   const field = (n) => n.nodeType === 1 && /^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) && wingsSecret(n);
   const hit = (n) => field(n) || (n.nodeType === 1 && wingsScan(n).secret);

@@ -1,5 +1,5 @@
-//! Which files a plugin's page may name in a web view command (`upload`, `screenshotDiff`, `record`), by the rules of the
-//! browse MCP (`browse-capture/src/files.rs`, `browse-page/src/files.rs`): paths stay inside the file roots, no symlinks on
+//! Which files a plugin's page may name in a web view command (`upload`, `snapshot`, `screenshotDiff`, `record`), by the
+//! rules of the browse MCP (`browse-capture/src/files.rs`, `browse-page/src/files.rs`): paths stay inside the file roots, no symlinks on
 //! the way, every folder and file below a root owned by this user and not group/world writable, no hard-linked files,
 //! nothing written straight into a shared temporary folder, folders made 0700 and files written 0600 through a
 //! temporary file renamed into place.

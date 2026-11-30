@@ -218,6 +218,52 @@ pub fn web_snapshot(token: u64) -> Value {
     json!({ "action": "snapshot", "token": token })
 }
 
+/// What `web_shot` takes a picture of, and where it goes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebShot<'a> {
+    /// The whole page, what is scrolled out too; not with `clip`.
+    pub full_page: bool,
+    /// Only `[x, y, width, height]`, in CSS pixels of the viewport, as `getBoundingClientRect` gives them. It may reach
+    /// outside the viewport; what is outside the page is left out.
+    pub clip: Option<[f64; 4]>,
+    /// Saves the PNG there at its own resolution: a path as `web_screenshot_diff`'s, checked before the picture is taken.
+    /// Without it the picture is saved as `web_snapshot`'s, a whole page's with a long side of up to 8,000 pixels.
+    pub path: Option<&'a str>,
+}
+
+/// The `command` prop that takes a picture of the whole page, of a part of it, or to a path of your own (needs
+/// `permissions.webScripts`). `onResult` gets `{ token, value: { path, width, height } }`, with `cut: true` when a side was
+/// cut at what Chromium can picture (16,384 of the screen's pixels), or `{ token, error }`. Password, card and one-time-code
+/// fields are painted over wherever they are in the page, and the picture is refused when the page moved one while it was
+/// taken. The page may flicker as it is taken. (Needs Wings 0.2.143; Chromium only)
+pub fn web_shot(shot: &WebShot, token: u64) -> Value {
+    json!({ "action": "snapshot", "fullPage": shot.full_page, "clip": shot.clip, "path": shot.path, "token": token })
+}
+
+/// The `command` prop that has the page take itself to show on something else (needs `permissions.webScripts`). `set` has any
+/// of `viewport` `{ width, height, scale, mobile, touch }` (200 to 4000, a scale of 0.5 to 4), `colorScheme` `light` or
+/// `dark`, `reducedMotion` `reduce` or `no-preference`, `forcedColors` `active` or `none`, `contrast` `more`, `less`,
+/// `custom` or `no-preference`, `media` `print` or `screen`, `network` `offline`, `slow-3g`, `fast-3g`, `slow-4g` or
+/// `fast-4g`, `cpu` (1 to 20 times slower) and `userAgent`. A key given as null goes back to what it really is, one not given
+/// stays, and `reset: true` takes all of them off first. They hold for every page the view goes to, until they are set again
+/// or the view is closed, and not for frames of other sites. `onResult` gets `{ token, value }`, the settings in force, or
+/// `{ token, error }`, which names each key it can't take and changes nothing. Refused as `web_eval` is, on a page signed in
+/// with imported cookies. (Needs Wings 0.2.143; Chromium only)
+pub fn web_emulate(set: &Value, token: u64) -> Value {
+    json!({ "action": "emulate", "set": set, "token": token })
+}
+
+/// The `command` prop that reads the CSS rules of one element, the one `reference` names as `web_upload`'s does (needs
+/// `permissions.webScripts`). `onResult` gets `{ token, value: { computed, rules } }`: `computed` has `display`, `position`,
+/// `width`, `height`, up to 40 `properties` (longhands, like `margin-top`) and those the rules set, 60 at most; `rules` the
+/// page's own rules that match, the strongest first, 40 at most, each `{ selector, source, media, layer, declarations }` with
+/// `source` like `main.css:12`, `<style>:4` or `inline` and up to 30 declarations `{ name, value, important, overridden }`.
+/// `media` and `layer` are left out when there are none, `important` and `overridden` unless they are true. Refused as
+/// `web_eval` is, on a page signed in with imported cookies. (Needs Wings 0.2.143; Chromium only)
+pub fn web_styles(reference: &str, properties: &[&str], token: u64) -> Value {
+    json!({ "action": "styles", "ref": reference, "properties": properties, "token": token })
+}
+
 /// A file for `web_upload`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebUploadFile<'a> {
@@ -629,6 +675,19 @@ mod tests {
             json!({ "action": "network", "url": "/api", "status": "4xx", "type": null, "since": null, "limit": 5, "detail": null, "body": false, "token": 4 })
         );
         assert_eq!(web_network(&WebNetwork { detail: Some("1.2"), body: true, ..Default::default() }, 5)["body"], true);
+    }
+
+    #[test]
+    fn a_picture_of_more_an_emulation_and_styles_are_commands_with_a_token() {
+        assert_eq!(web_shot(&WebShot::default(), 3), json!({ "action": "snapshot", "fullPage": false, "clip": null, "path": null, "token": 3 }));
+        assert_eq!(
+            web_shot(&WebShot { clip: Some([-1.0, 2.5, 30.0, 40.0]), path: Some("/tmp/x/a.png"), ..Default::default() }, 4),
+            json!({ "action": "snapshot", "fullPage": false, "clip": [-1.0, 2.5, 30.0, 40.0], "path": "/tmp/x/a.png", "token": 4 })
+        );
+        assert_eq!(web_shot(&WebShot { full_page: true, ..Default::default() }, 5)["fullPage"], true);
+        let set = json!({ "viewport": { "width": 390, "height": 844 }, "cpu": null });
+        assert_eq!(web_emulate(&set, 6), json!({ "action": "emulate", "set": set, "token": 6 }));
+        assert_eq!(web_styles("e12", &["color", "margin-top"], 7), json!({ "action": "styles", "ref": "e12", "properties": ["color", "margin-top"], "token": 7 }));
     }
 
     #[test]

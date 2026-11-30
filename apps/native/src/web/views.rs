@@ -777,6 +777,12 @@ pub(crate) mod testing {
         }
     }
 
+    /// How a view of no page on screen tells, and what it told.
+    pub fn tell() -> (Tell, async_channel::Receiver<(SharedString, Heard)>) {
+        let (told, heard) = async_channel::unbounded();
+        (Tell::new(told, EntityId::from(1), Some("view".into())), heard)
+    }
+
     thread_local! {
         /// The profile of the last view made, which a popup it opens has too.
         static PROFILE: RefCell<Option<Profile>> = const { RefCell::new(None) };

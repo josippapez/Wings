@@ -1076,7 +1076,7 @@ fn a_web_view_loads_only_web_addresses_and_takes_each_command_by_its_token() {
     };
     assert_eq!(go(0), (Some(WebGo::Eval { script: "return document.title".into(), page: false }), Some("1:result".into())), "in a world of the plugin's own unless it asks for the page's");
     assert_eq!(go(1).0, Some(WebGo::Eval { script: "return 1".into(), page: true }));
-    assert_eq!(go(2).0, Some(WebGo::Snapshot));
+    assert_eq!(go(2).0, Some(WebGo::Snapshot(WebShot::default())));
     assert_eq!(go(3).0, None, "a script past 256 KB isn't run");
     let answered = tree(json!([
         {"id":1,"type":"WebView","props":{"name":"a","command":{"action":"dialog","accept":true,"text":"Ana","token":1}}},
@@ -1590,6 +1590,70 @@ fn a_network_command_filters_in_bounds_and_a_body_needs_a_request() {
     );
     for refused in [json!({"body":true}), json!({"limit":0}), json!({"limit":501}), json!({"since":-1}), json!({"status":"4xxxxxxxxx"}), json!({"url":""}), json!({"body":"yes","detail":"1"})] {
         assert_eq!(network(refused.clone()), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_snapshot_is_of_what_shows_the_whole_page_or_a_clip_in_bounds() {
+    let shot = |extra: serde_json::Value| {
+        let mut command = json!({"action":"snapshot","token":1});
+        for (key, value) in extra.as_object().unwrap() {
+            command[key] = value.clone();
+        }
+        web_go(command)
+    };
+    assert_eq!(shot(json!({})), Some(WebGo::Snapshot(WebShot::default())));
+    assert_eq!(shot(json!({"fullPage":false,"clip":null,"path":null})), Some(WebGo::Snapshot(WebShot::default())));
+    assert_eq!(shot(json!({"fullPage":true,"path":"/tmp/x/a.png"})), Some(WebGo::Snapshot(WebShot { full_page: true, clip: None, path: Some("/tmp/x/a.png".into()) })));
+    assert_eq!(shot(json!({"clip":[-10.5,2000,300,9000]})), Some(WebGo::Snapshot(WebShot { clip: Some([-10.5, 2000.0, 300.0, 9000.0]), ..Default::default() })), "outside the viewport");
+    for refused in [
+        json!({"fullPage":true,"clip":[0,0,10,10]}),
+        json!({"fullPage":"yes"}),
+        json!({"clip":[0,0,0,10]}),
+        json!({"clip":[0,0,10,-1]}),
+        json!({"clip":[0,0,10]}),
+        json!({"clip":[0,0,10,10,10]}),
+        json!({"clip":{"x":0,"y":0,"width":10,"height":10}}),
+        json!({"clip":[0,"0",10,10]}),
+        json!({"clip":[0,0,10,1e9]}),
+        json!({"clip":[-1e9,0,10,10]}),
+        json!({"path":""}),
+        json!({"path":7}),
+        json!({"path":"/tmp/a\u{0}b"}),
+    ] {
+        assert_eq!(shot(refused.clone()), None, "{refused}");
+    }
+}
+
+#[test]
+fn an_emulation_is_a_small_object_and_styles_name_a_ref_and_a_few_properties() {
+    let set = json!({"viewport":{"width":390,"height":844},"cpu":null,"nonsense":1});
+    assert_eq!(web_go(json!({"action":"emulate","set":set,"token":1})), Some(WebGo::Emulate(set.as_object().unwrap().clone())), "what it holds is read where it is used");
+    for refused in [json!({"action":"emulate","token":1}), json!({"action":"emulate","set":"dark","token":1}), json!({"action":"emulate","set":{"userAgent":"a".repeat(5000)},"token":1})] {
+        assert_eq!(web_go(refused.clone()), None, "{refused}");
+    }
+
+    let styles = |extra: serde_json::Value| {
+        let mut command = json!({"action":"styles","ref":"e12","token":1});
+        for (key, value) in extra.as_object().unwrap() {
+            command[key] = value.clone();
+        }
+        web_go(command)
+    };
+    assert_eq!(styles(json!({})), Some(WebGo::Styles { reference: "e12".into(), properties: vec![] }));
+    assert_eq!(styles(json!({"properties":["color","--gap_2"]})), Some(WebGo::Styles { reference: "e12".into(), properties: vec!["color".into(), "--gap_2".into()] }));
+    for refused in [
+        json!({"ref":null}),
+        json!({"ref":""}),
+        json!({"ref":"e".repeat(65)}),
+        json!({"properties":"color"}),
+        json!({"properties":["color", 3]}),
+        json!({"properties":[""]}),
+        json!({"properties":["color: red"]}),
+        json!({"properties":["a".repeat(65)]}),
+        json!({"properties":vec!["color"; 41]}),
+    ] {
+        assert_eq!(styles(refused.clone()), None, "{refused}");
     }
 }
 

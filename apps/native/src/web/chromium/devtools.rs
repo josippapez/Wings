@@ -20,8 +20,9 @@ pub type Answered = Box<dyn FnOnce(Result<Value, String>)>;
 
 /// One page's channel, alive as long as its page: the observer goes with `registration`.
 pub struct Channel {
-    host: BrowserHost,
-    _registration: Registration,
+    /// Hands Chromium a message: whether it took it.
+    send: Box<dyn Fn(&[u8]) -> bool>,
+    _registration: Option<Registration>,
     next: Cell<u64>,
     asked: RefCell<HashMap<u64, Answered>>,
 }
@@ -31,7 +32,14 @@ impl Channel {
     pub fn open(browser: &Browser, page: Weak<Shared>) -> Option<Self> {
         let host = browser.host()?;
         let registration = host.add_dev_tools_message_observer(Some(&mut PageDevTools::new(page)))?;
-        Some(Self { host, _registration: registration, next: Cell::new(1), asked: RefCell::default() })
+        let send = move |message: &[u8]| host.send_dev_tools_message(Some(message)) != 0;
+        Some(Self { send: Box::new(send), _registration: Some(registration), next: Cell::new(1), asked: RefCell::default() })
+    }
+
+    /// A channel to no browser, whose messages `send` gets.
+    #[cfg(test)]
+    pub fn to(send: impl Fn(&[u8]) -> bool + 'static) -> Self {
+        Self { send: Box::new(send), _registration: None, next: Cell::new(1), asked: RefCell::default() }
     }
 
     /// Asks `method` with `params` of the page, or of the frame target `session`, and `done` hears the answer.
@@ -39,7 +47,7 @@ impl Channel {
         let id = self.next.replace(self.next.get() + 1);
         // In before it is sent: Chromium answers some requests (the `Target` domain's) while it is being sent.
         self.asked.borrow_mut().insert(id, Box::new(done));
-        if self.host.send_dev_tools_message(Some(request(id, method, params, session).as_bytes())) == 0
+        if !(self.send)(request(id, method, params, session).as_bytes())
             && let Some(done) = self.asked.borrow_mut().remove(&id)
         {
             done(Err("Chromium's DevTools didn't take the request".into()));
@@ -99,7 +107,7 @@ pub enum Incoming {
 
 /// The events a page follows (`Shared::devtools`): any other is left unread. The `Network` events, which come for every
 /// request, are handed on unread to a thread of their own (`net::EVENTS`), and the page never hears of them.
-const FOLLOWED: [&str; 9] = [
+const FOLLOWED: [&str; 10] = [
     "Runtime.executionContextCreated",
     "Runtime.executionContextDestroyed",
     "Runtime.executionContextsCleared",
@@ -109,6 +117,8 @@ const FOLLOWED: [&str; 9] = [
     "Page.screencastFrame",
     "Runtime.consoleAPICalled",
     "Runtime.exceptionThrown",
+    // Only while a `styles` command reads them (`agent::styles`).
+    "CSS.styleSheetAdded",
 ];
 
 /// The name of the event `message` is, read from its first bytes, before any of it is parsed: none for an answer, or for

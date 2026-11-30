@@ -5,7 +5,8 @@
 //!
 //! Real input (`input`) and the page's requests (`network`, kept by `net` from the moment the page lives) are read and
 //! acted on under the same rules as a script: not on a site signed in with imported cookies, and no input or response body
-//! on a page that shows a secret field.
+//! on a page that shows a secret field. What the page is told it shows on (`emulate`) and the CSS rules of an element
+//! (`styles`) follow a script's rules in the plugin's world: they read and type nothing a field holds.
 //!
 //! The guard's watch runs in Wings' own world of every frame as it starts (`Page.addScriptToEvaluateOnNewDocument`),
 //! the frames of other sites too, each in a process of its own that the page's session attaches to before it runs
@@ -16,20 +17,21 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
-    rc::Rc,
+    rc::{Rc, Weak},
     time::{Duration, Instant},
 };
 
 use base64::Engine;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{
     devtools::{Channel, Incoming},
-    input, net,
+    emulate, input, net,
     page::{Shared, weak_of},
+    styles,
 };
 use crate::{
-    page::tree::{WebFile, WebInput, WebNetwork, WebRecord},
+    page::tree::{WebFile, WebInput, WebNetwork, WebRecord, WebShot},
     web::{
         diff, guard::{self, FUNCTIONS, WATCH_FUNCTION, WORLD},
         mac::{LOGS_KEPT, MOVED_ON},
@@ -64,6 +66,46 @@ pub struct Agent {
     recording: RefCell<Option<Recording>>,
     /// Its frames waiting for a check of the page that began after them (`Held`).
     held: RefCell<Held>,
+    /// Its pictures and changes of what it is told it shows on: two pictures at once came out wrong, and left the page
+    /// shown at one's place for good, where what is painted over was elsewhere (measured in 158).
+    pictures: Rc<Turns>,
+    /// The picture under way.
+    shooting: RefCell<Option<Rc<Shooting>>>,
+    /// The `emulate` settings in force.
+    emulated: RefCell<Map<String, Value>>,
+    /// Its `styles` commands: each turns the page's `DOM` and `CSS` domains on, which forget the other's element.
+    reading: Rc<Turns>,
+    /// The style sheets the one under way heard of.
+    sheets: RefCell<styles::Sheets>,
+}
+
+/// Work that goes wrong when two of it overlap: one at a time, in the order asked.
+#[derive(Default)]
+struct Turns {
+    busy: Cell<bool>,
+    waiting: RefCell<VecDeque<Box<dyn FnOnce(Turn)>>>,
+}
+
+/// The turn of the work under way: the next begins once it is dropped.
+struct Turn(Rc<Turns>);
+
+impl Turns {
+    fn take(self: &Rc<Self>, work: impl FnOnce(Turn) + 'static) {
+        if self.busy.replace(true) {
+            return self.waiting.borrow_mut().push_back(Box::new(work));
+        }
+        work(Turn(self.clone()));
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let next = self.0.waiting.borrow_mut().pop_front();
+        match next {
+            Some(work) => work(Turn(self.0.clone())),
+            None => self.0.busy.set(false),
+        }
+    }
 }
 
 /// A recording's frames, held until a check of the page that began after each found no password or card field: only then
@@ -154,6 +196,8 @@ pub struct Context {
     pub origin: String,
     /// The main frame's document it came with (`Contexts::doc`).
     pub doc: u64,
+    /// Which of those told of it was.
+    told: u64,
 }
 
 /// The contexts alive now, by their session (none for the page's own) and id.
@@ -164,6 +208,9 @@ pub struct Contexts {
     /// Counts the main frame's documents, by the contexts of its own world each one made: the guard keeps what each
     /// showed by it. It comes over the same channel as what the document's scripts tell, in order.
     doc: u64,
+    /// How many contexts were told of, and which came first after the main frame's document had gone, until its next is there.
+    told: u64,
+    gone: Option<u64>,
 }
 
 impl Contexts {
@@ -187,14 +234,25 @@ impl Contexts {
         self.main_frame = Some(frame);
     }
 
-    /// A context was made, from its description.
-    pub fn created(&mut self, session: Option<&str>, context: &Value) {
-        let (Some(id), Some(unique)) = (context["id"].as_i64(), context["uniqueId"].as_str()) else { return };
+    /// A context was made, from its description: whether it is the main frame's, of a document that came back as it was.
+    pub fn created(&mut self, session: Option<&str>, context: &Value) -> bool {
+        let (Some(id), Some(unique)) = (context["id"].as_i64(), context["uniqueId"].as_str()) else { return false };
+        let mut kept = false;
         let frame = context["auxData"]["frameId"].as_str().unwrap_or_default().to_owned();
         let default = context["auxData"]["isDefault"] == true;
         if default && self.is_main(session, &frame) {
             self.doc += 1;
+            // Of a document that comes back as it was (Back) the other worlds are told before its own: those that came once
+            // the one before had gone are its own, which no tool could reach until it loaded again.
+            if let Some(gone) = self.gone.take() {
+                let doc = self.doc;
+                for context in self.all.values_mut().filter(|context| context.told >= gone && context.frame == frame) {
+                    context.doc = doc;
+                    kept = true;
+                }
+            }
         }
+        self.told += 1;
         let context = Context {
             unique: unique.to_owned(),
             name: context["name"].as_str().unwrap_or_default().to_owned(),
@@ -202,16 +260,23 @@ impl Contexts {
             default,
             origin: context["origin"].as_str().unwrap_or_default().to_owned(),
             doc: self.doc,
+            told: self.told,
         };
         self.all.insert((session.map(str::to_owned), id), context);
+        kept
     }
 
     pub fn destroyed(&mut self, session: Option<&str>, id: i64) {
-        self.all.remove(&(session.map(str::to_owned), id));
+        if self.all.remove(&(session.map(str::to_owned), id)).is_some_and(|context| context.default && self.is_main(session, &context.frame)) {
+            self.gone = Some(self.told + 1);
+        }
     }
 
     /// Every context of `session` went (`Runtime.executionContextsCleared`), or the session itself.
     pub fn cleared(&mut self, session: Option<&str>) {
+        if session.is_none() {
+            self.gone = Some(self.told + 1);
+        }
         self.all.retain(|(of, _), _| of.as_deref() != session);
     }
 
@@ -250,9 +315,13 @@ pub fn in_page(script: &str) -> String {
     guard::checked_again(&expression(script))
 }
 
-/// The check, which also answers how wide the page's viewport is in CSS pixels, the picture's scale.
+/// The check, which also answers where a picture shows what it found: how wide the page's viewport is in CSS pixels, how
+/// many of the screen's pixels one is, how far the document is scrolled, and which part of the viewport shows, how much
+/// larger, when a pinch or the page's `<meta name=viewport>` zooms it.
 pub fn check() -> String {
-    expression(&format!("{FUNCTIONS}\nconst found = wingsScan(document);\nfound.width = innerWidth;\nreturn found;"))
+    expression(&format!(
+        "{FUNCTIONS}\nconst found = wingsScan(document);\nconst view = visualViewport;\nfound.width = innerWidth;\nfound.ratio = devicePixelRatio;\nfound.scroll = [scrollX, scrollY];\nfound.view = [view.offsetLeft, view.offsetTop, view.width, view.scale];\nreturn found;"
+    ))
 }
 
 /// What every frame runs in Wings' world as it starts: the watch, telling the binding only that world has.
@@ -392,7 +461,16 @@ pub fn heard(page: &Shared, incoming: Incoming) {
             }
         }
         Incoming::Event { method, params, .. } => match method.as_str() {
-            "Runtime.executionContextCreated" => page.agent.contexts.borrow_mut().created(session, &params["context"]),
+            "Runtime.executionContextCreated" => {
+                let before = page.agent.contexts.borrow().doc();
+                let kept = page.agent.contexts.borrow_mut().created(session, &params["context"]);
+                if kept {
+                    page.agent.seen.again(page.agent.contexts.borrow().doc());
+                }
+                if page.agent.contexts.borrow().doc() != before {
+                    interrupted(page);
+                }
+            }
             "Runtime.executionContextDestroyed" => {
                 if let Some(id) = params["executionContextId"].as_i64() {
                     page.agent.contexts.borrow_mut().destroyed(session, id);
@@ -403,6 +481,11 @@ pub fn heard(page: &Shared, incoming: Incoming) {
             "Runtime.consoleAPICalled" => console(page, session, &params, net::console_line),
             "Runtime.exceptionThrown" => console(page, session, &params, net::exception_line),
             "Page.screencastFrame" => screencast_frame(page, session, &params),
+            "CSS.styleSheetAdded" => {
+                if let Some((id, sheet)) = styles::sheet(&params["header"]).filter(|_| session.is_none()) {
+                    page.agent.sheets.borrow_mut().insert(id, sheet);
+                }
+            }
             // On a turn of its own: Chromium tells of a frame waiting to start before it can hear that it may, so a
             // `Runtime.runIfWaitingForDebugger` sent while it tells is lost and the frame never loads (measured in 156).
             "Target.attachedToTarget" => {
@@ -539,41 +622,261 @@ pub fn eval(page: &Shared, script: &str, in_page_world: bool, token: u64) {
     });
 }
 
-/// A picture of what shows of the page, as a PNG saved in its plugin's web folder, with its secret fields painted over
-/// where they were just before and just after it was taken, and the frames the check can't look into too once a frame
-/// in the page said it holds one.
-pub fn screenshot(page: &Shared, token: u64) {
+/// A picture of the page (`WebShot`), as a PNG saved in its plugin's web folder or at its `path`, with its secret fields
+/// painted over where they were just before and just after it was taken, and the frames the check can't look into too once
+/// a frame in the page said it holds one.
+pub fn screenshot(page: &Shared, wanted: &WebShot, token: u64) {
     let told = page.told.clone();
-    let shots = page.web_dir.join("screenshots");
-    shoot(page, move |shot| told.tell(Heard::Result { token, result: shot.and_then(|(png, _)| crate::web::snapshot::save(&shots, &png)) }));
+    // Checked before the picture is taken.
+    let path = wanted.path.as_deref().map(|path| Files::of(&page.web_dir).output(path, policy::SCREENSHOTS)).transpose();
+    let path = match path {
+        Ok(path) => path,
+        Err(why) => return told.tell(Heard::Result { token, result: Err(why) }),
+    };
+    let (area, longest) = match (wanted.clip, wanted.full_page) {
+        (Some(clip), _) => (Area::Part(clip), crate::web::snapshot::LONGEST),
+        (None, true) => (Area::Whole, crate::web::snapshot::LONGEST_PAGE),
+        (None, false) => (Area::Shown, crate::web::snapshot::LONGEST),
+    };
+    let web = page.web_dir.clone();
+    shoot(page, area, move |shot| {
+        let result = shot.and_then(|Picture { png, cut, .. }| {
+            let mut saved = match &path {
+                Some(path) => {
+                    let sides = image::ImageReader::with_format(std::io::Cursor::new(&png), image::ImageFormat::Png).into_dimensions();
+                    let (width, height) = sides.map_err(|error| error.to_string())?;
+                    Files::of(&web).write(path, &png)?;
+                    json!({ "path": path, "width": width, "height": height })
+                }
+                None => crate::web::snapshot::save(&web.join(policy::SCREENSHOTS), &png, longest)?,
+            };
+            if cut {
+                saved["cut"] = json!(true);
+            }
+            Ok(saved)
+        });
+        told.tell(Heard::Result { token, result });
+    });
 }
 
-/// What `shoot` hears: the picture, PNG as Chromium made it with the secret fields painted over, and how wide the page's
-/// viewport is in CSS pixels, or why there is none.
-type Shot = Result<(Vec<u8>, f64), String>;
+/// What of the page a picture is of.
+#[derive(Clone, Copy, PartialEq)]
+enum Area {
+    /// What shows of it.
+    Shown,
+    /// All of it.
+    Whole,
+    /// `[x, y, width, height]`, in CSS pixels of the viewport.
+    Part([f64; 4]),
+}
 
-/// Takes the picture `screenshot` and `screenshot_diff` use. `then` hears it on a thread of its own, painted off the main
-/// thread: a big picture took the window's frames with it; an error it hears on the main thread.
-fn shoot(page: &Shared, then: impl FnOnce(Shot) + Send + 'static) {
-    let Some(channel) = page.agent.channel() else { return then(Err(guard::UNCHECKED.into())) };
-    let (generation, doc) = (page.generation.get(), page.agent.contexts.borrow().doc());
-    let Some(wings) = page.agent.contexts.borrow().of_main(Some(WORLD)).map(|context| context.unique.clone()) else {
-        return then(Err(crate::web::LOADING.into()));
-    };
-    let (weak, asked) = (weak_of(page), channel.clone());
-    channel.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |before| {
-        let Some(page) = weak.upgrade() else { return };
-        let before = value_of(before);
-        let width = before.as_ref().ok().and_then(|found| found["width"].as_f64()).unwrap_or(0.0);
-        let before = match guard::rects(&before, page.agent.seen.foreign(doc)) {
-            Ok(before) => before,
-            Err(why) => return then(Err(why.into())),
+/// A picture of the page, PNG as Chromium made it with the secret fields painted over.
+struct Picture {
+    png: Vec<u8>,
+    /// How wide the page's viewport is in CSS pixels.
+    wide: f64,
+    /// It is cut at `PICTURE_MOST`.
+    cut: bool,
+}
+
+/// What `shoot` hears: the picture, or why there is none.
+type Shot = Result<Picture, String>;
+
+/// The most pixels on a side of a picture: past these Chromium repeats it from its start (measured in 158), where nothing
+/// is painted over.
+const PICTURE_MOST: f64 = 16384.0;
+
+/// The widest a scrollbar beside the page may be in a picture of what shows, in CSS pixels.
+const SCROLLBAR_MOST: f64 = 100.0;
+
+/// What a check found to paint over in a picture, and where the page was then (`check`).
+#[derive(Clone, Debug, PartialEq)]
+struct Found {
+    /// In CSS pixels of the viewport.
+    rects: Vec<[f64; 4]>,
+    ratio: f64,
+    scroll: [f64; 2],
+    /// `[left, top, width, scale]` of the part of the viewport that shows.
+    view: [f64; 4],
+}
+
+impl Found {
+    fn of(check: &Result<Value, String>, foreign: bool) -> Result<Self, &'static str> {
+        let rects = guard::rects(check, foreign)?;
+        let check = check.as_ref().map_err(|_| guard::UNCHECKED)?;
+        let number = |value: &Value| value.as_f64().filter(|number| number.is_finite()).ok_or(guard::UNCHECKED);
+        let (scroll, view) = (&check["scroll"], &check["view"]);
+        Ok(Self {
+            rects,
+            ratio: number(&check["ratio"]).and_then(|ratio| if ratio > 0.0 { Ok(ratio) } else { Err(guard::UNCHECKED) })?,
+            scroll: [number(&scroll[0])?, number(&scroll[1])?],
+            view: [number(&view[0])?, number(&view[1])?, number(&view[2])?, number(&view[3])?],
+        })
+    }
+}
+
+/// The part of the page a picture of more than what shows is of.
+#[derive(Clone, Debug, PartialEq)]
+struct Clip {
+    /// `[x, y, width, height]` from the page's top left, in the pixels `Page.captureScreenshot` takes (CSS pixels times the
+    /// page's zoom), whole ones so that a picture is exactly as many of the screen's.
+    at: [f64; 4],
+    /// The page's zoom.
+    zoom: f64,
+    cut: bool,
+}
+
+impl Clip {
+    /// `area` of the page whose `Page.getLayoutMetrics` answered `metrics`, `wide` CSS pixels wide in the window and `ratio`
+    /// of the screen's pixels to one: what of it is in the page, as Chromium ignores a clip that begins outside.
+    fn of(area: Area, metrics: &Value, wide: f64, ratio: f64) -> Result<Self, String> {
+        let number = |of: &str, key: &str| metrics[of][key].as_f64().filter(|number| number.is_finite()).ok_or("Chromium didn't say how large the page is");
+        let zoom = number("cssVisualViewport", "zoom")?.max(0.01);
+        // Its scrollbars go for the picture, and what was beside them with them.
+        let (page_wide, page_high) = (number("cssContentSize", "width")?.max(wide), number("cssContentSize", "height")?);
+        let [left, top, right, bottom] = match area {
+            Area::Part([x, y, width, height]) => {
+                let (x, y) = (x + number("cssLayoutViewport", "pageX")?, y + number("cssLayoutViewport", "pageY")?);
+                [x.max(0.0), y.max(0.0), (x + width).min(page_wide), (y + height).min(page_high)]
+            }
+            Area::Shown | Area::Whole => [0.0, 0.0, page_wide, page_high],
         };
-        let (weak, again) = (weak_of(&page), asked.clone());
-        asked.ask(None, "Page.captureScreenshot", json!({ "format": "png" }), move |shot| {
-            let Some(page) = weak.upgrade() else { return };
+        if right <= left || bottom <= top {
+            return Err("The clip is outside the page".into());
+        }
+        let (x, y) = ((left * zoom).floor(), (top * zoom).floor());
+        let (width, height) = ((right * zoom).ceil() - x, (bottom * zoom).ceil() - y);
+        let most = (PICTURE_MOST * zoom / ratio).floor();
+        Ok(Self { at: [x, y, width.min(most), height.min(most)], zoom, cut: width > most || height > most })
+    }
+}
+
+/// `png`, a picture of what shows of the page, with what the checks before and after it found painted over. Refused when a
+/// pinch changed the page's view between them, or when the picture isn't as wide as that, beside a scrollbar: nothing could
+/// be placed in it.
+fn mask_shown(png: Vec<u8>, checks: &[Found]) -> Result<Vec<u8>, String> {
+    if checks.iter().all(|found| found.rects.is_empty()) {
+        return Ok(png);
+    }
+    let pinch = |found: &Found| [found.view[0], found.view[1], found.view[3], found.ratio];
+    if checks.windows(2).any(|two| pinch(&two[0]) != pinch(&two[1])) {
+        return Err(guard::MOVED.into());
+    }
+    let mut image = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|error| error.to_string())?.into_rgba8();
+    for found in checks {
+        let [left, top, wide, scale] = found.view;
+        let scale = scale * found.ratio;
+        if !(-2.0..=SCROLLBAR_MOST * found.ratio).contains(&(f64::from(image.width()) - wide * scale)) {
+            return Err(guard::UNCHECKED.into());
+        }
+        for [x, y, w, h] in &found.rects {
+            guard::paint(&mut image, [(x - left) * scale, (y - top) * scale, w * scale, h * scale], 2.0 * scale);
+        }
+    }
+    png_bytes(&image)
+}
+
+/// `png`, a picture of `clip` of the page, with what the checks found painted over: the one before it, the one while it was
+/// taken, and the one after, the last in `checks`, when the document was scrolled to `page`. Refused when the last two
+/// differ, as a field may have been anywhere between, and where the document's own scrolling says it doesn't begin at its
+/// top left (written from right to left, and wider than the window).
+fn mask_clip(png: Vec<u8>, clip: &Clip, checks: &[Found; 3], page: [f64; 2]) -> Result<Vec<u8>, String> {
+    if checks.iter().all(|found| found.rects.is_empty()) {
+        return Ok(png);
+    }
+    let [_, during, after] = checks;
+    if during != after || !(0..2).all(|axis| (page[axis] - after.scroll[axis]).abs() <= 1.0) {
+        return Err(guard::MOVED.into());
+    }
+    let mut image = image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(|error| error.to_string())?.into_rgba8();
+    let [x, y, width, height] = clip.at.map(|side| side * after.ratio / clip.zoom);
+    let as_asked = |pixels: u32, wanted: f64| (f64::from(pixels) - wanted).abs() <= 2.0 && f64::from(pixels) <= PICTURE_MOST;
+    if !as_asked(image.width(), width) || !as_asked(image.height(), height) {
+        return Err(guard::UNCHECKED.into());
+    }
+    for found in checks {
+        let ratio = found.ratio;
+        for [left, top, w, h] in &found.rects {
+            guard::paint(&mut image, [(left + found.scroll[0]) * ratio - x, (top + found.scroll[1]) * ratio - y, w * ratio, h * ratio], 2.0 * ratio);
+        }
+    }
+    png_bytes(&image)
+}
+
+/// A picture under way.
+struct Shooting {
+    page: Weak<Shared>,
+    channel: Rc<Channel>,
+    /// The document it is of, and Wings' world there.
+    generation: u64,
+    doc: u64,
+    wings: String,
+    area: Area,
+    /// What hears it, and its turn, until it ends.
+    then: RefCell<Option<(Box<dyn FnOnce(Shot) + Send>, Turn)>>,
+}
+
+impl Shooting {
+    /// Ends it once: the page's scrollbars are back, and what hears it is handed back, with its turn.
+    fn end(&self) -> Option<(Box<dyn FnOnce(Shot) + Send>, Turn)> {
+        let ended = self.then.take()?;
+        if self.area != Area::Shown {
+            self.channel.ask(None, "Emulation.setScrollbarsHidden", json!({ "hidden": false }), |_| {});
+        }
+        if let Some(page) = self.page.upgrade() {
+            page.agent.shooting.take();
+        }
+        Some(ended)
+    }
+
+    fn fail(&self, why: impl Into<String>) {
+        if let Some((then, _turn)) = self.end() {
+            then(Err(why.into()));
+        }
+    }
+
+    fn check(&self, then: impl FnOnce(Result<Value, String>) + 'static) {
+        self.channel.ask(None, "Runtime.evaluate", evaluate(&check(), &self.wings), move |found| then(value_of(found)));
+    }
+
+    /// Takes it. One of more than what shows has the page's scrollbars hidden meanwhile, as Chromium hides them for it and
+    /// the page lays out without them: a field measured beside a scrollbar was elsewhere in the picture.
+    fn begin(self: Rc<Self>) {
+        if self.area != Area::Shown {
+            self.channel.ask(None, "Emulation.setScrollbarsHidden", json!({ "hidden": true }), |_| {});
+        }
+        let next = self.clone();
+        self.check(move |before| {
+            let found = match Found::of(&before, true) {
+                Ok(found) => found,
+                Err(why) => return next.fail(why),
+            };
+            if next.area == Area::Shown {
+                return next.capture(before, None);
+            }
+            let wide = before.as_ref().ok().and_then(|found| found["width"].as_f64()).unwrap_or(0.0);
+            let again = next.clone();
+            next.channel.ask(None, "Page.getLayoutMetrics", json!({}), move |metrics| {
+                match metrics.and_then(|metrics| Clip::of(again.area, &metrics, wide, found.ratio)) {
+                    Ok(clip) => again.capture(before, Some(clip)),
+                    Err(why) => again.fail(why),
+                }
+            });
+        });
+    }
+
+    fn capture(self: Rc<Self>, before: Result<Value, String>, clip: Option<Clip>) {
+        let mut params = json!({ "format": "png" });
+        if let Some(Clip { at: [x, y, width, height], .. }) = clip {
+            params["captureBeyondViewport"] = json!(true);
+            params["clip"] = json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1 });
+        }
+        let during: Rc<RefCell<Option<Result<Value, String>>>> = Rc::default();
+        let (next, beyond, heard) = (self.clone(), clip.is_some(), during.clone());
+        self.channel.ask(None, "Page.captureScreenshot", params, move |shot| {
+            let Some(page) = next.page.upgrade() else { return };
             // As a script's answer: none of a page that came while it was taken, or one signed in with imports.
-            let picture = if moved(&page, generation, doc) {
+            let png = if moved(&page, next.generation, next.doc) {
                 Err(MOVED_ON.to_owned())
             } else if crate::web::holds_imported(&page.web_dir, &page.committed.borrow()) {
                 Err(crate::web::IMPORTED.to_owned())
@@ -583,30 +886,104 @@ fn shoot(page: &Shared, then: impl FnOnce(Shot) + Send + 'static) {
                     base64::engine::general_purpose::STANDARD.decode(data).map_err(|error| error.to_string())
                 })
             };
-            let weak = weak_of(&page);
-            again.ask(None, "Runtime.evaluate", evaluate(&check(), &wings), move |after| {
-                let Some(page) = weak.upgrade() else { return };
-                let rects = guard::rects(&value_of(after), page.agent.seen.foreign(doc)).map(|after| [before, after].concat()).map_err(str::to_owned);
-                std::thread::spawn(move || {
-                    let shot = rects.and_then(|rects| picture.and_then(|png| guard::masked(&png, &rects, width, 1.0))).map(|png| (png, width));
-                    then(shot);
-                });
+            let png = match png {
+                Ok(png) => png,
+                Err(why) => return next.fail(why),
+            };
+            let last = next.clone();
+            let after: Rc<RefCell<Option<Result<Value, String>>>> = Rc::default();
+            let heard = after.clone();
+            let Some(clip) = clip else {
+                return next.check(move |after| last.finish(png, None, [before, after]));
+            };
+            next.check(move |found| drop(heard.replace(Some(found))));
+            // Asked with that check, before anything else happens to the page.
+            next.channel.ask(None, "Page.getLayoutMetrics", json!({}), move |metrics| {
+                let unheard = || Err(guard::UNCHECKED.to_owned());
+                let checks = [before, during.take().unwrap_or_else(unheard), after.take().unwrap_or_else(unheard)];
+                let page = metrics.map(|metrics| ["pageX", "pageY"].map(|key| metrics["cssLayoutViewport"][key].as_f64().unwrap_or(f64::NAN)));
+                match page {
+                    Ok(page) => last.finish(png, Some((clip, page)), checks),
+                    Err(why) => last.fail(why),
+                }
             });
         });
+        // Sent before the picture is made, and run with the page as it is for it.
+        if beyond {
+            self.check(move |found| drop(heard.replace(Some(found))));
+        }
+    }
+
+    /// Paints the picture off the main thread, as a big one took the window's frames with it, and tells it there.
+    fn finish<const N: usize>(&self, png: Vec<u8>, clip: Option<(Clip, [f64; 2])>, checks: [Result<Value, String>; N]) {
+        let Some(page) = self.page.upgrade() else { return };
+        // Any of them: one that came while the picture was taken counts for all.
+        let foreign = page.agent.seen.foreign(self.doc);
+        let wide = checks[0].as_ref().ok().and_then(|found| found["width"].as_f64()).unwrap_or(0.0);
+        let Some((then, _turn)) = self.end() else { return };
+        std::thread::spawn(move || {
+            let found: Result<Vec<Found>, &str> = checks.iter().map(|check| Found::of(check, foreign)).collect();
+            then(found.map_err(str::to_owned).and_then(|found| {
+                let cut = clip.as_ref().is_some_and(|(clip, _)| clip.cut);
+                let png = match clip {
+                    Some((clip, page)) => mask_clip(png, &clip, &found.try_into().map_err(|_| guard::UNCHECKED)?, page)?,
+                    None => mask_shown(png, &found)?,
+                };
+                Ok(Picture { png, wide, cut })
+            }));
+        });
+    }
+}
+
+/// Takes the picture `screenshot` and `screenshot_diff` use. `then` hears it on a thread of its own; an error it hears on the
+/// main thread, or there.
+fn shoot(page: &Shared, area: Area, then: impl FnOnce(Shot) + Send + 'static) {
+    if page.agent.channel().is_none() {
+        return then(Err(guard::UNCHECKED.into()));
+    }
+    let (weak, generation, doc) = (weak_of(page), page.generation.get(), page.agent.contexts.borrow().doc());
+    page.agent.pictures.take(move |turn| {
+        let Some(page) = weak.upgrade() else { return };
+        // The page it was asked of, whatever it waited for.
+        if moved(&page, generation, doc) {
+            return then(Err(MOVED_ON.into()));
+        }
+        let Some(channel) = page.agent.channel() else { return then(Err(guard::UNCHECKED.into())) };
+        let Some(wings) = page.agent.contexts.borrow().of_main(Some(WORLD)).map(|context| context.unique.clone()) else {
+            return then(Err(crate::web::LOADING.into()));
+        };
+        let shooting = Rc::new(Shooting { page: weak, channel, generation, doc, wings, area, then: RefCell::new(Some((Box::new(then), turn))) });
+        page.agent.shooting.replace(Some(shooting.clone()));
+        shooting.begin();
     });
+}
+
+/// Another document came while a picture was taken, which Chromium may never answer, leaving the page shown as it was for
+/// the picture: a clip's place where the page's top left should be (measured in 158, for a page of the same site). Its view
+/// is set again before anything else is asked of it.
+fn interrupted(page: &Shared) {
+    let Some(shooting) = page.agent.shooting.take() else { return };
+    let (method, params) = emulate::view(&page.agent.emulated.borrow());
+    shooting.channel.ask(None, method, params, |_| {});
+    shooting.fail(MOVED_ON);
 }
 
 /// The error a file command answers when it can't have the page's own plugin world.
 const NO_WORLD: &str = "The page's helper isn't ready: wait for the page to load";
 
+/// What finds the element the helper's `reference` names, as `el`.
+fn by_ref(reference: &str) -> String {
+    format!(
+        "const helper = globalThis.__wingsAgent;\nif (!helper || typeof helper.element !== 'function') throw new Error(\"The page's helper isn't loaded: take a snapshot first\");\nlet el = helper.element({});",
+        serde_json::to_string(reference).expect("a string is JSON")
+    )
+}
+
 /// What `upload` runs in the plugin's world to find the input: the element the helper's `ref` names, or the one `selector`
 /// matches, a `<label>`'s control, which has to be a file input, one that takes `count` files.
 pub fn upload_target(reference: Option<&str>, selector: Option<&str>, count: usize) -> String {
     let find = match (reference, selector) {
-        (Some(reference), _) => format!(
-            "const helper = globalThis.__wingsAgent;\nif (!helper || typeof helper.element !== 'function') throw new Error(\"The page's helper isn't loaded: take a snapshot first\");\nlet el = helper.element({});",
-            serde_json::to_string(reference).expect("a string is JSON")
-        ),
+        (Some(reference), _) => by_ref(reference),
         (None, selector) => {
             let selector = serde_json::to_string(selector.unwrap_or_default()).expect("a string is JSON");
             format!(
@@ -617,6 +994,15 @@ pub fn upload_target(reference: Option<&str>, selector: Option<&str>, count: usi
     format!(
         "(() => {{\n{find}\nif (el && el.tagName === 'LABEL' && el.control) el = el.control;\nif (!(el instanceof HTMLInputElement) || el.type !== 'file') throw new Error('That element is not a file input: ' + (el && el.tagName ? el.tagName.toLowerCase() : String(el)));\nif ({count} > 1 && !el.multiple) throw new Error('That file input takes one file, and {count} were given');\nreturn el;\n}})()"
     )
+}
+
+/// The object a script that returned one by its handle (`returnByValue: false`) answered, or why it has none.
+fn object_of(answer: Result<Value, String>, none: &str) -> Result<String, String> {
+    let answer = answer?;
+    match answer.get("exceptionDetails") {
+        Some(details) => Err(exception_text(details)),
+        None => answer["result"]["objectId"].as_str().map(str::to_owned).ok_or_else(|| none.to_owned()),
+    }
 }
 
 /// Puts files in a file input of the page: the paths checked, inline files written to the plugin's own folder, the input
@@ -648,14 +1034,7 @@ pub fn upload(page: &Shared, reference: Option<&str>, selector: Option<&str>, fi
         if moved(&page, generation, doc) {
             return tell(Err(MOVED_ON.into()));
         }
-        let object = match answer {
-            Ok(answer) => match answer.get("exceptionDetails") {
-                Some(details) => Err(exception_text(details)),
-                None => answer["result"]["objectId"].as_str().map(str::to_owned).ok_or_else(|| "The input wasn't found".to_owned()),
-            },
-            Err(why) => Err(why),
-        };
-        let object = match object {
+        let object = match object_of(answer, "The input wasn't found") {
             Ok(object) => object,
             Err(why) => return tell(Err(why)),
         };
@@ -712,10 +1091,10 @@ pub fn screenshot_diff(page: &Shared, baseline: &str, threshold: f64, clip: Opti
         Err(why) => return told.tell(Heard::Result { token, result: Err(why) }),
     };
     let (web, shots) = (page.web_dir.clone(), page.web_dir.join(policy::SCREENSHOTS));
-    shoot(page, {
+    shoot(page, Area::Shown, {
         let told = told.clone();
         move |shot| {
-            let result = shot.and_then(|(png, wide)| {
+            let result = shot.and_then(|Picture { png, wide, .. }| {
                 let access = Files::of(&web);
                 let baseline_png = access.read(&baseline.to_string_lossy(), policy::SCREENSHOTS, policy::UPLOAD_MAX_BYTES)?;
                 let (found, now) = compare_pictures(&baseline_png, &png, wide, clip, threshold)?;
@@ -732,7 +1111,7 @@ pub fn screenshot_diff(page: &Shared, baseline: &str, threshold: f64, clip: Opti
                     access.write(path, &png_bytes(&found.image)?)?;
                     Some(path.clone())
                 } else {
-                    let saved = crate::web::snapshot::save(&shots, &png_bytes(&found.image)?)?;
+                    let saved = crate::web::snapshot::save(&shots, &png_bytes(&found.image)?, crate::web::snapshot::LONGEST)?;
                     saved["path"].as_str().map(std::path::PathBuf::from)
                 };
                 Ok(json!({
@@ -1044,6 +1423,122 @@ pub fn input(page: &Shared, events: &[WebInput], token: u64) {
     });
 }
 
+/// Has the page take itself to show on what `set` says, beside what is in force (`emulate::merged`), and answers all of it.
+/// It holds for every page the view goes to, until it is set again or the view is closed. In a picture's turn, as a picture
+/// sets the page's view and puts it back.
+pub fn emulate(page: &Shared, set: &Map<String, Value>, token: u64) {
+    let told = page.told.clone();
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let (weak, set) = (weak_of(page), set.clone());
+    page.agent.pictures.take(move |turn| {
+        let Some(page) = weak.upgrade() else { return };
+        let now = match emulate::merged(&page.agent.emulated.borrow(), &set) {
+            Ok(now) => now,
+            Err(why) => return tell(Err(why)),
+        };
+        let requests = emulate::requests(&set, &now).into();
+        let (checked, asked) = (weak.clone(), channel.clone());
+        // Not on a page it went to while it waited.
+        let still = Rc::new(move || {
+            let imported = checked.upgrade().is_none_or(|page| crate::web::holds_imported(&page.web_dir, &page.committed.borrow()));
+            if imported { Err(crate::web::IMPORTED) } else { Ok(()) }
+        });
+        in_order(channel, requests, still, Box::new(move |done| {
+            let _turn = turn;
+            let Some(page) = weak.upgrade() else { return };
+            if let Err(why) = done {
+                // What some of them changed is as it was.
+                for (method, params) in emulate::requests(&set, &page.agent.emulated.borrow()) {
+                    asked.ask(None, method, params, |_| {});
+                }
+                return tell(Err(why));
+            }
+            page.agent.emulated.replace(now.clone());
+            tell(Ok(Value::Object(now)));
+        }));
+    });
+}
+
+/// An element whose styles are read: let go, and the page's `DOM` and `CSS` domains off again, once this is dropped.
+struct Reading {
+    page: Weak<Shared>,
+    channel: Rc<Channel>,
+    object: String,
+    _turn: Turn,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        for (method, params) in [("CSS.disable", json!({})), ("DOM.disable", json!({})), ("Runtime.releaseObject", json!({ "objectId": self.object }))] {
+            self.channel.ask(None, method, params, |_| {});
+        }
+        if let Some(page) = self.page.upgrade() {
+            page.agent.sheets.take();
+        }
+    }
+}
+
+/// What `styles` runs in the plugin's world to find the element.
+pub fn styles_target(reference: &str) -> String {
+    format!("(() => {{\n{}\nif (!(el instanceof Element)) throw new Error('That ref is not an element');\nreturn el;\n}})()", by_ref(reference))
+}
+
+/// The CSS rules that match the element the helper's `reference` names and its computed values (`styles::shaped`), read
+/// without a change to the page: the element is found in the plugin's world, as `upload`'s input is.
+pub fn styles(page: &Shared, reference: &str, properties: &[String], token: u64) {
+    let told = page.told.clone();
+    let tell = move |result| told.tell(Heard::Result { token, result });
+    let Some(channel) = page.agent.channel() else { return tell(Err(guard::UNCHECKED.into())) };
+    let (generation, weak) = (page.generation.get(), weak_of(page));
+    let (doc, world) = {
+        let contexts = page.agent.contexts.borrow();
+        (contexts.doc(), contexts.of_main(Some(PLUGIN_WORLD)).map(|context| context.unique.clone()))
+    };
+    let Some(world) = world else { return tell(Err(NO_WORLD.into())) };
+    let (script, properties) = (styles_target(reference), properties.to_vec());
+    page.agent.reading.take(move |turn| {
+        let of_page = weak.clone();
+        let still: Rc<dyn Fn() -> Result<(), &'static str>> =
+            Rc::new(move || if of_page.upgrade().is_none_or(|page| moved(&page, generation, doc)) { Err(MOVED_ON) } else { Ok(()) });
+        if let Err(why) = still() {
+            return tell(Err(why.into()));
+        }
+        let params = json!({ "expression": script, "uniqueContextId": world, "awaitPromise": false, "returnByValue": false });
+        let asked = channel.clone();
+        channel.ask(None, "Runtime.evaluate", params, move |answer| {
+            let object = match still().map_err(str::to_owned).and_then(|()| object_of(answer, "The element wasn't found")) {
+                Ok(object) => object,
+                Err(why) => return tell(Err(why)),
+            };
+            let reading = Reading { page: weak, channel: asked.clone(), object: object.clone(), _turn: turn };
+            // The style sheets are told while `CSS.enable` is answered, and a node is known only in a document asked for.
+            let on = [("DOM.enable", json!({})), ("DOM.getDocument", json!({ "depth": 0 })), ("CSS.enable", json!({}))];
+            in_order(asked.clone(), on.into(), still.clone(), Box::new(move |done| {
+                if let Err(why) = done {
+                    return tell(Err(why));
+                }
+                let next = asked.clone();
+                asked.ask(None, "DOM.requestNode", json!({ "objectId": object }), move |node| {
+                    let node = match node {
+                        Ok(node) => json!({ "nodeId": node["nodeId"] }),
+                        Err(why) => return tell(Err(why)),
+                    };
+                    let matched: Rc<RefCell<Result<Value, String>>> = Rc::new(RefCell::new(Err("Chromium didn't say which rules match".into())));
+                    let heard = matched.clone();
+                    next.ask(None, "CSS.getMatchedStylesForNode", node.clone(), move |found| drop(heard.replace(found)));
+                    next.ask(None, "CSS.getComputedStyleForNode", node, move |computed| {
+                        let Some(page) = reading.page.upgrade() else { return };
+                        let matched = matched.replace(Ok(Value::Null));
+                        let result = still().map_err(str::to_owned).and_then(|()| Ok(styles::shaped(&matched?, &computed?, &page.agent.sheets.borrow(), &properties)));
+                        tell(result);
+                    });
+                });
+            }));
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1052,6 +1547,32 @@ mod tests {
 
     fn context(id: i64, unique: &str, frame: &str, default: bool, name: &str) -> Value {
         json!({ "id": id, "uniqueId": unique, "name": name, "origin": "http://127.0.0.1:8765", "auxData": { "frameId": frame, "isDefault": default } })
+    }
+
+    /// After Back to a page Chromium had kept, every tool said it was still loading until it loaded again: its other worlds
+    /// are told before its own, and were taken for the page's before.
+    #[test]
+    fn a_page_that_comes_back_as_it_was_has_its_worlds() {
+        let mut contexts = Contexts::default();
+        contexts.created(None, &context(1, "u1", "MAIN", true, ""));
+        contexts.main_frame_is("MAIN".into());
+        // Back to a document that was kept: the one there goes, and the other worlds of the one that comes are told before
+        // its own.
+        contexts.cleared(None);
+        contexts.created(None, &context(8, "u8", "MAIN", false, WORLD));
+        contexts.created(None, &context(9, "u9", "SUB", false, PLUGIN_WORLD));
+        let before = contexts.doc();
+        assert!(contexts.created(None, &context(10, "u10", "MAIN", true, "")), "kept");
+        assert_eq!(contexts.doc(), before + 1);
+        assert_eq!(contexts.of_main(Some(WORLD)).map(|context| context.unique.as_str()), Some("u8"));
+        assert_eq!(contexts.of_main(Some(PLUGIN_WORLD)), None, "a frame's");
+        // Told one by one that they went, the same; and what came while the document was still there isn't the next one's.
+        contexts.created(None, &context(11, "u11", "MAIN", false, PLUGIN_WORLD));
+        contexts.destroyed(None, 10);
+        contexts.created(None, &context(12, "u12", "MAIN", false, WORLD));
+        contexts.created(None, &context(13, "u13", "MAIN", true, ""));
+        assert_eq!(contexts.of_main(Some(WORLD)).map(|context| context.unique.as_str()), Some("u12"));
+        assert_eq!(contexts.of_main(Some(PLUGIN_WORLD)), None, "the document before's");
     }
 
     /// A document's own world and Wings' worlds are found by the main frame's id, each of the document there now: those of
@@ -1070,7 +1591,7 @@ mod tests {
         assert_eq!(contexts.of_main(Some(PLUGIN_WORLD)), None, "only a frame in the page has it");
         let first = contexts.doc();
         // The next document: its own world comes first, and Wings' world of the last one isn't its.
-        contexts.created(None, &context(5, "u5", "MAIN", true, ""));
+        assert!(!contexts.created(None, &context(5, "u5", "MAIN", true, "")), "a new one");
         assert_eq!(contexts.doc(), first + 1);
         assert_eq!(contexts.of_main(None).map(|context| context.unique.as_str()), Some("u5"));
         assert_eq!(contexts.of_main(Some(WORLD)), None, "Wings' world of the document before");
@@ -1233,4 +1754,547 @@ mod tests {
         assert_eq!(held.frames.len(), HELD_MOST);
     }
 
+    fn metrics(page_x: f64, page_y: f64, content: [f64; 2], zoom: f64) -> Value {
+        json!({ "cssLayoutViewport": { "pageX": page_x, "pageY": page_y }, "cssContentSize": { "x": 0, "y": 0, "width": content[0], "height": content[1] }, "cssVisualViewport": { "zoom": zoom } })
+    }
+
+    #[test]
+    fn a_clip_is_whole_pixels_of_the_page_cut_to_it_and_to_what_chromium_can_picture() {
+        let of = |area, metrics: &Value, ratio| Clip::of(area, metrics, 800.0, ratio);
+        let page = metrics(0.0, 500.0, [785.0, 3000.0], 1.0);
+        assert_eq!(of(Area::Whole, &page, 2.0), Ok(Clip { at: [0.0, 0.0, 800.0, 3000.0], zoom: 1.0, cut: false }), "as wide as the window without its scrollbar");
+        assert_eq!(of(Area::Part([10.5, -100.0, 20.2, 50.0]), &page, 1.0).unwrap().at, [10.0, 400.0, 21.0, 50.0], "the viewport is 500 down the page");
+        // A clip that begins outside the page is ignored whole by Chromium: the part in the page, or none.
+        assert_eq!(of(Area::Part([-30.0, -600.0, 100.0, 200.0]), &page, 1.0).unwrap().at, [0.0, 0.0, 70.0, 100.0]);
+        assert_eq!(of(Area::Part([700.0, 2400.0, 900.0, 900.0]), &page, 1.0).unwrap().at, [700.0, 2900.0, 100.0, 100.0]);
+        assert!(of(Area::Part([-30.0, 0.0, 20.0, 20.0]), &page, 1.0).is_err_and(|why| why.contains("outside the page")));
+        assert!(of(Area::Part([0.0, 9000.0, 20.0, 20.0]), &page, 1.0).is_err());
+        // Zoomed, in the pixels Chromium takes, and no more of the screen's than it can picture: past them it repeats itself.
+        assert_eq!(of(Area::Part([10.0, 0.0, 100.0, 100.0]), &metrics(0.0, 100.0, [523.0, 5000.0], 1.5), 3.0).unwrap(), Clip { at: [15.0, 150.0, 150.0, 150.0], zoom: 1.5, cut: false });
+        let long = of(Area::Whole, &metrics(0.0, 0.0, [785.0, 40_000.0], 1.1), 2.2).unwrap();
+        assert_eq!((long.at[3], long.cut), (8192.0, true), "16384 of the screen's pixels");
+        assert!(long.at[3] * 2.2 / 1.1 <= PICTURE_MOST);
+        assert!(of(Area::Whole, &metrics(0.0, 0.0, [785.0, 8192.0], 1.0), 2.0).is_ok_and(|clip| !clip.cut));
+        assert!(of(Area::Whole, &json!({}), 1.0).is_err());
+    }
+
+    fn found(rects: &[[f64; 4]], scroll: [f64; 2], view: [f64; 4], ratio: f64) -> Found {
+        Found { rects: rects.to_vec(), ratio, scroll, view }
+    }
+
+    const GREY: image::Rgba<u8> = image::Rgba([128, 128, 128, 255]);
+    const WHITE: image::Rgba<u8> = image::Rgba([255, 255, 255, 255]);
+
+    fn white(width: u32, height: u32) -> Vec<u8> {
+        png(&image::RgbaImage::from_pixel(width, height, WHITE))
+    }
+
+    fn opened(bytes: &[u8]) -> image::RgbaImage {
+        image::load_from_memory(bytes).unwrap().into_rgba8()
+    }
+
+    /// A page pinched to twice its size, or one whose `<meta name=viewport>` says so, was painted over at the field's place
+    /// in the page as it is, and the field itself showed.
+    #[test]
+    fn a_picture_of_a_pinched_page_is_painted_over_where_its_field_shows() {
+        let field = [40.0, 100.0, 100.0, 30.0];
+        // The part that shows begins 10, 50 in, 392.5 wide at twice the size, in a window 800 wide with a scrollbar.
+        let pinched = found(&[field], [0.0, 2900.0], [10.0, 50.0, 392.5, 2.0], 1.0);
+        let out = opened(&mask_shown(white(800, 513), &[pinched.clone(), pinched]).unwrap());
+        for (x, y) in [(61, 101), (258, 158)] {
+            assert_eq!(*out.get_pixel(x, y), GREY, "{x},{y} inside the field");
+        }
+        for (x, y) in [(50, 90), (270, 130), (100, 170)] {
+            assert_eq!(*out.get_pixel(x, y), WHITE, "{x},{y} outside it");
+        }
+        // As it is, on a screen of twice the pixels, beside a scrollbar or not.
+        for (wide, view) in [(1600, 785.0), (1600, 800.0)] {
+            let out = opened(&mask_shown(white(wide, 1026), &[found(&[field], [0.0, 0.0], [0.0, 0.0, view, 1.0], 2.0)]).unwrap());
+            assert_eq!((*out.get_pixel(81, 201), *out.get_pixel(278, 258), *out.get_pixel(70, 190)), (GREY, GREY, WHITE));
+        }
+        // It was pinched, or moved about in, between the checks.
+        for view in [[10.0, 50.0, 785.0, 1.0], [10.0, 51.0, 392.5, 2.0]] {
+            let one = |view| found(&[field], [0.0, 0.0], view, 1.0);
+            assert_eq!(mask_shown(white(800, 513), &[one([10.0, 50.0, 392.5, 2.0]), one(view)]).unwrap_err(), guard::MOVED);
+        }
+        // A picture of another size than the view's can't be placed in.
+        for wide in [400, 1200] {
+            assert_eq!(mask_shown(white(wide, 513), &[found(&[field], [0.0, 0.0], [0.0, 0.0, 800.0, 1.0], 1.0)]).unwrap_err(), guard::UNCHECKED);
+        }
+        assert!(mask_shown(white(400, 10), &[found(&[], [0.0, 0.0], [0.0, 0.0, 800.0, 1.0], 1.0)]).is_ok(), "with nothing to paint over");
+    }
+
+    #[test]
+    fn a_clips_fields_are_painted_at_their_place_in_the_document_and_only_where_they_surely_are() {
+        let clip = Clip { at: [0.0, 0.0, 300.0, 4500.0], zoom: 1.5, cut: false };
+        let view = [0.0, 0.0, 523.3, 1.0];
+        let (before, after) = (found(&[[40.0, 2000.0, 100.0, 30.0]], [0.0, 1000.0], view, 1.5), found(&[[60.0, 1990.0, 100.0, 30.0]], [0.0, 1000.0], view, 1.5));
+        let checks = |during: &Found, after: &Found| [before.clone(), during.clone(), after.clone()];
+        let out = opened(&mask_clip(white(300, 4500), &clip, &checks(&after, &after), [0.0, 1000.0]).unwrap());
+        for (x, y) in [(91, 4486), (200, 4499), (61, 4499)] {
+            // 2990 down the document, at 1.5 times its size: the picture ends a little below its top.
+            assert_eq!(*out.get_pixel(x, y), GREY, "{x},{y} inside the field, where either check found it");
+        }
+        assert_eq!((*out.get_pixel(91, 3000), *out.get_pixel(20, 4499)), (WHITE, WHITE));
+        // A clip further down, whose fields begin above it.
+        let part = Clip { at: [10.0, 4490.0, 100.0, 60.0], zoom: 1.5, cut: false };
+        let out = opened(&mask_clip(white(100, 60), &part, &checks(&after, &after), [0.0, 1000.0]).unwrap());
+        assert_eq!((*out.get_pixel(81, 0), *out.get_pixel(81, 38), *out.get_pixel(30, 59)), (GREY, GREY, WHITE));
+        // It moved, or the page scrolled, between the check while the picture was taken and the one after.
+        for moved in [found(&[[60.0, 1991.0, 100.0, 30.0]], [0.0, 1000.0], view, 1.5), found(&[[60.0, 1990.0, 100.0, 30.0]], [0.0, 1001.0], view, 1.5), found(&[], [0.0, 1000.0], view, 1.5)] {
+            assert_eq!(mask_clip(white(300, 4500), &clip, &checks(&moved, &after), [0.0, 1000.0]).unwrap_err(), guard::MOVED);
+        }
+        // A document from right to left, 2200 wider than the window: what it says it is scrolled is from its other side.
+        assert_eq!(mask_clip(white(300, 4500), &clip, &checks(&after, &after), [2200.0, 1000.0]).unwrap_err(), guard::MOVED);
+        assert_eq!(mask_clip(white(300, 4500), &clip, &checks(&after, &after), [f64::NAN, 1000.0]).unwrap_err(), guard::MOVED);
+        // A picture of another size, or one Chromium repeats itself in.
+        assert_eq!(mask_clip(white(300, 4400), &clip, &checks(&after, &after), [0.0, 1000.0]).unwrap_err(), guard::UNCHECKED);
+        let long = Clip { at: [0.0, 0.0, 4.0, 16_400.0], zoom: 1.5, cut: false };
+        assert_eq!(mask_clip(white(4, 16_400), &long, &checks(&after, &after), [0.0, 1000.0]).unwrap_err(), guard::UNCHECKED);
+        let none = found(&[], [0.0, 0.0], view, 1.5);
+        let checks = [none.clone(), found(&[], [0.0, 7.0], view, 1.5), none];
+        assert!(mask_clip(white(300, 4400), &clip, &checks, [0.0, 9.0]).is_ok(), "with nothing to paint over the page may move");
+    }
+
+    #[test]
+    fn a_check_without_where_the_page_was_paints_nothing_it_could_miss() {
+        let whole = json!({ "secret": false, "rects": [], "foreign": [], "width": 800, "ratio": 2, "scroll": [0, 10], "view": [0, 0, 785, 1] });
+        assert_eq!(Found::of(&Ok(whole.clone()), false).unwrap().scroll, [0.0, 10.0]);
+        for key in ["rects", "foreign", "ratio", "scroll", "view"] {
+            let mut part = whole.clone();
+            part.as_object_mut().unwrap().remove(key);
+            assert_eq!(Found::of(&Ok(part), true).unwrap_err(), guard::UNCHECKED, "{key}");
+        }
+        let mut none = whole;
+        none["ratio"] = json!(0);
+        assert_eq!(Found::of(&Ok(none), false).unwrap_err(), guard::UNCHECKED);
+        assert!(check().contains("devicePixelRatio") && check().contains("visualViewport") && check().contains("[scrollX, scrollY]"));
+    }
+
+    /// A page with no browser: what its channel is asked is kept, and answered by hand.
+    #[cfg(feature = "test-support")]
+    mod flow {
+        use super::*;
+        use crate::web::{self, Profile};
+
+        struct Rig {
+            page: Rc<Shared>,
+            sent: Rc<RefCell<VecDeque<Value>>>,
+            heard: async_channel::Receiver<(gpui::SharedString, Heard)>,
+            dir: tempfile::TempDir,
+        }
+
+        fn rig() -> Rig {
+            let dir = tempfile::tempdir().unwrap();
+            let profile = Profile::of("browser", "s", &dir.path().join("plugin-storage"));
+            let (tell, heard) = web::testing::tell();
+            let page = Shared::new(tell, &profile, false, true, None, None);
+            let sent: Rc<RefCell<VecDeque<Value>>> = Rc::default();
+            let into = sent.clone();
+            let channel = Channel::to(move |message| {
+                into.borrow_mut().push_back(serde_json::from_slice(message).unwrap());
+                true
+            });
+            page.agent.channel.replace(Some(Rc::new(channel)));
+            page.agent.guarded.set(true);
+            page.agent.contexts.borrow_mut().main_frame_is("MAIN".into());
+            page.committed.replace("https://a.example/".into());
+            let rig = Rig { page, sent, heard, dir };
+            rig.document(10);
+            rig
+        }
+
+        impl Rig {
+            /// A document's worlds come, numbered from `id`.
+            fn document(&self, id: i64) {
+                for (id, default, name) in [(id, true, ""), (id + 1, false, WORLD), (id + 2, false, PLUGIN_WORLD)] {
+                    let params = json!({ "context": context(id, &format!("u{id}"), "MAIN", default, name) });
+                    heard(&self.page, Incoming::Event { method: "Runtime.executionContextCreated".into(), params, session: None });
+                }
+            }
+
+            /// The next requests, which are all there are: their methods, and the first's parameters.
+            fn asked(&self) -> Vec<(String, Value, u64)> {
+                let sent = std::mem::take(&mut *self.sent.borrow_mut());
+                sent.into_iter().map(|one| (one["method"].as_str().unwrap().to_owned(), one["params"].clone(), one["id"].as_u64().unwrap())).collect()
+            }
+
+            fn answer(&self, id: u64, result: Result<Value, String>) {
+                heard(&self.page, Incoming::Answer { id, result });
+            }
+
+            /// The answer of a check that found `rects`, in a page 200 wide scrolled `scroll` down, on a screen of twice the
+            /// pixels.
+            fn checked(&self, id: u64, rects: Value, scroll: f64) {
+                let secret = rects != json!([]);
+                let found = json!({ "secret": secret, "rects": rects, "foreign": [[0, 900, 50, 10]], "width": 200, "ratio": 2, "scroll": [0, scroll], "view": [0, 0, 200, 1] });
+                self.answer(id, Ok(json!({ "result": { "type": "object", "value": found } })));
+            }
+
+            fn pictured(&self, id: u64, width: u32, height: u32) {
+                self.answer(id, Ok(json!({ "data": base64::engine::general_purpose::STANDARD.encode(white(width, height)) })));
+            }
+
+            /// What the plugin was told, as a picture is painted on a thread of its own.
+            fn told(&self) -> (u64, Result<Value, String>) {
+                let until = Instant::now() + Duration::from_secs(20);
+                while Instant::now() < until {
+                    if let Ok((_, Heard::Result { token, result })) = self.heard.try_recv() {
+                        return (token, result);
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                panic!("nothing was told");
+            }
+        }
+
+        fn methods(asked: &[(String, Value, u64)]) -> Vec<&str> {
+            asked.iter().map(|(method, _, _)| method.as_str()).collect()
+        }
+
+        /// Has a whole page's picture taken up to its check after, and answers what is left to answer: that check, and the
+        /// metrics with it.
+        fn whole_to_the_last_check(rig: &Rig, rects: Value, during: Value) -> [u64; 2] {
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Emulation.setScrollbarsHidden", "Runtime.evaluate"]);
+            assert_eq!((&asked[0].1, &asked[1].1["uniqueContextId"]), (&json!({ "hidden": true }), &json!("u11")), "in Wings' world");
+            rig.checked(asked[1].2, rects, 100.0);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Page.getLayoutMetrics"]);
+            rig.answer(asked[0].2, Ok(metrics(0.0, 100.0, [200.0, 3000.0], 1.0)));
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Page.captureScreenshot", "Runtime.evaluate"], "the check runs with the page as it is for the picture");
+            assert_eq!(asked[0].1, json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": 0.0, "y": 0.0, "width": 200.0, "height": 3000.0, "scale": 1 } }));
+            rig.checked(asked[1].2, during, 100.0);
+            rig.pictured(asked[0].2, 400, 6000);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Runtime.evaluate", "Page.getLayoutMetrics"]);
+            [asked[0].2, asked[1].2]
+        }
+
+        const FULL: fn() -> WebShot = || WebShot { full_page: true, ..Default::default() };
+
+        #[test]
+        fn a_whole_page_has_its_field_below_what_shows_painted_over_at_its_place_in_the_document() {
+            let rig = rig();
+            screenshot(&rig.page, &FULL(), 7);
+            let field = json!([[20, 1900, 100, 30]]);
+            // It is elsewhere before, with the page's scrollbar.
+            let [check, page] = whole_to_the_last_check(&rig, json!([[10, 1900, 100, 30]]), field.clone());
+            rig.checked(check, field, 100.0);
+            rig.answer(page, Ok(metrics(0.0, 100.0, [200.0, 3000.0], 1.0)));
+            assert_eq!(rig.asked().iter().map(|(method, params, _)| (method.clone(), params.clone())).collect::<Vec<_>>(), [("Emulation.setScrollbarsHidden".to_owned(), json!({ "hidden": false }))]);
+            let (token, saved) = rig.told();
+            let saved = saved.unwrap();
+            assert_eq!((token, saved["width"].as_u64(), saved["height"].as_u64(), saved.get("cut")), (7, Some(400), Some(6000), None), "a whole page keeps up to 8000");
+            let path = saved["path"].as_str().unwrap();
+            assert!(web::snapshot::attach(&rig.page.web_dir, path).is_ok());
+            let out = opened(&std::fs::read(path).unwrap());
+            for (x, y) in [(41, 4001), (238, 4058), (21, 4030)] {
+                assert_eq!(*out.get_pixel(x, y), GREY, "{x},{y}: 2000 down the document, on a screen of twice the pixels");
+            }
+            for (x, y) in [(41, 3801), (41, 100), (300, 4030), (41, 4080)] {
+                assert_eq!(*out.get_pixel(x, y), WHITE, "{x},{y}");
+            }
+            assert_eq!(*out.get_pixel(10, 2010), WHITE, "a frame that holds none");
+        }
+
+        /// A frame of another site that said it holds one is painted whole, also when it says so as the picture is taken.
+        #[test]
+        fn a_whole_pages_frames_of_other_sites_are_painted_over_once_one_holds_a_secret_field() {
+            let rig = rig();
+            screenshot(&rig.page, &FULL(), 1);
+            let [check, page] = whole_to_the_last_check(&rig, json!([]), json!([]));
+            rig.page.agent.seen.note(rig.page.agent.contexts.borrow().doc(), true);
+            rig.checked(check, json!([]), 100.0);
+            rig.answer(page, Ok(metrics(0.0, 100.0, [200.0, 3000.0], 1.0)));
+            let saved = rig.told().1.unwrap();
+            let out = opened(&std::fs::read(saved["path"].as_str().unwrap()).unwrap());
+            assert_eq!((*out.get_pixel(10, 2010), *out.get_pixel(10, 1980)), (GREY, WHITE), "900 down the viewport, 1000 down the document");
+        }
+
+        #[test]
+        fn a_whole_page_is_refused_when_its_fields_cant_be_placed() {
+            let field = json!([[20, 1900, 100, 30]]);
+            let refused = |during: Value, last: &dyn Fn(&Rig, [u64; 2])| {
+                let rig = rig();
+                screenshot(&rig.page, &FULL(), 1);
+                let left = whole_to_the_last_check(&rig, field.clone(), during);
+                last(&rig, left);
+                assert!(rig.asked().iter().any(|(method, params, _)| method == "Emulation.setScrollbarsHidden" && params["hidden"] == false), "its scrollbars are back");
+                rig.told().1.unwrap_err()
+            };
+            let page = || Ok(metrics(0.0, 100.0, [200.0, 3000.0], 1.0));
+            let moved = refused(json!([[20, 1910, 100, 30]]), &|rig, [check, at]| {
+                rig.checked(check, field.clone(), 100.0);
+                rig.answer(at, page());
+            });
+            assert_eq!(moved, guard::MOVED, "it moved as the picture was taken");
+            let unchecked = refused(field.clone(), &|rig, [check, at]| {
+                rig.answer(check, Err("Cannot find context with specified id".into()));
+                rig.answer(at, page());
+            });
+            assert_eq!(unchecked, guard::UNCHECKED);
+            let unplaced = refused(field.clone(), &|rig, [check, at]| {
+                rig.checked(check, field.clone(), 100.0);
+                rig.answer(at, Ok(metrics(1300.0, 100.0, [3000.0, 3000.0], 1.0)));
+            });
+            assert_eq!(unplaced, guard::MOVED, "a document that begins at its right");
+            let unknown = refused(field.clone(), &|rig, [check, at]| {
+                rig.checked(check, field.clone(), 100.0);
+                rig.answer(at, Err("no metrics".into()));
+            });
+            assert_eq!(unknown, "no metrics");
+        }
+
+        #[test]
+        fn no_picture_is_taken_of_a_page_the_check_cant_look_at() {
+            for shot in [WebShot::default(), FULL()] {
+                let rig = rig();
+                screenshot(&rig.page, &shot, 1);
+                let check = rig.asked().pop().unwrap().2;
+                rig.answer(check, Ok(json!({ "result": { "type": "object", "value": { "secret": false } } })));
+                assert_eq!(rig.told().1, Err(guard::UNCHECKED.into()));
+                let after = rig.asked();
+                assert!(!methods(&after).contains(&"Page.captureScreenshot"), "{after:?}");
+                // The next one may begin.
+                screenshot(&rig.page, &WebShot::default(), 2);
+                assert_eq!(methods(&rig.asked()), ["Runtime.evaluate"]);
+            }
+            let rig = rig();
+            rig.page.agent.guarded.set(false);
+            screenshot(&rig.page, &FULL(), 1);
+            assert_eq!((rig.told().1, rig.asked().len()), (Err(guard::UNCHECKED.into()), 0));
+        }
+
+        #[test]
+        fn a_picture_of_what_shows_is_asked_for_as_it_was_and_none_of_an_imported_site_is_told() {
+            let rig = rig();
+            screenshot(&rig.page, &WebShot::default(), 3);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Runtime.evaluate"]);
+            rig.checked(asked[0].2, json!([[20, 50, 100, 30]]), 0.0);
+            let asked = rig.asked();
+            assert_eq!((methods(&asked), &asked[0].1), (vec!["Page.captureScreenshot"], &json!({ "format": "png" })));
+            rig.pictured(asked[0].2, 400, 600);
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Runtime.evaluate"]);
+            rig.checked(asked[0].2, json!([]), 0.0);
+            assert!(rig.asked().is_empty());
+            let saved = rig.told().1.unwrap();
+            let out = opened(&std::fs::read(saved["path"].as_str().unwrap()).unwrap());
+            assert_eq!((*out.get_pixel(41, 101), *out.get_pixel(300, 101)), (GREY, WHITE));
+
+            // The page is one signed in with imports by the time the picture came.
+            screenshot(&rig.page, &WebShot::default(), 4);
+            rig.checked(rig.asked()[0].2, json!([]), 0.0);
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            rig.pictured(rig.asked()[0].2, 400, 600);
+            assert_eq!(rig.told(), (4, Err(web::IMPORTED.into())));
+        }
+
+        /// Two pictures at once came out wrong and left the page shown at one's place (measured in 158).
+        #[test]
+        fn pictures_take_turns_and_one_that_waited_is_of_the_page_it_was_asked_of() {
+            let rig = rig();
+            screenshot(&rig.page, &WebShot::default(), 1);
+            let first = rig.asked();
+            screenshot(&rig.page, &FULL(), 2);
+            screenshot(&rig.page, &WebShot::default(), 3);
+            assert!(rig.asked().is_empty(), "they wait");
+            rig.checked(first[0].2, json!([]), 0.0);
+            rig.pictured(rig.asked()[0].2, 400, 600);
+            rig.checked(rig.asked()[0].2, json!([]), 0.0);
+            assert_eq!(rig.told().0, 1);
+            assert_eq!(methods(&rig.asked()), ["Emulation.setScrollbarsHidden", "Runtime.evaluate"], "the next begins");
+            // Its document goes: it is told off, and so is the one that waits, of a page that isn't there.
+            rig.document(20);
+            assert_eq!((rig.told(), rig.told()), ((2, Err(MOVED_ON.into())), (3, Err(MOVED_ON.into()))));
+            rig.asked();
+            screenshot(&rig.page, &WebShot::default(), 4);
+            assert_eq!(methods(&rig.asked()), ["Runtime.evaluate"]);
+        }
+
+        /// Chromium never answers a clip's picture of a page that goes to another of its site, and leaves the page shown at
+        /// the clip's place, where the next picture's fields aren't (measured in 158).
+        #[test]
+        fn a_new_document_in_the_middle_of_a_picture_puts_the_pages_view_back() {
+            let rig = rig();
+            for viewport in [None, Some(json!({ "width": 390, "height": 844, "mobile": true, "touch": true }))] {
+                rig.page.agent.emulated.borrow_mut().extend(viewport.clone().map(|viewport| ("viewport".to_owned(), viewport)));
+                screenshot(&rig.page, &WebShot { clip: Some([0.0, 0.0, 50.0, 50.0]), ..Default::default() }, 1);
+                let asked = rig.asked();
+                rig.checked(asked[1].2, json!([]), 100.0);
+                rig.answer(rig.asked()[0].2, Ok(metrics(0.0, 100.0, [200.0, 3000.0], 1.0)));
+                let taking = rig.asked();
+                assert_eq!(taking[0].1["clip"], json!({ "x": 0.0, "y": 100.0, "width": 50.0, "height": 50.0, "scale": 1 }));
+                rig.document(if viewport.is_none() { 20 } else { 30 });
+                assert_eq!(rig.told().1, Err(MOVED_ON.into()));
+                let after = rig.asked();
+                let view = if viewport.is_none() { "Emulation.clearDeviceMetricsOverride" } else { "Emulation.setDeviceMetricsOverride" };
+                assert_eq!(methods(&after), [view, "Emulation.setScrollbarsHidden"]);
+                // An answer that comes after all is no one's.
+                rig.pictured(taking[0].2, 100, 100);
+                assert!(rig.asked().is_empty() && rig.heard.try_recv().is_err());
+            }
+        }
+
+        #[test]
+        fn a_picture_with_a_path_is_checked_first_and_saved_there_at_its_own_resolution() {
+            let rig = rig();
+            screenshot(&rig.page, &WebShot { path: Some("/etc/page.png".into()), ..Default::default() }, 1);
+            assert!(rig.told().1.is_err_and(|why| why.contains("outside the file roots")));
+            assert!(rig.asked().is_empty(), "before anything is asked of the page");
+
+            let path = std::fs::canonicalize(rig.dir.path()).unwrap().join("out/page.png");
+            screenshot(&rig.page, &WebShot { full_page: true, path: Some(path.to_string_lossy().into_owned()), ..Default::default() }, 2);
+            let asked = rig.asked();
+            rig.checked(asked[1].2, json!([]), 0.0);
+            rig.answer(rig.asked()[0].2, Ok(metrics(0.0, 0.0, [200.0, 9000.0], 1.0)));
+            let asked = rig.asked();
+            assert_eq!(asked[0].1["clip"]["height"], 8192.0, "what Chromium can picture");
+            rig.checked(asked[1].2, json!([]), 0.0);
+            rig.pictured(asked[0].2, 400, 16_384);
+            let asked = rig.asked();
+            rig.checked(asked[0].2, json!([]), 0.0);
+            rig.answer(asked[1].2, Ok(metrics(0.0, 0.0, [200.0, 9000.0], 1.0)));
+            assert_eq!(rig.told().1, Ok(json!({ "path": path, "width": 400, "height": 16_384, "cut": true })));
+            assert_eq!(opened(&std::fs::read(&path).unwrap()).dimensions(), (400, 16_384));
+            assert!(web::snapshot::attach(&rig.page.web_dir, &path.to_string_lossy()).is_err(), "no tool's image");
+        }
+
+        fn set(value: Value) -> Map<String, Value> {
+            value.as_object().unwrap().clone()
+        }
+
+        #[test]
+        fn an_emulation_is_sent_in_order_kept_and_told_whole() {
+            let rig = rig();
+            emulate(&rig.page, &set(json!({ "viewport": { "width": 390, "height": 844, "mobile": true }, "colorScheme": "dark" })), 1);
+            for method in ["Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia"] {
+                let asked = rig.asked();
+                assert_eq!(methods(&asked), [method], "one after the other");
+                rig.answer(asked[0].2, Ok(json!({})));
+            }
+            let viewport = json!({ "width": 390, "height": 844, "mobile": true, "touch": false });
+            assert_eq!(rig.told(), (1, Ok(json!({ "viewport": viewport, "colorScheme": "dark" }))));
+            // Two at once: the second is of what the first put in force.
+            emulate(&rig.page, &set(json!({ "reducedMotion": "reduce" })), 2);
+            emulate(&rig.page, &set(json!({ "colorScheme": null, "contrast": "more" })), 3);
+            let asked = rig.asked();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].1["features"], json!([{ "name": "prefers-color-scheme", "value": "dark" }, { "name": "prefers-reduced-motion", "value": "reduce" }]));
+            rig.answer(asked[0].2, Ok(json!({})));
+            let asked = rig.asked();
+            assert_eq!(asked[0].1["features"], json!([{ "name": "prefers-reduced-motion", "value": "reduce" }, { "name": "prefers-contrast", "value": "more" }]));
+            rig.answer(asked[0].2, Ok(json!({})));
+            assert_eq!(rig.told().0, 2);
+            assert_eq!(rig.told(), (3, Ok(json!({ "viewport": viewport, "reducedMotion": "reduce", "contrast": "more" }))));
+            // Another page comes: they hold, so nothing is sent again.
+            rig.document(20);
+            assert!(rig.asked().is_empty());
+            emulate(&rig.page, &set(json!({})), 4);
+            assert_eq!(rig.told(), (4, Ok(json!({ "viewport": viewport, "reducedMotion": "reduce", "contrast": "more" }))));
+        }
+
+        #[test]
+        fn an_emulation_that_cant_be_changes_nothing() {
+            let rig = rig();
+            emulate(&rig.page, &set(json!({ "colorScheme": "dark", "nonsense": 1 })), 1);
+            assert!(rig.told().1.is_err_and(|why| why.contains("there is no nonsense")));
+            assert!(rig.asked().is_empty());
+            // Chromium refuses a later one: the first is as it was again.
+            emulate(&rig.page, &set(json!({ "colorScheme": "dark", "cpu": 4 })), 2);
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            rig.answer(rig.asked()[0].2, Err("no".into()));
+            assert_eq!(rig.told(), (2, Err("no".into())));
+            let undone: Vec<_> = rig.asked().into_iter().map(|(method, params, _)| (method, params)).collect();
+            assert_eq!(undone, [("Emulation.setEmulatedMedia".to_owned(), json!({ "media": "", "features": [] })), ("Emulation.setCPUThrottlingRate".to_owned(), json!({ "rate": 1 }))]);
+            assert!(rig.page.agent.emulated.borrow().is_empty());
+            // It waits for a picture, which sets the page's view, and is refused on the page signed in with imports it is then.
+            screenshot(&rig.page, &WebShot::default(), 3);
+            let picture = rig.asked();
+            emulate(&rig.page, &set(json!({ "cpu": 4 })), 4);
+            assert!(rig.asked().is_empty());
+            web::note_imported(&rig.page.web_dir, ["a.example".to_owned()]).unwrap();
+            rig.answer(picture[0].2, Err("gone".into()));
+            assert_eq!((rig.told(), rig.told()), ((3, Err(guard::UNCHECKED.into())), (4, Err(web::IMPORTED.into()))));
+            assert!(rig.page.agent.emulated.borrow().is_empty());
+        }
+
+        const OFF: [&str; 3] = ["CSS.disable", "DOM.disable", "Runtime.releaseObject"];
+
+        /// Answers the requests of a `styles` command up to the element's node.
+        fn read_to_the_node(rig: &Rig) -> u64 {
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["Runtime.evaluate"]);
+            assert_eq!((&asked[0].1["uniqueContextId"], &asked[0].1["returnByValue"]), (&json!("u12"), &json!(false)), "in the plugin's world");
+            assert!(asked[0].1["expression"].as_str().unwrap().contains(r#"helper.element("e12")"#));
+            rig.answer(asked[0].2, Ok(json!({ "result": { "type": "object", "subtype": "node", "objectId": "o1" } })));
+            for (method, params) in [("DOM.enable", json!({})), ("DOM.getDocument", json!({ "depth": 0 })), ("CSS.enable", json!({}))] {
+                let asked = rig.asked();
+                assert_eq!((methods(&asked), &asked[0].1), (vec![method], &params));
+                if method == "CSS.enable" {
+                    let header = json!({ "header": { "styleSheetId": "s1", "sourceURL": "https://a.example/css/main.css?v=2", "isInline": false, "startLine": 0 } });
+                    heard(&rig.page, Incoming::Event { method: "CSS.styleSheetAdded".into(), params: header, session: None });
+                }
+                rig.answer(asked[0].2, Ok(json!({})));
+            }
+            let asked = rig.asked();
+            assert_eq!((methods(&asked), &asked[0].1), (vec!["DOM.requestNode"], &json!({ "objectId": "o1" })));
+            asked[0].2
+        }
+
+        #[test]
+        fn styles_are_read_of_the_refs_element_and_the_domains_are_off_again_before_the_next() {
+            let rig = rig();
+            styles(&rig.page, "e12", &["color".into()], 5);
+            styles(&rig.page, "e12", &[], 6);
+            let node = read_to_the_node(&rig);
+            rig.answer(node, Ok(json!({ "nodeId": 41 })));
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), ["CSS.getMatchedStylesForNode", "CSS.getComputedStyleForNode"]);
+            assert_eq!((&asked[0].1, &asked[1].1), (&json!({ "nodeId": 41 }), &json!({ "nodeId": 41 })));
+            let style = json!({ "cssProperties": [{ "name": "color", "value": "red", "text": "color: red;" }], "range": { "startLine": 4 } });
+            rig.answer(asked[0].2, Ok(json!({ "matchedCSSRules": [{ "rule": { "origin": "regular", "styleSheetId": "s1", "selectorList": { "text": ".a" }, "style": style } }] })));
+            rig.answer(asked[1].2, Ok(json!({ "computedStyle": [{ "name": "color", "value": "rgb(255, 0, 0)" }, { "name": "display", "value": "block" }] })));
+            assert_eq!(
+                rig.told(),
+                (5, Ok(json!({
+                    "computed": { "color": "rgb(255, 0, 0)", "display": "block" },
+                    "rules": [{ "selector": ".a", "source": "main.css:5", "declarations": [{ "name": "color", "value": "red" }] }],
+                })))
+            );
+            let asked = rig.asked();
+            assert_eq!(methods(&asked), [OFF[0], OFF[1], OFF[2], "Runtime.evaluate"], "then the next one's element");
+            assert_eq!(asked[2].1, json!({ "objectId": "o1" }));
+            assert!(rig.page.agent.sheets.borrow().is_empty());
+        }
+
+        #[test]
+        fn styles_that_fail_leave_the_domains_off_and_none_come_of_a_page_that_moved_on() {
+            let rig = rig();
+            // A ref the page dropped: nothing was turned on.
+            styles(&rig.page, "e12", &[], 1);
+            rig.answer(rig.asked()[0].2, Ok(json!({ "result": {}, "exceptionDetails": { "exception": { "description": "Error: Ref e12 is stale\n    at x" } } })));
+            assert_eq!((rig.told().1, rig.asked().len()), (Err("Ref e12 is stale".into()), 0));
+            styles(&rig.page, "e12", &[], 2);
+            let node = read_to_the_node(&rig);
+            rig.answer(node, Err("no node".into()));
+            assert_eq!((rig.told().1, methods(&rig.asked())), (Err("no node".into()), OFF.to_vec()));
+            // Another document came before it answered.
+            styles(&rig.page, "e12", &[], 3);
+            let node = read_to_the_node(&rig);
+            rig.answer(node, Ok(json!({ "nodeId": 41 })));
+            let asked = rig.asked();
+            rig.document(20);
+            rig.answer(asked[0].2, Ok(json!({ "matchedCSSRules": [] })));
+            rig.answer(asked[1].2, Ok(json!({ "computedStyle": [] })));
+            assert_eq!((rig.told().1, methods(&rig.asked())), (Err(MOVED_ON.into()), OFF.to_vec()));
+            // One asked of the last document, or with no plugin's world.
+            rig.page.agent.contexts.borrow_mut().destroyed(None, 22);
+            styles(&rig.page, "e12", &[], 4);
+            assert_eq!(rig.told().1, Err(NO_WORLD.into()));
+        }
+    }
 }

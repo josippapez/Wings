@@ -334,7 +334,7 @@ impl Drop for Page {
 impl Shared {
     /// A page of `profile` at `url`, kept in the list of pages; `popup` names the opener's browser and the popup's
     /// number for one made for a window a page opened.
-    fn new(told: Tell, profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>, popup: Option<(i32, i32)>) -> Rc<Self> {
+    pub(super) fn new(told: Tell, profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>, popup: Option<(i32, i32)>) -> Rc<Self> {
         let page = Rc::new(Shared {
             told,
             profile: profile.clone(),
@@ -648,6 +648,22 @@ impl Shared {
         super::extensions::page_closed(self);
     }
 
+    /// Whether `go` may act on the page there now (`web::gate`): the document committed, while no other is on its way. A
+    /// dialog's answer goes to its own frame too, at the site `dialog`: none shows for `None`, and an empty one, which isn't
+    /// known or isn't told, counts as imported.
+    fn gate(&self, go: &WebGo, dialog: Option<&str>) -> Result<(), &'static str> {
+        let committed = self.committed.borrow();
+        let imported = crate::web::holds_imported(&self.web_dir, &committed);
+        let (imported, settled) = match go {
+            WebGo::Dialog { .. } => (imported || dialog.is_some_and(|site| crate::web::holds_imported_host(&self.web_dir, site)), true),
+            _ => {
+                let now = self.now.borrow();
+                (imported, !now.loading && crate::web::origin(&committed) == crate::web::origin(&now.url))
+            }
+        };
+        crate::web::gate(go, self.scripts, imported, settled)
+    }
+
     fn go(&self, go: &WebGo, token: u64) {
         if !self.ready.get() {
             // Before it is ready a load only changes where it opens.
@@ -658,16 +674,8 @@ impl Shared {
             self.pending.borrow_mut().push((go.clone(), token));
             return;
         }
-        let committed = self.committed.borrow().clone();
-        let now = self.now.borrow().clone();
-        let (imported, settled) = match go {
-            WebGo::Dialog { .. } => {
-                let site = self.dialog.borrow().as_ref().map(|(_, _, dialog)| dialog.site.clone()).unwrap_or_default();
-                (site.is_empty() || crate::web::holds_imported_host(&self.web_dir, &site) || crate::web::holds_imported(&self.web_dir, &committed), true)
-            }
-            _ => (crate::web::holds_imported(&self.web_dir, &committed), !now.loading && crate::web::origin(&committed) == crate::web::origin(&now.url)),
-        };
-        if let Err(why) = crate::web::gate(go, self.scripts, imported, settled) {
+        let allowed = self.gate(go, self.dialog.borrow().as_ref().map(|(_, _, dialog)| dialog.site.as_str()));
+        if let Err(why) = allowed {
             return self.told.tell(Heard::Result { token, result: Err(why.into()) });
         }
         let Some(browser) = self.browser.borrow().clone() else { return };
@@ -698,12 +706,14 @@ impl Shared {
                 self.told.tell(Heard::Result { token, result: result.map(|()| serde_json::Value::Null) });
             }
             WebGo::Eval { script, page } => agent::eval(self, script, *page, token),
-            WebGo::Snapshot => agent::screenshot(self, token),
+            WebGo::Snapshot(shot) => agent::screenshot(self, shot, token),
             WebGo::Upload { reference, selector, files } => agent::upload(self, reference.as_deref(), selector.as_deref(), files, token),
             WebGo::ScreenshotDiff { baseline, threshold, clip, current, diff } => agent::screenshot_diff(self, baseline, *threshold, *clip, current.as_deref(), diff.as_deref(), token),
             WebGo::Record(record) => agent::record(self, record, token),
             WebGo::Input(events) => agent::input(self, events, token),
             WebGo::Network(wanted) => agent::network(self, wanted, token),
+            WebGo::Emulate(set) => agent::emulate(self, set, token),
+            WebGo::Styles { reference, properties } => agent::styles(self, reference, properties, token),
             // Done by `views::update`, whichever engine wrote the file.
             WebGo::Download { .. } => {}
             WebGo::Certificate { proceed } => {
@@ -1651,6 +1661,28 @@ wrap_download_handler! {
 
 #[cfg(test)]
 mod tests {
+    /// Answering a dialog that isn't there said the page was signed in with imported cookies, as a dialog of a site that
+    /// isn't known does.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn with_no_dialog_only_the_pages_own_site_keeps_its_answer_from_agents() {
+        use crate::{page::tree::WebGo, web};
+        let dir = tempfile::tempdir().unwrap();
+        let profile = web::Profile::of("browser", "s", &dir.path().join("plugin-storage"));
+        web::note_imported(&profile.dir, ["bank.example".to_owned()]).unwrap();
+        let page = super::Shared::new(web::testing::tell().0, &profile, false, true, None, None);
+        let go = WebGo::Dialog { accept: true, text: None };
+        page.committed.replace("https://shop.example/".into());
+        assert_eq!(page.gate(&go, None), Ok(()), "it answers that the page shows none");
+        assert_eq!(page.gate(&go, Some("shop.example")), Ok(()));
+        assert_eq!(page.gate(&go, Some("")), Err(web::IMPORTED), "a frame whose site isn't known");
+        assert_eq!(page.gate(&go, Some("bank.example")), Err(web::IMPORTED), "a frame of an imported site");
+        page.committed.replace("https://bank.example/".into());
+        assert_eq!(page.gate(&go, None), Err(web::IMPORTED), "the page itself is one");
+        web::sites::set(&profile.dir, "bank.example", true).unwrap();
+        assert_eq!(page.gate(&go, None), Ok(()), "and the person lets agents use it");
+    }
+
     #[test]
     fn a_stopped_download_says_why_with_chromiums_name_for_it() {
         assert_eq!(super::interrupted("DownloadInterruptReason(CEF_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED)"), "The download stopped (NETWORK_FAILED)");

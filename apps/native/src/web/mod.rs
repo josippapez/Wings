@@ -87,15 +87,16 @@ pub fn gate(go: &crate::page::tree::WebGo, scripts: bool, imported: bool, settle
     use crate::page::tree::{WebGo, WebRecord};
     match go {
         WebGo::Load(_) | WebGo::Back | WebGo::Forward | WebGo::Reload | WebGo::Stop => Ok(()),
-        WebGo::Eval { .. } | WebGo::Snapshot | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
+        WebGo::Eval { .. } | WebGo::Snapshot(_) | WebGo::Logs | WebGo::Dialog { .. } | WebGo::Network(_) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
             (true, false, true) => Ok(()),
         },
-        // Files in the page, a picture compared, a recording: they read or act on the page as a script does. A recording
-        // runs on through the pages it moves to, so asking after it, or ending it, needs nothing of the page it is on.
-        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
+        // Files in the page, a picture compared, a recording, what it is told it shows on, its styles: they read or act on
+        // the page as a script does. A recording runs on through the pages it moves to, so asking after it, or ending it,
+        // needs nothing of the page it is on.
+        WebGo::Upload { .. } | WebGo::ScreenshotDiff { .. } | WebGo::Input(_) | WebGo::Emulate(_) | WebGo::Styles { .. } | WebGo::Record(WebRecord::Start { .. }) => match (scripts, imported, settled) {
             (false, _, _) => Err(NO_SCRIPTS),
             (true, true, _) => Err(IMPORTED),
             (true, false, false) => Err(LOADING),
@@ -126,7 +127,8 @@ pub fn needs_click(go: &crate::page::tree::WebGo) -> bool {
 /// Why an extension's button didn't open without a click.
 pub const NO_CLICK: &str = "A page can do that only right after you click or type in it: an extension's button, a certificate choice, the inspector";
 
-/// What WebKit says to a command only Chromium does (`upload`, `screenshotDiff`, `record`, `input`, `network`).
+/// What WebKit says to a command only Chromium does (`upload`, `screenshotDiff`, `record`, `input`, `network`, `emulate`,
+/// `styles`, and a `snapshot` of more than what shows or with a `path`).
 pub const NEEDS_CHROMIUM: &str = "This needs the Chromium engine: turn it on in Browser settings.";
 
 /// Why one didn't run while a page loads.
@@ -605,7 +607,8 @@ mod tests {
         let reads = [
             WebGo::Eval { script: "1".into(), page: false },
             WebGo::Eval { script: "1".into(), page: true },
-            WebGo::Snapshot,
+            WebGo::Snapshot(Default::default()),
+            WebGo::Snapshot(crate::page::tree::WebShot { full_page: true, path: Some("/tmp/x/a.png".into()), ..Default::default() }),
             WebGo::Logs,
             WebGo::Dialog { accept: true, text: None },
             WebGo::Network(Default::default()),
@@ -634,6 +637,8 @@ mod tests {
             WebGo::ScreenshotDiff { baseline: "/tmp/a.png".into(), threshold: 0.1, clip: None, current: None, diff: None },
             WebGo::Record(WebRecord::Start { path: "/tmp/a.mp4".into(), fps: 30, max_ms: 1000 }),
             WebGo::Input(vec![crate::page::tree::WebInput::Text("a".into())]),
+            WebGo::Emulate(serde_json::json!({ "colorScheme": "dark" }).as_object().unwrap().clone()),
+            WebGo::Styles { reference: "e1".into(), properties: vec![] },
         ];
         for go in &acts {
             assert_eq!(gate(go, false, false, true), Err(NO_SCRIPTS), "{go:?}");

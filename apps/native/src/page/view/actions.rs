@@ -196,13 +196,14 @@ impl PageView {
         self.tell_web(name, "state", state)
     }
 
-    /// Tells the page an event of its web view `name` (`state`, `popup`, `close` or `download`), as an engine would, for
+    /// Tells the page an event of its web view `name` (`state`, `result`, `popup`, `close` or `download`), as an engine would, for
     /// the screenshots. False when the page has no such web view or it doesn't hear that.
     #[cfg(feature = "test-support")]
     pub fn tell_web(&self, name: &str, event: &str, payload: &serde_json::Value) -> bool {
         let handlers = self.web_handlers.get(name);
         let handler = handlers.and_then(|handlers| match event {
             "state" => handlers.state.clone(),
+            "result" => handlers.result.clone(),
             "popup" => handlers.popup.clone(),
             "close" => handlers.close.clone(),
             "download" => handlers.download.clone(),
