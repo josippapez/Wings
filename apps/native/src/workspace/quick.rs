@@ -400,6 +400,9 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.close_quick(key, window, cx)))
             .into_any_element(),
         );
+        // The panel's radius less its border.
+        let radius = if full { 13.0 } else { 11.0 };
+        quick.view.read(cx).round_bottom(radius, radius);
         let panel = Panel {
             id: format!("quick-terminal-{key}").into(),
             label: "Terminal".into(),

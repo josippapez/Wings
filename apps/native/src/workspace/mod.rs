@@ -360,8 +360,11 @@ pub struct Workspace {
     _page_claims: Subscription,
 }
 
-/// A page tab's body, as the desktop's `PluginTab` and `ProjectPageTab`: a card like a pane's, in the same `p-2 pt-0`.
-/// The project bar draws no line over it (`project_bar`), which ran past the card's corner.
+/// How far inside the main column a tab's card holds its content on each side: its margin and its border.
+const CARD_INSET: f32 = 9.0;
+
+/// A tab's body, a page or the panes: a card in the desktop's `p-2 pt-0`. The project bar draws no line over it, which ran
+/// past the card's corner.
 fn page_card(page: impl IntoElement) -> AnyElement {
     page_card_over(page, None)
 }
@@ -895,7 +898,7 @@ impl Workspace {
             Some(diff::Shown::Docked) => self.diff_width(viewport),
             _ => 0.0,
         };
-        let tab_width = (main_width - docked).max(0.0);
+        let tab_width = (main_width - docked - 2.0 * CARD_INSET).max(0.0);
         let body: AnyElement = if self.welcome {
             self.welcome(cx)
         } else {
@@ -932,7 +935,7 @@ impl Workspace {
                         .left_0()
                         .size_full();
                         let layout = match tab.zoomed {
-                            Some(pane) => self.pane_card(pane, true, true, tab_width, cx),
+                            Some(pane) => self.pane_card(pane, true, true, tab_width, gpui::Corners::all(pane_card::ROUND), cx),
                             None => self.layout_element(
                                 tab.id,
                                 &tab.layout,
@@ -940,14 +943,12 @@ impl Workspace {
                                 tab.focused,
                                 &self.floating_in(&tab.layout),
                                 tab_width,
+                                gpui::Corners::all(pane_card::ROUND),
                                 cx,
                             ),
                         };
-                        // The panes fill the area, flush with the project bar above and sharing their lines.
-                        div()
-                            .size_full()
-                            .child(div().relative().size_full().child(layout).child(measure))
-                            .into_any_element()
+                        // The panes share their lines, in one card as a page tab's.
+                        page_card(div().relative().size_full().child(layout).child(measure))
                     }
                     None => div().into_any_element(),
                 },
@@ -1321,9 +1322,9 @@ impl Render for Workspace {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
-            .on_action(
             .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
             .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
+            .on_action(
                 cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),
             )
             .on_action(

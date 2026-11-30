@@ -778,13 +778,17 @@ impl Workspace {
             .into_any_element(),
         );
         let body = match self.terminal(active) {
-            Some(view) => div()
-                .id(("terminal-pane", active))
-                .size_full()
-                .role(Role::Group)
-                .aria_label(self.pane_title(active, cx))
-                .child(view.cached(StyleRefinement::default().size_full()))
-                .into_any_element(),
+            Some(view) => {
+                // The panel's radius less its border.
+                view.read(cx).round_bottom(11.0, 11.0);
+                div()
+                    .id(("terminal-pane", active))
+                    .size_full()
+                    .role(Role::Group)
+                    .aria_label(self.pane_title(active, cx))
+                    .child(view.cached(StyleRefinement::default().size_full()))
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         };
         let frame = Panel {
@@ -1186,6 +1190,7 @@ impl Workspace {
             .into_iter()
             .filter_map(|pane| {
                 let view = self.terminal(pane)?;
+                view.read(cx).round_bottom(0.0, 0.0);
                 let title = self.agent_terminals.pages.get(&pane)?.title.clone();
                 let running = self.pane_info.get(&pane).is_some_and(|info| info.busy);
                 let (pop, close) = (workspace.clone(), workspace.clone());

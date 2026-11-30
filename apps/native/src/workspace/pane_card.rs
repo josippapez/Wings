@@ -1,7 +1,7 @@
 //! A tab's panes as cards: the split layout with its dividers, each pane's header and buttons.
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Orientation, Role, SharedString, Window, div,
+    AnyElement, Context, Corners, MouseButton, MouseDownEvent, Orientation, Role, SharedString, Window, div,
     prelude::*, px, relative, rgb, rgba,
 };
 
@@ -26,6 +26,9 @@ const GRAB: f32 = 3.0;
 /// A pane header's height, and the rule along the top of the focused one's.
 pub(super) const HEADER: f32 = 32.0;
 
+/// The inside radius of the card around the panes (`page_card`'s, less its border).
+pub(super) const ROUND: f32 = 13.0;
+
 /// The layer of the window that draws the panes' terminals, over their cards (`ui::slot_layer`).
 pub(super) const TERMINALS: &str = "terminals";
 
@@ -35,7 +38,9 @@ pub(super) fn terminal_slot(pane: usize) -> SharedString {
 }
 
 impl Workspace {
-    /// The cards of `node`, but the `hidden` panes, which float over their agent.
+    /// The cards of `node`, but the `hidden` panes, which float over their agent. `round` is the
+    /// radii of its corners: those of the card around the panes where it is at them, else 0.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn layout_element(
         &self,
         tab: usize,
@@ -44,17 +49,18 @@ impl Workspace {
         focused: usize,
         hidden: &[usize],
         width: f32,
+        round: Corners<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Layout::Split { dir, ratio, a, b } = node else {
             let Layout::Pane(pane) = node else {
                 unreachable!()
             };
-            return self.pane_card(*pane, *pane == focused, false, width, cx);
+            return self.pane_card(*pane, *pane == focused, false, width, round, cx);
         };
         if let Some((second, side)) = Layout::only_side(a, b, hidden) {
             path.push(second);
-            let shown = self.layout_element(tab, side, path, focused, hidden, width, cx);
+            let shown = self.layout_element(tab, side, path, focused, hidden, width, round, cx);
             path.pop();
             return shown;
         }
@@ -66,11 +72,12 @@ impl Workspace {
         } else {
             (width, width)
         };
+        let (first_round, second_round) = split_corners(round, row);
         path.push(false);
-        let first = self.layout_element(tab, a, path, focused, hidden, first_width, cx);
+        let first = self.layout_element(tab, a, path, focused, hidden, first_width, first_round, cx);
         path.pop();
         path.push(true);
-        let second = self.layout_element(tab, b, path, focused, hidden, second_width, cx);
+        let second = self.layout_element(tab, b, path, focused, hidden, second_width, second_round, cx);
         path.pop();
         let at = path.clone();
         let group = SharedString::from(format!("divider-{tab}-{at:?}"));
@@ -168,6 +175,7 @@ impl Workspace {
         focused: bool,
         zoomed: bool,
         width: f32,
+        round: Corners<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = self.pane_title(pane, cx);
@@ -185,7 +193,9 @@ impl Workspace {
             // The terminal draws in the window's terminal layer at this slot, so its output draws neither the main
             // column again nor the other terminals in it (`Workspace::render`).
             Some((Ok(view), _)) => {
-                view.read(cx).round_bottom(0.0);
+                // Over a status strip, the strip is at the card's corners.
+                let (left, right) = if strip.is_none() { (round.bottom_left, round.bottom_right) } else { (0.0, 0.0) };
+                view.read(cx).round_bottom(left, right);
                 let terminal = ui::slot(TERMINALS, terminal_slot(pane), None);
                 // The terminals the agent in it opened that float over it draw in a layer over its terminal.
                 let floating = self
@@ -364,8 +374,9 @@ impl Workspace {
                     .when(!focused, |group| {
                         group
                             .absolute()
-                            .top_0()
-                            .bottom_0()
+                            // As tall as its buttons, so its ground stays inside the card's rounded corner.
+                            .top(px(2.0))
+                            .bottom(px(2.0))
                             .right(px(6.0 + opened_width))
                             .pl(px(4.0))
                             .bg(rgb(theme::surface()))
@@ -448,10 +459,23 @@ impl Workspace {
             .min_h_0()
             .overflow_hidden()
             .bg(rgb(theme::surface()))
+            .rounded_tl(px(round.top_left))
+            .rounded_tr(px(round.top_right))
+            .rounded_bl(px(round.bottom_left))
+            .rounded_br(px(round.bottom_right))
             .child(header)
             .child(div().flex().flex_1().min_h_0().child(body))
             .children(strip)
             .into_any_element()
+    }
+}
+
+/// Which corners each side of a split has of the corners the split has.
+fn split_corners(round: Corners<f32>, row: bool) -> (Corners<f32>, Corners<f32>) {
+    if row {
+        (Corners { top_right: 0.0, bottom_right: 0.0, ..round }, Corners { top_left: 0.0, bottom_left: 0.0, ..round })
+    } else {
+        (Corners { bottom_left: 0.0, bottom_right: 0.0, ..round }, Corners { top_left: 0.0, top_right: 0.0, ..round })
     }
 }
 

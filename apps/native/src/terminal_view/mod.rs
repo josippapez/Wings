@@ -202,9 +202,9 @@ pub struct TerminalView {
     cell_width: Pixels,
     line_height: f32,
     geometry: Option<Geometry>,
-    /// The radius of the terminal's bottom corners, where a rounded card holds it and the terminal reaches its corners:
-    /// gpui clips to a rectangle, so the background has to be as round as the card's inside.
-    bottom_radius: std::cell::Cell<f32>,
+    /// The radii of the terminal's bottom left and right corners, where a rounded card holds it and the terminal reaches
+    /// its corners: gpui clips to a rectangle, so the background has to be as round as the card's inside.
+    bottom_radii: std::cell::Cell<(f32, f32)>,
     resize_task: Option<Task<()>>,
     _updates: Task<()>,
     _clipboard: Task<()>,
@@ -392,7 +392,7 @@ impl TerminalView {
         });
         let mut view = Self {
             focus: cx.focus_handle(),
-            bottom_radius: std::cell::Cell::new(0.0),
+            bottom_radii: std::cell::Cell::new((0.0, 0.0)),
             runtime,
             snapshot: Arc::default(),
             rows: paint::Rows::default(),
@@ -597,9 +597,14 @@ impl TerminalView {
         self.runtime.title.lock().unwrap().clone()
     }
 
-    /// Rounds the bottom corners of the terminal's background to `radius` points (0 for square ones).
-    pub fn round_bottom(&self, radius: f32) {
-        self.bottom_radius.set(radius);
+    /// Rounds the bottom corners of the terminal's background to `left` and `right` points (0 for square ones).
+    pub fn round_bottom(&self, left: f32, right: f32) {
+        self.bottom_radii.set((left, right));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bottom_radii(&self) -> (f32, f32) {
+        self.bottom_radii.get()
     }
 
     /// Tab owners call this when unmounting/hiding a retained view. Parsing continues, painting stops.

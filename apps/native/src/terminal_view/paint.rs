@@ -548,14 +548,14 @@ impl Render for TerminalView {
                     |view, event, cx| view.mouse_up(event, cx),
                 );
                 let mut paint_error = None;
-                let bottom = px(paint_view.read(cx).bottom_radius.get());
+                let (left, right) = paint_view.read(cx).bottom_radii.get();
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                     window.paint_quad(
                         fill(bounds, rgb(data.snapshot.background)).corner_radii(Corners {
                             top_left: px(0.0),
                             top_right: px(0.0),
-                            bottom_right: bottom,
-                            bottom_left: bottom,
+                            bottom_right: px(right),
+                            bottom_left: px(left),
                         }),
                     );
                     paint_images(window, bounds, &data, ImageLayer::BelowBackground);
@@ -754,6 +754,7 @@ impl Render for TerminalView {
         // The gutter around the cells is the terminal's ground too, whatever the theme or an OSC 11 made it.
         let ground = self.snapshot.background;
         let ink = super::default_colors(Some(ground), ground).0;
+        let (left, right) = self.bottom_radii.get();
         div()
             .id("native-terminal")
             .role(Role::Terminal)
@@ -762,11 +763,14 @@ impl Render for TerminalView {
             .min_w_0()
             .min_h_0()
             .relative()
-            // The desktop's `pl-3.5 pr-1 pb-0.5`: the text starts under the pane title, with no gap under the header.
+            // The text starts under the pane title, with no gap under the header, and the last cell's corner stays inside
+            // a rounded card's.
             .pl(px(14.0))
-            .pr(px(4.0))
-            .pb(px(2.0))
+            .pr(px(6.0))
+            .pb(px(4.0))
             .bg(rgb(ground))
+            .rounded_bl(px(left))
+            .rounded_br(px(right))
             .overflow_hidden()
             .track_focus(&self.focus)
             .key_context("Terminal")
@@ -795,6 +799,8 @@ impl Render for TerminalView {
                         .w_full()
                         .p(px(8.0))
                         .bg(rgb(ground))
+                        .rounded_bl(px(left))
+                        .rounded_br(px(right))
                         .text_color(rgb(ink))
                         .text_size(px(12.0))
                         .child(status),
