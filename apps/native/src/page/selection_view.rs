@@ -166,8 +166,8 @@ fn ticks_in(text: &str) -> usize {
 /// A selected part of a line: where the line was drawn, how it is written, its words and where they start in it.
 type Part<'a> = (Option<Bounds<Pixels>>, &'a Written, &'a str, usize, &'a Place);
 
-/// Parts of a selection as Markdown: each block of code fenced, quotes, lists, tables, headings, code in a line, links and
-/// bold as they were written.
+/// Parts of a selection as Markdown: each block of code fenced, lists, tables, headings, code in a line, links and bold as
+/// they were written. A quote is its words, with no `>`: a reply quotes a draft for it to be copied out.
 fn markdown(parts: &[Part]) -> String {
     #[derive(Clone, Copy, PartialEq)]
     enum Is {
@@ -214,14 +214,10 @@ fn markdown(parts: &[Part]) -> String {
             }
         };
         if let Some((before, quotes)) = last {
-            let both = quotes.iter().zip(&place.quotes).take_while(|(before, now)| before == now).count();
-            let same = quotes == place.quotes;
-            let next = same && (before == Is::Code || is == Is::Code || is == Is::Item || (before, is) == (Is::Table, Is::Table));
-            out.push_str(&if next { "\n".to_owned() } else { format!("\n{}\n", ">".repeat(both)) });
+            let next = quotes == place.quotes && (before == Is::Code || is == Is::Code || is == Is::Item || (before, is) == (Is::Table, Is::Table));
+            out.push_str(if next { "\n" } else { "\n\n" });
         }
-        let mark = "> ".repeat(place.quotes.len());
-        let lines: Vec<String> = text.split('\n').map(|line| if line.is_empty() { mark.trim_end().to_owned() } else { format!("{mark}{line}") }).collect();
-        out.push_str(&lines.join("\n"));
+        out.push_str(&text);
         last = Some((is, &place.quotes));
         at = end;
     }

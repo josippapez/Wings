@@ -3828,7 +3828,7 @@ fn a_copy_of_markdown_is_markdown() {
         window.read(|view, _| view.selected_text()).unwrap_or_default()
     };
     let all = [
-        "## Answers", "", "> **First**: run `make`.", "> 1. Open it", "> 2. Close it", "", "> **Second**: fine.", ">", "> Again.", "", "Then:", "- One", "   - Two", "- Three", "",
+        "## Answers", "", "**First**: run `make`.", "1. Open it", "2. Close it", "", "**Second**: fine.", "", "Again.", "", "Then:", "- One", "   - Two", "- Three", "",
         "| Name | Size |", "| --- | --- |", "| Logs | 2 GB |", "", "Done.",
     ];
     assert_eq!(copied(&mut window, "Answers", "Done."), all.join("\n"));
