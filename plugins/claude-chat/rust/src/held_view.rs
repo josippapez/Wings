@@ -27,6 +27,9 @@ fn why(held: &Held) -> &'static str {
 
 fn card(held: &Held) -> Node {
     let mut body = vec![muted("Another session sent this to Claude. Claude hasn't read it.").prop("size", "small")];
+    if let Some(name) = &held.name {
+        body.push(muted(format!("It calls itself \u{201c}{name}\u{201d}.")).prop("size", "small"));
+    }
     body.push(text(held.text.as_str()).prop("mono", true).prop("size", "small"));
     if held.partial {
         body.push(muted("This is part of what it says: some of it is cut or can't be shown here.").prop("size", "small"));

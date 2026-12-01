@@ -164,7 +164,12 @@ impl Track {
         if let Some(kind) = lasting(line) {
             let kind = kind.to_owned();
             self.lasting.retain(|(kept, _)| *kept != kind);
-            self.lasting.push((kind, line.clone()));
+            // A message that was held and ended needs no keeping, and only so many wait.
+            let hold = line["subtype"] == "peer_message_hold";
+            let waiting = self.lasting.iter().filter(|(_, line)| line["subtype"] == "peer_message_hold").count();
+            if !hold || (line["state"] == "held" && waiting < crate::held::MOST) {
+                self.lasting.push((kind, if hold { crate::held::kept(line) } else { line.clone() }));
+            }
             self.changed += 1;
         }
         if let Some(id) = asked(line) {
@@ -701,6 +706,7 @@ mod tests {
         assert_eq!(page.forgot, 4, "Wings let go of the lines");
         let mut after = Session::default();
         rebuild(&mut after, &[], Note::read(&page.note).as_ref(), &[], false);
+        assert_eq!(page.track.lasting.len(), 1, "the one that ended is let go of");
         assert_eq!(after.ops.held.iter().map(|held| held.id.as_str()).collect::<Vec<_>>(), ["h1"]);
     }
 

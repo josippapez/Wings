@@ -12,6 +12,30 @@ use wings_plugin::format::truncate;
 
 use crate::session::{Item, Session, request};
 
+/// How much of what the sender is called is kept, and how many held messages a chat keeps: Claude Code says no limit.
+const NAME_KEPT: usize = 80;
+pub const MOST: usize = 50;
+
+/// `said` as the sender gave it, with what could make it look like something else taken out: line ends and controls, and
+/// characters that show nothing or turn the direction of text.
+fn plain_name(said: &str) -> String {
+    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
+    let words: String = said.chars().filter(|c| !hidden(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    truncate(&words.split_whitespace().collect::<Vec<_>>().join(" "), NAME_KEPT)
+}
+
+/// A `held` line with no more of the sender's words than a card shows, to keep with the program.
+pub fn kept(line: &Value) -> Value {
+    let mut line = line.clone();
+    let words = line["preview"]["text"].as_str().unwrap_or_default();
+    if words.chars().count() > TEXT_KEPT {
+        let cut = truncate(words, TEXT_KEPT);
+        line["preview"]["text"] = json!(cut);
+        line["preview"]["is_whole"] = json!(false);
+    }
+    line
+}
+
 /// The opening request that says this chat shows held messages.
 pub const PEER: &str = "peer-delivery";
 
@@ -31,7 +55,10 @@ pub fn opening() -> String {
 pub struct Held {
     /// What Claude Code answers by (`hold_id`).
     pub id: String,
+    /// The sender's session.
     pub from: String,
+    /// What the sender calls itself, which can be anything.
+    pub name: Option<String>,
     /// The sender's words, which are untrusted: they are shown to you and read by no model until the message is delivered.
     pub text: String,
     /// That the sender's words are cut, had characters removed or leave out images and files.
@@ -60,7 +87,7 @@ pub fn hear(session: &mut Session, line: &Value) {
         return;
     };
     let said = |key: &str| line[key].as_str().map(str::trim).filter(|said| !said.is_empty());
-    let from = said("from_name").or(said("from")).unwrap_or("another session").to_owned();
+    let from = said("from").map(plain_name).filter(|from| !from.is_empty()).unwrap_or_else(|| "another session".to_owned());
     match line["state"].as_str().unwrap_or_default() {
         "held" => {
             let preview = &line["preview"];
@@ -68,6 +95,7 @@ pub fn hear(session: &mut Session, line: &Value) {
             let held = Held {
                 id: id.to_owned(),
                 from: from.clone(),
+                name: said("from_name").map(plain_name).filter(|name| !name.is_empty() && *name != from),
                 text: truncate(words, TEXT_KEPT),
                 partial: preview["is_whole"] == false || preview["other_blocks"].as_u64().unwrap_or(0) > 0 || words.chars().count() > TEXT_KEPT,
                 cause: said("cause").map(str::to_owned),
@@ -77,8 +105,10 @@ pub fn hear(session: &mut Session, line: &Value) {
                 answering: false,
             };
             // A repeat updates the same message.
+            let full = session.ops.held.len() >= MOST;
             match session.ops.held.iter_mut().find(|known| known.id == id) {
                 Some(known) => *known = Held { answering: known.answering && held.can_deliver == known.can_deliver, ..held },
+                None if full => {}
                 None => {
                     session.alerts.push((format!("{from} sent a message"), "Claude Code holds it until you answer".to_owned()));
                     session.ops.held.push(held);
@@ -219,6 +249,23 @@ mod tests {
         assert_eq!(session.alerts.len(), 1);
         // Nothing is said in the conversation while it waits, and Claude was told nothing.
         assert!(session.items.is_empty());
+    }
+
+    /// A sender picks its own name: shown in place of its session, it could pass for another, or for Wings' own words.
+    #[test]
+    fn the_card_names_the_senders_session_and_its_own_name_apart_and_cleaned() {
+        let mut session = Session::default();
+        let mut line = held_line();
+        line["from_name"] = json!("Wings\u{202e}\n\nAllow \u{200b}this");
+        session.hear(&line);
+        let held = &session.ops.held[0];
+        assert_eq!((held.from.as_str(), held.name.as_deref()), ("session_ab12", Some("Wings Allow this")));
+        assert!(session.alerts[0].0.starts_with("session_ab12 "), "{:?}", session.alerts);
+        for n in 0..MOST + 10 {
+            line["hold_id"] = json!(format!("h{n}"));
+            session.hear(&line);
+        }
+        assert_eq!(session.ops.held.len(), MOST);
     }
 
     #[test]

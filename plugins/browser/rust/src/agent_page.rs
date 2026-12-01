@@ -683,6 +683,17 @@ fn close_soon() {
     });
 }
 
+/// Closes the window once the answer is out, unless the person has begun to use the blank tab it was left with.
+fn close_window_left_blank() {
+    let Some(blank) = with(|page| page.tabs.only_blank().map(str::to_owned)) else { return };
+    spawn(async move {
+        host::sleep(100).await;
+        if with(|page| page.tabs.only_blank() == Some(&blank)) {
+            drop(host::close_tab().await);
+        }
+    });
+}
+
 fn size_of(op: &Value) -> Option<(f64, f64)> {
     Some((op["width"].as_f64()?, op["height"].as_f64()?))
 }
@@ -831,10 +842,11 @@ fn tabs(op: &Value, key: &str) -> Result<Value, String> {
                 });
                 tabs_changed();
             } else {
+                let last = with(|page| page.tabs.list.len() == 1);
                 browser_page::close_tab(id);
                 // The window of an agent that is done has nothing left to show: it stayed, blank, until the person closed it.
-                if popped() && with(|page| page.tabs.nothing_left()) {
-                    close_soon();
+                if popped() && last {
+                    close_window_left_blank();
                 }
             }
         }
@@ -1156,12 +1168,13 @@ mod tests {
 
     #[test]
     fn closing_the_last_tab_of_a_window_closes_the_window_and_leaves_one_that_holds_the_persons_tab() {
-        for (popped, own, closes) in [(true, false, true), (true, true, false), (false, false, false)] {
+        // Popped out, with the person's tab, with the person typing in the blank tab before the window closes.
+        for (popped, own, typing, closes) in [(true, Some(Some("https://mine.com/")), false, false), (true, Some(None), false, false), (true, None, false, true), (true, None, true, false), (false, None, false, false)] {
             let calls = record();
             let agents = with(|page| {
-                page.tabs = crate::tabs::Tabs::new(own.then_some("https://mine.com/"), None);
+                page.tabs = crate::tabs::Tabs::new(own.flatten(), None);
                 let id = page.tabs.open(Some(("a", "Agent")), Some("https://a.com/"));
-                if !own {
+                if own.is_none() {
                     page.tabs.close("t1");
                 }
                 id
@@ -1169,9 +1182,12 @@ mod tests {
             agent(|agent| agent.popped = popped);
             let out = run_op(json!({ "op": "tabs", "action": "close", "tab": agents, "caller": { "key": "a", "name": "Agent" } }));
             assert_eq!(out.borrow().clone(), Some(Ok(json!([]))), "it has no tab left");
+            if typing {
+                with(|page| page.tabs.active_mut().typed = Some("wiki".into()));
+            }
             testing::fire_timers();
             testing::settle();
-            assert_eq!(calls.borrow().iter().any(|call| call.0 == "closeTab"), closes, "popped {popped}, own {own}");
+            assert_eq!(calls.borrow().iter().any(|call| call.0 == "closeTab"), closes, "popped {popped}, own {own:?}, typing {typing}");
         }
     }
 
