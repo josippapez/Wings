@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.148 · 2026-12-01
+
+- **Changes side by side**: the button by Wrap in a sidebar's diff sets the old lines beside the new ones, and stays as you left it.
+- **The words that changed in a line are marked**, in every diff, and a changed line's ground and number stand out more.
+- **A copy of a quote is its words**, with no `>` before each line.
+- **An agent keeps the Browser window it opened** while you look at another project (Browser 0.10.2), and putting one of its tabs back keeps the others.
+
 ## 0.2.147 · 2026-12-01
 
 - **A copy of formatted text is Markdown** (Claude chat 0.62.0, PR tracker 0.35.7, Issues 0.31.16): bold, code, links, quotes, lists, tables and headings, with the lines between them. Before, only a selection that took in a block of code was. Words inside one piece of code, link or bold word still copy as those words alone.
