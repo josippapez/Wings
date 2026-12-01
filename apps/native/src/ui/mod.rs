@@ -27,6 +27,7 @@ pub(crate) mod cutoff {
 }
 mod drag;
 mod glow;
+pub mod hover;
 pub mod hover_cue;
 pub mod live;
 mod menu;

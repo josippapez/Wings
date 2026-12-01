@@ -43,6 +43,8 @@ pub enum Kind {
     Pulses,
     /// Lines in those views that count the seconds since something started, and don't pulse.
     Counts,
+    /// Words in those views that show while the pointer is on what holds them (`hover::hover_slot`).
+    Hovers,
     /// Bars that fill over a wait: a hover card's cue in those views, at the spinners' pace, and the sidebar's line while
     /// past sessions are indexed, once a second.
     Progress,
@@ -56,6 +58,7 @@ impl Kind {
             Kind::ViewSpinners => "view-spinners",
             Kind::Pulses => "pulses",
             Kind::Counts => "counts",
+            Kind::Hovers => "hovers",
             Kind::Progress => "progress",
         }
     }
@@ -93,6 +96,8 @@ struct Drawn {
 }
 
 thread_local! {
+    /// The view of each window's layer, while it is drawn as one.
+    static VIEWS: RefCell<HashMap<(WindowId, Kind), EntityId>> = RefCell::default();
     /// What each live slot draws, by window, kind and name.
     static DRAWS: RefCell<HashMap<(WindowId, Kind, SharedString), Drawn>> = RefCell::default();
     /// When each view last asked for its next step, on the clock.
@@ -153,9 +158,17 @@ impl Layer {
 }
 
 impl Render for Layer {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         readout::render(self.0.layer());
+        VIEWS.with_borrow_mut(|views| views.insert((window.window_handle().window_id(), self.0), cx.entity_id()));
         layer(self.0, window)
+    }
+}
+
+/// Draws the window's layer for `kind` again, and no view its slots are in.
+pub(crate) fn redraw(kind: Kind, window: &Window, cx: &mut App) {
+    if let Some(view) = VIEWS.with_borrow(|views| views.get(&(window.window_handle().window_id(), kind)).copied()) {
+        cx.notify(view);
     }
 }
 
@@ -183,6 +196,7 @@ pub fn view_spinner_layer(window: &Window) -> impl IntoElement {
         .child(layer(Kind::ViewSpinners, window))
         .child(layer(Kind::Pulses, window))
         .child(layer(Kind::Counts, window))
+        .child(layer(Kind::Hovers, window))
         .child(layer(Kind::Progress, window))
 }
 
@@ -298,7 +312,7 @@ fn paint(id: WindowId, kind: Kind, now: Duration, laid: Vec<Laid>, window: &mut 
 }
 
 /// All of `style`: what draws something in another part of the window as it would be drawn where its slot is.
-fn refinement(style: &TextStyle) -> TextStyleRefinement {
+pub(super) fn refinement(style: &TextStyle) -> TextStyleRefinement {
     TextStyleRefinement {
         color: Some(style.color),
         font_family: Some(style.font_family.clone()),

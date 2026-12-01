@@ -111,6 +111,8 @@ thread_local! {
     static TEXT_SCALE: Cell<f32> = const { Cell::new(1.0) };
     /// A `Stack` being drawn asked for links in its texts (`links: true`).
     static LINKED: Cell<bool> = const { Cell::new(false) };
+    /// What the Markdown being drawn is, for a copy of its lines.
+    static WRITING: RefCell<selection_view::Place> = RefCell::default();
     /// The words a `Stack` being drawn marks in its texts (`find`), and whether they are the hit in use's (`findCurrent`).
     static FIND: RefCell<Option<(Rc<str>, bool)>> = const { RefCell::new(None) };
     /// What the `Dialog` being drawn leaves what it holds, for a picture that keeps within it (`fitWindow`).
@@ -360,8 +362,10 @@ pub struct PageView {
     spin_in_layer: Cell<bool>,
     /// The `Card` the pointer is on, whose `showOnHover` buttons show.
     hovered_card: Option<u64>,
-    /// While the children of a `Stack` with `hoverGroup` are drawn: the name its `showOnHover` texts go by.
-    hover_group: RefCell<Option<SharedString>>,
+    /// While the children of a `Stack` with `hoverGroup` are drawn: its id and the name its `showOnHover` texts go by.
+    hover_group: RefCell<Option<(u64, SharedString)>>,
+    /// Those stacks and their texts as the page last drew them, and which the pointer is on.
+    hovers: Rc<ui::hover::Hovers>,
     /// While a `Card`'s children are drawn: its id, and whether one of them is a `showOnHover` button.
     drawing_card: Cell<Option<(u64, bool)>>,
     found_links: RefCell<FoundLinks>,
@@ -400,6 +404,7 @@ impl Render for PageView {
             self.hidden_buttons.borrow_mut().clear();
         }
         self.lines.borrow_mut().start();
+        self.hovers.start();
         let over_backdrop = self.backdrop().is_some();
         // A page with a palette of its own paints in it while it builds its elements, which read their colours then.
         let palette = self.tree.as_ref().and_then(|tree| tree.palette);
@@ -463,10 +468,9 @@ impl Render for PageView {
             .map(|(id, _)| *id)
             .collect();
         let tree_nodes = |view: &Self, cx: &mut Context<Self>| {
-            view.tree
-                .as_ref()
-                .map(|tree| view.nodes(&tree.children, cx))
-                .unwrap_or_default()
+            let nodes = view.tree.as_ref().map(|tree| view.nodes(&tree.children, cx)).unwrap_or_default();
+            let hovers = view.spin_in_layer.get().then(|| ui::hover::hover_layer(format!("hover-{}", cx.entity_id()), view.hovers.clone()));
+            (nodes, hovers)
         };
         let covered = self.covered();
         let id = window.window_handle().window_id();
@@ -480,7 +484,7 @@ impl Render for PageView {
         self.spin_in_layer.set(placed && !covered);
         // Its terminals' and spinners' places are kept from this draw until the page draws again, which a terminal's
         // output or a spinner's step doesn't make it do.
-        let body = if placed {
+        let (body, hovers) = if placed {
             ui::drawing_piece(ui::Piece::View(cx.entity_id()), id, || tree_nodes(self, cx))
         } else if self.terminals.is_empty() {
             tree_nodes(self, cx)
@@ -631,6 +635,7 @@ impl Render for PageView {
                     })
                     .children(body),
             )
+            .children(hovers)
             .when_some(self.error.clone(), |page, error| {
                 // A page that stopped can't be clicked back to life, so its error comes with a way to load it again.
                 let reload = self.stopped.then(|| cx.listener(|view, _: &gpui::ClickEvent, _, cx| view.reload(cx)));

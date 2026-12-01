@@ -15,7 +15,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, point, prelude::*, px, rgb, rgba,
 };
 
-use super::{FIND, PageView, tree::Node};
+use super::{FIND, PageView, WRITING, tree::{Node, Stack, Text, TextSize, Weight}};
 use crate::theme;
 
 /// The desktop terminal's `selectionBackground`, as a text field draws its selection.
@@ -87,6 +87,39 @@ pub(super) struct Written {
     pub(super) marks: Vec<(Range<usize>, Mark)>,
 }
 
+/// Where in the Markdown being drawn a line is.
+#[derive(Clone, Default)]
+pub(in crate::page) struct Place {
+    /// It is in a `Stack` with `markdown`.
+    markdown: bool,
+    /// The quotes it is in, by their nodes, the outermost first.
+    quotes: Vec<u64>,
+    /// The level of the heading it is, 0 for none.
+    pub(super) heading: usize,
+}
+
+impl Place {
+    /// `stack`, a Markdown one or a quote, is drawn next.
+    pub(super) fn enter(&mut self, stack: &Stack) {
+        self.markdown |= stack.markdown;
+        if stack.quote {
+            self.quotes.push(stack.id);
+        }
+    }
+}
+
+/// The level of the heading that Markdown draws as `text` (the Rust SDK's `heading_node`), 0 for none. A table's head is
+/// muted as well.
+pub(super) fn heading(text: &Text) -> usize {
+    match text.size {
+        _ if text.weight != Weight::Strong || text.tone.is_some() => 0,
+        TextSize::Large => 1,
+        TextSize::Field => 2,
+        TextSize::Normal => 3,
+        _ => 4,
+    }
+}
+
 /// How Markdown writes a run of a line.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Mark {
@@ -131,59 +164,81 @@ fn ticks_in(text: &str) -> usize {
 }
 
 /// A selected part of a line: where the line was drawn, how it is written, its words and where they start in it.
-type Part<'a> = (Option<Bounds<Pixels>>, &'a Written, &'a str, usize);
+type Part<'a> = (Option<Bounds<Pixels>>, &'a Written, &'a str, usize, &'a Place);
 
-/// Parts of a selection that takes in code and words around it, as Markdown: each block of code fenced, lists, code in a
-/// line, links and bold as they were written.
+/// Parts of a selection as Markdown: each block of code fenced, quotes, lists, tables, headings, code in a line, links and
+/// bold as they were written.
 fn markdown(parts: &[Part]) -> String {
-    #[derive(PartialEq)]
-    enum Last {
-        Nothing,
+    #[derive(Clone, Copy, PartialEq)]
+    enum Is {
         Code,
         Item,
+        Table,
         Words,
     }
-    let (mut out, mut last, mut at) = (String::new(), Last::Nothing, 0);
+    let (mut out, mut last, mut at) = (String::new(), None::<(Is, &[u64])>, 0);
+    // Where the first item of the list being written starts, which the ones nested in it are set in from.
+    let mut list_left = None::<Pixels>;
     while at < parts.len() {
         let mut end = at + 1;
-        if let Some((block, language)) = &parts[at].1.code {
+        let (bounds, written, words, from, place) = parts[at];
+        let (is, text) = if let Some((block, language)) = &written.code {
             while end < parts.len() && parts[end].1.code.as_ref().is_some_and(|(next, _)| next == block) {
                 end += 1;
             }
-            let code = parts[at..end].iter().map(|part| plain(part)).collect::<Vec<_>>().join("\n");
+            let code = parts[at..end].iter().map(plain).collect::<Vec<_>>().join("\n");
             let fence = "`".repeat((ticks_in(&code) + 1).max(3));
-            out.push_str(if last == Last::Nothing { "" } else { "\n" });
-            out.push_str(&format!("{fence}{language}\n{code}\n{fence}"));
-            last = Last::Code;
+            (Is::Code, format!("{fence}{language}\n{code}\n{fence}"))
         } else {
             while end < parts.len() && parts[end - 1].0.zip(parts[end].0).is_some_and(|(before, after)| beside(before, after)) {
                 end += 1;
             }
-            let mark = parts[at].2;
-            let bullet = mark == "\u{2022}";
-            let item = end > at + 1 && (bullet || mark.strip_suffix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
-            let row: Vec<String> = parts[at..end].iter().enumerate().map(|(n, part)| if n == 0 && bullet { "-".to_owned() } else { marked(part) }).collect();
-            out.push_str(match (&last, item) {
-                (Last::Nothing, _) => "",
-                (Last::Code, _) | (_, true) => "\n",
-                _ => "\n\n",
-            });
-            out.push_str(&row.join(" "));
-            last = if item { Last::Item } else { Last::Words };
+            let row: Vec<String> = parts[at..end].iter().map(marked).collect();
+            let bullet = words == "\u{2022}";
+            let mark = bullet || words.strip_suffix('.').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if row.len() > 1 && mark {
+                let left = bounds.map_or(px(0.0), |bounds| bounds.left());
+                let base = list_left.filter(|base| *base <= left && matches!(last, Some((Is::Item, _)))).unwrap_or(left);
+                list_left = Some(base);
+                let set_in = " ".repeat(3 * ((left - base) / px(ITEM_INSET)).round() as usize);
+                (Is::Item, format!("{set_in}{} {}", if bullet { "-" } else { words }, row[1..].join(" ")))
+            } else if row.len() > 1 && place.markdown {
+                let head = if matches!(last, Some((Is::Table, _))) { String::new() } else { format!("\n|{}", " --- |".repeat(row.len())) };
+                (Is::Table, format!("| {} |{head}", row.join(" | ")))
+            } else if place.markdown && words.chars().all(|c| c == '\u{2500}') {
+                (Is::Words, "---".to_owned())
+            } else if place.markdown && place.heading > 0 && from == 0 {
+                (Is::Words, format!("{} {}", "#".repeat(place.heading), row.join(" ")))
+            } else {
+                (Is::Words, row.join(" "))
+            }
+        };
+        if let Some((before, quotes)) = last {
+            let both = quotes.iter().zip(&place.quotes).take_while(|(before, now)| before == now).count();
+            let same = quotes == place.quotes;
+            let next = same && (before == Is::Code || is == Is::Code || is == Is::Item || (before, is) == (Is::Table, Is::Table));
+            out.push_str(&if next { "\n".to_owned() } else { format!("\n{}\n", ">".repeat(both)) });
         }
+        let mark = "> ".repeat(place.quotes.len());
+        let lines: Vec<String> = text.split('\n').map(|line| if line.is_empty() { mark.trim_end().to_owned() } else { format!("{mark}{line}") }).collect();
+        out.push_str(&lines.join("\n"));
+        last = Some((is, &place.quotes));
         at = end;
     }
     out
 }
 
+/// How far the Rust SDK's `list_node` sets a nested item in.
+const ITEM_INSET: f32 = 16.0;
+
 /// A part as it is, with the indent its line starts with.
-fn plain((_, written, words, from): &Part) -> String {
+fn plain((_, written, words, from, _): &Part) -> String {
     let lead = if *from == 0 { written.lead.as_str() } else { "" };
     format!("{lead}{}", if written.empty { "" } else { words })
 }
 
 /// A part with its line's marks written out.
-fn marked((_, written, words, from): &Part) -> String {
+fn marked((_, written, words, from, _): &Part) -> String {
     let (mut out, mut at) = (String::new(), 0);
     for (range, mark) in &written.marks {
         let (start, end) = (range.start.max(*from) - from, range.end.saturating_sub(*from).min(words.len()));
@@ -204,6 +259,7 @@ pub(super) struct Line {
     id: u128,
     text: String,
     written: Written,
+    place: Place,
     layout: TextLayout,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -375,14 +431,23 @@ pub(super) fn has_node(nodes: &[Node], id: u128) -> bool {
 
 impl PageView {
     /// The words selected on the page, lines apart on lines of their own, None when there are none. Lines drawn side by
-    /// side, a list item's mark and its words or a table row's cells, are one line, a space apart. Code with words around
-    /// it is Markdown, so it stays code where it is pasted; inside one block it is the code alone, to run.
+    /// side, a list item's mark and its words or a table row's cells, are one line, a space apart. Markdown, and code with
+    /// words around it, is Markdown, so it stays what it is where it is pasted. Inside one block it is the code alone, to
+    /// run, and inside one bold word, link or piece of code in a line those words alone.
     pub(crate) fn selected_text(&self) -> Option<String> {
         let selection = self.selection.borrow();
         let selection = selection.as_ref()?;
         if selection.anchor.id == selection.head.id {
             let range = selection.range_in(selection.anchor.id, selection.text.len(), &HashMap::new())?;
-            return selection.text.get(range).map(str::to_owned);
+            let words = selection.text.get(range.clone())?;
+            let lines = self.lines.borrow();
+            let line = lines.drawing.iter().find(|line| line.id == selection.anchor.id).filter(|line| line.place.markdown && line.written.code.is_none());
+            return Some(match line {
+                Some(line) if !line.written.marks.iter().any(|(mark, _)| mark.start <= range.start && range.end <= mark.end) => {
+                    marked(&(None, &line.written, words, range.start, &line.place))
+                }
+                _ => words.to_owned(),
+            });
         }
         let lines = self.lines.borrow();
         let order = order_of(&lines.drawing);
@@ -391,12 +456,12 @@ impl PageView {
             .iter()
             .filter_map(|line| {
                 let range = selection.range_in(line.id, line.text.len(), &order)?;
-                Some((line.bounds.get(), &line.written, line.text.get(range.clone())?, range.start))
+                Some((line.bounds.get(), &line.written, line.text.get(range.clone())?, range.start, &line.place))
             })
             .collect();
         let block = |part: &Part| part.1.code.as_ref().map(|(block, _)| *block);
         let first = block(parts.first()?);
-        if parts.iter().any(|part| block(part).is_some()) && parts.iter().any(|part| block(part) != first) {
+        if parts.iter().any(|part| part.4.markdown || block(part).is_some()) && (first.is_none() || parts.iter().any(|part| block(part) != first)) {
             return Some(markdown(&parts));
         }
         let mut text = plain(&parts[0]);
@@ -467,7 +532,7 @@ impl PageView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = Rc::new(Cell::new(None));
-        self.lines.borrow_mut().drawing.push(Line { id, text: text.clone(), written, layout: layout.clone(), bounds: bounds.clone() });
+        self.lines.borrow_mut().drawing.push(Line { id, text: text.clone(), written, place: WRITING.with_borrow(Clone::clone), layout: layout.clone(), bounds: bounds.clone() });
         // While the screenshot examples check a frame for what it cuts off, the line says what it drew and where.
         #[cfg(feature = "test-support")]
         let noted = crate::ui::cutoff::watching().then(|| (text.clone(), layout.clone()));

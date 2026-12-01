@@ -36,7 +36,7 @@ impl Global for Hosted {}
 /// a view of its own, counting the window's draws.
 struct Tab {
     page: Entity<PageView>,
-    layers: [Entity<live::Layer>; 4],
+    layers: [Entity<live::Layer>; 5],
     drawn: usize,
 }
 
@@ -91,7 +91,7 @@ fn open_tab(node: Value) -> (TestApp, TestAppWindow<Tab>) {
     });
     let mut window = app.open_window(move |_, cx| Tab {
         page: cx.new(|cx| PageView::in_plugin(&host, &source, cx).in_card()),
-        layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Progress].map(|kind| cx.new(|_| live::Layer::new(kind))),
+        layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| live::Layer::new(kind))),
         drawn: 0,
     });
     window.update(|_, window, _| window.activate_window());
@@ -172,27 +172,26 @@ fn a_count_that_wraps_in_its_page_wraps_in_its_layer() {
     }
 }
 
-/// A chat's reply shows when it was done while it is pointed at: the page sends nothing for it, and moving over one reply
-/// draws nothing more than coming onto it and leaving it do.
+/// A chat's reply shows when it was done while it is pointed at, in the layer for that: coming onto one, crossing to the next
+/// and leaving them draw the layer and never the page, which took 60 ms at 400 replies.
 #[test]
-fn a_text_that_shows_on_hover_draws_its_page_only_as_the_pointer_comes_and_goes() {
-    let node = json!({ "id": 5, "type": "Stack", "props": { "hoverGroup": true, "width": 300 }, "children": [
-        { "id": 3, "type": "Text", "children": [{ "id": 4, "type": "#text", "text": "The tests pass." }] },
-        { "id": 6, "type": "Text", "props": { "tone": "muted", "showOnHover": true }, "children": [{ "id": 7, "type": "#text", "text": "19:42" }] }] });
-    let (app, mut window) = open_tab(node);
-    let move_to = |window: &mut TestAppWindow<Tab>, x: f32, y: f32| {
+fn words_that_show_on_hover_never_draw_their_page() {
+    let reply = |id: u64| json!({ "id": id, "type": "Stack", "props": { "hoverGroup": true, "width": 300 }, "children": [
+        { "id": id + 1, "type": "Text", "children": [{ "id": id + 2, "type": "#text", "text": "The tests pass." }] },
+        { "id": id + 3, "type": "Text", "props": { "tone": "muted", "showOnHover": true }, "children": [{ "id": id + 4, "type": "#text", "text": "19:42" }] }] });
+    let (app, mut window) = open_tab(json!({ "id": 5, "type": "Stack", "children": [reply(10), reply(20)] }));
+    let mut move_to = |x: f32, y: f32| {
         window.simulate_mouse_move(gpui::point(gpui::px(x), gpui::px(y)));
         app.run_until_parked();
         window.draw();
-        window.read(|tab, cx| tab.page.read(cx).renders())
+        let on = window.read(|tab, cx| tab.page.read(cx).pointed_at());
+        (on, window.read(|tab, cx| tab.page.read(cx).renders()), window.read(|tab, _| tab.drawn))
     };
-    let away = move_to(&mut window, 500.0, 400.0);
-    let on = move_to(&mut window, 20.0, 12.0);
-    let over = (21..60).map(|x| move_to(&mut window, x as f32, 14.0)).last().unwrap();
-    let off = move_to(&mut window, 500.0, 400.0);
-    eprintln!("[measure] onto a reply {}, over it {}, off it {}", on - away, over - on, off - over);
-    assert!(on - away <= 1 && off - over <= 1, "one draw each: {away} {on} {over} {off}");
-    assert_eq!(over - on, 0, "nothing while it is on it");
+    let (none, pages, frames) = move_to(500.0, 400.0);
+    let at = [move_to(20.0, 8.0), move_to(40.0, 8.0), move_to(20.0, 60.0), move_to(500.0, 400.0)];
+    assert_eq!((none, at.map(|(on, ..)| on)), (None, [Some(10), Some(10), Some(20), None]));
+    assert_eq!(at[3].1 - pages, 0, "the page drew");
+    assert!(at[3].2 > frames, "the layer drew");
 }
 
 /// A hover card's trigger with a card, in the body of the page.

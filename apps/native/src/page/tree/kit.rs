@@ -31,6 +31,7 @@ fn stack(id: u64, gap: Gap, children: Vec<Node>) -> Stack {
         width: None,
         max_width: None,
         enter: false,
+        markdown: false,
         links: false,
         hover_group: false,
         on_context_menu: None,

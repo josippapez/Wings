@@ -286,6 +286,8 @@ pub struct Stack {
     pub max_width: Option<f32>,
     /// `enter: "rise"`: a child that wasn't there before fades in and rises into place, as a chat's new message does.
     pub enter: bool,
+    /// `markdown: true`: what it holds was written as Markdown, and a copy of it is.
+    pub markdown: bool,
     /// `links: true`: every `Text` in it finds Wings' links, as one with `links: true` does.
     pub links: bool,
     /// `hoverGroup: true`: the `showOnHover` texts in it show while the pointer is on it.
@@ -2239,6 +2241,7 @@ impl Walk {
                     .filter(|width| *width > 0.0)
                     .map(|width| width as f32),
                 enter: str_prop(&props, "enter") == Some("rise"),
+                markdown: on("markdown"),
                 links: on("links"),
                 hover_group: on("hoverGroup"),
                 find: str_prop(&props, "find").map(find_words).filter(|words| !words.is_empty()),

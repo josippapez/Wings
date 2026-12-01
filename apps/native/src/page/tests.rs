@@ -3793,6 +3793,53 @@ fn a_copy_of_code_with_words_around_it_is_markdown_and_one_inside_a_block_is_the
     assert_eq!(selected, "Thanks! Don't restart it. Type reboot.\nThen:");
 }
 
+/// A reply as a chat draws it: a heading, quotes one after another with bold names in them, a list in one, a nested list
+/// and a table.
+fn markdown_page() -> String {
+    let words = |id: usize, pieces: Value| json!({ "id": id, "type": "Text", "props": { "grow": true }, "children": pieces });
+    let bold = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "weight": "strong" }, "children": [text_node(id + 1, text)] });
+    let mono = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "mono": true }, "children": [text_node(id + 1, text)] });
+    let item = move |id: usize, depth: usize, mark: &str, said: &str| json!({ "id": id, "type": "Row", "props": { "gap": "s" }, "children": [
+        { "id": id + 1, "type": "Stack", "props": { "width": depth * 16 } }, { "id": id + 2, "type": "Text", "children": [text_node(id + 3, mark)] }, words(id + 4, json!([text_node(id + 5, said)]))] });
+    let quote = |id: usize, inner: Value| json!({ "id": id, "type": "Stack", "props": { "quote": true }, "children": [{ "id": id + 1, "type": "Stack", "props": { "gap": "xs" }, "children": inner }] });
+    let cell = |id: usize, said: &str| json!({ "id": id, "type": "Text", "props": { "grow": true }, "children": [text_node(id + 1, said)] });
+    fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Stack", "props": { "gap": "m", "markdown": true }, "children": [
+            { "id": 2, "type": "Stack", "children": [{ "id": 3, "type": "Text", "props": { "weight": "strong", "size": "field" }, "children": [text_node(4, "Answers")] }] },
+            quote(10, json!([words(12, json!([bold(13, "First"), text_node(15, ": run "), mono(16, "make"), text_node(18, ".")])), item(20, 0, "1.", "Open it"), item(30, 0, "2.", "Close it")])),
+            quote(40, json!([words(42, json!([bold(43, "Second"), text_node(45, ": fine.")])), words(46, json!([text_node(47, "Again.")]))])),
+            words(50, json!([text_node(51, "Then:")])),
+            { "id": 52, "type": "Stack", "props": { "gap": "xs" }, "children": [item(60, 0, "\u{2022}", "One"), item(70, 1, "\u{2022}", "Two"), item(80, 0, "\u{2022}", "Three")] },
+            { "id": 90, "type": "Row", "children": [cell(91, "Name"), cell(93, "Size")] },
+            { "id": 95, "type": "Row", "children": [cell(96, "Logs"), cell(98, "2 GB")] },
+            words(100, json!([text_node(101, "Done.")])) ] }] })
+    })
+}
+
+/// A copy of a reply lost its bold words, code, quotes and the lines between them, unless it took in a block of code.
+#[test]
+fn a_copy_of_markdown_is_markdown() {
+    let (app, mut window) = open(markdown_page());
+    settle(&app, &mut window, |view| view.text().contains("Done."));
+    let at = |window: &View, words: &str| window.read(|view, _| view.line_bounds(words)).unwrap_or_else(|| panic!("{words} wasn't drawn"));
+    let copied = |window: &mut View, from: &str, to: &str| {
+        let (first, last) = (at(window, from), at(window, to));
+        drag(window, point(first.left(), first.center().y), point(last.right() - px(1.0), last.center().y));
+        window.read(|view, _| view.selected_text()).unwrap_or_default()
+    };
+    let all = [
+        "## Answers", "", "> **First**: run `make`.", "> 1. Open it", "> 2. Close it", "", "> **Second**: fine.", ">", "> Again.", "", "Then:", "- One", "   - Two", "- Three", "",
+        "| Name | Size |", "| --- | --- |", "| Logs | 2 GB |", "", "Done.",
+    ];
+    assert_eq!(copied(&mut window, "Answers", "Done."), all.join("\n"));
+    // One line is Markdown as well, and a bold word alone is the word.
+    assert_eq!(copied(&mut window, "First", "First"), "**First**: run `make`.");
+    let line = at(&window, "Second");
+    drag(&mut window, point(line.left(), line.center().y), point(line.left() + px(20.0), line.center().y));
+    let word = window.read(|view, _| view.selected_text()).unwrap_or_default();
+    assert!(!word.is_empty() && "Second".starts_with(&word), "{word:?}");
+}
+
 /// A stack with `onContextMenu` of two 40 point blocks and a `Code`, over a line that says what the page heard.
 fn context_menu_page() -> String {
     let mut heard = "nothing".to_owned();

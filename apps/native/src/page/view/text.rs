@@ -23,6 +23,7 @@ impl PageView {
         // ran past the card's edge.
         let code = text.mono && text.grow;
         // A line that pulses or counts the seconds moves in the window's layer, so its steps never draw the page.
+        let hovers = self.hover_group.borrow().clone().filter(|_| text.show_on_hover);
         let in_layer = (text.shimmer || text.since.is_some()) && self.spin_in_layer.get();
         let page = cx.entity_id();
         let least = ((text.grow || drop.is_some()) && !text.truncate && !code).then(|| {
@@ -52,8 +53,8 @@ impl PageView {
                 el
             })
             .when(text.clamp, three_lines)
-            // GPUI shows it as the pointer comes onto the stack: the page sends nothing.
-            .when_some(self.hover_group.borrow().clone().filter(|_| text.show_on_hover), |el, group| el.opacity(0.0).group_hover(group, |style| style.opacity(1.0)))
+            // In a page with no layers over it (a dialog), GPUI shows it as the pointer comes onto the stack.
+            .when_some(hovers.clone().filter(|_| !self.spin_in_layer.get()), |el, (_, group)| el.opacity(0.0).group_hover(group, |style| style.opacity(1.0)))
             .when(text.mono, |el| el.font_family(DEFAULT_FONT_FAMILY))
             .map(|el| match text.size {
                 TextSize::Normal => el,
@@ -75,6 +76,7 @@ impl PageView {
                     .iter()
                     .any(|node| !matches!(node, Node::Str { text, .. } if text.is_empty())),
                 |el| {
+                    WRITING.with_borrow_mut(|place| place.heading = selection_view::heading(text));
                     let content = match text.since {
                         Some(since) => {
                             let took = Node::Str { id: text.id, text: format!(" · {}", took(since, now_ms())) };
@@ -85,6 +87,10 @@ impl PageView {
                             .unwrap_or_else(|| self.inline_of(&text.children, true, cx)),
                         None => self.inline_of(&text.children, text.select, cx),
                     };
+                    if let Some((group, _)) = hovers.filter(|_| self.spin_in_layer.get()) {
+                        let words = ui::hover::hover_words(group, self.hovers.clone(), plain_text(&text.children).into());
+                        return el.child(div().relative().child(div().text_color(gpui::transparent_black()).child(content)).child(words));
+                    }
                     if !in_layer {
                         return el.child(content);
                     }

@@ -38,8 +38,12 @@ impl PageView {
         // The texts it holds find links when it asks, as a Scroll's take its `textScale`.
         let before = LINKED.with(Cell::get);
         LINKED.with(|cell| cell.set(before || stack.links));
+        let outer_place = (stack.markdown || stack.quote).then(|| WRITING.with_borrow(Clone::clone));
+        if outer_place.is_some() {
+            WRITING.with_borrow_mut(|place| place.enter(stack));
+        }
         let group = stack.hover_group.then(|| SharedString::from(format!("page-{}-hover-{}", cx.entity_id(), stack.id)));
-        let outer = group.clone().map(|group| self.hover_group.replace(Some(group)));
+        let outer = group.clone().map(|group| self.hover_group.replace(Some((stack.id, group))));
         let element = finding(stack, || {
             Self::stack_box(stack).map(|el| match stack.enter {
                 true => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
@@ -47,10 +51,15 @@ impl PageView {
             })
         });
         LINKED.with(|cell| cell.set(before));
+        if let Some(outer) = outer_place {
+            WRITING.with_borrow_mut(|place| *place = outer);
+        }
         if let Some(outer) = outer {
             self.hover_group.replace(outer);
         }
-        let element = element.when_some(group, |el, group| el.group(group));
+        let element = element.when_some(group, |el, group| {
+            el.group(group).when(self.spin_in_layer.get(), |el| el.relative().child(ui::hover::hover_area(stack.id, self.hovers.clone())))
+        });
         self.with_context_menu(element, stack, watch, None, cx)
     }
 

@@ -413,6 +413,7 @@ impl PageView {
             spin_in_layer: Cell::new(false),
             hovered_card: None,
             hover_group: RefCell::default(),
+            hovers: Default::default(),
             drawing_card: Cell::new(None),
             found_links: RefCell::default(),
             web_profile,

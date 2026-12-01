@@ -51,7 +51,7 @@ impl PageView {
     pub fn draw_layers_for_shots(&mut self, cx: &mut Context<Self>) {
         use ui::live::Kind;
         // A view of its own for each, as the workspace's are, so a step of one draws it and not the page.
-        self.shot_layers = [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Progress]
+        self.shot_layers = [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress]
             .map(|kind| cx.new(|_| ui::live::Layer::new(kind)))
             .to_vec();
     }

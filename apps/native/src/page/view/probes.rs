@@ -104,6 +104,12 @@ impl PageView {
         self.renders.get()
     }
 
+    /// Which `Stack` with `hoverGroup` the pointer is on.
+    #[cfg(feature = "test-support")]
+    pub fn pointed_at(&self) -> Option<u64> {
+        self.hovers.on()
+    }
+
     /// The `showOnHover` buttons the last render drew hidden.
     #[cfg(feature = "test-support")]
     pub fn hidden_buttons(&self) -> Vec<u64> {

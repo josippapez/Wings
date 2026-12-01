@@ -497,7 +497,8 @@ pub fn list_node(start: u64, items: &[Item], line: impl Fn(&str) -> Node) -> Nod
 /// `source` as a column of blocks.
 pub fn markdown(source: &str) -> Node {
     let blocks = parse_blocks(source, 0);
-    stack().prop("gap", "m").children(gap_above(&blocks, blocks.iter().map(node_of).collect()))
+    // A copy of it is Markdown again.
+    stack().prop("gap", "m").prop("markdown", true).children(gap_above(&blocks, blocks.iter().map(node_of).collect()))
 }
 
 #[cfg(test)]
