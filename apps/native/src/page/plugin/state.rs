@@ -60,6 +60,8 @@ pub struct TabAgent {
     pub name: String,
     /// What it does now, or what it waits for.
     pub summary: Option<String>,
+    /// It shows a prompt that a message could answer, so other agents' messages are refused.
+    pub asking: bool,
     /// The Claude Code session it runs, for Wings' `list_sessions`.
     pub session_id: Option<String>,
     /// The Claude Code account it runs under, by name, `Some(None)` being the default one. `None` while the page hasn't said.

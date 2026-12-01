@@ -622,6 +622,8 @@ fn tab_agent(agent: &serde_json::Value) -> Result<TabAgent, String> {
         state: state.to_owned(),
         name: text("name", 80)?.ok_or("An agent needs a name")?,
         summary: text("summary", 200)?,
+        // A page that doesn't say may show a prompt whenever it needs the user.
+        asking: agent["asking"].as_bool().unwrap_or(state == "blocked"),
         session_id,
         account,
     })

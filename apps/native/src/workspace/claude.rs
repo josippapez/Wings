@@ -365,6 +365,7 @@ impl Workspace {
                     state: super::agent_list::tab_state(&agent.state),
                     name: agent.name,
                     summary: agent.summary,
+                    asking: agent.asking,
                     session_id: agent.session_id,
                     account: agent.account,
                 })
@@ -1295,6 +1296,7 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
             state: AgentState::Working,
             name: "Fix the checkout".into(),
             summary: None,
+            asking: false,
             session_id: Some("s-1".into()),
             account: None,
         }],

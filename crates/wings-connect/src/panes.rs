@@ -58,6 +58,9 @@ pub struct TabRow {
     pub name: String,
     /// What it does now, or what it waits for.
     pub summary: Option<String>,
+    /// It shows a prompt, like a permission card, that text typed into it could answer. One that is `Blocked` without
+    /// it ended its turn with something for the user, and takes messages.
+    pub asking: bool,
     pub session_id: Option<String>,
     /// The Claude Code account it runs under, by name, `Some(None)` being the default one. `None` while the page hasn't said.
     pub account: Option<Option<String>>,
@@ -144,7 +147,7 @@ pub fn tools() -> Vec<Value> {
     let tools = vec![
         json!({
             "name": "list_sessions",
-            "description": format!("List the terminal panes open in Wings, with each one's project, folder, running program and, for a pane running an agent (Claude Code or opencode), its kind, state (working, blocked, done or idle), what it is waiting for, session id and name. thisPane marks the pane you run in. Read one pane's output with read_pane. tabs lists the agents that run in a tab instead of a terminal, like a Claude chat: each one's tabId (send_to_agent takes it as pane_id), project, folder, state, what it does, session id, name and Claude Code account; thisTab marks the one you run in. {CROSS_SESSION}"),
+            "description": format!("List the terminal panes open in Wings, with each one's project, folder, running program and, for a pane running an agent (Claude Code or opencode), its kind, state (working, blocked, done or idle), what it is waiting for, session id and name. thisPane marks the pane you run in. Read one pane's output with read_pane. tabs lists the agents that run in a tab instead of a terminal, like a Claude chat: each one's tabId (send_to_agent takes it as pane_id), project, folder, state, what it is waiting for, what it does, session id, name and Claude Code account; one that is blocked with no waitingFor ended its turn with something for the user, and takes messages; thisTab marks the one you run in. {CROSS_SESSION}"),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
@@ -183,7 +186,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "send_to_agent",
-            "description": format!("Send a message to the coding agent (Claude Code or opencode) running in another Wings pane, or in a Claude chat tab, as if the user typed it into its prompt, for example to hand it a task or ask it something. Wings adds a first line saying which pane or tab it came from, so the agent can answer you with send_to_agent. Wings presses Enter only if the user turned on \"Let agents message each other\" in Wings Settings, Agents; otherwise the message waits in its prompt for the user. Refused for a pane that isn't running an agent, for an agent waiting on a permission prompt, and for your own pane. When it was sent, the reply has a waitCommand: run it with Bash in the background and it exits once that agent finishes its turn, printing where to read its answer. Up to {} KB. {CROSS_SESSION}", MESSAGE_MAX / 1024),
+            "description": format!("Send a message to the coding agent (Claude Code or opencode) running in another Wings pane, or in a Claude chat tab, as if the user typed it into its prompt, for example to hand it a task or ask it something. Wings adds a first line saying which pane or tab it came from, so the agent can answer you with send_to_agent. Wings presses Enter only if the user turned on \"Let agents message each other\" in Wings Settings, Agents; otherwise the message waits in its prompt for the user. Refused for a pane that isn't running an agent, for an agent waiting on a permission prompt (its waitingFor in list_sessions), and for your own pane. When it was sent, the reply has a waitCommand: run it with Bash in the background and it exits once that agent finishes its turn, printing where to read its answer. Up to {} KB. {CROSS_SESSION}", MESSAGE_MAX / 1024),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -582,6 +585,8 @@ fn list_sessions(host: &dyn Host, caller: Option<&str>) -> Value {
         .map(|t| {
             let space = spaces.iter().find(|s| s.id == t.space_id);
             let account = t.account.map(|name| name.unwrap_or_else(|| "default".into()));
+            // Null for one that needs the user but shows no prompt.
+            let waiting_for = t.asking.then(|| t.summary.clone().unwrap_or_else(|| "an answer".into()));
             json!({
                 "tabId": t.id,
                 "project": space.map(|s| s.name.as_str()),
@@ -589,7 +594,7 @@ fn list_sessions(host: &dyn Host, caller: Option<&str>) -> Value {
                 "cwd": t.cwd,
                 "plugin": t.plugin,
                 "title": t.title,
-                "agent": { "state": t.state, "summary": t.summary, "sessionId": t.session_id, "name": t.name, "account": account },
+                "agent": { "state": t.state, "waitingFor": waiting_for, "summary": t.summary, "sessionId": t.session_id, "name": t.name, "account": account },
                 "thisTab": caller == Some(t.id.as_str()),
             })
         })
@@ -598,7 +603,8 @@ fn list_sessions(host: &dyn Host, caller: Option<&str>) -> Value {
 }
 
 /// Types a message into another agent's prompt, with a first line naming the pane it came from. Only an agent: a
-/// plain shell would run the text. Not one waiting on a permission prompt, where the text would answer it.
+/// plain shell would run the text. Not one waiting on a permission prompt, where the text would answer it: one that only
+/// ended its turn with a question to the user takes it.
 fn send_to_agent(host: &dyn Host, caller: Option<&str>, id: &str, message: &str) -> Result<String, String> {
     let message = message.trim();
     if message.is_empty() {
@@ -619,7 +625,7 @@ fn send_to_agent(host: &dyn Host, caller: Option<&str>, id: &str, message: &str)
     // What the agent waits for, the way a sentence after "waiting for" reads.
     let waiting = match tab {
         // A tab's page says it in its own words, like "Asks to use Bash".
-        Some(tab) => (tab.state == AgentState::Blocked).then(|| match &tab.summary {
+        Some(tab) => tab.asking.then(|| match &tab.summary {
             Some(said) => format!("an answer ({said})"),
             None => "an answer".into(),
         }),
@@ -1087,6 +1093,7 @@ mod tests {
             state,
             name: "Fix login".into(),
             summary: (state == AgentState::Blocked).then(|| "Asks to use Bash".into()),
+            asking: state == AgentState::Blocked,
             session_id: Some("s-9".into()),
             account: account.map(|name| name.map(str::to_string)),
         }
@@ -1104,7 +1111,7 @@ mod tests {
         assert_eq!(listed["panes"][0]["thisPane"], false);
         let tabs = listed["tabs"].as_array().unwrap();
         assert_eq!((tabs[0]["tabId"].as_str(), tabs[0]["project"].as_str(), tabs[0]["thisTab"].as_bool()), (Some("tab-4"), Some("app"), Some(true)));
-        assert_eq!(tabs[0]["agent"], json!({ "state": "working", "summary": null, "sessionId": "s-9", "name": "Fix login", "account": "work" }));
+        assert_eq!(tabs[0]["agent"], json!({ "state": "working", "waitingFor": null, "summary": null, "sessionId": "s-9", "name": "Fix login", "account": "work" }));
         assert_eq!((tabs[1]["agent"]["account"].as_str(), tabs[1]["thisTab"].as_bool()), (Some("default"), Some(false)));
         assert!(tabs[2]["agent"]["account"].is_null(), "an account the page hasn't said is unknown");
     }
@@ -1126,6 +1133,11 @@ mod tests {
         assert!(refused.contains("tab tab-5 is waiting for an answer (Asks to use Bash)"), "{refused}");
         assert!(run(&host, "send_to_agent", json!({ "pane_id": "tab-4", "message": "hi" }), Some("tab-4")).unwrap_err().contains("your own"));
         assert_eq!(host.sent.borrow().len(), 1);
+        // One whose turn ended with a question to the user shows no prompt, and takes it.
+        let asked = TabRow { summary: Some("Make the change?".into()), asking: false, ..chat_tab("tab-6", AgentState::Blocked, None) };
+        let ended = Fake { panes: vec![row("p1", "s1", "/r")], tabs: vec![asked], ..Fake::default() };
+        run(&ended, "send_to_agent", json!({ "pane_id": "tab-6", "message": "Which date?" }), Some("p1")).unwrap();
+        assert_eq!(ended.sent.borrow().len(), 1);
         // From a chat tab to a pane, the first line names the tab; with the setting on, the caller can wait for the reply.
         let allowed = Fake { allow_run: true, ..host };
         let reply: Value = serde_json::from_str(&run(&allowed, "send_to_agent", json!({ "pane_id": "p1", "message": "Done." }), Some("tab-4")).unwrap()).unwrap();

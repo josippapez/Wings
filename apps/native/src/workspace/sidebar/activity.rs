@@ -206,7 +206,7 @@ mod tests {
             (id, state, terminal)
         });
         let report = |status: &str| {
-            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: None, session_id: None, account: None })).unwrap();
+            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: None, asking: false, session_id: None, account: None })).unwrap();
             app.run_until_parked();
         };
         report("working");
