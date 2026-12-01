@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.147 · 2026-12-01
+
+- **A copy of formatted text is Markdown** (Claude chat 0.62.0, PR tracker 0.35.7, Issues 0.31.16): bold, code, links, quotes, lists, tables and headings, with the lines between them. Before, only a selection that took in a block of code was. Words inside one piece of code, link or bold word still copy as those words alone.
+- **Messages from other sessions that Claude Code holds back wait for your answer** (Claude chat 0.62.0): a card shows who sent it and what it says, with Deny, Deliver and Always deliver. They expired unseen.
+- **An agent's Browser window closes with its last tab** (Browser 0.10.1): it stayed open, blank, for you to close. Agents are told to put a window back in a tab or close it when they are done.
+- **Pointing at a reply no longer draws the chat again**: 3 ms instead of 60 in a test of 400 replies.
+- **Programs Wings starts no longer hold Chromium's files open.**
+- **A tool update that leaves a program running, or a check that won't end, no longer hangs.**
+
 ## 0.2.146 · 2026-11-30
 
 - **Point at a reply to see when it was done** (Claude chat 0.61.0): the time shows beside its Copy button, with the date on another day, also in a session you open again.
