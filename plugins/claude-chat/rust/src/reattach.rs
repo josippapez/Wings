@@ -29,6 +29,8 @@ fn lasting(line: &Value) -> Option<&str> {
         // The panes a plugin has open, which Claude Code says once: the new page asks for each again.
         "system" if line["subtype"] == "ui_panes" => Some("ui_panes"),
         "system" if line["subtype"] == "background_tasks_changed" => Some("tasks"),
+        // A message held for you waits past the turn, and how it ended takes its place.
+        "system" if line["subtype"] == "peer_message_hold" => line["hold_id"].as_str(),
         "rate_limit_event" => Some("limits"),
         _ => None,
     }
@@ -686,6 +688,20 @@ mod tests {
         assert_eq!(after.items.iter().filter(|item| matches!(item, Item::User(_))).count(), 3);
         assert_eq!(after.items.last(), Some(&Item::Text("4 KB each.".into())));
         assert_eq!(forgot, Some(before.kept.len() as u64 + 3), "Wings may let go of all it kept and heard since");
+    }
+
+    /// A message another session sent was told of in a turn that ended, whose lines Wings let go of, so its card was lost.
+    #[test]
+    fn a_message_held_for_you_is_still_there_until_it_ended() {
+        let hold = |id: &str, state: &str| json!({ "type": "system", "subtype": "peer_message_hold", "state": state, "hold_id": id, "from": "session_ab12", "can_deliver": true, "outcome": "denied" });
+        let mut page = Page { session: Session::default(), track: Track::default(), printed: Vec::new(), note: Value::Null, forgot: 0 };
+        for line in [hold("h1", "held"), hold("h2", "held"), hold("h2", "dropped"), json!({ "type": "result", "subtype": "success", "is_error": false })] {
+            page.hear(line);
+        }
+        assert_eq!(page.forgot, 4, "Wings let go of the lines");
+        let mut after = Session::default();
+        rebuild(&mut after, &[], Note::read(&page.note).as_ref(), &[], false);
+        assert_eq!(after.ops.held.iter().map(|held| held.id.as_str()).collect::<Vec<_>>(), ["h1"]);
     }
 
     #[test]

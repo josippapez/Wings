@@ -421,6 +421,8 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
 fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     // What an MCP server asks you waits at the foot, where Claude's own questions do.
     nodes.extend(crate::elicitation_view::cards(c));
+    // And what another session sent that Claude Code holds back.
+    nodes.extend(crate::held_view::cards(c));
     // A hit usage limit, once the turn that hit it is over.
     nodes.extend(crate::limit_view::card(c));
     nodes.extend(crate::trust::card(c));

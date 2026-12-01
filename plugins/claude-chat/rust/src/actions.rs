@@ -27,6 +27,8 @@ pub struct Ops {
     pub moving: HashSet<String>,
     /// What MCP servers ask you, oldest first, until you answer or Claude Code withdraws it.
     pub elicitations: Vec<Elicitation>,
+    /// The messages from other sessions that Claude Code holds until you answer (`held.rs`), oldest first.
+    pub held: Vec<crate::held::Held>,
 }
 
 impl Ops {

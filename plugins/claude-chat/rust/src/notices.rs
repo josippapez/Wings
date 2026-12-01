@@ -78,6 +78,8 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
         ),
         // Skills and MCP prompts that load mid-chat: the whole list as it is now.
         "commands_changed" if line["commands"].is_array() => session.commands = crate::session::commands(&line["commands"]),
+        // A message from another session that Claude Code holds back until you answer (`held.rs`).
+        "peer_message_hold" => crate::held::hear(session, line),
         "notification" => note(session, text("text").map(str::to_owned)),
         "informational" => note(session, text("content").map(str::to_owned)),
         // A summary of what happened while you were away, which can run to a paragraph.

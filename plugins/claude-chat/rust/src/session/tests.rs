@@ -540,7 +540,7 @@ fn the_opening_input_asks_for_a_start_mode_only_when_given_one() {
     let lines = |mode| Session::opening(mode, None).lines().map(sent).collect::<Vec<_>>();
     assert!(lines(None).iter().all(|line| line["request"]["subtype"] != "set_permission_mode"));
     let asked = lines(Some("auto"));
-    assert_eq!(asked.len(), 8);
+    assert_eq!(asked.len(), 9);
     let last = asked.last().unwrap();
     assert_eq!(last["request_id"], START_MODE);
     assert_eq!(last["request"], json!({ "subtype": "set_permission_mode", "mode": "auto" }));
@@ -2097,4 +2097,14 @@ fn a_report_keeps_when_it_came() {
     session.hear(&json!({ "type": "user", "isMeta": true, "timestamp": "2026-11-30T18:42:10.500Z", "origin": { "handback": true, "handbackReportText": "Done.", "handbackToolUseId": "h1", "from": "a1", "name": "general-purpose" }, "message": { "role": "user", "content": "x" } }));
     assert!(matches!(session.items[0], Item::Report(_)));
     assert_eq!(session.done_at(0), Some(1_796_064_130_500));
+}
+
+/// Claude Code 2.1.333 prints `{"type":"keep_alive"}` (no session id, no uuid) now and then while it waits on background work
+/// with its input closed (measured). It is a heartbeat and says nothing about the session.
+#[test]
+fn a_keep_alive_line_changes_nothing() {
+    let mut session = heard(r#"{"type":"system","subtype":"status","status":"requesting","session_id":"s1"}"#);
+    let before = format!("{session:?}");
+    session.hear(&json!({ "type": "keep_alive" }));
+    assert_eq!(format!("{session:?}"), before);
 }

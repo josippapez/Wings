@@ -198,7 +198,7 @@ pub fn prose_in(scope: &str, said: &str, c: &Chat) -> Node {
     let known = file_links::known(changed, &c.cwd, &c.files);
     let blocks = Cell::new(0);
     // `links` also gives Wings' own links (an issue key) in every text below.
-    stack().prop("gap", "m").prop("links", true).children({
+    stack().prop("gap", "m").prop("markdown", true).prop("links", true).children({
         let parsed = parse_blocks(said, 0);
         let nodes = parsed.iter().map(|block| block_node(block, c, &known, scope, &blocks)).collect();
         wings_plugin::markdown::gap_above(&parsed, nodes)

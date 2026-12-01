@@ -1186,6 +1186,7 @@ impl Session {
         }
         if self.plugins.answered(id, response)
             || self.ops.answered(id, response, &mut self.items)
+            || crate::held::answered(self, id, response)
             || self.answered_rewind(id, response)
             || self.edits.answered(id, response, &self.prompts, &mut self.items)
             || self.answered_task(id, response)
@@ -1633,6 +1634,8 @@ impl Session {
             request(CHECKPOINTS, json!({ "subtype": "apply_flag_settings", "settings": { "env": { "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" } } })),
             // Claude Code's plugins show their status lines, toasts and panes to the chat as a surface of their own.
             crate::mods::attach(),
+            // Messages other sessions send this chat that Claude Code holds back wait for you, not for a deadline.
+            crate::held::opening(),
         ]
         .into_iter()
         .chain(mode)

@@ -47,6 +47,9 @@ mod edits_view;
 mod elicitation;
 #[cfg(feature = "chat")]
 mod elicitation_view;
+mod held;
+#[cfg(feature = "chat")]
+mod held_view;
 mod folds;
 #[cfg(any(feature = "chat", test))]
 mod file_links;
