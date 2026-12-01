@@ -251,6 +251,13 @@ pub fn diff_split() -> Setting<bool> {
     Setting::boolean(DIFF_SPLIT, false)
 }
 
+/// A long line of a reply's code wraps, in every chat. Off, it stays whole and the block scrolls sideways.
+pub const WRAP_CODE: &str = "wrap-code";
+
+pub fn wrap_code() -> Setting<bool> {
+    Setting::boolean(WRAP_CODE, false)
+}
+
 /// The session panel's sections you folded, by key (`view::fold`): one list for every chat, so a section stays as you left
 /// it across chats and restarts. Empty reads as all open.
 pub const PANEL_CLOSED: &str = "panel-closed";

@@ -105,9 +105,17 @@ pub fn block(key: &str, code: &str, language: &str) -> Node {
     block_in(key, code, language, false)
 }
 
-/// `block` for a reply's code, whose long lines stay whole and scroll sideways in place of wrapping.
-pub fn scrolling_block(key: &str, code: &str, language: &str) -> Node {
-    block_in(key, code, language, true)
+/// `block` for a reply's code, whose long lines stay whole and scroll sideways, or with `wrap` go on under their start.
+pub fn reply_block(key: &str, code: &str, language: &str, wrap: bool) -> Node {
+    block_in(key, code, language, !wrap)
+}
+
+/// A line of more characters than this may not fit a block: a narrow tab, or one beside the panel, shows about this many.
+const LONG: usize = 48;
+
+/// Whether `code` as a block shows it may have a line that doesn't fit, which its Wrap button is for.
+pub fn has_long_line(key: &str, code: &str) -> bool {
+    plan(code, is_open(key)).shown.lines().any(|line| line.chars().nth(LONG).is_some())
 }
 
 fn block_in(key: &str, code: &str, language: &str, scroll: bool) -> Node {
@@ -172,6 +180,19 @@ mod tests {
         assert_eq!(plan(&many, false).shown.lines().count(), FOLD_LINES);
         // A block that fits has no row, so it is the one node.
         assert_eq!(block("short", &lines(5), "rust").count(), 1);
+    }
+
+    #[test]
+    fn a_block_has_a_long_line_only_where_it_shows_one() {
+        let long = "x".repeat(LONG + 1);
+        assert!(has_long_line("long", &format!("short\n{long}")));
+        assert!(!has_long_line("fits", &"é".repeat(LONG)), "counted in characters");
+        // Behind the fold, it counts once the block is open.
+        let folded = format!("{}\n{long}", lines(FOLD_LINES + 5));
+        assert!(!has_long_line("folded-long", &folded));
+        toggle("folded-long");
+        assert!(has_long_line("folded-long", &folded));
+        toggle("folded-long");
     }
 
     #[test]

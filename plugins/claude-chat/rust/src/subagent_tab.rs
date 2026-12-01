@@ -110,8 +110,10 @@ fn begin() {
         c.detailed = prefs::detailed().get();
         c.show_thinking = prefs::thinking().get();
         c.text_scale = prefs::scale_of(&prefs::text_size().get());
+        c.wrap_code = prefs::wrap_code().get();
     });
     prefs::text_size().on_change(|size| chat::with(|c| c.text_scale = prefs::scale_of(size)));
+    prefs::wrap_code().on_change(|wrap| chat::with(|c| c.wrap_code = *wrap));
     crate::folds::follow();
     pages::on_names(|names| {
         change(|tab| {

@@ -151,6 +151,8 @@ pub struct Chat {
     pub inset: bool,
     /// Your choice for every chat of showing diffs side by side (`prefs::diff_split`). A narrow tab keeps one column.
     pub diff_split: bool,
+    /// Your choice for every chat of wrapping a reply's long code lines (`prefs::wrap_code`).
+    pub wrap_code: bool,
     /// The session panel's sections you folded, by key (`prefs::panel_closed`), for every chat. All open until you fold one.
     pub panel_closed: Vec<String>,
     /// Your choice for every chat of what lies behind the conversation (`prefs::background`): the page's `backdrop`, the
@@ -177,8 +179,9 @@ pub struct Chat {
     pub branch: Option<String>,
     /// The terminals Claude opened with Wings' `open_pane`, as Wings lists them: shown in the side panel.
     pub terminals: Vec<Terminal>,
-    /// What the sidebar's Agents was last told of this chat: its state, name and what it does.
-    pub(crate) agent: Option<(String, String, Option<String>)>,
+    /// What the sidebar's Agents was last told of this chat: its state, name and what it does, and whether a card of its
+    /// own waits for you (`AgentReport::asking`).
+    pub(crate) agent: Option<(String, String, Option<String>, bool)>,
     /// And the session and account it was told with them, by name (`Some(None)` the default one), for the other Claude
     /// Code sessions that list and message this chat through Wings.
     told: (Option<String>, Option<Option<String>>),
@@ -276,6 +279,7 @@ thread_local! {
         dock_width: None,
         inset: false,
         diff_split: false,
+        wrap_code: false,
         panel_closed: Vec::new(),
         backdrop: None,
         background_hint: false,
@@ -359,6 +363,7 @@ pub fn start() {
         c.side_open = prefs::side_panel().get();
         c.side_rail = prefs::side_rail().get();
         c.diff_split = prefs::diff_split().get();
+        c.wrap_code = prefs::wrap_code().get();
         c.panel_closed = prefs::panel_closed().get();
         c.backdrop = prefs::backdrop(&prefs::background().get());
         c.background_hint = !prefs::background_hint_seen().get();
@@ -369,6 +374,7 @@ pub fn start() {
     prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));
     prefs::side_rail().on_change(|rail| with(|c| c.side_rail = *rail));
     prefs::diff_split().on_change(|split| with(|c| c.diff_split = *split));
+    prefs::wrap_code().on_change(|wrap| with(|c| c.wrap_code = *wrap));
     prefs::panel_closed().on_change(|closed| with(|c| c.panel_closed = closed.clone()));
     prefs::background().on_change(|kind| with(|c| c.backdrop = prefs::backdrop(kind)));
     prefs::background_hint_seen().on_change(|seen| with(|c| c.background_hint = !seen));
@@ -956,9 +962,14 @@ pub(crate) fn report_agent() {
             Item::Ask(ask) if ask.answer.is_none() => Some(ask.tool.clone()),
             _ => None,
         });
-        let (state, summary) = match asking {
-            Some(tool) => ("blocked", Some(format!("Asks to use {tool}"))),
-            None if crate::trust::asks(c) => ("blocked", Some("Asks to trust this folder".to_owned())),
+        let card = match asking {
+            Some(tool) => Some(format!("Asks to use {tool}")),
+            None => crate::trust::asks(c).then(|| "Asks to trust this folder".to_owned()),
+        };
+        // A turn that ended with a question needs you too, but has no card, so other agents may still message it.
+        let asking = card.is_some();
+        let (state, summary) = match card {
+            Some(card) => ("blocked", Some(card)),
             None if c.session.working => ("working", Some(c.doing.0.clone()).filter(|doing| !doing.is_empty())),
             // Claude Code's own summary of how the turn ended (`post_turn_summary`) says whether it needs you.
             None => {
@@ -976,7 +987,7 @@ pub(crate) fn report_agent() {
             c.titled = title.clone();
             title.clone()
         });
-        let agent = (state.to_owned(), title.unwrap_or_else(|| "Claude chat".into()), summary);
+        let agent = (state.to_owned(), title.unwrap_or_else(|| "Claude chat".into()), summary, asking);
         let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()));
         let agent = (c.agent.as_ref() != Some(&agent) || c.told != told).then(|| {
             c.agent = Some(agent.clone());
@@ -985,9 +996,9 @@ pub(crate) fn report_agent() {
         });
         (agent, retitled)
     });
-    if let Some(((state, name, summary), (session, account))) = agent {
+    if let Some(((state, name, summary, asking), (session, account))) = agent {
         let account = account.as_ref().map(Option::as_deref);
-        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), session: session.as_deref(), account };
+        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account };
         drop(host::set_agent_report(Some(report)));
     }
     if let Some(title) = retitled {

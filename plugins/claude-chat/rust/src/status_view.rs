@@ -209,14 +209,31 @@ pub fn copy_button(key: &str, label: &str, c: &Chat, on_click: impl Fn() + 'stat
     button("", "ghost", false, on_click).prop("size", "icon-sm").prop("label", label).prop("title", label).child(icon(24, 2.0, paths).prop("size", 14)).key(key)
 }
 
-/// A code block over a line with its language and a Copy button. `key` names it among the page's blocks.
+/// The button that wraps the long lines of every reply's code, or has them scroll sideways again.
+fn wrap_button(key: &str, c: &Chat) -> Node {
+    let wrap = c.wrap_code;
+    let label = if wrap { "Scroll long lines" } else { "Wrap long lines" };
+    button("", if wrap { "secondary" } else { "ghost" }, false, move || drop(crate::prefs::wrap_code().set(!wrap)))
+        .prop("size", "icon-sm")
+        .prop("label", label)
+        .prop("title", label)
+        .child(icon(24, 2.0, &TEXT_WRAP).prop("size", 14))
+        .key(format!("wrap-{key}"))
+}
+
+/// Lucide's `text-wrap`: lines of text, one turning back under itself.
+const TEXT_WRAP: [&str; 4] = ["m16 16-3 3 3 3", "M3 12h14.5a1 1 0 0 1 0 7H13", "M3 19h6", "M3 5h18"];
+
+/// A code block over a line with its language, a Wrap button where a line may not fit, and a Copy button. `key` names it
+/// among the page's blocks.
 fn copied_block(key: &str, lang: &str, code: &str, c: &Chat, on_copy: impl Fn() + 'static) -> Node {
     let head = row()
         .prop("gap", "s")
         .prop("align", "center")
         .child(stack().prop("grow", true).child(muted(if lang.is_empty() { "text" } else { lang }).prop("size", "small").prop("select", false)))
+        .maybe(crate::code_view::has_long_line(key, code).then(|| wrap_button(key, c)))
         .child(copy_button(key, "Copy this code", c, on_copy));
-    stack().prop("gap", "xs").child(head).child(crate::code_view::scrolling_block(key, code, lang)).key(key)
+    stack().prop("gap", "xs").child(head).child(crate::code_view::reply_block(key, code, lang, c.wrap_code)).key(key)
 }
 
 /// A code block inside a quote, which a reply isn't cut at (`parts`): its Copy button copies `code`.
@@ -377,6 +394,39 @@ mod tests {
         forget_copied("reply-2");
         assert!(label("reply-2").contains("Copy this reply"));
         assert!(!label("reply-2").contains("Copied"));
+    }
+
+    /// A long line could only be read by copying it. Its block's Wrap button wraps every block's, and back.
+    #[test]
+    fn a_block_with_a_long_line_has_a_button_that_wraps_every_blocks_lines_and_back() {
+        use wings_plugin::ui;
+        fn find(tree: &serde_json::Value, is: &dyn Fn(&serde_json::Value) -> bool, found: &mut Vec<serde_json::Value>) {
+            if is(tree) {
+                found.push(tree["props"].clone());
+            }
+            tree.as_array().or_else(|| tree["children"].as_array()).into_iter().flatten().for_each(|child| find(child, is, found));
+        }
+        // As `chat::start` follows the choice.
+        crate::prefs::wrap_code().on_change(|wrap| chat::with(|c| c.wrap_code = *wrap));
+        let said = format!("Run:\n\n```sh\necho {}\n```\n\n> Then:\n>\n> ```sh\n> pnpm test\n> ```\n", "long ".repeat(20));
+        let drawn = || {
+            let (tree, handlers) = ui::export(vec![chat::with(|c| reply(0, &said, c))]);
+            let (mut buttons, mut blocks) = (Vec::new(), Vec::new());
+            find(&tree, &|node| node["props"]["label"].as_str().is_some_and(|label| label.ends_with("long lines")), &mut buttons);
+            find(&tree, &|node| node["type"] == "Code", &mut blocks);
+            (buttons, blocks.iter().map(|block| block["scroll"] == true).collect::<Vec<_>>(), handlers)
+        };
+        let (buttons, scrolls, handlers) = drawn();
+        assert_eq!(scrolls, [true, true]);
+        assert_eq!(buttons.len(), 1, "only over the block that has one: {buttons:?}");
+        assert_eq!(buttons[0]["label"], "Wrap long lines");
+        assert!(handlers.call(buttons[0]["onClick"].as_str().unwrap(), &serde_json::Value::Null));
+        let (buttons, scrolls, handlers) = drawn();
+        assert_eq!(scrolls, [false, false], "every block wraps");
+        assert_eq!(buttons[0]["label"], "Scroll long lines");
+        assert!(handlers.call(buttons[0]["onClick"].as_str().unwrap(), &serde_json::Value::Null));
+        assert_eq!(drawn().1, [true, true]);
+        chat::with(|c| c.wrap_code = false);
     }
 
     /// Code in a quote had no Copy button.

@@ -261,6 +261,48 @@ fn a_new_chat_while_idle_starts_here_and_opens_no_tab() {
     assert!(opened.borrow().is_empty());
 }
 
+/// A turn that ended with a question needs you as a permission card does, but only the card keeps other agents' messages out.
+#[test]
+fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
+    use crate::session::Item;
+    let told = Rc::new(RefCell::new(Value::Null));
+    let kept = told.clone();
+    host::testing::answer(move |method, params| {
+        if method == "setAgent" {
+            *kept.borrow_mut() = params["agent"].clone();
+        }
+        Ok(Value::Null)
+    });
+    running(false);
+    let reported = || {
+        super::report_agent();
+        wings_plugin::task::block_on(async {});
+        (told.borrow()["state"].clone(), told.borrow()["summary"].clone(), told.borrow()["asking"].clone())
+    };
+    with(|c| {
+        c.session.items = vec![Item::Text("Make the change?".into())];
+        c.session.naming.heard(&json!({ "type": "system", "subtype": "post_turn_summary", "status_category": "blocked", "status_detail": "", "needs_action": "Make the change?" }));
+    });
+    assert_eq!(reported(), (json!("blocked"), json!("Make the change?"), json!(false)));
+    with(|c| {
+        c.session.working = true;
+        c.session.items.push(Item::Ask(crate::session::Ask {
+            request: "r1".into(),
+            tool: "Bash".into(),
+            summary: String::new(),
+            detail: String::new(),
+            cut_short: false,
+            reason: None,
+            suggestions: Vec::new(),
+            input: Value::Null,
+            preview: Default::default(),
+            answer: None,
+        }));
+    });
+    assert_eq!(reported(), (json!("blocked"), json!("Asks to use Bash"), json!(true)));
+    with(|c| c.session.items.clear());
+}
+
 #[test]
 fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wings_says_so() {
     use super::take_agent_message;

@@ -1228,7 +1228,9 @@ esac"##,
         ("login-ends", login_ends(6), None, None, "Your Claude login ends between"),
         ("login-ends-soon", login_ends(2), None, None, "can end any time until"),
         // A reply that quotes a draft with code in it: the code is a card with its own Copy button, as outside a quote.
-        ("quoted-code", quoted_code, None, None, "Paste this"),
+        ("quoted-code", quoted_code.clone(), None, None, "Paste this"),
+        // With the lines of every block wrapped, its Wrap button lit (`wrapped_host`).
+        ("code-wrapped", quoted_code, None, None, "Paste this"),
         // Two bookmarks the session kept (`bookmarks_host`): the panel's section lists them, and their buttons are lit.
         ("bookmarks", worked.clone(), None, None, "Bookmarks · 2"),
         ("work", worked, None, None, "Worked for 1m 23s"),
@@ -1506,6 +1508,7 @@ esac"##,
     }]);
     // Large text: the conversation's text a fifth bigger.
     let large = host_over("fixture-storage-claude-chat-large", &[("text-size", json!("large"))]);
+    let wrapped_host = host_over("fixture-storage-claude-chat-wrapped", &[("wrap-code", json!(true))]);
     // The Thinking view mode: what Claude thought shows open, with the calls still folded. (Verbose is `detailed` above.)
     let thinking_host = host_over("fixture-storage-claude-chat-thinking", &[("show-thinking", json!(true))]);
     // Two bookmarks of the `worked` session's messages, by where they were and how they start, as a restart reads them.
@@ -1575,6 +1578,7 @@ esac"##,
         let host = match name {
             "detailed" | "read-ts" | "picture-verbose" => &detailed,
             "large-text" => &large,
+            "code-wrapped" => &wrapped_host,
             "picture-folded-off" => &reads_off,
             "terminal-open" => &panes_host,
             "claude-update" | "claude-updated" => &update_host,

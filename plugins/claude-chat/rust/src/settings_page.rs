@@ -302,6 +302,11 @@ fn choices() -> Node {
                         chips("Diff layout", &[("one", "One column"), ("split", "Side by side")], if split { "split" } else { "one" }, |layout| drop(prefs::diff_split().set(layout == "split"))),
                     ),
                     setting(
+                        "Long lines in code",
+                        "How a code block in a reply shows a line longer than it is wide, in every chat.",
+                        chips("Long lines in code", &[("scroll", "Scroll"), ("wrap", "Wrap")], if prefs::wrap_code().get() { "wrap" } else { "scroll" }, |lines| drop(prefs::wrap_code().set(lines == "wrap"))),
+                    ),
+                    setting(
                         "Text size",
                         "The size of the text in the conversation, in every chat.",
                         chips("Text size", &prefs::TEXT_SIZES, &prefs::text_size().get(), |size| drop(prefs::text_size().set(size.to_owned()))),
