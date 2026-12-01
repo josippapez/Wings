@@ -14,7 +14,7 @@ use super::{
 use crate::{
     installed::fixture::Data,
     page::runtime::fake::{self, Cx, Hear, idle},
-    web::{Heard, State, testing::{Did, record, record_engines}},
+    web::{Heard, Profile, Spec, State, testing::{Did, record, record_engines}},
 };
 
 /// A page that is a `WebView` filling it, and a `Dialog` over it with `dialog`, which saves what its web view tells it.
@@ -597,6 +597,43 @@ fn an_agents_shown_tab_stays_live_while_its_wings_tab_is_in_the_background() {
     until(&app, &mut window, "the view was never kept live", |_| did.borrow()[before..].contains(&Did::Live(frame.unwrap())));
     settle(&app, &mut window);
     assert!(!did.borrow()[before..].contains(&Did::Placed(None)), "not put away: {:?}", &did.borrow()[before..]);
+}
+
+/// An agent's page put back into a tab was made in the window it was put back from when that one drew before the tab did,
+/// and stayed black once that window closed. A page's web view is made in the window that holds the page, whichever draws.
+#[test]
+fn a_live_page_is_made_in_the_window_that_holds_it_whichever_draws_first() {
+    let data = Data::temp();
+    let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "opens": ["tab", "window"], "multiple": true }]);
+    data.install_script("browser", json!({ "permissions": { "webView": true }, "contributes": { "views": views } }), &idle("main"), &[("web", &idle("web"))], "browser-scope");
+    let (_app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let (in_main, _) = record(window.update(|_, window, _| window.window_handle().window_id()));
+    window.update(|w, _, cx| w.open_plugin_window("browser", "web", None, None, cx).map(|_| ())).unwrap();
+    let handle = window.read(|w, _| *w.plugin_ui.windows.values().next().unwrap());
+    let (in_popped, _) = record(handle.window_id());
+    let popped_page = window.read(|_, cx| handle.read(cx).unwrap().page_id());
+    let agents = |page, name: &'static str| {
+        let profile = Profile { plugin: name.into(), scope: "s".into(), dir: "/unused".into() };
+        let spec = Spec { name: name.into(), url: None, keep_data: true, commands: Vec::new(), hidden: true, live: true, popup: None, popups: false, downloads: false };
+        let (told, _) = async_channel::unbounded();
+        crate::web::update(page, &profile, &[spec], &told, false, &mut || false);
+    };
+    let made_in = |did: &std::cell::RefCell<Vec<Did>>| did.borrow().iter().filter_map(|did| match did {
+        Did::Made { name, .. } => name.clone(),
+        _ => None,
+    }).collect::<Vec<_>>();
+    // A page of a tab, with the other window drawing first.
+    let tab_page = gpui::EntityId::from(u64::MAX >> 1);
+    agents(tab_page, "tab");
+    window.update(|_, _, cx| handle.update(cx, |_, window, cx| crate::web::place(window, cx)).unwrap());
+    window.update(|_, window, cx| crate::web::place(window, cx));
+    assert_eq!((made_in(&in_popped), made_in(&in_main)), (vec![], vec!["tab".to_owned()]));
+    // A page of the other window, with the main one drawing first.
+    agents(popped_page, "popped");
+    window.update(|_, window, cx| crate::web::place(window, cx));
+    window.update(|_, _, cx| handle.update(cx, |_, window, cx| crate::web::place(window, cx)).unwrap());
+    assert_eq!((made_in(&in_popped), made_in(&in_main)), (vec!["popped".to_owned()], vec!["tab".to_owned()]));
+    crate::web::forget_page(tab_page);
 }
 
 /// A page whose view `main` shows the windows it opens as views of their own: the first window it hears of becomes the

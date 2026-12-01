@@ -441,6 +441,7 @@ impl PageView {
         cx.on_release(move |_, _| {
             ui::forget_view(id);
             crate::web::forget_page(id);
+            crate::web::leave_window(id);
         })
         .detach();
         view

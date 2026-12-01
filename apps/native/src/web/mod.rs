@@ -34,9 +34,9 @@ pub mod mac;
 pub mod chromium;
 
 #[cfg(feature = "ui")]
-pub use views::{Auth, Certificate, Extension, Found, Heard, Spec, State, Tell, Told, claim, claimed_by, forget_page, key_from, shown, slot, sync, take_key_from, update};
+pub use views::{Auth, Certificate, Extension, Found, Heard, Spec, State, Tell, Told, claim, claimed_by, forget_page, in_window, key_from, leave_window, shown, slot, sync, take_key_from, update};
 #[cfg(all(test, feature = "test-support"))]
-pub(crate) use views::testing;
+pub(crate) use views::{place, testing};
 
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub use mac::host_natively;

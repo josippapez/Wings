@@ -52,6 +52,11 @@ impl Render for PluginViewWindow {
 }
 
 impl PluginViewWindow {
+    #[cfg(test)]
+    pub(super) fn page_id(&self) -> gpui::EntityId {
+        self.page.entity_id()
+    }
+
     /// Loads the page from `host`, the plugin's next run after an update or restart, in place of the run `old` it
     /// showed: the window stays open.
     pub(super) fn reload(
@@ -279,6 +284,7 @@ impl Workspace {
                         let page = cx.new(|cx| {
                             PageView::in_plugin_window_with(&host, window_id, &source, args.as_ref(), frame_state, cx)
                         });
+                        crate::web::in_window(page.entity_id(), window.window_handle().window_id());
                         for registered in &windows {
                             registered.set_active(window.is_window_active());
                         }

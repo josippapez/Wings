@@ -400,6 +400,8 @@ const WAITING_MOST: usize = 8;
 
 thread_local! {
     static VIEWS: RefCell<HashMap<(EntityId, SharedString), Entry>> = RefCell::default();
+    /// The pages with a window of their own (`in_window`): every other page is the main window's.
+    static OWN_WINDOWS: RefCell<HashMap<EntityId, WindowId>> = RefCell::default();
     static MAKERS: RefCell<HashMap<WindowId, Rc<dyn Maker>>> = RefCell::default();
     static WAITING: RefCell<Vec<Waiting>> = RefCell::default();
     static NEXT_POPUP: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
@@ -559,6 +561,16 @@ pub fn claimed_by(page: EntityId) -> Vec<(crate::page::tree::Shortcut, bool)> {
     CLAIMS.with_borrow(|claims| claims.get(&page).cloned().unwrap_or_default())
 }
 
+/// The page `page` is the window `id`'s own, so its web views are made there, and no other page's are.
+pub fn in_window(page: EntityId, id: WindowId) {
+    OWN_WINDOWS.with_borrow_mut(|own| own.insert(page, id));
+}
+
+/// The window of the page `page`'s own is gone, with the page.
+pub fn leave_window(page: EntityId) {
+    OWN_WINDOWS.with_borrow_mut(|own| own.remove(&page));
+}
+
 /// The page `page` is gone: its web views end, and the popups that waited for it.
 pub fn forget_page(page: EntityId) {
     claim(page, Vec::new());
@@ -604,6 +616,10 @@ pub fn sync(window: &Window) -> impl IntoElement {
 pub fn place(window: &Window, _: &App) {
     let id = window.window_handle().window_id();
     let maker = MAKERS.with_borrow(|makers| makers.get(&id).cloned());
+    // A view that is kept live before its page drew a place for it is made by the first draw of any window: an agent's
+    // page put back in a tab was made in the window it came from, and went black as that closed.
+    let own = OWN_WINDOWS.with_borrow(Clone::clone);
+    let has_page = own.values().any(|window| *window == id);
     let places = slots::shown(id, LAYER);
     // Every overlay is a hole in a page whose engine can show through it, and a dialog's backdrop dims it; one that takes
     // clicks hides a page whose engine can't, and a tooltip leaves that one as it is, as hiding it for a tooltip made it
@@ -633,7 +649,11 @@ pub fn place(window: &Window, _: &App) {
         // A page never shown yet (an agent opened it while the person looked elsewhere) has the window's size.
         let window_frame = Bounds::new(gpui::point(gpui::px(0.0), gpui::px(0.0)), window.viewport_size());
         for ((page, name), entry) in views.iter_mut() {
-            if entry.window.is_some_and(|window| window != id) {
+            let elsewhere = match own.get(page) {
+                Some(window) => *window != id,
+                None => has_page,
+            };
+            if elsewhere || entry.window.is_some_and(|window| window != id) {
                 continue;
             }
             let slot = places
