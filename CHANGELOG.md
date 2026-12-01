@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.149 · 2026-12-01
+
+- **Long lines in a code block scroll sideways**, with a thin bar under them: they were cut off at the block's edge. A swipe sideways no longer moves the chat up or down, and scrolling over a wide table no longer moves it sideways.
+- **Wrap long lines in code** (Claude chat 0.63.0): a Wrap button by a block's Copy button, or Settings, Claude chat, Appearance, for every chat.
+- **An agent's Browser page put back in a tab shows**: it could stay black, with the page still drawn for the window that had closed.
+- **Agents can message a chat whose last message asks you something** (Claude chat 0.63.0): Wings refused it as if a permission card were open. A chat with a card open still takes no message.
+
 ## 0.2.148 · 2026-12-01
 
 - **Changes side by side**: the button by Wrap in a sidebar's diff sets the old lines beside the new ones, and stays as you left it.
