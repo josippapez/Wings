@@ -304,6 +304,11 @@ impl Viewer {
         self.coloring = Some((index, diff, task));
     }
 
+    /// The bytes of a changed line that changed, none until they are worked out.
+    pub(super) fn changed(&self, file: usize, hunk: usize, line: usize) -> &[Range<usize>] {
+        self.colors.get(&file).and_then(|file| file.get(hunk)?.get(line)).map_or(&[], |colors| &colors.changed)
+    }
+
     /// A line's colours on its old side or its new one, or none until they come.
     pub(super) fn spans(&self, hunk: usize, line: usize, old: bool) -> &[Span] {
         self.colors

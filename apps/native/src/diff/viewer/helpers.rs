@@ -21,9 +21,32 @@ pub(super) fn no_lines(file: &super::super::patch::DiffFile) -> &'static str {
 /// A line's mark, the mark's colour and the line's background.
 pub(super) fn colors(kind: DiffLineKind) -> (&'static str, u32, u32) {
     match kind {
-        DiffLineKind::Added => ("+", theme::done(), 0x7dd3a712),
-        DiffLineKind::Deleted => ("-", theme::danger(), 0xf2786a12),
+        DiffLineKind::Added => ("+", theme::done(), 0x7dd3a71a),
+        DiffLineKind::Deleted => ("-", theme::danger(), 0xf2786a1a),
         DiffLineKind::Context => (" ", theme::foreground(), 0),
+    }
+}
+
+/// The ground of a changed line's words that changed.
+pub(super) fn word_mark(kind: DiffLineKind) -> u32 {
+    match kind {
+        DiffLineKind::Deleted => 0xf2786a5c,
+        _ => 0x7dd3a74d,
+    }
+}
+
+/// A syntax colour on a changed word's ground: the greys of comments and punctuation are too dim there.
+pub(super) fn on_mark(color: u32) -> u32 {
+    let dim = color.to_be_bytes()[1..].iter().all(|channel| *channel < 0x90);
+    if dim { 0xd4d4d4 } else { color }
+}
+
+/// The colour of a changed line's number, the muted one else.
+pub(super) fn number_color(kind: DiffLineKind) -> u32 {
+    match kind {
+        DiffLineKind::Added => theme::done(),
+        DiffLineKind::Deleted => theme::danger(),
+        DiffLineKind::Context => theme::muted_foreground(),
     }
 }
 

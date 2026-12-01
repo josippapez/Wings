@@ -64,6 +64,7 @@ fn the_new_settings_are_saved_and_come_back() {
                     };
                     prefs.diff_wrap = true;
                     prefs.diff_tree = true;
+                    prefs.diff_split = true;
                     prefs.diff_dock_files = false;
                     prefs.terminal_server = Some(false);
                 },
@@ -111,6 +112,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 seen_plugins: Vec::new(),
                 diff_wrap: true,
                 diff_tree: true,
+                diff_split: true,
                 diff_dock_files: false,
                 global_hotkey: Default::default(),
                 terminal_server: Some(false),

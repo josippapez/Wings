@@ -235,8 +235,10 @@ fn main() {
         }
     }
     let files = files_patch();
-    for stacked in [false, true] {
-        let what = if stacked {
+    for (stacked, split) in [(false, false), (true, false), (true, true)] {
+        let what = if split {
+            "20 files stacked, side by side"
+        } else if stacked {
             "20 files stacked"
         } else {
             "20 files, one at a time"
@@ -245,6 +247,7 @@ fn main() {
         bench(&mut cx, &host, what, payload, move |viewer, cx| {
             viewer.set_split(false, cx);
             viewer.set_stacked(stacked, cx);
+            viewer.set_stack_split(split, cx);
         });
     }
 }

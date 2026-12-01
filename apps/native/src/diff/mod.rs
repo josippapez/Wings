@@ -7,6 +7,7 @@ pub mod rows;
 pub mod stack;
 #[cfg(feature = "ui")]
 pub mod viewer;
+mod words;
 pub mod worktree;
 
 use serde_json::Value;

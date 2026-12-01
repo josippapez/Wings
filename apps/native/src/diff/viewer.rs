@@ -36,6 +36,7 @@ use gpui::{
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    ops::Range,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -48,6 +49,8 @@ pub enum Event {
         wrap: bool,
         tree: bool,
     },
+    /// The stack's Side by side was switched, for the app to keep.
+    SideBySide(bool),
     /// Expand (true) or Dock beside the tab (false) was pressed.
     Expand(bool),
     /// The docked file list was shown or hidden, for the app to keep, as the desktop's `wings.diff.dockFiles`.

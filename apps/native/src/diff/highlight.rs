@@ -36,9 +36,11 @@ pub struct Span {
 pub struct LineColors {
     pub old: Vec<Span>,
     pub new: Vec<Span>,
+    /// The bytes of a changed line that changed, where it is the line beside it with other words (`words`).
+    pub changed: Vec<Range<usize>>,
 }
 
-/// Each line's colours, by hunk and line, as `DiffFile::hunks`. Empty for a file in a language with no grammar.
+/// Each line's colours, by hunk and line, as `DiffFile::hunks`. Empty for a file with none.
 pub type FileColors = Vec<Vec<LineColors>>;
 
 /// The grammar @pierre/diffs would pick for the file at `path`, by syntect's name for it, or None for plain text.
@@ -251,9 +253,23 @@ fn theme() -> Theme {
     }
 }
 
-/// The colours of each line of `file`, or none when its language has no grammar or a side has more than `MAX_LINES`.
-/// Slow on a big file: run it off the window's thread.
+/// The colours of each line of `file`, and which of its words changed, or no lines when it has neither. Slow on a big
+/// file: run it off the window's thread.
 pub fn file_colors(file: &DiffFile) -> FileColors {
+    let changed = super::words::changed(&file.hunks);
+    let mut colors = syntax_colors(file);
+    if colors.is_empty() && changed.iter().flatten().any(|words| !words.is_empty()) {
+        colors = file.hunks.iter().map(|hunk| vec![LineColors::default(); hunk.lines.len()]).collect();
+    }
+    for (colors, words) in colors.iter_mut().flatten().zip(changed.into_iter().flatten()) {
+        colors.changed = words;
+    }
+    colors
+}
+
+/// The syntax colours of each line of `file`, or none when its language has no grammar or a side has more than
+/// `MAX_LINES`.
+fn syntax_colors(file: &DiffFile) -> FileColors {
     let path = file
         .new_path
         .as_deref()

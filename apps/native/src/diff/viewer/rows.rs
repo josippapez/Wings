@@ -50,9 +50,9 @@ impl Viewer {
                         .min_w_0()
                         .flex()
                         .overflow_hidden()
-                        .child(self.code_text(line, spans, self.split_x))
+                        .child(self.code_text(line, spans, self.changed(self.selected, h, l), self.split_x))
                 } else {
-                    self.code_text(line, spans, px(0.0))
+                    self.code_text(line, spans, self.changed(self.selected, h, l), px(0.0))
                 };
                 let add = self.add_comment_button(
                     index,
@@ -63,8 +63,8 @@ impl Viewer {
                 row.bg(rgba(bg))
                     .text_color(rgb(color))
                     .children(add)
-                    .child(number(line.old_line))
-                    .child(number(line.new_line))
+                    .child(number(line.old_line).text_color(rgb(number_color(line.kind))))
+                    .child(number(line.new_line).text_color(rgb(number_color(line.kind))))
                     .child(div().w(px(22.0)).flex_none().child(mark))
                     .child(text)
                     .into_any_element()
@@ -72,7 +72,7 @@ impl Viewer {
             CodeRow::Split { hunk, left, right } => {
                 let lines = &file.hunks[hunk].lines;
                 let side =
-                    |at: Option<usize>, old| at.map(|l| (&lines[l], self.spans(hunk, l, old)));
+                    |at: Option<usize>, old| at.map(|l| (&lines[l], self.spans(hunk, l, old), self.changed(self.selected, hunk, l)));
                 let add = |at: Option<usize>, old, cx: &mut Context<Self>| {
                     at.and_then(|l| self.add_comment_button(index, (hunk, l), old, cx))
                 };
@@ -89,41 +89,46 @@ impl Viewer {
     /// One column of a side-by-side row: the old file's line on the left, the new one's on the right.
     pub(super) fn split_side(
         &self,
-        line: Option<(&DiffLine, &[Span])>,
+        line: Option<(&DiffLine, &[Span], &[Range<usize>])>,
         old: bool,
         add: Option<AnyElement>,
     ) -> Div {
         let side = div().flex_1().min_w_0().relative().flex().overflow_hidden();
-        let Some((line, spans)) = line else {
+        let Some((line, spans, changed)) = line else {
             return side;
         };
         let (mark, color, bg) = colors(line.kind);
         side.bg(rgba(bg))
             .text_color(rgb(color))
             .children(add)
-            .child(number(if old { line.old_line } else { line.new_line }))
+            .child(number(if old { line.old_line } else { line.new_line }).text_color(rgb(number_color(line.kind))))
             .child(div().w(px(22.0)).flex_none().child(mark))
-            .child(self.code_text(line, spans, self.split_x))
+            .child(self.code_text(line, spans, changed, self.split_x))
     }
 
     /// A line's text in its syntax colours, moved left by `shift` when unwrapped side by side. As on the desktop, a
     /// changed line keeps its colours on its green or red background.
-    pub(super) fn code_text(&self, line: &DiffLine, spans: &[Span], shift: Pixels) -> Div {
-        self.styled_code(&line.text, line.missing_newline, spans, shift)
+    pub(super) fn code_text(&self, line: &DiffLine, spans: &[Span], changed: &[Range<usize>], shift: Pixels) -> Div {
+        self.styled_code(&line.text, line.missing_newline, spans, (changed, word_mark(line.kind)), shift)
     }
 
-    /// `code_text` for any text: a hunk's line, or one an open fold shows.
-    pub(super) fn styled_code(&self, text: &str, missing_newline: bool, spans: &[Span], shift: Pixels) -> Div {
-        let mut start = 0;
-        let highlights = spans.iter().map(|span| {
-            let range = start..span.end;
-            start = span.end;
+    /// `code_text` for any text: a hunk's line, or one an open fold shows. The words `changed` are on their colour's ground.
+    pub(super) fn styled_code(&self, text: &str, missing_newline: bool, spans: &[Span], (changed, ground): (&[Range<usize>], u32), shift: Pixels) -> Div {
+        // Where a colour or a changed word starts or ends, so no stretch overlaps another, as `StyledText` takes them.
+        let mut cuts: Vec<usize> = spans.iter().map(|span| span.end).chain(changed.iter().flat_map(|words| [words.start, words.end])).collect();
+        cuts.push(0);
+        cuts.sort_unstable();
+        cuts.dedup();
+        let highlights = cuts.windows(2).map(|cut| {
+            let span = spans.get(spans.partition_point(|span| span.end <= cut[0]));
+            let marked = changed.iter().any(|words| words.start <= cut[0] && cut[1] <= words.end);
             let style = HighlightStyle {
-                color: Some(rgb(span.color).into()),
-                font_style: span.italic.then_some(gpui::FontStyle::Italic),
+                color: span.map(|span| rgb(if marked { on_mark(span.color) } else { span.color }).into()),
+                font_style: span.filter(|span| span.italic).map(|_| gpui::FontStyle::Italic),
+                background_color: marked.then(|| rgba(ground).into()),
                 ..HighlightStyle::default()
             };
-            (range, style)
+            (cut[0]..cut[1], style)
         });
         let text = format!(
             "{}{}",

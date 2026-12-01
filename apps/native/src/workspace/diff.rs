@@ -123,7 +123,7 @@ impl Workspace {
         dock.expanded = false;
         let can_dock = dock.tab.is_some() && dock.fits;
         let prefs = &self.prefs;
-        let (wrap, tree, files) = (prefs.diff_wrap, prefs.diff_tree, prefs.diff_dock_files);
+        let (wrap, tree, files, split) = (prefs.diff_wrap, prefs.diff_tree, prefs.diff_dock_files, prefs.diff_split);
         let editor = self
             .default_editor()
             .map(|editor| SharedString::from(editor.name.clone()));
@@ -134,6 +134,7 @@ impl Workspace {
             viewer.set_dock(can_dock || in_sidebar, can_dock, cx);
             viewer.set_back(in_sidebar, cx);
             // In a sidebar's place it shows every file in one scroll, as the sidebar lists them.
+            viewer.set_stack_split(split, cx);
             viewer.set_stacked(in_sidebar, cx);
             viewer.set_editor(editor, cx);
             viewer
@@ -147,6 +148,7 @@ impl Workspace {
                 },
                 cx,
             ),
+            Event::SideBySide(split) => this.set_prefs(|prefs| prefs.diff_split = *split, cx),
             Event::Expand(expanded) => this.expand_diff(*expanded, window, cx),
             Event::DockFiles(shown) => this.set_prefs(|prefs| prefs.diff_dock_files = *shown, cx),
             Event::OpenInEditor { path, line } => this.open_diff_file(path.clone(), *line, cx),

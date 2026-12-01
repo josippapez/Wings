@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use super::{
     patch::{DiffFile, DiffHunk, DiffLine, DiffLineKind, DiffStatus},
-    rows::file_path,
+    rows::{file_path, split_lines},
 };
 
 /// A run of unchanged lines the patch leaves out. `hunk` is the hunk it comes before, or the number of hunks for the run
@@ -32,6 +32,8 @@ pub enum StackRow {
     Unchanged { file: usize, fold: usize, line: usize },
     /// A line of one of the file's hunks.
     Line { file: usize, hunk: usize, line: usize },
+    /// A row of a hunk side by side: its old line and its new one, by their places in the hunk (`rows::split_lines`).
+    Split { file: usize, hunk: usize, left: Option<usize>, right: Option<usize> },
     /// The space after a file, before the next one's header.
     Gap(usize),
 }
@@ -40,7 +42,7 @@ impl StackRow {
     pub fn file(self) -> usize {
         match self {
             Self::Header(file) | Self::Note(file) | Self::Gap(file) => file,
-            Self::Fold { file, .. } | Self::Unchanged { file, .. } | Self::Line { file, .. } => file,
+            Self::Fold { file, .. } | Self::Unchanged { file, .. } | Self::Line { file, .. } | Self::Split { file, .. } => file,
         }
     }
 }
@@ -142,11 +144,13 @@ pub fn fold_lines(file: usize, fold: usize, len: usize) -> impl Iterator<Item = 
 }
 
 /// The stack's rows: each file's header, then its folds and hunk lines in order, with a fold in `open` (by file and its
-/// place in the file's folds) as its lines, and a gap before the next file. A file with no lines to show gets a note.
+/// place in the file's folds) as its lines, and a gap before the next file. A file with no lines to show gets a note. `split`
+/// sets the hunks' old and new lines side by side.
 pub fn rows(
     files: &[DiffFile],
     folds: &[Vec<Fold>],
     open: &HashSet<(usize, usize)>,
+    split: bool,
 ) -> Vec<StackRow> {
     let mut rows = Vec::new();
     for (f, file) in files.iter().enumerate() {
@@ -173,6 +177,11 @@ pub fn rows(
         };
         for (h, hunk) in file.hunks.iter().enumerate() {
             push_folds(&mut rows, h);
+            if split {
+                let pairs = split_lines(&hunk.lines).into_iter();
+                rows.extend(pairs.map(|(left, right)| StackRow::Split { file: f, hunk: h, left, right }));
+                continue;
+            }
             rows.extend((0..hunk.lines.len()).map(|line| StackRow::Line {
                 file: f,
                 hunk: h,
@@ -240,6 +249,10 @@ pub fn key(row: StackRow, files: &[DiffFile], folds: &[Vec<Fold>]) -> RowKey {
             true,
             fold_at(folds, file, fold).map_or(0, |fold| fold.old_start + line),
         ),
+        StackRow::Split { file, hunk, left, right } => match left.or(right) {
+            Some(line) => key(StackRow::Line { file, hunk, line }, files, folds),
+            None => RowKey::Header(path(file)),
+        },
         StackRow::Line { file, hunk, line } => {
             let found = files
                 .get(file)
@@ -271,7 +284,13 @@ pub fn find(
         .iter()
         .position(|row| matches!(row, StackRow::Header(_)))
         .map_or(rows.len(), |after| start + 1 + after);
-    let exact = (start..end).find(|&at| self::key(rows[at], files, folds) == *key);
+    let exact = (start..end).find(|&at| match rows[at] {
+        // Side by side, a row is its added line as well as the removed one beside it.
+        StackRow::Split { file, hunk, left, right } => {
+            [left, right].into_iter().flatten().any(|line| self::key(StackRow::Line { file, hunk, line }, files, folds) == *key)
+        }
+        row => self::key(row, files, folds) == *key,
+    });
     Some(exact.map_or((start, false), |at| (at, true)))
 }
 
@@ -285,6 +304,9 @@ pub fn line_row(
     old: bool,
 ) -> Option<usize> {
     rows.iter().position(|row| match *row {
+        StackRow::Split { file: f, hunk, left, right } if f == file => (if old { left } else { right })
+            .and_then(|line| files[f].hunks.get(hunk)?.lines.get(line))
+            .is_some_and(|line| (if old { line.old_line } else { line.new_line }) == Some(number)),
         StackRow::Line {
             file: f,
             hunk,
@@ -347,7 +369,7 @@ mod tests {
     fn each_file_gets_a_header_its_folds_and_lines_and_a_gap_before_the_next() {
         let diff = parse_patch(PATCH).unwrap();
         let folds: Vec<_> = diff.files.iter().map(|f| folds(f, Some(30))).collect();
-        let rows = rows(&diff.files, &folds, &HashSet::new());
+        let rows = rows(&diff.files, &folds, &HashSet::new(), false);
         let line = |hunk, line| StackRow::Line { file: 0, hunk, line };
         let closed = |fold| StackRow::Fold { file: 0, fold };
         assert_eq!(
@@ -378,10 +400,27 @@ mod tests {
     }
 
     #[test]
+    fn side_by_side_a_row_is_found_by_its_old_line_and_its_new_one() {
+        let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n";
+        let diff = parse_patch(patch).unwrap();
+        let folds = vec![folds(&diff.files[0], None)];
+        let one = rows(&diff.files, &folds, &HashSet::new(), false);
+        let two = rows(&diff.files, &folds, &HashSet::new(), true);
+        let split = |left, right| StackRow::Split { file: 0, hunk: 0, left: Some(left), right: Some(right) };
+        assert_eq!(two, [StackRow::Header(0), split(0, 0), split(1, 2), split(3, 3)]);
+        // The row at the top stays there when the layout changes, whichever of the two lines it was.
+        for at in [2, 3] {
+            assert_eq!(find(&key(one[at], &diff.files, &folds), &two, &diff.files, &folds), Some((2, true)));
+        }
+        assert_eq!(find(&key(two[2], &diff.files, &folds), &one, &diff.files, &folds), Some((2, true)));
+        assert_eq!((line_row(&two, &diff.files, &folds, 0, 2, true), line_row(&two, &diff.files, &folds, 0, 2, false)), (Some(2), Some(2)));
+    }
+
+    #[test]
     fn an_open_fold_is_its_lines_in_place_of_its_row() {
         let diff = parse_patch(PATCH).unwrap();
         let folds: Vec<_> = diff.files.iter().map(|f| folds(f, None)).collect();
-        let rows = rows(&diff.files, &folds, &HashSet::from([(0, 1)]));
+        let rows = rows(&diff.files, &folds, &HashSet::from([(0, 1)]), false);
         let between: Vec<_> = rows[6..18].to_vec();
         assert_eq!(between, fold_lines(0, 1, 12).collect::<Vec<_>>());
         assert_eq!(rows[18], StackRow::Line { file: 0, hunk: 1, line: 0 });
@@ -408,7 +447,7 @@ mod tests {
     fn a_row_is_found_again_in_the_next_patch() {
         let diff = parse_patch(PATCH).unwrap();
         let folds: Vec<_> = diff.files.iter().map(|f| folds(f, None)).collect();
-        let rows = rows(&diff.files, &folds, &HashSet::new());
+        let rows = rows(&diff.files, &folds, &HashSet::new(), false);
         // b.rs's second line, and a.rs's removed line.
         let second = key(rows[13], &diff.files, &folds);
         assert_eq!(second, RowKey::Line("b.rs".into(), false, 2));
@@ -423,7 +462,7 @@ mod tests {
         );
         let next = parse_patch(&next).unwrap();
         let next_folds: Vec<_> = next.files.iter().map(|f| super::folds(f, None)).collect();
-        let next_rows = super::rows(&next.files, &next_folds, &HashSet::new());
+        let next_rows = super::rows(&next.files, &next_folds, &HashSet::new(), false);
         assert_eq!(
             find(&second, &next_rows, &next.files, &next_folds),
             Some((8, true))

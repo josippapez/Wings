@@ -169,6 +169,8 @@ pub(super) struct Prefs {
     pub(super) diff_wrap: bool,
     /// The diff viewer lists files as a folder tree.
     pub(super) diff_tree: bool,
+    /// The stacked diff sets the old lines and the new ones side by side.
+    pub(super) diff_split: bool,
     /// The docked diff shows its file list.
     pub(super) diff_dock_files: bool,
     /// The shortcut that brings Wings forward from any app.
@@ -200,6 +202,7 @@ impl Default for Prefs {
             seen_plugins: Vec::new(),
             diff_wrap: false,
             diff_tree: false,
+            diff_split: false,
             diff_dock_files: true,
             global_hotkey: Default::default(),
             terminal_server: None,

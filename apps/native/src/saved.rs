@@ -359,6 +359,9 @@ pub struct Settings {
     /// The diff viewer lists files as a folder tree, as the desktop's `wings.diff.tree`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_tree: Option<bool>,
+    /// The stacked diff sets the old lines and the new ones side by side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_split: Option<bool>,
     /// The docked diff shows its file list, as the desktop's `wings.diff.dockFiles`. Absent is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_dock_files: Option<bool>,

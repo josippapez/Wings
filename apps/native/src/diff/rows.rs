@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::patch::{DiffFile, DiffHunk, DiffLineKind};
+use super::patch::{DiffFile, DiffHunk, DiffLine, DiffLineKind};
 
 /// The path a file is listed under: its new one, else the one it had.
 pub fn file_path(file: &DiffFile) -> &str {
@@ -188,6 +188,37 @@ pub fn with_notes(
     (placed, notes)
 }
 
+/// A hunk's lines side by side, by their places: the old line on the left and the new one on the right, an unchanged line
+/// on both. Each run of removed lines pairs with the added lines after it, row by row.
+pub fn split_lines(lines: &[DiffLine]) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut rows = Vec::new();
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    let flush = |rows: &mut Vec<_>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
+        for i in 0..removed.len().max(added.len()) {
+            rows.push((removed.get(i).copied(), added.get(i).copied()));
+        }
+        removed.clear();
+        added.clear();
+    };
+    for (l, line) in lines.iter().enumerate() {
+        match line.kind {
+            DiffLineKind::Deleted => {
+                if !added.is_empty() {
+                    flush(&mut rows, &mut removed, &mut added);
+                }
+                removed.push(l);
+            }
+            DiffLineKind::Added => added.push(l),
+            DiffLineKind::Context => {
+                flush(&mut rows, &mut removed, &mut added);
+                rows.push((Some(l), Some(l)));
+            }
+        }
+    }
+    flush(&mut rows, &mut removed, &mut added);
+    rows
+}
+
 /// The code rows of one file. Side by side, each run of removed lines pairs with the added lines after it, row by row.
 pub fn code_rows(hunks: &[DiffHunk], split: bool) -> Vec<CodeRow> {
     let mut rows = Vec::new();
@@ -197,38 +228,7 @@ pub fn code_rows(hunks: &[DiffHunk], split: bool) -> Vec<CodeRow> {
             rows.extend((0..hunk.lines.len()).map(|l| CodeRow::Line(h, l)));
             continue;
         }
-        let (mut removed, mut added) = (Vec::new(), Vec::new());
-        let flush = |rows: &mut Vec<CodeRow>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
-            for i in 0..removed.len().max(added.len()) {
-                rows.push(CodeRow::Split {
-                    hunk: h,
-                    left: removed.get(i).copied(),
-                    right: added.get(i).copied(),
-                });
-            }
-            removed.clear();
-            added.clear();
-        };
-        for (l, line) in hunk.lines.iter().enumerate() {
-            match line.kind {
-                DiffLineKind::Deleted => {
-                    if !added.is_empty() {
-                        flush(&mut rows, &mut removed, &mut added);
-                    }
-                    removed.push(l);
-                }
-                DiffLineKind::Added => added.push(l),
-                DiffLineKind::Context => {
-                    flush(&mut rows, &mut removed, &mut added);
-                    rows.push(CodeRow::Split {
-                        hunk: h,
-                        left: Some(l),
-                        right: Some(l),
-                    });
-                }
-            }
-        }
-        flush(&mut rows, &mut removed, &mut added);
+        rows.extend(split_lines(&hunk.lines).into_iter().map(|(left, right)| CodeRow::Split { hunk: h, left, right }));
     }
     rows
 }

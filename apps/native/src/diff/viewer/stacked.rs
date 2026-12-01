@@ -3,7 +3,7 @@
 //! the diff is of. Only the rows on screen become elements: they go in a `list`, each as tall as its kind, and opening a
 //! fold splices its lines in without measuring the other rows again.
 
-use super::{Event, ROW, Viewer, colors, no_lines, number, toggle};
+use super::{Event, ROW, Viewer, colors, no_lines, number, number_color, toggle, word_mark};
 use crate::{
     diff::{
         Focus, Scope,
@@ -24,6 +24,7 @@ use gpui::{
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -43,9 +44,22 @@ enum Text {
     Unread,
 }
 
+/// A line of one side of a row side by side.
+#[derive(Clone, Copy)]
+struct Side<'a> {
+    kind: DiffLineKind,
+    number: Option<usize>,
+    text: &'a str,
+    missing_newline: bool,
+    spans: &'a [Span],
+    changed: &'a [Range<usize>],
+}
+
 pub(super) struct Stack {
     /// Asked for by the workspace.
     on: bool,
+    /// The old lines on the left and the new ones on the right.
+    split: bool,
     /// The patch the rows are of.
     diff: Option<Arc<Diff>>,
     rows: Vec<StackRow>,
@@ -72,6 +86,7 @@ impl Stack {
     pub(super) fn new(focus_pending: bool) -> Self {
         Self {
             on: false,
+            split: false,
             diff: None,
             rows: Vec::new(),
             folds: Vec::new(),
@@ -97,6 +112,13 @@ impl Viewer {
             self.rebuild(cx);
             cx.notify();
         }
+    }
+
+    /// Whether the stack sets the old lines and the new ones side by side, as last chosen.
+    pub fn set_stack_split(&mut self, split: bool, cx: &mut Context<Self>) {
+        self.stack.split = split;
+        self.restack(cx);
+        cx.notify();
     }
 
     /// The editor a file header opens its file in, by its name.
@@ -136,7 +158,7 @@ impl Viewer {
             })
             .collect();
         let open = self.open_folds(&diff);
-        self.stack.rows = stack::rows(&diff.files, &self.stack.folds, &open);
+        self.stack.rows = stack::rows(&diff.files, &self.stack.folds, &open, self.stack.split);
         self.stack.headers = stack::headers(&self.stack.rows, diff.files.len());
         self.widest = self.stack_widest(&diff);
         // Most rows are lines, so the scrollbar is about right before the rest are measured.
@@ -547,6 +569,10 @@ impl Viewer {
                 self.color_stacked(file, cx);
                 self.hunk_row(file, hunk, line)
             }
+            StackRow::Split { file, hunk, left, right } => {
+                self.color_stacked(file, cx);
+                self.split_row(self.hunk_side(file, hunk, left, true), self.hunk_side(file, hunk, right, false))
+            }
         }
     }
 
@@ -802,14 +828,62 @@ impl Viewer {
                     colors.new.as_slice()
                 }
             });
-        self.stack_line(
-            found.kind,
-            found.old_line,
-            found.new_line,
-            &found.text,
-            found.missing_newline,
+        self.stack_line(found.kind, found.old_line, found.new_line, &found.text, found.missing_newline, spans, self.changed(file, hunk, line))
+    }
+
+    /// One side of a hunk's row, none where the other side's line has none beside it.
+    fn hunk_side(&self, file: usize, hunk: usize, line: Option<usize>, old: bool) -> Option<Side<'_>> {
+        let line = line?;
+        let found = self.stack.diff.as_ref()?.files.get(file)?.hunks.get(hunk)?.lines.get(line)?;
+        let spans = self.colors.get(&file).and_then(|colors| colors.get(hunk)?.get(line)).map_or(&[][..], |colors| if old { &colors.old } else { &colors.new });
+        Some(Side {
+            kind: found.kind,
+            number: if old { found.old_line } else { found.new_line },
+            text: &found.text,
+            missing_newline: found.missing_newline,
             spans,
-        )
+            changed: self.changed(file, hunk, line),
+        })
+    }
+
+    /// The old line on the left and the new one on the right, each as tall as the taller of the two when they wrap.
+    fn split_row(&self, left: Option<Side>, right: Option<Side>) -> AnyElement {
+        div()
+            .min_h(px(ROW))
+            .w_full()
+            .flex()
+            .text_size(px(13.0))
+            .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+            .when(!self.wrap, |row| row.h(px(ROW)).whitespace_nowrap())
+            .child(self.split_half(left))
+            .child(div().w(px(1.0)).flex_none().bg(rgba(ui::HAIRLINE)))
+            .child(self.split_half(right))
+            .into_any_element()
+    }
+
+    fn split_half(&self, side: Option<Side>) -> gpui::Div {
+        let half = div().flex_1().w_0().min_w_0().flex().overflow_hidden();
+        // Nothing beside a line that was only added or only removed.
+        let Some(side) = side else {
+            return half.bg(rgba(0xffffff05));
+        };
+        let (mark, color, bg) = colors(side.kind);
+        let edge = match side.kind {
+            DiffLineKind::Added => Some(theme::done()),
+            DiffLineKind::Deleted => Some(theme::danger()),
+            DiffLineKind::Context => None,
+        };
+        let shift = if self.wrap { px(0.0) } else { self.split_x };
+        let code = self.styled_code(side.text, side.missing_newline, side.spans, (side.changed, word_mark(side.kind)), shift);
+        half.bg(rgba(bg))
+            .text_color(rgb(color))
+            .child(div().w(px(3.0)).flex_none().when_some(edge, |bar, edge| bar.bg(rgb(edge))))
+            .child(number(side.number).text_color(rgb(number_color(side.kind))))
+            .child(div().w(px(22.0)).flex_none().child(mark))
+            .child(match self.wrap {
+                true => code,
+                false => div().flex_1().min_w_0().flex().overflow_hidden().child(code),
+            })
     }
 
     fn unchanged_row(&self, file: usize, fold: usize, line: usize) -> AnyElement {
@@ -829,14 +903,11 @@ impl Viewer {
             .and_then(Option::as_ref)
             .and_then(|colors| colors.get(new - 1))
             .map_or(&[][..], Vec::as_slice);
-        self.stack_line(
-            DiffLineKind::Context,
-            Some(found.old_start + line),
-            Some(new),
-            text,
-            false,
-            spans,
-        )
+        if self.stack.split {
+            let side = |number| Side { kind: DiffLineKind::Context, number: Some(number), text, missing_newline: false, spans, changed: &[] };
+            return self.split_row(Some(side(found.old_start + line)), Some(side(new)));
+        }
+        self.stack_line(DiffLineKind::Context, Some(found.old_start + line), Some(new), text, false, spans, &[])
     }
 
     /// A line of code: a coloured edge for a changed line, both line numbers, its mark, and its text in its syntax
@@ -849,6 +920,7 @@ impl Viewer {
         text: &str,
         missing_newline: bool,
         spans: &[Span],
+        changed: &[Range<usize>],
     ) -> AnyElement {
         let (mark, color, bg) = colors(kind);
         let edge = match kind {
@@ -857,7 +929,7 @@ impl Viewer {
             DiffLineKind::Context => None,
         };
         let shift = if self.wrap { px(0.0) } else { self.split_x };
-        let code = self.styled_code(text, missing_newline, spans, shift);
+        let code = self.styled_code(text, missing_newline, spans, (changed, word_mark(kind)), shift);
         div()
             .min_h(px(ROW))
             .w_full()
@@ -873,8 +945,8 @@ impl Viewer {
                     .flex_none()
                     .when_some(edge, |bar, edge| bar.bg(rgb(edge))),
             )
-            .child(number(old))
-            .child(number(new))
+            .child(number(old).text_color(rgb(number_color(kind))))
+            .child(number(new).text_color(rgb(number_color(kind))))
             .child(div().w(px(22.0)).flex_none().child(mark))
             .child(if self.wrap {
                 code
@@ -890,7 +962,7 @@ impl Viewer {
     }
 
     /// The header over the stack: Back, the scope picker or the title, the lines added and removed, the subtitle and
-    /// the number of files, then Refresh and Wrap.
+    /// the number of files, then Refresh, Side by side and Wrap.
     pub(super) fn stack_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let scopes = self
             .view
@@ -979,6 +1051,14 @@ impl Viewer {
                 )
             })
             .child(
+                toggle("diff-side-by-side", Icon::Columns, "Side by side", None, self.stack.split)
+                    .children(ui::spot(|| "diff-side-by-side".into()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_stack_split(!this.stack.split, cx);
+                        cx.emit(Event::SideBySide(this.stack.split));
+                    })),
+            )
+            .child(
                 toggle(
                     "diff-wrap",
                     Icon::TextWrap,
@@ -986,6 +1066,7 @@ impl Viewer {
                     None,
                     self.wrap,
                 )
+                .children(ui::spot(|| "diff-wrap".into()))
                 .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx))),
             )
             .when(!self.back, |bar| {
@@ -1270,6 +1351,24 @@ mod tests {
             assert_eq!(v.stack.rows[13], StackRow::Unchanged { file: 1, fold: 1, line: 3 });
             let top = v.stack.list.logical_scroll_top();
             assert_eq!((top.item_ix, top.offset_in_item), (13, px(5.0)));
+        });
+    }
+
+    /// The toggle sets the two sides beside each other and says so, for the app to keep; the words that changed are marked.
+    #[test]
+    fn side_by_side_sets_the_old_lines_beside_the_new_ones() {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two or three\n+two and three\n";
+        let (app, mut window) = open(json!({ "patch": patch }), "");
+        window.draw();
+        let spot = crate::ui::spot_at("diff-side-by-side").expect("the toggle");
+        window.simulate_click(spot.center(), MouseButton::Left);
+        window.draw();
+        app.run_until_parked();
+        window.draw();
+        window.read(|v, _| {
+            let split = |left, right| StackRow::Split { file: 0, hunk: 0, left: Some(left), right: Some(right) };
+            assert_eq!(v.stack.rows, [StackRow::Header(0), split(0, 0), split(1, 2)]);
+            assert_eq!((v.changed(0, 0, 1), v.changed(0, 0, 2)), (&[4..6][..], &[4..7][..]));
         });
     }
 

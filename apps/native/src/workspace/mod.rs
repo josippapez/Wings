@@ -752,6 +752,7 @@ impl Workspace {
             seen_plugins: settings.seen_plugins,
             diff_wrap: settings.diff_wrap == Some(true),
             diff_tree: settings.diff_tree == Some(true),
+            diff_split: settings.diff_split == Some(true),
             diff_dock_files: settings.diff_dock_files != Some(false),
             global_hotkey: settings.global_hotkey.clone().unwrap_or_default(),
             terminal_server: settings.terminal_server,

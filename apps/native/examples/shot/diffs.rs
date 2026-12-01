@@ -124,7 +124,10 @@ pub(super) fn stack_repo() -> (PathBuf, String) {
             .collect::<Vec<_>>()
     };
     let config = [
-        Part::Same(lines(&["use std::time::Duration;", "", "pub fn load() -> Config {"])),
+        Part::Same(lines(&["use std::time::Duration;", ""])),
+        Part::Removed(lines(&["// The client waits 10 seconds for an answer, and then tells the person that the server is busy or down."])),
+        Part::Added(lines(&["// The client waits 30 seconds for an answer, tries three more times with a longer wait before each, and then tells the person that the server is down."])),
+        Part::Same(lines(&["pub fn load() -> Config {"])),
         Part::Removed(lines(&["    let timeout = 10;"])),
         Part::Added(lines(&[
             "    // A slow network gets room to answer before the client gives up.",
@@ -343,6 +346,14 @@ pub(super) fn diff_sidebar(cx: &mut VisualTestAppContext, base: &Config, out: &P
         click(cx, window, spot("diff-fold-0-0"));
         settle(cx, window, Duration::from_millis(500));
         save(cx, window, &name("fold"));
+        // The old lines beside the new ones, then wrapped.
+        click(cx, window, spot("diff-side-by-side"));
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("split"));
+        click(cx, window, spot("diff-wrap"));
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("split-wrap"));
+        click(cx, window, spot("diff-wrap"));
         click(cx, window, spot("diff-scope"));
         settle(cx, window, Duration::from_millis(300));
         save(cx, window, &name("scopes"));
