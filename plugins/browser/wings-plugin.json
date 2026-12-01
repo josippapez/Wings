@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "minWingsVersion": "0.2.145",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -93,7 +93,7 @@
       },
       {
         "name": "tabs",
-        "description": "Lists, selects or closes the tabs of your own group in the project's Browser page (never the user's or another agent's). list gives each tab's id, address and title and marks the active one, which every other browser tool acts on; select makes a tab the active one; close closes it.",
+        "description": "Lists, selects or closes the tabs of your own group in the project's Browser page (never the user's or another agent's). list gives each tab's id, address and title and marks the active one, which every other browser tool acts on; select makes a tab the active one; close closes it, and the window it was in when that was the last tab there.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -146,7 +146,7 @@
       },
       {
         "name": "pop_in",
-        "description": "Moves the Browser page from its window back into a tab of the project (the window closes; history does not carry over).",
+        "description": "Moves the Browser page from its window back into a tab of the project (the window closes; history does not carry over). When you are done with a window you opened, put it back or close your tab (browser__tabs), so it isn't left for the user to close.",
         "inputSchema": {
           "type": "object",
           "properties": {}

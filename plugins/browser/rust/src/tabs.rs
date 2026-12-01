@@ -341,6 +341,11 @@ impl Tabs {
         }
     }
 
+    /// Whether the page shows nothing any more: only the blank tab that took its last one's place.
+    pub fn nothing_left(&self) -> bool {
+        matches!(self.list.as_slice(), [tab] if tab.blank)
+    }
+
     /// Whether an agent has a tab, which is when the idle check has anything to do.
     pub fn has_agent_tabs(&self) -> bool {
         self.list.iter().any(|tab| tab.group.is_some())

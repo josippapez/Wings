@@ -832,6 +832,10 @@ fn tabs(op: &Value, key: &str) -> Result<Value, String> {
                 tabs_changed();
             } else {
                 browser_page::close_tab(id);
+                // The window of an agent that is done has nothing left to show: it stayed, blank, until the person closed it.
+                if popped() && with(|page| page.tabs.nothing_left()) {
+                    close_soon();
+                }
             }
         }
         other => return Err(format!("tabs takes an action of list, select or close, not {other}.")),
@@ -1148,6 +1152,27 @@ mod tests {
         assert!(run_op(json!({ "op": "pop_out" })).borrow().clone().unwrap().unwrap_err().contains("already in a window"));
         shown("https://a.com/x", false);
         assert!(run_op(json!({ "op": "pop_in" })).borrow().clone().unwrap().is_err());
+    }
+
+    #[test]
+    fn closing_the_last_tab_of_a_window_closes_the_window_and_leaves_one_that_holds_the_persons_tab() {
+        for (popped, own, closes) in [(true, false, true), (true, true, false), (false, false, false)] {
+            let calls = record();
+            let agents = with(|page| {
+                page.tabs = crate::tabs::Tabs::new(own.then_some("https://mine.com/"), None);
+                let id = page.tabs.open(Some(("a", "Agent")), Some("https://a.com/"));
+                if !own {
+                    page.tabs.close("t1");
+                }
+                id
+            });
+            agent(|agent| agent.popped = popped);
+            let out = run_op(json!({ "op": "tabs", "action": "close", "tab": agents, "caller": { "key": "a", "name": "Agent" } }));
+            assert_eq!(out.borrow().clone(), Some(Ok(json!([]))), "it has no tab left");
+            testing::fire_timers();
+            testing::settle();
+            assert_eq!(calls.borrow().iter().any(|call| call.0 == "closeTab"), closes, "popped {popped}, own {own}");
+        }
     }
 
     #[test]
