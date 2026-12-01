@@ -304,6 +304,14 @@ fn spot_at(lines: &[Line], at: Point<Pixels>, column: Bounds<Pixels>) -> Option<
     shown.iter().min_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap_or(std::cmp::Ordering::Equal)).map(|(line, _)| Spot { id: line.id, at: 0 })
 }
 
+/// A line drawn at `drawn`, as far across as what it is in shows of it: a line of code runs on past what scrolls it, where a
+/// drag takes the line to its end.
+fn in_sight(drawn: Bounds<Pixels>, mask: Bounds<Pixels>) -> Bounds<Pixels> {
+    let left = drawn.left().max(mask.left());
+    let right = drawn.right().min(mask.right()).max(left);
+    Bounds::from_corners(point(left, drawn.top()), point(right, drawn.bottom()))
+}
+
 /// Further sideways than any line is drawn.
 const FAR: Pixels = px(1_000_000.0);
 
@@ -491,6 +499,12 @@ impl PageView {
         self.lines.borrow().drawing.iter().find(|line| line.text.starts_with(words))?.bounds.get()
     }
 
+    /// Where that line's text was drawn, the part of it out of sight too.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(in crate::page) fn text_bounds(&self, words: &str) -> Option<Bounds<Pixels>> {
+        Some(self.lines.borrow().drawing.iter().find(|line| line.text.starts_with(words))?.layout.bounds())
+    }
+
     /// The part of that line the last render drew as selected.
     #[cfg(all(test, feature = "test-support"))]
     pub(in crate::page) fn highlighted(&self, words: &str) -> Option<Range<usize>> {
@@ -537,7 +551,7 @@ impl PageView {
             .child(element)
             // Says where the line was drawn, for a drag that goes past it.
             .child(
-                canvas(move |drawn, _, _| bounds.set(Some(drawn)), move |_drawn, _, _window, _| {
+                canvas(move |drawn, window, _| bounds.set(Some(in_sight(drawn, window.content_mask().bounds))), move |_drawn, _, _window, _| {
                     #[cfg(feature = "test-support")]
                     if let Some((words, layout)) = &noted {
                         crate::ui::cutoff::note_text(words, layout, _drawn, _window);

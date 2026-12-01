@@ -346,6 +346,8 @@ impl PageView {
                     .px(px(14.0))
                     .pb(px(12.0))
                     .overflow_y_scroll()
+                    // Else a swipe sideways over what scrolls that way in it, as code does, moves it up or down.
+                    .restrict_scroll_to_axis()
                     .when(scale != 1.0, |el| el.text_size(px(13.0 * scale)))
                     .children(children);
                 match state {

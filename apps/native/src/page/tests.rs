@@ -3752,6 +3752,64 @@ fn a_drag_past_the_edge_of_a_block_that_scrolls_sideways_takes_the_whole_line() 
     assert!(selected.starts_with("curl"), "{selected:?}");
 }
 
+/// A long line of a block that scrolls was cut off at the block's edge with no way to the rest of it: the box took its
+/// lines to be as wide as itself. A swipe sideways over it moves only the block, up to the line's end, and one up or down
+/// only what holds it.
+#[test]
+fn a_code_block_scrolls_sideways_to_its_lines_end_and_leaves_the_wheel_up_and_down_to_the_page() {
+    let line = "curl -fsSL https://example.com/a/long/path/to/a/script/that/does/not/fit/in/the/block.sh | sh -s -- --every --flag --there --is";
+    let (app, mut window) = open(fake::page("page", move |_| {
+        let rows: Vec<Value> = (0..60).map(|at| json!({ "id": 10 + at, "type": "Text", "children": [text_node(100 + at, &format!("Row {at}"))] })).collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Scroll", "props": {}, "children": [
+                { "id": 2, "type": "Stack", "props": { "width": 300 }, "children": [
+                    { "id": 3, "type": "Code", "props": { "code": format!("short\n{line}"), "scroll": true } }] },
+                { "id": 4, "type": "Stack", "children": rows }] }] })
+    }));
+    settle(&app, &mut window, |view| view.text().contains("curl") && view.text().contains("Row 59"));
+    let text = |window: &View| window.read(|view, _| view.text_bounds("curl")).unwrap();
+    let first = text(&window);
+    let wheel = |window: &mut View, x: f32, y: f32| {
+        window.simulate_scroll(point(px(100.0), px(30.0)), point(px(x), px(y)));
+        window.draw();
+    };
+    wheel(&mut window, -120.0, 0.0);
+    assert_eq!(text(&window).origin, point(first.left() - px(120.0), first.top()), "sideways only");
+    wheel(&mut window, -100_000.0, 0.0);
+    let right = text(&window).right();
+    assert!(right > px(200.0) && right < px(320.0), "its end is in sight: {right:?}");
+    assert_eq!(text(&window).top(), first.top());
+    let left = text(&window).left();
+    wheel(&mut window, 0.0, -20.0);
+    assert_eq!(text(&window).origin, point(left, first.top() - px(20.0)), "up and down only");
+    wheel(&mut window, 0.0, 20.0);
+    wheel(&mut window, 100_000.0, 0.0);
+    assert_eq!(text(&window).origin, first.origin, "and back");
+}
+
+/// A table wider than its place moved sideways as you scrolled up or down over it.
+#[test]
+fn a_wide_table_leaves_the_wheel_up_and_down_to_the_page() {
+    let long = "a cell of words that keeps its column wide, as a sentence does";
+    let (app, mut window) = open(fake::page("page", move |_| {
+        let row = |id: usize| json!({ "id": id, "type": "Row", "children": (1..=8).map(|at| json!({ "id": id + at * 2, "type": "Text", "children": [text_node(id + at * 2 + 1, &format!("{at} {long}"))] })).collect::<Vec<_>>() });
+        let rows: Vec<Value> = (0..60).map(|at| json!({ "id": 500 + at, "type": "Text", "children": [text_node(600 + at, &format!("Row {at}"))] })).collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Scroll", "props": {}, "children": [
+                { "id": 3, "type": "Stack", "props": { "width": 300 }, "children": [{ "id": 2, "type": "Table", "props": {}, "children": [row(100), row(200)] }] },
+                { "id": 4, "type": "Stack", "children": rows }] }] })
+    }));
+    settle(&app, &mut window, |view| view.text().contains("8 a cell") && view.text().contains("Row 59"));
+    let cell = |window: &View| window.read(|view, _| view.text_bounds("2 a cell")).unwrap().origin;
+    let first = cell(&window);
+    window.simulate_scroll(point(px(100.0), px(40.0)), point(px(0.0), px(-20.0)));
+    window.draw();
+    assert_eq!(cell(&window), point(first.x, first.y - px(20.0)));
+    window.simulate_scroll(point(px(100.0), px(40.0)), point(px(-50.0), px(0.0)));
+    window.draw();
+    assert_eq!(cell(&window), point(first.x - px(50.0), first.y - px(20.0)));
+}
+
 /// A draft as a chat's reply draws it: a paragraph with bold words and code in it, a list, a block of code under its
 /// language, which can't be selected, and words after it.
 fn draft_page() -> String {

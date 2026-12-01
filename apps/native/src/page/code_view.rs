@@ -170,18 +170,7 @@ impl PageView {
             .font_family(DEFAULT_FONT_FAMILY)
             .text_size(size)
             .children(rows);
-        // A block that scrolls keeps each line whole and sets it in a box that scrolls sideways inside the card.
-        let lines = match code.scroll {
-            true => div().min_w_0().child(
-                div()
-                    .id(ElementId::NamedInteger("page-code-scroll".into(), id))
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .children(crate::ui::cutoff::clips_on_purpose())
-                    .child(lines.whitespace_nowrap().flex_none().min_w_full()),
-            ),
-            false => lines,
-        };
+        let lines = if code.scroll { self.sideways(id, lines) } else { lines };
         let card = match code.tone {
             // A run of a diff's lines: a tinted band with a bar in the tone's colour, for the card round the diff to hold.
             Some(tone) => {
@@ -203,6 +192,44 @@ impl PageView {
             cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| view.record_code_hit(id, event.position)),
         )
         .into_any_element()
+    }
+
+    /// `lines` kept whole in a box that scrolls sideways, with a thin thumb under them while there is more to the side.
+    /// The box is a flex row, so that its lines are as wide as the longest: in a block they were as wide as the box, which
+    /// then had nothing to scroll to.
+    fn sideways(&self, id: u64, lines: gpui::Div) -> gpui::Div {
+        let handle = self.watched_scroll(id).handle.clone();
+        let thumb = handle.clone();
+        let area = div()
+            .id(ElementId::NamedInteger("page-code-scroll".into(), id))
+            .min_w_0()
+            .flex()
+            .overflow_x_scroll()
+            // Else a wheel up or down over it moves it sideways too.
+            .restrict_scroll_to_axis()
+            .track_scroll(&handle)
+            .children(crate::ui::cutoff::clips_on_purpose())
+            .child(lines.whitespace_nowrap().flex_none().min_w_full());
+        let thumb = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let most = thumb.max_offset().x.as_f32();
+                if most <= 0.0 {
+                    return;
+                }
+                let width = bounds.size.width.as_f32();
+                let size = (width / (width + most) * width).max(16.0).min(width);
+                let left = (-thumb.offset().x.as_f32() / most).clamp(0.0, 1.0) * (width - size);
+                // In the card's own padding under the lines.
+                let at = gpui::Bounds::new(gpui::point(bounds.left() + px(left), bounds.bottom() + px(3.0)), gpui::size(px(size), px(4.0)));
+                window.paint_quad(gpui::fill(at, rgba(0xffffff40)).corner_radii(px(2.0)));
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div().relative().min_w_0().child(area).child(thumb)
     }
 
     /// The colours for `text` as `language`, or the ones this node last had while new ones are made on a thread of
