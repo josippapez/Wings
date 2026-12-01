@@ -314,6 +314,50 @@ pub fn step_text_size(step: &str) {
     drop(text_size().set(stepped(&text_size().get(), step).to_owned()));
 }
 
+/// When Claude gets its tools: as Claude Code's own settings say, all at the start, or as it needs them, when it searches for
+/// them. For every chat, and for the chats of one project, by its id.
+pub const TOOLS: &str = "tools";
+pub const PROJECT_TOOLS: &str = "project-tools";
+pub const TOOL_LOADS: [(&str, &str); 3] = [("default", "Claude Code decides"), ("start", "At the start"), ("needed", "As needed")];
+
+pub type ProjectTools = std::collections::BTreeMap<String, String>;
+
+fn tools_of(stored: &Value) -> Option<String> {
+    stored.as_str().filter(|load| TOOL_LOADS.iter().any(|(value, _)| value == load)).map(str::to_owned)
+}
+
+pub fn tools() -> Setting<String> {
+    Setting::new(TOOLS, "default".to_owned(), tools_of, |load| json!(load))
+}
+
+pub fn project_tools() -> Setting<ProjectTools> {
+    let read = |stored: &Value| Some(stored.as_object()?.iter().filter_map(|(id, load)| Some((id.clone(), tools_of(load)?))).collect());
+    Setting::new(PROJECT_TOOLS, ProjectTools::new(), read, |tools| json!(tools))
+}
+
+/// Keeps `load` as the project's own, or an empty one to follow every chat's again.
+pub fn set_project_tools(id: &str, load: &str) {
+    let mut tools = project_tools().get();
+    match load {
+        "" => drop(tools.remove(id)),
+        load => drop(tools.insert(id.to_owned(), load.to_owned())),
+    }
+    drop(project_tools().set(tools));
+}
+
+/// What a chat in the folder `cwd` sets Claude Code's `ENABLE_TOOL_SEARCH` to as it starts: the choice of the project it is in,
+/// else every chat's. A worktree goes by the project it is one of. None leaves Claude Code's own setting.
+pub fn tool_search(all: &str, own: &ProjectTools, projects: &[Value], cwd: &str) -> Option<&'static str> {
+    let holds = |path: &str| cwd == path || cwd.strip_prefix(path.trim_end_matches('/')).is_some_and(|rest| rest.starts_with('/'));
+    let project = projects.iter().filter(|project| project["path"].as_str().is_some_and(holds)).max_by_key(|project| project["path"].as_str().map_or(0, str::len));
+    let id = project.and_then(|project| project["parentId"].as_str().or(project["id"].as_str()));
+    match id.and_then(|id| own.get(id)).map_or(all, String::as_str) {
+        "start" => Some("false"),
+        "needed" => Some("true"),
+        _ => None,
+    }
+}
+
 /// The mode to ask Claude Code for as a chat starts. None while it is Claude Code's own default, which it starts in.
 pub fn start_mode() -> Option<String> {
     Some(mode().get()).filter(|mode| mode != "default")
@@ -336,6 +380,23 @@ mod tests {
         assert_eq!(mode_of(&json!("auto")).as_deref(), Some("auto"));
         assert_eq!(mode_of(&json!("bypassEverything")), None);
         assert_eq!(mode_of(&json!(3)), None);
+    }
+
+    #[test]
+    fn a_chat_loads_its_tools_as_its_project_says_and_a_worktree_as_the_project_it_is_one_of() {
+        let projects = [
+            json!({ "id": "/w/shop", "path": "/w/shop" }),
+            json!({ "id": "/w/shop/api", "path": "/w/shop/api" }),
+            json!({ "id": "/w/trees/fix", "path": "/w/trees/fix", "parentId": "/w/shop" }),
+        ];
+        let own = ProjectTools::from([("/w/shop".into(), "start".into()), ("/w/shop/api".into(), "default".into())]);
+        let search = |all: &str, cwd: &str| tool_search(all, &own, &projects, cwd);
+        assert_eq!(search("needed", "/w/shop"), Some("false"));
+        assert_eq!(search("needed", "/w/shop/src"), Some("false"));
+        assert_eq!(search("needed", "/w/trees/fix"), Some("false"));
+        assert_eq!(search("needed", "/w/shop/api"), None, "its own choice is Claude Code's");
+        assert_eq!(search("needed", "/w/shopping"), Some("true"), "another folder, as every chat");
+        assert_eq!(search("default", "/w/other"), None);
     }
 
     #[test]

@@ -537,7 +537,13 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let account = with(|c| account(c, resume.as_deref()));
     load_accounts(run, resume.as_deref(), cwd.clone());
     // A fork before a message asks for its rewind as it starts, as the opening requests do: the fork is a new session.
-    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd)) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
+    let own = prefs::project_tools().get();
+    let projects = match own.is_empty() {
+        true => Value::Null,
+        false => host::projects().await.unwrap_or_default(),
+    };
+    let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
+    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
     // A chat opened with a prompt sends it with its start, as your first message, since a page may write later only on a click or a key.
     let opening = opening + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // In Wings' terminal server, so the turn goes on while Wings restarts or updates, and this tab takes it over after.

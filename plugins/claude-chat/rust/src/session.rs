@@ -1614,7 +1614,12 @@ impl Session {
     /// What the chat asks Claude Code as it starts: the models and commands it has, how full the context is, your
     /// settings and how much of your plan's limits is used, to keep file checkpoints, and, with a `mode`, to start in it.
     /// With `trusted`, the folder you trusted on the trust card, which Claude Code records as its own trust dialog does.
-    pub fn opening(mode: Option<&str>, trusted: Option<&str>) -> String {
+    /// `tools` is what Claude Code's `ENABLE_TOOL_SEARCH` is set to, if anything (`prefs::tool_search`).
+    pub fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>) -> String {
+        let mut env = json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" });
+        if let Some(search) = tools {
+            env["ENABLE_TOOL_SEARCH"] = json!(search);
+        }
         let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
         // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
         let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true });
@@ -1631,7 +1636,7 @@ impl Session {
             request(THINKING, json!({ "subtype": "set_max_thinking_tokens", "thinking_display": "summarized" })),
             // A terminal's Claude Code keeps them for /rewind by itself; with -p it answers "File rewinding is not
             // enabled." unless this variable is set, which its flag settings do as well as the environment.
-            request(CHECKPOINTS, json!({ "subtype": "apply_flag_settings", "settings": { "env": { "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" } } })),
+            request(CHECKPOINTS, json!({ "subtype": "apply_flag_settings", "settings": { "env": env } })),
             // Claude Code's plugins show their status lines, toasts and panes to the chat as a surface of their own.
             crate::mods::attach(),
             // Messages other sessions send this chat that Claude Code holds back wait for you, not for a deadline.

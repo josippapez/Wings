@@ -24,16 +24,19 @@ fn plain_name(said: &str) -> String {
     truncate(&words.split_whitespace().collect::<Vec<_>>().join(" "), NAME_KEPT)
 }
 
-/// A `held` line with no more of the sender's words than a card shows, to keep with the program.
+/// A `held` line with only what `hear` reads of it, each cut, to keep with the program.
 pub fn kept(line: &Value) -> Value {
-    let mut line = line.clone();
+    let text = |value: &Value, most: usize| value.as_str().map(|said| said.chars().take(most).collect::<String>());
+    let name = |key: &str| line[key].as_str().map(plain_name);
     let words = line["preview"]["text"].as_str().unwrap_or_default();
-    if words.chars().count() > TEXT_KEPT {
-        let cut = truncate(words, TEXT_KEPT);
-        line["preview"]["text"] = json!(cut);
-        line["preview"]["is_whole"] = json!(false);
-    }
-    line
+    let whole = line["preview"]["is_whole"] != false && words.chars().count() <= TEXT_KEPT;
+    json!({
+        "type": "system", "subtype": "peer_message_hold", "state": "held",
+        "hold_id": text(&line["hold_id"], NAME_KEPT), "from": name("from"), "from_name": name("from_name"),
+        "cause": text(&line["cause"], NAME_KEPT), "can_deliver": line["can_deliver"] == true,
+        "always_scope": text(&line["always_scope"], NAME_KEPT), "session_class": text(&line["session_class"], NAME_KEPT),
+        "preview": { "text": truncate(words, TEXT_KEPT), "is_whole": whole, "other_blocks": line["preview"]["other_blocks"].as_u64() },
+    })
 }
 
 /// The opening request that says this chat shows held messages.
@@ -83,7 +86,7 @@ pub enum Decision {
 /// Takes in a `peer_message_hold` line. Lines without a `hold_id` are for a message only a service delivers, which this chat
 /// can't answer.
 pub fn hear(session: &mut Session, line: &Value) {
-    let Some(id) = line["hold_id"].as_str() else {
+    let Some(id) = line["hold_id"].as_str().filter(|id| id.len() <= NAME_KEPT) else {
         return;
     };
     let said = |key: &str| line[key].as_str().map(str::trim).filter(|said| !said.is_empty());
@@ -235,7 +238,7 @@ mod tests {
 
     #[test]
     fn the_opening_says_the_chat_shows_held_messages() {
-        assert!(Session::opening(None, None).lines().map(sent).any(|line| line["request"] == json!({ "subtype": "set_peer_delivery", "shows_held_messages": true })));
+        assert!(Session::opening(None, None, None).lines().map(sent).any(|line| line["request"] == json!({ "subtype": "set_peer_delivery", "shows_held_messages": true })));
     }
 
     #[test]
@@ -266,6 +269,22 @@ mod tests {
             session.hear(&line);
         }
         assert_eq!(session.ops.held.len(), MOST);
+    }
+
+    #[test]
+    fn what_is_kept_of_a_held_line_makes_the_same_card_and_is_short() {
+        let mut line = deliverable();
+        line["from_name"] = json!("Deploy watcher");
+        let (mut before, mut after) = (Session::default(), Session::default());
+        before.hear(&line);
+        after.hear(&kept(&line));
+        assert_eq!(after.ops.held, before.ops.held);
+        let long = "x".repeat(100_000);
+        for key in ["from", "from_name", "cause", "message_uuid", "lane", "extra"] {
+            line[key] = json!(long);
+        }
+        line["preview"]["text"] = json!(long);
+        assert!(kept(&line).to_string().len() < 3_000);
     }
 
     #[test]

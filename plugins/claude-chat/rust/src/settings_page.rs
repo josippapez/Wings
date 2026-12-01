@@ -5,6 +5,8 @@
 //! is narrow the session sits above them. A fold kind the session doesn't show has a small preview under its row.
 
 use std::cell::{Cell, RefCell};
+
+use serde_json::Value;
 use wings_plugin::{host::AccountChoice, task::spawn, ui::{Entry, Node, card, chips as choose, entry, muted, row, rows_card, section, select, setting, setting_field, setting_toggle, stack, text, SETTING_COLUMN}};
 
 use crate::{
@@ -28,6 +30,7 @@ thread_local! {
     static CONTINUES: Cell<bool> = const { Cell::new(false) };
     /// The Claude Code accounts, as Wings lists them, once read. The page shows a row of limits for each when there are two
     /// or more.
+    static PROJECTS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
     static ACCOUNTS: RefCell<Vec<AccountChoice>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -52,6 +55,27 @@ fn account_share(account: &AccountChoice, limit: prefs::Limit, name: &str, share
     });
     // Two menus share a line here, so each takes the width a settings row gives its control.
     stack().prop("width", SETTING_COLUMN).child(menu)
+}
+
+/// Each of your projects, to pick when its chats' tools load where it differs from every chat's. A worktree follows the project
+/// it is one of.
+fn per_project(projects: &[Value]) -> Option<Node> {
+    let own = prefs::project_tools().get();
+    let rows: Vec<Node> = projects
+        .iter()
+        .filter(|project| project["parentId"].is_null())
+        .filter_map(|project| {
+            let (id, name) = (project["id"].as_str()?.to_owned(), project["name"].as_str()?);
+            let mut options = vec![(String::new(), "Same as above".to_owned())];
+            options.extend(prefs::TOOL_LOADS.iter().map(|(value, label)| ((*value).to_owned(), (*label).to_owned())));
+            let picked = own.get(&id).cloned().unwrap_or_default();
+            let key = format!("project-{id}");
+            let menu = select(&format!("{name} tools"), &options, &picked, move |load| prefs::set_project_tools(&id, load));
+            let title = text(name).prop("weight", "medium");
+            Some(entry(Entry { lead: None, title, detail: None, trailing: Some(stack().prop("width", SETTING_COLUMN).child(menu)) }).key(key))
+        })
+        .collect();
+    (!rows.is_empty()).then(|| together([about("Tools per project", "Where a project's chats differ from the choice above. Its worktrees follow it."), stack().children(rows)]))
 }
 
 /// What "Same as above" follows: the shared percent, or "off" when the shared checkbox is off.
@@ -175,6 +199,7 @@ fn choices() -> Node {
     }
     let (pause_at, stop_at) = (prefs::pause_at().get(), prefs::stop_at().get());
     let split = prefs::diff_split().get();
+    let tools = prefs::tools().get();
     stack()
         .prop("gap", "l")
         .child(group(
@@ -183,7 +208,14 @@ fn choices() -> Node {
                 "Permission mode",
                 "The mode a chat starts in. The picker in a chat's message box still changes it for that chat.",
                 chips("Permission mode", &MODES, &prefs::mode().get(), |mode| drop(prefs::mode().set(mode.to_owned()))),
-            )],
+            ), setting(
+                "Tools",
+                "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
+                chips("Tools", &prefs::TOOL_LOADS, &tools, |load| drop(prefs::tools().set(load.to_owned()))),
+            )]
+            .into_iter()
+            .chain(PROJECTS.with(|projects| per_project(&projects.borrow())))
+            .collect::<Vec<_>>(),
         ))
         .child(group(
             "Output",
@@ -308,6 +340,7 @@ pub fn start() {
         }
     });
     claude_version::check();
+    wings_plugin::host::on_projects(|projects| PROJECTS.with(|kept| *kept.borrow_mut() = projects.to_vec()));
     spawn(async {
         if let Ok(accounts) = wings_plugin::host::accounts().await {
             ACCOUNTS.with(|kept| *kept.borrow_mut() = accounts);
