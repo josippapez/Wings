@@ -411,3 +411,13 @@ fn a_tool_only_the_app_uses_is_missed_only_when_the_app_cannot_work_without_it()
     let listed: Vec<_> = check(&mac, &wants(&[])).into_iter().map(|t| (t.program, t.found)).collect();
     assert_eq!(listed, [("opencode".to_owned(), true), ("gh".into(), true), ("git".into(), true)]);
 }
+
+/// An update that left a program running behind it, which keeps its output open, waited for that program to end.
+#[cfg(unix)]
+#[test]
+fn an_update_that_leaves_a_program_running_ends_with_it() {
+    let begun = std::time::Instant::now();
+    let args = ["-c".to_owned(), "sleep 20 & exit 0".to_owned()];
+    assert_eq!(Lookup::update(&System, std::path::Path::new("/bin/sh"), &args), Ok(()));
+    assert!(begun.elapsed() < std::time::Duration::from_secs(10), "{:?}", begun.elapsed());
+}

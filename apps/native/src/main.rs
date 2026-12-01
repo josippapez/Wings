@@ -254,6 +254,8 @@ fn main() {
     // Before any thread starts: loading the Chromium engine later then can't crash a thread that frees memory.
     #[cfg(target_os = "macos")]
     wings_chromium::early_zone::register();
+    #[cfg(target_os = "macos")]
+    wings_native::child_files::keep();
     // Before anything opens a file and takes them: fd 3 and 4 are the Chromium engine's DevTools pipe, if it starts.
     #[cfg(target_os = "macos")]
     wings_chromium::pipe::reserve();

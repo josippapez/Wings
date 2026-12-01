@@ -422,6 +422,19 @@ pub fn last_lines(text: &str) -> String {
     lines[lines.len().saturating_sub(SHOWN_LINES)..].join("\n")
 }
 
+/// How long a program that was killed has to end, and to let go of its output.
+const ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Kills `child` and takes its end, when that comes soon: one stuck in the kernel (brew under Rosetta) ends when it can, and
+/// held the thread that waited for it.
+fn end(mut child: std::process::Child) {
+    let _ = child.kill();
+    let until = std::time::Instant::now() + ENDS_WITHIN;
+    while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 impl Lookup for System {
     fn find(&self, program: &str) -> Option<(PathBuf, PathBuf)> {
         let path = wings_plugins::exec::find_program(program)?;
@@ -452,8 +465,7 @@ impl Lookup for System {
         });
         // `az` takes a while to start.
         let text = receive.recv_timeout(Duration::from_secs(30)).ok();
-        let _ = child.kill();
-        let _ = child.wait();
+        end(child);
         text
     }
 
@@ -475,6 +487,7 @@ impl Lookup for System {
             .spawn()
             .map_err(|error| format!("Couldn't start it: {error}"))?;
         let read = |pipe: Option<Box<dyn Read + Send>>| {
+            let (send, receive) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let mut text = String::new();
                 if let Some(pipe) = pipe {
@@ -482,8 +495,9 @@ impl Lookup for System {
                     let _ = pipe.take(UPDATE_OUTPUT).read_to_end(&mut bytes);
                     text = String::from_utf8_lossy(&bytes).into_owned();
                 }
-                text
-            })
+                let _ = send.send(text);
+            });
+            receive
         };
         let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
         let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
@@ -493,13 +507,14 @@ impl Lookup for System {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
                 _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    end(child);
                     break None;
                 }
             }
         };
-        let output = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        // One that was given up on, or left another running, may hold its output open.
+        let said = |from: std::sync::mpsc::Receiver<String>| from.recv_timeout(ENDS_WITHIN).unwrap_or_default();
+        let output = format!("{}\n{}", said(out), said(err));
         match status {
             Some(status) if status.success() => Ok(()),
             Some(_) => Err(last_lines(&output)),

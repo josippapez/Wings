@@ -1,5 +1,7 @@
 //! Shared native Wings modules, independent of the UI runtime.
 
+#[cfg(target_os = "macos")]
+pub mod child_files;
 pub mod data_dir;
 pub mod diff;
 pub mod gradients;
