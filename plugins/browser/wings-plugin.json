@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "minWingsVersion": "0.2.145",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
@@ -146,7 +146,7 @@
       },
       {
         "name": "pop_in",
-        "description": "Moves the Browser page from its window back into a tab of the project (the window closes; history does not carry over). When you are done with a window you opened, put it back or close your tab (browser__tabs), so it isn't left for the user to close.",
+        "description": "Moves the Browser page from its window back into a tab of the project (the window closes unless it holds other tabs; history does not carry over). When you are done with a window you opened, put it back or close your tab (browser__tabs), so it isn't left for the user to close.",
         "inputSchema": {
           "type": "object",
           "properties": {}

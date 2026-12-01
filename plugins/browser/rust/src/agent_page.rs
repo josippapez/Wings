@@ -100,13 +100,16 @@ pub fn start(args: Option<&Value>) {
     agent(|agent| {
         agent.id = id_for(args.and_then(|args| args["url"].as_str()).unwrap_or_default());
         agent.popped = args.is_some_and(|args| args["window"] == true);
+        agent.project = args.and_then(|args| args["project"].as_str()).unwrap_or_default().to_owned();
     });
     let name = cmd_name(&agent(|agent| agent.id.clone()));
     messages::answer(&name, |op| async move { run(op).await });
     messages::on(WHO, |_| announce(true));
     host::on_focus(|_| announce(false));
     spawn(async {
-        if let Ok(project) = host::project().await {
+        if agent(|agent| agent.project.is_empty())
+            && let Ok(project) = host::project().await
+        {
             agent(|agent| agent.project = project["id"].as_str().unwrap_or_default().to_owned());
         }
         announce(true);
@@ -708,6 +711,7 @@ fn reopen_args(tab: &str, extra: Value) -> Value {
     let mut args = json!({ "url": url });
     if let Some(group) = group {
         args["group"] = group;
+        args["project"] = json!(agent(|agent| agent.project.clone()));
     }
     if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {
         args.extend(extra.clone());
@@ -736,14 +740,20 @@ pub async fn pop_out(tab: &str, size: Option<(f64, f64)>) -> Result<Value, Strin
     Ok(answer)
 }
 
-/// Opens the tab's address as a tab and closes the window.
+/// Opens the tab's address as a tab and takes it out of the window, which closes with its last one: the others went with it.
+/// The answer says whether it did.
 pub async fn pop_in(tab: &str) -> Result<Value, String> {
     if !agent(|agent| agent.popped) {
         return Err("This page is in a tab already.".into());
     }
     host::open_view_with("browser", "tab", &reopen_args(tab, json!({}))).await?;
-    close_soon();
-    Ok(Value::Null)
+    let last = with(|page| page.tabs.list.len() <= 1);
+    if last {
+        close_soon();
+    } else {
+        browser_page::close_tab(tab);
+    }
+    Ok(json!({ "closed": last }))
 }
 
 async fn resize(size: Option<(f64, f64)>) -> Result<Value, String> {
@@ -1156,7 +1166,7 @@ mod tests {
     fn putting_back_opens_a_tab_with_the_address_then_closes_the_window_and_a_tab_cant_be_put_back() {
         let calls = record();
         shown("https://a.com/x", true);
-        assert_eq!(run_op(json!({ "op": "pop_in" })).borrow().clone(), Some(Ok(Value::Null)));
+        assert_eq!(run_op(json!({ "op": "pop_in" })).borrow().clone(), Some(Ok(json!({ "closed": true }))));
         assert_eq!(calls.borrow()[0], ("openView".to_owned(), json!({ "id": "browser", "as": "tab", "args": { "url": "https://a.com/x" }, "newTab": false })));
         testing::fire_timers();
         testing::settle();
@@ -1164,6 +1174,35 @@ mod tests {
         assert!(run_op(json!({ "op": "pop_out" })).borrow().clone().unwrap().unwrap_err().contains("already in a window"));
         shown("https://a.com/x", false);
         assert!(run_op(json!({ "op": "pop_in" })).borrow().clone().unwrap().is_err());
+    }
+
+    /// An agent's window opened while you look at another project was that project's, so the agent lost it at once.
+    #[test]
+    fn a_page_an_agent_opens_is_its_projects_whatever_project_is_on_screen() {
+        testing::answer(|method, _| Ok(if method == "project" { json!({ "id": "/on-screen" }) } else { Value::Null }));
+        start(Some(&json!({ "url": "https://a.com/", "window": true, "group": { "key": "a", "name": "Agent" }, "project": "/agents" })));
+        testing::settle();
+        assert_eq!(agent(|agent| agent.project.clone()), "/agents");
+        start(Some(&json!({ "url": "https://a.com/" })));
+        testing::settle();
+        assert_eq!(agent(|agent| agent.project.clone()), "/on-screen");
+    }
+
+    #[test]
+    fn putting_back_one_tab_of_several_keeps_the_window_with_the_others() {
+        let calls = record();
+        with(|page| {
+            page.tabs = crate::tabs::Tabs::new(Some("https://mine.com/"), None);
+            page.tabs.open(Some(("a", "Agent")), Some("https://a.com/"));
+        });
+        agent(|agent| (agent.popped, agent.project) = (true, "/p".into()));
+        let out = run_op(json!({ "op": "pop_in", "caller": { "key": "a", "name": "Agent" } }));
+        assert_eq!(out.borrow().clone(), Some(Ok(json!({ "closed": false }))));
+        testing::fire_timers();
+        testing::settle();
+        assert_eq!(calls.borrow()[0].1["args"], json!({ "url": "https://a.com/", "group": { "key": "a", "name": "Agent" }, "project": "/p" }));
+        assert!(calls.borrow().iter().all(|call| call.0 != "closeTab"));
+        assert_eq!(with(|page| page.tabs.list.iter().map(|tab| tab.url().to_owned()).collect::<Vec<_>>()), ["https://mine.com/"]);
     }
 
     #[test]
@@ -1504,7 +1543,7 @@ mod tests {
         navigate_as("ses-a", "A", "https://a.com/", false).unwrap();
         let out = run_op(json!({ "op": "pop_out", "width": 390.0, "height": 844.0, "caller": caller_for("ses-a", "A") }));
         assert_eq!(out.borrow().clone(), Some(Ok(json!({ "width": 390, "height": 844, "closed": false }))));
-        assert_eq!(calls.borrow().iter().find(|call| call.0 == "openView").unwrap().1["args"], json!({ "url": "https://a.com/", "window": true, "group": { "key": "ses-a", "name": "A" } }));
+        assert_eq!(calls.borrow().iter().find(|call| call.0 == "openView").unwrap().1["args"], json!({ "url": "https://a.com/", "window": true, "group": { "key": "ses-a", "name": "A" }, "project": "" }));
         assert_eq!(with(|page| page.tabs.list.iter().map(|tab| tab.id.clone()).collect::<Vec<_>>()), ["t1"], "the tab left this page");
         assert!(with(|page| page.tabs.group("ses-a").is_none()));
         testing::fire_timers();
@@ -1517,7 +1556,7 @@ mod tests {
         let calls = record();
         shown("https://a.com/x", true);
         with(|page| page.tabs.active_mut().group = None);
-        assert_eq!(run_op(json!({ "op": "pop_in", "caller": caller_for("", "") })).borrow().clone(), Some(Ok(Value::Null)));
+        assert_eq!(run_op(json!({ "op": "pop_in", "caller": caller_for("", "") })).borrow().clone(), Some(Ok(json!({ "closed": true }))));
         assert_eq!(calls.borrow()[0].1["args"], json!({ "url": "https://a.com/x" }));
     }
 

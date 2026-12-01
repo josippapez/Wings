@@ -605,7 +605,7 @@ async fn run(tool: String, input: Value, context: Value) -> Result<Value, String
 
 /// Opens a page, in a window when asked, at `url` (or the engine's home for none), and gives it once it is there. An agent's page
 /// starts with its tab group.
-async fn open_new(url: Option<&str>, size: Option<(f64, f64)>, window: bool, caller: &Caller) -> Result<Info, String> {
+async fn open_new(project: &str, url: Option<&str>, size: Option<(f64, f64)>, window: bool, caller: &Caller) -> Result<Info, String> {
     let known = ids();
     let mut args = json!({ "window": window });
     if let Some(url) = url {
@@ -613,6 +613,8 @@ async fn open_new(url: Option<&str>, size: Option<(f64, f64)>, window: bool, cal
     }
     if !caller.key.is_empty() {
         args["group"] = caller.json();
+        // Else the page takes the project on screen for its own, and an agent of another lost it at once.
+        args["project"] = json!(project);
     }
     let answer = if window { host::open_window("browser", &args, size).await? } else { host::open_view_with("browser", "tab", &args).await? };
     let page = new_page(&known, OPEN_MS).await.ok_or("The Browser page didn't open. Is the Browser plugin on?")?;
@@ -630,7 +632,7 @@ async fn open(project: &str, caller: &Caller, input: &Value) -> Result<Value, St
     let size = size_of(input)?;
     let pop = input["pop_out"] == true || size.is_some();
     let Some(page) = route(project, caller).await else {
-        return Ok(describe(&open_new(Some(&url), size, pop, caller).await?, true).into());
+        return Ok(describe(&open_new(project, Some(&url), size, pop, caller).await?, true).into());
     };
     let answer = ask(&page.id, json!({ "op": "navigate", "url": url, "new_tab": input["new_tab"] == true, "caller": caller.json() }), OP_MS).await?;
     let mut tab = info_of(&answer);
@@ -676,7 +678,7 @@ async fn sizing(tool: &str, project: &str, caller: &Caller, input: &Value) -> Re
     }
     let Some(page) = route(project, caller).await else {
         if tool == "pop_out" {
-            return Ok(describe(&open_new(None, size, true, caller).await?, true).into());
+            return Ok(describe(&open_new(project, None, size, true, caller).await?, true).into());
         }
         return Err(caller.nothing().into());
     };
@@ -698,8 +700,11 @@ async fn pop_in(project: &str, caller: &Caller) -> Result<Value, String> {
         return Ok(format!("Already in a tab. {}", describe(&page, true)).into());
     }
     let known = ids();
-    ask(&page.id, json!({ "op": "pop_in", "caller": caller.json() }), OP_MS).await?;
-    forget(&page.id);
+    let answer = ask(&page.id, json!({ "op": "pop_in", "caller": caller.json() }), OP_MS).await?;
+    // A window that had other tabs stays.
+    if answer["closed"] != false {
+        forget(&page.id);
+    }
     // A tab with the same address that is open already is shown instead of a new one, so no new page may come.
     let tab = new_page(&known, 3000.0).await;
     Ok(tab.map_or_else(|| "Put back in a tab.".to_owned(), |tab| describe(&tab, true)).into())
@@ -1328,7 +1333,7 @@ mod tests {
             Ok(Value::Null)
         });
         let said = call_opening("open", json!({ "url": "https://x.com/" }), agent("ses-a", "Fix login bug")).unwrap();
-        assert_eq!(opened.borrow()[0]["args"], json!({ "url": "https://x.com/", "window": false, "group": { "key": "ses-a", "name": "Fix login bug" } }));
+        assert_eq!(opened.borrow()[0]["args"], json!({ "url": "https://x.com/", "window": false, "group": { "key": "ses-a", "name": "Fix login bug" }, "project": "/p" }));
         assert!(said.as_str().unwrap().starts_with("Browser tab t1 in your group \"Fix login bug\" (page new1)"), "{said}");
         fresh();
         let kept = opened.clone();
