@@ -538,8 +538,8 @@ fn sent(line: &str) -> Value {
 #[test]
 fn the_opening_input_says_when_tools_load_only_when_you_picked_it() {
     let env = |tools| Session::opening(None, None, tools).lines().map(sent).find(|line| line["request"]["subtype"] == "apply_flag_settings").unwrap()["request"]["settings"]["env"].clone();
-    assert_eq!(env(None), json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" }));
-    assert_eq!(env(Some("false")), json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "ENABLE_TOOL_SEARCH": "false" }));
+    assert_eq!(env(None), json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1" }));
+    assert_eq!(env(Some("false")), json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1", "ENABLE_TOOL_SEARCH": "false" }));
 }
 
 #[test]
@@ -747,6 +747,47 @@ fn the_questions_are_answered_by_text_with_labels_or_other_words() {
         line["response"]["response"],
         json!({ "behavior": "allow", "updatedInput": { "questions": questions, "answers": { "Which library?": "dayjs", "Which features?": "Parse, Format, and Diff" } } })
     );
+}
+
+#[test]
+fn answers_go_back_with_the_preview_picked_and_your_notes_as_annotations() {
+    let questions = json!([
+        { "question": "Which layout?", "header": "Layout", "multiSelect": false, "options": [{ "label": "Sidebar", "description": "", "preview": "```\n| nav |\n```" }, { "label": "Top", "description": "", "preview": "```\n---nav---\n```" }] },
+        { "question": "Which library?", "header": "Library", "multiSelect": false, "options": [{ "label": "dayjs", "description": "" }] },
+        { "question": "Which pieces?", "header": "Pieces", "multiSelect": true, "options": [{ "label": "Parse", "description": "", "preview": "ignored" }] },
+    ]);
+    let mut session = heard(&json!({ "type": "control_request", "request_id": "q1", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": { "questions": questions } } }).to_string());
+    let mut draft = Draft::default();
+    draft.toggle(0, 1, false);
+    draft.set_notes(0, "  smaller screens first ".into());
+    draft.toggle(1, 0, false);
+    draft.toggle(2, 0, true);
+    let line = sent(&session.submit("q1", &draft).unwrap());
+    assert_eq!(
+        line["response"]["response"]["updatedInput"]["annotations"],
+        json!({ "Which layout?": { "preview": "```\n---nav---\n```", "notes": "smaller screens first" } }),
+        "no entry for a question with neither a preview nor notes, and none for a preview of several answers"
+    );
+    // Without previews or notes nothing but the answers is added.
+    let plain = json!([{ "question": "Which library?", "options": [{ "label": "dayjs" }] }]);
+    let mut session = heard(&json!({ "type": "control_request", "request_id": "q2", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": { "questions": plain } } }).to_string());
+    let mut draft = Draft::default();
+    draft.toggle(0, 0, false);
+    let line = sent(&session.submit("q2", &draft).unwrap());
+    assert!(line["response"]["response"]["updatedInput"].get("annotations").is_none());
+}
+
+#[test]
+fn the_option_you_clicked_last_is_the_one_whose_preview_shows() {
+    let options = json!([{ "label": "A", "preview": "a" }, { "label": "B" }, { "label": "C", "preview": "c" }]);
+    let options = options.as_array().unwrap();
+    let mut draft = Draft::default();
+    assert_eq!(draft.previewed(0, options), Some(0), "the first with a preview before any click");
+    draft.toggle(0, 2, false);
+    assert_eq!(draft.previewed(0, options), Some(2));
+    draft.toggle(0, 1, false);
+    assert_eq!(draft.previewed(0, options), None, "an option with no preview shows none, not another's");
+    assert_eq!(Draft::default().previewed(0, &options[1..2]), None);
 }
 
 #[test]
@@ -1687,7 +1728,7 @@ fn a_transcript_read_again_leaves_out_what_a_rewind_dropped() {
 fn the_opening_input_has_claude_code_keep_the_checkpoints_a_code_rewind_restores() {
     let lines = parsed(&Session::opening(None, None, None));
     assert!(lines.contains(&json!({ "type": "control_request", "request_id": "checkpoints",
-        "request": { "subtype": "apply_flag_settings", "settings": { "env": { "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" } } } })));
+        "request": { "subtype": "apply_flag_settings", "settings": { "env": { "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1" } } } })));
 }
 
 /// A Read of a small generated png as Claude Code 2.1.327 printed it: the tool result is an image block, and the line
@@ -2101,7 +2142,7 @@ fn a_task_is_ambient_from_its_entry_and_can_change_while_it_runs() {
 fn a_chat_asks_claude_code_to_forward_what_subagents_say() {
     // `apply_flag_settings` with the env variable has no effect once Claude Code runs (measured on 2.1.332): `initialize` takes it.
     let first: Value = sent(Session::opening(None, None, None).lines().next().unwrap());
-    assert_eq!(first["request"], json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": ["refusal_fallback_prompt"] }));
+    assert_eq!(first["request"], json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": ["refusal_fallback_prompt", "fable_overage_consent_prompt", "auto_mode_server_fallback"] }));
 }
 
 #[test]
@@ -2256,4 +2297,26 @@ fn a_loop_round_starts_with_a_scheduled_run_header_and_a_message_of_yours_does_n
     assert!(session.items.is_empty());
     session.hear(&json!({ "type": "command_lifecycle", "command_uuid": "w1", "state": "started", "wakeup_source": "schedule_wakeup", "session_id": "s" }));
     assert_eq!(session.items, [Item::Divider("Scheduled run · 09:42".into())]);
+}
+
+#[test]
+fn an_edited_proposal_is_what_allow_sends_and_an_unedited_one_is_unchanged() {
+    let write = |input: Value| heard(&json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Write", "input": input } }).to_string());
+    let input = json!({ "file_path": "/a.txt", "content": "one\ntwo" });
+    let mut session = write(input.clone());
+    assert_eq!(session.proposal("r1").as_deref(), Some("one\ntwo"));
+    let line = sent(&session.allow_edited("r1", false, Some("one\n2\n")).unwrap());
+    assert_eq!(line["response"]["response"], json!({ "behavior": "allow", "updatedInput": { "file_path": "/a.txt", "content": "one\n2\n" } }));
+    // Not edited: exactly what allow always sent.
+    let mut plain = write(input.clone());
+    assert_eq!(plain.allow_edited("r1", false, None), write(input.clone()).allow("r1", false));
+    // Bash edits `command`, keeps the rest, and Always allow still carries the rules.
+    let rules = json!([{ "type": "addRules" }]);
+    let mut bash = asked(json!({ "permission_suggestions": rules, "input": { "command": "npm test", "description": "Test" } }));
+    let line = sent(&bash.allow_edited("r1", true, Some("npm run lint")).unwrap());
+    assert_eq!(line["response"]["response"], json!({ "behavior": "allow", "updatedInput": { "command": "npm run lint", "description": "Test" }, "updatedPermissions": rules }));
+    // A tool without an editable field ignores an edit, and nothing is proposed for it.
+    let mut other = heard(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"/a"}}}"#);
+    assert_eq!(other.proposal("r1"), None);
+    assert_eq!(sent(&other.allow_edited("r1", false, Some("x")).unwrap())["response"]["response"]["updatedInput"], json!({ "file_path": "/a" }));
 }

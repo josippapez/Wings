@@ -180,6 +180,8 @@ pub enum Detail {
     Read(Option<String>),
     /// A Grep or a Glob: its count comes from what it printed.
     Search,
+    /// What /code-review reports (`findings.rs`), shown as a card.
+    Findings(crate::findings::Findings),
 }
 
 /// The lines an Edit or MultiEdit changes, as `(added, text)`, cut at `DIFF_KEPT`.
@@ -396,11 +398,29 @@ pub struct Output {
     pub truncated: bool,
 }
 
+/// The input field of a tool's ask that a card lets you edit before allowing: a command, a file's new content, the text
+/// an edit puts in.
+pub fn edit_key(tool: &str) -> Option<&'static str> {
+    match tool {
+        "Bash" => Some("command"),
+        "Write" => Some("content"),
+        "Edit" => Some("new_string"),
+        _ => None,
+    }
+}
+
+/// An option's preview, when it has one with something in it.
+pub fn option_preview(option: &Value) -> Option<&str> {
+    option["preview"].as_str().filter(|preview| !preview.trim().is_empty())
+}
+
 /// What you have picked and typed on a card that isn't answered yet.
 #[derive(Debug, Default)]
 pub struct Draft {
     /// The words for Claude when you deny, or keep planning.
     pub feedback: String,
+    /// The proposed text while you edit it before allowing (`edit_key`). None when you are not editing.
+    pub edit: Option<String>,
     /// The options picked, as (question, option) places.
     picked: HashSet<(usize, usize)>,
     /// The "Other" text of each question.
@@ -409,6 +429,10 @@ pub struct Draft {
     other_open: HashSet<usize>,
     /// The question shown, when several are asked one at a time.
     pub step: usize,
+    /// What you typed for Claude beside each question's answer, which goes back as its annotation's notes.
+    notes: HashMap<usize, String>,
+    /// The option of each question whose preview shows: the last one you clicked.
+    focus: HashMap<usize, usize>,
 }
 
 impl Draft {
@@ -440,6 +464,7 @@ impl Draft {
 
     /// Picks the option, or takes it back. A question that takes one answer holds one option, and not the other text.
     pub fn toggle(&mut self, question: usize, option: usize, multi: bool) {
+        self.focus.insert(question, option);
         if self.picked.remove(&(question, option)) {
             return;
         }
@@ -456,6 +481,47 @@ impl Draft {
             self.picked.retain(|(q, _)| *q != question);
         }
         self.other.insert(question, text);
+    }
+
+    pub fn notes(&self, question: usize) -> &str {
+        self.notes.get(&question).map_or("", String::as_str)
+    }
+
+    pub fn set_notes(&mut self, question: usize, text: String) {
+        self.notes.insert(question, text);
+    }
+
+    /// The option of `question` whose preview shows: the one you clicked last (None when it has no preview, so another's
+    /// isn't shown for it), before any click the first with a preview. None for a question that has none (`preview` is
+    /// only sent when Claude Code asked for previews).
+    pub fn previewed(&self, question: usize, options: &[Value]) -> Option<usize> {
+        let has = |o: &usize| options.get(*o).is_some_and(|option| option_preview(option).is_some());
+        match self.focus.get(&question) {
+            Some(o) => Some(*o).filter(has),
+            None => (0..options.len()).find(has),
+        }
+    }
+
+    /// The annotations that go back with the answers, by question text: the preview of the option picked (a question of
+    /// one answer) and your notes. A question with neither has no entry.
+    pub fn annotations(&self, questions: &Value) -> Map<String, Value> {
+        let mut annotations = Map::new();
+        for (q, question) in questions.as_array().into_iter().flatten().enumerate() {
+            let options = question["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let mut note = Map::new();
+            let picked = (0..options.len()).find(|o| self.is_picked(q, *o)).filter(|_| question["multiSelect"] != true);
+            if let Some(preview) = picked.and_then(|o| option_preview(&options[o])) {
+                note.insert("preview".into(), preview.into());
+            }
+            let notes = self.notes(q).trim();
+            if !notes.is_empty() {
+                note.insert("notes".into(), notes.into());
+            }
+            if !note.is_empty() {
+                annotations.insert(question["question"].as_str().unwrap_or_default().to_owned(), Value::Object(note));
+            }
+        }
+        annotations
     }
 
     /// Whether question `question` has an option picked or other text.
@@ -637,7 +703,7 @@ pub struct Session {
     /// Claude Code prints `session_state_changed`, so `working` follows it. It prints them only when asked to by an
     /// environment variable Wings can't set, so this is how the chat knows it may rely on them.
     reports_state: bool,
-    asked_you: bool,
+    pub(crate) asked_you: bool,
     /// The turn ended on an error a second try can get past (`retry.rs`), so the error shows Try again.
     pub retryable: bool,
     /// When each call was made, by id (ms since the epoch), from its message's timestamp: the calls whose time is known so far.
@@ -1034,6 +1100,9 @@ impl Session {
                         self.alerts.push((asked.title(), cut(&asked.guidance, SUMMARY_KEPT)));
                     }
                     self.ops.refusals.push(asked);
+                } else {
+                    // A model on usage credits, or auto mode's billed classifier: the other kinds the chat declares.
+                    self.ask_dialog(line);
                 }
             }
             // Claude Code no longer needs the answer: the turn was stopped, or another client answered.
@@ -1044,6 +1113,7 @@ impl Session {
                 if let Some(id) = line["request_id"].as_str() {
                     self.withdraw_elicitation(id);
                     self.withdraw_refusal(id);
+                    self.withdraw_dialog(id);
                 }
             }
             "result" => {
@@ -1751,14 +1821,15 @@ impl Session {
     /// With `trusted`, the folder you trusted on the trust card, which Claude Code records as its own trust dialog does.
     /// `tools` is what Claude Code's `ENABLE_TOOL_SEARCH` is set to, if anything (`prefs::tool_search`).
     pub fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>) -> String {
-        let mut env = json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1" });
+        // Without `CLAUDE_CODE_REPORT_FINDINGS`, /code-review prints its findings as text instead of calling `ReportFindings`.
+        let mut env = json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1" });
         if let Some(search) = tools {
             env["ENABLE_TOOL_SEARCH"] = json!(search);
         }
         let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
         // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
         // Without `supportedDialogKinds`, Claude Code ends a refusal as an error instead of asking what to do.
-        let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": [crate::refusal::KIND] });
+        let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": crate::dialogs::KINDS });
         if let Some(directory) = trusted {
             initialize["workspaceTrust"] = json!({ "accepted": true, "directory": directory });
         }
@@ -1881,13 +1952,31 @@ impl Session {
     /// The line that allows what `request` asks, which is then shown answered. With `always` it also gives the rules
     /// Claude Code suggested, so it stops asking. None when there is no such question waiting.
     pub fn allow(&mut self, request: &str, always: bool) -> Option<String> {
+        self.allow_edited(request, always, None)
+    }
+
+    /// `allow`, with `edited` as the text of the field the card lets you change (`edit_key`) in place of Claude's.
+    /// Claude Code runs the edited input, and tells Claude you changed it.
+    pub fn allow_edited(&mut self, request: &str, always: bool, edited: Option<&str>) -> Option<String> {
         let ask = self.pending(request)?;
         ask.answer = Some(true);
-        let mut response = json!({ "behavior": "allow", "updatedInput": ask.input });
+        let mut input = ask.input.clone();
+        if let (Some(key), Some(text)) = (edit_key(&ask.tool), edited) {
+            input[key] = Value::String(text.to_owned());
+        }
+        let mut response = json!({ "behavior": "allow", "updatedInput": input });
         if always && !ask.suggestions.is_empty() {
             response["updatedPermissions"] = Value::Array(ask.suggestions.clone());
         }
         Some(answer_line(request, response))
+    }
+
+    /// The text of the question `request` that you can edit before allowing it. None for a tool whose card has no such field.
+    pub fn proposal(&self, request: &str) -> Option<String> {
+        self.items.iter().find_map(|item| match item {
+            Item::Ask(ask) if ask.request == request && ask.answer.is_none() => edit_key(&ask.tool).map(|key| ask.input[key].as_str().unwrap_or_default().to_owned()),
+            _ => None,
+        })
     }
 
     /// The line that denies `request` with `message`, which Claude reads: what you wrote, or else a plain no.
@@ -1906,6 +1995,10 @@ impl Session {
         ask.answer = Some(true);
         let mut input = ask.input.clone();
         input["answers"] = Value::Object(answers);
+        let annotations = draft.annotations(&ask.input["questions"]);
+        if !annotations.is_empty() {
+            input["annotations"] = Value::Object(annotations);
+        }
         Some(answer_line(request, json!({ "behavior": "allow", "updatedInput": input })))
     }
 
@@ -2625,6 +2718,7 @@ fn detail(tool: &str, input: &Value) -> Detail {
             })
         }
         "Grep" | "Glob" => Detail::Search,
+        crate::findings::TOOL => Detail::Findings(crate::findings::Findings::parse(input)),
         _ => Detail::Plain,
     }
 }

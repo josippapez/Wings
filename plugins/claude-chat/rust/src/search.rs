@@ -82,6 +82,7 @@ fn matches(item: &Item, needle: &str) -> bool {
                     Detail::Command(command) => has(command),
                     Detail::Diff(diff) => diff.lines.iter().any(|(_, line)| has(line)),
                     Detail::Write { head, .. } => head.iter().any(|line| has(line)),
+                    Detail::Findings(found) => found.items.iter().any(|found| has(&found.file) || has(&found.summary) || has(&found.scenario)),
                     Detail::Plain | Detail::Read(_) | Detail::Search => false,
                 }
         }

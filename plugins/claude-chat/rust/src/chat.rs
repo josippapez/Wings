@@ -1306,8 +1306,26 @@ pub fn edit(request: &str, change: impl FnOnce(&mut Draft)) {
 /// Allows what Claude asked to do, once or, with `always`, for the rules Claude Code suggested too.
 pub fn allow(request: &str, always: bool) {
     write(|c, _| {
-        c.drafts.remove(request);
-        c.session.allow(request, always)
+        let edited = c.drafts.remove(request).and_then(|draft| draft.edit);
+        c.session.allow_edited(request, always, edited.as_deref())
+    });
+}
+
+/// Opens the proposed text of the card for `request` as a field to change, filled with Claude's, or closes it and puts
+/// Claude's back.
+pub fn edit_proposal(request: &str, on: bool) {
+    with(|c| {
+        let proposed = on.then(|| c.session.proposal(request)).flatten();
+        c.drafts.entry(request.to_owned()).or_default().edit = proposed;
+    });
+}
+
+/// Keeps what you typed in the proposed text's field.
+pub fn edit_proposal_text(request: &str, said: String) {
+    with(|c| {
+        if let Some(edit) = c.drafts.get_mut(request).and_then(|draft| draft.edit.as_mut()) {
+            *edit = said;
+        }
     });
 }
 

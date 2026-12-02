@@ -344,6 +344,16 @@ esac"##,
         ] }),
         json!({}),
     );
+    // Options with a preview: the first shows, and a click on another shows its own (its test is in `view/tests.rs`), with a field for notes.
+    let question_preview = asked(
+        "AskUserQuestion",
+        json!({ "questions": [
+            { "question": "Which layout should the dashboard use?", "header": "Layout", "multiSelect": false, "options": [
+                { "label": "Sidebar navigation", "description": "Links stay in view on the left", "preview": "```\n+------+-------------------+\n| Home | Revenue    Orders |\n| Sales|                   |\n| Users| [chart]  [table]  |\n+------+-------------------+\n```" },
+                { "label": "Top navigation", "description": "More room for the content", "preview": "```\n+--------------------------+\n| Home  Sales  Users       |\n+--------------------------+\n| [chart]        [table]   |\n+--------------------------+\n```" }] },
+        ] }),
+        json!({}),
+    );
     let plan = asked(
         "ExitPlanMode",
         json!({ "plan": "## Split the checkout into a package\n\n1. Move `src/checkout` to `packages/checkout`\n2. Give it its own `package.json` and tests\n3. Point the app at `@shop/checkout`\n\n- **Risk:** the cart imports private helpers; they move along" }),
@@ -786,6 +796,28 @@ esac"##,
                 "guidanceText": "This request was declined. Claude can try again on another model, or you can rephrase it first.",
                 "servedNotice": { "text": "Answered by a different model than the one you picked." } } } }),
     ]);
+    // Dialogs of 2.1.334: a model that runs on usage credits (with credits, and on a seat that asks its admin), and auto
+    // mode's billed classifier.
+    let dialog = |kind: &str, payload: serde_json::Value| json!({ "type": "control_request", "request_id": "d1", "request": { "subtype": "request_user_dialog", "dialog_kind": kind, "payload": payload } });
+    let fable_credits = opened(vec![
+        init.clone(),
+        user("Review the checkout flow."),
+        json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
+        dialog("fable_overage_consent_prompt", json!({ "overagesEnabled": true, "modelName": "Fable 5", "model": "claude-fable-5", "leftOutOf": "plan", "endedOn": "2026-12-01", "balanceCents": 1250, "currency": "USD" })),
+    ]);
+    let fable_member = opened(vec![
+        init.clone(),
+        user("Review the checkout flow."),
+        json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
+        dialog("fable_overage_consent_prompt", json!({ "overagesEnabled": false, "modelName": "Fable 5", "model": "claude-fable-5", "leftOutOf": "seat", "endedOn": false, "member": true, "request": {} })),
+    ]);
+    let auto_fallback = opened(vec![
+        init.clone(),
+        user("Run the migration and deploy it."),
+        json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
+        dialog("auto_mode_server_fallback", json!({ "gatewayHost": "gateway.example.com", "title": "We're changing auto mode to no longer charge for classifier requests in Claude Code.",
+            "paragraphs": ["However, this session isn't eligible because your requests go through gateway.example.com, which isn't compatible with this update.", "Auto mode works for now, and its classifier requests are billed as before. An upcoming release removes this fallback."], "helpUrl": "https://example.com/auto-mode" })),
+    ]);
     let failed_slash = opened(vec![
         init.clone(),
         json!({ "type": "assistant", "message": { "model": "<synthetic>", "role": "assistant", "content": [{ "type": "text", "text": "Shell command failed for pattern \"!`false`\":" }] }, "local_command_source": "<local-command-stderr>Shell command failed for pattern \"!`false`\": </local-command-stderr>", "local_command_run": { "command": "boom", "args": "now" }, "local_command_outcome": { "kind": "failed", "shell_line_end": "failed" } }),
@@ -805,6 +837,30 @@ esac"##,
         json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
         json!({ "type": "stream_event", "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "toolu_w1", "name": "Write", "input": {} } } }),
         json!({ "type": "stream_event", "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"file_path\": \"/work/shop/src/retry.rs\", \"content\": \"use std" } } }),
+    ]);
+    // What /code-review reports with its `ReportFindings` call: a card of findings by file, and a line when there are none.
+    let reviewed = opened(vec![
+        init.clone(),
+        user("/code-review"),
+        tool("f1", "ReportFindings", json!({ "level": "high", "findings": [
+            { "file": "lib/discount.ts", "line": 12, "short_summary": "Rate above 1 gives a negative total", "severity": "important", "verdict": "CONFIRMED", "category": "logic",
+              "summary": "applyDiscount never checks that `rate` is between 0 and 1, so a rate of 1.2 from the promo table yields a negative total, which checkout then charges as a refund.",
+              "failure_scenario": "applyDiscount(100, 1.2) returns -20, and the order is saved with a negative total." },
+            { "file": "lib/discount.ts", "line": 31, "short_summary": "Rounds each line, not the sum", "severity": "nit", "verdict": "PLAUSIBLE",
+              "summary": "Rounding each line item before summing can differ from rounding the total by a cent.", "failure_scenario": "Three items of 0.333 sum to 0.99 rather than 1.00." },
+            { "file": "src/checkout.ts", "line": 58, "short_summary": "Stale cart read after the await", "severity": "important", "verdict": "CONFIRMED", "outcome": "fixed",
+              "summary": "The cart is read before `await pay()` and written back after it, so an item added while paying is lost.", "failure_scenario": "Add an item in a second tab during payment: it is gone after the order completes." },
+            { "file": "src/checkout.ts", "summary": "The retry loop has no limit.", "severity": "pre_existing", "failure_scenario": "A card the bank keeps declining is retried until the request times out." },
+        ] })),
+        output("f1", "4 finding(s) reported.", false),
+        text("I found four things; the stale cart read is already fixed."),
+    ]);
+    let reviewed_clean = opened(vec![
+        init.clone(),
+        user("/code-review"),
+        tool("f1", "ReportFindings", json!({ "level": "low", "findings": [] })),
+        output("f1", "0 finding(s) reported.", false),
+        text("Nothing to fix in this diff."),
     ]);
     let elicited = opened(vec![
         init.clone(),
@@ -1364,8 +1420,11 @@ esac"##,
         ("queue-huge-open", working.clone(), None, Some(&huge_queue_open), "Claude reads them"),
         // A plugin's own command typed while Claude works is held until the turn ends: it says so, next to a message that Claude reads at its next step.
         ("queue-plugin-command", plugin_command, None, Some("type:/toolbox:lint src/discount.ts;keys:enter;type:and add a changelog line;keys:enter"), "Runs when Claude finishes"),
-        ("ask-bash", ask_bash, None, None, "Allow Bash?"),
+        ("ask-bash", ask_bash.clone(), None, None, "Allow Bash?"),
         ("ask-caution", ask_caution, None, None, "Allow Bash?"),
+        // Edit on a permission card turns the proposed command, or an edit's new text, into a field to change before allowing.
+        ("ask-bash-edit", ask_bash.clone(), None, Some("press:Edit"), "Cancel edit"),
+        ("ask-edit-edit", ask_edit.clone(), None, Some("press:Edit"), "Cancel edit"),
         ("question-code", question_code, None, None, "Something else"),
         ("message-code", message_code, None, None, "formatDate"),
         ("scrolled-up", scrolled_up, None, Some("scroll:up"), "Step 0"),
@@ -1374,6 +1433,7 @@ esac"##,
         ("ask-edit-split", ask_edit, None, None, "One column"),
         ("edits-split", edits_split, None, None, "One column"),
         ("question", question, None, None, "1 of 2"),
+        ("question-preview", question_preview, None, None, "Which layout"),
         ("plan", plan, None, None, "Keep planning"),
         // A plan opened as a document, with its picker, a comment written on one of its parts, and the card's button that
         // then says the comment goes with it.
@@ -1517,7 +1577,12 @@ esac"##,
         // /add-dir restarts the chat with the folder, which the side panel lists with a Remove.
         ("folder", worked_again, None, Some(add_dir.as_str()), "Folders"),
         ("elicitation", elicited, None, None, "Pick a flavour and how many scoops"),
+        ("review-findings", reviewed, None, None, "Rate above 1 gives a negative total"),
+        ("review-findings-empty", reviewed_clean, None, None, "No findings"),
         ("refusal-retry", refused_card, None, None, "Retry with Sonnet 5.5"),
+        ("dialog-fable-credits", fable_credits, None, None, "Continue with usage credits"),
+        ("dialog-fable-member", fable_member, None, None, "Request usage credits from your admin"),
+        ("dialog-auto-fallback", auto_fallback, None, None, "We're changing auto mode"),
         ("failed-slash-command", failed_slash, None, None, "/boom failed"),
         ("prompts-from-others", from_others, None, None, "Scheduled task"),
         ("working-writes-file", writing_file, None, None, "Writing retry.rs"),

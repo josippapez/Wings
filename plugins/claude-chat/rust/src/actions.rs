@@ -29,6 +29,9 @@ pub struct Ops {
     pub elicitations: Vec<Elicitation>,
     /// The refusals Claude Code offers to try again on another model, until you answer or it withdraws them (`refusal.rs`).
     pub refusals: Vec<crate::refusal::Refusal>,
+    /// Models that run on usage credits and ask whether to go on, and auto mode's billed-classifier notices (`dialogs.rs`).
+    pub consents: Vec<crate::dialogs::Consent>,
+    pub fallbacks: Vec<crate::dialogs::AutoFallback>,
     /// The messages from other sessions that Claude Code holds until you answer (`held.rs`), oldest first.
     pub held: Vec<crate::held::Held>,
 }

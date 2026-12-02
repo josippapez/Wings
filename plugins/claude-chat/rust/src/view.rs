@@ -426,6 +426,7 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     // What an MCP server asks you waits at the foot, where Claude's own questions do.
     nodes.extend(crate::elicitation_view::cards(c));
     nodes.extend(crate::refusal_view::cards(c));
+    nodes.extend(crate::dialogs_view::cards(c));
     // And what another session sent that Claude Code holds back.
     nodes.extend(crate::held_view::cards(c));
     // A hit usage limit, once the turn that hit it is over.
@@ -622,7 +623,7 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// An item that folds into the line of the tool calls around it: a call, or a question you answered about one.
 pub(crate) fn folds(item: &Item) -> bool {
-    matches!(item, Item::Tool(_) | Item::Ask(Ask { answer: Some(_), .. }))
+    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_)) ) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
 }
 
 /// An item too big to lay out, as one plain text.
@@ -682,7 +683,7 @@ fn message_text(at: usize, said: &str, c: &Chat) -> Node {
 /// Claude is waiting on you, or on a tool it started.
 /// A card waits for your answer, so the status line would only repeat it.
 fn asking(c: &Chat) -> bool {
-    c.session.items.iter().any(|item| matches!(item, Item::Ask(Ask { answer: None, .. }))) || !c.session.ops.elicitations.is_empty() || !c.session.ops.refusals.is_empty()
+    c.session.items.iter().any(|item| matches!(item, Item::Ask(Ask { answer: None, .. }))) || !c.session.ops.elicitations.is_empty() || !c.session.ops.refusals.is_empty() || !c.session.ops.consents.is_empty() || !c.session.ops.fallbacks.is_empty()
 }
 
 /// Your message on the right, as chat apps show it, and never wider than the column less a margin on its left: a long one
@@ -745,7 +746,11 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::Note(title, body) => note(at, title, body, crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&format!("note-{at}")))),
         Item::Finished(done) => finished(at, done, c),
         Item::Report(report) => report_node(at, report, c),
-        Item::Tool(_) | Item::Ask(_) => return None,
+        Item::Tool(tool) => match &tool.detail {
+            Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+            _ => return None,
+        },
+        Item::Ask(_) => return None,
     };
     Some(node.key(at.to_string()))
 }
@@ -1129,13 +1134,44 @@ const LONG_DETAIL: usize = 16_000;
 /// uses. Needs Wings 0.2.153; an older Wings drops the key and keeps the button.
 const ALWAYS_ALLOW_KEYS: &str = "cmd-shift-enter";
 
+/// The proposed text as a field to change. Enter adds a line, so only the buttons allow.
+fn edit_field(ask: &Ask, value: &str) -> Node {
+    let request = ask.request.clone();
+    let label = match ask.tool.as_str() {
+        "Bash" => "Command",
+        "Write" => "File content",
+        _ => "New text",
+    };
+    Node::new("Textarea")
+        .prop("label", label)
+        .prop("variant", "bare")
+        .prop("rows", if ask.tool == "Bash" { 3 } else { 8 })
+        .prop("autoFocus", true)
+        .prop("value", value)
+        .on("onChange", move |event| {
+            let said = event["value"].as_str().unwrap_or_default().to_owned();
+            chat::edit_proposal_text(&request, said);
+            wings_plugin::ui::unchanged();
+        })
+        .key(format!("edit-{}", ask.request))
+}
+
 fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
     let (deny, once, always) = (ask.request.clone(), ask.request.clone(), ask.request.clone());
     // A reason Claude Code marks as a warning stands out; any other is a quiet line.
     let mut body: Vec<Node> = ask.reason.iter().map(|why| if ask.caution { notice("warn", why.as_str()) } else { muted(why.as_str()) }).collect();
     // An edit or a write that was read against its file shows as a diff, with the lines round it.
     let diff = crate::diff_view::ask_diff(ask);
+    let editing = draft.edit.as_deref().filter(|_| crate::session::edit_key(&ask.tool).is_some());
     match diff {
+        // While you edit, the field holds the proposed text, and the diff of Claude's version waits above it.
+        _ if editing.is_some() => {
+            if let Some(preview) = diff {
+                body.push(wings_plugin::ui::text(crate::session::ask_head(&ask.tool, &ask.input)).prop("mono", true).prop("size", "small"));
+                let _ = preview;
+            }
+            body.push(edit_field(ask, editing.unwrap_or_default()));
+        }
         Some(preview) => body.extend(crate::diff_view::ask_body(ask, preview, crate::diff_view::look(c))),
         // Past what a line of text reads well, the detail is one `Code` node, which holds far more than a text.
         None if ask.detail.len() > LONG_DETAIL => body.push(wings_plugin::markdown::highlighted_code(ask.detail.as_str(), "")),
@@ -1147,12 +1183,18 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
         body.push(text("This is too long to show here in full, so it can't be allowed here. Open the session in the terminal to read it.").prop("tone", "warn"));
     }
     body.push(feedback_field(&ask.request, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
+    let edit = crate::session::edit_key(&ask.tool).map(|_| {
+        let request = ask.request.clone();
+        let on = editing.is_some();
+        button(if on { "Cancel edit" } else { "Edit" }, "outline", false, move || chat::edit_proposal(&request, !on)).key("edit")
+    });
     let always = (!ask.suggestions.is_empty()).then(|| button("Always allow", "secondary", false, move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS));
     confirm(
         format!("Allow {}?", ask.tool),
         body,
         [button("Deny", "outline", false, move || chat::deny(&deny)), button("Allow once", "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short)]
             .into_iter()
+            .chain(edit)
             .chain(always),
     )
 }
@@ -1240,6 +1282,16 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
             // Set in to the words above, past the mark.
             rows.push(row().key(format!("other-row-{q}")).child(stack().prop("width", 24)).child(field));
         }
+        // The preview of the option last clicked, as Claude Code shows the focused one, and a field for notes with the answer.
+        let preview = draft.previewed(q, options).and_then(|o| crate::session::option_preview(&options[o])).map(|preview| {
+            let shown = markdown(preview);
+            let shown = if shown.count() > BUDGET / 8 { text(truncate(preview, 8_000)) } else { shown };
+            card().prop("variant", "raised").key(format!("preview-{q}")).child(shown)
+        });
+        let notes_request = ask.request.clone();
+        let notes = text_input("Notes", draft.notes(q), move |said| chat::edit(&notes_request, |draft| draft.set_notes(q, said)))
+            .prop("placeholder", "Notes for Claude (optional)")
+            .key(format!("notes-{q}"));
         // The header is quiet context over the question, not a chip that reads as a button.
         let header = question["header"].as_str().filter(|header| !header.is_empty()).map(|header| muted(header.to_uppercase()).prop("size", "small").prop("weight", "medium"));
         body.push(
@@ -1247,7 +1299,9 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
                 .prop("gap", "m")
                 .key(format!("q-{q}"))
                 .child(stack().prop("gap", "xs").maybe(header).child(crate::code_words::inline(question["question"].as_str().unwrap_or_default()).prop("weight", "strong")))
-                .child(list().children(rows)),
+                .child(list().children(rows))
+                .maybe(preview)
+                .child(notes),
         );
     }
     let ready = draft.answers(&ask.input["questions"]).is_some();

@@ -128,7 +128,7 @@ fn confirm_undo() {
 }
 
 /// Tells you in the conversation why something didn't open.
-fn say(why: String) {
+pub(crate) fn say(why: String) {
     chat::with(|c| c.session.items.push(Item::Error(why)));
 }
 

@@ -57,6 +57,19 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
 }
 
 #[test]
+fn a_question_shows_the_preview_of_the_option_clicked_and_a_notes_field() {
+    let input = serde_json::json!({ "questions": [{ "question": "Which layout?", "options": [{ "label": "Sidebar", "preview": "SIDEPREVIEW" }, { "label": "Top", "preview": "TOPPREVIEW" }] }] });
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
+    let mut draft = Draft::default();
+    let first = shown(&draft);
+    assert!(first.contains("SIDEPREVIEW") && !first.contains("TOPPREVIEW") && first.contains("Notes"), "{first}");
+    draft.toggle(0, 1, false);
+    let second = shown(&draft);
+    assert!(second.contains("TOPPREVIEW") && !second.contains("SIDEPREVIEW"), "{second}");
+}
+
+#[test]
 fn several_questions_are_asked_one_at_a_time() {
     let input = serde_json::json!({ "questions": [
         { "question": "Which library?", "options": [{ "label": "dayjs" }, { "label": "date-fns" }] },

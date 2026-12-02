@@ -49,6 +49,12 @@ mod edits_view;
 mod elicitation;
 #[cfg(feature = "chat")]
 mod elicitation_view;
+mod findings;
+#[cfg(feature = "chat")]
+mod findings_view;
+mod dialogs;
+#[cfg(feature = "chat")]
+mod dialogs_view;
 mod refusal;
 #[cfg(feature = "chat")]
 mod refusal_view;
