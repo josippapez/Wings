@@ -65,6 +65,31 @@ fn cut_strings(value: &mut Value, cut: usize) {
     }
 }
 
+/// How much of a prompt of yours (a `user` entry's own text, not a tool's result in it) a cut keeps: a chat folds a long
+/// one and shows all of it on a click, and a pasted changelog runs to tens of thousands of characters.
+pub const TRANSCRIPT_PROMPT_KEPT: usize = 200_000;
+
+/// `cut_strings` for a whole entry, which keeps the prompt of a `user` one up to `TRANSCRIPT_PROMPT_KEPT`.
+fn cut_entry(entry: &mut Value, cut: usize) {
+    let user = entry["type"] == "user";
+    let mut content = match entry.pointer_mut("/message/content") {
+        Some(content) if user => std::mem::take(content),
+        _ => return cut_strings(entry, cut),
+    };
+    cut_strings(entry, cut);
+    let prompt = cut.max(TRANSCRIPT_PROMPT_KEPT);
+    match &mut content {
+        Value::Array(blocks) => {
+            for block in blocks {
+                let kept = if block["type"] == "text" { prompt } else { cut };
+                cut_strings(block, kept);
+            }
+        }
+        other => cut_strings(other, prompt),
+    }
+    entry["message"]["content"] = content;
+}
+
 /// The transcript of `session_id` in any of the Claude Code account folders `claude_dirs`.
 pub fn find_transcript(claude_dirs: &[PathBuf], session_id: &str) -> Option<PathBuf> {
     // The id becomes a file name, so only the UUID shape Claude Code uses.
@@ -170,7 +195,7 @@ pub fn agent_entries(
     let entry = |l: &str| {
         let mut entry = serde_json::from_str::<Value>(l).ok().filter(|v| types.iter().any(|t| is_type(t, v)))?;
         if let Some(cut) = cut {
-            cut_strings(&mut entry, cut);
+            cut_entry(&mut entry, cut);
         }
         Some(entry)
     };
@@ -331,6 +356,31 @@ mod tests {
     }
 
     #[test]
+    fn a_long_prompt_of_yours_survives_the_cut_and_a_tool_result_beside_it_does_not() {
+        let mut typed = serde_json::json!({ "type": "user", "message": { "content": "p".repeat(41_000) } });
+        cut_entry(&mut typed, 4_000);
+        assert_eq!(typed["message"]["content"].as_str().unwrap().len(), 41_000);
+        let mut huge = serde_json::json!({ "type": "user", "message": { "content": "p".repeat(300_000) } });
+        cut_entry(&mut huge, 4_000);
+        assert_eq!(huge["message"]["content"].as_str().unwrap().len(), TRANSCRIPT_PROMPT_KEPT);
+        let mut blocks = serde_json::json!({
+            "type": "user",
+            "message": { "content": [
+                { "type": "text", "text": "t".repeat(41_000) },
+                { "type": "tool_result", "content": [{ "type": "text", "text": "o".repeat(41_000) }] },
+            ] },
+            "toolUseResult": { "stdout": "s".repeat(41_000) },
+        });
+        cut_entry(&mut blocks, 4_000);
+        assert_eq!(blocks["message"]["content"][0]["text"].as_str().unwrap().len(), 41_000);
+        assert_eq!(blocks["message"]["content"][1]["content"][0]["text"].as_str().unwrap().len(), 4_000);
+        assert_eq!(blocks["toolUseResult"]["stdout"].as_str().unwrap().len(), 4_000);
+        let mut said = serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "a".repeat(41_000) }] } });
+        cut_entry(&mut said, 4_000);
+        assert_eq!(said["message"]["content"][0]["text"].as_str().unwrap().len(), 4_000);
+    }
+
+    #[test]
     fn a_hand_backs_report_and_note_survive_the_cut_whole_and_other_long_strings_do_not() {
         let report = "r".repeat(10_000);
         let mut entry = serde_json::json!({
@@ -343,7 +393,6 @@ mod tests {
         assert_eq!(entry["origin"]["body"].as_str().unwrap().len(), 10_000);
         assert_eq!(entry["origin"]["handbackNote"].as_str().unwrap().len(), 6_000);
         assert_eq!(entry["origin"]["name"].as_str().unwrap().len(), 4_000);
-        assert_eq!(entry["message"]["content"].as_str().unwrap().len(), 4_000);
         // The same field names without the hand-back mark are cut like any string.
         let mut other = serde_json::json!({ "origin": { "body": "b".repeat(5_000) } });
         cut_strings(&mut other, 4_000);
