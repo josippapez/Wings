@@ -202,6 +202,9 @@ fn a_message_box_sends_on_enter_and_starts_a_line_on_shift_enter() {
     lines(&mut window, false);
     press(&mut window, "enter");
     assert_eq!(text(&window, &field), "hi\n\n");
+    // Cmd with Shift or Alt and Enter is left for a page's shortcut, such as Always allow on a permission card.
+    press(&mut window, "cmd-shift-enter cmd-alt-enter");
+    assert_eq!(text(&window, &field), "hi\n\n");
 }
 
 #[test]

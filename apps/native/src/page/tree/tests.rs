@@ -1163,6 +1163,11 @@ fn a_buttons_shortcut_is_kept_only_when_no_app_or_text_key_has_it() {
     let kept = shortcut("Cmd-Shift-P").expect("a free shortcut is kept");
     assert_eq!((kept.canonical(), kept.aria()), ("shift-cmd-p".into(), "Shift+Meta+P".into()));
     assert!(shortcut("cmd-alt-b").is_some() && shortcut("cmd-shift-[").is_some());
+    // Enter takes Shift or Alt on top of Cmd: Cmd-Shift-Enter is a key a page may use.
+    let enter = shortcut("Cmd-Shift-Enter").expect("Cmd-Shift-Enter is kept");
+    assert_eq!((enter.canonical(), enter.aria()), ("shift-cmd-enter".into(), "Shift+Meta+Enter".into()));
+    assert_eq!(enter.label(), if cfg!(target_os = "macos") { "⇧⌘↩" } else { "Shift+Super+Enter" });
+    assert!(shortcut("cmd-alt-enter").is_some());
     for refused in [
         // The app's: quit, close, new tab, settings, tab by number, font size, the sidebar, the palette.
         "cmd-q", "cmd-w", "cmd-t", "cmd-n", "cmd-,", "cmd-3", "cmd-=", "cmd--", "cmd-0", "cmd-b", "cmd-k",
@@ -1171,6 +1176,8 @@ fn a_buttons_shortcut_is_kept_only_when_no_app_or_text_key_has_it() {
         "cmd-a", "cmd-z", "cmd-shift-z",
         // Plain keys and keys that move a caret belong to what has the keyboard.
         "p", "shift-p", "cmd-left", "cmd-enter", "cmd-backspace",
+        // Enter alone, or with only Cmd, Ctrl or Shift, belongs to the message box.
+        "enter", "shift-enter", "ctrl-enter", "ctrl-shift-enter", "cmd-shift-return",
         // Not a key.
         "cmd-", "cmd-shift", "hyper-p", "",
     ] {

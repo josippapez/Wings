@@ -1030,7 +1030,7 @@ pub struct Button {
 }
 
 /// A `Button`'s `shortcut`, as `"cmd-shift-p"` writes it: Cmd or Ctrl and maybe Alt and Shift, with a letter, a digit, a
-/// punctuation key or F1 to F12. A key the app or a text field answers to is refused, so a page can't take one away.
+/// punctuation key or F1 to F12, or Enter with Shift or Alt too. A key the app or a text field answers to is refused, so a page can't take one away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut {
     pub cmd: bool,
@@ -1114,7 +1114,10 @@ impl Shortcut {
         }
         let plain = matches!(key.as_bytes(), [b'a'..=b'z' | b'0'..=b'9' | b'`' | b'-' | b'=' | b'[' | b']' | b'\\' | b';' | b'\'' | b',' | b'.' | b'/']);
         let function = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n));
-        let usable = (plain || function)
+        // Enter sends in the message box and a focused field answers it with any modifier (Cmd-Enter sends, Shift-Enter
+        // starts a line), so it counts only with Shift or Alt on top of Cmd or Ctrl: Cmd-Enter and Ctrl-Enter stay refused.
+        let enter = key == "enter" && (shortcut.shift || shortcut.alt);
+        let usable = (plain || function || enter)
             && (shortcut.cmd || shortcut.ctrl)
             && !(shortcut.ctrl && shortcut.shift && !shortcut.cmd)
             && !refused.contains(&shortcut.canonical().as_str());
@@ -1129,7 +1132,11 @@ impl Shortcut {
 
     /// As the app writes a shortcut in a tooltip: "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere.
     pub fn label(&self) -> String {
-        let key = self.key.to_uppercase();
+        let key = if self.key == "enter" {
+            if cfg!(target_os = "macos") { "↩".to_owned() } else { "Enter".to_owned() }
+        } else {
+            self.key.to_uppercase()
+        };
         if cfg!(target_os = "macos") {
             let flag = |on: bool, mark: &'static str| if on { mark } else { "" };
             format!("{}{}{}{}{key}", flag(self.ctrl, "⌃"), flag(self.alt, "⌥"), flag(self.shift, "⇧"), flag(self.cmd, "⌘"))
@@ -1140,7 +1147,8 @@ impl Shortcut {
 
     /// As `aria-keyshortcuts` writes it, for a screen reader.
     pub fn aria(&self) -> String {
-        self.joined(["Control", "Alt", "Shift", "Meta"], &self.key.to_uppercase())
+        let key = if self.key == "enter" { "Enter".to_owned() } else { self.key.to_uppercase() };
+        self.joined(["Control", "Alt", "Shift", "Meta"], &key)
     }
 
     fn joined(&self, names: [&str; 4], key: &str) -> String {

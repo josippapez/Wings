@@ -4015,6 +4015,24 @@ fn a_right_click_on_a_link_tells_the_page_its_address() {
     settle(&app, &mut window, shows("Heard link=none text=none."));
 }
 
+/// A link in a line shows its address as a tooltip once the pointer rests on it, and none beside it.
+#[test]
+fn a_link_shows_its_address_as_a_tooltip_when_the_pointer_rests_on_it() {
+    let (app, mut window) = open(link_menu_page());
+    settle(&app, &mut window, shows("Heard nothing."));
+    let shown = |app: &TestApp, window: &mut View, at: gpui::Point<gpui::Pixels>| {
+        window.simulate_mouse_move(at);
+        for _ in 0..3 {
+            app.advance_clock(Duration::from_millis(300));
+            app.run_until_parked();
+            window.draw();
+        }
+        window.update(|_, window, _| crate::ui::tooltip_shown_in(window.window_handle().window_id()))
+    };
+    assert!(!shown(&app, &mut window, point(px(160.0), px(8.0))), "a tooltip beside the link");
+    assert!(shown(&app, &mut window, point(px(20.0), px(8.0))), "no tooltip on the link");
+}
+
 /// A `PopupMenu` over the page with two items and a close handler.
 fn popup_menu_page() -> String {
     let mut heard = "nothing".to_owned();

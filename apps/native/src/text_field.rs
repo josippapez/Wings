@@ -481,6 +481,9 @@ impl TextField {
         }
         match key.key.as_str() {
             "escape" => cx.emit(FieldEvent::Cancel),
+            // Enter with Cmd and Shift or Alt can be a page's shortcut (`Shortcut::parse`), like Always allow on a
+            // permission card, so it goes on to the page instead of starting a line in the message box.
+            "enter" if secondary && (mods.shift || mods.alt) => return,
             "enter" if self.rows.is_some() && !(self.enter_submits && !mods.shift) => {
                 self.replace(self.selection(), "\n", window, cx);
             }

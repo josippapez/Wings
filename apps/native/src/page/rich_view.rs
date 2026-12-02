@@ -184,6 +184,13 @@ impl PageView {
         if links.is_empty() {
             return Some(finish(interactive.into_any_element(), cx));
         }
+        // A link's address shows as a tooltip while the pointer rests on it. GPUI builds it from the window, not from
+        // the page, so a move over the line draws no more than it did.
+        let addresses: Vec<(Range<usize>, SharedString)> = links.iter().map(|(range, href, _)| (range.clone(), href.clone().into())).collect();
+        let interactive = interactive.tooltip(move |index, window, cx| {
+            let (_, href) = addresses.iter().find(|(range, _)| range.contains(&index))?;
+            Some(crate::ui::tooltip(href.clone(), None)(window, cx))
+        });
         let linked = div()
                 .child(interactive)
                 .on_mouse_down(
