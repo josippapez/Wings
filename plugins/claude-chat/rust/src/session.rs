@@ -1397,6 +1397,10 @@ impl Session {
             }
             CONTEXT_VIEW => {
                 self.context_view = ContextDetail::parse(answer);
+                // The side panel's meter follows what the dialog says, so the two never disagree.
+                if let Some(detail) = &self.context_view {
+                    self.context = Some((detail.used, detail.most));
+                }
                 self.view_error = self.context_view.is_none().then(|| "Claude Code's answer had no context in it.".to_owned());
             }
             INITIALIZE => {
@@ -1748,11 +1752,12 @@ impl Session {
         self.suggestion = None;
         self.limit.user_spoke();
         self.naming.user_spoke();
-        // The limits are asked again with each message: the chat may only write when you send something.
+        // The limits and the context window are asked again with each message: the chat may only write when you send
+        // something, and Claude Code can report a smaller window later than the one it said at the start.
         let content = crate::shell::with_context(content(text, images), &self.shell.take());
         let mut message = json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "uuid": uuid });
         relay(&mut message, relayed);
-        line(&message) + &usage()
+        line(&message) + &usage() + &request(CONTEXT, json!({ "subtype": "get_context_usage" }))
     }
 
     /// Whether `text` is one of a Claude Code plugin's own slash commands (its entry in the commands list has a `plugin`

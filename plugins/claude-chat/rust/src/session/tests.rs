@@ -1114,6 +1114,7 @@ fn the_context_answer_becomes_its_categories_without_the_deferred_ones() {
             { "name": "Autocompact buffer", "tokens": 39_000, "color": "x", "kind": "buffer" } ] } } });
     let mut session = Session::default();
     session.hear(&answer);
+    assert_eq!(session.context, Some((41_000, 200_000)));
     let context = session.context_view.unwrap();
     assert_eq!((context.used, context.most, context.model.as_str()), (41_000, 200_000, "claude-opus-5-5"));
     let names: Vec<&str> = context.categories.iter().map(|(name, ..)| name.as_str()).collect();
@@ -2319,4 +2320,15 @@ fn an_edited_proposal_is_what_allow_sends_and_an_unedited_one_is_unchanged() {
     let mut other = heard(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"/a"}}}"#);
     assert_eq!(other.proposal("r1"), None);
     assert_eq!(sent(&other.allow_edited("r1", false, Some("x")).unwrap())["response"]["response"]["updatedInput"], json!({ "file_path": "/a" }));
+}
+
+#[test]
+fn each_message_asks_the_context_window_again_so_a_smaller_window_reaches_the_meter() {
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": CONTEXT, "response": { "totalTokens": 20_000, "maxTokens": 1_000_000 } } }));
+    let sent = session.send("Go on.", &[], 1, 1);
+    let asks: Vec<Value> = sent.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert!(asks.iter().any(|ask| ask["request_id"] == CONTEXT && ask["request"]["subtype"] == "get_context_usage"), "{sent}");
+    session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": CONTEXT, "response": { "totalTokens": 387_644, "maxTokens": 420_392 } } }));
+    assert_eq!(session.context, Some((387_644, 420_392)));
 }
