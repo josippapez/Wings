@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.153 · 2026-12-02
+
+- **Cmd-Shift-Enter picks Always allow** on a permission card (Claude chat 0.66.0), even with the cursor in the message box. Cmd-Shift-A from 0.65.0 selected the message box's text instead.
+- **A link shows where it goes** when the pointer rests on it.
+- **Each /loop or scheduled round starts with a Scheduled run line** (Claude chat 0.66.0) and its time. The header from 0.65.0 never showed.
+
 ## 0.2.152 · 2026-12-02
 
 - **Try again after an overload or a lost connection** (Claude chat 0.65.0): a button under the error sends your last message again.
