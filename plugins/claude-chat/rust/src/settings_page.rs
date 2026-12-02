@@ -212,7 +212,7 @@ fn choices() -> Node {
                 chips("Permission mode", &MODES, &prefs::mode().get(), |mode| drop(prefs::mode().set(mode.to_owned()))),
             ), setting(
                 "Tools",
-                "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
+                "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. While they fit, it has them all at the start until they take a tenth of its context, and searches above that. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
                 chips("Tools", &prefs::TOOL_LOADS, &tools, |load| drop(prefs::tools().set(load.to_owned()))),
             )]
             .into_iter()
@@ -297,6 +297,16 @@ fn choices() -> Node {
                         "Session panel",
                         "Where a chat shows its session: changes, context and usage, tasks, subagents and terminals.",
                         chips("Session panel", &prefs::SESSION_PANELS, &prefs::session_panel().get(), |place| drop(prefs::session_panel().set(place.to_owned()))),
+                    ),
+                    setting(
+                        "Chat width",
+                        "How wide the conversation is: Reading is a comfortable line, Wide gives code and tables more room, and Full fills what the tab and the panels leave (the prompt rail needs a narrower column).",
+                        chips("Chat width", &prefs::CHAT_WIDTHS, &prefs::chat_width().get(), |width| drop(prefs::chat_width().set(width.to_owned()))),
+                    ),
+                    setting(
+                        "Mentions and subagents",
+                        "Where a chat lists the issues and pull requests it mentions and its subagents. Left of the chat shows them in a panel beside the conversation while the tab is wide enough for it, the conversation and the session panel; in a narrower tab, or with the session panel in Wings' sidebar, they stay in the session panel.",
+                        chips("Mentions and subagents", &prefs::MENTIONS_PLACES, &prefs::mentions_place().get(), |place| drop(prefs::mentions_place().set(place.to_owned()))),
                     ),
                     setting(
                         "Diff layout",

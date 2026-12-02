@@ -14,6 +14,9 @@ use crate::{
     view,
 };
 
+const CLOSE: &str = "M3.5 3.5l7 7M10.5 3.5l-7 7";
+const ATTACH: &str = "M12.5 6.45 7.15 11.8a3.5 3.5 0 0 1-4.95-4.95l5-5a2.33 2.33 0 0 1 3.3 3.3l-5 5a1.17 1.17 0 0 1-1.65-1.65l4.95-4.95";
+
 pub fn view() -> Vec<Node> {
     chat::with(|c| subagent_tab::with(|tab| vec![page(c, tab)]).unwrap_or_default())
 }
@@ -196,6 +199,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         .prop("value", c.draft.as_str())
         .prop("disabled", !open)
         .on("onChange", |event| chat::with(|c| c.draft = event["value"].as_str().unwrap_or_default().to_owned()))
+        .on("onPasteImage", |event| subagent_tab::paste_image(event["mediaType"].as_str().unwrap_or_default(), event["data"].as_str().unwrap_or_default()))
         .on("onKeyDown", |event| {
             if event["key"] == "Enter" {
                 subagent_tab::send();
@@ -213,8 +217,28 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         Some(Some(why)) => text(why).prop("tone", "warn"),
         _ => muted("Goes through the chat: Claude passes it on, and wakes the subagent if it has finished."),
     };
-    let controls = row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(hint.prop("size", "small"))).child(send);
-    let message_box = card().prop("variant", "raised").child(field.key("field")).child(controls);
+    let attach = button("", "ghost", false, subagent_tab::attach)
+        .prop("size", "icon-sm")
+        .prop("round", true)
+        .prop("label", "Attach images")
+        .prop("title", "Attach images")
+        .prop("disabled", !open)
+        .child(icon(14, 1.5, &[ATTACH]));
+    let controls = row().prop("gap", "s").prop("align", "center").child(attach).child(stack().prop("grow", true).child(hint.prop("size", "small"))).child(send);
+    // The pictures pasted or attached, as chips above the text, each with a cross to take it out.
+    let pictures = (!c.images.is_empty()).then(|| {
+        let chips = (0..c.images.len()).map(|at| {
+            button("", "outline", false, move || chat::remove_image(at))
+                .prop("size", "sm")
+                .prop("label", format!("Remove image {}", at + 1))
+                .prop("title", "Remove")
+                .child(text(format!("Image {}", at + 1)))
+                .child(icon(12, 2.0, &[CLOSE]))
+                .key(at.to_string())
+        });
+        row().prop("gap", "s").prop("wrap", true).children(chips).key("pictures")
+    });
+    let message_box = card().prop("variant", "raised").maybe(pictures).child(field.key("field")).child(controls);
     let refused = tab.refused.as_deref().map(|why| notice("danger", why));
     Node::new("Bar").prop("edge", "none").child(stack().prop("gap", "s").prop("maxWidth", view::COLUMN).maybe(refused).child(message_box))
 }

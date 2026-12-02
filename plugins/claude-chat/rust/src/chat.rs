@@ -172,6 +172,13 @@ pub struct Chat {
     /// Where the session panel is, as you set for every chat (`prefs::session_panel`): in Wings' sidebar, else over the
     /// chat's right side.
     pub side_in_wings: bool,
+    /// Your choice for every chat of how wide the conversation's column is (`prefs::chat_width`): `view::Width`.
+    pub chat_width: String,
+    /// Your choice for every chat of drawing the Mentioned and Subagents sections in a panel left of the conversation
+    /// (`prefs::mentions_place`) where the tab has room for it.
+    pub mentions_left: bool,
+    /// Whether the tab has room for that left panel, as the page's outer split says: None until it has measured.
+    pub left_wide: Option<bool>,
     /// The background agent a message is being written to, by its id, and the message.
     pub message_to: Option<(String, String)>,
     /// The viewers this chat opened for a review of what Claude changed, by id: their comments are this chat's.
@@ -293,6 +300,9 @@ thread_local! {
         side_open: true,
         side_rail: None,
         side_in_wings: false,
+        chat_width: "reading".to_owned(),
+        mentions_left: false,
+        left_wide: None,
         message_to: None,
         reviewing: Vec::new(),
         counting: false,
@@ -377,7 +387,11 @@ pub fn start() {
         c.background_hint = !prefs::background_hint_seen().get();
         c.login_hidden = prefs::login_hidden().get();
         c.side_in_wings = prefs::in_sidebar(&prefs::session_panel().get());
+        c.chat_width = prefs::chat_width().get();
+        c.mentions_left = prefs::mentions_place().get() == "left";
     });
+    prefs::chat_width().on_change(|width| with(|c| c.chat_width = width.clone()));
+    prefs::mentions_place().on_change(|place| with(|c| c.mentions_left = place == "left"));
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
     prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));
     prefs::side_rail().on_change(|rail| with(|c| c.side_rail = *rail));
@@ -1946,6 +1960,11 @@ pub fn set_narrow(narrow: bool, inset: bool) {
         c.narrow = Some(narrow);
         c.inset = inset;
     });
+}
+
+/// The outer split says whether the tab is too narrow for the left panel (`view::left_below`).
+pub fn set_left_narrow(narrow: bool) {
+    with(|c| c.left_wide = Some(!narrow));
 }
 
 /// The docked column's edge was let go at `width` points: the tab keeps it for its next start.

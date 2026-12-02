@@ -18,7 +18,6 @@ use wings_plugin::{format::truncate, ui::Node};
 use crate::{
     chat::{self, Chat},
     session::Item,
-    view::COLUMN,
 };
 
 /// The most prompts sent to the rail, the newest: every render of the page carries them, and Wings takes 2,000.
@@ -213,7 +212,7 @@ pub fn marks(c: &Chat, rail: &Rail) -> Vec<Node> {
     let skip = rail.prompts.len().saturating_sub(MARKS);
     let items: Vec<usize> = rail.prompts[skip..].iter().map(|prompt| prompt.item).collect();
     let node = Node::new("PromptRail")
-        .prop("beside", COLUMN)
+        .prop("beside", crate::view::column_of(c))
         .prop("marks", Value::Array(mark_values(&c.session.items, &items)))
         .prop("current", rail.current.saturating_sub(skip))
         .on("onSelect", move |payload| {

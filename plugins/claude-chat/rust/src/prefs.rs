@@ -236,6 +236,32 @@ pub fn in_sidebar(place: &str) -> bool {
     place == "sidebar"
 }
 
+/// How wide the conversation's column is, in every chat: as a page meant for reading (760 points), wider (1000), or all
+/// the room the tab and the panels leave (`view::Width`).
+pub const CHAT_WIDTH: &str = "chat-width";
+pub const CHAT_WIDTHS: [(&str, &str); 3] = [("reading", "Reading"), ("wide", "Wide"), ("full", "Full")];
+
+fn chat_width_of(stored: &Value) -> Option<String> {
+    stored.as_str().filter(|width| CHAT_WIDTHS.iter().any(|(value, _)| value == width)).map(str::to_owned)
+}
+
+pub fn chat_width() -> Setting<String> {
+    Setting::new(CHAT_WIDTH, "reading".to_owned(), chat_width_of, |width| json!(width))
+}
+
+/// Where the session panel's Mentioned and Subagents sections are drawn, in every chat: in the panel on the right with the
+/// rest, or in a panel left of the conversation while the tab has room for both (`view::left_docked`).
+pub const MENTIONS_PLACE: &str = "mentions-place";
+pub const MENTIONS_PLACES: [(&str, &str); 2] = [("panel", "In the session panel"), ("left", "Left of the chat")];
+
+fn mentions_place_of(stored: &Value) -> Option<String> {
+    stored.as_str().filter(|place| MENTIONS_PLACES.iter().any(|(value, _)| value == place)).map(str::to_owned)
+}
+
+pub fn mentions_place() -> Setting<String> {
+    Setting::new(MENTIONS_PLACE, "panel".to_owned(), mentions_place_of, |place| json!(place))
+}
+
 fn background_of(stored: &Value) -> Option<String> {
     stored.as_str().filter(|kind| BACKGROUNDS.iter().any(|(value, _)| value == kind)).map(str::to_owned)
 }
@@ -337,11 +363,11 @@ pub fn step_text_size(step: &str) {
     drop(text_size().set(stepped(&text_size().get(), step).to_owned()));
 }
 
-/// When Claude gets its tools: as Claude Code's own settings say, all at the start, or as it needs them, when it searches for
-/// them. For every chat, and for the chats of one project, by its id.
+/// When Claude gets its tools: as Claude Code's own settings say, all at the start, all at the start while they fit in a
+/// tenth of its context and searched for above that (`auto`), or as it needs them, when it searches for them. For every chat, and for the chats of one project, by its id.
 pub const TOOLS: &str = "tools";
 pub const PROJECT_TOOLS: &str = "project-tools";
-pub const TOOL_LOADS: [(&str, &str); 3] = [("default", "Claude Code decides"), ("start", "At the start"), ("needed", "As needed")];
+pub const TOOL_LOADS: [(&str, &str); 4] = [("default", "Claude Code decides"), ("start", "At the start"), ("fit", "While they fit"), ("needed", "As needed")];
 
 pub type ProjectTools = std::collections::BTreeMap<String, String>;
 
@@ -376,6 +402,7 @@ pub fn tool_search(all: &str, own: &ProjectTools, projects: &[Value], cwd: &str)
     let id = project.and_then(|project| project["parentId"].as_str().or(project["id"].as_str()));
     match id.and_then(|id| own.get(id)).map_or(all, String::as_str) {
         "start" => Some("false"),
+        "fit" => Some("auto"),
         "needed" => Some("true"),
         _ => None,
     }
@@ -420,6 +447,7 @@ mod tests {
         assert_eq!(search("needed", "/w/shop/api"), None, "its own choice is Claude Code's");
         assert_eq!(search("needed", "/w/shopping"), Some("true"), "another folder, as every chat");
         assert_eq!(search("default", "/w/other"), None);
+        assert_eq!(search("fit", "/w/other"), Some("auto"), "at the start while they fit in a tenth of the context");
     }
 
     #[test]
@@ -429,6 +457,16 @@ mod tests {
         assert_eq!(session_panel_of(&json!("sidebar")).as_deref(), Some("sidebar"));
         assert_eq!(session_panel_of(&json!("floating")), None);
         assert!(in_sidebar("sidebar"));
+    }
+
+    #[test]
+    fn the_chat_is_as_wide_as_for_reading_and_mentions_stay_in_the_panel_unless_you_picked_otherwise() {
+        assert_eq!(chat_width().get(), "reading");
+        assert_eq!(chat_width_of(&json!("full")).as_deref(), Some("full"));
+        assert_eq!(chat_width_of(&json!("huge")), None);
+        assert_eq!(mentions_place().get(), "panel");
+        assert_eq!(mentions_place_of(&json!("left")).as_deref(), Some("left"));
+        assert_eq!(mentions_place_of(&json!("right")), None);
     }
 
     #[test]

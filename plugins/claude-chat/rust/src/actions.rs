@@ -92,15 +92,26 @@ pub fn agent_message(session: &Session, task: &str, said: &str) -> Option<String
 const RELAYED: &str = "Use the SendMessage tool to pass on this message from the user, word for word, to the subagent ";
 
 /// The message that has Claude pass `said` on to the subagent `name` (`to`, its id) from its tab (`subagents.rs`).
-pub fn relayed_message(name: &str, to: &str, said: &str) -> String {
-    format!("{RELAYED}\"{name}\" (to: \"{to}\"): {said}")
+/// With `images` pictures attached, it asks Claude to put each one's path at the end of the message too: SendMessage
+/// carries only text, and the subagent reads a picture from its file.
+pub fn relayed_message(name: &str, to: &str, said: &str, images: usize) -> String {
+    let mut text = format!("{RELAYED}\"{name}\" (to: \"{to}\"): {said}");
+    if images > 0 {
+        let (count, paths) = if images == 1 { ("1 image".to_owned(), "the image's source path") } else { (format!("{images} images"), "each image's source path") };
+        text.push_str(&format!("{ATTACHED}{count} to this message. When you pass it on, put {paths} at the end of the message, so the subagent can read the file."));
+    }
+    text
 }
+
+/// Where the words about the pictures begin in a message of `relayed_message`'s, after what the user said.
+const ATTACHED: &str = "\n\nThe user attached ";
 
 /// What the chat shows for a message of `relayed_message`'s, in place of the words that ask Claude to pass it on.
 pub fn relayed_note(text: &str) -> Option<String> {
     let rest = text.strip_prefix(RELAYED)?.strip_prefix('"')?;
     let (name, rest) = rest.split_once("\" (to: \"")?;
     let (_, said) = rest.split_once("\"): ")?;
+    let said = said.split_once(ATTACHED).map_or(said, |(said, _)| said);
     Some(format!("You messaged {name}: {said}"))
 }
 

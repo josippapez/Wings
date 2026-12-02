@@ -218,8 +218,17 @@ pub fn send() {
     if said.is_empty() || !open {
         return;
     }
-    let sent = pages::tell(&subagents::chat_page(&session), &subagents::send_message(&agent, &title, &said), true);
-    chat::with(|c| c.draft.clear());
+    let images = chat::with(|c| c.images.clone());
+    // A page's message to another is limited, and a picture is large: say so, and keep the message in the box.
+    if images.iter().map(|(_, data)| data.len()).sum::<usize>() > subagents::IMAGES_MOST {
+        change(|tab| tab.refused = Some(format!("The pictures are too big to pass on to a subagent: up to {} KB together.", subagents::IMAGES_MOST / 1000)));
+        return;
+    }
+    let sent = pages::tell(&subagents::chat_page(&session), &subagents::send_message_with_images(&agent, &title, &said, &images), true);
+    chat::with(|c| {
+        c.draft.clear();
+        c.images.clear();
+    });
     change(|tab| tab.refused = None);
     task::spawn(async move {
         match sent.await {
@@ -227,12 +236,29 @@ pub fn send() {
             Err(error) => {
                 // Back in the box, to send again.
                 chat::with(|c| {
-                    if c.draft.is_empty() {
+                    if c.draft.is_empty() && c.images.is_empty() {
                         c.draft = said;
+                        c.images = images;
                     }
                 });
                 change(|tab| tab.refused = Some(error));
             }
+        }
+    });
+}
+
+/// Adds a picture pasted into the message box.
+pub fn paste_image(media_type: &str, data: &str) {
+    chat::add_image(media_type, data);
+}
+
+/// Adds the pictures you pick in the system's file picker. Wings opens it only on your click.
+pub fn attach() {
+    let picked = host::pick_images(true);
+    task::spawn(async move {
+        match picked.await {
+            Ok(images) => chat::with(|c| c.images.extend(images)),
+            Err(error) => change(|tab| tab.refused = Some(format!("Couldn't attach pictures: {error}"))),
         }
     });
 }
@@ -351,5 +377,32 @@ mod tests {
         // The box is empty now, so another Enter sends nothing more.
         send();
         assert_eq!(tells(&calls).len(), 1);
+    }
+
+    #[test]
+    fn pictures_in_the_box_go_with_the_message_and_leave_the_box() {
+        let calls = record();
+        start_sidebar();
+        told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
+        change(|tab| {
+            tab.chat_open = Some(true);
+            tab.state = json!({ "kind": "state", "ready": true });
+        });
+        paste_image("image/png", "AAAA");
+        chat::with(|c| c.draft = "see this".into());
+        send();
+        let images = [("image/png".to_owned(), "AAAA".to_owned())];
+        assert_eq!(tells(&calls), [json!({ "name": "chat:s1", "message": subagents::send_message_with_images("a1b2c3d4e5f60718a", "count lines", "see this", &images), "write": true })]);
+        assert_eq!(chat::with(|c| c.images.len()), 0);
+        // Too many pictures for a page's message: kept in the box, with a notice, and nothing is told.
+        chat::with(|c| {
+            c.draft = "again".into();
+            c.images = vec![("image/png".into(), "A".repeat(subagents::IMAGES_MOST + 1))];
+        });
+        send();
+        assert_eq!(tells(&calls).len(), 1);
+        assert_eq!(chat::with(|c| (c.draft.clone(), c.images.len())), ("again".to_owned(), 1));
+        assert!(with(|tab| tab.refused.clone()).flatten().unwrap().contains("too big"));
+        chat::with(|c| c.images.clear());
     }
 }

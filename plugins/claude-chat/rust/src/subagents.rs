@@ -227,6 +227,34 @@ pub fn send_message(agent: &str, title: &str, text: &str) -> Value {
 /// The most of a message passed on to a subagent.
 const SAID_MOST: usize = 16_000;
 
+/// The most base64 text the pictures sent with a message may hold together. A page's message to another page is up to
+/// 1,000,000 characters of JSON (`MAX_PAGE_MESSAGE_CHARS` in the app), which the text and names take a little of.
+pub const IMAGES_MOST: usize = 900_000;
+
+/// `send_message` with the pictures that go along, as (media type, base64). Without any it is `send_message`'s.
+pub fn send_message_with_images(agent: &str, title: &str, text: &str, images: &[(String, String)]) -> Value {
+    let mut message = send_message(agent, title, text);
+    if !images.is_empty() {
+        message["images"] = images.iter().map(|(media_type, data)| json!({ "mediaType": media_type, "data": data })).collect();
+    }
+    message
+}
+
+/// The pictures of a `send` message, as (media type, base64). None when one isn't a picture or they are over `IMAGES_MOST`.
+fn images_of(message: &Value) -> Option<Vec<(String, String)>> {
+    let Some(images) = message["images"].as_array() else {
+        return Some(Vec::new());
+    };
+    let images: Option<Vec<(String, String)>> = images
+        .iter()
+        .map(|image| {
+            let (media_type, data) = (image["mediaType"].as_str()?, image["data"].as_str()?);
+            (media_type.starts_with("image/") && !data.is_empty()).then(|| (media_type.to_owned(), data.to_owned()))
+        })
+        .collect();
+    images.filter(|images| images.iter().map(|(_, data)| data.len()).sum::<usize>() <= IMAGES_MOST)
+}
+
 /// The chat's side of a `send` message from a tab: the line that has its Claude pass the text on to the agent with
 /// SendMessage, sent at once or queued while Claude works, and the note the chat shows for it. Only with `write`, the
 /// click or key in the tab that Wings handed on with it; None for anything else.
@@ -237,8 +265,9 @@ pub fn relay_write(session: &mut Session, message: &Value, write: bool, stamp: u
     let agent = message["agent"].as_str().filter(|agent| is_agent_id(agent))?;
     let said = message["text"].as_str().map(str::trim).filter(|said| !said.is_empty() && said.len() <= SAID_MOST)?;
     let name = message["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("a subagent");
-    let text = crate::actions::relayed_message(name, agent, said);
-    Some(if session.working { session.queue(&text, Vec::new(), stamp, n) } else { session.send(&text, &[], stamp, n) })
+    let images = images_of(message)?;
+    let text = crate::actions::relayed_message(name, agent, said, images.len());
+    Some(if session.working { session.queue(&text, images, stamp, n) } else { session.send(&text, &images, stamp, n) })
 }
 
 /// What SendMessage told the subagent, from a transcript entry of it. Claude Code 2.1.329 writes one that wakes a finished
@@ -322,7 +351,9 @@ impl Heard {
         let Some(said) = passed_on(entry) else {
             return session.hear(entry);
         };
-        if let Some(at) = sent.iter().position(|yours| yours == said) {
+        // Word for word, or with the pictures' paths after it.
+        let after_yours = |yours: &String| said.strip_prefix(yours.as_str()).is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        if let Some(at) = sent.iter().position(|yours| yours == said).or_else(|| sent.iter().position(after_yours)) {
             sent.remove(at);
         }
         let mut shown = Map::new();
@@ -609,6 +640,49 @@ pub(crate) mod tests {
         assert_eq!(relay_write(&mut session, &send_message("a1b2c3d4e5f60718a", "x", "   "), true, 0, 3), None);
         assert_eq!(relay_write(&mut session, &send_message("../x", "x", "hi"), true, 0, 4), None);
         assert_eq!(relay_write(&mut session, &json!({ "kind": "line" }), true, 0, 5), None);
+    }
+
+    #[test]
+    fn pictures_sent_from_the_tab_go_to_claude_code_with_the_words_that_have_their_paths_passed_on() {
+        let mut session = Session::default();
+        let images = [("image/png".to_owned(), "AAAA".to_owned()), ("image/jpeg".to_owned(), "BBBB".to_owned())];
+        let message = send_message_with_images("a1b2c3d4e5f60718a", "count lines", " look at these ", &images);
+        let line = relay_write(&mut session, &message, true, 1_800_000_000_000, 1).expect("one line for Claude Code");
+        let sent: Value = serde_json::from_str(line.lines().next().unwrap()).unwrap();
+        let content = sent["message"]["content"].as_array().expect("text and pictures");
+        let words = content.iter().find_map(|block| block["text"].as_str()).unwrap();
+        assert!(words.starts_with("Use the SendMessage tool to pass on this message from the user, word for word, to the subagent \"count lines\" (to: \"a1b2c3d4e5f60718a\"): look at these\n\n"), "{words}");
+        assert!(words.contains("2 images") && words.contains("source path"), "{words}");
+        let pictures: Vec<&Value> = content.iter().filter(|block| block["type"] == "image").collect();
+        assert_eq!(pictures.len(), 2, "{content:?}");
+        assert_eq!(pictures[0]["source"]["data"], "AAAA");
+        // The chat notes only what you said.
+        assert_eq!(session.items.last(), Some(&Item::Notice("You messaged count lines: look at these".into())));
+        // Queued while Claude works, with its pictures.
+        session.working = true;
+        relay_write(&mut session, &message, true, 1_800_000_000_000, 2).unwrap();
+        assert_eq!(session.queued[0].images.len(), 2);
+        // Over the page message limit, or not pictures: nothing is written.
+        let big = [("image/png".to_owned(), "A".repeat(IMAGES_MOST + 1))];
+        assert_eq!(relay_write(&mut session, &send_message_with_images("a1b2c3d4e5f60718a", "x", "hi", &big), true, 0, 3), None);
+        let not = [("text/plain".to_owned(), "AAAA".to_owned())];
+        assert_eq!(relay_write(&mut session, &send_message_with_images("a1b2c3d4e5f60718a", "x", "hi", &not), true, 0, 4), None);
+        // No pictures, the message is the same as before.
+        assert_eq!(send_message_with_images("a", "x", "hi", &[]), send_message("a", "x", "hi"));
+    }
+
+    #[test]
+    fn a_message_passed_on_with_picture_paths_after_it_is_the_one_you_sent() {
+        let mut heard = Heard { loaded: true, ..Heard::default() };
+        let mut session = Session::default();
+        let mut sent = vec!["Also check the tests.".to_owned(), "Also".to_owned()];
+        let passed = |text: &str, uuid: &str| json!({ "type": "attachment", "uuid": uuid, "attachment": { "type": "queued_command", "prompt": text, "origin": { "kind": "coordinator" } } });
+        heard.line(passed("Also check the tests.\n\n/private/tmp/claude-501/p/s/images/2.png", "u1"), &mut session, &mut sent);
+        assert_eq!(sent, ["Also"], "the longer one went, not a message that only begins with the same word");
+        heard.line(passed("Alsogood", "u2"), &mut session, &mut sent);
+        assert_eq!(sent, ["Also"], "the same letters are not the same words");
+        heard.line(passed("Also", "u3"), &mut session, &mut sent);
+        assert!(sent.is_empty());
     }
 
     #[test]

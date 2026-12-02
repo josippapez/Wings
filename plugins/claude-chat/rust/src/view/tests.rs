@@ -404,7 +404,7 @@ fn only_the_button_puts_the_panel_away_even_over_a_narrow_tab() {
 #[test]
 fn the_panel_is_wide_enough_to_leave_the_conversation_column_clear() {
     // Centered in the tab, the column and its margins have (tab - 776) / 2 either side.
-    assert!((SIDE_BELOW - COLUMN - 16) / 2 >= SIDE + 12);
+    assert!((layout(Width::Reading, false, false).side_below - COLUMN - 16) / 2 >= SIDE + 12);
 }
 
 fn page_text(c: &Chat) -> String {
@@ -541,8 +541,8 @@ fn an_open_panel_in_a_narrow_tab_with_room_sets_the_conversation_in_beside_it() 
         let composer_in_start = |split: &serde_json::Value| split["children"][0].to_string().contains("Ask anything");
         c.inset = false;
         let no_room = split(&page(c));
-        assert_eq!(no_room["props"]["insetBelow"], INSET_BELOW);
-        assert_eq!(no_room["props"]["insetColumn"], INSET_COLUMN, "moved only as far as the column needs");
+        assert_eq!(no_room["props"]["insetBelow"], layout(Width::Reading, false, false).inset_below);
+        assert_eq!(no_room["props"]["insetColumn"], layout(Width::Reading, false, false).inset_column, "moved only as far as the column needs");
         assert!(!composer_in_start(&no_room), "with no room the box sits under the split");
         c.inset = true;
         assert!(composer_in_start(&split(&page(c))), "set in, the box moves with the conversation");
@@ -1546,5 +1546,99 @@ fn the_usage_rows_wait_with_empty_bars_until_claude_code_says_the_numbers() {
         let answered = side(c);
         assert!(!answered.contains("\"loading\":true"), "{answered}");
         assert!(answered.contains("\"percent\":72.0") && answered.contains("\"percent\":67.0"), "{answered}");
+    });
+}
+
+#[test]
+fn the_column_is_as_wide_as_the_setting_says_and_the_panels_are_told_what_room_it_needs() {
+    assert_eq!([Width::of("reading").column(), Width::of("wide").column(), Width::of("junk").column()], [760, 1000, 760]);
+    assert!(Width::of("full").column() > 3_000, "Full asks for more than any tab holds");
+    // Reading and Wide float the panel over a centred column only where both sides have room, as today.
+    let reading = layout(Width::Reading, false, false);
+    assert_eq!((reading.side_below, reading.inset_column, reading.always_in), (1480, 776, false));
+    assert_eq!(layout(Width::Wide, false, false).side_below, 1000 + 16 + 704);
+    // Full sets the conversation in beside the open panel wherever there is room for both.
+    let full = layout(Width::Full, false, false);
+    assert!(full.always_in && full.side_below == full.inset_below);
+    // The right panel beside the left needs one side's room only.
+    assert_eq!(layout(Width::Reading, true, true).side_below, 776 + 352);
+    assert_eq!(layout(Width::Reading, true, true).inset_column, 776 + 184, "the rail's room either side of the column");
+    assert_eq!(layout(Width::Reading, true, false).inset_column, 776);
+}
+
+#[test]
+fn the_left_panel_needs_its_own_width_the_column_and_the_right_panel_where_that_is_open() {
+    assert_eq!(left_below(Width::Reading, true), 352 + 776 + 352, "a 1480-point tab holds the three");
+    assert_eq!(left_below(Width::Reading, false), 352 + 776);
+    assert_eq!(left_below(Width::Wide, true), 352 + 1016 + 352);
+    assert_eq!(left_below(Width::Full, true), 352 + 480 + 340);
+}
+
+fn find_node(node: &serde_json::Value, found: &dyn Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
+    if found(node) {
+        return Some(node.clone());
+    }
+    node["children"].as_array()?.iter().find_map(|child| find_node(child, found))
+}
+
+#[test]
+fn mentions_and_subagents_move_to_a_left_panel_in_a_tab_with_room_and_back_into_the_session_panel_without() {
+    chat::with(|c| {
+        c.state = State::Running;
+        c.side_in_wings = false;
+        c.side_open = true;
+        c.side_rail = None;
+        c.session.items = vec![Item::User("go".into())];
+        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_7", "name": "Agent", "input": { "description": "scan the repo", "prompt": "scan" } }] } }));
+        let side = |c: &Chat| side_sections_of(c, false, left_docked(c)).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        let left = |c: &Chat| wings_plugin::ui::tree_json(Node::new("Slot").children(left_panel(c))).to_string();
+        // The default: in the session panel, and no left split at all.
+        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"));
+        assert!(find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).is_none());
+        // Picked, but the tab hasn't been measured, or is too narrow: nothing moves, and the split is there for the message box's place.
+        c.mentions_left = true;
+        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"));
+        let split = find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).expect("the left split");
+        assert_eq!(split["props"]["collapseBelow"], 1480);
+        c.left_wide = Some(false);
+        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"), "too narrow: no content is lost");
+        // With room, the sections are in the left panel and not in the right one.
+        c.left_wide = Some(true);
+        assert!(!side(c).contains("Subagents") && left(c).contains("scan the repo"));
+        // Without anything for the left panel, the right one keeps its sections and the left has nothing to reserve room for.
+        c.session.items = vec![Item::User("go".into())];
+        assert!(!left_docked(c) && left(c) == wings_plugin::ui::tree_json(Node::new("Slot")).to_string());
+        // The panel in Wings' sidebar lists everything itself: the setting does nothing there.
+        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "prompt": "scan" } }] } }));
+        assert!(left_docked(c));
+        c.side_in_wings = true;
+        assert!(!left_docked(c));
+        assert!(wings_plugin::ui::tree_json(chat_page(c)).to_string().matches("\"defaultSize\":352").count() == 0);
+        c.mentions_left = false;
+        c.left_wide = None;
+        c.side_in_wings = false;
+    });
+}
+
+#[test]
+fn the_left_split_waits_for_the_right_panel_only_while_it_is_open_and_the_columns_width_follows_the_setting() {
+    chat::with(|c| {
+        c.state = State::Running;
+        c.side_in_wings = false;
+        c.mentions_left = true;
+        c.side_open = true;
+        c.side_rail = Some(false);
+        let below = |c: &Chat| find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).expect("split")["props"]["collapseBelow"].clone();
+        assert_eq!(below(c), 1480);
+        c.side_open = false;
+        assert_eq!(below(c), 352 + 776, "put away, the right panel takes no room");
+        c.side_open = true;
+        c.side_rail = Some(true);
+        assert_eq!(below(c), 352 + 776, "collapsed to its pill, neither");
+        c.chat_width = "wide".into();
+        assert!(wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("\"maxWidth\":1000"));
+        c.chat_width = "reading".into();
+        c.mentions_left = false;
+        c.side_rail = None;
     });
 }
