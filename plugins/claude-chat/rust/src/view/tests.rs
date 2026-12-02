@@ -38,7 +38,7 @@ fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
     };
     let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
     let offered = drawn(serde_json::json!({ "permission_suggestions": rules, "decision_reason": "Runs a nested command", "decision_reason_type": "safetyCheck" }));
-    assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-a\"").count(), 1, "{offered}");
+    assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-enter\"").count(), 1, "{offered}");
     assert!(offered.contains("\"tone\":\"warn\"") && offered.contains("Runs a nested command"), "{offered}");
     let once = drawn(serde_json::json!({ "decision_reason": "Not allowed yet" }));
     assert!(!once.contains("shortcut") && !once.contains("\"tone\":\"warn\""), "{once}");

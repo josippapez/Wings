@@ -2244,3 +2244,16 @@ fn an_edit_a_command_and_an_escaped_path_are_named_too() {
     input_piece(&mut session, "{\"command\":\"cargo te");
     assert_eq!(session.activity(), "Writing a command");
 }
+
+/// A /loop round, as Claude Code 2.1.334 printed it in a real one: no message of yours, only a `command_lifecycle` that says
+/// a wakeup started it, then the round's reply. A message of yours starts no header.
+#[test]
+fn a_loop_round_starts_with_a_scheduled_run_header_and_a_message_of_yours_does_not() {
+    wings_plugin::local_time::testing::zone(|_| 0);
+    let mut session = Session::default();
+    session.now = 9 * 3_600_000 + 42 * 60_000;
+    session.hear(&lifecycle("u1", "started"));
+    assert!(session.items.is_empty());
+    session.hear(&json!({ "type": "command_lifecycle", "command_uuid": "w1", "state": "started", "wakeup_source": "schedule_wakeup", "session_id": "s" }));
+    assert_eq!(session.items, [Item::Divider("Scheduled run · 09:42".into())]);
+}

@@ -872,6 +872,10 @@ impl Session {
             }
             "command_lifecycle" => {
                 let uuid = line["command_uuid"].as_str().unwrap_or_default();
+                // A round of a /loop or a scheduled task starts with no message of yours: only `wakeup_source` says so.
+                if line["state"] == "started" && line["wakeup_source"].is_string() {
+                    self.items.push(Item::Divider(format!("Scheduled run · {}", wings_plugin::format::clock(self.now as f64))));
+                }
                 match line["state"].as_str().unwrap_or_default() {
                     "queued" | "started" if !self.lifecycle.iter().any(|known| known == uuid) => self.lifecycle.push(uuid.to_owned()),
                     "completed" | "cancelled" => self.lifecycle.retain(|known| known != uuid),

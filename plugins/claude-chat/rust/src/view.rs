@@ -1125,9 +1125,9 @@ fn feedback_field(request: &str, draft: &Draft, label: &str, placeholder: &str) 
 /// The longest detail a card draws as text: the rest is drawn as code.
 const LONG_DETAIL: usize = 16_000;
 
-/// The keys that click Always allow on a permission card, where Claude Code offers it. Wings takes no Enter key for a
-/// button, so this is not VS Code's Cmd-Shift-Enter.
-const ALWAYS_ALLOW_KEYS: &str = "cmd-shift-a";
+/// The key that clicks Always allow on a permission card, where Claude Code offers it: the one its VS Code extension
+/// uses. Needs Wings 0.2.153; an older Wings drops the key and keeps the button.
+const ALWAYS_ALLOW_KEYS: &str = "cmd-shift-enter";
 
 fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
     let (deny, once, always) = (ask.request.clone(), ask.request.clone(), ask.request.clone());

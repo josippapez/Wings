@@ -1227,15 +1227,17 @@ esac"##,
         ("not-logged-in", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0.0 })]), None, None, "Please run /login"),
         // A reply that failed on an overloaded API or a lost connection has Try again, which sends the last message again.
         ("retry-overloaded", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "API Error: Overloaded. This is a server-side issue, usually temporary — try again in a moment.", "api_error_status": 529, "api_error_type": "overloaded_error", "total_cost_usd": 0.0 })]), None, None, "Try again"),
-        // A scheduled task or a /loop round starts with a line that says when it ran and what it asked.
+        // A /loop or scheduled round starts with a line that says it is one and when it ran.
         ("scheduled-fire", opened(vec![
             init.clone(),
             user("/loop 5m check the deploy"),
-            json!({ "type": "system", "subtype": "scheduled_task_fire", "content": "Claude resuming /loop wakeup (3:05 PM)", "taskId": "t1", "cron": "*/5 * * * *", "taskKind": "loop", "prompt": "check the deploy and say if it is red" }),
             text("The deploy is green."),
             json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 }),
-            json!({ "type": "system", "subtype": "scheduled_task_fire", "content": "Running scheduled task (3:10 PM)", "taskId": "t2", "cron": "*/10 * * * *", "prompt": "summarise the open pull requests" }),
-        ]), None, None, "Running scheduled task (3:10 PM)"),
+            json!({ "type": "command_lifecycle", "command_uuid": "w1", "state": "started", "wakeup_source": "schedule_wakeup", "session_id": "s" }),
+            text("Still green."),
+            json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 }),
+            json!({ "type": "command_lifecycle", "command_uuid": "w1", "state": "completed", "session_id": "s" }),
+        ]), None, None, "Scheduled run"),
         // A running subagent's row names its type and its latest step.
         ("subagent-step", opened(vec![
             init.clone(),
