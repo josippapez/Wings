@@ -160,6 +160,10 @@ struct FollowScroll {
     jumped: Cell<u64>,
     /// What `onTrack` last said: none before it was said at all, then the tracked child or none.
     tracked: Cell<Option<Option<usize>>>,
+    /// What `onFollow` last said: whether the view was at the end of the scroll. None before it was said at all.
+    following: Cell<Option<bool>>,
+    /// How far it could scroll at the last frame `onFollow` looked, to tell growth at the end from a move up.
+    follow_max: Cell<Pixels>,
     /// It follows its end in the render under way (`follow_end`).
     stuck: Cell<bool>,
     /// Its column's heights and window, when it is drawn a window at a time (`column_window_view`).

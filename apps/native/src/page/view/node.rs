@@ -285,7 +285,7 @@ impl PageView {
             Node::Scroll(scroll) if scroll.max_height.is_some() => self.scroll_within(scroll, cx),
             // A scroll keeps 8 points either side and 12 below, as a list under a header does.
             Node::Scroll(scroll) => {
-                let watches = scroll.scroll_to.is_some() || scroll.on_track.is_some();
+                let watches = scroll.scroll_to.is_some() || scroll.on_track.is_some() || scroll.on_follow.is_some();
                 let column = match &scroll.children[..] {
                     [Node::Stack(column)] => Some(column),
                     _ => None,
@@ -323,7 +323,7 @@ impl PageView {
                 let children = match (column, state.as_ref()) {
                     (Some(column), Some(state)) if windowed.is_some() || reports => {
                         let watch: Option<popup_menu_view::ChildrenWatch> = match reports {
-                            true => Some(Box::new(Self::scroll_watch(state.clone(), edges, scroll.scroll_to, scroll.track.clone(), scroll.on_track.clone(), cx))),
+                            true => Some(Box::new(Self::scroll_watch(state.clone(), edges, scroll.scroll_to, scroll.track.clone(), scroll.on_track.clone(), scroll.on_follow.clone(), cx))),
                             false => None,
                         };
                         let element = match windowed {

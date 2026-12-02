@@ -96,6 +96,7 @@ impl PageView {
         to: Option<(usize, u64)>,
         track: Vec<usize>,
         on_track: Option<String>,
+        on_follow: Option<String>,
         cx: &mut Context<Self>,
     ) -> impl Fn(Vec<gpui::Bounds<Pixels>>, &mut Window, &mut gpui::App) + 'static {
         let entity = cx.entity();
@@ -111,6 +112,19 @@ impl PageView {
                 && Self::keep_in_place(&state, edges, &children, window, &entity, cx)
             {
                 return;
+            }
+            if let Some(handler) = on_follow.as_ref() {
+                // At the end, or its content grew while it was: it follows the growth in this frame's draw, and a button
+                // back to the newest shouldn't flicker for it.
+                let max = handle.max_offset().y;
+                let grew = max > state.follow_max.replace(max);
+                let at_end = -handle.offset().y >= max - px(FOLLOW_SLACK);
+                let following = at_end || (grew && state.following.get() == Some(true));
+                if state.following.get() != Some(following) {
+                    state.following.set(Some(following));
+                    let (handler, entity) = (handler.clone(), entity.clone());
+                    cx.defer(move |cx| entity.update(cx, |view, _| view.send(&handler, Some(&serde_json::json!({ "following": following })))));
+                }
             }
             if let Some((index, token)) = to.filter(|(_, token)| state.jumped.get() != *token)
                 && let Some(child) = children.get(index)

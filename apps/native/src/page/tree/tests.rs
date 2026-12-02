@@ -328,6 +328,7 @@ fn a_scroll_takes_a_place_to_scroll_to_and_children_to_track() {
     assert_eq!(aimed.scroll_to, Some((7, 3)));
     assert_eq!(aimed.track, [2, 5, 9]);
     assert_eq!(aimed.on_track.as_deref(), Some("1:onTrack"));
+    assert_eq!((plain.on_follow, scroll(json!({"onFollow":"1:onFollow"})).on_follow.as_deref()), (None, Some("1:onFollow")));
     // A place that isn't two whole numbers is no place.
     assert_eq!(scroll(json!({"scrollTo":{"index":-1,"token":3}})).scroll_to, None);
     assert_eq!(scroll(json!({"scrollTo":{"index":1}})).scroll_to, None);

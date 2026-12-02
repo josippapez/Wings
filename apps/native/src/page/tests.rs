@@ -2842,6 +2842,49 @@ fn at_the_end_of_a_scroll_its_last_tracked_child_in_view_is_the_one_it_is_at() {
     settle(&app, &mut window, |view| view.text().contains("Tracked 2."));
 }
 
+/// 60 rows in a `Scroll` that says, with `onFollow`, whether it is at its end, over a line that shows what it last said.
+fn followed_rows() -> String {
+    let mut said = "nothing".to_owned();
+    fake::page("page", move |event| {
+        if let Some(("2:onFollow", payload)) = event {
+            said = payload["following"].to_string();
+        }
+        let rows: Vec<Value> = (0..60).map(|i| text(100 + i, 1_000 + i, format!("Row {i}"))).collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            text(50, 51, format!("Following {said}.")),
+            { "id": 2, "type": "Scroll", "props": { "onFollow": "2:onFollow" }, "children": [{ "id": 3, "type": "Stack", "props": {}, "children": rows }] }] })
+    })
+}
+
+/// A `Scroll` with `onFollow` tells the page when its view leaves the end and when it comes back to it.
+#[test]
+fn a_scroll_says_when_it_leaves_its_end_and_when_it_is_back() {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let host = hosted(&mut app);
+    let source = followed_rows();
+    let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(500.0), px(300.0)));
+    let mut window = app.open_window_with_options(
+        gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+        |_, cx| PageView::in_plugin(&host, &source, cx),
+    );
+    // At the top of a long column it is away from the end.
+    settle(&app, &mut window, |view| view.text().contains("Following false."));
+    let scroll = |window: &mut View, y: f32| {
+        window.simulate_event(gpui::ScrollEvent {
+            position: point(px(60.0), px(150.0)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(y))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        });
+    };
+    scroll(&mut window, -100_000.0);
+    settle(&app, &mut window, |view| view.text().contains("Following true."));
+    scroll(&mut window, 200.0);
+    settle(&app, &mut window, |view| view.text().contains("Following false."));
+}
+
 /// A chat's shape: a main pane and a pane on the right that folds away below 600 points, or stays when pinned.
 fn side_split(pinned: bool) -> String {
     fake::page("page", move |_| {

@@ -1286,6 +1286,9 @@ pub struct Scroll {
     /// view (null when the view is above them all), whenever that changes.
     pub track: Vec<usize>,
     pub on_track: Option<String>,
+    /// `onFollow`: sent `{ following }` when the view moves away from the end of what the scroll holds (`false`) or
+    /// back to it (`true`), and once when it is first laid out, so a page can show a button back to the newest.
+    pub on_follow: Option<String>,
     /// `maxHeight`: points. It is as tall as what it holds up to that, and scrolls inside itself past it, in place of
     /// filling what is left of its parent: a list in a card that is itself long. It sets no padding of its own, and the
     /// wheel over it scrolls it while it can go that way and its parent when it can't.
@@ -2473,6 +2476,7 @@ impl Walk {
                     .map(|track| track.iter().filter_map(Value::as_u64).take(MAX_TRACKED).filter_map(|at| usize::try_from(at).ok()).collect())
                     .unwrap_or_default(),
                 on_track: handler("onTrack"),
+                on_follow: handler("onFollow"),
                 max_height: number(&props, "maxHeight").filter(|height| *height > 0.0).map(|height| height.min(10_000.0) as f32),
                 children: parts(children),
             }),
