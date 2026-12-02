@@ -22,6 +22,8 @@ use crate::{
 /// the top of the choices, as the pane isn't drawn then.
 const SESSION_WIDTH: u32 = 400;
 const SIDE_BY_SIDE: u32 = 720;
+/// How wide the "Pause" and "Stop" labels of an account's limits are, so their menus line up.
+const LABEL_COLUMN: u32 = 48;
 
 thread_local! {
     /// Whether the page is narrower than `SIDE_BY_SIDE`, as the split beside the choices says.
@@ -53,8 +55,8 @@ fn account_share(account: &AccountChoice, limit: prefs::Limit, name: &str, share
     let menu = select(&format!("{name} {}", if limit == prefs::Limit::Pause { "pause at" } else { "stop at" }), &options, &own, move |share| {
         prefs::set_own_share(who.as_deref(), limit, (!share.is_empty()).then(|| share.to_owned()));
     });
-    // Two menus share a line here, so each takes the width a settings row gives its control.
-    stack().prop("width", SETTING_COLUMN).child(menu)
+    // The menu takes what its line has left after the label, so "Same as above (100%)" is never cut.
+    stack().prop("grow", true).child(menu)
 }
 
 /// Each of your projects, to pick when its chats' tools load where it differs from every chat's. A worktree follows the project
@@ -91,11 +93,11 @@ fn per_account(accounts: &[AccountChoice]) -> Option<Node> {
     let (pause, stop) = (shared_label(prefs::pause_near_limit().get(), &prefs::pause_at().get()), shared_label(prefs::stop_near_limit().get(), &prefs::stop_at().get()));
     let rows = accounts.iter().map(|account| {
         let name = account_label(account);
-        // Each label stays with its menu when the two wrap: "Stop" sat at the end of one line with its menu on the next.
-        let labelled = |label: &str, menu: Node| row().prop("gap", "s").prop("align", "center").child(muted(label).prop("size", "small")).child(menu);
-        let controls = row()
-            .prop("gap", "m")
-            .prop("wrap", true)
+        // One line for each limit: the labels share a column of one width so the two menus start at the same place, and each
+        // menu fills the rest of its line.
+        let labelled = |label: &str, menu: Node| row().prop("gap", "s").prop("align", "center").child(stack().prop("width", LABEL_COLUMN).child(muted(label).prop("size", "small"))).child(menu);
+        let controls = stack()
+            .prop("gap", "s")
             .child(labelled("Pause", account_share(account, prefs::Limit::Pause, &name, &pause)))
             .child(labelled("Stop", account_share(account, prefs::Limit::Stop, &name, &stop)));
         entry(Entry { lead: None, title: text(&name).prop("weight", "medium"), detail: Some(controls), trailing: None }).key(format!("account-{}", account.name.as_deref().unwrap_or("default")))
@@ -512,10 +514,10 @@ mod tests {
         // Pause is on by default and stop is off, and "Same as above" says what each follows.
         assert!(rows.contains("Same as above (90%)") && rows.contains("Same as above (off)"), "{rows}");
         assert!(rows.contains("\"Off\""), "{rows}");
-        // Each label sits in one row with its menu, so they wrap as one.
+        // Each label sits in one row with its menu, which fills the rest of the line.
         fn pairs(node: &serde_json::Value, out: &mut Vec<String>) {
             let children = node["children"].as_array().cloned().unwrap_or_default();
-            if node["type"] == "Row" && children.len() == 2 && children[1]["type"] == "Stack" && children[1].to_string().contains("\"Select\"") {
+            if node["type"] == "Row" && children.len() == 2 && children[1]["type"] == "Stack" && children[1]["props"]["grow"] == true && children[1].to_string().contains("\"Select\"") {
                 out.push(children[0].to_string());
             }
             for child in &children {
@@ -526,6 +528,9 @@ mod tests {
         pairs(&wings_plugin::ui::tree_json(per_account(&[account(None), account(Some("work"))]).unwrap()), &mut labels);
         assert_eq!(labels.iter().filter(|label| label.contains("Pause")).count(), 2, "{labels:?}");
         assert_eq!(labels.iter().filter(|label| label.contains("Stop")).count(), 2, "{labels:?}");
+        // The labels share one column width, so the menus start at the same place.
+        let page = wings_plugin::ui::tree_json(per_account(&[account(None), account(Some("work"))]).unwrap()).to_string();
+        assert_eq!(page.matches(&format!("\"width\":{LABEL_COLUMN}")).count(), 4, "{page}");
     }
 
     #[test]

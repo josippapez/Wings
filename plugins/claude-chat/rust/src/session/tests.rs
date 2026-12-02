@@ -883,8 +883,9 @@ fn messages_you_sent_while_claude_worked_come_back_from_the_transcript() {
         session.items[..3],
         [Item::User("ANd we are missing when the subagents finish".into()), Item::User("see this".into()), Item::User("it's too narrow".into())]
     );
-    assert_eq!(session.items.len(), 4, "{:?}", session.items);
-    assert!(matches!(&session.items[3], Item::Finished(done) if done.description == "Build"));
+    assert_eq!(session.items.len(), 5, "{:?}", session.items);
+    assert_eq!(session.items[3], Item::Note("From another session".into(), "Message from a teammate".into()));
+    assert!(matches!(&session.items[4], Item::Finished(done) if done.description == "Build"));
 }
 
 #[test]
@@ -1201,7 +1202,8 @@ fn a_model_pick_keeps_the_effort_an_effort_pick_keeps_the_model_and_the_levels_f
     session.hear(&answer(SETTINGS, json!({ "effective": { "model": "opus", "effortLevel": "high" } })));
     let requests = |lines: String| parsed(&lines).iter().map(|line| line["request"].clone()).collect::<Vec<_>>();
     let effort = |level: &str| json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level } });
-    let model = |name: &str| json!({ "subtype": "set_model", "model": name });
+    // A model switch asks Claude Code which effort it then applies, and sends none itself.
+    let model = |name: &str| [json!({ "subtype": "set_model", "model": name }), json!({ "subtype": "get_settings" })];
     // The one in use, and one not listed, change nothing.
     assert_eq!(session.pick_model("opus", 1), None);
     assert_eq!(session.pick_model("nope", 1), None);
@@ -1210,18 +1212,45 @@ fn a_model_pick_keeps_the_effort_an_effort_pick_keeps_the_model_and_the_levels_f
     assert_eq!(session.current_model().map(|m| m.value.as_str()), Some("opus"));
     assert_eq!(session.pick_effort("max", 3), None);
     assert_eq!(session.pick_effort("low", 3), None, "opus has no low");
-    // A model that takes the effort in use keeps it: only the model is sent.
+    // A model that takes the effort picked keeps it.
     session.pick_effort("high", 4);
-    assert_eq!(requests(session.pick_model("sonnet", 5).unwrap()), [model("sonnet")]);
+    assert_eq!(requests(session.pick_model("sonnet", 5).unwrap()), model("sonnet"));
     assert_eq!(session.shown_effort().as_deref(), Some("high"));
-    // One that doesn't list it gets High, else its first.
+    // One that doesn't list it shows the effort Claude Code says it applies.
     session.pick_effort("low", 6);
-    assert_eq!(requests(session.pick_model("opus", 7).unwrap()), [model("opus"), effort("high")]);
-    // A model without effort has no levels, and the effort comes back when another takes it.
-    assert_eq!(requests(session.pick_model("haiku", 8).unwrap()), [model("haiku")]);
+    assert_eq!(requests(session.pick_model("opus", 7).unwrap()), model("opus"));
+    session.hear(&answer(SETTINGS, json!({ "effective": { "effortLevel": "high" }, "applied": { "model": "claude-opus-5-5", "effort": "max" } })));
+    assert_eq!(session.shown_effort().as_deref(), Some("max"));
+    // A model without effort has no levels, and the effort picked comes back when another takes it.
+    assert_eq!(requests(session.pick_model("haiku", 8).unwrap()), model("haiku"));
     assert_eq!(session.shown_effort(), None);
     assert_eq!(session.pick_effort("high", 9), None);
-    assert_eq!(requests(session.pick_model("sonnet", 10).unwrap()), [model("sonnet"), effort("high")]);
+    assert_eq!(requests(session.pick_model("sonnet", 10).unwrap()), model("sonnet"));
+    assert_eq!(session.shown_effort().as_deref(), Some("low"));
+}
+
+#[test]
+fn the_effort_shown_and_recommended_is_the_one_claude_code_applies_not_high() {
+    let answer = |id: &str, response: Value| json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } });
+    let efforts = json!(["low", "medium", "high", "xhigh", "max"]);
+    let mut session = Session::default();
+    session.hear(&answer(INITIALIZE, json!({ "models": [
+        { "value": "default", "displayName": "Default (recommended)", "supportedEffortLevels": efforts, "resolvedModel": "claude-opus-5-5" },
+        { "value": "opus-4-8", "displayName": "Opus 4.8", "supportedEffortLevels": efforts, "resolvedModel": "claude-opus-4-8" },
+    ] })));
+    // Claude Code 2.1.334 starts Opus 5.5 on Medium when nothing sets an effort: its /model says "Medium effort (default)".
+    session.hear(&answer(SETTINGS, json!({ "effective": {}, "applied": { "model": "claude-opus-5-5", "effort": "medium" } })));
+    assert_eq!((session.shown_effort().as_deref(), session.recommended_effort().as_deref()), (Some("medium"), Some("medium")));
+    // And Opus 4.8 on High.
+    session.set_model("opus-4-8", 1);
+    session.hear(&answer(SETTINGS, json!({ "effective": {}, "applied": { "model": "claude-opus-4-8", "effort": "high" } })));
+    assert_eq!((session.shown_effort().as_deref(), session.recommended_effort().as_deref()), (Some("high"), Some("high")));
+    // An effort your settings give isn't the model's own, so nothing is recommended for a model not seen without one.
+    let mut session = Session::default();
+    session.hear(&answer(INITIALIZE, json!({ "models": [{ "value": "default", "supportedEffortLevels": efforts, "resolvedModel": "claude-opus-5-5" }] })));
+    session.hear(&answer(SETTINGS, json!({ "effective": { "effortLevel": "high", "modelSettings": { "claude-opus-5-5": { "effortLevel": "low" } } },
+        "applied": { "model": "claude-opus-5-5", "effort": "low" } })));
+    assert_eq!((session.shown_effort().as_deref(), session.recommended_effort()), (Some("low"), None));
 }
 
 /// Claude Code 2.1.327's answers to `get_settings` and `mcp_status`, with made-up plugins and servers.
@@ -2056,7 +2085,7 @@ fn a_task_is_ambient_from_its_entry_and_can_change_while_it_runs() {
 fn a_chat_asks_claude_code_to_forward_what_subagents_say() {
     // `apply_flag_settings` with the env variable has no effect once Claude Code runs (measured on 2.1.332): `initialize` takes it.
     let first: Value = sent(Session::opening(None, None, None).lines().next().unwrap());
-    assert_eq!(first["request"], json!({ "subtype": "initialize", "forwardSubagentText": true }));
+    assert_eq!(first["request"], json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": ["refusal_fallback_prompt"] }));
 }
 
 #[test]
@@ -2114,4 +2143,88 @@ fn a_keep_alive_line_changes_nothing() {
     let before = format!("{session:?}");
     session.hear(&json!({ "type": "keep_alive" }));
     assert_eq!(format!("{session:?}"), before);
+}
+
+/// `/boom now` as Claude Code 2.1.334 printed it when a shell line in the command failed: its stderr, as a message of the model
+/// `<synthetic>` with the command and `local_command_outcome: failed`, then the replay of what you typed.
+const FAILED_COMMAND: &str = include_str!("../../tests/failed_command.jsonl");
+
+#[test]
+fn a_command_that_failed_shows_as_an_error_naming_it_and_not_as_claude_or_you() {
+    let session = heard(FAILED_COMMAND);
+    let [Item::Error(said), ..] = session.items.as_slice() else { panic!("an error first: {:?}", session.items) };
+    assert!(said.starts_with("/boom failed: Shell command failed for pattern"), "{said}");
+    assert!(session.items.iter().all(|item| !matches!(item, Item::User(_) | Item::Text(_))), "{:?}", session.items);
+}
+
+#[test]
+fn a_failed_commands_stderr_in_a_transcript_is_an_error_not_your_message() {
+    let session = heard(r#"{"type":"user","message":{"role":"user","content":"<local-command-stderr>Shell command failed</local-command-stderr>"},"uuid":"u1"}"#);
+    assert_eq!(session.items, [Item::Error("Command failed: Shell command failed".into())]);
+}
+
+#[test]
+fn a_command_that_printed_to_stdout_still_reads_as_claudes_text() {
+    let session = heard(r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Unknown option: bogus"}]},"local_command_source":"<local-command-stdout>Unknown option: bogus</local-command-stdout>","local_command_run":{"command":"effort","args":"bogus"}}"#);
+    assert_eq!(session.items, [Item::Text("Unknown option: bogus".into())]);
+}
+
+#[test]
+fn a_prompt_another_session_a_channel_or_a_schedule_sent_names_its_sender_and_is_not_yours() {
+    let mut session = Session::default();
+    // As Claude Code 2.1.334 writes them to a transcript.
+    session.hear(&json!({ "type": "user", "isMeta": true, "uuid": "p1", "origin": { "kind": "peer", "from": "a1b2", "name": "build-bot", "body": "The build is green" },
+        "message": { "role": "user", "content": "Another Claude session sent a message:\n<agent-message from=\"a1b2\">\nThe build is green\n</agent-message>" } }));
+    session.hear(&json!({ "type": "user", "uuid": "c1", "origin": { "kind": "channel", "server": "chat-relay" }, "message": { "role": "user", "content": "deploy finished" } }));
+    session.hear(&json!({ "type": "user", "uuid": "s1", "scheduledTaskId": "t1", "scheduledFireId": "f1", "origin": { "kind": "task-notification", "subkind": "scheduled-trigger" },
+        "message": { "role": "user", "content": [{ "type": "text", "text": "Check the queue" }] } }));
+    session.hear(&json!({ "type": "attachment", "uuid": "q1", "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": "Check it again", "origin": { "kind": "task-notification", "subkind": "scheduled-trigger" } } }));
+    assert_eq!(
+        session.items,
+        [
+            Item::Note("From build-bot".into(), "The build is green".into()),
+            Item::Note("From chat-relay".into(), "deploy finished".into()),
+            Item::Note("Scheduled task".into(), "Check the queue".into()),
+            Item::Note("Scheduled task".into(), "Check it again".into()),
+        ]
+    );
+}
+
+fn stream(session: &mut Session, event: Value) {
+    session.hear(&json!({ "type": "stream_event", "event": event }));
+}
+
+fn input_piece(session: &mut Session, piece: &str) {
+    stream(session, json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": piece } }));
+}
+
+#[test]
+fn the_working_line_names_the_file_a_tool_input_is_streaming_in_for() {
+    let mut session = Session::default();
+    session.working = true;
+    assert_eq!(session.activity(), "Working");
+    stream(&mut session, json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "Write", "input": {} } }));
+    assert_eq!(session.activity(), "Writing a file", "the tool is known before its path");
+    input_piece(&mut session, "");
+    input_piece(&mut session, "{\"file_pa");
+    assert_eq!(session.activity(), "Writing a file", "a path cut in two is not read");
+    input_piece(&mut session, "th\": \"/work/shop/src/app.rs\", \"content\": \"fn main() {");
+    assert_eq!(session.activity(), "Writing app.rs");
+    input_piece(&mut session, &"x".repeat(50_000));
+    assert_eq!(session.activity(), "Writing app.rs");
+    assert!(session.writing.as_ref().is_some_and(|writing| writing.json_len() == 0), "a large input is not kept");
+    stream(&mut session, json!({ "type": "content_block_stop", "index": 1 }));
+    assert_eq!(session.activity(), "Working");
+}
+
+#[test]
+fn an_edit_a_command_and_an_escaped_path_are_named_too() {
+    let mut session = Session::default();
+    let start = |session: &mut Session, name: &str| stream(session, json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "t", "name": name, "input": {} } }));
+    start(&mut session, "Edit");
+    input_piece(&mut session, "{\"file_path\":\"/a/b/my \\\"q\\\".rs\",\"old_string\":\"");
+    assert_eq!(session.activity(), "Editing my \"q\".rs");
+    start(&mut session, "Bash");
+    input_piece(&mut session, "{\"command\":\"cargo te");
+    assert_eq!(session.activity(), "Writing a command");
 }

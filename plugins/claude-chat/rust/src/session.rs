@@ -250,6 +250,75 @@ pub struct Prompt {
     pub(crate) parent: Option<String>,
 }
 
+/// A tool call whose input is still streaming in: the tool, and as much of its path as the partial JSON has said.
+#[derive(Debug, Default, PartialEq)]
+pub struct Writing {
+    pub tool: String,
+    /// The input read so far, until the path is found or `WRITING_KEPT`.
+    json: String,
+    pub path: Option<String>,
+}
+
+/// How much of a streaming input is searched for the path: it comes first in the tools that name one.
+const WRITING_KEPT: usize = 2_000;
+
+impl Writing {
+    /// Takes in the next piece of the input's JSON. Nothing is kept once the path is known or the cap is hit, so a large
+    /// write costs no more than a small one.
+    fn push(&mut self, piece: &str) {
+        if self.path.is_some() || self.json.len() >= WRITING_KEPT {
+            return;
+        }
+        self.json.push_str(piece);
+        self.path = ["file_path", "notebook_path", "path"].iter().find_map(|key| {
+            let (_, rest) = self.json.split_once(&format!("\"{key}\""))?;
+            let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+            // The closing quote may not have come yet.
+            let mut end = None;
+            let mut escaped = false;
+            for (at, c) in rest.char_indices() {
+                match (escaped, c) {
+                    (true, _) => escaped = false,
+                    (false, '\\') => escaped = true,
+                    (false, '"') => {
+                        end = Some(at);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let raw = &rest[..end?];
+            Some(serde_json::from_str::<String>(&format!("\"{raw}\"")).unwrap_or_else(|_| raw.to_owned()))
+        });
+        if self.path.is_some() {
+            self.json = String::new();
+        }
+    }
+
+    #[cfg(test)]
+    fn json_len(&self) -> usize {
+        self.json.len()
+    }
+
+    /// What the line under the conversation says: "Writing app.rs", "Editing a file", "Writing a command".
+    pub fn label(&self) -> String {
+        let file = self.path.as_deref().map(|path| path.rsplit('/').next().unwrap_or(path));
+        let of = |verb: &str| match file {
+            Some(file) => format!("{verb} {file}"),
+            None => format!("{verb} a file"),
+        };
+        match self.tool.as_str() {
+            "Write" => of("Writing"),
+            "Edit" | "MultiEdit" | "NotebookEdit" => of("Editing"),
+            "Read" => of("Reading"),
+            "Bash" => "Writing a command".into(),
+            "Grep" | "Glob" => "Writing a search".into(),
+            "Task" | "Agent" => "Writing a task for a subagent".into(),
+            tool => doing(tool, ""),
+        }
+    }
+}
+
 /// The rewind dialog, while it is open: the message it goes back to before.
 #[derive(Debug, PartialEq)]
 pub struct Rewind {
@@ -429,6 +498,8 @@ pub struct Model {
     pub fast: bool,
     /// Claude Code's line about it, like "Most capable for complex work". Empty when it has none.
     pub description: String,
+    /// One of the older or other models Claude Code folds behind "More models" (`overflow`).
+    pub overflow: bool,
 }
 
 /// A slash command, as `initialize` lists it.
@@ -504,6 +575,8 @@ pub struct Session {
     pub live: String,
     /// Claude is thinking before it writes.
     pub thinking: bool,
+    /// The tool call Claude is writing the input of, from its first stream event until the block stops (`Writing`).
+    pub writing: Option<Writing>,
     pub id: Option<String>,
     /// The session id Claude Code names on its first lines, before its `init` and before anything is saved under it: only
     /// for the session sidebar to follow a new chat from the start, as `id` then can't resume or open it in a terminal.
@@ -515,6 +588,12 @@ pub struct Session {
     /// The effort your settings give each model by its full name (`modelSettings`), and the one for the rest.
     model_efforts: Vec<(String, String)>,
     default_effort: Option<String>,
+    /// The effort Claude Code applies to the next message, for the model it named then (`get_settings`'s `applied`):
+    /// none for a model without effort.
+    applied_effort: Option<(String, Option<String>)>,
+    /// The effort each model starts on in Claude Code when nothing sets one (its "(default)"), by full name: only those it
+    /// has applied while your settings and the chat set none, as Claude Code doesn't say it otherwise.
+    model_defaults: Vec<(String, String)>,
     /// How much of your plan's limits is used: ("5h", percent, when it resets in milliseconds) and the week's.
     pub limits: Vec<(&'static str, u64, Option<f64>)>,
     /// When the account's login ends for good, as the last result that knew said it: a few days before it, at worst
@@ -755,6 +834,11 @@ impl Session {
             "attachment" if line["attachment"]["type"] == "queued_command" && line["attachment"]["origin"]["handback"] == true => self.handed_back(&line["attachment"]["origin"], line["timestamp"].as_str().and_then(parse_time)),
             // A message you sent while Claude worked, or a task's notice, as a session read back has it: the transcript
             // keeps it as an attachment of the turn that read it, not as a message. What another agent sent stays out.
+            // A prompt that came from somewhere else than you (a peer session, a channel, a scheduled task) is shown with its
+            // sender named, in a transcript as an attachment of the turn that read it.
+            "attachment" if line["attachment"]["type"] == "queued_command" && sent_by(&line["attachment"], &line["attachment"]["prompt"]).is_some() => {
+                self.items.extend(sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Item::Note(from, said)));
+            }
             "attachment" if line["attachment"]["type"] == "queued_command" => {
                 let queued = &line["attachment"];
                 let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
@@ -763,6 +847,9 @@ impl Session {
                     Some("task-notification") => self.user(&queued["prompt"], None),
                     _ => {}
                 }
+            }
+            "user" if sent_by(line, &line["message"]["content"]).is_some() => {
+                self.items.extend(sent_by(line, &line["message"]["content"]).map(|(from, said)| Item::Note(from, said)));
             }
             "system" if line["subtype"] == "init" => {
                 self.id = line["session_id"].as_str().map(str::to_owned);
@@ -838,6 +925,10 @@ impl Session {
             "stream_event" => self.stream(&line["event"]),
             // It comes after the turn's result, and goes once anything else starts.
             "prompt_suggestion" => self.suggestion = line["suggestion"].as_str().filter(|text| !text.trim().is_empty()).map(str::to_owned),
+            // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
+            "assistant" if local_failure(line).is_some() => {
+                self.items.extend(local_failure(line).map(Item::Error));
+            }
             "assistant" => {
                 self.suggestion = None;
                 self.status = None;
@@ -927,6 +1018,15 @@ impl Session {
                     self.ops.elicitations.push(asked);
                 }
             }
+            // A refusal Claude Code can try again on another model asks what to do: retry, edit the message or give up.
+            "control_request" if line["request"]["subtype"] == "request_user_dialog" => {
+                if let Some(asked) = crate::refusal::Refusal::parse(line) {
+                    if !std::mem::replace(&mut self.asked_you, true) {
+                        self.alerts.push((asked.title(), cut(&asked.guidance, SUMMARY_KEPT)));
+                    }
+                    self.ops.refusals.push(asked);
+                }
+            }
             // Claude Code no longer needs the answer: the turn was stopped, or another client answered.
             "control_cancel_request" => {
                 if let Some(ask) = line["request_id"].as_str().and_then(|id| self.pending(id)) {
@@ -934,10 +1034,12 @@ impl Session {
                 }
                 if let Some(id) = line["request_id"].as_str() {
                     self.withdraw_elicitation(id);
+                    self.withdraw_refusal(id);
                 }
             }
             "result" => {
                 self.status = None;
+                self.writing = None;
                 if let Some(ends) = line["credential_expires_at"].as_str().and_then(wings_plugin::format::parse_time) {
                     self.login_ends = Some(ends);
                 }
@@ -1011,6 +1113,7 @@ impl Session {
         self.turn_open = false;
         self.lifecycle.clear();
         self.working = false;
+        self.writing = None;
     }
 
     /// Starts the conversation over as the new session `id`, as `/clear`, `/new` and `/reset` do: what was said, asked and
@@ -1019,6 +1122,7 @@ impl Session {
         self.items.clear();
         self.live.clear();
         self.thinking = false;
+        self.writing = None;
         self.prompts.clear();
         self.mods.cut(0);
         self.edits.clear();
@@ -1073,7 +1177,7 @@ impl Session {
         }
     }
 
-    fn cut(&mut self, at: usize) {
+    pub(crate) fn cut(&mut self, at: usize) {
         self.items.truncate(at);
         self.done.retain(|of, _| *of < at);
         self.prompts.retain(|prompt| prompt.at < at);
@@ -1227,6 +1331,7 @@ impl Session {
                         resolved: text(model, "resolvedModel"),
                         fast: model["supportsFastMode"] == true,
                         description: text(model, "description"),
+                        overflow: model["overflow"] == true,
                     })
                     .collect();
                 self.options.initialized(answer);
@@ -1255,6 +1360,16 @@ impl Session {
                     .flatten()
                     .filter_map(|(model, set)| Some((model.clone(), set["effortLevel"].as_str()?.to_owned())))
                     .collect();
+                let applied = &answer["applied"];
+                if let Some(model) = applied["model"].as_str() {
+                    let effort = applied["effort"].as_str().map(str::to_owned);
+                    let set_somewhere = self.effort.is_some() || self.default_effort.is_some() || self.model_efforts.iter().any(|(name, _)| name == model);
+                    if let (Some(effort), false) = (&effort, set_somewhere) {
+                        self.model_defaults.retain(|(name, _)| name != model);
+                        self.model_defaults.push((model.to_owned(), effort.clone()));
+                    }
+                    self.applied_effort = Some((model.to_owned(), effort));
+                }
             }
             USAGE => self.take_limits(&answer["rate_limits"]),
             _ => {}
@@ -1265,6 +1380,7 @@ impl Session {
         match event["type"].as_str().unwrap_or_default() {
             "content_block_start" => {
                 self.status = None;
+                self.writing = (event["content_block"]["type"] == "tool_use").then(|| Writing { tool: event["content_block"]["name"].as_str().unwrap_or(UNNAMED).to_owned(), ..Default::default() });
                 self.thinking = event["content_block"]["type"] == "thinking";
                 if self.thinking {
                     self.thought_since = self.now;
@@ -1273,7 +1389,15 @@ impl Session {
                     self.live.clear();
                 }
             }
-            "content_block_stop" => self.thinking = false,
+            "content_block_stop" => {
+                self.thinking = false;
+                self.writing = None;
+            }
+            "content_block_delta" if event["delta"]["type"] == "input_json_delta" => {
+                if let Some(writing) = &mut self.writing {
+                    writing.push(event["delta"]["partial_json"].as_str().unwrap_or_default());
+                }
+            }
             // The request has gone out, which restarts the prompt cache's clock; the message's usage so far follows in
             // `message_delta`.
             "message_start" => {
@@ -1622,7 +1746,8 @@ impl Session {
         }
         let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
         // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
-        let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true });
+        // Without `supportedDialogKinds`, Claude Code ends a refusal as an error instead of asking what to do.
+        let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": [crate::refusal::KIND] });
         if let Some(directory) = trusted {
             initialize["workspaceTrust"] = json!({ "accepted": true, "directory": directory });
         }
@@ -1665,28 +1790,15 @@ impl Session {
         request(&format!("mode-{n}"), json!({ "subtype": "set_permission_mode", "mode": mode }))
     }
 
-    /// The lines that switch to the model `model`, from the menu's Model group. The effort stays as it is when the model
-    /// takes it, else it becomes the one the menu shows for that model (High, else its first). None when it is the one in
-    /// use, or none is listed.
+    /// The lines that switch to the model `model`, from the menu's Model group, then ask Claude Code which effort it will
+    /// use on it. An effort picked in the chat stays where the model takes it; otherwise Claude Code's own for that model
+    /// applies, as in a terminal. None when it is the one in use, or none is listed.
     pub fn pick_model(&mut self, model: &str, n: u32) -> Option<String> {
-        let next = self.models.iter().find(|listed| listed.value == model)?.clone();
+        self.models.iter().find(|listed| listed.value == model)?;
         if self.current_model().map(|current| current.value.as_str()) == Some(model) {
             return None;
         }
-        let before = self.shown_effort();
-        let mut lines = self.set_model(model, n);
-        match before.filter(|effort| next.efforts.contains(effort)) {
-            // The effort you had stays. One only your settings gave the old model is pinned, as they may give the new
-            // model another.
-            Some(_) if self.effort.is_some() => {}
-            Some(effort) => lines.push_str(&self.set_effort(&effort, n)),
-            None => {
-                if let Some(effort) = next.efforts.iter().find(|effort| *effort == "high").or(next.efforts.first()) {
-                    lines.push_str(&self.set_effort(effort, n));
-                }
-            }
-        }
-        Some(lines)
+        Some(self.set_model(model, n) + &request(SETTINGS, json!({ "subtype": "get_settings" })))
     }
 
     /// The line that sets the effort `effort`, from the menu's Effort group, for a model that takes it. None when it is
@@ -1696,24 +1808,34 @@ impl Session {
         (listed && self.shown_effort().as_deref() != Some(effort)).then(|| self.set_effort(effort, n))
     }
 
-    /// The effort a model starts on, which the Effort row says is recommended: High, else the model's first.
+    /// The effort the model starts on in Claude Code, which the Effort row says is recommended. None until Claude Code
+    /// has applied it with nothing else setting one.
     pub fn recommended_effort(&self) -> Option<String> {
         let model = self.current_model().or_else(|| self.models.iter().find(|model| model.value == "default"))?;
-        model.efforts.iter().find(|effort| *effort == "high").or(model.efforts.first()).cloned()
+        self.model_defaults.iter().find(|(name, _)| *name == model.resolved).map(|(_, effort)| effort.clone())
     }
 
-    /// The effort the menu shows as chosen: the one in use when the model lists it, else High, else its first. None for
-    /// a model without effort.
+    /// The effort the menu shows as chosen: the one in use when the model lists it, else Claude Code's default for it,
+    /// else High, else its first. None for a model without effort.
     pub fn shown_effort(&self) -> Option<String> {
         let model = self.current_model().or_else(|| self.models.iter().find(|model| model.value == "default"))?;
-        self.current_effort().filter(|effort| model.efforts.contains(effort)).or_else(|| self.recommended_effort())
+        let listed = |effort: &String| model.efforts.contains(effort);
+        self.current_effort()
+            .filter(listed)
+            .or_else(|| self.recommended_effort().filter(listed))
+            .or_else(|| model.efforts.iter().find(|effort| *effort == "high").or(model.efforts.first()).cloned())
     }
 
-    /// The effort Claude works at: the one picked here, else the one your settings give the model, else theirs for all.
+    /// The effort Claude works at: the one picked here while the model takes it, else the one Claude Code says it applies
+    /// to the model, else the one your settings give the model, else theirs for all.
     pub fn current_effort(&self) -> Option<String> {
-        let model = self.current_model().map(|model| model.resolved.as_str());
+        let current = self.current_model().or_else(|| self.models.iter().find(|model| model.value == "default"));
+        let model = current.map(|model| model.resolved.as_str());
+        let applied = self.applied_effort.as_ref().filter(|(name, _)| Some(name.as_str()) == model).and_then(|(_, effort)| effort.clone());
         self.effort
             .clone()
+            .filter(|effort| current.is_none_or(|model| model.efforts.contains(effort)))
+            .or(applied)
             .or_else(|| self.model_efforts.iter().find(|(name, _)| Some(name.as_str()) == model).map(|(_, effort)| effort.clone()))
             .or_else(|| self.default_effort.clone())
     }
@@ -2049,12 +2171,58 @@ fn said(text: &str) -> Option<Item> {
         "system-reminder" => "Reminder".to_owned(),
         "command-name" | "command-message" => format!("Ran {}", inner("command-name").unwrap_or("a command")),
         "local-command-stdout" => "Command output".to_owned(),
+        // What a command that failed printed, as the transcript has it as one of your messages.
+        "local-command-stderr" => return Some(Item::Error(format!("Command failed: {}", untagged(text)))),
         "bash-input" => format!("Ran {}", inner("bash-input").unwrap_or("a shell command")),
         "bash-stdout" | "bash-stderr" => "Shell output".to_owned(),
         // A tag of your own, like a bit of HTML you pasted.
         _ => return Some(Item::User(text.to_owned())),
     };
     Some(Item::Note(cut(&title, SUMMARY_KEPT), cut(&untagged(text), OUTPUT_KEPT)))
+}
+
+/// What a slash command that failed says, from the line Claude Code prints for it: the text goes to `stderr`, or its
+/// `local_command_outcome` is `failed`. It names the command, `/boom failed: ...`, as `local_command_run` has it.
+fn local_failure(line: &Value) -> Option<String> {
+    let source = line["local_command_source"].as_str()?;
+    if !source.contains("<local-command-stderr>") && line["local_command_outcome"]["kind"] != "failed" {
+        return None;
+    }
+    let said = untagged(source);
+    let said = if said.is_empty() { texts(line["message"]["content"].as_array()?).join("\n") } else { said };
+    Some(match line["local_command_run"]["command"].as_str().filter(|command| !command.is_empty()) {
+        Some(command) => format!("/{command} failed: {said}"),
+        None => format!("Command failed: {said}"),
+    })
+}
+
+/// Who sent a prompt that isn't yours, and what it said, from the line or attachment that has it (`origin.kind` of Claude Code
+/// 2.1.334: `peer` another session, `channel` an MCP server's channel, `task-notification` with the subkind
+/// `scheduled-trigger` a scheduled task's stored prompt, which also carries `scheduledTaskId`). None for yours, for a
+/// background task's own notice, and for the kinds other parts read (a hand-back, the coordinator's messages).
+fn sent_by(line: &Value, content: &Value) -> Option<(String, String)> {
+    let origin = &line["origin"];
+    let text = match content {
+        Value::String(text) => text.clone(),
+        other => texts(other.as_array()?).join("\n"),
+    };
+    let named = |name: &Value| name.as_str().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
+    let scheduled = origin["subkind"] == "scheduled-trigger" || line["scheduledTaskId"].as_str().is_some();
+    let from = match origin["kind"].as_str()? {
+        "human" => return None,
+        _ if scheduled => "Scheduled task".to_owned(),
+        "peer" if origin["handback"] != true => format!("From {}", named(&origin["name"]).or_else(|| named(&origin["from"])).unwrap_or_else(|| "another session".into())),
+        "channel" => format!("From {}", named(&origin["server"]).unwrap_or_else(|| "a channel".into())),
+        _ => return None,
+    };
+    // The decoded body when Claude Code gives it, else the text inside the `<agent-message>` the envelope wraps it in.
+    let said = origin["body"].as_str().map(str::to_owned).or_else(|| {
+        let (_, rest) = text.split_once("<agent-message")?;
+        Some(rest.split_once('>')?.1.split("</agent-message>").next()?.to_owned())
+    });
+    let said = said.unwrap_or(text);
+    let said = said.trim();
+    (!said.is_empty()).then(|| (from, cut(said, OUTPUT_KEPT)))
 }
 
 /// What a background task is, as the line where it ended names it.
@@ -2223,6 +2391,9 @@ impl Session {
     pub fn activity(&self) -> String {
         if let Some(status) = &self.status {
             return status.clone();
+        }
+        if let Some(writing) = &self.writing {
+            return writing.label();
         }
         let running = self.items.iter().rev().find_map(|item| match item {
             Item::Tool(tool) if self.runs(tool) => Some(tool),

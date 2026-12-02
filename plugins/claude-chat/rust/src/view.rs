@@ -5,7 +5,7 @@
 //! like a terminal pane's names the session and holds the chat's actions, and Wings' own Past sessions opens over it.
 
 use wings_plugin::{
-    format::{clock, plural, truncate},
+    format::{clock, grouped, plural, truncate},
     local_time::local,
     markdown::markdown,
     ui::{
@@ -421,6 +421,7 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
 fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     // What an MCP server asks you waits at the foot, where Claude's own questions do.
     nodes.extend(crate::elicitation_view::cards(c));
+    nodes.extend(crate::refusal_view::cards(c));
     // And what another session sent that Claude Code holds back.
     nodes.extend(crate::held_view::cards(c));
     // A hit usage limit, once the turn that hit it is over.
@@ -628,10 +629,55 @@ fn plain(at: usize, item: &Item) -> Node {
     text(said).key(at.to_string())
 }
 
+/// A message of yours longer than this many characters shows its start, with a button for the rest.
+const FOLD_CHARS: usize = 4_000;
+/// How much of a long message shows folded.
+const FOLDED_CHARS: usize = 1_500;
+/// The app cuts a text at 20,000 characters, so a longer message is laid out as texts under it, each cut at a line break.
+const PIECE_CHARS: usize = 15_000;
+
+/// `said` in pieces of at most `max` characters, each ending at a line break (or a space) when there is one in its last
+/// fifth, so nothing is lost and a break rarely falls mid-word.
+fn pieces(said: &str, max: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = said;
+    while rest.chars().count() > max {
+        let end = rest.char_indices().nth(max).map_or(rest.len(), |(at, _)| at);
+        let floor = rest.char_indices().nth(max - max / 5).map_or(0, |(at, _)| at);
+        let head = &rest[..end];
+        let at = head.rfind('\n').or_else(|| head.rfind(' ')).filter(|at| *at >= floor).map_or(end, |at| at + 1);
+        out.push(&rest[..at]);
+        rest = &rest[at..];
+    }
+    out.push(rest);
+    out
+}
+
+/// The words of a message of yours. A long one (a pasted changelog) shows its start with Show all, which lays out the whole
+/// of it, in pieces the app doesn't cut.
+fn message_text(at: usize, said: &str, c: &Chat) -> Node {
+    let total = said.chars().count();
+    if total <= FOLD_CHARS {
+        return text(said);
+    }
+    let id = format!("said-{at}");
+    let opened = c.open_outputs.contains(&id);
+    let toggle = |label: String| {
+        let id = id.clone();
+        button(label, "ghost", false, move || chat::toggle_output(&id)).prop("size", "sm")
+    };
+    if opened {
+        stack().prop("gap", "xs").children(pieces(said, PIECE_CHARS).into_iter().map(text)).child(toggle("Show less".to_owned()))
+    } else {
+        let end = said.char_indices().nth(FOLDED_CHARS).map_or(said.len(), |(at, _)| at);
+        stack().prop("gap", "xs").child(text(format!("{}…", said[..end].trim_end()))).child(toggle(format!("Show all ({} characters)", grouped(total as u64))))
+    }
+}
+
 /// Claude is waiting on you, or on a tool it started.
 /// A card waits for your answer, so the status line would only repeat it.
 fn asking(c: &Chat) -> bool {
-    c.session.items.iter().any(|item| matches!(item, Item::Ask(Ask { answer: None, .. }))) || !c.session.ops.elicitations.is_empty()
+    c.session.items.iter().any(|item| matches!(item, Item::Ask(Ask { answer: None, .. }))) || !c.session.ops.elicitations.is_empty() || !c.session.ops.refusals.is_empty()
 }
 
 /// Your message on the right, as chat apps show it, and never wider than the column less a margin on its left: a long one
@@ -656,11 +702,11 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::User(said) => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));
-            bubble(card().child(text(reworded.clone().unwrap_or_else(|| typed.to_owned()))).maybe(note), rewind())
+            bubble(card().child(message_text(at, &reworded.clone().unwrap_or_else(|| typed.to_owned()), c)).maybe(note), rewind())
         }
         Item::UserImages(said, pictures) => {
             let card = card().maybe(thumbs(pictures, "Attached picture"));
-            bubble(if said.is_empty() { card } else { card.child(text(said.as_str())) }, rewind())
+            bubble(if said.is_empty() { card } else { card.child(message_text(at, said, c)) }, rewind())
         }
         Item::Images(pictures) => thumbs(pictures, "Picture").unwrap_or_else(stack),
         // A subagent's replies sit in its own list, which the Copy buttons' indexes don't name.
@@ -1979,21 +2025,30 @@ const MODEL: &str = "model";
 const EFFORT: &str = "effort";
 
 /// The model menu's rows and the button's label. A "Select model" heading, then each model once with its description,
-/// the one in use checked. Then one Effort row that says the level and opens the levels that model takes, the one shown
-/// checked; a model with none has no such row. A "Recommended" pill shows on it while the level is the one a model starts
-/// on (High, else its first). Ultracode, while Claude Code offers it, is a switch at the end. The label is the model,
+/// the one in use checked, the older ones Claude Code folds in a "More models" row that opens them. Then one Effort row that says the level and opens the levels that model takes, the one shown
+/// checked; a model with none has no such row. A "Recommended" pill shows on it while the level is the one Claude Code
+/// starts that model on, once known. Ultracode, while Claude Code offers it, is a switch at the end. The label is the model,
 /// then its effort.
 fn model_menu(session: &Session) -> (Vec<serde_json::Value>, String) {
     use serde_json::json;
     let current = session.current_model().or_else(|| session.models.iter().find(|model| model.value == "default"));
     let mut rows = vec![json!({ "value": "heading:model", "label": "Select model", "heading": true })];
-    for model in &session.models {
+    let row = |model: &crate::session::Model| {
         let checked = current.is_some_and(|current| current.value == model.value);
         let mut row = json!({ "value": format!("{MODEL}:{}", model.value), "label": model.name, "checked": checked });
         if !model.description.is_empty() {
             row["detail"] = json!(model.description);
         }
-        rows.push(row);
+        row
+    };
+    let (more, main): (Vec<_>, Vec<_>) = session.models.iter().partition(|model| model.overflow);
+    rows.extend(main.into_iter().map(row));
+    if !more.is_empty() {
+        let mut fold = json!({ "value": "more:open", "label": "More models", "options": more.iter().map(|model| row(model)).collect::<Vec<_>>() });
+        if let Some(model) = current.filter(|model| model.overflow) {
+            fold["trailing"] = json!(model.name);
+        }
+        rows.push(fold);
     }
     let shown = session.shown_effort();
     if let (Some(current), Some(level)) = (current.filter(|model| !model.efforts.is_empty()), shown.as_deref()) {
@@ -2260,5 +2315,59 @@ mod dock_tests {
         assert_eq!(closed, measured);
         let dragged = find(&page(|c| c.dock_width = Some(600))).expect("a message box");
         assert_eq!(closed, dragged);
+    }
+}
+
+#[cfg(test)]
+mod long_message_tests {
+    use super::*;
+
+    /// Every text of a drawn node, in order.
+    fn texts(node: &serde_json::Value, out: &mut Vec<String>) {
+        if node["type"] == "Text" || node["type"] == "Button" {
+            out.push(node["children"].as_array().into_iter().flatten().filter_map(|kid| kid["text"].as_str()).collect());
+        }
+        for kid in node["children"].as_array().into_iter().flatten() {
+            texts(kid, out);
+        }
+    }
+
+    fn drawn(said: &str, opened: bool) -> Vec<String> {
+        chat::with(|c| {
+            c.session = Session::default();
+            c.open_outputs.clear();
+            if opened {
+                c.open_outputs.insert("said-0".to_owned());
+            }
+        });
+        let node = chat::with(|c| item_node(0, &Item::User(said.to_owned()), c, true)).unwrap();
+        let (tree, _) = wings_plugin::ui::export(vec![node]);
+        let mut out = Vec::new();
+        for node in tree.as_array().unwrap() {
+            texts(node, &mut out);
+        }
+        out
+    }
+
+    fn changelog() -> String {
+        (0..900).map(|n| format!("- Fixed thing number {n} that went wrong in the editor, the shell and the settings\n")).collect()
+    }
+
+    /// The app cuts a text at 20,000 characters, so a pasted changelog of 40,000 ended mid-sentence with no way to see the rest.
+    #[test]
+    fn a_long_message_of_yours_can_be_read_to_its_end() {
+        let said = changelog();
+        assert!(said.chars().count() > 40_000);
+        let folded = drawn(&said, false);
+        assert!(folded.iter().any(|line| line.starts_with("Show all")), "{folded:?}");
+        assert!(folded.iter().all(|line| line.chars().count() < 4_000));
+        let opened = drawn(&said, true);
+        assert!(opened.iter().all(|line| line.chars().count() <= 20_000), "no text is cut by the app");
+        assert_eq!(opened.iter().filter(|line| !line.starts_with("Show")).cloned().collect::<String>(), said);
+    }
+
+    #[test]
+    fn a_short_message_is_one_text_with_no_button() {
+        assert_eq!(drawn("Fix the build", false), vec!["Fix the build"]);
     }
 }

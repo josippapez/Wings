@@ -86,10 +86,15 @@ pub fn model_dialog(c: &Chat) -> Option<Node> {
         loading()
     } else {
         let current = session.current_model().or_else(|| session.models.iter().find(|model| model.value == "default"));
-        let models = row().prop("gap", "s").prop("wrap", true).children(session.models.iter().map(|model| {
-            let value = model.value.clone();
-            chip(model.name.as_str(), current.is_some_and(|current| current.value == model.value), move || chat::pick_model(&value)).key(model.value.as_str())
-        }));
+        // The older ones Claude Code folds behind "More models" come after the rest, under that name.
+        let chips_of = |overflow: bool| {
+            row().prop("gap", "s").prop("wrap", true).children(session.models.iter().filter(|model| model.overflow == overflow).map(|model| {
+                let value = model.value.clone();
+                chip(model.name.as_str(), current.is_some_and(|current| current.value == model.value), move || chat::pick_model(&value)).key(model.value.as_str())
+            }))
+        };
+        let more = session.models.iter().any(|model| model.overflow).then(|| stack().prop("gap", "xs").child(muted("More models").prop("size", "small")).child(chips_of(true)));
+        let models = stack().prop("gap", "s").child(chips_of(false)).maybe(more);
         let about = current.filter(|model| !model.description.is_empty()).map(|model| muted(model.description.as_str()).prop("size", "small"));
         let efforts = match (current, session.shown_effort()) {
             (Some(model), Some(level)) if !model.efforts.is_empty() => {

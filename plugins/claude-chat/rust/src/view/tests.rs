@@ -1074,6 +1074,30 @@ fn the_header_names_the_account_the_chat_runs_under_and_checks_it_in_its_menu() 
 }
 
 #[test]
+fn the_older_models_claude_code_marks_overflow_fold_into_a_more_models_row() {
+    let model = |value: &str, overflow: bool| crate::session::Model {
+        value: value.into(),
+        name: value.to_uppercase(),
+        efforts: vec![],
+        resolved: format!("claude-{value}"),
+        fast: false,
+        description: String::new(),
+        overflow,
+    };
+    let mut session = Session::default();
+    session.models = vec![model("default", false), model("opus", false), model("opus-4-8", true), model("sonnet-4-6", true)];
+    session.model = Some("opus-4-8".into());
+    let (menu, label) = model_menu(&session);
+    let values: Vec<&str> = menu.iter().map(|row| row["value"].as_str().unwrap()).collect();
+    assert_eq!(values, ["heading:model", "model:default", "model:opus", "more:open"]);
+    let more = &menu[3];
+    let folded: Vec<(&str, bool)> = more["options"].as_array().unwrap().iter().map(|row| (row["value"].as_str().unwrap(), row["checked"].as_bool().unwrap())).collect();
+    assert_eq!(folded, [("model:opus-4-8", true), ("model:sonnet-4-6", false)]);
+    // The one in use among them is named on the row, and on the button.
+    assert_eq!((more["label"].as_str(), more["trailing"].as_str(), label.as_str()), (Some("More models"), Some("OPUS-4-8"), "OPUS-4-8"));
+}
+
+#[test]
 fn the_model_menu_lists_each_model_once_and_the_efforts_the_chosen_one_takes_in_their_own_group() {
     let model = |value: &str, name: &str, efforts: &[&str]| crate::session::Model {
         value: value.into(),
@@ -1082,22 +1106,28 @@ fn the_model_menu_lists_each_model_once_and_the_efforts_the_chosen_one_takes_in_
         resolved: format!("claude-{value}-5-5"),
         fast: false,
         description: if value == "opus" { "Most capable".into() } else { String::new() },
+        overflow: false,
     };
     let mut session = Session::default();
     session.models = vec![model("opus", "Opus 5.5", &["medium", "high", "xhigh"]), model("haiku", "Haiku 5.5", &[])];
     session.model = Some("opus".into());
     let (menu, label) = model_menu(&session);
     let values: Vec<&str> = menu.iter().map(|row| row["value"].as_str().unwrap()).collect();
-    // One row for each model, then one Effort row holding the levels: with no effort known yet, High, which is the
-    // recommended one.
+    // One row for each model, then one Effort row holding the levels: with no effort known yet High, recommended by no one.
     assert_eq!(values, ["heading:model", "model:opus", "model:haiku", "effort:open"]);
     assert_eq!(label, "Opus 5.5 · High");
     assert_eq!((menu[1]["checked"].clone(), menu[2]["checked"].clone()), (true.into(), false.into()));
     assert_eq!((menu[1]["detail"].as_str(), menu[2].get("detail")), (Some("Most capable"), None));
+    assert_eq!((menu[3]["trailing"].as_str(), menu[3].get("pill")), (Some("High"), None));
+    // Claude Code applies Medium with nothing set, which is then the one shown and recommended.
+    session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::SETTINGS,
+        "response": { "effective": {}, "applied": { "model": "claude-opus-5-5", "effort": "medium" } } } }));
+    let (menu, label) = model_menu(&session);
+    assert_eq!(label, "Opus 5.5 · Medium");
     let effort = &menu[3];
-    assert_eq!((effort["trailing"].as_str(), effort["pill"].as_str()), (Some("High"), Some("Recommended")));
+    assert_eq!((effort["trailing"].as_str(), effort["pill"].as_str()), (Some("Medium"), Some("Recommended")));
     let levels: Vec<(&str, &str, bool)> = effort["options"].as_array().unwrap().iter().map(|row| (row["value"].as_str().unwrap(), row["label"].as_str().unwrap(), row["checked"].as_bool().unwrap())).collect();
-    assert_eq!(levels, [("effort:medium", "Medium", false), ("effort:high", "High", true), ("effort:xhigh", "Extra high", false)]);
+    assert_eq!(levels, [("effort:medium", "Medium", true), ("effort:high", "High", false), ("effort:xhigh", "Extra high", false)]);
     session.effort = Some("xhigh".into());
     let (menu, label) = model_menu(&session);
     assert_eq!(label, "Opus 5.5 · Extra high");
@@ -1165,7 +1195,7 @@ fn the_model_menu_ends_with_an_ultracode_switch_only_while_claude_code_offers_it
     use wings_plugin::ui::tree_json;
     let menu = |c: &Chat| pickers(c).into_iter().map(|node| tree_json(node)).find(|json| json["props"]["label"] == "Model and effort").unwrap();
     chat::with(|c| {
-        c.session.models = vec![crate::session::Model { value: "opus".into(), name: "Opus 5.5".into(), efforts: vec!["high".into()], resolved: "claude-opus-5-5".into(), fast: false, description: String::new() }];
+        c.session.models = vec![crate::session::Model { value: "opus".into(), name: "Opus 5.5".into(), efforts: vec!["high".into()], resolved: "claude-opus-5-5".into(), fast: false, description: String::new(), overflow: false }];
         let none = menu(c);
         assert!(!none.to_string().contains("Ultracode"), "{none}");
         c.session.options.applied(&serde_json::json!({ "ultracode": false, "ultracodeAvailable": true }));
@@ -1339,4 +1369,40 @@ fn a_shut_run_shows_its_reads_pictures_under_its_line_when_file_reads_is_on() {
         c.open_steps.insert(0);
         assert_eq!((count(c, "pone"), count(c, "ptwo")), (1, 1), "opened: under each call, not again under the line");
     });
+}
+
+/// The input of a Write as Claude Code 2.1.334 streamed it (`--include-partial-messages`, a real capture): the tool is in
+/// the start event, the path arrives in pieces, then the content.
+const WRITE_STREAM: [&str; 6] = ["", "{\"file_path\": \"/private", "/tmp/shop", "/hello.txt", "\", \"content\": \"hi there", "\"}"];
+
+#[test]
+fn a_tool_input_streaming_in_changes_the_working_line_once_per_label_and_not_per_delta() {
+    let event = |event: serde_json::Value| serde_json::json!({ "type": "stream_event", "event": event });
+    let drawn = |c: &Chat| {
+        let mut nodes = Vec::new();
+        newest_end(c, &mut nodes);
+        nodes.into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<Vec<_>>()
+    };
+    let trees = chat::with(|c| {
+        c.state = State::Running;
+        c.session = Session::default();
+        c.session.working = true;
+        // As `chat::hear` keeps the label the line shows: it changes only when the words do.
+        let hear = |c: &mut Chat, line: serde_json::Value| {
+            c.session.hear(&line);
+            let doing = c.session.activity();
+            if doing != c.doing.0 {
+                c.doing = (doing, 1);
+            }
+            drawn(c)
+        };
+        let mut trees = vec![hear(c, event(serde_json::json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "toolu_1", "name": "Write", "input": {} } })))];
+        for piece in WRITE_STREAM {
+            trees.push(hear(c, event(serde_json::json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": piece } }))));
+        }
+        trees
+    });
+    let changes = trees.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert_eq!(changes, 1, "the line is redrawn when the path is known, not for each of {} deltas", WRITE_STREAM.len());
+    assert!(trees[0].join("").contains("Writing a file") && trees.last().unwrap().join("").contains("Writing hello.txt"), "{:?}", trees.last());
 }

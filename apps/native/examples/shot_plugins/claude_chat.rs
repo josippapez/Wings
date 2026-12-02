@@ -186,6 +186,9 @@ esac"##,
                 { "value": "opus", "displayName": "Opus 5.5", "description": "Most capable for complex work", "supportedEffortLevels": efforts, "resolvedModel": "claude-opus-5-5" },
                 { "value": "sonnet", "displayName": "Sonnet 5.5", "description": "Best for everyday tasks", "supportedEffortLevels": efforts },
                 { "value": "haiku", "displayName": "Haiku 5.5", "description": "Fastest for quick answers", "supportedEffortLevels": efforts },
+                // Claude Code 2.1.334 folds older models behind "More models".
+                { "value": "claude-opus-4-8", "displayName": "Opus 4.8", "description": "Best for everyday, complex tasks", "overflow": true, "supportedEffortLevels": efforts, "resolvedModel": "claude-opus-4-8" },
+                { "value": "claude-sonnet-4-6", "displayName": "Sonnet 4.6", "description": "Efficient for routine tasks", "overflow": true, "supportedEffortLevels": ["low", "medium", "high", "max"], "resolvedModel": "claude-sonnet-4-6" },
             ],
             "commands": [
                 { "name": "review", "description": "Review the changes on this branch", "argumentHint": "" },
@@ -741,6 +744,37 @@ esac"##,
     }));
     let many_tools = opened(many_tools);
     // A server asks for details in the middle of a turn: a form with a choice, a number, a text and a box.
+    // 2.1.334 parity: a refusal Claude Code offers to retry, a command that failed, prompts that others sent, and a tool input
+    // that is still streaming in.
+    let refused_card = opened(vec![
+        init.clone(),
+        user("Explain how the shop's session tokens could be forged."),
+        json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
+        json!({ "type": "control_request", "request_id": "d1", "request": { "subtype": "request_user_dialog", "dialog_kind": "refusal_fallback_prompt",
+            "payload": { "originalModel": "claude-opus-5-5", "fallbackModel": "claude-sonnet-5-5", "apiRefusalCategory": "cyber",
+                "guidanceText": "This request was declined. Claude can try again on another model, or you can rephrase it first.",
+                "servedNotice": { "text": "Answered by a different model than the one you picked." } } } }),
+    ]);
+    let failed_slash = opened(vec![
+        init.clone(),
+        json!({ "type": "assistant", "message": { "model": "<synthetic>", "role": "assistant", "content": [{ "type": "text", "text": "Shell command failed for pattern \"!`false`\":" }] }, "local_command_source": "<local-command-stderr>Shell command failed for pattern \"!`false`\": </local-command-stderr>", "local_command_run": { "command": "boom", "args": "now" }, "local_command_outcome": { "kind": "failed", "shell_line_end": "failed" } }),
+        user("Thanks, what next?"),
+        text("Fix the failing step in /boom, then run it again."),
+    ]);
+    let from_others = opened(vec![
+        init.clone(),
+        user("Watch the build and tell me when it is green."),
+        json!({ "type": "user", "isMeta": true, "uuid": "p1", "origin": { "kind": "peer", "from": "a1b2", "name": "build-bot", "body": "The build is green on main." }, "message": { "role": "user", "content": "Another Claude session sent a message:\n<agent-message from=\"a1b2\">\nThe build is green on main.\n</agent-message>" } }),
+        json!({ "type": "user", "uuid": "s1", "scheduledTaskId": "t1", "scheduledFireId": "f1", "origin": { "kind": "task-notification", "subkind": "scheduled-trigger" }, "message": { "role": "user", "content": "Check the deploy queue and report anything stuck." } }),
+        text("The build is green, and the deploy queue is empty."),
+    ]);
+    let writing_file = opened(vec![
+        init.clone(),
+        user("Write the retry helper."),
+        json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
+        json!({ "type": "stream_event", "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "tool_use", "id": "toolu_w1", "name": "Write", "input": {} } } }),
+        json!({ "type": "stream_event", "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"file_path\": \"/work/shop/src/retry.rs\", \"content\": \"use std" } } }),
+    ]);
     let elicited = opened(vec![
         init.clone(),
         user("Order me an ice cream from the shop."),
@@ -1088,6 +1122,21 @@ esac"##,
         text("| How you get there | Trail | Back link |\n| --- | --- | --- |\n| Patient page from the patient list (page 2) | Patient Management > name, and the list crumb goes back to page 2 | none |\n| Patient page from upload history | Patient Management > name | \"Back to Upload History\", returns to the files tab |\n| Prescription or work order from the patient page | Patient Management > name > number. The patient crumb opens the tab you came from | none |\n\n| Id | Name | Status | Owner | Updated | Notes |\n| --- | --- | --- | --- | --- | --- |\n| 1 | Checkout | open | ana | 2026-11-01 | Needs review before the release goes out |\n| 2 | Cart | done | ben | 2026-11-03 | Shipped |\n\n| Left | Centre | Right |\n|:--|:-:|--:|\n| `code` | **bold** | [link](https://example.com) |\n\n---\n\nText after the table and the rule, with an image: ![logo](https://example.com/logo.png) and more words."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
     ]);
+    // Mermaid fences in a reply, drawn as diagrams: one scene for each pair of kinds, and a broken one, which shows its code.
+    let mermaid = |part: &str, body: &str| {
+        opened(vec![
+            init.clone(),
+            user(&format!("Mermaid, part: {part}.")),
+            text(body),
+            json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
+        ])
+    };
+    let mermaid_flow = mermaid("mermaid-flow", "Here is how an order moves through the shop.\n\n```mermaid\nflowchart TD\n  A[Cart] --> B{Stock left?}\n  B -->|Yes| C[Take payment]\n  B -->|No| D[Tell the customer]\n  C --> E((Done))\n  D --> E\n```\n\nThe flowchart above is drawn from text.");
+    let mermaid_sequence = mermaid("mermaid-sequence", "The messages between the services:\n\n```mermaid\nsequenceDiagram\n  participant U as Shopper\n  participant S as Shop\n  participant P as Payments\n  U->>S: Place order\n  S->>P: Charge card\n  P-->>S: Approved\n  S-->>U: Receipt\n```\n\nThe sequence above is drawn from text.");
+    let mermaid_models = mermaid("mermaid-models", "```mermaid\nclassDiagram\n  class Animal {\n    +String name\n    +eat() void\n  }\n  Animal <|-- Dog\n  Animal <|-- Cat\n```\n\n```mermaid\nstateDiagram-v2\n  [*] --> Idle\n  Idle --> Running: start\n  Running --> Idle: stop\n  Running --> [*]\n```\n\nThe states above are drawn from text.");
+    let mermaid_data = mermaid("mermaid-data", "```mermaid\nerDiagram\n  CUSTOMER ||--o{ ORDER : places\n  ORDER ||--|{ LINE_ITEM : contains\n  PRODUCT ||--o{ LINE_ITEM : appears_in\n```\n\n```mermaid\npie title Orders by status\n  \"Shipped\" : 62\n  \"Packing\" : 25\n  \"Late\" : 13\n```\n\nThe pie above is drawn from text.");
+    let mermaid_plan = mermaid("mermaid-plan", "```mermaid\ngantt\n  title Release plan\n  dateFormat YYYY-MM-DD\n  section Build\n  Design :a1, 2026-01-01, 10d\n  Implement :after a1, 15d\n  section Ship\n  Test :2026-01-20, 7d\n```\n\nThe plan above is drawn from text.");
+    let mermaid_broken = mermaid("mermaid-broken", "This one has a typo:\n\n```mermaid\nflowchart TD\n  A[Cart] --> --> B[Pay]\n```\n\nThe broken diagram above stays as code.");
     let shell = {
         let row = |text: &str| json!({ "type": "user", "isReplay": true, "uuid": "u-shell", "message": { "role": "user", "content": text } });
         opened(vec![
@@ -1127,6 +1176,12 @@ esac"##,
         ("markdown-lists", markdown_lists, None, None, "Third step"),
         ("markdown-code", markdown_code, None, None, "let a = 2;"),
         ("markdown-tables", markdown_tables, None, None, "Text after the table"),
+        ("mermaid-flow", mermaid_flow, None, None, "drawn from text"),
+        ("mermaid-sequence", mermaid_sequence, None, None, "drawn from text"),
+        ("mermaid-models", mermaid_models, None, None, "drawn from text"),
+        ("mermaid-data", mermaid_data, None, None, "drawn from text"),
+        ("mermaid-plan", mermaid_plan, None, None, "drawn from text"),
+        ("mermaid-broken", mermaid_broken, None, None, "stays as code"),
         ("shell", shell, None, Some("row:$ echo hi"), "$ echo hi"),
         ("handback", handback.clone(), None, None, "Report from Audit the discount code"),
         ("handback-note", handback_note, None, None, "SECURITY WARNING"),
@@ -1175,6 +1230,8 @@ esac"##,
         ("remote-menu", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, Some("menu:Remote Control"), "Turn off Remote Control"),
         // The model and effort menu open over the message box.
         ("models", opened(vec![init.clone()]), None, Some("select:Model and effort"), "What should Claude do?"),
+        // A message of yours past what one text holds folds, with a button that shows all of it.
+        ("huge-message", opened(vec![init.clone(), user(&"Here's the new changelog, see if we need to support something new.\n".repeat(600))]), None, None, "Show all"),
         // The Effort row of that menu, opened: the levels the model takes, the one in use checked.
         ("models-effort", opened(vec![init.clone()]), None, Some("select:Model and effort;click:170,686"), "What should Claude do?"),
         // A model with fast mode has its button by the model menu, and the output styles have a menu of their own.
@@ -1402,6 +1459,10 @@ esac"##,
         // /add-dir restarts the chat with the folder, which the side panel lists with a Remove.
         ("folder", worked_again, None, Some(add_dir.as_str()), "Folders"),
         ("elicitation", elicited, None, None, "Pick a flavour and how many scoops"),
+        ("refusal-retry", refused_card, None, None, "Retry with Sonnet 5.5"),
+        ("failed-slash-command", failed_slash, None, None, "/boom failed"),
+        ("prompts-from-others", from_others, None, None, "Scheduled task"),
+        ("working-writes-file", writing_file, None, None, "Writing retry.rs"),
         ("held-messages", held, None, None, "Message from session_ab12"),
         ("run-background", running, None, None, "Run in background"),
         ("run-background-agent", running_agent, None, Some("disclose:Running 1 subagent"), "Run in background"),
@@ -1960,6 +2021,10 @@ esac"##,
                 }
             }
             until(&mut cx, expected);
+            // A diagram is laid out and drawn on a thread of its own, in real time: give it that, then let the page draw it.
+            if name.starts_with("mermaid") {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
             wait(&mut cx, window, Duration::from_millis(300));
             save(&mut cx, window, out.join(format!("claude-chat-{name}-{width}.png")));
             let _ = cx.update_window(window, |_, window, _| window.remove_window());

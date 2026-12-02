@@ -227,13 +227,16 @@ const TEXT_WRAP: [&str; 4] = ["m16 16-3 3 3 3", "M3 12h14.5a1 1 0 0 1 0 7H13", "
 /// A code block over a line with its language, a Wrap button where a line may not fit, and a Copy button. `key` names it
 /// among the page's blocks.
 fn copied_block(key: &str, lang: &str, code: &str, c: &Chat, on_copy: impl Fn() + 'static) -> Node {
+    // A `mermaid` fence is drawn as a diagram by Wings, which has its own Show source under it; its lines aren't wrapped.
+    let diagram = crate::code_view::fence_language(lang).eq_ignore_ascii_case("mermaid");
     let head = row()
         .prop("gap", "s")
         .prop("align", "center")
         .child(stack().prop("grow", true).child(muted(if lang.is_empty() { "text" } else { lang }).prop("size", "small").prop("select", false)))
-        .maybe(crate::code_view::has_long_line(key, code).then(|| wrap_button(key, c)))
+        .maybe((!diagram && crate::code_view::has_long_line(key, code)).then(|| wrap_button(key, c)))
         .child(copy_button(key, "Copy this code", c, on_copy));
-    stack().prop("gap", "xs").child(head).child(crate::code_view::reply_block(key, code, lang, c.wrap_code)).key(key)
+    let body = if diagram { wings_plugin::markdown::diagram(code, "mermaid") } else { crate::code_view::reply_block(key, code, lang, c.wrap_code) };
+    stack().prop("gap", "xs").child(head).child(body).key(key)
 }
 
 /// A code block inside a quote, which a reply isn't cut at (`parts`): its Copy button copies `code`.
@@ -360,6 +363,18 @@ mod tests {
         chat::with(|c| c.session.hear(&json!({ "type": "assistant", "timestamp": "1970-01-01T18:42:10.000Z", "message": { "content": [{ "type": "text", "text": "Done." }] } })));
         assert_eq!(found(), [(true, "19:42".to_owned())]);
         chat::with(|c| c.session = Default::default());
+    }
+
+    /// A `mermaid` fence in a reply is a diagram Wings draws, under a line with its name and a Copy button; other fences
+    /// stay code.
+    #[test]
+    fn a_mermaid_fence_in_a_reply_is_a_diagram_and_another_fence_is_code() {
+        let said = "Flow:\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```rust\nlet a = 1;\n```\n";
+        let json = chat::with(|c| wings_plugin::ui::tree_json(reply(0, said, c))).to_string();
+        assert_eq!(json.matches("\"type\":\"Diagram\"").count(), 1, "{json}");
+        assert!(json.contains("\"kind\":\"mermaid\"") && json.contains("flowchart LR\\n  A --> B"), "{json}");
+        assert_eq!(json.matches("\"type\":\"Code\"").count(), 1, "{json}");
+        assert_eq!(json.matches("Copy this code").count(), 4, "each block has its Copy button, named for its label and its title: {json}");
     }
 
     #[test]
