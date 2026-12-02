@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.151 · 2026-12-02
+
+- **A long message of yours shows whole in a reopened chat**: reopening a chat cut it to 4,000 characters, so it showed cut off with no Show all.
+
 ## 0.2.150 · 2026-12-02
 
 - **Mermaid diagrams in chat** (Claude chat 0.64.0): flowcharts, sequence, class, state, ER, Gantt and pie diagrams draw as pictures, with Show source under each. One that can't be drawn shows its source.
