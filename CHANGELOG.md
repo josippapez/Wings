@@ -2,6 +2,17 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.152 · 2026-12-02
+
+- **Try again after an overload or a lost connection** (Claude chat 0.65.0): a button under the error sends your last message again.
+- **The jump-to-latest arrow shows whenever you scroll up** in a chat, not only far back in a long one.
+- **A header for each scheduled task or /loop round** (Claude chat 0.65.0), with its time and what it runs.
+- **Subagents name their type and latest step** (Claude chat 0.65.0) in the side panel while they run.
+- **Changes counts and reviews only what Claude changed in this chat** (Claude chat 0.65.0), and comments in that review go with your next message.
+- **Quote and Side question on words you select** in a reply (Claude chat 0.65.0), from the right-click menu.
+- **Code in your messages and Claude's questions shows as code** (Claude chat 0.65.0).
+- **A risky command's permission card says why in a warning** (Claude chat 0.65.0), and Cmd-Shift-A picks Always allow.
+
 ## 0.2.151 · 2026-12-02
 
 - **A long message of yours shows whole in a reopened chat**: reopening a chat cut it to 4,000 characters, so it showed cut off with no Show all.
