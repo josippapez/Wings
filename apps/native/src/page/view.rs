@@ -20,6 +20,8 @@ mod board_view;
 mod code_view;
 #[path = "controls_view.rs"]
 mod controls_view;
+#[path = "diagram_view.rs"]
+mod diagram_view;
 #[path = "graph_view.rs"]
 mod graph_view;
 #[path = "picture_view.rs"]
@@ -389,6 +391,9 @@ pub struct PageView {
     /// The `showOnHover` buttons the last render drew hidden.
     #[cfg(feature = "test-support")]
     hidden_buttons: RefCell<Vec<u64>>,
+    /// What each `Diagram` last drew: its picture, a box standing in for it, or its source (`diagram_view`).
+    #[cfg(feature = "test-support")]
+    diagrams_shown: RefCell<HashMap<u64, &'static str>>,
     /// The nodes the typing bench leaves out of the draw (`bench_view`).
     #[cfg(feature = "test-support")]
     bench_hidden: RefCell<HashSet<u64>>,
@@ -429,6 +434,9 @@ impl Render for PageView {
         // The textures of pictures the store let go of leave the window's atlas.
         for gone in crate::page::images::take_retired() {
             let _ = window.drop_image(gone.image.clone());
+        }
+        for gone in crate::page::diagram::take_retired() {
+            let _ = window.drop_image(gone);
         }
         // A dialog takes the keyboard from the page under it as it opens, and gives it back as it closes. A field in it
         // that asks for the keyboard takes it after this.

@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use std::fmt;
 
 pub mod code;
+pub mod diagram;
 mod kit;
 mod picture;
 pub mod prompt_rail;
@@ -17,6 +18,7 @@ mod sunburst;
 mod svg;
 mod tab_strip;
 pub use code::Code;
+pub use diagram::Diagram;
 pub use picture::{Picture, room_in as picture_room, valid_id as valid_image_id};
 pub use prompt_rail::PromptRail;
 pub use sunburst::{Geometry, Hit, Sunburst, Wedge};
@@ -183,6 +185,7 @@ pub enum Node {
     Icon(Icon),
     Svg(Svg),
     Image(Picture),
+    Diagram(Diagram),
     Graph(Graph),
     Avatar(Avatar),
     Skeleton(Skeleton),
@@ -1879,6 +1882,7 @@ pub fn plain_text(nodes: &[Node]) -> String {
             Node::Str { text, .. } => text.clone(),
             // Its text is a prop, not a child, and a reader still sees it.
             Node::Code(code) => code.text.clone(),
+            Node::Diagram(diagram) => diagram.source.clone(),
             // Its tabs are items, not children, and a reader still sees their titles.
             Node::TabStrip(strip) => strip
                 .items
@@ -1959,6 +1963,7 @@ impl Node {
             Node::Terminal(n) => Some(n.id),
             Node::WebView(n) => Some(n.id),
             Node::Code(n) => Some(n.id),
+            Node::Diagram(n) => Some(n.id),
             Node::Actions(n) => Some(n.id),
         }
     }
@@ -1985,6 +1990,7 @@ impl Node {
             Node::Loading(n) => vec![&n.children],
             Node::Card(n) => vec![&n.children],
             Node::Heading(n) => vec![&n.children],
+            Node::Diagram(n) => vec![&n.code],
             Node::Dot(_)
             | Node::Select(_)
             | Node::Chips(_)
@@ -2046,6 +2052,7 @@ impl Node {
             Node::Loading(n) => vec![&mut n.children],
             Node::Card(n) => vec![&mut n.children],
             Node::Heading(n) => vec![&mut n.children],
+            Node::Diagram(n) => vec![&mut n.code],
             Node::Dot(_)
             | Node::Select(_)
             | Node::Chips(_)
@@ -2165,6 +2172,7 @@ impl Walk {
                 | "Icon"
                 | "Svg"
                 | "Image"
+                | "Diagram"
                 | "Graph"
                 | "Avatar"
                 | "Skeleton"
@@ -2521,6 +2529,10 @@ impl Walk {
             "Sunburst" => Node::Sunburst(sunburst::parse(id, &props)?),
             "PromptRail" => Node::PromptRail(prompt_rail::parse(id, &props)),
             "Code" => Node::Code(code::parse(id, &props, tone)),
+            "Diagram" => match diagram::parse(id, &props) {
+                Some(diagram) => Node::Diagram(diagram),
+                None => return Ok(None),
+            },
             "Dialog" => Node::Dialog(Dialog {
                 id,
                 title: text_prop(&props, "title"),

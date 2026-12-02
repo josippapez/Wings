@@ -430,6 +430,8 @@ impl PageView {
             #[cfg(feature = "test-support")]
             hidden_buttons: RefCell::default(),
             #[cfg(feature = "test-support")]
+            diagrams_shown: RefCell::default(),
+            #[cfg(feature = "test-support")]
             bench_hidden: RefCell::default(),
             _events: events,
         };

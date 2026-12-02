@@ -441,6 +441,7 @@ impl PageView {
             Node::Sunburst(map) => self.sunburst(map, cx),
             Node::PromptRail(rail) => self.prompt_rail(rail, cx),
             Node::Code(code) => self.code(code, cx),
+            Node::Diagram(diagram) => self.diagram(diagram, cx),
             // Drawn over the whole page by `render`, not where it sits: out of the flow, or its place took the gap beside it.
             Node::Dialog(_) => div().absolute().into_any_element(),
             Node::Sheet(sheet) => self.over_terminals(self.sheet(sheet, cx)),

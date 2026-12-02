@@ -438,11 +438,20 @@ pub fn highlighted_code(code: &str, language: &str) -> Node {
     Node::new("Code").prop("code", code).prop("language", language)
 }
 
+/// A diagram Wings draws from its source: `kind` is `"mermaid"` (flowcharts, sequence, class, state, ER, gantt and pie
+/// diagrams). The app lays it out and draws it in its own colours, with a "Show source" fold under it, and shows the source
+/// as code with a note when it can't be drawn. An older Wings leaves the node out, so a plugin that uses it, or the
+/// Markdown a fence of `mermaid` turns into one, needs Wings 0.2.150.
+pub fn diagram(source: &str, kind: &str) -> Node {
+    Node::new("Diagram").prop("kind", kind).prop("source", source)
+}
+
 fn node_of(block: &Block) -> Node {
     match block {
         Block::Heading(level, t) => heading_node(*level, spans(t)),
         Block::Paragraph(t) => spans(t),
         Block::List { start, items, .. } => list_node(*start, items, spans),
+        Block::Code { lang, text: code } if lang.split_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid")) => diagram(code, "mermaid"),
         Block::Code { lang, text: code } => highlighted_code(code, lang).prop("scroll", true),
         Block::Quote(blocks) => quote_node(blocks, node_of),
         Block::Rule => text("────────────────").prop("tone", "muted"),
@@ -577,6 +586,15 @@ mod tests {
         let json = crate::ui::tree_json(node).to_string();
         assert!(json.contains("\"quote\":true"), "{json}");
         assert!(!json.contains('\u{258e}'), "{json}");
+    }
+
+    /// A fence of `mermaid` is a diagram Wings draws, with the source for its "Show source"; any other fence stays code.
+    #[test]
+    fn a_mermaid_fence_is_a_diagram_node_and_another_fence_is_code() {
+        let json = crate::ui::tree_json(markdown("```mermaid\nflowchart LR\n  A --> B\n```\n\n```Mermaid title\npie\n```\n\n```rs\nlet a = 1;\n```")).to_string();
+        assert_eq!(json.matches("\"type\":\"Diagram\"").count(), 2, "{json}");
+        assert!(json.contains("\"kind\":\"mermaid\"") && json.contains("flowchart LR\\n  A --> B"), "{json}");
+        assert_eq!(json.matches("\"type\":\"Code\"").count(), 1, "{json}");
     }
 
     #[test]

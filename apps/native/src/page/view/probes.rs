@@ -110,6 +110,12 @@ impl PageView {
         self.hovers.on()
     }
 
+    /// What the `Diagram` `id` drew last: `"picture"`, `"picture and source"`, `"placeholder"` or `"source"`.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(in super::super) fn diagram_shown(&self, id: u64) -> Option<&'static str> {
+        self.diagrams_shown.borrow().get(&id).copied()
+    }
+
     /// The `showOnHover` buttons the last render drew hidden.
     #[cfg(feature = "test-support")]
     pub fn hidden_buttons(&self) -> Vec<u64> {

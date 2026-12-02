@@ -5223,3 +5223,68 @@ mod focus_between_draws {
         }
     }
 }
+
+/// A page of one `Diagram` node.
+fn diagram_page(source: &'static str) -> String {
+    fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Diagram", "props": { "kind": "mermaid", "source": source } }] })
+    })
+}
+
+fn diagram_look() -> crate::page::diagram::Look {
+    crate::page::diagram::Look::of(&theme::palette())
+}
+
+fn diagram_outcome(source: &str) -> Option<Arc<crate::page::diagram::Outcome>> {
+    crate::page::diagram::get(source, &diagram_look(), (u64::MAX, 0)).ok()
+}
+
+/// A diagram is laid out and drawn on a thread of its own, once, however many times the page renders after.
+#[test]
+fn a_diagram_is_drawn_off_the_window_thread_once_however_often_the_page_renders() {
+    let source = "flowchart LR\n  Gather --> Weigh --> Decide";
+    let (app, mut window) = open(diagram_page(source));
+    settle(&app, &mut window, |view| view.diagram_shown(1) == Some("picture"));
+    assert!(matches!(diagram_outcome(source).as_deref(), Some(crate::page::diagram::Outcome::Drawn(_))));
+    let renders = window.read(|view, _| view.renders());
+    for _ in 0..5 {
+        window.update(|_, _, cx| cx.notify());
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(window.read(|view, _| view.renders()) >= renders + 5, "the page drew again");
+    assert_eq!(window.read(|view, _| view.diagram_shown(1)), Some("picture"));
+    assert_eq!(crate::page::diagram::made(source, &diagram_look()), 1, "a kept diagram is not drawn again");
+}
+
+/// A diagram that doesn't parse is shown as its code, and kept as failed so it is not tried again on every render.
+#[test]
+fn a_diagram_that_does_not_parse_falls_back_to_its_code() {
+    let source = "flowchart LR\n  Broken --> -->";
+    let (app, mut window) = open(diagram_page(source));
+    settle(&app, &mut window, |view| view.diagram_shown(1) == Some("source"));
+    assert!(matches!(diagram_outcome(source).as_deref(), Some(crate::page::diagram::Outcome::Failed(why)) if !why.is_empty()));
+    for _ in 0..3 {
+        window.update(|_, _, cx| cx.notify());
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(crate::page::diagram::made(source, &diagram_look()), 1);
+}
+
+/// "Show source" opens the code under the picture, and a render the page makes after leaves it open.
+#[test]
+fn show_source_opens_the_code_under_a_diagram() {
+    let source = "sequenceDiagram\n  Ann->>Bob: Hello\n  Bob-->>Ann: Hi";
+    let (app, mut window) = open(diagram_page(source));
+    settle(&app, &mut window, |view| view.diagram_shown(1) == Some("picture"));
+    assert!(window.update(|view, _, cx| view.press_diagram_source(cx)));
+    settle(&app, &mut window, |view| view.diagram_shown(1) == Some("picture and source"));
+    window.update(|_, _, cx| cx.notify());
+    app.run_until_parked();
+    window.draw();
+    assert_eq!(window.read(|view, _| view.diagram_shown(1)), Some("picture and source"));
+    assert!(window.update(|view, _, cx| view.press_diagram_source(cx)));
+    settle(&app, &mut window, |view| view.diagram_shown(1) == Some("picture"));
+}

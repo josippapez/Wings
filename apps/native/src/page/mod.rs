@@ -10,6 +10,8 @@
 #[cfg(all(test, feature = "test-support"))]
 mod cutoff_tests;
 #[cfg(feature = "ui")]
+pub mod diagram;
+#[cfg(feature = "ui")]
 pub mod images;
 #[cfg(feature = "ui")]
 pub mod links;

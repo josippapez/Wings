@@ -462,6 +462,22 @@ impl PageView {
         true
     }
 
+    /// Presses "Show source" under the first diagram. False when the page has none.
+    #[cfg(feature = "test-support")]
+    pub fn press_diagram_source(&mut self, cx: &mut Context<Self>) -> bool {
+        fn find(nodes: &[Node]) -> Option<u64> {
+            nodes.iter().find_map(|node| match node {
+                Node::Diagram(diagram) => Some(diagram.id),
+                node => node.parts().into_iter().find_map(find),
+            })
+        }
+        let Some(id) = self.tree.as_ref().and_then(|tree| find(&tree.children)) else {
+            return false;
+        };
+        self.toggle_disclosure(id, cx);
+        true
+    }
+
     /// Opens the `nth` menu whose button is labelled `label`, by its text or its name, as a click on it would. False
     /// when the page has no such menu.
     #[cfg(feature = "test-support")]

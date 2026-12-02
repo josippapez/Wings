@@ -1837,3 +1837,18 @@ fn a_stack_can_show_texts_of_its_own_on_hover() {
     }).collect();
     assert_eq!(shown, [(true, true), (false, false)]);
 }
+
+/// A `Diagram` of Mermaid keeps its source as a code node the page's walks see; a kind this Wings can't draw is dropped.
+#[test]
+fn a_mermaid_diagram_parses_with_its_source_as_code_and_another_kind_is_dropped() {
+    let parsed = tree(json!([
+        {"id":1,"type":"Diagram","props":{"kind":"mermaid","source":"flowchart LR\n A-->B"}},
+        {"id":2,"type":"Diagram","props":{"kind":"plantuml","source":"x"}},
+    ]))
+    .unwrap();
+    assert_eq!(parsed.children.len(), 1);
+    let Node::Diagram(diagram) = &parsed.children[0] else { panic!("a diagram") };
+    assert_eq!(diagram.source, "flowchart LR\n A-->B");
+    assert_eq!(plain_text(&parsed.children), "flowchart LR\n A-->B");
+    assert!(matches!(&parsed.children[0].parts()[..], [[Node::Code(_)]]));
+}
