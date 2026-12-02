@@ -51,6 +51,8 @@ pub fn percent(share: &str) -> f64 {
 /// the default account), each `{ "pause": "80", "stop": "95" }` with only the ones set. With more than one account Settings
 /// shows a row for each (`settings_page.rs`).
 pub const ACCOUNT_AT: &str = "account-at";
+/// The model and effort you last picked in a chat, by Claude Code account, which a new chat under that account starts on.
+pub const MODEL_CHOICE: &str = "model-choice";
 
 /// Which of an account's two shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +126,20 @@ pub fn set_own_share(account: Option<&str>, limit: Limit, share: Option<String>)
     }
     shares.retain(|_, own| !own.is_empty());
     drop(account_at().set(shares));
+}
+
+/// What `MODEL_CHOICE` keeps: by account name ("" for the default account), its `model` and `effort`.
+pub type Choices = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+pub fn model_choice() -> Setting<Choices> {
+    Setting::new(MODEL_CHOICE, Choices::new(), |stored| serde_json::from_value(stored.clone()).ok(), |choices| json!(choices))
+}
+
+/// Keeps `value` as `account`'s (None for the default one) `model` or `effort`.
+pub fn keep_choice(account: Option<&str>, key: &str, value: &str) {
+    let mut choices = model_choice().get();
+    choices.entry(account.unwrap_or_default().to_owned()).or_default().insert(key.to_owned(), value.to_owned());
+    drop(model_choice().set(choices));
 }
 
 /// Every new chat turns Remote Control on as it starts (`remote.rs`), so you can go on with it on claude.ai or in the Claude

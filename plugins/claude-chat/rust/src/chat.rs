@@ -191,6 +191,9 @@ pub struct Chat {
     /// What the tab was last named, none for its view's title.
     titled: Option<String>,
     pub(crate) input: Option<ProcessInput>,
+    /// A new chat still to be switched to the model and effort you last picked under its account, once both its Claude
+    /// Code and its account are known (`restore_choice`).
+    pub(crate) choice_due: bool,
     /// Each request the chat writes gets the next number, for its id.
     pub(crate) requests: u32,
     /// Which start of Claude Code the page shows: one started before it is let go of, and its lines are dropped.
@@ -300,6 +303,7 @@ thread_local! {
         told: (None, None),
         titled: None,
         input: None,
+        choice_due: false,
         requests: 0,
         run: 0,
         cwd: String::new(),
@@ -545,7 +549,11 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Under the account the session's transcript is in, which a plain `claude --resume` would not find if it isn't the
     // default one; a new chat gets the account you picked, else its project's, as a terminal there does.
-    let account = with(|c| account(c, resume.as_deref()));
+    let account = with(|c| {
+        // A resumed or forked session keeps its own model.
+        c.choice_due = resume.is_none();
+        account(c, resume.as_deref())
+    });
     load_accounts(run, resume.as_deref(), cwd.clone());
     // A fork before a message asks for its rewind as it starts, as the opening requests do: the fork is a new session.
     let own = prefs::project_tools().get();
@@ -615,6 +623,7 @@ pub(crate) async fn follow(run: u32, process: host::Process) {
     if !current {
         return process.input().stop();
     }
+    write(restore_choice);
     // A chat moved into a worktree sends its first message once Claude Code runs there.
     crate::worktree::started(run);
     crate::auto_continue::started();
@@ -694,8 +703,26 @@ pub(crate) fn load_accounts(run: u32, session: Option<&str>, folder: String) {
                     c.accounts = accounts;
                 }
             });
+            write(restore_choice);
         }
     });
+}
+
+/// The account this chat runs under, by name (None for the default one), once its accounts are known.
+fn current_account(c: &Chat) -> Option<Option<String>> {
+    c.accounts.iter().find(|account| account.current).map(|account| account.name.clone())
+}
+
+/// The lines that switch a new chat to the model and effort you last picked under its account, once.
+fn restore_choice(c: &mut Chat, n: u32) -> Option<String> {
+    restore_from(c, n, &prefs::model_choice().get())
+}
+
+fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices) -> Option<String> {
+    let account = current_account(c).filter(|_| c.choice_due)?;
+    c.choice_due = false;
+    let kept = choices.get(account.as_deref().unwrap_or_default())?;
+    c.session.restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n)
 }
 
 pub(crate) fn load_git(run: u32, cwd: String) {
@@ -1410,11 +1437,20 @@ pub fn dismiss_background_hint() {
 /// Switches to a model, from the Model group of the menu in the message box, keeping the effort where it takes it.
 pub fn pick_model(model: &str) {
     write(|c, n| c.session.pick_model(model, n));
+    keep_choice("model", model);
 }
 
 /// Sets how hard Claude thinks, from the Effort group of the model menu.
 pub fn pick_effort(effort: &str) {
     write(|c, n| c.session.pick_effort(effort, n));
+    keep_choice("effort", effort);
+}
+
+/// Keeps what you picked for the chat's account, for the next new chat under it.
+fn keep_choice(key: &str, value: &str) {
+    if let Some(account) = with(|c| current_account(c)) {
+        prefs::keep_choice(account.as_deref(), key, value);
+    }
 }
 
 /// Switches the output style for this session, from its menu in the message box.

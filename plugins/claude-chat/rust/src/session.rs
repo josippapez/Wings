@@ -1888,6 +1888,17 @@ impl Session {
         Some(self.set_model(model, n) + &request(SETTINGS, json!({ "subtype": "get_settings" })))
     }
 
+    /// The lines that start a new chat on the model and effort you last picked under its account, then ask Claude Code
+    /// which effort it will use. None when nothing was picked.
+    pub fn restore_choice(&mut self, model: Option<&str>, effort: Option<&str>, n: u32) -> Option<String> {
+        if model.is_none() && effort.is_none() {
+            return None;
+        }
+        let model = model.map(|model| self.set_model(model, n)).unwrap_or_default();
+        let effort = effort.map(|effort| self.set_effort(effort, n)).unwrap_or_default();
+        Some(model + &effort + &request(SETTINGS, json!({ "subtype": "get_settings" })))
+    }
+
     /// The line that sets the effort `effort`, from the menu's Effort group, for a model that takes it. None when it is
     /// the one shown, or the model doesn't list it.
     pub fn pick_effort(&mut self, effort: &str, n: u32) -> Option<String> {

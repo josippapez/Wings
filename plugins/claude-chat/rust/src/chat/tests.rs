@@ -791,3 +791,28 @@ fn help_opens_without_claude_code_and_escape_closes_it() {
     assert!(with(|c| c.help.is_none() && c.session.working));
     with(|c| c.session.working = false);
 }
+
+#[test]
+fn a_new_chat_starts_on_the_model_and_effort_last_picked_under_its_account_once() {
+    let choice = |name: &str, current: bool| host::AccountChoice { name: Some(name.to_owned()), email: None, signed_in: true, current };
+    let choices: crate::prefs::Choices =
+        serde_json::from_value(json!({ "work": { "model": "sonnet", "effort": "low" }, "home": { "model": "opus" } })).unwrap();
+    let lines = with(|c| {
+        c.choice_due = true;
+        c.accounts.clear();
+        // The accounts aren't known yet: nothing is sent, and it is still due.
+        assert_eq!(super::restore_from(c, 1, &choices), None);
+        assert!(c.choice_due);
+        c.accounts = vec![choice("home", false), choice("work", true)];
+        let lines = super::restore_from(c, 2, &choices).expect("work's choice");
+        assert_eq!((c.session.model.as_deref(), c.session.effort.as_deref()), (Some("sonnet"), Some("low")));
+        // Once only, and never for a chat that resumed a session.
+        assert_eq!(super::restore_from(c, 3, &choices), None);
+        lines
+    });
+    let sent: Vec<Value> = lines.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let subtypes: Vec<&str> = sent.iter().filter_map(|line| line["request"]["subtype"].as_str()).collect();
+    assert_eq!(subtypes, ["set_model", "apply_flag_settings", "get_settings"]);
+    assert_eq!(sent[0]["request"]["model"], "sonnet");
+    assert_eq!(sent[1]["request"]["settings"]["effortLevel"], "low");
+}
