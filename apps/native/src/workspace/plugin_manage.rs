@@ -362,6 +362,7 @@ impl Workspace {
     /// removed, or waits for you to approve what it now asks for closes everything of its own.
     pub(super) fn restart_plugin(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let settings_shown = self.settings_plugin() == Some(id);
+        let settings_sub = self.settings_sub().map(str::to_owned);
         let found: Vec<_> = match (&self.config.plugins, &self.plugin_env.store) {
             (Some(_), Some(store)) => installed::discover_in(&store.lock().unwrap())
                 .into_iter()
@@ -401,7 +402,7 @@ impl Workspace {
         // The run before goes now, once none of its pages shows.
         drop(old);
         // Its settings page loads again, as the desktop's does when the plugin restarts.
-        if settings_shown && let Some(section) = self.plugin_settings_page(id, cx) {
+        if settings_shown && let Some(section) = self.plugin_settings_page_at(id, settings_sub.as_deref(), cx) {
             self.set_settings_section(section, cx);
         }
         self.after_plugins_changed(had_blocks || has_blocks, cx);

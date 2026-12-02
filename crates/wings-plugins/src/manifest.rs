@@ -165,10 +165,36 @@ pub const BLOCK_MIN_HEIGHT: (u32, u32) = (80, 800);
 pub const MAX_BLOCKS: usize = 8;
 
 /// A plugin's page in Wings Settings: an HTML file in the plugin, sandboxed like its sidebars.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsPage {
     pub page: String,
+    /// Up to `MAX_SETTINGS_PAGES` pages of the plugin's settings, each its own entry under the plugin in Settings.
+    /// All of them are `page`'s module, which reads which one is shown from `view_args`: `{ "page": "<id>" }`. Left out
+    /// the plugin has one page. A Wings that doesn't know the field shows `page` once, with no args (Wings 0.2.158).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<SettingsSubPage>,
 }
+
+/// What a grant compares is `page`: `pages` only says how Settings lists the one module the user approved, so adding or
+/// renaming one needs no new approval.
+impl PartialEq for SettingsPage {
+    fn eq(&self, other: &Self) -> bool {
+        self.page == other.page
+    }
+}
+
+/// One entry of a plugin's settings pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingsSubPage {
+    pub id: String,
+    pub title: String,
+    /// One of `PANEL_ICONS`, or empty to use the plugin's own `icon`.
+    #[serde(default)]
+    pub icon: String,
+}
+
+/// Most pages a plugin's settings can have.
+pub const MAX_SETTINGS_PAGES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sidebar {

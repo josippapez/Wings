@@ -25,7 +25,7 @@ const CLOSE_INSET: f32 = 3.0;
 const TAB_MAX: f32 = 220.0;
 
 /// The look of the tab shown: a raised pill, which the sliding highlight (`tab_motion`) draws too.
-pub(super) fn raised<E: Styled>(tab: E) -> E {
+pub(crate) fn raised<E: Styled>(tab: E) -> E {
     tab.bg(rgba(SELECTED_TAB))
         .border_color(rgba(theme::hairline_strong()))
         .shadow(vec![

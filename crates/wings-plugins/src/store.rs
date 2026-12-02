@@ -1033,6 +1033,23 @@ mod tests {
     }
 
     #[test]
+    fn splitting_a_settings_page_into_pages_needs_no_new_approval() {
+        let (mut s, dir) = store();
+        let repo = || Source::Github { repo: "owner/demo".into(), folder: None };
+        let with = |settings: serde_json::Value| {
+            let m = serde_json::json!({ "id": "demo", "name": "demo", "version": "1.0.0", "api": 1, "main": "main.js",
+                "contributes": { "settings": settings } });
+            package(&[("wings-plugin.json", &m.to_string()), ("main.js", ""), ("settings.html", "")])
+        };
+        s.install(&with(serde_json::json!({ "page": "settings.html" })), repo(), None).unwrap();
+        s.set_enabled("demo", true, Some(Grant::of(&s.plugins["demo"].manifest))).unwrap();
+        let pages = serde_json::json!({ "page": "settings.html", "pages": [{ "id": "a", "title": "A" }] });
+        let v2 = s.install(&with(pages), repo(), Some("demo")).unwrap().0;
+        assert!(v2.approved && s.active("demo").is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn panels_need_an_https_url_and_a_known_icon() {
         let (mut s, dir) = store();
         let with_panel = |icon: &str, url: &str| {

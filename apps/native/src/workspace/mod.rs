@@ -82,7 +82,7 @@ mod status;
 mod summaries;
 mod tab_drag;
 mod tab_motion;
-mod tabs;
+pub(crate) mod tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
 mod title_bar;

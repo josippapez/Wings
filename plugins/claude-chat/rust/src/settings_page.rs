@@ -163,10 +163,35 @@ fn session_section() -> Node {
     section("Session preview", Some("A chat with the view options as they are set."), [session_now()])
 }
 
+/// The settings pages Wings lists, as the manifest's `contributes.settings.pages` names them. Wings shows one at a time
+/// and starts the module with `{ "page": id }`; a Wings that doesn't know pages starts it with no args, and then every
+/// group shows in one column.
+pub const PAGES: [&str; 4] = ["chats", "appearance", "limits", "claude"];
+
+thread_local! {
+    /// The page this frame shows, from its args, or none to show every group.
+    static PAGE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The page Wings asked for: one of `PAGES`, else none.
+fn asked(args: Option<&Value>) -> Option<String> {
+    let id = args?.get("page")?.as_str()?;
+    PAGES.contains(&id).then(|| id.to_owned())
+}
+
 /// The page: the session pane beside the choices, each scrolling on its own, or in a narrow page the session over them.
+/// The session shows what the Output and Appearance choices do, so only the pages that hold them draw it.
 fn view() -> Vec<Node> {
+    let page = PAGE.with(|page| page.borrow().clone());
+    view_of(page.as_deref())
+}
+
+fn view_of(page: Option<&str>) -> Vec<Node> {
+    if !matches!(page, None | Some("appearance")) {
+        return vec![choices(page)];
+    }
     let narrow = NARROW.with(Cell::get);
-    let (start, end) = if narrow { (Vec::new(), vec![session_section(), choices()]) } else { (vec![session_section()], vec![choices()]) };
+    let (start, end) = if narrow { (Vec::new(), vec![session_section(), choices(page)]) } else { (vec![session_section()], vec![choices(page)]) };
     let split = Node::new("Split")
         .prop("defaultSize", SESSION_WIDTH)
         .prop("collapseBelow", SIDE_BY_SIDE)
@@ -178,7 +203,40 @@ fn view() -> Vec<Node> {
     vec![split]
 }
 
-fn choices() -> Node {
+/// The groups of a page, or of all of them, in the order the one long page had.
+fn choices(page: Option<&str>) -> Node {
+    let groups = match page {
+        Some("chats") => vec![new_chats()],
+        Some("appearance") => vec![output(), appearance()],
+        Some("limits") => vec![plan_limit()],
+        Some("claude") => vec![remote_control(), claude_code()],
+        _ => vec![new_chats(), output(), plan_limit(), remote_control(), appearance(), claude_code()],
+    };
+    stack().prop("gap", "l").children(groups)
+}
+
+/// What a new chat starts with: its mode and tools, and the same per project.
+fn new_chats() -> Node {
+    let tools = prefs::tools().get();
+        group(
+            "New chats",
+            [setting(
+                "Permission mode",
+                "The mode a chat starts in. The picker in a chat's message box still changes it for that chat.",
+                chips("Permission mode", &MODES, &prefs::mode().get(), |mode| drop(prefs::mode().set(mode.to_owned()))),
+            ), setting(
+                "Tools",
+                "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. While they fit, it has them all at the start until they take a tenth of its context, and searches above that. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
+                chips("Tools", &prefs::TOOL_LOADS, &tools, |load| drop(prefs::tools().set(load.to_owned()))),
+            )]
+            .into_iter()
+            .chain(PROJECTS.with(|projects| per_project(&projects.borrow())))
+            .collect::<Vec<_>>(),
+        )
+}
+
+/// How much of a turn a chat shows, and which folds start open.
+fn output() -> Node {
     let modes = [Mode::Normal, Mode::Thinking, Mode::Verbose].map(|mode| (mode.name(), mode.name()));
     let mode = Mode::of(prefs::detailed().get(), prefs::thinking().get());
     // Each fold kind is a tick with what it is, and under it the chat element it opens or shuts. The subagent report's tick
@@ -199,27 +257,7 @@ fn choices() -> Node {
             ]));
         }
     }
-    let (pause_at, stop_at) = (prefs::pause_at().get(), prefs::stop_at().get());
-    let split = prefs::diff_split().get();
-    let tools = prefs::tools().get();
-    stack()
-        .prop("gap", "l")
-        .child(group(
-            "New chats",
-            [setting(
-                "Permission mode",
-                "The mode a chat starts in. The picker in a chat's message box still changes it for that chat.",
-                chips("Permission mode", &MODES, &prefs::mode().get(), |mode| drop(prefs::mode().set(mode.to_owned()))),
-            ), setting(
-                "Tools",
-                "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. While they fit, it has them all at the start until they take a tenth of its context, and searches above that. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
-                chips("Tools", &prefs::TOOL_LOADS, &tools, |load| drop(prefs::tools().set(load.to_owned()))),
-            )]
-            .into_iter()
-            .chain(PROJECTS.with(|projects| per_project(&projects.borrow())))
-            .collect::<Vec<_>>(),
-        ))
-        .child(group(
+        group(
             "Output",
             [
                 setting(
@@ -236,8 +274,13 @@ fn choices() -> Node {
             .into_iter()
             .chain(starts)
             .collect::<Vec<_>>(),
-        ))
-        .child(group(
+        )
+}
+
+/// What happens near the plan's usage limits.
+fn plan_limit() -> Node {
+    let (pause_at, stop_at) = (prefs::pause_at().get(), prefs::stop_at().get());
+        group(
             "Plan limit",
             [
                 together([
@@ -276,8 +319,12 @@ fn choices() -> Node {
             .into_iter()
             .chain(ACCOUNTS.with(|accounts| per_account(&accounts.borrow())))
             .collect::<Vec<_>>(),
-        ))
-        .child(group(
+        )
+}
+
+/// Remote Control for new chats.
+fn remote_control() -> Node {
+        group(
             "Remote Control",
             [together([
                 setting_toggle(
@@ -289,8 +336,13 @@ fn choices() -> Node {
                 .key("remote-on-start"),
                 preview(settings_preview::remote(prefs::remote_on_start().get())),
             ])],
-        ))
-        .child(group(
+        )
+}
+
+/// How the chat looks.
+fn appearance() -> Node {
+    let split = prefs::diff_split().get();
+        group(
             "Appearance",
             [
                     setting(
@@ -329,11 +381,15 @@ fn choices() -> Node {
                     background(),
                 ),
             ],
-        ))
-        .child(group(
+        )
+}
+
+/// The Claude Code version every chat runs.
+fn claude_code() -> Node {
+        group(
             "Claude Code",
             [together([about("Version", "The version every chat runs, and whether a newer one is out. Update Claude Code runs `claude upgrade`."), preview_plain(claude_version::section())])],
-        ))
+        )
 }
 
 /// The background's choice: a menu, as seventeen don't fit on a track in a narrow page.
@@ -356,6 +412,7 @@ pub fn start() {
             CONTINUES.with(|on| on.set(crate::limit_wait::Choice::of(&answer).all));
         }
     });
+    PAGE.with(|page| *page.borrow_mut() = asked(wings_plugin::host::view_args().as_ref()));
     claude_version::check();
     wings_plugin::host::on_projects(|projects| PROJECTS.with(|kept| *kept.borrow_mut() = projects.to_vec()));
     spawn(async {
@@ -392,6 +449,41 @@ mod tests {
         let narrow = wings_plugin::ui::tree_json(view().remove(0));
         assert!(!slot(&narrow, "start").contains("Session preview") && slot(&narrow, "end").contains("Session preview"));
         NARROW.with(|narrow| narrow.set(false));
+    }
+
+    fn texts(page: Option<&str>) -> String {
+        wings_plugin::ui::tree_json(stack().children(view_of(page))).to_string()
+    }
+
+    #[test]
+    fn each_settings_page_shows_its_own_groups_and_no_args_shows_them_all() {
+        let (chats, appearance, limits, claude) = (texts(Some("chats")), texts(Some("appearance")), texts(Some("limits")), texts(Some("claude")));
+        assert!(chats.contains("\"New chats\"") && chats.contains("Permission mode") && !chats.contains("Plan limit") && !chats.contains("Session preview"));
+        assert!(appearance.contains("Session preview") && appearance.contains("\"Output\"") && appearance.contains("Chat width") && !appearance.contains("Permission mode"));
+        assert!(limits.contains("Plan limit") && limits.contains("Pause at") && !limits.contains("Chat width"));
+        assert!(claude.contains("\"Remote Control\"") && claude.contains("\"Claude Code\"") && !claude.contains("Pause at"));
+        // Older Wings start the module with no args: everything is on the one page, as before.
+        let all = texts(None);
+        for part in ["New chats", "Session preview", "\"Output\"", "Plan limit", "\"Remote Control\"", "Chat width", "\"Claude Code\""] {
+            assert!(all.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn the_page_comes_from_the_args_and_an_unknown_one_shows_everything() {
+        assert_eq!(asked(Some(&serde_json::json!({ "page": "limits" }))).as_deref(), Some("limits"));
+        assert_eq!(asked(Some(&serde_json::json!({ "page": "nope" }))), None);
+        assert_eq!(asked(Some(&serde_json::json!({}))), None);
+        assert_eq!(asked(None), None);
+    }
+
+    /// The manifest lists the pages the module knows, in the order Settings shows them.
+    #[test]
+    fn the_manifest_lists_every_page_the_module_knows() {
+        let manifest: Value = serde_json::from_str(include_str!("../../wings-plugin.json")).unwrap();
+        let pages = &manifest["contributes"]["settings"]["pages"];
+        let ids: Vec<&str> = pages.as_array().unwrap().iter().map(|page| page["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, PAGES);
     }
 
     #[test]

@@ -101,20 +101,46 @@ pub(super) fn plugin_settings(cx: &mut VisualTestAppContext, base: &Config, out:
         &[("settings", &built("pr-tracker", "settings"))],
         "shot",
     );
+    // Claude chat splits its settings in pages, each its own entry under the plugin.
+    let chat: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../plugins/claude-chat/wings-plugin.json"
+    ))
+    .expect("read Claude chat's manifest");
+    data.install_script(
+        "claude-chat",
+        serde_json::json!({ "name": "Claude chat", "contributes": { "settings": chat["contributes"]["settings"] } }),
+        &fake::idle("main"),
+        &[("settings", &built("claude-chat", "settings"))],
+        "shot",
+    );
+    let chat_pages: Vec<String> = chat["contributes"]["settings"]["pages"]
+        .as_array()
+        .expect("Claude chat's settings pages")
+        .iter()
+        .map(|page| page["title"].as_str().expect("a page's title").to_owned())
+        .collect();
     let mut config = base.clone();
     config.plugins = Some(data.paths());
     for width in [1000.0, 640.0] {
         let config = config.clone();
         let handle = cx
-            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+            .open_offscreen_window(size(px(width), px(900.0)), move |window, cx| {
                 cx.new(|cx| Workspace::new(config, window, cx))
             })
             .expect("open an offscreen window");
         let window: AnyWindowHandle = handle.into();
         let name = |state: &str| out.join(format!("settings-{state}-{width}.png"));
-        settle(cx, window, Duration::from_secs(1));
-        cx.simulate_keystrokes(window, "cmd-,");
+        settle(cx, window, Duration::from_secs(3));
+        click(cx, window, spot("open-settings"));
         wait(cx, window, Duration::from_millis(300));
+        // First, so the dialog takes its larger size and every row of the list is on screen for the clicks after.
+        for title in &chat_pages {
+            // A narrow window lists the pages by icon, named with the plugin's name before the page's.
+            let label = if width < 800.0 { format!("Claude chat: {title}") } else { title.clone() };
+            click(cx, window, spot(&format!("settings-nav:{label}")));
+            settle(cx, window, Duration::from_millis(5000));
+            save(cx, window, &name(&format!("claude-chat-{}", title.to_lowercase().replace(' ', "-"))));
+        }
         for (state, row) in [
             ("plugin-issues", "Issues"),
             ("plugin-pr-tracker", "PR tracker"),

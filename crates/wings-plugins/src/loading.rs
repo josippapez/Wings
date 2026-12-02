@@ -14,7 +14,7 @@ use crate::{
     fetch::{fetch_rule, https_prefix_ok, open_url_prefix_ok, valid_secret_name},
     log_line,
     manifest::{
-        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, PANEL_ICONS,
+        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, MAX_SETTINGS_PAGES, PANEL_ICONS,
         POPOVER_HEIGHT, POPOVER_WIDTH, RESUMABLE_AGENTS, UI_KINDS, VIEW_PLACES,
     },
     panes::plain_word,
@@ -251,6 +251,13 @@ fn check_contributes(dir: &Path, contributes: &Contributes) -> Result<(), String
     }
     if let Some(settings) = &contributes.settings {
         check_page(dir, "settings", &settings.page)?;
+        if settings.pages.len() > MAX_SETTINGS_PAGES {
+            return Err(format!("at most {MAX_SETTINGS_PAGES} settings pages"));
+        }
+        for (i, page) in settings.pages.iter().enumerate() {
+            let used_twice = settings.pages[..i].iter().any(|p| p.id == page.id);
+            check_entry("settings page", &page.id, &page.title, &page.icon, used_twice)?;
+        }
     }
     if contributes.links.len() > MAX_LINKS {
         return Err(format!("at most {MAX_LINKS} links"));
@@ -752,7 +759,28 @@ mod tests {
             load(&dir)
         };
         let ok = manifest(Some(serde_json::json!({ "page": "settings.html" }))).unwrap();
-        assert_eq!(ok.manifest.contributes.settings, Some(SettingsPage { page: "settings.html".into() }));
+        assert_eq!(ok.manifest.contributes.settings, Some(SettingsPage { page: "settings.html".into(), pages: Vec::new() }));
+        // Without `pages` it serializes as before, so an approved plugin keeps its grant.
+        assert!(serde_json::to_value(&ok.manifest.contributes).unwrap()["settings"].get("pages").is_none());
+        let paged = manifest(Some(serde_json::json!({
+            "page": "settings.html",
+            "pages": [{ "id": "chats", "title": "Chats" }, { "id": "usage", "title": "Usage limits", "icon": "gauge" }]
+        })))
+        .unwrap();
+        let pages = paged.manifest.contributes.settings.unwrap().pages;
+        assert_eq!(pages.len(), 2);
+        assert_eq!((pages[0].id.as_str(), pages[0].icon.as_str()), ("chats", ""));
+        assert_eq!(pages[1].icon, "gauge");
+        let nine: Vec<_> = (0..9).map(|i| serde_json::json!({ "id": format!("p{i}"), "title": "P" })).collect();
+        for (bad, error) in [
+            (serde_json::json!({ "page": "settings.html", "pages": [{ "id": "a", "title": "A" }, { "id": "a", "title": "B" }] }), "used twice"),
+            (serde_json::json!({ "page": "settings.html", "pages": [{ "id": "A b", "title": "A" }] }), "needs an id"),
+            (serde_json::json!({ "page": "settings.html", "pages": [{ "id": "a", "title": "" }] }), "needs an id"),
+            (serde_json::json!({ "page": "settings.html", "pages": [{ "id": "a", "title": "A", "icon": "nope" }] }), "icon"),
+            (serde_json::json!({ "page": "settings.html", "pages": nine }), "at most 8"),
+        ] {
+            assert!(manifest(Some(bad.clone())).err().unwrap().contains(error), "{bad}");
+        }
         for (bad, error) in [
             (serde_json::json!({ "page": "../settings.html" }), "isn't in the plugin folder"),
             (serde_json::json!({ "page": "missing.html" }), "isn't in the plugin folder"),

@@ -723,7 +723,8 @@ pub fn focused() -> bool {
 }
 
 /// `wings.viewArgs`: what `open_view` opened this page's tab with, or none for a page opened without args. Needs
-/// Wings 0.2.21: on an older one a module that calls this doesn't load.
+/// Wings 0.2.21: on an older one a module that calls this doesn't load. A settings page split in
+/// `contributes.settings.pages` gets `{ "page": "<id>" }` (Wings 0.2.158), and none on an older Wings.
 pub fn view_args() -> Option<Value> {
     // SAFETY: takes nothing.
     let packed = unsafe { ffi::view_args() };

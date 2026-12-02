@@ -510,10 +510,11 @@ fn the_worked_line_under_a_turn_has_tokens_and_cost_only_for_an_api_key_and_the_
         // Counted down from the last request, by the host's clock.
         wings_plugin::host::testing::set_now(1_000_000.0);
         c.session.meter.requested_at(1_000_000 - 2 * 60_000, &serde_json::json!({}));
-        let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(side.contains("Cache warm · 3m left"), "{side}");
+        c.session.context = Some((80, 100));
+        let side = page_text(c);
+        assert!(side.contains("Cache warm · 3m left"), "the Context pill's tooltip: {side}");
         wings_plugin::host::testing::set_now(1_000_000.0 + 4.0 * 60_000.0);
-        let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        let side = page_text(c);
         assert!(side.contains("Cache expired"), "{side}");
     });
 }
@@ -678,7 +679,7 @@ fn the_panels_own_button_collapses_it_to_a_pill_and_the_pill_opens_it_again_and_
     chat::set_side_rail(true);
     chat::with(|c| {
         let rail = page_text(c);
-        assert!(rail.contains("Expand the side panel") && !rail.contains("Open Changes") && !rail.contains("Context"), "{rail}");
+        assert!(rail.contains("Expand the side panel") && !rail.contains("Open Changes"), "{rail}");
         assert!(rail.contains("shop · main") && rail.contains("+12") && rail.contains("−3"), "the pill says the place and the changes: {rail}");
         assert!(rail.contains("1 running"), "what runs shows on the pill");
         assert!(rail.contains("\"Split\"") && !rail.contains("\"defaultSize\":340"), "the pane shrinks to the pill: {rail}");
@@ -690,10 +691,6 @@ fn the_panels_own_button_collapses_it_to_a_pill_and_the_pill_opens_it_again_and_
     assert_eq!(chat::with(|c| c.side_rail), Some(false));
     let open = chat::with(|c| page_text(c));
     assert!(open.contains("Open Changes") && open.contains("\"defaultSize\":340"), "{open}");
-    // The per-section folds go on working in the open panel.
-    chat::set_panel_open("usage", false);
-    assert!(chat::with(|c| page_text(c)).contains(r#""open":false"#));
-    chat::set_panel_open("usage", true);
 }
 
 #[test]
@@ -743,23 +740,37 @@ fn over_a_narrow_tab_the_panel_ends_above_the_message_box() {
     });
 }
 
+/// Context, the limits and the cache are three pills outside the session panel's card: under it while the panel is open
+/// in the chat, and under the message box where it is collapsed, put away or Wings' sidebar.
 #[test]
-fn every_panel_section_folds_and_a_closed_one_keeps_its_title_and_sends_no_rows() {
-    wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
+fn the_pills_float_under_the_panel_card_and_fall_back_to_under_the_message_box() {
     chat::with(|c| {
-        c.panel_closed.clear();
         c.session.context = Some((41_000, 200_000));
-        c.terminals.clear();
-        let text_of = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        let open = text_of(c);
-        assert!(open.contains(r#""collapsible":true"#) && open.contains(r#""open":true"#) && open.contains("Usage") && open.contains("Context"), "{open}");
-        let rows_open: usize = side_sections(c, false).iter().map(Node::count).sum();
-        c.panel_closed = vec!["usage".into()];
-        let shut = text_of(c);
-        assert!(shut.contains(r#""open":false"#) && shut.contains("Usage") && !shut.contains("Context"), "{shut}");
-        let rows_shut: usize = side_sections(c, false).iter().map(Node::count).sum();
-        assert!(rows_shut < rows_open, "fewer nodes: {rows_shut} against {rows_open}");
-        c.panel_closed.clear();
+        let panel = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        assert!(!panel.contains("Usage") && !panel.contains("Context") && !panel.contains("\"Gauge\""), "the card has none: {panel}");
+        let json = |nodes: Vec<Node>| nodes.into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<Vec<_>>();
+        let under_box = |c: &Chat| wings_plugin::ui::tree_json(composer(c)).to_string().contains("Context 20%");
+        c.side_in_wings = false;
+        c.side_open = true;
+        c.side_rail = Some(false);
+        c.folder = "shop".into();
+        c.branch = Some("main".into());
+        c.session.edits.heard_counts(12, 3);
+        let open = json(side(c));
+        assert_eq!(open.len(), 2, "the card, then the pills: {open:?}");
+        assert!(open[0].contains("Open Changes") && !open[0].contains("Context 20%"), "outside the card");
+        assert!(open[1].contains("Context 20%") && !open[1].contains("Open Changes"), "{}", open[1]);
+        assert!(!under_box(c), "not under the box as well");
+        // Collapsed to its rail, or put away, or Wings' sidebar: under the message box.
+        c.side_rail = Some(true);
+        assert!(!json(side(c)).concat().contains("Context 20%") && under_box(c));
+        c.side_rail = Some(false);
+        c.side_open = false;
+        assert!(under_box(c));
+        c.side_open = true;
+        c.side_in_wings = true;
+        assert!(under_box(c));
+        c.side_in_wings = false;
     });
 }
 
@@ -789,7 +800,7 @@ fn in_wings_sidebar_the_conversation_has_the_whole_tab_and_the_session_is_left_t
         // The sidebar's sections are drawn from the same chat, with the place left to its header.
         c.folder = "shop".into();
         let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(side.contains("Open Changes") && side.contains("Context") && !side.contains("shop"));
+        assert!(side.contains("Open Changes") && !side.contains("shop"));
     });
 }
 
@@ -1531,21 +1542,54 @@ fn only_the_answer_of_a_turn_has_its_copy_button() {
     });
 }
 
-/// The usage rows show at once with empty bars while Claude Code is still to say the numbers, and the numbers replace them.
+/// The usage pills show at once with a dash while Claude Code is still to say the numbers, and the numbers replace them.
 #[test]
-fn the_usage_rows_wait_with_empty_bars_until_claude_code_says_the_numbers() {
+fn the_usage_pills_wait_with_a_dash_until_claude_code_says_the_numbers() {
     chat::with(|c| {
-        let side = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(!side(c).contains("\"loading\":true"), "nothing loads before Claude runs");
+        let side = |c: &Chat| page_text(c);
+        assert!(!side(c).contains("Context —"), "nothing waits before Claude runs");
         c.input = Some(wings_plugin::host::spawn("claude", &[], "/work", "", |_| {}).input());
         let waiting = side(c);
-        assert_eq!(waiting.matches("\"loading\":true").count(), 3, "{waiting}");
-        assert!(waiting.contains("\"label\":\"5-hour\"") && waiting.contains("\"label\":\"Context\""), "{waiting}");
+        assert!(waiting.contains("Context —") && waiting.contains("5-hour —") && waiting.contains("Week —"), "{waiting}");
         c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "usage", "response": { "rate_limits": { "five_hour": { "utilization": 72.0 } } } } }));
         c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "context", "response": { "totalTokens": 67, "maxTokens": 100 } } }));
         let answered = side(c);
-        assert!(!answered.contains("\"loading\":true"), "{answered}");
-        assert!(answered.contains("\"percent\":72.0") && answered.contains("\"percent\":67.0"), "{answered}");
+        assert!(!answered.contains("—"), "{answered}");
+        assert!(answered.contains("5-hour 72%") && answered.contains("Context 67%"), "{answered}");
+    });
+}
+
+/// Context, the 5-hour limit and the week are three small pills in one row: label and percent, amber and red at the
+/// bars' levels, with the resets and the cache clock in their tooltips.
+#[test]
+fn the_usage_section_is_three_pills_coloured_by_level_with_resets_in_the_tooltips() {
+    chat::with(|c| {
+        c.panel_closed.clear();
+        c.session.context = Some((80, 100));
+        let day = 24.0 * 3_600_000.0;
+        c.session.limits = vec![("5h", 57, Some(1_000_000.0 + 3_600_000.0)), ("week", 96, Some(1_000_000.0 + 3.0 * day))];
+        wings_plugin::host::testing::set_now(1_000_000.0);
+        c.session.meter.requested_at(1_000_000 - 2 * 60_000, &serde_json::json!({}));
+        let json = vec![wings_plugin::ui::tree_json(chat_page(c))];
+        let side = json.iter().map(|v| v.to_string()).collect::<String>();
+        assert!(!side.contains("\"Gauge\""), "no bars: {side}");
+        // A segment is a button whose tooltip says it all; its ring and its percent carry the tone.
+        fn segments(v: &serde_json::Value, out: &mut Vec<String>) {
+            if v["type"] == "Button" && v["props"]["title"].as_str().is_some_and(|t| t.starts_with("Context is") || t.starts_with("The 5-hour") || t.starts_with("The weekly")) {
+                out.push(v.to_string());
+            }
+            v["children"].as_array().into_iter().flatten().for_each(|child| segments(child, out));
+        }
+        let mut all = Vec::new();
+        json.iter().for_each(|v| segments(v, &mut all));
+        assert_eq!(all.len(), 3, "{side}");
+        assert_eq!(side.matches("\"variant\":\"pill\"").count(), 3, "each its own pill: {side}");
+        let context = &all[0];
+        assert!(context.contains("Context 80%") && context.contains("\"tone\":\"warn\"") && context.contains("Cache warm · 3m left") && context.contains("onClick"), "{context}");
+        let five = &all[1];
+        assert!(five.contains("5-hour 57%") && five.contains("\"tone\":\"success\"") && !five.contains("warn") && five.contains("· 1h 0m") && five.contains("resets "), "{five}");
+        let week = &all[2];
+        assert!(week.contains("Week 96%") && week.contains("\"tone\":\"danger\"") && week.contains("weekly limit is 96% used") && week.contains("· "), "{week}");
     });
 }
 

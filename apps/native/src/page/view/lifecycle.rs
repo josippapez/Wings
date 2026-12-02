@@ -153,6 +153,19 @@ impl PageView {
         }
     }
 
+    /// Like `in_plugin_popover`, for a settings page the plugin splits in pages: the page reads which with `viewArgs`.
+    pub fn in_plugin_popover_with_args(
+        host: &PluginHost,
+        source: &str,
+        args: Option<&serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            popover: true,
+            ..Self::in_plugin_with_args(host, source, args, cx)
+        }
+    }
+
     /// Like `in_plugin`, for a tab `wings.openView` opened with `args`, which the page reads with `viewArgs`.
     pub fn in_plugin_with_args(
         host: &PluginHost,

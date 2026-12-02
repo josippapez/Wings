@@ -1242,6 +1242,8 @@ pub struct Card {
     pub id: u64,
     /// `variant: "raised"`: rounder, and lifted off the page by a shadow, as a chat's message box floats.
     pub raised: bool,
+    /// `variant: "pill"`: a slim raised chip in the look of the selected tab, for a small readout or a button.
+    pub pill: bool,
     /// `variant: "rows"`: each child a row, split from the one above by a hairline, as Wings' Settings groups its rows.
     pub rows: bool,
     /// `scroll: true`: in a column with too little room, as a floating panel over the page, the card shrinks to fit and
@@ -2449,6 +2451,7 @@ impl Walk {
             "Card" => Node::Card(Card {
                 id,
                 raised: str_prop(&props, "variant") == Some("raised"),
+                pill: str_prop(&props, "variant") == Some("pill"),
                 rows: str_prop(&props, "variant") == Some("rows"),
                 scrolls: on("scroll"),
                 children: parts(children),

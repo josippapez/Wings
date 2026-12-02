@@ -61,6 +61,10 @@ pub(super) enum Section {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PluginSettings {
     pub(super) plugin: String,
+    /// The id of the plugin's settings page shown, when the plugin splits its settings in pages.
+    pub(super) sub: Option<String>,
+    /// The name Settings heads the page with: the plugin's, then the page's after a slash.
+    heading: SharedString,
     /// "<name> settings", the page's name for assistive tech, as the desktop's frame has it for its `title`.
     title: SharedString,
     pub(super) page: Entity<PageView>,
@@ -415,6 +419,14 @@ impl Workspace {
         self.settings.as_ref()?.section.plugin()
     }
 
+    /// The id of the plugin settings page Settings shows, when the plugin has several.
+    pub(super) fn settings_sub(&self) -> Option<&str> {
+        match &self.settings.as_ref()?.section {
+            Section::Plugin(settings) => settings.sub.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Opens Settings on the plugin's settings page, as its row under Plugin settings and `wings.openSettings` do on the
     /// desktop. A plugin that doesn't run here or has no native settings page opens Plugins, as the desktop shows Plugins
     /// for a plugin that has none.
@@ -434,10 +446,41 @@ impl Workspace {
         self.set_settings_section(section, cx);
     }
 
-    /// The plugin's settings page as a section, its frame started.
+    /// Like `open_plugin_settings`, on the plugin's settings page `sub` (`contributes.settings.pages`).
+    pub(super) fn open_plugin_settings_page(
+        &mut self,
+        plugin: &str,
+        sub: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if self.settings.as_ref().is_some_and(|dialog| {
+            matches!(&dialog.section, Section::Plugin(s) if s.plugin == plugin && s.sub.as_deref() == Some(sub))
+        }) {
+            return;
+        }
+        let section = self
+            .plugin_settings_page_at(plugin, Some(sub), cx)
+            .unwrap_or(Section::Plugins);
+        self.set_settings_section(section, cx);
+    }
+
+    /// The plugin's settings page as a section, its frame started: its first page when it has several.
     pub(super) fn plugin_settings_page(
         &self,
         plugin: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Section> {
+        self.plugin_settings_page_at(plugin, None, cx)
+    }
+
+    /// The plugin's settings page `sub` as a section, its frame started with `{ page: sub }`. A `sub` the plugin
+    /// doesn't list is its first page, and a plugin with one page has no `sub`.
+    pub(super) fn plugin_settings_page_at(
+        &self,
+        plugin: &str,
+        sub: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Option<Section> {
         let installed = self
@@ -447,11 +490,26 @@ impl Workspace {
         let settings = installed.settings.as_ref()?;
         let (source, title) = (settings.source.clone(), settings.title.clone());
         let host = installed.host.clone();
+        let entry = installed
+            .settings_pages
+            .iter()
+            .find(|entry| Some(entry.id.as_str()) == sub)
+            .or_else(|| installed.settings_pages.first());
+        let heading: SharedString = match entry {
+            Some(entry) => format!("{} / {}", installed.name, entry.title).into(),
+            None => installed.name.to_string().into(),
+        };
+        let sub = entry.map(|entry| entry.id.clone());
+        let args = sub.as_ref().map(|id| serde_json::json!({ "page": id }));
         // On the dialog's own ground, as the desktop's frame is transparent there.
-        let page = cx.new(|cx| PageView::in_plugin_popover(&host, &source, cx).in_dialog());
+        let page = cx.new(|cx| {
+            PageView::in_plugin_popover_with_args(&host, &source, args.as_ref(), cx).in_dialog()
+        });
         page.read(cx).set_visible(true);
         Some(Section::Plugin(PluginSettings {
             plugin: plugin.to_owned(),
+            sub,
+            heading,
             title: title.into(),
             page,
         }))
@@ -1616,23 +1674,80 @@ impl Workspace {
             .plugins
             .iter()
             .filter(|installed| installed.settings.is_some())
-            .map(|installed| (installed.id.clone(), installed.name.clone(), installed.plugin.icon_svg.clone()))
+            .map(|installed| {
+                (
+                    installed.id.clone(),
+                    installed.name.clone(),
+                    installed.plugin.icon_svg.clone(),
+                    installed.settings_pages.clone(),
+                )
+            })
             .collect();
         plugin_settings.sort_by(|a, b| a.1.cmp(&b.1));
-        let plugin_nav = plugin_settings.into_iter().map(|(id, name, own)| {
-            nav_item(
-                SharedString::from(format!("plugin-settings-{id}")),
-                name,
-                // The plugin's own icon, as the plugin manager and its tabs show it, else the puzzle piece.
-                plugin_glyph("", own.as_deref(), 16.0, theme::muted_foreground()),
-                section.plugin() == Some(id.as_str()),
-                compact,
-            )
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.open_plugin_settings(&id, window, cx)),
-            )
-        });
-        let plugin_nav: Vec<_> = plugin_nav.collect();
+        let mut plugin_nav: Vec<AnyElement> = Vec::new();
+        for (id, name, own, pages) in plugin_settings {
+            // The plugin's own icon, as the plugin manager and its tabs show it, else the puzzle piece.
+            let glyph = |named: &str| plugin_glyph(named, own.as_deref(), 16.0, theme::muted_foreground());
+            if pages.is_empty() {
+                let id = id.clone();
+                plugin_nav.push(
+                    nav_item(
+                        SharedString::from(format!("plugin-settings-{id}")),
+                        name,
+                        glyph(""),
+                        section.plugin() == Some(id.as_str()),
+                        compact,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_plugin_settings(&id, window, cx)),
+                    )
+                    .into_any_element(),
+                );
+                continue;
+            }
+            // A plugin with several pages: its name over a row for each, like the groups of Settings itself.
+            let shown = match section {
+                Section::Plugin(settings) if settings.plugin == id => {
+                    settings.sub.clone().or_else(|| pages.first().map(|page| page.id.clone()))
+                }
+                _ => None,
+            };
+            // The plugin's own row, which opens its first page, with its pages nested under it.
+            if !compact {
+                let first = id.clone();
+                plugin_nav.push(
+                    nav_item(
+                        SharedString::from(format!("plugin-settings-{id}")),
+                        name.clone(),
+                        glyph(""),
+                        false,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_plugin_settings(&first, window, cx)
+                    }))
+                    .into_any_element(),
+                );
+            }
+            for page in pages {
+                let (plugin, sub) = (id.clone(), page.id.clone());
+                let row = nav_item(
+                        SharedString::from(format!("plugin-settings-{id}-{sub}")),
+                        if compact { format!("{name}: {}", page.title) } else { page.title.clone() },
+                        glyph(&page.icon),
+                        shown.as_deref() == Some(page.id.as_str()),
+                        compact,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_plugin_settings_page(&plugin, &sub, window, cx)
+                    }));
+                plugin_nav.push(if compact {
+                    row.into_any_element()
+                } else {
+                    div().flex_none().pl(px(16.0)).child(row).into_any_element()
+                });
+            }
+        }
         let (width, height) = dialog.size(section.is_large(), window, cx);
         let nav_width = if compact { NAV_COMPACT_WIDTH } else { NAV_WIDTH };
         let content = div()
@@ -1656,12 +1771,7 @@ impl Workspace {
                             .pt(px(24.0))
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                self.plugins
-                                    .iter()
-                                    .find(|installed| installed.id == settings.plugin)
-                                    .map_or_else(|| settings.title.to_string(), |installed| installed.name.to_string()),
-                            ),
+                            .child(settings.heading.clone()),
                     )
                     .child(
                         settings
@@ -1724,7 +1834,8 @@ impl Workspace {
                         ),
                 )
             })
-            .child(div().flex().flex_col().gap(px(2.0)).children(nav).when(
+            // Scrolls when the sections and a plugin's pages are more than the dialog is tall.
+            .child(div().id("settings-nav-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.0)).children(nav).when(
                 !plugin_nav.is_empty(),
                 |list| {
                     list.when(!compact, |list| {

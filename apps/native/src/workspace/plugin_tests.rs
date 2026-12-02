@@ -3429,6 +3429,19 @@ pub(super) fn install_tuner(data: &Data, main: &str) {
     );
 }
 
+/// A settings page that saves the `page` it was started with (or `none`), as a plugin that splits its settings reads it.
+fn paged_settings_page() -> String {
+    fake::script("page", || {
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Start = hear {
+                let args: Value = cx.link().view_args().and_then(|args| serde_json::from_str(&args).ok()).unwrap_or_default();
+                cx.save("shown", &args.get("page").cloned().unwrap_or_else(|| json!("none")));
+                cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": [{ "id": 1, "type": "#text", "text": "Page" }] }));
+            }
+        }
+    })
+}
+
 /// Clicks the middle of the element last drawn as `name` (`ui::spot`).
 pub(super) fn click_spot(window: &mut TestAppWindow<Workspace>, name: &str) {
     window.draw();
@@ -3436,6 +3449,65 @@ pub(super) fn click_spot(window: &mut TestAppWindow<Workspace>, name: &str) {
         .unwrap_or_else(|| panic!("{name} wasn't drawn"))
         .center();
     window.simulate_click(at, MouseButton::Left);
+}
+
+/// A plugin that splits its settings page lists each page in Settings as its own entry, and starts the one chosen with
+/// `{ page: id }`. A plugin with one page keeps its single row and starts with no args.
+#[test]
+fn a_plugin_with_settings_pages_lists_each_in_settings_and_starts_the_chosen_one() {
+    let data = Data::temp();
+    data.install_script(
+        "tuner",
+        json!({ "contributes": { "settings": { "page": "dist/settings.html", "pages": [
+            { "id": "chats", "title": "Chats" },
+            { "id": "limits", "title": "Usage limits", "icon": "gauge" },
+        ] } } }),
+        &idle("main"),
+        &[("settings", &paged_settings_page())],
+        "tuner-scope",
+    );
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    window.update(|_, window, _| window.activate_window());
+    press(&mut window, ",");
+    window.draw();
+    // The plugin's row has its pages nested under it, and opens the first.
+    assert!(crate::ui::spot_at("settings-nav:Plugin tuner").is_some() && crate::ui::spot_at("settings-nav:Usage limits").is_some());
+    click_spot(&mut window, "settings-nav:Plugin tuner");
+    until(&app, &mut window, "the first page never started", |_| {
+        data.saved("tuner", "tuner-scope", "shown") == Some(json!("chats"))
+    });
+    assert_eq!(window.read(|w, _| w.settings_sub().map(str::to_owned)).as_deref(), Some("chats"));
+    // The test window is short, so the second row sits below the list's fold: choose it as its row does.
+    window.update(|w, window, cx| w.open_plugin_settings_page("tuner", "limits", window, cx));
+    until(&app, &mut window, "the second page never started", |_| {
+        data.saved("tuner", "tuner-scope", "shown") == Some(json!("limits"))
+    });
+    assert_eq!(window.read(|w, _| w.settings_plugin().map(str::to_owned)).as_deref(), Some("tuner"));
+    // A restart keeps the page shown, and opening the plugin's settings with no page shows its first.
+    window.update(|w, window, cx| w.restart_plugin("tuner", window, cx));
+    assert_eq!(window.read(|w, _| w.settings_sub().map(str::to_owned)).as_deref(), Some("limits"));
+    window.update(|w, _, cx| w.set_settings_section(super::settings::Section::Text, cx));
+    window.update(|w, window, cx| w.open_plugin_settings("tuner", window, cx));
+    assert_eq!(window.read(|w, _| w.settings_sub().map(str::to_owned)).as_deref(), Some("chats"));
+}
+
+/// A plugin with one settings page is started with no args, as before pages existed.
+#[test]
+fn a_plugin_with_one_settings_page_is_started_with_no_args() {
+    let data = Data::temp();
+    data.install_script(
+        "tuner",
+        json!({ "contributes": { "settings": { "page": "dist/settings.html" } } }),
+        &idle("main"),
+        &[("settings", &paged_settings_page())],
+        "tuner-scope",
+    );
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    window.update(|w, window, cx| w.open_plugin_settings("tuner", window, cx));
+    until(&app, &mut window, "the page never started", |_| {
+        data.saved("tuner", "tuner-scope", "shown") == Some(json!("none"))
+    });
+    assert_eq!(window.read(|w, _| w.settings_sub().map(str::to_owned)), None);
 }
 
 /// As on the desktop, a plugin's row under Plugin settings shows its page in Settings rather than in a window of its

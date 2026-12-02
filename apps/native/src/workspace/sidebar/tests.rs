@@ -1580,3 +1580,49 @@ mod card_slide {
         assert!((again - midway).abs() < 8.0, "no jump to an edge: {midway} then {again}");
     }
 }
+
+/// Going to a project scrolls the list only as far as it takes to show it, and once the list has more room it gives
+/// that scroll back. Scrolled by hand, the list stays where it was put.
+#[test]
+fn the_list_gives_back_scroll_it_no_longer_needs() {
+    let dir = test_dir("sidebar-scroll-back");
+    let names: Vec<String> = (0..30).map(|i| format!("p{i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (projects, folders) = list(&dir, &names);
+    let (_app, mut window) = crate::workspace::tests::open_sized(Some(gpui::size(px(1000.0), px(420.0))), |config| {
+        config.project = folders[0].clone();
+        config.projects = Some(projects);
+        config.state = Some(dir.join("workspace.json"));
+    });
+    let offset = |window: &TestAppWindow<Workspace>| window.read(|w, _| f32::from(w.side.scroll.offset().y));
+    // The test window's resize reaches the window only so (as in `workspace::plugin_tests`).
+    let resize = |window: &mut TestAppWindow<Workspace>, height: f32| {
+        window.simulate_resize(gpui::size(px(1000.0), px(height)));
+        window.update(|_, window, cx| window.bounds_changed(cx));
+        window.draw();
+    };
+    window.draw();
+    window.update(|w, window, cx| w.go_to_pane(folders[8].clone(), usize::MAX, window, cx));
+    window.draw();
+    assert!(offset(&window) < 0.0, "p08 is below a short list");
+
+    resize(&mut window, 900.0);
+    assert_eq!(offset(&window), 0.0, "a tall list shows p08 from its top");
+
+    resize(&mut window, 420.0);
+    let list = window.read(|w, _| w.side.scroll.bounds());
+    window.simulate_mouse_move(list.center());
+    window.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-200.0))),
+        modifiers: Default::default(),
+        touch_phase: Default::default(),
+        source: Default::default(),
+    });
+    window.draw();
+    let scrolled = offset(&window);
+    assert!(scrolled < -100.0, "scrolled by hand: {scrolled}");
+    resize(&mut window, 600.0);
+    assert_eq!(offset(&window), scrolled, "a hand scroll stays");
+    std::fs::remove_dir_all(dir).unwrap();
+}

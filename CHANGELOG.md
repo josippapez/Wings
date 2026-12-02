@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.158 · 2026-12-02
+
+- **Plugin settings can have pages**: they sit under the plugin's row in Settings. Claude chat's are split into Chats, Appearance, Usage limits and Claude Code (Claude chat 0.70.0).
+- **Usage floats under the session panel** (Claude chat 0.70.0): Context, 5-hour and Week are three raised pills under it, each in its own colour, with the time to its reset.
+- **The project list gives back scroll it no longer needs**: after going to a project, the list scrolls back up once it has room again. A list you scrolled yourself stays put.
+
 ## 0.2.157 · 2026-12-02
 
 - **Claude chat can sit wider** (Claude chat 0.69.0): Settings, Appearance, "Chat width" takes Reading, Wide or Full, and "Mentions and subagents" can move those two lists into a panel left of the chat in a wide tab.

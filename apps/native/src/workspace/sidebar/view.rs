@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     AnyElement, Axis, Context, Div, ElementId, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, Role, SharedString, StyleRefinement, div, prelude::*, px, rgb, rgba,
+    MouseDownEvent, Role, ScrollEvent, SharedString, StyleRefinement, div, prelude::*, px, rgb, rgba,
 };
 use wings_spaces::{spaces::GitStatus, worktree::slug};
 
@@ -187,6 +187,7 @@ impl Workspace {
     fn project_list(&self, cx: &mut Context<Self>) -> AnyElement {
         // Room for the first rows, which a long Agents section leaves it (`agent_list`): a row with its branch is 42px.
         let order = self.project_order();
+        self.follow_project(&order);
         let kept = order.shown.len().min(ROWS_KEPT);
         div()
             .id("sidebar")
@@ -202,8 +203,19 @@ impl Workspace {
             .pb(px(8.0))
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll)
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.side.follow = None))
             .children(self.project_rows(order, cx))
             .into_any_element()
+    }
+
+    /// Scrolls the list from its top to the project it last went to, as little as it takes, on this draw. Nothing once
+    /// the list is scrolled by hand.
+    fn follow_project(&self, order: &Ordered) {
+        let Some(row) = self.side.follow.as_deref().and_then(|path| self.list_row(path, order.shown.clone())) else {
+            return;
+        };
+        self.side.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        self.side.scroll.reveal(row, Reveal::Nearest);
     }
 
     /// The project rows, then the "Older" group and, while it is open, its rows.
@@ -248,9 +260,15 @@ impl Workspace {
         rows
     }
 
-    /// Scrolls the project list just enough to show the row of `path`, the project on screen, which is never under Older.
-    pub(in crate::workspace) fn reveal_project(&self, path: &Path) {
-        let shown = self.dragged_order(self.project_order().shown);
+    /// Scrolls the project list just enough to show the row of `path`, the project on screen, which is never under Older,
+    /// and keeps it so while the list's room changes (`follow_project`).
+    pub(in crate::workspace) fn reveal_project(&mut self, path: &Path) {
+        self.side.follow = Some(path.to_path_buf());
+    }
+
+    /// Which of the list's children is the row of `path`, the current project's rows being one card.
+    fn list_row(&self, path: &Path, shown: Vec<usize>) -> Option<usize> {
+        let shown = self.dragged_order(shown);
         let mut position = 0;
         let mut in_card = false;
         let mut row = None;
@@ -270,9 +288,7 @@ impl Workspace {
             }
             position += 1;
         }
-        if let Some(row) = row {
-            self.side.scroll.reveal(row, Reveal::Nearest);
-        }
+        row
     }
 
     /// "Projects" and its buttons: filter, sort, add.

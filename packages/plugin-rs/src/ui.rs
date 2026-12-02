@@ -349,6 +349,11 @@ pub fn scroll_within(max_height: u32, children: impl IntoIterator<Item = Node>) 
 pub fn rows_card(rows: impl IntoIterator<Item = Node>) -> Node {
     Node::new("Card").prop("variant", "rows").children(rows)
 }
+/// A slim raised chip holding `children`, as the selected tab is drawn, for a small readout or button. Needs a Wings
+/// that draws `variant: "pill"` on a card; an older one draws a plain card.
+pub fn pill(children: impl IntoIterator<Item = Node>) -> Node {
+    Node::new("Card").prop("variant", "pill").children(children)
+}
 pub fn list() -> Node {
     Node::new("List")
 }

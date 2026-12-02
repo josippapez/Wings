@@ -55,6 +55,8 @@ pub struct Found {
     pub sidebars: Vec<FoundPage>,
     /// Its page for Wings Settings, which `wings.openSettings` shows.
     pub settings: Option<FoundPage>,
+    /// The entries Settings lists for that page, when the plugin splits it (`contributes.settings.pages`).
+    pub settings_pages: Vec<wings_plugins::manifest::SettingsSubPage>,
     /// The plugin as the desktop loads it: what every call it makes is checked against.
     pub plugin: Plugin,
     /// One of Wings' own plugins.
@@ -96,6 +98,8 @@ pub struct Installed {
     pub sidebars: Vec<Sidebar>,
     /// Its page for Wings Settings.
     pub settings: Option<Sidebar>,
+    /// The entries Settings lists for it, each the same module shown with `{ page: id }`. Empty for a single page.
+    pub settings_pages: Vec<wings_plugins::manifest::SettingsSubPage>,
     /// The plugin as the desktop loads it, with its icon's SVG.
     pub plugin: Plugin,
     /// One of Wings' own plugins.
@@ -230,6 +234,7 @@ pub fn discover_in(store: &Store) -> Vec<Found> {
                 pages,
                 sidebars,
                 settings,
+                settings_pages: contributes.settings.as_ref().map(|settings| settings.pages.clone()).unwrap_or_default(),
                 builtin: store.is_builtin(id),
                 plugin,
             })
@@ -332,6 +337,7 @@ pub fn start_with(
                 pages,
                 sidebars,
                 settings,
+                settings_pages: found.settings_pages,
                 plugin: found.plugin,
                 builtin: found.builtin,
             })

@@ -9,7 +9,7 @@ use wings_plugin::{
     local_time::local,
     markdown::markdown,
     ui::{
-        Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, gauge, icon, icon_button, icons, list, list_button, loading, muted,
+        Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, muted,
         notice, row, select, slot, spinner, stack, text, text_input,
     },
 };
@@ -1621,8 +1621,57 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)
+            .maybe(if usage_in_panel(c) { None } else { usage_row(c) })
             .maybe(crate::mods_view::under_prompt(c)),
     )
+}
+
+/// Whether the usage capsule is drawn under the session panel's card (the panel is open in the chat); else it sits under the
+/// message box: the panel is collapsed to its rail or put away, or it is Wings' sidebar, which draws its own sections.
+fn usage_in_panel(c: &Chat) -> bool {
+    !c.side_in_wings && side_shown(c) && !side_railed(c)
+}
+
+/// Context, the 5-hour limit and the week as three small raised pills, floating under the session panel's card or, where
+/// there is none, under the message box.
+fn usage_row(c: &Chat) -> Option<Node> {
+    // Three raised pills: Context blue, the 5-hour limit green and the week amber, each
+    // going amber or red as it fills. Resets show after the percent; the full detail and the cache clock are in the tooltips,
+    // which the chat redraws every `CACHE_TICK_MS` while Wings is in front.
+    let mut segments: Vec<Node> = Vec::new();
+    // While Claude Code is still to say them, the segments show a dash, which the numbers replace when they come.
+    let waiting = c.input.is_some();
+    let now = wings_plugin::host::now();
+    let cache = c.session.meter.cache(now as u64);
+    if let Some((used, most)) = c.session.context {
+        let percent = used * 100 / most.max(1);
+        let tip = match &cache {
+            Some(warm) => format!("Context is {percent}% full · {warm}. The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm"),
+            None => format!("Context is {percent}% full"),
+        };
+        segments.push(usage_pill("Context", Some(percent), (70, 90), "info", None, tip, Panel::Context));
+    } else if waiting {
+        segments.push(usage_pill("Context", None, (70, 90), "info", None, "Context, while Claude Code is still to say it".into(), Panel::Context));
+    }
+    for (label, used, resets) in &c.session.limits {
+        let (name, long, hue) = if *label == "5h" { ("5-hour", "The 5-hour limit", "success") } else { ("Week", "The weekly limit", "warn") };
+        let tip = match resets {
+            Some(ms) if *label == "5h" => format!("{long} is {used}% used · resets {}", clock(*ms)),
+            Some(ms) => format!("{long} is {used}% used · resets {} {}", WEEKDAYS[local(*ms as i64).weekday as usize % 7], clock(*ms)),
+            None => format!("{long} is {used}% used"),
+        };
+        segments.push(usage_pill(name, Some(*used), (80, 95), hue, resets.map(|ms| until(ms, now)), tip, Panel::Usage));
+    }
+    if waiting && !c.session.limits_answered && c.session.limits.is_empty() {
+        for (name, hue) in [("5-hour", "success"), ("Week", "warn")] {
+            segments.push(usage_pill(name, None, (80, 95), hue, None, format!("The {name} limit, while Claude Code is still to say it"), Panel::Usage));
+        }
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    // Each its own raised pill, wrapping onto a second line where the room is short.
+    Some(row().prop("gap", "s").prop("wrap", true).prop("align", "center").children(segments.into_iter().map(|segment| wings_plugin::ui::pill([segment]))).key("usage"))
 }
 
 /// While you read an older part of a long session or have scrolled up from the end, a small round arrow floating over the
@@ -1740,8 +1789,10 @@ fn side(c: &Chat) -> Vec<Node> {
     if side_railed(c) {
         return rail(c, sections.is_empty()).into_iter().collect();
     }
+    // The usage capsule floats under the card, outside it, with a gap the pane's own gap makes.
+    let capsule = usage_row(c);
     if sections.is_empty() {
-        return Vec::new();
+        return capsule.into_iter().collect();
     }
     let collapse = icon_button("Collapse the side panel", &icons::CHEVRON_RIGHT, || chat::set_side_rail(true)).tooltip("Collapse the side panel to a rail");
     let top = row().prop("align", "center").child(inset(muted("Session").prop("size", "small")).prop("grow", true)).child(collapse).key("side-collapse");
@@ -1752,7 +1803,7 @@ fn side(c: &Chat) -> Vec<Node> {
     } else {
         card().prop("variant", "raised").prop("scroll", true).child(body)
     };
-    vec![summary]
+    [Some(summary), capsule].into_iter().flatten().collect()
 }
 
 /// The session panel's sections, which the chat draws in its own card and tells Wings' sidebar (`session_side.rs`): the
@@ -1794,34 +1845,6 @@ fn side_sections_of(c: &Chat, place: bool, without_left: bool) -> Vec<Node> {
     sections.push(head);
     sections.extend(crate::pull_view::section(c));
     sections.extend(crate::blocked::section(c));
-    let mut limits = stack().prop("gap", "s");
-    // While Claude Code is still to say them, its rows show with empty bars, which Wings grows to the numbers when they come.
-    let waiting = c.input.is_some();
-    if let Some((used, most)) = c.session.context {
-        limits = limits.child(meter_button("Context", used * 100 / most.max(1), (70, 90), None, Panel::Context));
-    } else if waiting {
-        limits = limits.child(loading_meter("Context", None, Panel::Context));
-    }
-    // "Cache warm · 3m left", counted from the last request; the chat redraws it every 15 s while Wings is in front.
-    if let Some(warm) = c.session.meter.cache(wings_plugin::host::now() as u64) {
-        limits = limits.child(inset(muted(warm).prop("size", "small").prop("title", "The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm")).key("cache"));
-    }
-    for (label, used, resets) in &c.session.limits {
-        let resets = resets.map(|ms| match *label {
-            "5h" => format!("resets {}", clock(ms)),
-            _ => format!("resets {} {}", WEEKDAYS[local(ms as i64).weekday as usize % 7], clock(ms)),
-        });
-        limits = limits.child(meter_button(if *label == "5h" { "5-hour" } else { "Week" }, *used, (80, 95), resets, Panel::Usage));
-    }
-    if waiting && !c.session.limits_answered && c.session.limits.is_empty() {
-        for label in ["5-hour", "Week"] {
-            limits = limits.child(loading_meter(label, Some("resets".into()), Panel::Usage));
-        }
-    }
-    // Folds as the sections below do; the folder, branch and changes above it stay.
-    if limits.count() > 1 {
-        sections.push(fold(c, "usage", "Usage", [limits]));
-    }
     sections.extend(crate::bookmarks::section(c));
     sections.extend(crate::plan_doc_view::section(c));
     sections.extend(crate::tasks_view::section(c));
@@ -1875,24 +1898,53 @@ fn dock_terminals(c: &Chat, beside: bool) -> Vec<Node> {
 pub(crate) const TERMINALS_SHOWN: usize = 3;
 pub(crate) const TERMINAL_HEIGHT: u32 = 220;
 
-/// A meter row that is a button: a click opens the dialog with the detail behind it.
-fn meter_button(label: &str, percent: u64, levels: (u64, u64), resets: Option<String>, panel: Panel) -> Node {
-    meter_row(label, gauge(label, percent as f64, (levels.0 as u32, levels.1 as u32), resets), panel)
-}
-
-fn meter_row(label: &str, gauge: Node, panel: Panel) -> Node {
-    let title = match panel {
-        Panel::Context => "Open Context",
-        Panel::Usage => "Open Usage",
+/// One segment of the usage capsule: a small ring, the label and percent in the segment's hue (`hue`, a tone) and, muted,
+/// when it resets (`soon`). The hue gives way to amber or red from `levels`, as the bar did. A press opens `panel`.
+fn usage_pill(label: &str, percent: Option<u64>, levels: (u64, u64), hue: &'static str, soon: Option<String>, tip: String, panel: Panel) -> Node {
+    let tone = match percent {
+        Some(p) if p >= levels.1 => "danger",
+        Some(p) if p >= levels.0 && hue != "warn" => "warn",
+        _ => hue,
     };
-    // The gauge takes the row's width, as the HUD sidebar's do: left alone in a row it is as wide as its label.
-    list_button([stack().prop("grow", true).child(gauge)], move || chat::open_panel(panel)).prop("title", title).key(label)
+    let shown = percent.map_or("—".to_owned(), |percent| format!("{percent}%"));
+    let small = |said: String| text(said).prop("size", "small");
+    let face = button("", "ghost", false, || {})
+        .prop("size", "xs")
+        .child(usage_ring(percent.unwrap_or(0) as f64, tone))
+        .child(small(format!("{label} {shown}")).prop("tone", tone))
+        .maybe(soon.map(|soon| small(format!("· {soon}")).prop("tone", "muted")));
+    face.prop("title", tip).on("onClick", move |_| chat::open_panel(panel)).key(label)
 }
 
-/// `meter_button`'s row while its number is still to come: Wings sweeps a light across the empty bar, and a grey line
-/// stands where `note` will be.
-fn loading_meter(label: &str, note: Option<String>, panel: Panel) -> Node {
-    meter_row(label, gauge(label, 0.0, (100, 100), note).prop("loading", true), panel)
+/// A small donut, `percent` of its circle drawn in `tone` over a faint track.
+fn usage_ring(percent: f64, tone: &str) -> Node {
+    let (c, r) = (7.0_f64, 5.0_f64);
+    let angle = (percent.clamp(0.0, 99.9) / 100.0) * std::f64::consts::TAU;
+    let (x, y) = (c + r * angle.sin(), c - r * angle.cos());
+    let arc = format!("M {c} {} A {r} {r} 0 {} 1 {x:.2} {y:.2}", c - r, u8::from(angle > std::f64::consts::PI));
+    let mut shapes = vec![serde_json::json!(["circle", { "cx": c, "cy": c, "r": r, "opacity": 0.2 }])];
+    if percent > 0.0 {
+        shapes.push(serde_json::json!(["path", { "d": arc }]));
+    }
+    Node::new("Svg")
+        .prop("viewBox", "0 0 14 14")
+        .prop("size", 12)
+        .prop("tone", tone)
+        .prop("fill", "none")
+        .prop("stroke", "currentColor")
+        .prop("strokeWidth", 2.0)
+        .prop("strokeLinecap", "round")
+        .prop("shapes", shapes)
+}
+
+/// How long until `at` (ms): "45m", "2h 10m", and from a day out the weekday it falls on.
+fn until(at: f64, now: f64) -> String {
+    let minutes = ((at - now) / 60_000.0).max(0.0) as u64;
+    match minutes {
+        0..=59 => format!("{minutes}m"),
+        60..=1439 => format!("{}h {}m", minutes / 60, minutes % 60),
+        _ => WEEKDAYS[local(at as i64).weekday as usize % 7].to_owned(),
+    }
 }
 
 /// A session panel section you can fold: `rows` under `title` (put the count in it, which shows when it is closed too). Its

@@ -224,6 +224,12 @@ impl PageView {
                 };
                 self.card_hovering(card.id, shell, reveals, cx)
             }
+            // A slim raised chip in the look of the tab that is shown (`tabs::raised`), at a tab's height and corner radius.
+            Node::Card(card) if card.pill => {
+                let (children, reveals) = self.card_children(card, cx);
+                let shell = crate::workspace::tabs::raised(ui::plain_card(children).flex_row().items_center().gap(px(6.0)).h(px(26.0)).px(px(10.0)).py(px(0.0)));
+                self.card_hovering(card.id, shell, reveals, cx)
+            }
             Node::Card(card) if card.raised => {
                 let (children, reveals) = self.card_children(card, cx);
                 let shell = ui::plain_card(children)

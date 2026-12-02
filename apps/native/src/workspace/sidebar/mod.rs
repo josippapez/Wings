@@ -85,6 +85,9 @@ pub(super) struct State {
     slide: Slide,
     /// The project list's scroll, so going to an agent brings its project into view.
     scroll: ScrollHandle,
+    /// The project the list last went to, until the list is scrolled by hand: each draw shows it with as little scroll
+    /// as that takes, so a list that gets more room gives back the scroll it no longer needs.
+    follow: Option<PathBuf>,
     /// The current project's card sliding to the next one's (`highlight`).
     pub(in crate::workspace) highlight: highlight::Shared,
 }
@@ -141,6 +144,7 @@ impl Default for State {
             peek: peek::Peek::default(),
             slide: Slide::default(),
             scroll: ScrollHandle::new(),
+            follow: None,
             highlight: Default::default(),
         }
     }

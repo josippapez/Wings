@@ -373,6 +373,8 @@ fn a_card_of_rows_says_so_and_a_plain_or_raised_one_does_not() {
     let Node::Card(scrolls) = parse_one(json!({"id":1,"type":"Card","props":{"scroll":true},"children":[]})) else { panic!("a card") };
     assert!(scrolls.scrolls);
     assert_eq!(card(json!("raised")), (false, true));
+    let Node::Card(pill) = parse_one(json!({"id":1,"type":"Card","props":{"variant":"pill"},"children":[]})) else { panic!("a card") };
+    assert!(pill.pill && !pill.raised && !pill.rows);
     assert_eq!(card(serde_json::Value::Null), (false, false));
 }
 
