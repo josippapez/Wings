@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.159 · 2026-12-02
+
+- **The usage pills float on their own** under the session panel, without a dark box behind them.
+
 ## 0.2.158 · 2026-12-02
 
 - **Plugin settings can have pages**: they sit under the plugin's row in Settings. Claude chat's are split into Chats, Appearance, Usage limits and Claude Code (Claude chat 0.70.0).
