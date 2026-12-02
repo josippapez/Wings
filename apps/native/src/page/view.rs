@@ -234,6 +234,9 @@ pub struct PageView {
     /// The disclosures that are open, by node id. The page never hears of it: the app keeps it, and an id stays the
     /// same through every render of its instance, so it survives them.
     open: HashSet<u64>,
+    /// The rows of a select's menu that show their own options, by the select's node id and the row's index. Each row
+    /// opens on its own, so opening one doesn't open the others.
+    menu_folds: HashSet<(u64, usize)>,
     /// The select or menu that is open, by node id.
     menu: Option<u64>,
     /// A press on that select's trigger found its menu open, so the click that follows closes it. The menu closes

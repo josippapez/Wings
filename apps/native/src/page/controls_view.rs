@@ -694,7 +694,7 @@ impl PageView {
                         .into_any_element();
                 }
                 if !option.children.is_empty() {
-                    let open = self.open.contains(&id);
+                    let open = self.menu_folds.contains(&(id, at));
                     let head = ui::select_expander(
                         item_id,
                         option.label.clone(),
@@ -702,7 +702,8 @@ impl PageView {
                         option.trailing.clone().map(Into::into),
                         open,
                     )
-                    .on_click(cx.listener(move |view, _, _, cx| view.toggle_disclosure(id, cx)));
+                    .children(ui::spot(|| format!("select-fold:{}", option.label)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.toggle_menu_fold(id, at, cx)));
                     let levels = open
                         .then(|| {
                             option.children.iter().enumerate().map(|(n, level)| {
@@ -717,6 +718,7 @@ impl PageView {
                                     level.label.clone(),
                                     level.checked.unwrap_or(false),
                                 )
+                                .children(ui::spot(|| format!("select-level:{}", level.label)))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.pick(on_change.as_deref(), &value, cx)
                                 }))

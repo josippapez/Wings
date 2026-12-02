@@ -66,6 +66,7 @@ impl PageView {
         // The page starts over, and so do its web pages.
         crate::web::forget_page(cx.entity_id());
         self.open.clear();
+        self.menu_folds.clear();
         self.menu = None;
         self.pressed_open = false;
         self.select_bounds.clear();
@@ -344,6 +345,7 @@ impl PageView {
             runtime,
             tree: None,
             open: HashSet::new(),
+            menu_folds: HashSet::new(),
             menu: None,
             pressed_open: false,
             select_bounds: HashMap::new(),

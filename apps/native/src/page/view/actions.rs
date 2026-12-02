@@ -351,7 +351,14 @@ impl PageView {
         let was_open = std::mem::take(&mut self.pressed_open) || self.menu == Some(id);
         self.menu = (!was_open).then_some(id);
         // A row of the menu that opened its levels starts shut.
-        self.open.remove(&id);
+        self.menu_folds.retain(|(menu, _)| *menu != id);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_menu_fold(&mut self, id: u64, row: usize, cx: &mut Context<Self>) {
+        if !self.menu_folds.remove(&(id, row)) {
+            self.menu_folds.insert((id, row));
+        }
         cx.notify();
     }
 

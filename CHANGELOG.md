@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.155 · 2026-12-02
+
+- **Opening Effort in the chat's model menu no longer opens More models**: each folding row of a menu opens on its own.
+- **The side panel's context meter matches the Context dialog** (Claude chat 0.67.1). It used the window size Claude Code reported at the start, so it could say 38% while the dialog said 92%.
+
 ## 0.2.154 · 2026-12-02
 
 - **/code-review findings show as a card** (Claude chat 0.67.0), grouped by file, with Fix this one and Apply fixes.

@@ -1773,6 +1773,34 @@ fn a_select_menu_longer_than_the_window_scrolls_to_its_last_option() {
     settle(&app, &mut window, shows("Picked o59."));
 }
 
+/// A select whose menu has two rows that open their own options, as the Claude chat's model menu has More models and
+/// Effort.
+fn folded_select() -> String {
+    fake::page("page", move |_| {
+        let fold = |value: &str, label: &str, levels: [&str; 2]| {
+            json!({ "value": value, "label": label, "options": levels.map(|level| json!({ "value": level, "label": level })) })
+        };
+        let options = [json!({ "value": "m", "label": "Model" }), fold("more:open", "Older", ["Model Old 1", "Model Old 2"]), fold("effort:open", "Effort", ["Level Low", "Level High"])];
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Select", "props": { "label": "Model", "value": "m", "onChange": "1:change", "options": options } },
+            text(2, 3, "Ready.".to_owned()) ] })
+    })
+}
+
+#[test]
+fn opening_one_row_of_a_select_menu_leaves_its_other_rows_shut() {
+    let (app, mut window) = open(folded_select());
+    settle(&app, &mut window, shows("Ready."));
+    click(&mut window, (100.0, 30.0));
+    settle(&app, &mut window, PageView::menu_open);
+    window.draw();
+    let effort = crate::ui::spot_at("select-fold:Effort").expect("the Effort row is drawn");
+    click(&mut window, center(effort));
+    window.draw();
+    assert!(crate::ui::spot_at("select-level:Level Low").is_some(), "Effort's levels show");
+    assert!(crate::ui::spot_at("select-level:Model Old 1").is_none(), "the other row stayed shut");
+}
+
 /// How many milliseconds the task field's page takes to hear a key, which a test of a page that is behind sets.
 static TASK_LAG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
