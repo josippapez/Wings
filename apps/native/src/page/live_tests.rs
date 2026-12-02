@@ -67,6 +67,7 @@ fn moving() -> Vec<(&'static str, Kind, Value)> {
             json!({ "id": 3, "type": "TabStrip", "props": { "label": "Tabs" }, "children": [
                 { "id": 5, "type": "Tab", "props": { "id": "t1", "title": "Sign in", "active": true, "loading": true } }] }),
         ),
+        ("a gauge waiting for its number", Kind::Progress, json!({ "id": 3, "type": "Gauge", "props": { "label": "Week", "loading": true } })),
         ("a working dot", Kind::ViewSpinners, json!({ "id": 3, "type": "Dot", "props": { "state": "working" } })),
         ("a pulsing line", Kind::Pulses, line(json!({ "tone": "muted", "shimmer": true }))),
         ("a pulsing line that counts", Kind::Pulses, line(json!({ "tone": "muted", "shimmer": true, "since": since }))),

@@ -793,10 +793,10 @@ pub(super) fn release(window: &mut TestAppWindow<Workspace>, at: gpui::Point<gpu
 }
 
 /// The middle of `tab` where it was last drawn.
+/// A point 20 in from the tab's left edge: tabs are as wide as their names, so their centres don't line up as they swap.
 fn tab_at(tab: Active) -> gpui::Point<gpui::Pixels> {
-    crate::ui::spot_at(&format!("tab:{tab:?}"))
-        .unwrap_or_else(|| panic!("{tab:?} wasn't drawn"))
-        .center()
+    let bounds = crate::ui::spot_at(&format!("tab:{tab:?}")).unwrap_or_else(|| panic!("{tab:?} wasn't drawn"));
+    gpui::point(bounds.origin.x + px(20.0), bounds.center().y)
 }
 
 /// The desktop's `dragTab`: a tab follows the pointer, the others of its kind make room as it passes their middles, and
@@ -842,6 +842,12 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
             tab_at(Terminal(2)),
             tab_at(Issues),
         );
+        // Where a tab sits right after `tab`: the tabs are as wide as their names, the split one wider.
+        let after = |tab: Active| {
+            let bounds = crate::ui::spot_at(&format!("tab:{tab:?}")).unwrap();
+            let gap = third.x - second.x - crate::ui::spot_at("tab:Terminal(1)").unwrap().size.width;
+            point(bounds.origin.x + bounds.size.width + gap + px(20.0), bounds.center().y)
+        };
         // Pressing draws the window again, as any click does.
         window.simulate_mouse_down(first, MouseButton::Left);
         window.draw();
@@ -887,7 +893,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
         // On over Issues, which isn't a terminal and stays where it is. Let go there: last of the terminals, written once.
         let far = point(issues.x + px(20.0), first.y);
         moves(&mut window, mid, far, 6);
-        assert_eq!(tab_at(Terminal(2)), second);
+        assert_eq!(tab_at(Terminal(2)), after(Terminal(1)));
         assert_eq!(tab_at(Issues), issues);
         assert_eq!(
             state(&window).0,
@@ -903,7 +909,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
             ),
             "the release selects nothing"
         );
-        assert_eq!(tab_at(Terminal(0)), third, "it sits in its new place");
+        assert_eq!(tab_at(Terminal(0)), after(Terminal(2)), "it sits in its new place");
         assert_ne!(std::fs::read(&file).unwrap(), before);
     }
     // The order comes back after a relaunch.
@@ -1012,14 +1018,17 @@ fn a_claude_in_a_pane_shows_its_name_and_state_on_the_pane_tab_and_project() {
     std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
     let (app, mut window) = open_config(|config| config.agents = Some(claude_dir.clone()));
     window.draw();
-    // A shell's pane is named after the program it runs.
+    // A shell at its prompt is named after its folder.
     wait_for(
         &app,
         &window,
-        |w| w.pane_info.contains_key(&0),
+        |w| w.pane_info.get(&0).is_some_and(|info| info.cwd.is_some()),
         "the shell was never detected",
     );
-    window.read(|w, cx| assert_eq!(w.pane_title(0, cx), w.pane_info[&0].command.as_str()));
+    window.read(|w, cx| {
+        let cwd = w.pane_info[&0].cwd.clone().unwrap();
+        assert_eq!(w.pane_title(0, cx), std::path::Path::new(&cwd).file_name().unwrap().to_str().unwrap());
+    });
 
     wait_for_prompt(&app, &window, 0);
     type_until(

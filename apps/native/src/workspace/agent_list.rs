@@ -20,7 +20,7 @@ use crate::{
     theme,
 };
 
-use super::{Active, HAIRLINE, Workspace, context_menu::MenuTarget, project::SIDEBAR_ACCENT, sidebar::{AgentKey, Scale}};
+use super::{Active, HAIRLINE, Workspace, context_menu::MenuTarget, sidebar::{AgentKey, Scale}};
 
 /// The desktop's `bg-blocked/10` behind an agent that needs you, and `/15` on hover.
 fn blocked_row() -> u32 {
@@ -208,7 +208,7 @@ impl Workspace {
             .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(focused, |row| row.bg(rgba(SIDEBAR_ACCENT)))
+            .when(focused, super::tabs::raised)
             .when(!focused && !blocked, |row| {
                 row.hover(|style| style.bg(rgba(theme::hover())))
             })
@@ -373,7 +373,7 @@ impl Workspace {
             .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(shown, |row| row.bg(rgba(SIDEBAR_ACCENT)))
+            .when(shown, super::tabs::raised)
             .when(!shown && !blocked, |row| row.hover(|style| style.bg(rgba(theme::hover()))))
             .when(blocked, |row| row.bg(rgba(blocked_row())).hover(|style| style.bg(rgba(blocked_row_hover()))))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -590,7 +590,7 @@ impl Workspace {
             .border_color(rgba(0))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(focused == Some(pane), |row| row.bg(rgba(SIDEBAR_ACCENT)))
+            .when(focused == Some(pane), super::tabs::raised)
             .when(focused != Some(pane), |row| {
                 row.hover(|style| style.bg(rgba(theme::hover())))
             })

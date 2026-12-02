@@ -55,8 +55,22 @@ impl Workspace {
                 )
             })
             .or_else(|| {
-                let command = &self.pane_info.get(&id)?.command;
-                (!command.is_empty()).then(|| command.clone().into())
+                let info = self.pane_info.get(&id)?;
+                let command = info.command.trim_start_matches('-');
+                if command.is_empty() {
+                    return None;
+                }
+                if !super::history::SHELLS.contains(&command) {
+                    return Some(command.to_string().into());
+                }
+                // A shell at its prompt is named after its folder: five tabs of "zsh" said nothing. A shell running a
+                // script falls to the title the program set.
+                if info.busy {
+                    return None;
+                }
+                let cwd = info.cwd.as_deref()?;
+                let folder = std::path::Path::new(cwd).file_name().map_or("/".into(), |name| name.to_string_lossy());
+                Some(folder.into_owned().into())
             })
             .or_else(|| {
                 pane.and_then(|pane| pane.view.as_ref().ok())

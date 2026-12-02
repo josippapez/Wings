@@ -112,7 +112,7 @@ fn a_narrow_panes_title_keeps_its_room_when_the_folder_after_it_is_long() {
     });
     window.draw();
     let title = ui::spot_at("pane-title:0").expect("the header spots its title");
-    // "zsh" in the header's 13 point type is about 24 points: the folder shrinks first, not the title down to "…".
+    // The title is the folder's name, "acme-web": the folder after it shrinks first, not the title down to "…".
     assert!(title.size.width >= px(22.0), "the title is {:?} wide", title.size.width);
     assert!(ui::spot_at("pane-detail:0").is_some(), "the folder shows in a pane with the room");
     // Split, each is about 187 wide: no room for more than "…" of the folder, so it is left out.

@@ -230,6 +230,7 @@ esac"##,
         tool("t3", "Edit", fix.clone()),
         json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Edit", "input": fix } }),
     ]);
+    let unanswered: Vec<serde_json::Value> = conversation.iter().filter(|line| !matches!(line["response"]["request_id"].as_str(), Some("usage" | "context"))).cloned().collect();
     // A permission card for an Edit, drawn as a diff against the file on disk (`lib/discount.ts`, written below): the lines round
     // the change with their numbers. The same card side by side, and a finished edit's diff side by side, as the setting says.
     let discount = json!({ "file_path": "/work/shop/lib/discount.ts",
@@ -691,6 +692,20 @@ esac"##,
         assistant(json!([{ "type": "thinking", "thinking": "If the ball cost 0.10 the bat would be 1.10 and the total 1.20, so the ball costs 0.05 and the bat 1.05.", "signature": "sig" }])),
         text("The ball costs **5 cents**, and the bat $1.05."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_200, "num_turns": 1, "result": "", "total_cost_usd": 0.01 }),
+    ]);
+    // A busy turn: a thought before each run of commands. Shut thoughts join the runs, so it is one line, not four.
+    let thought_runs = opened(vec![
+        init.clone(),
+        user("Why does the checkout test fail on CI?"),
+        assistant(json!([{ "type": "thinking", "thinking": "Run the test first to see the failure.", "signature": "sig" }])),
+        tool("tr1", "Bash", json!({ "command": "pnpm test checkout" })),
+        output("tr1", "1 failed", false),
+        assistant(json!([{ "type": "thinking", "thinking": "The fixture total is off by a cent: check the discount maths.", "signature": "sig" }])),
+        tool("tr2", "Bash", json!({ "command": "rg applyDiscount src" })),
+        output("tr2", "src/checkout.ts:42", false),
+        tool("tr3", "Read", json!({ "file_path": "/work/shop/src/checkout.ts" })),
+        output("tr3", "", false),
+        text("The discount is applied in floating point, so CI's total lands a cent off the fixture."),
     ]);
     let copyable = opened(vec![
         init.clone(),
@@ -1385,6 +1400,8 @@ esac"##,
         ("trust", opened(vec![init.clone()]), None, None, "Trust this folder?"),
         ("trust-declined", opened(vec![init.clone()]), None, Some("press:Don't trust;wait:1000"), "Review trust"),
         ("trust-review", opened(vec![init.clone()]), None, Some("press:Don't trust;wait:1000;press:Review trust"), "again on this session"),
+        // A new chat before Claude Code has said the context and the plan's limits: their rows wait with empty bars.
+        ("usage-loading", unanswered, None, None, "Allow Edit?"),
         // Search over the conversation: the bar under the header, its count, and the run of calls opened at the match. The
         // header's button is pressed by its label, and the typing goes to the field it focuses.
         ("search", work.clone(), None, Some("press:Search;type:pnpm test"), "1 of 1"),
@@ -1506,6 +1523,8 @@ esac"##,
         ("cleared", cleared, None, None, "What should Claude do?"),
         // Claude's thinking is folded under its turn, and opens on a click.
         ("thought", thought.clone(), None, None, "Thought"),
+        ("thought-runs", thought_runs.clone(), None, None, "floating point"),
+        ("thought-runs-verbose", thought_runs, None, None, "floating point"),
         // The Thinking view mode (`show-thinking` on) shows the thought open without a click.
         ("view-thinking", thought.clone(), None, None, "so the ball costs 0.05"),
         ("thought-open", thought, None, Some("disclose:Thought"), "so the ball costs 0.05"),
@@ -1760,7 +1779,7 @@ esac"##,
             continue;
         }
         let host = match name {
-            "detailed" | "read-ts" | "picture-verbose" => &detailed,
+            "detailed" | "read-ts" | "picture-verbose" | "thought-runs-verbose" => &detailed,
             "large-text" => &large,
             "code-wrapped" => &wrapped_host,
             "picture-folded-off" => &reads_off,

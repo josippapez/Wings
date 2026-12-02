@@ -101,7 +101,7 @@ impl Workspace {
         }
         let project = &waiting.project;
         if project.tabs.is_empty() && project.plugin_tabs.is_empty() {
-            self.new_terminal(window, cx);
+            self.first_tab(window, cx);
         } else {
             self.restore_pages(project, waiting.pages, window, cx);
         }
@@ -348,14 +348,7 @@ impl Workspace {
             quick_terminal: Some(self.prefs.quick_terminal),
             editor: self.prefs.editor.clone(),
             new_tab: Some(self.prefs.new_tab.clone()),
-            new_project_opens: Some(
-                if self.prefs.new_project_page {
-                    "project"
-                } else {
-                    "terminal"
-                }
-                .into(),
-            ),
+            new_project_opens: Some(self.prefs.project_opens.clone()),
             agents_run_commands: Some(self.prefs.agents_run_commands),
             agents_message: Some(self.prefs.agents_message),
             agent_terminals_open: Some(self.prefs.agent_terminals_open.name().into()),

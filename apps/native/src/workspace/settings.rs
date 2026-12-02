@@ -151,8 +151,8 @@ pub(super) struct Prefs {
     pub(super) editor: Option<String>,
     /// What the + button opens: `terminal`, `project` or a plugin page as `plugin:view`.
     pub(super) new_tab: String,
-    /// A project you add opens its Project page instead of a terminal.
-    pub(super) new_project_page: bool,
+    /// What a project that opens with no tabs shows first: `terminal`, `project` or a plugin page as `plugin:view`.
+    pub(super) project_opens: String,
     /// "Let Claude run commands in new tabs": `open_pane` presses Enter after the command it types.
     pub(super) agents_run_commands: bool,
     /// "Let agents message each other": a message for an agent is submitted with Enter.
@@ -193,7 +193,7 @@ impl Default for Prefs {
             quick_terminal: true,
             editor: None,
             new_tab: "terminal".into(),
-            new_project_page: false,
+            project_opens: "terminal".into(),
             agents_run_commands: false,
             agents_message: false,
             agent_terminals_open: Default::default(),
@@ -848,7 +848,7 @@ impl Workspace {
         }
     }
 
-    /// What the + button opens, a new project's first tab, and whether terminals outlive Wings.
+    /// What the + button opens, a project's first tab, and whether terminals outlive Wings.
     fn general_cards(&self, cx: &mut Context<Self>) -> Vec<Vec<AnyElement>> {
         let mut tabs: Vec<(String, String)> = vec![
             ("terminal".into(), "Terminal".into()),
@@ -866,6 +866,7 @@ impl Workspace {
             "terminal".into()
         };
         let new_tab = tabs
+            .clone()
             .into_iter()
             .map(|(key, label)| {
                 let selected = key == chosen;
@@ -876,15 +877,23 @@ impl Workspace {
                 (label.into(), selected, choose)
             })
             .collect();
-        let page = self.prefs.new_project_page;
-        let opens = [(false, "Terminal"), (true, "Project page")]
-            .map(|(value, label)| {
+        let firsts: Vec<(String, String)> = tabs.iter().filter(|(key, _)| key != "ask").cloned().collect();
+        let first = if firsts.iter().any(|(key, _)| *key == self.prefs.project_opens) {
+            self.prefs.project_opens.clone()
+        } else {
+            "terminal".into()
+        };
+        let opens = firsts
+            .into_iter()
+            .map(|(key, label)| {
+                let selected = key == first;
                 let choose: Choose = Box::new(move |this, cx| {
-                    this.set_prefs(|prefs| prefs.new_project_page = value, cx)
+                    let key = key.clone();
+                    this.set_prefs(|prefs| prefs.project_opens = key, cx)
                 });
-                (label.into(), value == page, choose)
+                (label.into(), selected, choose)
             })
-            .into();
+            .collect();
         let mut cards = vec![vec![
             self.select_row(
                 "new-tab-page",
@@ -900,8 +909,8 @@ impl Workspace {
             ),
             self.select_row(
                 "new-project-opens",
-                "New projects open with",
-                "The first tab of a project you add to Wings.",
+                "Projects open with",
+                "The first tab of a project that has no tabs open, like one you just added.",
                 opens,
                 cx,
             ),
@@ -1797,7 +1806,8 @@ impl Workspace {
     }
 
     /// The desktop sidebar's last row: Settings, with its shortcut, as its `SidebarNavRow`, muted until pointed at.
-    /// While past sessions are indexed, a thin bar along its foot shows how far it is, and its tooltip says.
+    /// While past sessions are indexed, its background fills as far as it is, a count shows beside the shortcut, and its
+    /// tooltip says.
     pub(super) fn settings_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = super::sidebar::Look::Plain;
         let row = match self.indexing_fill() {
@@ -1810,6 +1820,7 @@ impl Workspace {
         row.relative()
             .children(ui::spot(|| "open-settings".into()))
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+            .children(self.indexing_count(cx))
             .child(super::sidebar::row_hint(
                 shortcut_label(",", false),
                 super::sidebar::Scale::of(cx),

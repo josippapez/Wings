@@ -4431,7 +4431,10 @@ fn sectioner() -> String {
                     {
                         continue;
                     }
-                    let rows = json!([{ "id": "r1", "label": "First", "open": { "view": "board" } }]);
+                    let rows = json!([
+                        { "id": "r1", "label": "First", "open": { "view": "board" } },
+                        { "id": "r2", "label": "Second", "open": { "view": "board" } },
+                    ]);
                     cx.call(
                         "setProjectSection",
                         json!({ "projectId": project["id"], "sectionId": "issues", "rows": rows }),
@@ -4543,6 +4546,29 @@ fn a_plugin_sections_row_follows_the_sidebar_text_size() {
     };
     let (small, default, large) = (height_after(&mut window, 11.0), height_after(&mut window, 12.0), height_after(&mut window, 13.0));
     assert!(small < default && default < large, "{small} {default} {large}");
+}
+
+/// A section shows its first row and a count until its name is clicked, so a project's lists don't push the next
+/// project off the sidebar.
+#[test]
+fn a_section_shows_its_first_row_until_it_is_opened() {
+    let data = Data::temp();
+    data.install_script(
+        "sectioner",
+        json!({ "contributes": {
+            "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+            "projectSections": [{ "id": "issues", "title": "Issues", "all": "board" }],
+        } }),
+        &sectioner(),
+        &[("board", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "props": {}, "children": [] })))],
+        "sectioner-scope",
+    );
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the section row never drew", |_| crate::ui::spot_at("section-row:r1").is_some());
+    assert!(crate::ui::spot_at("section-row:r2").is_none(), "a folded section shows only its first row");
+    click_spot(&mut window, "section-toggle:sectioner:issues");
+    window.draw();
+    assert!(crate::ui::spot_at("section-row:r2").is_some(), "the opened section shows the rest");
 }
 
 /// A page that saves the terminals Wings tells it of, under `terminals`.
@@ -5044,4 +5070,24 @@ fn a_narrow_window_with_the_right_panel_open_keeps_the_main_column_its_320_by_st
     });
     window.draw();
     window.read(|w, _| assert!(w.docked(), "no panel, no reason to step aside"));
+}
+
+#[test]
+fn a_project_with_no_tabs_opens_the_plugin_page_settings_say() {
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "newTab": true }]);
+    data.install_script("chatty", json!({ "contributes": { "views": views } }), &fake::idle("main"),
+        &[("chat", &fake::idle("page"))], "chatty-scope");
+    let (_app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let other = std::env::temp_dir().join(format!("wings-native-project-opens-{}", std::process::id()));
+    fs::create_dir_all(&other).unwrap();
+    window.update(|w, window, cx| {
+        w.set_prefs(|prefs| prefs.project_opens = "chatty:chat".into(), cx);
+        w.switch_project(other.clone(), window, cx);
+        assert!(w.terminals.is_empty(), "a terminal opened instead");
+        let Active::Plugin(id) = w.active else { panic!("{:?} shows", w.active) };
+        let tab = w.plugin_tabs.iter().find(|tab| tab.id == id).unwrap();
+        assert_eq!((tab.plugin.as_str(), tab.view.as_str()), ("chatty", "chat"));
+    });
+    fs::remove_dir_all(other).unwrap();
 }

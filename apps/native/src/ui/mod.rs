@@ -26,9 +26,11 @@ pub(crate) mod cutoff {
     }
 }
 mod drag;
+pub(crate) mod gauge;
 mod glow;
 pub mod hover;
 pub mod hover_cue;
+pub mod launch;
 pub mod live;
 mod menu;
 pub mod motion;
@@ -684,7 +686,7 @@ pub fn option_item(
     select_row(id.into(), label, content.into_any_element(), false)
 }
 
-fn select_row(
+pub(crate) fn select_row(
     id: ElementId,
     label: SharedString,
     content: AnyElement,

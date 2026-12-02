@@ -40,6 +40,13 @@ struct Drag {
     _escape: Option<Subscription>,
 }
 
+impl TabDrags {
+    /// Where `tab` was laid out when last drawn, in the window.
+    pub(super) fn laid_at(&self, tab: Active) -> Option<gpui::Bounds<Pixels>> {
+        self.laid.borrow().get(&tab).copied()
+    }
+}
+
 impl Workspace {
     /// The tabs `tab` moves among, in strip order, when it moves at all.
     fn movable_with(&self, tab: Active) -> Option<Vec<Active>> {

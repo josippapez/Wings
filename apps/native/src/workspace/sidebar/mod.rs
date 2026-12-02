@@ -411,12 +411,9 @@ impl Workspace {
             eprintln!("Couldn't add {}: its path isn't UTF-8", folder.display());
             return;
         };
-        let listed = self.projects.iter().any(|project| project.path == folder);
         let space = self.spaces.add(text);
         self.projects_changed(cx);
-        self.just_added = !listed;
         self.switch_project(PathBuf::from(space.path), window, cx);
-        self.just_added = false;
     }
 
     /// Tabs the project has open, shells included.

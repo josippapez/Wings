@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::Scale;
-use crate::workspace::{Workspace, palette::shortcut_label, project::SIDEBAR_ACCENT, quick::Place};
+use crate::workspace::{Workspace, palette::shortcut_label, quick::Place};
 
 /// A nav row's height, and the 1px between rows: the desktop's `h-7` in a `gap-px` column.
 pub(in crate::workspace) const NAV_ROW: f32 = 28.0;
@@ -94,9 +94,7 @@ fn styled(
                 .bg(rgba(theme::hover()))
                 .text_color(rgb(theme::foreground()))
         }),
-        Look::Current => row
-            .cursor_pointer()
-            .bg(rgba(SIDEBAR_ACCENT))
+        Look::Current => crate::workspace::tabs::raised(row.cursor_pointer())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(theme::foreground())),
         Look::Disabled => row.opacity(0.5).a11y_synthetic_children(|builder| {

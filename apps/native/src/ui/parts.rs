@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, IntoElement, Role, SharedString, Stateful, div,
-    prelude::*, px, relative, rgb, rgba,
+    prelude::*, px, rgb, rgba,
 };
 
 use super::HAIRLINE;
@@ -92,23 +92,28 @@ pub fn dot(color: u32) -> Div {
 }
 
 /// `.w-gauge`: a label and its percentage over a 4px bar filled to `percent` (0 to 100) in `color`, and a note under
-/// them when there is one.
+/// them when there is one. With no `percent` yet, a light sweeps the empty bar; `motion` (`gauge::track`) grows the bar
+/// to the number when it comes, `key` naming the gauge in its window, in the window's layer when `in_layer`.
 pub fn gauge(
     id: impl Into<ElementId>,
+    key: SharedString,
     label: impl Into<SharedString>,
-    percent: f64,
+    percent: Option<f64>,
+    motion: super::gauge::Motion,
+    in_layer: bool,
     color: u32,
     note: Option<AnyElement>,
 ) -> Stateful<Div> {
     let label = label.into();
-    let fill = (percent / 100.0).clamp(0.0, 1.0) as f32;
+    let loading = percent.is_none();
+    let number: SharedString = percent.map(|percent| format!("{percent}%")).unwrap_or_default().into();
     div()
         .id(id)
         .role(Role::Meter)
         .aria_label(label.clone())
         .aria_min_numeric_value(0.0)
         .aria_max_numeric_value(100.0)
-        .aria_numeric_value(percent)
+        .when_some(percent, |gauge, percent| gauge.aria_numeric_value(percent))
         .min_w_0()
         .flex()
         .flex_col()
@@ -120,28 +125,24 @@ pub fn gauge(
                 .gap(px(8.0))
                 .child(div().flex_1().min_w_0().child(label))
                 .child(
+                    // The number fades in as it arrives, in the window's layer (`ui::gauge`), never the page.
                     div()
                         .flex_none()
+                        .relative()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(format!("{percent}%")),
+                        .child(div().invisible().child(if loading { "100%".into() } else { number.clone() }))
+                        .when(!loading, |box_| box_.child(div().absolute().top_0().left_0().size_full().child(super::gauge::number(&key, motion, number, in_layer)))),
                 ),
         )
-        .child(
-            div()
-                .h(px(4.0))
-                .rounded(px(2.0))
-                .overflow_hidden()
-                .bg(rgba(TRACK))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(fill))
-                        .rounded(px(2.0))
-                        .bg(rgb(color)),
-                ),
-        )
+        .child(div().h(px(4.0)).child(super::gauge::bar(&key, motion, color, TRACK, in_layer)))
         .when_some(note, |gauge, note| {
-            gauge.child(div().text_color(rgb(theme::palette().muted_foreground)).child(note))
+            // While the number loads, what the note will say is a grey line its size, so nothing moves when it comes.
+            let note = if loading {
+                div().relative().child(div().invisible().child(note)).child(div().absolute().top(px(3.0)).bottom(px(3.0)).left_0().w(px(64.0)).rounded(px(3.0)).bg(rgba(TRACK)))
+            } else {
+                div().text_color(rgb(theme::palette().muted_foreground)).child(note)
+            };
+            gauge.child(note)
         })
 }
 

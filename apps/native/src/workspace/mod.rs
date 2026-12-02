@@ -81,6 +81,7 @@ mod sound;
 mod status;
 mod summaries;
 mod tab_drag;
+mod tab_motion;
 mod tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
@@ -248,10 +249,14 @@ pub struct Workspace {
     issues: Entity<IssuesView>,
     /// The cached pieces of the window, from just after the workspace is made (see `parts`).
     parts: Option<parts::Parts>,
+    /// The window opening as Wings launches, over everything (`ui::launch`).
+    launch: Entity<ui::launch::Launch>,
     issues_focus: FocusHandle,
     new_focus: FocusHandle,
     /// Keeps the selected tab in the part of the strip that is not covered by controls.
     tab_scroll: ScrollHandle,
+    /// The highlight sliding between tabs and the main column's fade (`tab_motion`).
+    tab_motion: tab_motion::TabMotion,
     /// A tab being dragged along the strip (`tab_drag`).
     tab_drags: tab_drag::TabDrags,
     /// The inputs that change the tab strip's available width.
@@ -306,8 +311,6 @@ pub struct Workspace {
     next_loose: usize,
     /// The last project was removed: the window shows what to do first, with no tabs.
     welcome: bool,
-    /// The project being entered was just added, so its first tab is what Settings, General says.
-    just_added: bool,
     /// The command palette and the history sheet, one at a time, and the past sessions both search.
     palette: Option<palette::Palette>,
     sheet: Option<history::Sheet>,
@@ -495,9 +498,11 @@ impl Workspace {
             next_pane: 0,
             issues,
             parts: None,
+            launch: cx.new(ui::launch::Launch::new),
             issues_focus: cx.focus_handle().tab_stop(true),
             new_focus: cx.focus_handle().tab_stop(true),
             tab_scroll: ScrollHandle::new(),
+            tab_motion: Default::default(),
             tab_drags: Default::default(),
             tab_layout: None,
             aside: false,
@@ -530,7 +535,6 @@ impl Workspace {
             loose_last: None,
             next_loose: 0,
             welcome: false,
-            just_added: false,
             palette: None,
             sheet: None,
             sessions,
@@ -740,7 +744,7 @@ impl Workspace {
             quick_terminal: settings.quick_terminal.unwrap_or(prefs.quick_terminal),
             editor: settings.editor.clone(),
             new_tab: settings.new_tab.clone().unwrap_or(prefs.new_tab),
-            new_project_page: settings.new_project_opens.as_deref() == Some("project"),
+            project_opens: settings.new_project_opens.clone().unwrap_or(prefs.project_opens),
             // Off unless turned on, as the desktop's `saved.agentsRunCommands === true`.
             agents_run_commands: settings.agents_run_commands == Some(true),
             agents_message: settings.agents_message == Some(true),
@@ -825,7 +829,8 @@ impl Workspace {
 
 impl Workspace {
     /// The title bar with the tabs, drawn as a piece of its own (`parts`).
-    fn title_bar_part(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let highlight = self.tab_highlight(window, cx);
         let mut tabs: Vec<(Active, AnyElement)> = self
             .terminals
             .iter()
@@ -886,7 +891,9 @@ impl Workspace {
         if self.welcome {
             tabs.clear();
         }
-        let tabs = self.tab_strip(tabs);
+        let mut tabs = self.tab_strip(tabs);
+        // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
+        tabs.extend(highlight);
         self.title_bar(tabs, cx)
     }
 
@@ -1001,12 +1008,13 @@ impl Workspace {
                             .h_full()
                             // The terminal filling the area stands in for the tab, so the tab is out of sight, not just
                             // under it: laid out at its size, but not painted or clickable.
-                            .child(
+                            .child(self.fade_in(
                                 div()
                                     .size_full()
                                     .when(self.loose_page().is_some(), |tab| tab.invisible())
                                     .child(body),
-                            )
+                                cx,
+                            ))
                             // The terminals floating over the tab draw at this slot in the window's quick layer, over
                             // the panes' terminals (`render`).
                             .child(
@@ -1442,6 +1450,7 @@ impl Render for Workspace {
             .children(over.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
             .child(lift(self.plugin_drop_layer(cx)))
             .child(deferred(crate::ui::tooltip_exit()).with_priority(10))
+            .child(deferred(self.launch.clone()).with_priority(20))
             // Last: hands the spinners this draw shows to what turns them over the window's drawing, once every
             // overlay above has its place.
             .child(ui::spinner_sync(window))

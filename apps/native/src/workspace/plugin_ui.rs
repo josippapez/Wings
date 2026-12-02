@@ -730,9 +730,47 @@ impl Workspace {
                 .child("Keep in bar")
                 .into_any_element(),
         );
+        // The pinned ones first, in the bar's order, each with arrows that move it along the bar (up is left).
+        let pinned: Vec<&String> = self.plugin_ui.pinned.iter().filter(|key| all.iter().any(|(at, _)| at == *key)).collect();
+        let mut all = all;
+        all.sort_by_key(|(key, _)| pinned.iter().position(|kept| *kept == key).unwrap_or(usize::MAX));
+        let last = pinned.len().saturating_sub(1);
         items.extend(all.into_iter().map(|(key, title)| {
-            let checked = self.plugin_ui.pinned.contains(&key);
-            ui::select_item(SharedString::from(format!("keep-{key}")), title, checked)
+            let place = pinned.iter().position(|kept| **kept == key);
+            let checked = place.is_some();
+            let arrow = |glyph: Icon, label: &str, by: isize, shown: bool| {
+                let key = key.clone();
+                div().size(px(28.0)).flex_none().when(shown, |room| {
+                    room.child(
+                        ui::icon_button(SharedString::from(format!("keep-{label}-{key}")), glyph, format!("{label} {title}"), ButtonSize::Sm)
+                            .children(ui::spot({
+                                let key = key.clone();
+                                move || format!("keep-move:{by}:{key}")
+                            }))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.move_pin(&key, by, cx);
+                            })),
+                    )
+                })
+            };
+            let arrows = place.map(|at| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .child(arrow(Icon::ArrowUp, "Move up", -1, at > 0))
+                    .child(arrow(Icon::ArrowDown, "Move down", 1, at < last))
+            });
+            // The arrows sit between the title and the check, so the checks line up.
+            let content = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                .children(arrows)
+                .into_any_element();
+            ui::select_row(SharedString::from(format!("keep-{key}")).into(), title.clone().into(), content, checked)
                 .role(Role::MenuItemCheckBox)
                 .aria_toggled(if checked {
                     gpui::Toggled::True
@@ -788,6 +826,30 @@ impl Workspace {
             }
             None => pinned.push(key.to_owned()),
         }
+        self.save(cx);
+        cx.notify_workspace();
+    }
+
+    /// The first three plugin buttons pinned and the bar's menu open, for screenshots of "Keep in bar".
+    #[cfg(feature = "test-support")]
+    pub fn sample_pinned_menu(&mut self, cx: &mut Context<Self>) {
+        self.plugin_ui.pinned = self.bar_buttons().iter().take(3).map(BarButton::key).collect();
+        self.plugin_ui.buttons_menu = true;
+        cx.notify_workspace();
+    }
+
+    /// Moves a pinned button `by` places along the bar, among the pinned ones still installed.
+    pub(super) fn move_pin(&mut self, key: &str, by: isize, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self.bar_buttons().iter().map(BarButton::key).collect();
+        let pinned = &mut self.plugin_ui.pinned;
+        let shown: Vec<usize> = (0..pinned.len()).filter(|at| keys.contains(&pinned[*at])).collect();
+        let Some(here) = shown.iter().position(|at| pinned[*at] == key) else {
+            return;
+        };
+        let Some(&there) = here.checked_add_signed(by).and_then(|to| shown.get(to)) else {
+            return;
+        };
+        pinned.swap(shown[here], there);
         self.save(cx);
         cx.notify_workspace();
     }
@@ -1783,5 +1845,32 @@ mod bar_tests {
             assert_eq!(w.sidebar_buttons(usize::MAX, false, cx).len(), 1, "Side only, not Helper");
             assert!(w.open_sidebar_from_plugin("chat", "helper", cx));
         });
+    }
+
+    /// The arrows by a pinned button in "Keep in bar" move it along the bar, and keep it pinned.
+    #[test]
+    fn the_keep_in_bar_arrows_reorder_the_pinned_buttons() {
+        let data = Data::temp();
+        for name in ["a", "b", "c"] {
+            let views = json!([{ "id": "v", "title": name.to_uppercase(), "page": "dist/v.html", "opens": ["tab"] }]);
+            data.install_script(name, json!({ "contributes": { "views": views } }), &idle("main"),
+                &[("v", &idle("page"))], &format!("{name}-scope"));
+        }
+        let (_app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+        window.update(|w, _, cx| {
+            for key in ["a:v", "b:v", "c:v"] {
+                w.toggle_pin(key, cx);
+            }
+            w.plugin_ui.buttons_menu = true;
+        });
+        window.draw();
+        assert!(crate::ui::spot_at("keep-move:-1:a:v").is_none(), "the first can't move up");
+        let down = crate::ui::spot_at("keep-move:1:a:v").expect("A's down arrow").center();
+        window.simulate_click(down, gpui::MouseButton::Left);
+        window.draw();
+        window.read(|w, _| assert_eq!(w.plugin_ui.pinned, ["b:v", "a:v", "c:v"]));
+        let up = crate::ui::spot_at("keep-move:-1:c:v").expect("C's up arrow").center();
+        window.simulate_click(up, gpui::MouseButton::Left);
+        window.read(|w, _| assert_eq!(w.plugin_ui.pinned, ["b:v", "c:v", "a:v"]));
     }
 }

@@ -780,3 +780,61 @@ pub(super) fn sidebar_sessions(cx: &mut VisualTestAppContext, base: &Config, out
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }
+
+/// `-- <out-dir> sections`: a project's plugin sections folded to their first row and a count, then one opened.
+pub(super) fn sections(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let main = fake::script("main", || {
+        |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            let Hear::Deliver("projects", _, text) = hear else { return };
+            let projects: serde_json::Value = serde_json::from_str(text).unwrap();
+            let lists: [(&str, &[&str]); 3] = [
+                ("chats", &["Analyzing query performance", "Permission matrix", "Export columns", "Filters and sort"]),
+                ("issues", &["Search terms", "Add customer filter", "Retry failed payment"]),
+                ("pulls", &["Search and export", "List: add filter"]),
+            ];
+            for project in projects.as_array().into_iter().flatten() {
+                for (section, labels) in lists {
+                    let rows: Vec<_> = labels
+                        .iter()
+                        .enumerate()
+                        .map(|(n, label)| serde_json::json!({ "id": format!("{section}{n}"), "label": label, "open": { "view": "board" } }))
+                        .collect();
+                    cx.call(
+                        "setProjectSection",
+                        serde_json::json!({ "projectId": project["id"], "sectionId": section, "rows": rows }),
+                    );
+                }
+            }
+        }
+    });
+    let data = Data::temp();
+    data.install_script(
+        "lists",
+        serde_json::json!({ "contributes": {
+            "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+            "projectSections": [
+                { "id": "chats", "title": "Chats", "all": "board" },
+                { "id": "issues", "title": "Issues", "all": "board" },
+                { "id": "pulls", "title": "Pull requests", "all": "board" },
+            ],
+        } }),
+        &main,
+        &[("board", &fake::idle("page"))],
+        "shot",
+    );
+    for width in [1000.0, 640.0] {
+        let mut config = base.clone();
+        config.plugins = Some(data.paths());
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        settle(cx, window, Duration::from_secs(3));
+        save(cx, window, &out.join(format!("sections-folded-{width}.png")));
+        click(cx, window, spot("section-toggle:lists:issues"));
+        wait(cx, window, Duration::from_millis(300));
+        save(cx, window, &out.join(format!("sections-open-{width}.png")));
+    }
+}

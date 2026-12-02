@@ -339,6 +339,11 @@ pub(crate) fn clock(cx: &App) -> Duration {
     now.saturating_duration_since(*ORIGIN.get_or_init(|| now))
 }
 
+/// The moment `at` into the clock: for a `motion::Transition` stepped by a live slot, whose draw is told the clock.
+pub(crate) fn instant(at: Duration) -> Instant {
+    *ORIGIN.get_or_init(Instant::now) + at
+}
+
 /// Seconds on the clock, and a draw again of the view being drawn at the next multiple of `every` on it: for something
 /// that moves in that view. In a page or a piece, use a live slot instead. Whether it should move at all (Reduce motion,
 /// a window behind others) is the caller's to say.

@@ -12,8 +12,7 @@ use crate::{
 
 use super::{Parked, Workspace, editor::EditorForm};
 
-/// The desktop's `--sidebar-accent` behind the shown project, and `--sidebar-foreground`.
-pub(super) const SIDEBAR_ACCENT: u32 = 0xffffff14;
+/// The desktop's `--sidebar-foreground`.
 pub(super) const SIDEBAR_FOREGROUND: u32 = 0xe4e0da;
 
 /// The project bar's height, which the right sidebar's header matches.
@@ -139,19 +138,28 @@ impl Workspace {
         if let Some(right) = restored.as_ref().and_then(|project| project.right.as_deref()) {
             self.apply_right(super::right_stack::Stack::from_saved(right), cx);
         }
-        let just_added = std::mem::take(&mut self.just_added);
         match restored {
             Some(project) if !(project.tabs.is_empty() && project.plugin_tabs.is_empty()) => {
                 self.restore(project, window, cx)
             }
-            _ if just_added && self.prefs.new_project_page && self.project_info.is_some() => {
-                self.open_project_page(self.config.project.clone(), window, cx)
-            }
-            _ => self.new_terminal(window, cx),
+            _ => self.first_tab(window, cx),
         }
         #[cfg(unix)]
         self.adopt_orphans(window, cx);
         self.open_tasks_board(cx);
+    }
+
+    /// A project with no tabs open: what Settings, General says projects open with. A page that is gone opens a terminal.
+    pub(super) fn first_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.project_opens == "project" && self.project_info.is_some() {
+            return self.open_project_page(self.config.project.clone(), window, cx);
+        }
+        if let Some((plugin, view)) = self.prefs.project_opens.clone().split_once(':')
+            && self.open_plugin_view(plugin, view, None, window, cx)
+        {
+            return;
+        }
+        self.new_terminal(window, cx);
     }
 
     /// The Issues plugin's board, as the Issues tab, when Issues is open and the board isn't yet.
@@ -315,6 +323,7 @@ impl Workspace {
     /// Puts the project on screen away and brings `path` in as it was left: its parked tabs, or the ones it restores or
     /// opens when it wasn't entered yet.
     fn take_in(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_fade(cx);
         self.park_shown();
         self.config.project = path.clone();
         match self.parked.remove(&path) {
@@ -333,6 +342,8 @@ impl Workspace {
             }
             None => self.enter_project(window, cx),
         }
+        // Another project's tab isn't one the highlight slides from.
+        self.clear_tab_slide();
     }
 
     /// Puts the project on screen away with its tabs and shells, for when it comes back.

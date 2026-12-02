@@ -2,6 +2,18 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.156 · 2026-12-02
+
+- **Switching tabs and projects moves**: the tab highlight slides to the tab you picked, and the content fades in. Reduce motion turns both off.
+- **Wings opens with its logo**: the gold cursor draws its wings, then lifts off the window, once per launch.
+- **Projects can open with Claude chat**: Settings, General, "Projects open with" takes Terminal, Project page or a plugin page, for any project that opens with no tabs.
+- **Pinned plugin buttons can be reordered**: arrows by each pinned one in the bar's "…" menu move it along the bar.
+- **Indexing past sessions fills the Settings row again**, with a count like 310/929 beside its shortcut while it runs.
+- **Project sections start folded** to their first row and a count, so one project's lists don't push the next off the sidebar.
+- **A shell at its prompt is named after its folder**, not "zsh".
+- **Gauges wait empty while their number loads**, then grow to it (Claude chat 0.68.0's usage rows show at once).
+- **Claude chat 0.68.0**: a turn's calls and the thoughts between them fold into one line, Copy sits under the turn's answer only, plugins' status lines move to the header, "No checks" is no longer green, and the folder and branch leave the tab's title.
+
 ## 0.2.155 · 2026-12-02
 
 - **Opening Effort in the chat's model menu no longer opens More models**: each folding row of a menu opens on its own.

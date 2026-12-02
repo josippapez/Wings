@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use gpui::{AnyElement, App, Context, Subscription, Task, TextStyle, Window, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, App, Context, Subscription, Task, TextStyle, Window, div, prelude::*, px, relative, rgb, rgba, SharedString};
 use wings_agents::semantic::{Progress, Semantic, State, Status};
 use wings_spaces::claude_accounts;
 
@@ -65,7 +65,7 @@ impl Workspace {
         self.redraw_sidebar(cx);
     }
 
-    /// The fill of the sidebar's Settings row while a round worth showing runs, a thin bar along its foot growing
+    /// The fill of the sidebar's Settings row while a round worth showing runs, its background filling from the left
     /// as far as the round is, and what the row's tooltip says. Its layer draws it and moves it on, so the sidebar
     /// draws only when it comes and goes.
     pub(super) fn indexing_fill(&self) -> Option<(AnyElement, impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static)> {
@@ -86,6 +86,21 @@ impl Workspace {
             label.into()
         });
         Some((fill, tooltip))
+    }
+
+    /// How many past sessions are in, as `412/929` beside the Settings row's shortcut, while a round worth showing runs.
+    /// Its room is as wide as the round's total twice, and its layer draws the count and moves it on.
+    pub(super) fn indexing_count(&self, cx: &App) -> Option<AnyElement> {
+        self.search.progress.shown()?;
+        let (_, total) = self.search.progress.counts();
+        let count = live::slot(live::Kind::Progress, "semantic-count", IndexingCount(self.search.progress.clone()));
+        Some(
+            super::sidebar::row_hint(format!("{total}/{total}"), super::sidebar::Scale::of(cx))
+                .relative()
+                .text_color(gpui::transparent_black())
+                .child(div().absolute().top_0().left_0().size_full().child(count))
+                .into_any_element(),
+        )
     }
 
     /// Settings, Agents: the switch, and what the index is doing.
@@ -139,12 +154,44 @@ fn status_line(status: &Status) -> String {
     }
 }
 
-/// The Settings row's indexing fill: a thin bar along the row's foot, as long as the share of the round done. The
-/// layer draws it over the row.
+/// The Settings row's indexing fill: its rounded background, as wide as the share of the round done. The layer draws it
+/// over the row, so it is the hover's faint white and the row's text reads through it.
 struct IndexingFill(Arc<Progress>);
+
+/// The Settings row's count of sessions in, as `412/929`, set as the row's shortcut is.
+struct IndexingCount(Arc<Progress>);
+
+impl IndexingCount {
+    fn words(&self) -> SharedString {
+        let (done, total) = self.0.counts();
+        format!("{done}/{total}").into()
+    }
+}
+
+impl live::Draw for IndexingCount {
+    fn pace(&self, _: &Window, _: &App) -> Option<Duration> {
+        self.0.shown().map(|_| STEP)
+    }
+
+    fn draw(&self, _: Duration, _: &TextStyle, _: &Window, _: &App) -> AnyElement {
+        #[cfg(test)]
+        COUNTED.with_borrow_mut(|counted| *counted = self.words().to_string());
+        // The row's shortcut is the muted colour at 0.6; its room is see-through, so the colour is set here.
+        let color: gpui::Hsla = rgb(theme::muted_foreground()).into();
+        div().size_full().text_right().text_color(color.opacity(0.6)).child(self.words()).into_any_element()
+    }
+
+    fn width(&self, _: Duration, style: &TextStyle, window: &Window, _: &App) -> Option<gpui::Pixels> {
+        let words = self.words();
+        let run = style.to_run(words.len());
+        Some(window.text_system().shape_line(words, style.font_size.to_pixels(window.rem_size()), &[run], None).width)
+    }
+}
 
 #[cfg(test)]
 thread_local! {
+    /// What the count beside the Settings row's shortcut said last.
+    static COUNTED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// How many times the fill was drawn, and the share it showed last.
     static DRAWN: std::cell::Cell<(usize, f32)> = const { std::cell::Cell::new((0, 0.0)) };
     /// What the Settings row's tooltip said each time it showed.
@@ -160,15 +207,13 @@ impl live::Draw for IndexingFill {
         let share = self.0.shown().unwrap_or(1.0);
         #[cfg(test)]
         DRAWN.with(|drawn| drawn.set((drawn.get().0 + 1, share)));
-        // A thin bar along the foot of the row, as long as the share done: progress, not a hover.
+        // A clip as wide as the share over the row's whole rounded shape, so the front edge is straight.
         div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .px(px(10.0))
-            .pb(px(3.0))
-            .child(div().h(px(2.0)).w(relative(share)).rounded_full().bg(rgb(theme::working())))
+            .h_full()
+            .w(relative(share))
+            .overflow_hidden()
+            .children(crate::ui::cutoff::clips_on_purpose())
+            .child(div().h_full().w(relative(1.0 / share.max(0.001))).rounded(px(theme::RADIUS)).bg(rgba(theme::hover())))
             .into_any_element()
     }
 }
@@ -188,6 +233,7 @@ mod tests {
         window.update(|w, _, cx| w.show_semantic_progress(100, 929, cx));
         window.draw();
         assert!(live::placed("semantic-indexing").is_some(), "the fill is on Settings");
+        assert!(live::placed("semantic-count").is_some(), "the count is beside the shortcut");
         let (before, (fills, _)) = (sidebar(&window), DRAWN.with(|d| d.get()));
         let progress = window.read(|w, _| w.search.progress.clone());
         for done in 101..=110 {
@@ -203,6 +249,7 @@ mod tests {
         assert_eq!(sidebar(&window), before, "the sidebar kept its drawing through ten steps");
         assert!(drawn - fills >= 9, "the layer drew the fill {} times in ten steps", drawn - fills);
         assert!((share - 110.0 / 929.0).abs() < 1e-6, "it shows how far it is now");
+        assert_eq!(COUNTED.with_borrow(|counted| counted.clone()), "110/929", "the count moved on in its layer");
 
         // Done: the fill goes, which draws the sidebar once.
         progress.set(State::Ready, 929, 929);
@@ -210,6 +257,7 @@ mod tests {
         window.draw();
         assert_eq!(sidebar(&window), before + 1);
         assert!(window.read(|w, _| w.indexing_fill().is_none()));
+        assert!(window.read(|w, cx| w.indexing_count(cx).is_none()), "the count goes with it");
     }
 
     #[test]

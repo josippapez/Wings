@@ -130,7 +130,7 @@ fn spring_rate() -> f64 {
 /// change of course before it ends starts a new one from the value it has reached, and one that turns back to where it
 /// came from is shortened by how far it got, as the CSS Transitions spec's "reversing shortening factor" does, so a
 /// sidebar toggled mid-slide turns around where it is rather than jumping to an edge.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
     from: f32,
     to: f32,
@@ -186,6 +186,11 @@ impl Transition {
         self.to
     }
 
+    /// It has reached its target by `now`.
+    pub fn done(&self, now: Instant) -> bool {
+        self.progress(now) >= 1.0
+    }
+
     pub fn duration(&self) -> Duration {
         self.duration
     }
@@ -226,6 +231,12 @@ impl Transition {
             shortening: 1.0,
         }
     }
+}
+
+/// How far `at` is through the stage of a timeline from `from` to `to` in, 0 before it and 1 after: for something that
+/// plays several moves on one clock, each in its own stage, as the window opening on launch does (`ui::launch`).
+pub fn stage(at: Duration, from: Duration, to: Duration) -> f32 {
+    (at.saturating_sub(from).as_secs_f32() / to.saturating_sub(from).as_secs_f32()).clamp(0.0, 1.0)
 }
 
 /// The docked sidebar's slide: the share of its width it takes, a `flex-grow 320ms` transition along the slide's

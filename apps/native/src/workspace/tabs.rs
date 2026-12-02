@@ -21,6 +21,30 @@ use super::{Active, TerminalTab, Workspace, context_menu::MenuTarget, shortcut_l
 const SELECTED_TAB: u32 = 0xffffff12;
 /// The close button's `top-1 right-1`, measured inside the tab's 1px border.
 const CLOSE_INSET: f32 = 3.0;
+/// The widest a tab grows for a long name, which it then cuts short.
+const TAB_MAX: f32 = 220.0;
+
+/// The look of the tab shown: a raised pill, which the sliding highlight (`tab_motion`) draws too.
+pub(super) fn raised<E: Styled>(tab: E) -> E {
+    tab.bg(rgba(SELECTED_TAB))
+        .border_color(rgba(theme::hairline_strong()))
+        .shadow(vec![
+            BoxShadow {
+                color: hsla(0.0, 0.0, 1.0, 0.06),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: true,
+            },
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.25),
+                offset: point(px(0.0), px(1.0)),
+                blur_radius: px(3.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ])
+}
 
 impl Workspace {
     pub fn active(&self) -> Active {
@@ -120,6 +144,9 @@ impl Workspace {
             return;
         }
         let moved = self.active != active;
+        if moved {
+            self.begin_tab_motion(cx);
+        }
         self.active = active;
         match active {
             Active::Plugin(tab) => self.see_agent(super::sidebar::AgentKey::Tab(tab)),
@@ -394,7 +421,7 @@ impl Workspace {
             .position(|tab| *tab == active)
             .filter(|index| *index < 9)
             .map(|index| shortcut_label(&(index + 1).to_string(), false).into());
-        // The desktop's tab: equal widths, and a raised pill for the one shown.
+        // Each tab as wide as its name, up to `TAB_MAX`, and a raised pill for the one shown.
         div()
             .id(id)
             .group(group)
@@ -409,7 +436,8 @@ impl Workspace {
             )
             .aria_selected(selected)
             .track_focus(focus)
-            .flex_1()
+            .flex_initial()
+            .max_w(px(TAB_MAX))
             // Tabs shrink to 100 before the strip scrolls: at 144, five in a 1000 point window cut the first to a letter.
             // The split map and the running dot don't shrink, so they add their room: the title keeps its own.
             .min_w(px(
@@ -434,26 +462,8 @@ impl Workspace {
             } else {
                 theme::muted_foreground()
             }))
-            .when(selected, |tab| {
-                tab.bg(rgba(SELECTED_TAB))
-                    .border_color(rgba(theme::hairline_strong()))
-                    .shadow(vec![
-                        BoxShadow {
-                            color: hsla(0.0, 0.0, 1.0, 0.06),
-                            offset: point(px(0.0), px(1.0)),
-                            blur_radius: px(0.0),
-                            spread_radius: px(0.0),
-                            inset: true,
-                        },
-                        BoxShadow {
-                            color: hsla(0.0, 0.0, 0.0, 0.25),
-                            offset: point(px(0.0), px(1.0)),
-                            blur_radius: px(3.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        },
-                    ])
-            })
+            // While the highlight slides to it (`tab_motion`), the highlight is the raised look.
+            .when(selected && !self.tab_motion.highlighted, raised)
             .when(!selected, |tab| {
                 tab.hover(|style| {
                     style

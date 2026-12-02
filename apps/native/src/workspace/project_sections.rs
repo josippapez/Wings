@@ -2,7 +2,8 @@
 //! list, a row for each item, as `apps/desktop/src/components/project-sections.tsx` and `lib/project-sections.ts` draw
 //! them. A click on a row opens the view it names, as a tab of that project.
 //!
-//! Not kept from one launch to the next: which sections are collapsed (the desktop saves that in its workspace file).
+//! A section starts folded to its first row and a count, so one project's lists don't push the next project off the
+//! sidebar; a click on its name opens it. Not kept from one launch to the next: which sections are open.
 
 use crate::workspace::NotifyWorkspace;
 use std::{
@@ -43,7 +44,8 @@ pub(super) fn section_key(plugin: &str, section: &str) -> String {
 pub(super) struct Sections {
     /// By project folder, then `plugin:section`. A section with no rows isn't kept.
     rows: HashMap<(PathBuf, String), Vec<SectionRow>>,
-    collapsed: HashSet<(PathBuf, String)>,
+    /// Sections opened past their first row.
+    opened: HashSet<(PathBuf, String)>,
     /// Sections whose whole list is showing.
     expanded: HashSet<(PathBuf, String)>,
     /// The sort each section's plugin last confirmed, by `plugin:section`, for every project.
@@ -231,15 +233,16 @@ impl Workspace {
                             rows.push(self.sidebar_row(next, cx));
                         }
                     }
-                    elements.push(div()
+                    // The same raised chip as the selected tab, so the two say "you are here" alike.
+                    let card = div()
                         .relative().flex_none().flex().flex_col().gap(px(1.0))
-                        .rounded(px(theme::RADIUS))
-                        .bg(rgba(super::project::SIDEBAR_ACCENT))
+                        .rounded(px(theme::RADIUS));
+                    elements.push(super::tabs::raised(card)
                         .children(ui::spot(|| "current-project-card".into()))
                         .children(rows)
                         .child(div().absolute().top_0().left_0().size_full()
                             .rounded(px(theme::RADIUS))
-                            .border_1().border_color(rgba(super::HAIRLINE)))
+                            .border_1().border_color(rgba(theme::hairline_strong())))
                         .into_any_element());
                 }
                 ListItem::Row(index) => elements.push(self.sidebar_row(index, cx)),
@@ -382,10 +385,12 @@ impl Workspace {
     ) -> AnyElement {
         let scale = Scale::of(cx);
         let at = (project.to_path_buf(), group.key.clone());
-        let open = !self.sections.collapsed.contains(&at);
+        let open = self.sections.opened.contains(&at);
         let all = self.sections.expanded.contains(&at);
         let nested = nest(&group.rows);
-        let shown = if all {
+        let shown = if !open {
+            nested.len().min(1)
+        } else if all {
             nested.len()
         } else {
             nested.len().min(ROWS_SHOWN)
@@ -401,19 +406,16 @@ impl Workspace {
         let toggle = {
             let at = at.clone();
             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if !this.sections.collapsed.remove(&at) {
-                    this.sections.collapsed.insert(at.clone());
+                if !this.sections.opened.remove(&at) {
+                    this.sections.opened.insert(at.clone());
                 }
                 cx.notify_workspace();
             })
         };
         let chevron = div()
             .flex_none()
-            .when(open, |chevron| {
-                chevron
-                    .opacity(0.0)
-                    .group_hover(hover.clone(), |style| style.opacity(1.0))
-            })
+            .opacity(0.0)
+            .group_hover(hover.clone(), |style| style.opacity(1.0))
             .child(icon(
                 if open {
                     Icon::ChevronDown
@@ -447,7 +449,12 @@ impl Workspace {
                     .focusable()
                     .focus_visible(|style| style.bg(rgba(theme::hover())))
                     .on_click(toggle)
+                    .children(ui::spot({
+                        let key = group.key.clone();
+                        move || format!("section-toggle:{key}")
+                    }))
                     .child(div().truncate().child(group.title.clone()))
+                    .child(div().flex_none().text_color(rgb(theme::muted_foreground())).opacity(0.7).child(count.to_string()))
                     .child(chevron),
             )
             .when(!group.sorts.is_empty(), |header| {
@@ -493,12 +500,12 @@ impl Workspace {
                         .child("All"),
                 )
             });
-        let rows = open.then(|| {
+        let rows = {
             let mut list = div().flex().flex_col();
             for &(index, depth) in &nested[..shown] {
                 list = list.child(self.section_row(project, &group, index, depth, &id, cx));
             }
-            if hidden > 0 || (all && nested.len() > ROWS_SHOWN) {
+            if open && (hidden > 0 || (all && nested.len() > ROWS_SHOWN)) {
                 let at = at.clone();
                 list = list.child(
                     div()
@@ -532,13 +539,13 @@ impl Workspace {
                 );
             }
             list
-        });
+        };
         div()
             .id(id)
             .role(Role::Group)
             .aria_label(group.title.clone())
             .child(header)
-            .children(rows)
+            .child(rows)
             .into_any_element()
     }
 

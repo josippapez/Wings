@@ -114,6 +114,7 @@ fn run() -> Result<(), String> {
             })
             .detach();
 
+            wings_native::ui::launch::play_in_next_window(cx);
             let restored = wings_native::window_state::restore(config.state.as_deref(), cx);
             let window = cx.open_window(
                 WindowOptions {

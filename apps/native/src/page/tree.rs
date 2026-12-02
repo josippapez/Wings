@@ -1426,6 +1426,8 @@ pub struct Gauge {
     /// Where the bar turns warn and danger.
     pub levels: Option<(f64, f64)>,
     pub note: Vec<Node>,
+    /// Its number is still to come: the bar waits empty.
+    pub loading: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2562,6 +2564,7 @@ impl Walk {
                     percent: number(&props, "percent").unwrap_or(0.0).clamp(0.0, 100.0),
                     levels: levels(&props),
                     note: slots.take("note"),
+                    loading: on("loading"),
                 })
             }
             "Meter" => Node::Meter(Meter {

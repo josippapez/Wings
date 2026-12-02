@@ -2,7 +2,7 @@
 
 use super::{
     sound::{SoundId, SoundSettings},
-    tests::{open_config, open_with, press, state},
+    tests::{open_config, open_with, press},
     *,
 };
 use crate::{
@@ -49,7 +49,7 @@ fn the_new_settings_are_saved_and_come_back() {
                     prefs.quick_terminal = false;
                     prefs.editor = Some("zed".into());
                     prefs.new_tab = "project".into();
-                    prefs.new_project_page = true;
+                    prefs.project_opens = "project".into();
                     prefs.agents_run_commands = true;
                     prefs.agents_message = true;
                     prefs.agent_terminals_open = agent_terminals::Opens::Float;
@@ -96,7 +96,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 quick_terminal: false,
                 editor: Some("zed".into()),
                 new_tab: "project".into(),
-                new_project_page: true,
+                project_opens: "project".into(),
                 agents_run_commands: true,
                 agents_message: true,
                 agent_terminals_open: agent_terminals::Opens::Float,
@@ -328,7 +328,7 @@ fn ctrl_backquote_shows_and_hides_the_quick_terminal_with_its_shell_still_runnin
 }
 
 #[test]
-fn the_new_tab_button_and_a_new_project_open_what_settings_say() {
+fn the_new_tab_button_and_a_project_with_no_tabs_open_what_settings_say() {
     let dir = std::env::temp_dir().join(format!("wings-native-new-tab-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let other = dir.join("other");
@@ -341,13 +341,18 @@ fn the_new_tab_button_and_a_new_project_open_what_settings_say() {
         w.new_tab_button(window, cx);
         assert_eq!(w.active, Active::Project);
 
-        w.set_prefs(|prefs| prefs.new_project_page = true, cx);
-        w.just_added = true;
+        w.set_prefs(|prefs| prefs.project_opens = "project".into(), cx);
         w.switch_project(other.clone(), window, cx);
         assert_eq!(w.active, Active::Project);
         assert!(w.terminals.is_empty());
+
+        // A plugin page that is gone opens a terminal.
+        let third = dir.join("third");
+        std::fs::create_dir_all(&third).unwrap();
+        w.set_prefs(|prefs| prefs.project_opens = "gone:chat".into(), cx);
+        w.switch_project(third, window, cx);
+        assert!(matches!(w.active, Active::Terminal(_)));
     });
-    assert_eq!(state(&window).1, Active::Project);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

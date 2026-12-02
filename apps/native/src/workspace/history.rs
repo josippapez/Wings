@@ -52,7 +52,7 @@ const OPENCODE_POLL: Duration = Duration::from_secs(1);
 const COPIED: Duration = Duration::from_millis(1500);
 const DAY: u64 = 86_400_000;
 /// Programs that sit at a prompt, which a typed command reaches (the desktop's `isShellCommand`).
-const SHELLS: [&str; 11] = [
+pub(super) const SHELLS: [&str; 11] = [
     "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh",
 ];
 

@@ -375,14 +375,22 @@ impl PageView {
                 .children(self.nodes(&bar.children, cx))
                 .into_any_element(),
             Node::Split(split) => self.split(split, cx),
-            Node::Gauge(gauge) => ui::gauge(
-                ElementId::NamedInteger("page-gauge".into(), gauge.id),
-                gauge.label.clone(),
-                gauge.percent,
-                level_color(gauge.level()),
-                (!gauge.note.is_empty()).then(|| self.inline(&gauge.note, cx)),
-            )
-            .into_any_element(),
+            Node::Gauge(gauge) => {
+                let key: gpui::SharedString = format!("{}:{}", cx.entity_id(), gauge.label).into();
+                let percent = (!gauge.loading).then_some(gauge.percent);
+                let motion = ui::gauge::track(&key, percent, ui::live::instant(ui::live::clock(cx)));
+                ui::gauge(
+                    ElementId::NamedInteger("page-gauge".into(), gauge.id),
+                    key,
+                    gauge.label.clone(),
+                    percent,
+                    motion,
+                    self.spin_in_layer.get(),
+                    level_color(gauge.level()),
+                    (!gauge.note.is_empty()).then(|| self.inline(&gauge.note, cx)),
+                )
+                .into_any_element()
+            }
             Node::Meter(meter) => board_view::meter(meter),
             Node::Board(board) => self.board(board, false, cx),
             Node::BoardRow(row) => self.board_row(&row.children, cx),

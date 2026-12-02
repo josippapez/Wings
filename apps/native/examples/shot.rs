@@ -434,6 +434,42 @@ fn scenes() {
         }
         return;
     }
+    // `-- <out-dir> launch` renders frames of the window opening as Wings launches (`ui::launch`).
+    if std::env::args().nth(2).as_deref() == Some("launch") {
+        let config = config.clone();
+        cx.update(wings_native::ui::launch::play_in_next_window);
+        let handle = cx
+            .open_offscreen_window(size(px(1000.0), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open launch fixture");
+        let window: AnyWindowHandle = handle.into();
+        let mut at = 0;
+        for frame in [100, 450, 700, 900, 1000, 1100, 1400] {
+            wait(&mut cx, window, Duration::from_millis(frame - at));
+            at = frame;
+            save(&mut cx, window, &out.join(format!("launch-{frame}ms.png")));
+        }
+        return;
+    }
+    // `-- <out-dir> pins` renders only the project bar's plugin menu with three buttons kept in the bar.
+    if std::env::args().nth(2).as_deref() == Some("pins") {
+        for width in [1000.0, 640.0] {
+            let config = config.clone();
+            let handle = cx
+                .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                    cx.new(|cx| Workspace::new(config, window, cx))
+                })
+                .expect("open pins fixture");
+            let window: AnyWindowHandle = handle.into();
+            settle(&mut cx, window, Duration::from_secs(2));
+            let _ = handle.update(&mut cx, |workspace, _, cx| workspace.sample_pinned_menu(cx));
+            wait(&mut cx, window, Duration::from_millis(300));
+            save(&mut cx, window, &out.join(format!("pins-{width}.png")));
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+        }
+        return;
+    }
     // `-- <out-dir> semantic` renders the Settings row filling while past sessions are indexed (a third in, nearly done,
     // pointed at with its tooltip), and the index's switch in Settings, Agents.
     if std::env::args().nth(2).as_deref() == Some("semantic") {
@@ -480,6 +516,9 @@ fn scenes() {
         return sidebar(&mut cx, &config, &out);
     }
     // `-- <out-dir> sidebar-sessions` renders only the Sessions style of the sidebar beside the Projects style.
+    if std::env::args().nth(2).as_deref() == Some("sections") {
+        return sections(&mut cx, &config, &out);
+    }
     if std::env::args().nth(2).as_deref() == Some("sidebar-sessions") {
         return sidebar_sessions(&mut cx, &config, &out);
     }
