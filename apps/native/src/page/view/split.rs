@@ -232,6 +232,8 @@ impl PageView {
         // under them, at the raised card's radius, keeps that text out, and the pointer with it. It is the dialogs' and
         // menus' lighter fill with their deep soft shadow, so the pane stands off the page as they do: on the page's own
         // colour only its light edge told it apart, which read as an outline.
+        // Pills under the cards float on their own, each on its own opaque base, not on the cards' layer.
+        let (alone, backed): (Vec<Node>, Vec<Node>) = split.end.iter().cloned().partition(pills_only);
         let under = div()
             .id(ElementId::NamedInteger("page-split-float-under".into(), id))
             .flex()
@@ -247,8 +249,18 @@ impl PageView {
                 spread_radius: px(0.0),
                 inset: false,
             }])
+            .children(ui::spot(move || format!("page-split-float-under-{id}")))
             .child(ui::bounds_into(over))
-            .children(self.nodes(&split.end, cx));
-        container.child(pane.child(under)).into_any_element()
+            .children(self.nodes(&backed, cx));
+        container.child(pane.child(under).children(self.nodes(&alone, cx))).into_any_element()
+    }
+}
+
+/// A pill card, or a row of nothing but pill cards.
+fn pills_only(node: &Node) -> bool {
+    match node {
+        Node::Card(card) => card.pill,
+        Node::Row(row) => !row.children.is_empty() && row.children.iter().all(pills_only),
+        _ => false,
     }
 }

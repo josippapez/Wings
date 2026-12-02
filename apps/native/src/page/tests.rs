@@ -3194,6 +3194,27 @@ fn a_card_that_scrolls_in_a_floating_pane_stays_inside_the_page_and_scrolls_insi
     assert!(pressed_at(&app, &mut window, (780.0, 370.0), "Pressed 178."), "{}", window.read(|view, _| view.text()));
 }
 
+/// Pills under a floating pane's card float on their own: the pane's dark backdrop ends with the card, and the pills,
+/// each on its own base, sit below it. One backdrop under both showed as a box behind the pills.
+#[test]
+fn pills_under_a_floating_card_sit_outside_its_backdrop() {
+    let source = fake::page("page", |_| {
+        let pill = |id: usize, label: &str| json!({ "id": id, "type": "Card", "props": { "variant": "pill" }, "children": [text_node(id + 1, label)] });
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+            "props": { "defaultSize": 240, "side": "end", "float": true }, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, "Chat".into())] },
+            { "id": 5, "type": "Slot", "props": { "name": "end" }, "children": [
+                { "id": 6, "type": "Card", "props": { "variant": "raised" }, "children": [text_node(7, "Session")] },
+                { "id": 8, "type": "Row", "props": { "wrap": true }, "children": [pill(10, "Context 20%"), pill(12, "Week 86%")] }] }] }] })
+    });
+    let (app, mut window) = open_narrow(source, 900.0);
+    settle(&app, &mut window, shows("Week 86%"));
+    window.draw();
+    let under = crate::ui::spot_at("page-split-float-under-1").expect("the backdrop is drawn");
+    let pill = crate::ui::spot_at("page-pill-10").expect("the pill is drawn");
+    assert!(pill.top() >= under.bottom(), "the pill is below the backdrop: {pill:?} {under:?}");
+}
+
 /// A floating pane with `onClose` has the keyboard, and Escape in it sends `onClose`.
 #[test]
 fn escape_in_a_floating_pane_sends_its_on_close() {
