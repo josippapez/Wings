@@ -2,6 +2,16 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.150 · 2026-12-02
+
+- **Mermaid diagrams in chat** (Claude chat 0.64.0): flowcharts, sequence, class, state, ER, Gantt and pie diagrams draw as pictures, with Show source under each. One that can't be drawn shows its source.
+- **The effort picker shows the effort Claude Code uses** (Claude chat 0.64.0): it marked High as recommended for every model. Older models sit under More models.
+- **A long message folds** (Claude chat 0.64.0), with Show all to read it whole: one past 20,000 characters was cut off.
+- **Per account menus in Claude chat settings use the width they have.**
+- **A slash command that fails shows its error** (Claude chat 0.64.0), and a message another agent sent names who sent it.
+- **When Claude declines a request** (Claude chat 0.64.0), the card offers Edit prompt and Retry with another model.
+- **The working line says what Claude is writing** (Claude chat 0.64.0) while a file edit streams in.
+
 ## 0.2.149 · 2026-12-01
 
 - **Long lines in a code block scroll sideways**, with a thin bar under them: they were cut off at the block's edge. A swipe sideways no longer moves the chat up or down, and scrolling over a wide table no longer moves it sideways.
