@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.154 · 2026-12-02
+
+- **/code-review findings show as a card** (Claude chat 0.67.0), grouped by file, with Fix this one and Apply fixes.
+- **Edit a proposed change before you allow it** (Claude chat 0.67.0): Edit on a Write, Edit or Bash permission card.
+- **Option previews in Claude's questions** (Claude chat 0.67.0): the option you pick shows its preview, and you can add notes for Claude.
+- **Claude Code's usage-credits and auto mode notices** (Claude chat 0.67.0) show as cards you can answer.
+
 ## 0.2.153 · 2026-12-02
 
 - **Cmd-Shift-Enter picks Always allow** on a permission card (Claude chat 0.66.0), even with the cursor in the message box. Cmd-Shift-A from 0.65.0 selected the message box's text instead.

@@ -165,8 +165,9 @@ pub fn run(
 }
 
 /// `run` with `CLAUDE_CONFIG_DIR` set to `config_dir`, the Claude Code account the program runs under. The host picks it
-/// from an account it knows; a plugin never names the folder. `notifications` sets `CLAUDE_CODE_NOTIFICATIONS_HOST`,
-/// which makes Claude Code push a mod's notifications to its host; the host decides it, a plugin never names it.
+/// from an account it knows; a plugin never names the folder. `notifications` (a chat's Claude Code) sets
+/// `CLAUDE_CODE_NOTIFICATIONS_HOST`, which makes Claude Code push a mod's notifications to its host, and
+/// `CLAUDE_CODE_QUESTION_PREVIEW_FORMAT=markdown`; the host decides it, a plugin never names it.
 pub fn run_under(
     plugin: &Plugin,
     process: &Arc<Process>,
@@ -221,6 +222,15 @@ pub fn run_under(
 /// Set to make Claude Code push a mod's `ui.notify` to its host as a `ui_notify` line.
 pub const NOTIFICATIONS_HOST: &str = "CLAUDE_CODE_NOTIFICATIONS_HOST";
 
+/// Set to `markdown` so Claude Code offers `AskUserQuestion` options a `preview`. It reads this once as it starts, and
+/// not at all from `--settings` or a later flag setting; without it, a headless Claude Code's tool prompt has no word of previews.
+pub const QUESTION_PREVIEW_FORMAT: &str = "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT";
+
+/// What a chat's Claude Code gets from its host (`notifications`): its notifications and its question previews.
+fn chat_env(command: &mut std::process::Command) {
+    command.env(NOTIFICATIONS_HOST, "1").env(QUESTION_PREVIEW_FORMAT, "markdown");
+}
+
 /// A program `check` allows, as another process starts it for the plugin: the file, its arguments, its folder and the
 /// whole environment it would have had here.
 #[derive(Debug)]
@@ -239,7 +249,7 @@ pub fn launch(plugin: &Plugin, program: &str, args: &[String], cwd: &Path, confi
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
     if notifications {
-        command.env(NOTIFICATIONS_HOST, "1");
+        chat_env(&mut command);
     }
     let mut env: std::collections::BTreeMap<String, String> =
         std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))).collect();
@@ -266,7 +276,7 @@ fn start(plugin: &Plugin, process: &Process, program: &str, args: &[String], cwd
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
     if notifications {
-        command.env(NOTIFICATIONS_HOST, "1");
+        chat_env(&mut command);
     }
     let mut child = command.stdin(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
     let (stdout, stderr, stdin) = (child.stdout.take().unwrap(), child.stderr.take().unwrap(), child.stdin.take().unwrap());
@@ -453,10 +463,12 @@ mod tests {
     fn the_notifications_variable_is_set_only_when_the_host_asks() {
         let p = with_processes(&["cat []"]);
         let has = |on: bool| launch(&p, "cat", &[], Path::new("/tmp"), None, on).unwrap().env.iter().any(|(k, v)| k == NOTIFICATIONS_HOST && v == "1");
-        assert!(has(true));
+        let previews = |on: bool| launch(&p, "cat", &[], Path::new("/tmp"), None, on).unwrap().env.iter().any(|(k, v)| k == QUESTION_PREVIEW_FORMAT && v == "markdown");
+        assert!(has(true) && previews(true));
+        assert!(std::env::var_os(QUESTION_PREVIEW_FORMAT).is_some() || !previews(false));
         assert!(std::env::var_os(NOTIFICATIONS_HOST).is_some() || !has(false));
         let script = std::env::temp_dir().join(format!("wings-notify-{}.sh", std::process::id()));
-        std::fs::write(&script, "echo \"n:$CLAUDE_CODE_NOTIFICATIONS_HOST\"").unwrap();
+        std::fs::write(&script, "echo \"n:$CLAUDE_CODE_NOTIFICATIONS_HOST p:$CLAUDE_CODE_QUESTION_PREVIEW_FORMAT\"").unwrap();
         let script = script.to_string_lossy().into_owned();
         let p = with_processes(&[&format!("sh {script}")]);
         let heard = |on: bool| {
@@ -468,8 +480,8 @@ mod tests {
             .unwrap();
             lines
         };
-        assert_eq!(heard(true), ["n:1"]);
-        assert_eq!(heard(false), [format!("n:{}", std::env::var(NOTIFICATIONS_HOST).unwrap_or_default())]);
+        assert_eq!(heard(true), ["n:1 p:markdown"]);
+        assert_eq!(heard(false), [format!("n:{} p:{}", std::env::var(NOTIFICATIONS_HOST).unwrap_or_default(), std::env::var(QUESTION_PREVIEW_FORMAT).unwrap_or_default())]);
         std::fs::remove_file(&script).unwrap();
     }
 }
