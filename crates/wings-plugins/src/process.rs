@@ -226,9 +226,13 @@ pub const NOTIFICATIONS_HOST: &str = "CLAUDE_CODE_NOTIFICATIONS_HOST";
 /// not at all from `--settings` or a later flag setting; without it, a headless Claude Code's tool prompt has no word of previews.
 pub const QUESTION_PREVIEW_FORMAT: &str = "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT";
 
-/// What a chat's Claude Code gets from its host (`notifications`): its notifications and its question previews.
+/// Set to `1` so a headless Claude Code has its Artifact tools, which read claude.ai artifact links and publish them: without
+/// it `claude -p` leaves them out.
+pub const ARTIFACTS: &str = "CLAUDE_CODE_ARTIFACT";
+
+/// What a chat's Claude Code gets from its host (`notifications`): its notifications, its question previews and its artifacts.
 fn chat_env(command: &mut std::process::Command) {
-    command.env(NOTIFICATIONS_HOST, "1").env(QUESTION_PREVIEW_FORMAT, "markdown");
+    command.env(NOTIFICATIONS_HOST, "1").env(QUESTION_PREVIEW_FORMAT, "markdown").env(ARTIFACTS, "1");
 }
 
 /// A program `check` allows, as another process starts it for the plugin: the file, its arguments, its folder and the
@@ -464,7 +468,9 @@ mod tests {
         let p = with_processes(&["cat []"]);
         let has = |on: bool| launch(&p, "cat", &[], Path::new("/tmp"), None, on).unwrap().env.iter().any(|(k, v)| k == NOTIFICATIONS_HOST && v == "1");
         let previews = |on: bool| launch(&p, "cat", &[], Path::new("/tmp"), None, on).unwrap().env.iter().any(|(k, v)| k == QUESTION_PREVIEW_FORMAT && v == "markdown");
-        assert!(has(true) && previews(true));
+        let artifacts = |on: bool| launch(&p, "cat", &[], Path::new("/tmp"), None, on).unwrap().env.iter().any(|(k, v)| k == ARTIFACTS && v == "1");
+        assert!(has(true) && previews(true) && artifacts(true));
+        assert!(std::env::var_os(ARTIFACTS).is_some() || !artifacts(false));
         assert!(std::env::var_os(QUESTION_PREVIEW_FORMAT).is_some() || !previews(false));
         assert!(std::env::var_os(NOTIFICATIONS_HOST).is_some() || !has(false));
         let script = std::env::temp_dir().join(format!("wings-notify-{}.sh", std::process::id()));

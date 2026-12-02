@@ -141,6 +141,8 @@ const SETUP_EXECUTION_WAIT: Duration = Duration::from_secs(15 * 60);
 const CROSS_SESSION: &str = "Any Claude Code session on this computer can call this, so it can see what your other sessions show.";
 
 /// The tools left out of Claude's MCP tool list: `wings call <tool>` in Bash.
+/// The built-in tools Claude Code loads at session start instead of behind tool search.
+const ALWAYS_LOAD: [&str; 1] = ["open_pane"];
 const CLI_ONLY: [&str; 3] = ["create_worktree", "worktree_setup", "setup_worktree"];
 
 pub fn tools() -> Vec<Value> {
@@ -245,7 +247,14 @@ pub fn tools() -> Vec<Value> {
             }
         }),
     ];
-    tools.into_iter().map(|tool| if CLI_ONLY.iter().any(|name| tool["name"] == *name) { crate::server::cli_only(tool) } else { tool }).collect()
+    tools
+        .into_iter()
+        .map(|tool| match tool["name"].as_str() {
+            Some(name) if CLI_ONLY.contains(&name) => crate::server::cli_only(tool),
+            Some(name) if ALWAYS_LOAD.contains(&name) => crate::server::always_load(tool),
+            _ => tool,
+        })
+        .collect()
 }
 
 /// Runs one of these tools. `None` when `name` isn't one. `caller` finds the pane the calling Claude runs in, and is
@@ -914,6 +923,8 @@ mod tests {
         assert_eq!(names, ["list_sessions", "read_pane", "open_pane", "close_pane", "send_to_agent", "notify", "create_worktree", "worktree_setup", "setup_worktree"]);
         let quiet: Vec<&str> = tools.iter().filter(|t| t["cliOnly"] == true).map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(quiet, ["create_worktree", "worktree_setup", "setup_worktree"]);
+        let upfront: Vec<&str> = tools.iter().filter(|t| t["_meta"]["anthropic/alwaysLoad"] == true).map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(upfront, ["open_pane"]);
         for tool in &tools {
             assert!(!tool["name"].as_str().unwrap().contains("__"));
             assert!(tool["description"].as_str().unwrap().len() < 2048);

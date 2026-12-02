@@ -76,6 +76,8 @@ pub(super) struct Parts {
     pub(super) sidebar: Entity<Part>,
     pub(super) title_bar: Entity<Part>,
     pub(super) main: Entity<Part>,
+    /// The current project's card while it slides (`sidebar::highlight`), under the sidebar's piece.
+    pub(super) card: Entity<super::sidebar::highlight::HighlightLayer>,
     /// The backdrop a tab's page asks for, drawn under the main column in the place the tab's card leaves for it, so a
     /// step of it draws neither the column nor the page again (`ui::backdrop_slot`).
     pub(super) backdrop: Entity<crate::ui::BackdropLayer>,
@@ -119,6 +121,7 @@ impl Parts {
             ),
             title_bar: Part::new(workspace, "title-bar", Workspace::title_bar_part, cx),
             main: Part::new(workspace, "main", Workspace::main_part, cx),
+            card: cx.new(|cx| super::sidebar::highlight::HighlightLayer::new(workspace, cx)),
             backdrop: cx.new(|_| crate::ui::BackdropLayer::default()),
             spinners: cx.new(|_| Layer::new(Kind::Spinners)),
             view_layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| Layer::new(kind))),

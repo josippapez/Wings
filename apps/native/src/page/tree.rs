@@ -1386,6 +1386,8 @@ pub struct Split {
     /// With `insetBelow`: the width of the centred column `start` holds. Then `start` is set in only as far as keeps that
     /// column clear of the pane, and not at all where it already is, in place of the pane's whole width.
     pub inset_column: Option<f32>,
+    /// Without `side: "end"`: no hairline on the start pane's inner edge (`hairline: false`), for a pane of cards that sit on the page.
+    pub hairline: bool,
     /// The space each side of the divider, so cards in the two panes don't touch it. `none` by default: a list or a rail
     /// runs up to the divider.
     pub gap: Gap,
@@ -2535,6 +2537,7 @@ impl Walk {
                     inset_column: number(&props, "insetColumn")
                         .filter(|column| *column > 0.0)
                         .map(|column| column.min(10_000.0) as f32),
+                    hairline: props.get("hairline").and_then(|value| value.as_bool()) != Some(false),
                     gap: str_prop(&props, "gap").and_then(Gap::choose).unwrap_or(Gap::None),
                     start: slots.take("start"),
                     end: slots.take("end"),

@@ -117,7 +117,7 @@ fn instructions(plugin_lines: &[&str]) -> String {
 }
 
 /// The tools Claude Code is told of: the app's list without the ones it marks `cliOnly`, which stay `wings` commands, and
-/// without what only Wings reads (`maxSeconds`). A `tools/call` of one still runs it.
+/// without what only Wings reads (`maxSeconds`). `_meta` (`anthropic/alwaysLoad`) passes through to Claude Code. A `tools/call` of one still runs it.
 fn listed(tools: Option<Value>) -> Value {
     let Some(Value::Array(tools)) = tools else { return json!([]) };
     let shown = tools.into_iter().filter(|t| t["cliOnly"] != true).map(|mut tool| {
@@ -424,6 +424,21 @@ mod tests {
         assert_eq!(call_wait(&waits, Some("browser__quick")), TOOL_WAIT, "never shorter than every tool gets");
         assert_eq!(call_wait(&waits, Some("setup_worktree")), SETUP_WORKTREE_WAIT);
         assert!(listed(tools).as_array().unwrap().iter().all(|tool| tool.get("maxSeconds").is_none()));
+    }
+
+    #[test]
+    fn listed_keeps_the_always_load_meta_and_drops_cli_only() {
+        let tools = Some(json!([
+            { "name": "a", "_meta": { "anthropic/alwaysLoad": true }, "maxSeconds": 5 },
+            { "name": "b" },
+            { "name": "c", "cliOnly": true },
+        ]));
+        let shown = listed(tools);
+        let shown = shown.as_array().unwrap();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0]["_meta"]["anthropic/alwaysLoad"], true);
+        assert!(shown[0].get("maxSeconds").is_none());
+        assert!(shown[1].get("_meta").is_none());
     }
 
     #[test]

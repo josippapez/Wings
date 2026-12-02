@@ -56,6 +56,7 @@ fn tasks(rig: &Rig) -> Arc<PluginHost> {
             "mcpTools": [
                 { "name": "where", "description": "where", "inputSchema": { "type": "object" } },
                 { "name": "quiet", "description": "quiet", "inputSchema": { "type": "object" }, "cliOnly": true, "maxSeconds": 615 },
+                { "name": "early", "description": "early", "inputSchema": { "type": "object" }, "alwaysLoad": true },
             ],
             "hooks": ["SessionStart", "PreToolUse", "UserPromptSubmit"],
         },
@@ -154,6 +155,9 @@ fn a_cli_only_tool_is_marked_in_the_list_and_still_answers_claude_and_other_plug
     let _tasks = tasks(&rig);
     let listed = rig.env.running.mcp_tools();
     assert!(listed[0].get("cliOnly").is_none());
+    // `alwaysLoad` becomes Claude Code's `_meta`; a tool without it carries none.
+    assert_eq!(listed[2]["_meta"]["anthropic/alwaysLoad"], true);
+    assert!(listed[0].get("_meta").is_none() && listed[1].get("_meta").is_none());
     assert_eq!((listed[1]["name"].as_str(), listed[1]["cliOnly"].as_bool()), (Some("tasks__quiet"), Some(true)));
     // The bridge hears how long a tool that waits on the person may take: without it, it cut a handoff off at 310 s.
     assert_eq!((listed[0].get("maxSeconds"), listed[1]["maxSeconds"].as_u64()), (None, Some(615)));

@@ -115,8 +115,7 @@ impl PageView {
                 el.child(
                     fixed_pane("page-split-start")
                         .pr(gutter)
-                        .border_r_1()
-                        .border_color(rgba(ui::HAIRLINE))
+                        .when(split.hairline, |pane| pane.border_r_1().border_color(rgba(ui::HAIRLINE)))
                         .children(self.nodes(&split.start, cx)),
                 )
             })

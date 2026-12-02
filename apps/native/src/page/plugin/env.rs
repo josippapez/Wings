@@ -194,6 +194,9 @@ impl Running {
                         if let Some(seconds) = tool.max_seconds {
                             listed["maxSeconds"] = seconds.into();
                         }
+                        if tool.always_load {
+                            listed = wings_connect::server::always_load(listed);
+                        }
                         if tool.cli_only { wings_connect::server::cli_only(listed) } else { listed }
                     })
             })

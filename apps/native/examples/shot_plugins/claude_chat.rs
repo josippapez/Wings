@@ -1041,6 +1041,23 @@ esac"##,
         lines.push(text(&format!("Open pull requests: {}.", pulls.join(", "))));
         opened(lines)
     };
+    // Three prompts, subagents and named pull requests: the Chat width and Mentions and subagents settings' scenes.
+    let layout_session = {
+        let mut lines = vec![init.clone(), said("Review https://github.com/acme/shop/pull/42 and survey the modules.", "lay-0")];
+        for i in 0..3 {
+            lines.push(tool(&format!("l{i}"), "Task", json!({ "description": format!("Survey module {}", i + 1), "subagent_type": "Explore", "prompt": "List its callers." })));
+            lines.push(output(&format!("l{i}"), "Done.", false));
+        }
+        lines.push(text("It rounds the discount in cents now, and one check fails. The test for it went in with https://github.com/acme/shop/pull/37. A long line follows so the column's width shows: the checkout total is computed in src/checkout.ts, then the discount in src/discount.ts, then the cart rounds it again for the receipt, which is where the cent goes missing."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 2, "result": "", "total_cost_usd": 0.02 }));
+        lines.push(said("Does the cart round the same way?", "lay-1"));
+        lines.push(text("Yes: both round half up, so they agree to the cent."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 2, "result": "", "total_cost_usd": 0.02 }));
+        lines.push(said("Add a test for the rounding.", "lay-2"));
+        lines.push(text("Added `rounds_half_up` to src/discount.test.ts; it passes."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 2, "result": "", "total_cost_usd": 0.02 }));
+        opened(lines)
+    };
     // A Claude Code plugin's mod: a status line, a toast and a pane with a button, as Claude Code sends a surface them.
     let mods = opened(vec![
         init.clone(),
@@ -1338,6 +1355,12 @@ esac"##,
         ("mentioned", mentioned.clone(), None, None, "Mentioned"),
         ("mentioned-long-label", mentioned_long_label, None, None, "Mentioned"),
         ("long-lists", long_lists, None, None, "Subagents"),
+        // Chat width Wide and Full, and Mentions and subagents left of the chat (with Wide too): drawn at 1,500, 1,000 and 640.
+        ("chat-wide", layout_session.clone(), None, None, "Subagents"),
+        ("chat-full", layout_session.clone(), None, None, "Subagents"),
+        ("left-panel", layout_session.clone(), None, None, "Subagents"),
+        ("left-panel-wide", layout_session.clone(), None, None, "Subagents"),
+        ("left-panel-full", layout_session, None, None, "Subagents"),
         // The pointer on a pull request's row shows its card.
         ("mentioned-card", mentioned.clone(), None, Some("hover:-220,450"), "Mentioned"),
         // Part way through the wait before the card opens: the cue fills by the pointer, and no card yet.
@@ -1731,6 +1754,11 @@ esac"##,
     let railed = host_over("fixture-storage-claude-chat-rail", &[("side-rail", json!(true))]);
     let rail_default = host_over("fixture-storage-claude-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
     // The session panel in Wings' sidebar, as the Settings page moves it there.
+    let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
+    let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
+    let left_host = host_over("fixture-storage-claude-chat-left", &[("mentions-place", json!("left"))]);
+    let left_wide_host = host_over("fixture-storage-claude-chat-left-wide", &[("mentions-place", json!("left")), ("chat-width", json!("wide"))]);
+    let left_full_host = host_over("fixture-storage-claude-chat-left-full", &[("mentions-place", json!("left")), ("chat-width", json!("full"))]);
     let side_host = host_over("fixture-storage-claude-chat-sidebar", &[("session-panel", json!("sidebar"))]);
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
@@ -1790,6 +1818,11 @@ esac"##,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
             "panel-rail" => &railed,
+            "chat-wide" => &wide_host,
+            "chat-full" => &full_host,
+            "left-panel" => &left_host,
+            "left-panel-wide" => &left_wide_host,
+            "left-panel-full" => &left_full_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" => &hash_host,
@@ -1968,6 +2001,8 @@ esac"##,
             &[1000.0, 640.0]
         } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
+        } else if ["chat-wide", "chat-full", "left-panel", "left-panel-wide", "left-panel-full"].contains(&name) {
+            &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
             &[1000.0]

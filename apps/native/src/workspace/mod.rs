@@ -1394,6 +1394,8 @@ impl Render for Workspace {
             // The glass everything lies on, with a hole where a tab's backdrop shows in the layer under the window.
             .child(ui::window_glass(rgba(theme::glass())))
             .child(title_bar)
+            // The current project's card while it slides, under the sidebar, which leaves the raised look to it.
+            .children(self.parts.as_ref().map(|parts| parts.card.clone()))
             .child(
                 div()
                     .flex_1()

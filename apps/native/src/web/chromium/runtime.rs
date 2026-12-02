@@ -436,8 +436,9 @@ pub fn switches(piped: bool) -> Vec<String> {
         "disable-breakpad",
         // No window Wings doesn't place: no Document Picture-in-Picture window over everything, and a site's HTTP
         // sign-in asks CEF (`GetAuthCredentials`, which refuses it, as WebKit in Wings shows no such prompt) rather
-        // than showing Chrome's own login dialog.
-        "disable-blink-features=DocumentPictureInPictureAPI",
+        // than showing Chrome's own login dialog. `--remote-debugging-pipe` turns on `navigator.webdriver`, and
+        // Cloudflare's check never passes a page that says it is automated: `AutomationControlled` turns it off again.
+        "disable-blink-features=DocumentPictureInPictureAPI,AutomationControlled",
         "disable-chrome-login-prompt",
         // A window a page opens with no click of yours is refused by Wings, which tells the page's plugin of it
         // (`page::PageLifeSpan::on_before_popup`): Chrome's own blocker refused it before Wings heard of it.
@@ -711,7 +712,7 @@ mod tests {
             "disable-background-networking",
             "disable-domain-reliability",
             "disable-breakpad",
-            "disable-blink-features=DocumentPictureInPictureAPI",
+            "disable-blink-features=DocumentPictureInPictureAPI,AutomationControlled",
             "disable-chrome-login-prompt",
             "disable-popup-blocking",
             "disable-features=AimEnabled,PreconnectToSearch,SpareRendererForSitePerProcess",

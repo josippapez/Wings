@@ -473,8 +473,10 @@ impl Workspace {
             )
             .children(ui::spot(|| format!("project:{}", entry.name)))
             .child(
-                // The desktop's `Item`, with its transparent 1px border: 42px with a branch line.
+                // The desktop's `Item`, with its transparent 1px border. The redesign's rows are 44px tall (a worktree's
+                // 40px) with or without a branch line, so a project with none is as easy to hit.
                 div()
+                    .min_h(scale.px(if entry.child { 40.0 } else { 44.0 }))
                     .flex()
                     .items_center()
                     .gap(px(10.0))

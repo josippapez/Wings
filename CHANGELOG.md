@@ -2,6 +2,18 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.157 · 2026-12-02
+
+- **Claude chat can sit wider** (Claude chat 0.69.0): Settings, Appearance, "Chat width" takes Reading, Wide or Full, and "Mentions and subagents" can move those two lists into a panel left of the chat in a wide tab.
+- **Images reach subagents** (Claude chat 0.69.0): paste or attach images in a subagent's message box, and Claude passes them on.
+- **Chats can read and publish claude.ai artifacts**: a link to an artifact in a chat is something Claude can open now.
+- **Choose how Claude loads its tools** (Claude chat 0.69.0): "While they fit" loads them all at the start until they take a tenth of the context, and searches for them past that.
+- **Wings' most used tools load at the start on their own**: Issues and open pane stay in Claude's context while the rest, the browser among them, wait for a search. A plugin can mark its own tools with `alwaysLoad`.
+- **The selected project slides** to the one you pick in the sidebar, like the tab highlight.
+- **Project rows are easier to hit**: a row without a branch line is as tall as one with it.
+- **The browser passes Cloudflare's check**: pages no longer see it as automated.
+- **Percentages show as whole numbers**, like 28% in place of 28.407565%.
+
 ## 0.2.156 · 2026-12-02
 
 - **Switching tabs and projects moves**: the tab highlight slides to the tab you picked, and the content fades in. Reduce motion turns both off.

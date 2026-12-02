@@ -91,6 +91,11 @@ pub fn dot(color: u32) -> Div {
         .bg(rgb(color))
 }
 
+/// A gauge's number in whole percents, as "<1%" for a share too small to round to one.
+pub(crate) fn percent_text(percent: f64) -> String {
+    if percent > 0.0 && percent < 0.5 { "<1%".to_owned() } else { format!("{}%", percent.round()) }
+}
+
 /// `.w-gauge`: a label and its percentage over a 4px bar filled to `percent` (0 to 100) in `color`, and a note under
 /// them when there is one. With no `percent` yet, a light sweeps the empty bar; `motion` (`gauge::track`) grows the bar
 /// to the number when it comes, `key` naming the gauge in its window, in the window's layer when `in_layer`.
@@ -106,7 +111,7 @@ pub fn gauge(
 ) -> Stateful<Div> {
     let label = label.into();
     let loading = percent.is_none();
-    let number: SharedString = percent.map(|percent| format!("{percent}%")).unwrap_or_default().into();
+    let number: SharedString = percent.map(percent_text).unwrap_or_default().into();
     div()
         .id(id)
         .role(Role::Meter)
@@ -183,4 +188,13 @@ pub fn disclosure_trigger(
             )),
         )
         .child(summary)
+}
+
+#[cfg(test)]
+mod percent_tests {
+    #[test]
+    fn a_gauge_shows_its_percent_rounded() {
+        let shown: Vec<String> = [28.407565, 0.6268, 0.24, 0.0, 77.0, 99.6].into_iter().map(super::percent_text).collect();
+        assert_eq!(shown, ["28%", "1%", "<1%", "0%", "77%", "100%"]);
+    }
 }

@@ -324,6 +324,7 @@ impl Workspace {
     /// opens when it wasn't entered yet.
     fn take_in(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_fade(cx);
+        self.begin_card_slide(&path, cx);
         self.park_shown();
         self.config.project = path.clone();
         match self.parked.remove(&path) {

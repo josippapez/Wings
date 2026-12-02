@@ -386,10 +386,10 @@ fn pinning_a_project_moves_it_to_the_top_and_keeps_it_there_after_a_relaunch() {
     assert_eq!(names(&window), ["alpha", "beta"]);
     window.draw();
     // Below the 40px title bar, the nav's four 28px rows 1px apart, 8px of padding and the 28px header: alpha's row, then
-    // beta's, 24px and 2px apart.
+    // beta's, 44px and 2px apart.
     let beta = point(
         px(100.0),
-        px(40.0 + 4.0 * 28.0 + 3.0 + 8.0 + 28.0 + 2.0 + 24.0 + 2.0 + 12.0),
+        px(40.0 + 4.0 * 28.0 + 3.0 + 8.0 + 28.0 + 2.0 + 44.0 + 2.0 + 22.0),
     );
     window.simulate_mouse_move(beta);
     // One frame notices the pointer, the next draws the buttons.
@@ -1455,4 +1455,128 @@ fn a_cards_age_and_spinner_step_in_live_slots_without_redrawing_the_sidebar() {
     eprintln!("[measure] Sessions card, 3 clock steps: sidebar {}, main {}, title bar {}", after.0 - before.0, after.1 - before.1, after.2 - before.2);
     assert_eq!(after, before, "a clock step redrew the window's pieces");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+mod card_slide {
+    use super::*;
+
+    /// Lets `ms` pass, with the frame that comes after it.
+    fn pass(app: &TestApp, window: &mut TestAppWindow<Workspace>, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    fn draws(window: &TestAppWindow<Workspace>) -> (usize, usize, usize, usize) {
+        window.read(|w, cx| {
+            let parts = w.parts.as_ref().expect("the pieces");
+            (
+                parts.sidebar.read(cx).drawn,
+                parts.title_bar.read(cx).drawn,
+                parts.main.read(cx).drawn,
+                parts.card.read(cx).drawn,
+            )
+        })
+    }
+
+    fn card_top() -> f32 {
+        f32::from(crate::ui::spot_at("current-project-card").expect("the card is drawn").top())
+    }
+
+    fn highlight_top() -> Option<f32> {
+        crate::ui::spot_at("sidebar-highlight").map(|bounds| f32::from(bounds.top()))
+    }
+
+    /// Three projects, the first current, and the slides of opening them over.
+    fn rest() -> (TestApp, TestAppWindow<Workspace>, Vec<PathBuf>, f32) {
+        let dir = test_dir(&format!("sidebar-card-slide-{}", std::process::id()));
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+        window.draw();
+        pass(&app, &mut window, 500);
+        let top = card_top();
+        (app, window, folders, top)
+    }
+
+    #[test]
+    fn the_card_slides_from_the_project_that_was_current_to_the_one_that_is() {
+        let (app, mut window, folders, from) = rest();
+        crate::ui::forget_spots();
+        window.update(|w, window, cx| w.switch_project(folders[2].clone(), window, cx));
+        window.draw();
+        let start = highlight_top().expect("the card is drawn by the view while it slides");
+        assert!((start - 1.0 - from).abs() < 1.5, "it starts on the card that was current: {start} for {from}");
+        assert!(hides(&window), "the sidebar leaves the raised look to it");
+        pass(&app, &mut window, 90);
+        let to = card_top();
+        assert!(to > from + 10.0, "the new project's card is lower: {from} then {to}");
+        let part = highlight_top().expect("still sliding");
+        assert!(part > from + 1.0 && part < to + 1.0 - 1.0, "partway between {from} and {to}: {part}");
+        pass(&app, &mut window, 95);
+        let end = highlight_top().expect("its last step is drawn on the card");
+        assert!((end - 1.0 - card_top()).abs() < 1.5, "it lands on the new card: {end} for {}", card_top());
+        pass(&app, &mut window, 40);
+        crate::ui::forget_spots();
+        pass(&app, &mut window, 40);
+        assert_eq!(highlight_top(), None, "gone once it is there");
+        assert!(!hides(&window), "the sidebar draws the raised look again");
+    }
+
+    fn hides(window: &TestAppWindow<Workspace>) -> bool {
+        window.read(|w, cx| w.side.highlight.borrow().hides(cx.background_executor().now()))
+    }
+
+    #[test]
+    fn a_step_draws_the_view_and_never_the_sidebar_and_ends_with_no_more_frames() {
+        let (app, mut window, folders, _) = rest();
+        window.update(|w, window, cx| w.switch_project(folders[2].clone(), window, cx));
+        window.draw();
+        pass(&app, &mut window, 10);
+        let before = draws(&window);
+        for _ in 0..5 {
+            pass(&app, &mut window, 20);
+        }
+        let during = draws(&window);
+        assert!(during.3 > before.3, "the view draws the slide: {before:?} {during:?}");
+        assert_eq!(during.0, before.0, "the sidebar draws nothing for a step: {before:?} {during:?}");
+        pass(&app, &mut window, 200);
+        pass(&app, &mut window, 40);
+        let done = draws(&window);
+        // The sidebar drew once more, for the raised look it gets back.
+        assert_eq!(done.0, during.0 + 1, "the sidebar draws once when the slide ends: {during:?} {done:?}");
+        for _ in 0..5 {
+            pass(&app, &mut window, 50);
+        }
+        assert_eq!(draws(&window), done, "no more frames once it is there");
+    }
+
+    #[test]
+    fn under_reduce_motion_the_card_jumps() {
+        let (mut app, mut window, folders, _) = rest();
+        app.update(|cx| cx.set_reduce_motion(true));
+        crate::ui::forget_spots();
+        window.update(|w, window, cx| w.switch_project(folders[2].clone(), window, cx));
+        window.draw();
+        assert_eq!(highlight_top(), None, "no slide");
+        assert!(!hides(&window), "the sidebar keeps the raised look");
+        let done = draws(&window);
+        pass(&app, &mut window, 60);
+        assert_eq!(draws(&window), done, "nothing asks for a frame");
+    }
+
+    #[test]
+    fn a_switch_back_before_the_slide_ends_starts_from_where_the_card_is() {
+        let (app, mut window, folders, _) = rest();
+        window.update(|w, window, cx| w.switch_project(folders[2].clone(), window, cx));
+        window.draw();
+        pass(&app, &mut window, 60);
+        let midway = highlight_top().expect("sliding");
+        window.update(|w, window, cx| w.switch_project(folders[0].clone(), window, cx));
+        window.draw();
+        let again = highlight_top().expect("sliding again");
+        assert!((again - midway).abs() < 8.0, "no jump to an edge: {midway} then {again}");
+    }
 }

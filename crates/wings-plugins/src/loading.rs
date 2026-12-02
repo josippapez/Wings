@@ -394,6 +394,11 @@ mod tests {
         let plain = load(&dir).unwrap().manifest.contributes.mcp_tools;
         assert!(!plain[0].cli_only);
         assert_eq!(plain, tools);
+        fs::write(dir.join("wings-plugin.json"), manifest(r#", "alwaysLoad": true"#)).unwrap();
+        let early = load(&dir).unwrap().manifest.contributes.mcp_tools;
+        assert_eq!(early.iter().map(|t| t.always_load).collect::<Vec<_>>(), [true, false]);
+        assert!(!tools[0].always_load);
+        assert_eq!(early, plain);
         fs::write(dir.join("wings-plugin.json"), manifest(r#", "cliOnly": "yes""#)).unwrap();
         assert!(load(&dir).is_err());
         let _ = fs::remove_dir_all(&dir);

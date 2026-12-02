@@ -27,6 +27,13 @@ pub fn cli_only(mut tool: Value) -> Value {
     tool
 }
 
+/// Marks a tool definition as one Claude Code loads at session start even with tool search on, while the server's other
+/// tools stay deferred (`_meta["anthropic/alwaysLoad"]` in the `tools/list` reply).
+pub fn always_load(mut tool: Value) -> Value {
+    tool["_meta"] = json!({ "anthropic/alwaysLoad": true });
+    tool
+}
+
 /// What a tool call returns to Claude: text, and whether it failed.
 pub struct ToolResult {
     pub text: String,

@@ -6,6 +6,7 @@ mod activity;
 mod filters;
 pub(in crate::workspace) use activity::AgentKey;
 mod git;
+pub(super) mod highlight;
 mod nav_rows;
 mod sessions;
 mod style;
@@ -84,6 +85,8 @@ pub(super) struct State {
     slide: Slide,
     /// The project list's scroll, so going to an agent brings its project into view.
     scroll: ScrollHandle,
+    /// The current project's card sliding to the next one's (`highlight`).
+    pub(in crate::workspace) highlight: highlight::Shared,
 }
 
 /// The docked sidebar sliding open or shut, as the desktop's panel does when you toggle it.
@@ -138,6 +141,7 @@ impl Default for State {
             peek: peek::Peek::default(),
             slide: Slide::default(),
             scroll: ScrollHandle::new(),
+            highlight: Default::default(),
         }
     }
 }

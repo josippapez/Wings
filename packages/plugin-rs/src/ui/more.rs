@@ -47,7 +47,7 @@ pub fn bar(edge: &str, children: impl IntoIterator<Item = Node>) -> Node {
 
 /// Two panes side by side, `start` and `end`, the first `size` points wide (16 to 1000) and the other filling the rest, or
 /// with `.prop("side", "end")` the second `size` wide. More props: `collapseBelow` (a width under which only one shows),
-/// `pinned`, `float`, `insetBelow`, `insetColumn`, `gap`, and `onNarrow` and `onClose` handlers.
+/// `pinned`, `float`, `insetBelow`, `insetColumn`, `hairline` (false: no line on the start pane's edge), `gap`, and `onNarrow` and `onClose` handlers.
 pub fn split(start: Node, end: Node, size: f64) -> Node {
     Node::new("Split").prop("defaultSize", size).child(slot("start", start)).child(slot("end", end))
 }

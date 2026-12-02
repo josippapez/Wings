@@ -300,13 +300,16 @@ pub struct McpTool {
     /// Bash, and still what other plugins reach with `callTool`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cli_only: bool,
+    /// Claude Code loads this tool at session start even with tool search on; the plugin's other tools stay deferred.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_load: bool,
     /// How long a call may run before Wings answers Claude that the plugin didn't answer in time, for a tool that waits
     /// on the person (Wings waits two hours at most): 120 seconds when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_seconds: Option<u32>,
 }
 
-/// Whether `cli_only` is set doesn't make a tool another one: the plugin offers the same access either way, so a
+/// Whether `cli_only` or `always_load` is set doesn't make a tool another one: the plugin offers the same access either way, so a
 /// manifest that only flips it doesn't ask for a new approval.
 impl PartialEq for McpTool {
     fn eq(&self, other: &Self) -> bool {

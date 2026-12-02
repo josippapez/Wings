@@ -233,17 +233,25 @@ impl Workspace {
                             rows.push(self.sidebar_row(next, cx));
                         }
                     }
-                    // The same raised chip as the selected tab, so the two say "you are here" alike.
+                    // The same raised chip as the selected tab, so the two say "you are here" alike. While it slides from
+                    // the project shown before (`sidebar::highlight`), a view under the sidebar draws it.
+                    let now = cx.background_executor().now();
+                    let sliding = self.docked() && self.side.highlight.borrow().hides(now);
                     let card = div()
                         .relative().flex_none().flex().flex_col().gap(px(1.0))
-                        .rounded(px(theme::RADIUS));
-                    elements.push(super::tabs::raised(card)
+                        .rounded(px(theme::RADIUS))
                         .children(ui::spot(|| "current-project-card".into()))
-                        .children(rows)
-                        .child(div().absolute().top_0().left_0().size_full()
-                            .rounded(px(theme::RADIUS))
-                            .border_1().border_color(rgba(theme::hairline_strong())))
-                        .into_any_element());
+                        .children(self.card_recorder())
+                        .children(rows);
+                    elements.push(if sliding {
+                        card.into_any_element()
+                    } else {
+                        super::tabs::raised(card)
+                            .child(div().absolute().top_0().left_0().size_full()
+                                .rounded(px(theme::RADIUS))
+                                .border_1().border_color(rgba(theme::hairline_strong())))
+                            .into_any_element()
+                    });
                 }
                 ListItem::Row(index) => elements.push(self.sidebar_row(index, cx)),
                 ListItem::Sections(project, groups) => elements.push(self.project_sections(project, groups, cx)),
