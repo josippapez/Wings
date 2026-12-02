@@ -88,22 +88,24 @@ fn cut(el: &Value, most: usize, seen: &mut usize) -> Value {
     Value::Object(fields)
 }
 
-/// The band, the status lines and the toasts, over the message box. None with nothing to show.
+/// The plugins' status lines, as one quiet line in the header with all of them on hover. Over the message box they sat
+/// where you type. None with none.
+pub fn status_chip(c: &Chat) -> Option<Node> {
+    let status: Vec<String> = c.session.mods.status.iter().map(|(plugin, said)| format!("{plugin} · {said}")).collect();
+    (!status.is_empty()).then(|| stack().prop("maxWidth", 240).child(muted(status.join("   ")).prop("size", "small").prop("truncate", true).prop("title", status.join("\n"))).key("mods-status"))
+}
+
+/// The band and the toasts, over the message box. None with nothing to show.
 pub fn above_prompt(c: &Chat) -> Option<Node> {
     let mods = &c.session.mods;
     let now = host::now() as u64;
     let band = mods.trees.get(BAND).and_then(|tree| drawn(tree, &At { instance: BAND, drafts: &mods.drafts }));
-    let status: Vec<String> = mods.status.iter().map(|(plugin, said)| format!("{plugin} · {said}")).collect();
     let toasts = mods.toasts.iter().filter(|toast| toast.until > now).map(|toast| {
         // A toast often starts with its plugin's name already.
         let said = if toast.text.starts_with(&toast.plugin) { toast.text.clone() } else { format!("{}: {}", toast.plugin, toast.text) };
         text(said).prop("size", "small").prop("tone", "info")
     });
-    let lines: Vec<Node> = band
-        .into_iter()
-        .chain((!status.is_empty()).then(|| muted(status.join("   ")).prop("size", "small").prop("truncate", true).prop("title", status.join("\n"))))
-        .chain(toasts)
-        .collect();
+    let lines: Vec<Node> = band.into_iter().chain(toasts).collect();
     (!lines.is_empty()).then(|| stack().prop("gap", "xs").children(lines).key("mods"))
 }
 

@@ -265,9 +265,26 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
         nodes.push(crate::edits_view::prose(said, c));
     }
     let done = c.session.done_at(at).map(|done| muted(done_words(done as i64, host::now() as i64)).prop("size", "small").prop("select", false).prop("showOnHover", true));
-    let buttons = row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c));
-    let foot = row().prop("gap", "s").prop("align", "center").child(buttons).maybe(done);
+    // Copy and bookmark sit under the turn's answer only: under every progress note they made the notes look as finished
+    // as the answer.
+    let buttons = answers_turn(at, c).then(|| {
+        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c))
+    });
+    let foot = row().prop("gap", "s").prop("align", "center").maybe(buttons).maybe(done);
     stack().prop("gap", "xs").prop("hoverGroup", true).child(stack().prop("gap", "m").children(nodes)).child(foot)
+}
+
+/// Whether Claude's reply at `at` is its turn's answer: no other reply of Claude's follows it before your next message, and
+/// the turn is over when it is the newest.
+fn answers_turn(at: usize, c: &Chat) -> bool {
+    for item in c.session.items.get(at + 1..).unwrap_or_default() {
+        match item {
+            Item::Text(_) => return false,
+            Item::User(_) | Item::UserImages(..) => return true,
+            _ => {}
+        }
+    }
+    !c.session.working
 }
 
 /// When a reply was done (`at`, ms since the epoch), as pointing at it says: the time today, with the date on another day.

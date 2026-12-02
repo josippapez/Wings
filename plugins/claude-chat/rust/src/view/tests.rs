@@ -1497,3 +1497,54 @@ fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
         assert!(shown.contains("Reading the parser") && !shown.contains("Last step"), "{shown}");
     });
 }
+
+/// A shut "Thought for 2s" between two runs of calls no longer splits them: a busy turn was a column of alternating thought
+/// and run lines. Where thoughts start open (Thinking) they keep their own lines.
+#[test]
+fn shut_thoughts_join_the_run_of_calls_around_them() {
+    let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
+    chat::with(|c| {
+        c.session = Session::default();
+        c.detailed = false;
+        c.show_thinking = false;
+        c.session.items = vec![Item::User("go".into()), Item::Thought("look first".into(), 2_000), bash("a"), Item::Thought("then this".into(), 3_000), bash("b"), Item::Text("Done.".into())];
+        c.shown = 100;
+        let page = page_text(c);
+        assert!(page.contains("Ran 2 commands · thought for 5s"), "{page}");
+        assert!(!page.contains("Thought for 2s") && !page.contains("Ran 1 command"), "{page}");
+        c.show_thinking = true;
+        let page = page_text(c);
+        assert!(page.contains("Thought for 2s") && page.contains("Ran 1 command"), "{page}");
+        c.show_thinking = false;
+    });
+}
+
+/// Copy sits under the turn's answer only: under each progress note it made the notes look as finished as the answer.
+#[test]
+fn only_the_answer_of_a_turn_has_its_copy_button() {
+    chat::with(|c| {
+        c.session = Session::default();
+        c.session.items = vec![Item::User("go".into()), Item::Text("Checking the codes first.".into()), Item::Text("The filter needs the extra option.".into())];
+        c.shown = 100;
+        let page = page_text(c);
+        assert_eq!(page.matches("Copy this reply").count(), 2, "one button's label and title, under the answer: {page}");
+    });
+}
+
+/// The usage rows show at once with empty bars while Claude Code is still to say the numbers, and the numbers replace them.
+#[test]
+fn the_usage_rows_wait_with_empty_bars_until_claude_code_says_the_numbers() {
+    chat::with(|c| {
+        let side = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        assert!(!side(c).contains("\"loading\":true"), "nothing loads before Claude runs");
+        c.input = Some(wings_plugin::host::spawn("claude", &[], "/work", "", |_| {}).input());
+        let waiting = side(c);
+        assert_eq!(waiting.matches("\"loading\":true").count(), 3, "{waiting}");
+        assert!(waiting.contains("\"label\":\"5-hour\"") && waiting.contains("\"label\":\"Context\""), "{waiting}");
+        c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "usage", "response": { "rate_limits": { "five_hour": { "utilization": 72.0 } } } } }));
+        c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "context", "response": { "totalTokens": 67, "maxTokens": 100 } } }));
+        let answered = side(c);
+        assert!(!answered.contains("\"loading\":true"), "{answered}");
+        assert!(answered.contains("\"percent\":72.0") && answered.contains("\"percent\":67.0"), "{answered}");
+    });
+}

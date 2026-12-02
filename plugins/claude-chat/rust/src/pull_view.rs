@@ -32,8 +32,9 @@ fn status_line(pr: &Pr) -> Option<Node> {
     if pr.state != State::Open {
         return None;
     }
-    let (_, failed, running, queued) = pr.checks;
-    let tone = if failed > 0 { "danger" } else if running + queued > 0 { "muted" } else { "success" };
+    let (passed, failed, running, queued) = pr.checks;
+    // Green only when checks passed: "No checks" in green read as a pass.
+    let tone = if failed > 0 { "danger" } else if running + queued > 0 || passed == 0 { "muted" } else { "success" };
     let said = if pr.review.is_empty() { pull::checks_text(pr.checks) } else { format!("{} · {}", pr.review, pull::checks_text(pr.checks)) };
     Some(crate::view::inset(small(said).prop("tone", tone).prop("truncate", true)))
 }
@@ -132,4 +133,21 @@ pub fn dialog(_c: &Chat) -> Option<Node> {
                 .child(actions),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "No checks" was green, the colour of checks that passed.
+    #[test]
+    fn the_status_line_is_green_only_when_checks_passed() {
+        let tone = |checks: &str| {
+            let text = format!(r##"{{ "supported": true, "found": true, "provider": "GitHub", "number": 1, "ref": "#1", "title": "t", "url": "https://github.com/a/b/pull/1", "state": "open", "review": "No votes yet", "checks": {checks} }}"##);
+            let pull::Load::Found(pr) = pull::parse(&text) else { panic!() };
+            wings_plugin::ui::tree_json(status_line(&pr).unwrap()).to_string()
+        };
+        assert!(tone(r#"{ "passed": 0, "failed": 0, "running": 0 }"#).contains("\"tone\":\"muted\""));
+        assert!(tone(r#"{ "passed": 2, "failed": 0, "running": 0 }"#).contains("\"tone\":\"success\""));
+    }
 }

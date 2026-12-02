@@ -664,6 +664,8 @@ pub struct Session {
     model_defaults: Vec<(String, String)>,
     /// How much of your plan's limits is used: ("5h", percent, when it resets in milliseconds) and the week's.
     pub limits: Vec<(&'static str, u64, Option<f64>)>,
+    /// Claude Code has answered what the limits are, with them or without: until then the panel shows them loading.
+    pub limits_answered: bool,
     /// When the account's login ends for good, as the last result that knew said it: a few days before it, at worst
     /// (`signin::ending_line`).
     pub login_ends: Option<f64>,
@@ -1456,7 +1458,10 @@ impl Session {
                     self.applied_effort = Some((model.to_owned(), effort));
                 }
             }
-            USAGE => self.take_limits(&answer["rate_limits"]),
+            USAGE => {
+                self.limits_answered = true;
+                self.take_limits(&answer["rate_limits"]);
+            }
             _ => {}
         }
     }

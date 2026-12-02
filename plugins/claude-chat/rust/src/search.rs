@@ -17,7 +17,6 @@ use crate::{
     chat::{self, Chat},
     folds::Kind,
     session::{Ask, Detail, Item},
-    view::folds,
 };
 
 
@@ -123,9 +122,9 @@ fn reveal(c: &mut Chat) {
     let Some(item) = c.search.current() else {
         return;
     };
-    if folds(&c.session.items[item]) {
+    if crate::view::joins(c, item) {
         let mut first = item;
-        while first > 0 && folds(&c.session.items[first - 1]) {
+        while first > 0 && crate::view::joins(c, first - 1) {
             first -= 1;
         }
         // A click on a run flips what its mode shows, so a shut run is opened by flipping it.
@@ -224,7 +223,7 @@ pub fn mark_call(c: &Chat, id: &str, node: Node) -> Node {
 pub fn mark(c: &Chat, start: usize, end: usize, node: Node) -> Node {
     // Every block asks, so the count is only made for the one that has the hit.
     match c.search.current().filter(|item| (start..end).contains(item)).and_then(|_| c.search.count()) {
-        Some(said) => stack().prop("gap", "xs").prop("findCurrent", !folds(&c.session.items[start])).child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{start}")),
+        Some(said) => stack().prop("gap", "xs").prop("findCurrent", !crate::view::joins(c, start)).child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{start}")),
         None => node,
     }
 }
@@ -322,16 +321,16 @@ mod tests {
         chat::with(|c| c.session.items = talk());
         open_bar();
         set_query("release".into());
-        // The run is items 2 and 3, which start at 2.
-        assert!(chat::with(|c| c.open_steps.contains(&2)));
-        let marked = chat::with(|c| mark(c, 2, 4, stack()).count());
-        let plain = chat::with(|c| mark(c, 0, 2, stack()).count());
+        // The run is the shut thought and the two calls, items 1 to 3, which start at 1.
+        assert!(chat::with(|c| c.open_steps.contains(&1)));
+        let marked = chat::with(|c| mark(c, 1, 4, stack()).count());
+        let plain = chat::with(|c| mark(c, 0, 1, stack()).count());
         assert!(marked > plain, "the block with the hit has the badge over it");
         // Going to it again leaves it open rather than shutting it.
         step(true);
-        assert!(chat::with(|c| c.open_steps.contains(&2)));
+        assert!(chat::with(|c| c.open_steps.contains(&1)));
         close();
-        assert_eq!(chat::with(|c| mark(c, 2, 4, stack()).count()), plain, "closed, nothing is marked");
+        assert_eq!(chat::with(|c| mark(c, 1, 4, stack()).count()), plain, "closed, nothing is marked");
     }
 
     #[cfg(feature = "chat")]

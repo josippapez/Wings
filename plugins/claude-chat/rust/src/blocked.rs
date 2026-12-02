@@ -157,7 +157,7 @@ fn dismiss(at: usize) -> Node {
 /// The button for block `at`, or "Allowed" once it is.
 fn action(at: usize, blocked: &Blocked) -> Node {
     if blocked.allowed.is_some() {
-        return muted("Allowed").prop("size", "small");
+        return text("You allowed it").prop("size", "small").prop("tone", "success");
     }
     button("Allow and retry", "outline", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone())
 }
@@ -195,7 +195,8 @@ pub fn section(c: &Chat) -> Option<Node> {
         let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
         crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(row().prop("gap", "s").prop("align", "center").child(said).child(action(at, blocked)).maybe(blocked.allowed.is_none().then(|| dismiss(at)))).maybe(by)).key(format!("blocked-{at}"))
     });
-    Some(crate::view::fold(c, "blocked", format!("Recently blocked · {count}"), rows))
+    // "Recently blocked" over a row that said "Allowed" read as a contradiction: the title says who blocked it.
+    Some(crate::view::fold(c, "blocked", format!("Blocked by auto mode · {count}"), rows))
 }
 
 #[cfg(test)]

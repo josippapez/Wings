@@ -265,18 +265,18 @@ fn header_tight(c: &Chat) -> bool {
 
 fn header(c: &Chat) -> Node {
     let name = chat::name(c).unwrap_or_else(|| "Claude chat".into());
+    // The folder and branch are in the title's hover only: the project's bar over the tab, the sidebar and the panel
+    // already show them, and a fourth copy took the title's room.
+    let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
+    let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
     let title = row()
         .prop("gap", "m")
         .prop("align", "center")
         .prop("grow", true)
-        // The app's status dot and the folder after the title, as a terminal pane's header has them.
+        // The app's status dot before the title, as a terminal pane's header has it.
         .child(Node::new("Dot").prop("state", c.agent.as_ref().map_or("idle", |agent| agent.0.as_str())))
-        .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", name.as_str()))
-        .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")))
-        .maybe((!c.folder.is_empty()).then(|| {
-            let place = c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder));
-            muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", place.as_str())
-        }));
+        .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", hover.as_str()))
+        .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")));
     let tight = header_tight(c);
     // Three groups, a hairline between them: how Claude works (the mode), this session (search, Remote Control, the panel),
     // and the page (past sessions, a new chat, and a menu of what is rarely needed). Narrow, search and Remote Control fold into the menu too,
@@ -285,6 +285,7 @@ fn header(c: &Chat) -> Node {
         .prop("gap", "xs")
         .prop("align", "center")
         .maybe(crate::claude_version::pill(tight))
+        .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
         .child(crate::view_mode::mode_menu(c))
         .child(hairline())
         .maybe((!tight).then(|| crate::search::header_button(c)))
@@ -500,13 +501,29 @@ impl Block {
 fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
     let items = &c.session.items;
     let mut start = end - 1;
-    while folds(&items[start]) && start > from && folds(&items[start - 1]) {
+    while joins(c, start) && start > from && joins(c, start - 1) {
         start -= 1;
     }
-    let node = match folds(&items[start]) {
+    let node = match joins(c, start) {
         true => {
-            let tools: Vec<&Tool> = items[start..end].iter().filter_map(|item| if let Item::Tool(tool) = item { Some(tool) } else { None }).collect();
-            (!tools.is_empty()).then(|| steps(start, &tools, c))
+            let parts: Vec<RunPart> = (start..end)
+                .filter_map(|at| match &items[at] {
+                    Item::Tool(tool) => Some(RunPart::Call(tool)),
+                    Item::Thought(said, ms) => Some(RunPart::Thought(at, said, *ms)),
+                    _ => None,
+                })
+                .collect();
+            match parts.iter().any(|part| matches!(part, RunPart::Call(_))) {
+                true => Some(run(start, &parts, c)),
+                // Thoughts with no call beside them stay their own lines.
+                false => {
+                    let mut nodes: Vec<Node> = (start..end).filter_map(|at| item_node(at, &items[at], c, true)).collect();
+                    match nodes.len() {
+                        0 | 1 => nodes.pop(),
+                        _ => Some(stack().prop("gap", "s").children(nodes)),
+                    }
+                }
+            }
         }
         false => item_node(start, &items[start], c, true),
     };
@@ -552,7 +569,7 @@ fn forward(c: &Chat, start: usize, size: usize) -> usize {
     let (mut at, mut spent) = (start, 0);
     while at < items.len() && spent < size {
         let mut end = at + 1;
-        while folds(&items[at]) && end < items.len() && folds(&items[end]) {
+        while joins(c, at) && end < items.len() && joins(c, end) {
             end += 1;
         }
         spent += block_before(c, end, at).1.map_or(0, |block| block.size());
@@ -624,6 +641,14 @@ pub fn show_item(c: &mut Chat, item: usize) {
 /// An item that folds into the line of the tool calls around it: a call, or a question you answered about one.
 pub(crate) fn folds(item: &Item) -> bool {
     matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_)) ) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
+}
+
+/// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
+/// view mode starts thoughts shut. A "Thought for 2s" line between two runs split them into two lines, so a busy turn was
+/// a column of alternating thought and run lines. Your click on one thought doesn't move it out of its run.
+pub(crate) fn joins(c: &Chat, at: usize) -> bool {
+    let item = &c.session.items[at];
+    folds(item) || (matches!(item, Item::Thought(..)) && !crate::folds::is_open(c, Kind::Thought, false))
 }
 
 /// An item too big to lay out, as one plain text.
@@ -759,6 +784,21 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
 /// it): one that opened while a call ran and shut once it ended showed the calls for a moment and hid them again. The
 /// line under the conversation says what runs. Closed, its calls aren't built at all.
 pub(crate) fn steps(first: usize, tools: &[&Tool], c: &Chat) -> Node {
+    let parts: Vec<RunPart> = tools.iter().map(|tool| RunPart::Call(tool)).collect();
+    run(first, &parts, c)
+}
+
+/// What a run holds, in order: its calls, and the thoughts between them (`joins`).
+pub(crate) enum RunPart<'a> {
+    Call(&'a Tool),
+    Thought(usize, &'a str, u64),
+}
+
+/// A run of tool calls and the thoughts between them as one line, "Ran 2 commands · thought for 12s"; opened, each call
+/// and thought in order.
+fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
+    let tools: Vec<&Tool> = parts.iter().filter_map(|part| if let RunPart::Call(tool) = part { Some(*tool) } else { None }).collect();
+    let tools = tools.as_slice();
     let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&first));
     let failed = tools.iter().filter(|tool| matches!(tool.output, Some((_, true)))).count();
     let mut said = describe(tools, &c.session);
@@ -769,11 +809,21 @@ pub(crate) fn steps(first: usize, tools: &[&Tool], c: &Chat) -> Node {
     if cut > 0 {
         said.push_str(&format!(" · {cut} interrupted"));
     }
+    let thought_ms: u64 = parts.iter().map(|part| if let RunPart::Thought(_, _, ms) = part { *ms } else { 0 }).sum();
+    if thought_ms >= 1000 {
+        said.push_str(&format!(" · thought for {}", took(thought_ms)));
+    }
     // With `outputs_open` each call's output shows unless its kind starts shut or you shut it, else only what you opened.
     let calls = |outputs_open: bool| {
-        stack().prop("gap", "s").children(tools.iter().map(|tool| {
-            let opened = prefs::is_open(outputs_open && c.opens.get(Kind::of_tool(&tool.name)), c.open_outputs.contains(&tool.id));
-            crate::search::mark_call(c, &tool.id, step(tool, opened, c))
+        stack().prop("gap", "s").children(parts.iter().map(|part| match part {
+            RunPart::Call(tool) => {
+                let opened = prefs::is_open(outputs_open && c.opens.get(Kind::of_tool(&tool.name)), c.open_outputs.contains(&tool.id));
+                crate::search::mark_call(c, &tool.id, step(tool, opened, c))
+            }
+            RunPart::Thought(at, said, ms) => {
+                let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")));
+                thought(*at, said, *ms, opened).key(format!("thought-{at}"))
+            }
         }))
     };
     let rows = if open {
@@ -1614,8 +1664,12 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
     sections.extend(crate::pull_view::section(c));
     sections.extend(crate::blocked::section(c));
     let mut limits = stack().prop("gap", "s");
+    // While Claude Code is still to say them, its rows show with empty bars, which Wings grows to the numbers when they come.
+    let waiting = c.input.is_some();
     if let Some((used, most)) = c.session.context {
         limits = limits.child(meter_button("Context", used * 100 / most.max(1), (70, 90), None, Panel::Context));
+    } else if waiting {
+        limits = limits.child(loading_meter("Context", None, Panel::Context));
     }
     // "Cache warm · 3m left", counted from the last request; the chat redraws it every 15 s while Wings is in front.
     if let Some(warm) = c.session.meter.cache(wings_plugin::host::now() as u64) {
@@ -1627,6 +1681,11 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
             _ => format!("resets {} {}", WEEKDAYS[local(ms as i64).weekday as usize % 7], clock(ms)),
         });
         limits = limits.child(meter_button(if *label == "5h" { "5-hour" } else { "Week" }, *used, (80, 95), resets, Panel::Usage));
+    }
+    if waiting && !c.session.limits_answered && c.session.limits.is_empty() {
+        for label in ["5-hour", "Week"] {
+            limits = limits.child(loading_meter(label, Some("resets".into()), Panel::Usage));
+        }
     }
     // Folds as the sections below do; the folder, branch and changes above it stay.
     if limits.count() > 1 {
@@ -1683,13 +1742,22 @@ pub(crate) const TERMINAL_HEIGHT: u32 = 220;
 
 /// A meter row that is a button: a click opens the dialog with the detail behind it.
 fn meter_button(label: &str, percent: u64, levels: (u64, u64), resets: Option<String>, panel: Panel) -> Node {
+    meter_row(label, gauge(label, percent as f64, (levels.0 as u32, levels.1 as u32), resets), panel)
+}
+
+fn meter_row(label: &str, gauge: Node, panel: Panel) -> Node {
     let title = match panel {
         Panel::Context => "Open Context",
         Panel::Usage => "Open Usage",
     };
     // The gauge takes the row's width, as the HUD sidebar's do: left alone in a row it is as wide as its label.
-    let gauge = gauge(label, percent as f64, (levels.0 as u32, levels.1 as u32), resets);
     list_button([stack().prop("grow", true).child(gauge)], move || chat::open_panel(panel)).prop("title", title).key(label)
+}
+
+/// `meter_button`'s row while its number is still to come: Wings sweeps a light across the empty bar, and a grey line
+/// stands where `note` will be.
+fn loading_meter(label: &str, note: Option<String>, panel: Panel) -> Node {
+    meter_row(label, gauge(label, 0.0, (100, 100), note).prop("loading", true), panel)
 }
 
 /// A session panel section you can fold: `rows` under `title` (put the count in it, which shows when it is closed too). Its
