@@ -467,7 +467,19 @@ pub fn menu(c: &Chat) -> Option<Node> {
     let mut rows: Vec<Node> = Vec::new();
     if let Some(selected) = at["selection"]["text"].as_str().filter(|text| !text.is_empty()) {
         let copied = selected.to_owned();
+        let (quoted, asked) = (selected.to_owned(), selected.to_owned());
         rows.push(button("Copy", "ghost", false, move || copy(&copied)).key("copy-selection"));
+        // Both go to the chat's own Claude Code, which a subagent's pane has no part in.
+        if c.input.is_some() {
+            rows.push(button("Quote", "ghost", false, move || {
+                chat::quote(&quoted);
+                close_menu();
+            }).key("quote-selection"));
+            rows.push(button("Side question", "ghost", false, move || {
+                chat::side_question(&asked);
+                close_menu();
+            }).key("side-selection"));
+        }
     }
     if let Some(href) = at["link"]["href"].as_str() {
         let (copied, opened) = (href.to_owned(), href.to_owned());
@@ -1364,6 +1376,7 @@ mod tests {
                 detail: String::new(),
                 cut_short: false,
                 reason: None,
+                caution: false,
                 suggestions: Vec::new(),
                 input: json!({ "questions": [{ "question": "Which?", "options": [{ "label": "A" }] }] }),
                 preview: Default::default(),

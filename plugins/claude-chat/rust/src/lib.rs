@@ -38,6 +38,8 @@ mod commands;
 mod menu_reload;
 #[cfg(any(feature = "chat", test))]
 mod copy;
+#[cfg(feature = "chat")]
+mod code_words;
 mod diff_preview;
 #[cfg(feature = "chat")]
 mod diff_view;
@@ -76,6 +78,7 @@ mod goal;
 #[cfg(feature = "chat")]
 mod goal_view;
 mod notices;
+mod retry;
 mod scheduled;
 #[cfg(any(feature = "chat", test))]
 mod signin;

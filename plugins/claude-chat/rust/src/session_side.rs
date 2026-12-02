@@ -490,7 +490,7 @@ mod tests {
             c.session.id = Some("s1".into());
             c.folder = "shop".into();
             c.branch = Some("main".into());
-            c.changes = Some((12, 3));
+            c.session.edits.heard_counts(12, 3);
             c.session.context = Some((41_000, 200_000));
         });
     }
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(called(&calls, "tellPage").len(), 1, "told once while nothing changed");
         assert_eq!((&state["title"], &state["place"]), (&json!("Claude chat"), &json!("shop · main")));
         assert!(handler_titled(&state["sections"], "Open Changes").is_some());
-        chat::with(|c| c.changes = Some((13, 3)));
+        chat::with(|c| c.session.edits.heard_counts(13, 3));
         chat::with(|c| publish(c));
         assert_eq!(called(&calls, "tellPage").len(), 2);
     }

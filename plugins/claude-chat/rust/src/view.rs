@@ -404,7 +404,11 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
     let last = nodes.len().saturating_sub(1);
     // A right-click on a message, a link or a code block opens a menu with what mods add to it.
     let column = column().prop("enter", "rise").on("onContextMenu", |payload| crate::mods_view::open_menu(payload)).children(nodes);
-    let scroll = Node::new("Scroll").prop("follow", "end").prop("textScale", c.text_scale as f64).child(column);
+    // Wings says when the view leaves the end, so the arrow back to the latest shows on any scroll up.
+    let scroll = Node::new("Scroll").prop("follow", "end").prop("textScale", c.text_scale as f64).on("onFollow", |payload| {
+        let away = payload["following"] == false;
+        chat::with(|c| c.scrolled_up = away)
+    }).child(column);
     // Older items load as you scroll up to them, and newer ones as you scroll back down.
     let scroll = match first > 0 {
         true => scroll.on("onReachStart", |_| chat::with(show_older)),
@@ -596,6 +600,7 @@ pub fn show_newer(c: &mut Chat) {
 /// Shows the newest items, as when the chat opened, and scrolls to them.
 pub fn show_latest(c: &mut Chat) {
     c.until = None;
+    c.scrolled_up = false;
     c.shown = PAGE;
     crate::rail::to_end();
 }
@@ -658,7 +663,7 @@ fn pieces(said: &str, max: usize) -> Vec<&str> {
 fn message_text(at: usize, said: &str, c: &Chat) -> Node {
     let total = said.chars().count();
     if total <= FOLD_CHARS {
-        return text(said);
+        return crate::code_words::words(&format!("said-{at}"), said, c);
     }
     let id = format!("said-{at}");
     let opened = c.open_outputs.contains(&id);
@@ -719,7 +724,13 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::Allowed(what, said) => crate::blocked::allowed_row(what, said),
         Item::Thought(said, ms) => thought(at, said, *ms, crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")))),
         Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c),
-        Item::Error(said) => crate::signin::error_line(said, at + 1 == c.session.items.len(), c),
+        Item::Error(said) => {
+            let line = crate::signin::error_line(said, at + 1 == c.session.items.len(), c);
+            match crate::retry::button(at, c) {
+                Some(retry) => stack().prop("gap", "s").child(line).child(retry),
+                None => line,
+            }
+        }
         Item::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
         Item::Stopped => muted("Stopped"),
         Item::Worked(ms, spend) => {
@@ -1114,9 +1125,14 @@ fn feedback_field(request: &str, draft: &Draft, label: &str, placeholder: &str) 
 /// The longest detail a card draws as text: the rest is drawn as code.
 const LONG_DETAIL: usize = 16_000;
 
+/// The keys that click Always allow on a permission card, where Claude Code offers it. Wings takes no Enter key for a
+/// button, so this is not VS Code's Cmd-Shift-Enter.
+const ALWAYS_ALLOW_KEYS: &str = "cmd-shift-a";
+
 fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
     let (deny, once, always) = (ask.request.clone(), ask.request.clone(), ask.request.clone());
-    let mut body: Vec<Node> = ask.reason.iter().map(|why| muted(why.as_str())).collect();
+    // A reason Claude Code marks as a warning stands out; any other is a quiet line.
+    let mut body: Vec<Node> = ask.reason.iter().map(|why| if ask.caution { notice("warn", why.as_str()) } else { muted(why.as_str()) }).collect();
     // An edit or a write that was read against its file shows as a diff, with the lines round it.
     let diff = crate::diff_view::ask_diff(ask);
     match diff {
@@ -1131,7 +1147,7 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
         body.push(text("This is too long to show here in full, so it can't be allowed here. Open the session in the terminal to read it.").prop("tone", "warn"));
     }
     body.push(feedback_field(&ask.request, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
-    let always = (!ask.suggestions.is_empty()).then(|| button("Always allow", "secondary", false, move || chat::allow(&always, true)).prop("disabled", cut_short));
+    let always = (!ask.suggestions.is_empty()).then(|| button("Always allow", "secondary", false, move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS));
     confirm(
         format!("Allow {}?", ask.tool),
         body,
@@ -1181,8 +1197,8 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
                 let words = stack()
                     .prop("gap", "xs")
                     .prop("grow", true)
-                    .child(text(option["label"].as_str().unwrap_or_default()).prop("weight", "medium"))
-                    .maybe(option["description"].as_str().filter(|said| !said.is_empty()).map(|said| muted(said).prop("size", "small")));
+                    .child(crate::code_words::inline(option["label"].as_str().unwrap_or_default()).prop("weight", "medium"))
+                    .maybe(option["description"].as_str().filter(|said| !said.is_empty()).map(|said| crate::code_words::inline(said).prop("tone", "muted").prop("size", "small")));
                 let line = row().prop("gap", "m").prop("align", "start").child(choice_mark(multi, draft.is_picked(q, o))).child(words);
                 list_button([line], move || {
                     chat::edit(&request, |draft| {
@@ -1230,7 +1246,7 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
             stack()
                 .prop("gap", "m")
                 .key(format!("q-{q}"))
-                .child(stack().prop("gap", "xs").maybe(header).child(text(question["question"].as_str().unwrap_or_default()).prop("weight", "strong")))
+                .child(stack().prop("gap", "xs").maybe(header).child(crate::code_words::inline(question["question"].as_str().unwrap_or_default()).prop("weight", "strong")))
                 .child(list().children(rows)),
         );
     }
@@ -1380,10 +1396,10 @@ fn composer(c: &Chat) -> Node {
     )
 }
 
-/// While you read an older part of a long session, a small round arrow floating over the foot of the conversation, back to
-/// the newest.
+/// While you read an older part of a long session or have scrolled up from the end, a small round arrow floating over the
+/// foot of the conversation, back to the newest.
 fn latest(c: &Chat) -> Option<Node> {
-    c.until.is_some().then(|| {
+    (c.until.is_some() || c.scrolled_up).then(|| {
         let arrow = button("", "outline", false, || chat::with(show_latest))
             .prop("size", "icon")
             .prop("round", true)
@@ -1459,7 +1475,7 @@ fn rail_place(c: &Chat) -> Option<String> {
 /// an estimate: the pane has a width, not a size from its content), up to the panel's own width.
 fn rail_width(c: &Chat) -> u32 {
     let place = rail_place(c).map_or("Session".len(), |place| place.chars().count());
-    let changes = c.changes.map_or(0, |(added, removed)| format!("+{added} −{removed}").chars().count() + 1);
+    let changes = chat::changes(c).map_or(0, |total| format!("+{} −{}", total.added, total.removed).chars().count() + 1);
     let badge = if live_in_side(c) > 0 { 30 } else { 0 };
     // The pane's padding either side, the button's, the chevron and the gaps.
     (24 + 40 + 20 + (place as u32 + changes as u32) * 63 / 10 + badge).clamp(120, RAIL_MOST)
@@ -1475,7 +1491,8 @@ fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
     let place = rail_place(c).unwrap_or_else(|| "Session".to_owned());
     let title = if live == 0 { "Expand the side panel".to_owned() } else { format!("Expand the side panel, {live} running") };
     let mut face = row().prop("gap", "s").prop("align", "center").child(text(place.as_str()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true));
-    if let Some((added, removed)) = c.changes {
+    if let Some(total) = chat::changes(c) {
+        let (added, removed) = (total.added, total.removed);
         face = face.child(fact(format!("+{added}"), "success")).child(fact(format!("−{removed}"), "danger"));
     }
     if live > 0 {
@@ -1526,17 +1543,18 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
     if let Some(Some(place)) = place {
         head = head.child(inset(small(place.clone()).prop("tone", "muted").prop("truncate", true).prop("title", place)));
     }
-    if let Some((added, removed)) = c.changes {
-        // A click shows Wings' Changes sidebar.
+    // What Claude changed in this session, counted from its own edits and not git's working tree.
+    if let Some(total) = chat::changes(c) {
+        let (added, removed) = (total.added, total.removed);
         head = head.child(
             list_button(
-                [small("Changes".into()).prop("grow", true), fact(format!("+{added}"), "success"), fact(format!("−{removed}"), "danger")],
-                chat::open_changes,
+                [small(format!("Changes · {}", plural(total.files.len(), "file"))).prop("grow", true), fact(format!("+{added}"), "success"), fact(format!("−{removed}"), "danger")],
+                chat::review_changes,
             )
-            .prop("title", "Open Changes"),
+            .prop("title", "Review what Claude changed in this session in the diff viewer"),
         );
-        // Every change in the folder in the diff viewer, not only this turn's (the card's View changes).
-        head = head.child(list_button([small("Review changes".into()).prop("grow", true)], chat::review_changes).prop("title", "Review all changes in the diff viewer"));
+        // A click shows Wings' Changes sidebar, which lists the folder's whole working tree.
+        head = head.child(list_button([small("Open Changes".into()).prop("grow", true).prop("tone", "muted")], chat::open_changes).prop("title", "Open Changes"));
     }
     sections.push(head);
     sections.extend(crate::pull_view::section(c));
@@ -1704,11 +1722,21 @@ fn subagent_row(tool: &Tool, c: &Chat) -> Node {
         _ => None,
     };
     // What `task_progress` counted: "Haiku 5.5 · 7 tool calls · 12s".
-    let calls = c.session.meter.agents.get(&tool.id).filter(|seen| seen.tool_uses > 0).map(|seen| plural(seen.tool_uses as usize, "tool call"));
+    let seen = c.session.meter.agents.get(&tool.id);
+    let calls = seen.filter(|seen| seen.tool_uses > 0).map(|seen| plural(seen.tool_uses as usize, "tool call"));
     let model = match (model, calls) {
         (Some(model), Some(calls)) => Some(format!("{model} · {calls}")),
         (model, calls) => model.or(calls),
     };
+    // Its kind, from the progress line or else the call's own input: "Explore · Haiku 5.5 · 7 tool calls · 12s".
+    let kind = seen.and_then(|seen| seen.kind.as_deref()).or_else(|| tool.input.fields.iter().find(|(name, _)| name == "subagent_type").map(|(_, kind)| kind.as_str()));
+    let model = match (kind, model) {
+        (Some(kind), Some(model)) => Some(format!("{kind} · {model}")),
+        (Some(kind), None) => Some(kind.to_owned()),
+        (None, model) => model,
+    };
+    // Its latest step, under the facts while it runs: its own status when Claude Code writes one, else the tool it last called.
+    let step = seen.filter(|_| running).and_then(|seen| seen.summary.clone().or_else(|| seen.last_tool.as_ref().map(|tool| format!("Last step: {tool}"))));
     let facts = match (model, lapse) {
         (Some(model), Some(Ok(time))) => Some(muted(format!("{model} · {time}"))),
         (Some(model), Some(Err(since))) => Some(muted(model).prop("since", since)),
@@ -1718,6 +1746,11 @@ fn subagent_row(tool: &Tool, c: &Chat) -> Node {
         (None, None) => None,
     }
     .map(|facts| facts.prop("size", "small"));
+    let facts = match (facts, step) {
+        (Some(facts), Some(step)) => Some(stack().prop("gap", "xs").child(facts).child(muted(step.clone()).prop("size", "small").prop("clamp", true).prop("title", step))),
+        (None, Some(step)) => Some(muted(step.clone()).prop("size", "small").prop("clamp", true).prop("title", step)),
+        (facts, None) => facts,
+    };
     let line = entry(Entry { lead: Some(mark), title: text(name).prop("size", "small").prop("clamp", true).prop("title", name), detail: facts, trailing: crate::refused::badge_for(c, &tool.id) }).key(tool.id.as_str());
     match crate::subagent_relay::can_open(c, &tool.id) {
         true => {

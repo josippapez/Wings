@@ -90,6 +90,13 @@ impl Edits {
         }
     }
 
+    /// A call's result for a file `/shop/f.rs` with this many lines added and taken out, for the tests that need counts.
+    #[cfg(test)]
+    pub fn heard_counts(&mut self, added: usize, removed: usize) {
+        let lines: Vec<String> = (0..added).map(|n| format!("+new {n}")).chain((0..removed).map(|n| format!("-old {n}"))).collect();
+        self.heard(&json!({ "tool_use_result": { "filePath": "/shop/f.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": removed, "newStart": 1, "newLines": added, "lines": lines }] } }), 1);
+    }
+
     /// Your message at conversation position `at` and all after it are gone.
     pub fn cut(&mut self, at: usize) {
         self.list.retain(|edit| edit.at <= at);
@@ -103,16 +110,12 @@ impl Edits {
 
     /// The files changed by the calls whose results came after position `from` up to `to`: one turn.
     pub fn turn(&self, from: usize, to: usize) -> Turn {
-        let mut turn = Turn::default();
-        for edit in self.within(from, to) {
-            turn.added += edit.added;
-            turn.removed += edit.removed;
-            match turn.files.iter_mut().find(|file| file.path == edit.path) {
-                Some(file) => (file.added, file.removed) = (file.added + edit.added, file.removed + edit.removed),
-                None => turn.files.push(Changed { path: edit.path.clone(), added: edit.added, removed: edit.removed }),
-            }
-        }
-        turn
+        tally(self.within(from, to))
+    }
+
+    /// Everything the session changed, over all its turns.
+    pub fn total(&self) -> Turn {
+        tally(self.list.iter())
     }
 
     fn within(&self, from: usize, to: usize) -> impl Iterator<Item = &Edited> {
@@ -131,6 +134,11 @@ impl Edits {
     /// The turn's changes as a patch, each path as it is under `cwd`.
     pub fn patch(&self, from: usize, to: usize, cwd: &str) -> String {
         render(&self.within(from, to).collect::<Vec<_>>(), cwd)
+    }
+
+    /// Everything the session changed, as one patch, each path as it is under `cwd`.
+    pub fn all_patch(&self, cwd: &str) -> String {
+        render(&self.list.iter().collect::<Vec<_>>(), cwd)
     }
 
     /// Everything the session changed in one file, as a patch. None when it changed nothing there.
@@ -195,6 +203,20 @@ impl Edits {
         };
         self.undone.extend(prompts.iter().filter(|prompt| prompt.at >= first.at).map(|prompt| prompt.uuid.clone()));
     }
+}
+
+/// The files `edits` changed, with the lines added and taken out over all the calls that touched each.
+fn tally<'a>(edits: impl Iterator<Item = &'a Edited>) -> Turn {
+    let mut turn = Turn::default();
+    for edit in edits {
+        turn.added += edit.added;
+        turn.removed += edit.removed;
+        match turn.files.iter_mut().find(|file| file.path == edit.path) {
+            Some(file) => (file.added, file.removed) = (file.added + edit.added, file.removed + edit.removed),
+            None => turn.files.push(Changed { path: edit.path.clone(), added: edit.added, removed: edit.removed }),
+        }
+    }
+    turn
 }
 
 impl Session {

@@ -10,6 +10,7 @@ use std::{cell::RefCell, collections::{HashMap, HashSet}};
 
 use serde_json::{Value, json};
 use wings_plugin::{
+    diff,
     format::{basename, truncate},
     git,
     host::{self, ProcessInput},
@@ -80,6 +81,8 @@ pub struct Chat {
     pub shown: usize,
     /// Where the items shown end while you read an older part of a session too long to show whole, none at the newest.
     pub until: Option<usize>,
+    /// The conversation is scrolled away from its end, as the page's `Scroll` last said (`onFollow`).
+    pub scrolled_up: bool,
     /// The pull requests and issues the conversation names, for the side panel.
     pub refs: crate::refs::Refs,
     /// The name of the folder Claude Code runs in.
@@ -171,9 +174,9 @@ pub struct Chat {
     pub side_in_wings: bool,
     /// The background agent a message is being written to, by its id, and the message.
     pub message_to: Option<(String, String)>,
-    /// The lines added and removed in the working tree since the last commit, and the branch it is on.
-    pub changes: Option<(u64, u64)>,
-    /// A count of the changes runs, and the one asked for while it did, which runs after it.
+    /// The viewers this chat opened for a review of what Claude changed, by id: their comments are this chat's.
+    pub reviewing: Vec<String>,
+    /// A count of the branch runs, and the one asked for while it did, which runs after it.
     counting: bool,
     count_next: Option<(u32, String)>,
     pub branch: Option<String>,
@@ -245,6 +248,7 @@ thread_local! {
         images: Vec::new(),
         shown: PAGE,
         until: None,
+        scrolled_up: false,
         refs: crate::refs::Refs::default(),
         folder: String::new(),
         state: State::Starting,
@@ -287,7 +291,7 @@ thread_local! {
         side_rail: None,
         side_in_wings: false,
         message_to: None,
-        changes: None,
+        reviewing: Vec::new(),
         counting: false,
         count_next: None,
         branch: None,
@@ -393,6 +397,7 @@ pub fn start() {
     host::on_terminals(|listed| with(|c| c.terminals = listed.iter().filter_map(Terminal::of).collect()));
     host::on_agent_message(take_agent_message);
     messages::on(crate::review::EVENT, review_comment);
+    messages::on(crate::review::VIEWER_EVENT, viewer_comment);
     // The clicks were made against the old setting, so they go with it.
     prefs::detailed().on_change(|detailed| {
         with(|c| {
@@ -706,11 +711,9 @@ pub(crate) fn load_git(run: u32, cwd: String) {
     task::spawn(async move {
         let (mut run, mut cwd) = (run, cwd);
         loop {
-            let changes = counted(&cwd).await;
             let branch = git::ok(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
             let next = with(|c| {
                 if c.run == run {
-                    c.changes = changes;
                     // A detached head has no branch to name.
                     c.branch = branch.filter(|name| !name.is_empty() && name != "HEAD");
                 }
@@ -723,29 +726,6 @@ pub(crate) fn load_git(run: u32, cwd: String) {
             (run, cwd) = next;
         }
     });
-}
-
-/// The lines added and removed, as the Changes plugin counts them for its sidebar: new files too. With Changes off, git's
-/// count of the files it already tracks.
-async fn counted(cwd: &str) -> Option<(u64, u64)> {
-    let asked = host::call_tool("changes__changed_files", &json!({ "cwd": cwd })).await;
-    if let Some(counts) = asked.ok().filter(|answer| answer["isError"] != true).and_then(|answer| changes_counted(answer["text"].as_str()?)) {
-        return Some(counts);
-    }
-    git::ok(cwd, &["diff", "--shortstat", "HEAD"]).await.map(|out| shortstat(&out))
-}
-
-/// The totals in what Changes' `changed_files` answers: `{ "added": 12, "removed": 3, ... }`.
-fn changes_counted(text: &str) -> Option<(u64, u64)> {
-    let found: Value = serde_json::from_str(text).ok()?;
-    Some((found["added"].as_u64()?, found["removed"].as_u64()?))
-}
-
-/// The lines added and removed in `git diff --shortstat`'s " 3 files changed, 590 insertions(+), 277 deletions(-)", which
-/// leaves out a count that is zero, and is empty when nothing changed.
-fn shortstat(out: &str) -> (u64, u64) {
-    let count = |word: &str| out.split(',').find(|part| part.contains(word)).and_then(|part| part.split_whitespace().next()?.parse().ok()).unwrap_or(0);
-    (count("insertion"), count("deletion"))
 }
 
 /// The end of what Claude Code printed to stderr, or its exit code.
@@ -1537,6 +1517,19 @@ pub fn recall_newer() {
     });
 }
 
+/// Adds `selected`, words you selected in the conversation, to the message box as a quote, ahead of what you write under it.
+pub fn quote(selected: &str) {
+    with(|c| c.draft = composer::quoted(&c.draft, selected));
+}
+
+/// Asks Claude Code a side question that is `selected`, as `/btw` does, answered apart from the conversation.
+pub fn side_question(selected: &str) {
+    let asked = selected.trim().to_owned();
+    if !asked.is_empty() {
+        write(move |c, n| c.session.typed_command(&format!("/btw {asked}"), host::now() as u64, n));
+    }
+}
+
 /// Puts the command in the message box, to add what it takes.
 /// A built-in that opens a view (`/mcp`) opens it, as Enter on the typed name does: an Enter that reached the list drawn
 /// for `/mc` before the page showed `/mcp` otherwise only filled `/mcp ` in.
@@ -1777,17 +1770,36 @@ pub fn open_changes() {
     drop(host::emit("open-changes", &Value::Null));
 }
 
-/// The event that asks the Changes plugin to open its diff viewer on every change in this chat's folder: uncommitted ones,
-/// with the viewer's own picker for the branch's (since it left the default branch).
-pub fn review_event(cwd: &str) -> Value {
-    json!({ "name": "open-changes", "data": { "review": true, "cwd": cwd, "chat": crate::review::key() } })
+/// What Claude changed in this session, from its own edits and not git's working tree: None until it changed a file.
+pub fn changes(c: &Chat) -> Option<crate::edits::Turn> {
+    Some(c.session.edits.total()).filter(|total| !total.files.is_empty())
 }
 
-/// The side panel's "Review changes": the whole change in the diff viewer, not just one turn's.
+/// The side panel's "Review changes": everything Claude changed in this session in the diff viewer, which takes comments.
 pub fn review_changes() {
     crate::session_side::covered();
-    let event = with(|c| review_event(&c.cwd));
-    drop(host::call("emit", event));
+    let (patch, cwd, folder) = with(|c| (c.session.edits.all_patch(&c.cwd), c.cwd.clone(), c.folder.clone()));
+    if patch.is_empty() {
+        return with(|c| c.session.items.push(Item::Notice("Claude hasn't changed any files in this session".into())));
+    }
+    task::spawn(async move {
+        match diff::open(json!({ "title": "Changes in this session", "subtitle": folder, "cwd": cwd, "patch": patch, "allowNewComments": true })).await {
+            Ok(id) => with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned())),
+            Err(why) => with(|c| c.session.items.push(Item::Error(format!("Couldn't open the changes: {why}")))),
+        }
+    });
+}
+
+/// A comment typed in a viewer this chat opened (`{ diffId, path, side, line, endLine, quote, body, id }`, or `{ diffId,
+/// delete: true, id }`), which the main passes on: kept like one from the Changes plugin's viewer.
+pub(crate) fn viewer_comment(comment: &Value) {
+    let Some(diff) = comment["diffId"].as_str().filter(|diff| with(|c| c.reviewing.iter().any(|open| open == diff))) else {
+        return;
+    };
+    let mut data = comment.clone();
+    data["id"] = format!("{diff}:{}", comment["id"]).into();
+    data["chat"] = crate::review::key().into();
+    review_comment(&data);
 }
 
 /// The suggested next message to show in the empty message box, if there is one.

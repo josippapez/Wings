@@ -589,6 +589,22 @@ fn always_allow_gives_the_suggested_rules_back() {
     assert!(ask.suggestions.is_empty());
 }
 
+/// A safety check, or one only you may approve, makes the reason a warning; a plain rule miss stays quiet.
+#[test]
+fn a_safety_check_marks_the_reason_as_a_caution() {
+    let caution = |extra: Value| {
+        let mut request = json!({ "decision_reason": "Contains command substitution" });
+        request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let Item::Ask(ask) = &asked(request).items[0] else { panic!() };
+        ask.caution
+    };
+    assert!(caution(json!({ "decision_reason_type": "safetyCheck" })));
+    assert!(caution(json!({ "decision_reason_type": "subcommandResults", "classifier_approvable": false })));
+    assert!(!caution(json!({ "decision_reason_type": "rule" })));
+    assert!(!caution(json!({ "decision_reason_type": "subcommandResults", "classifier_approvable": true })));
+    assert!(!caution(json!({})));
+}
+
 #[test]
 fn deny_tells_claude_what_you_wrote() {
     let mut session = asked(json!({}));

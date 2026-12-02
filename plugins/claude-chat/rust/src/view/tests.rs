@@ -25,13 +25,44 @@ fn a_permission_card_for_a_long_write_is_read_whole_and_can_be_allowed() {
     assert!(!drawn.contains("\"disabled\":true"));
 }
 
+/// Always allow has a key where Claude Code offers the rule, a caution reason is a warning, and a plain one is not.
+#[test]
+fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
+    let drawn = |request: serde_json::Value| {
+        let mut session = Session::default();
+        let mut base = serde_json::json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm -rf $(pwd)" } });
+        base.as_object_mut().unwrap().extend(request.as_object().unwrap().clone());
+        session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": base }));
+        let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
+        chat::with(|c| wings_plugin::ui::tree_json(permission_node(ask, &Draft::default(), c)).to_string())
+    };
+    let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
+    let offered = drawn(serde_json::json!({ "permission_suggestions": rules, "decision_reason": "Runs a nested command", "decision_reason_type": "safetyCheck" }));
+    assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-a\"").count(), 1, "{offered}");
+    assert!(offered.contains("\"tone\":\"warn\"") && offered.contains("Runs a nested command"), "{offered}");
+    let once = drawn(serde_json::json!({ "decision_reason": "Not allowed yet" }));
+    assert!(!once.contains("shortcut") && !once.contains("\"tone\":\"warn\""), "{once}");
+}
+
+/// Code in your message and in Claude's question shows as code, where it was plain text before.
+#[test]
+fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
+    let said = "Run `make check` first:\n```sh\nls -la\n```";
+    let bubble = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &Item::User(said.into()), c, true).unwrap()).to_string());
+    assert!(bubble.contains("\"mono\":true") && bubble.contains("\"Code\"") && bubble.contains("ls -la"), "{bubble}");
+    let input = serde_json::json!({ "questions": [{ "question": "Use `dayjs`?", "options": [{ "label": "`dayjs`", "description": "Smaller than `moment`" }] }] });
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let card = wings_plugin::ui::tree_json(questions_node(&ask, &Draft::default())).to_string();
+    assert_eq!(card.matches("\"mono\":true").count(), 3, "{card}");
+}
+
 #[test]
 fn several_questions_are_asked_one_at_a_time() {
     let input = serde_json::json!({ "questions": [
         { "question": "Which library?", "options": [{ "label": "dayjs" }, { "label": "date-fns" }] },
         { "question": "Which formats?", "multiSelect": true, "options": [{ "label": "ISO" }] },
     ] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
     let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
@@ -202,6 +233,35 @@ fn the_jump_to_latest_arrow_floats_while_reading_an_older_part() {
     let page = chat::with(|c| page_text(c));
     assert!(page.contains("\"floatBottom\":true") && page.contains("Jump to the latest"));
     chat::with(show_latest);
+}
+
+/// Wings says when the conversation leaves its end (`onFollow`), and the arrow shows for any scroll up, not only on an
+/// older part of a long session.
+#[test]
+fn the_jump_to_latest_arrow_shows_on_any_scroll_up() {
+    // The conversation's `onFollow` handler, as Wings calls it with where the view is.
+    fn follow(following: bool) {
+        fn find(node: &serde_json::Value) -> Option<String> {
+            node["props"]["onFollow"].as_str().map(str::to_owned).or_else(|| node["children"].as_array()?.iter().find_map(find))
+        }
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let handler = find(&tree[0]).expect("the conversation reports when it leaves its end");
+        assert!(handlers.call(&handler, &serde_json::json!({ "following": following })));
+    }
+    chat::with(|c| {
+        (c.until, c.scrolled_up) = (None, false);
+        c.session.items = vec![Item::User("Fix the build".into()), Item::Text("Done.".into())];
+    });
+    assert!(!chat::with(|c| page_text(c)).contains("Jump to the latest"));
+    follow(false);
+    assert!(chat::with(|c| page_text(c)).contains("Jump to the latest"));
+    follow(true);
+    assert!(!chat::with(|c| page_text(c)).contains("Jump to the latest"));
+    // The arrow itself clears it too.
+    follow(false);
+    chat::with(show_latest);
+    assert!(!chat::with(|c| c.scrolled_up) && !chat::with(|c| page_text(c)).contains("Jump to the latest"));
+    chat::with(|c| c.session.items.clear());
 }
 
 /// A session that ran many subagents lists each in the side panel, which the page sends whole whatever the conversation
@@ -491,7 +551,7 @@ fn the_pill_and_the_open_panel_that_would_cover_the_conversation_sit_above_it() 
         c.side_open = true;
         c.narrow = Some(true);
         c.inset = false;
-        c.changes = Some((3, 2));
+        c.session.edits.heard_counts(3, 2);
         let split = |c: &Chat| -> serde_json::Value {
             fn find(node: &serde_json::Value) -> Option<serde_json::Value> {
                 if node["type"] == "Split" && node["props"]["dock"].is_null() {
@@ -571,7 +631,7 @@ fn in_the_chat_the_panel_floats_over_the_conversation_with_the_place_and_the_ter
         c.side_open = true;
         c.folder = "shop".into();
         c.branch = Some("main".into());
-        c.changes = Some((12, 3));
+        c.session.edits.heard_counts(12, 3);
         c.session.context = Some((41_000, 200_000));
         c.terminals = vec![terminal("1")];
         let page = page_text(c);
@@ -595,7 +655,7 @@ fn the_panels_own_button_collapses_it_to_a_pill_and_the_pill_opens_it_again_and_
         c.narrow = Some(false);
         c.folder = "shop".into();
         c.branch = Some("main".into());
-        c.changes = Some((12, 3));
+        c.session.edits.heard_counts(12, 3);
         c.session.context = Some((41_000, 200_000));
         c.terminals = vec![terminal("1")];
         let open = page_text(c);
@@ -630,7 +690,7 @@ fn a_narrow_tab_starts_with_the_pill_until_you_choose_and_a_wide_one_with_the_pa
         c.side_in_wings = false;
         c.side_open = true;
         c.side_rail = None;
-        c.changes = Some((12, 3));
+        c.session.edits.heard_counts(12, 3);
         c.narrow = Some(true);
         assert!(side_railed(c), "over the conversation it starts out of the way");
         assert!(!page_text(c).contains("Open Changes"));
@@ -707,7 +767,7 @@ fn a_click_on_a_section_heading_keeps_its_state_for_every_chat() {
 fn in_wings_sidebar_the_conversation_has_the_whole_tab_and_the_session_is_left_to_the_sidebar() {
     chat::with(|c| {
         c.side_in_wings = true;
-        c.changes = Some((12, 3));
+        c.session.edits.heard_counts(12, 3);
         c.session.context = Some((41_000, 200_000));
         c.terminals = vec![terminal("1")];
         let page = page_text(c);
@@ -724,7 +784,7 @@ fn in_wings_sidebar_the_conversation_has_the_whole_tab_and_the_session_is_left_t
 fn the_session_panel_moves_with_the_setting_in_an_open_chat() {
     wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
     chat::with(|c| {
-        c.changes = Some((12, 3));
+        c.session.edits.heard_counts(12, 3);
         assert!(page_text(c).contains("\"Split\""));
     });
     chat::session_panel_moved("sidebar");
@@ -1405,4 +1465,22 @@ fn a_tool_input_streaming_in_changes_the_working_line_once_per_label_and_not_per
     let changes = trees.windows(2).filter(|pair| pair[0] != pair[1]).count();
     assert_eq!(changes, 1, "the line is redrawn when the path is known, not for each of {} deltas", WRITE_STREAM.len());
     assert!(trees[0].join("").contains("Writing a file") && trees.last().unwrap().join("").contains("Writing hello.txt"), "{:?}", trees.last());
+}
+
+#[test]
+fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
+    chat::with(|c| {
+        c.state = State::Running;
+        c.session.working = true;
+        c.session.items = vec![Item::User("go".into())];
+        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "subagent_type": "Explore", "prompt": "scan" } }] } }));
+        let side = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        // The kind is known from the call before any progress.
+        assert!(side(c).contains("Explore"), "{}", side(c));
+        c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_8", "last_tool_name": "Grep", "usage": { "total_tokens": 900, "tool_uses": 2, "duration_ms": 3_000 } }));
+        assert!(side(c).contains("Last step: Grep"), "{}", side(c));
+        c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_8", "last_tool_name": "Read", "summary": "Reading the parser", "usage": { "total_tokens": 900, "tool_uses": 3, "duration_ms": 4_000 } }));
+        let shown = side(c);
+        assert!(shown.contains("Reading the parser") && !shown.contains("Last step"), "{shown}");
+    });
 }

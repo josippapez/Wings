@@ -1,4 +1,3 @@
-use super::{changes_counted, review_event, shortstat};
 use super::{State, first_prompt, new_chat, resume, typed, with};
 use crate::{commands, session::Command};
 use crate::fork::Launch;
@@ -293,6 +292,7 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
             detail: String::new(),
             cut_short: false,
             reason: None,
+            caution: false,
             suggestions: Vec::new(),
             input: Value::Null,
             preview: Default::default(),
@@ -338,6 +338,37 @@ fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wing
     let typed = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).last().unwrap();
     assert!(typed.contains("And now this") && !typed.contains("isSynthetic"), "{typed}");
     assert!(with(|c| c.draft.is_empty() && c.session.working));
+}
+
+/// The right-click menu on selected words has Quote, which fills the message box with them as a quote, and Side question,
+/// which asks Claude Code the words as a `side_question`, as `/btw` does.
+#[test]
+fn selected_words_can_be_quoted_into_the_message_box_or_asked_as_a_side_question() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    running(false);
+    with(|c| (c.input, c.draft) = (None, "Why?".into()));
+    super::quote("first line\nsecond");
+    assert_eq!(with(|c| c.draft.clone()), "Why?\n\n> first line\n> second\n\n");
+    let menu = || with(|c| {
+        c.session.mods.menu = Some(json!({ "x": 1, "y": 2, "selection": { "text": "what is a monad?" } }));
+        wings_plugin::ui::tree_json(crate::mods_view::menu(c).unwrap()).to_string()
+    });
+    assert!(!menu().contains("Quote"), "a pane with no Claude Code of its own offers only Copy");
+    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+    with(|c| c.input = Some(process.input()));
+    let shown = menu();
+    assert!(shown.contains("Quote") && shown.contains("Side question"), "{shown}");
+    super::side_question(" what is a monad? ");
+    wings_plugin::task::block_on(async {});
+    let writes: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).collect();
+    let asked: Value = serde_json::from_str(writes.last().unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(asked["request"], json!({ "subtype": "side_question", "question": "what is a monad?" }), "{writes:?}");
+    with(|c| (c.input, c.session.mods.menu, c.draft) = (None, None, String::new()));
 }
 
 /// Comments from the diff viewer for this chat wait above the message box, are kept with the tab, go out with the next
@@ -597,28 +628,6 @@ fn a_prompt_is_ignored_when_the_chat_resumes_a_session_or_forks_one() {
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "prompt": "Go", "resume": "s1" }), json!({})));
     assert!(user_lines(&started_with(&calls)[0]).is_empty());
     assert!(with(|c| !c.prompted && c.first_prompt.is_none()));
-}
-
-#[test]
-fn the_changes_plugins_totals_are_the_count() {
-    let answer = serde_json::to_string_pretty(&serde_json::json!({ "repo": "/r", "added": 120, "removed": 7, "total": 3, "files": [] })).unwrap();
-    assert_eq!(changes_counted(&answer), Some((120, 7)));
-    assert_eq!(changes_counted("wings is not inside a git repo."), None);
-    assert_eq!(changes_counted(r#"{ "added": 1 }"#), None);
-}
-
-#[test]
-fn the_review_event_asks_the_changes_plugin_for_the_viewer_on_this_chats_folder() {
-    let key = crate::review::key();
-    assert_eq!(review_event("/shop"), serde_json::json!({ "name": "open-changes", "data": { "review": true, "cwd": "/shop", "chat": key } }));
-}
-
-#[test]
-fn a_shortstat_gives_the_lines_added_and_removed() {
-    assert_eq!(shortstat(" 3 files changed, 590 insertions(+), 277 deletions(-)"), (590, 277));
-    assert_eq!(shortstat(" 1 file changed, 1 insertion(+)"), (1, 0));
-    assert_eq!(shortstat(" 2 files changed, 4 deletions(-)"), (0, 4));
-    assert_eq!(shortstat(""), (0, 0));
 }
 
 /// A bare /model, /tasks, /copy and the rest open the chat's own screen and send nothing to Claude Code; with words after the

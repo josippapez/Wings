@@ -253,6 +253,7 @@ mod tests {
             detail: String::new(),
             cut_short: false,
             reason: None,
+            caution: false,
             suggestions: Vec::new(),
             input,
             preview: Peek::Loading,

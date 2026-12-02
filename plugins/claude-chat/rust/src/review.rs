@@ -10,6 +10,10 @@ use std::cell::RefCell;
 /// pages: the event's data.
 pub const EVENT: &str = "review-comment";
 
+/// What the main tells the chat pages when a comment is typed in a viewer a chat opened itself (`chat::review_changes`):
+/// the viewer's own data, with its `diffId`.
+pub const VIEWER_EVENT: &str = "viewer-comment";
+
 /// The most bytes of comments a chat keeps before the next message, as saved in the tab's state. Wings keeps 64,000
 /// characters of a tab's state, in which the session, the folders and the rest take some, so the comments get this much:
 /// a count (there were 50) said nothing of what fits, a long comment with its quoted lines taking what ten short ones do.
@@ -308,5 +312,60 @@ mod tests {
         assert_eq!(summary(&list), "2 comments on 1 file and the plan");
         let second = Comment { path: "plan #2".into(), ..plan.clone() };
         assert_eq!(summary(&[plan, second]), "2 comments on 2 plans");
+    }
+}
+
+/// Review of what Claude changed in this session, which the chat opens in the diff viewer itself.
+#[cfg(all(test, feature = "chat"))]
+mod session_review_tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use serde_json::{Value, json};
+    use wings_plugin::{host, task};
+
+    use crate::chat;
+
+    fn wings() -> Rc<RefCell<Vec<(String, Value)>>> {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(json!({ "id": "chat:1" }))
+        });
+        calls
+    }
+
+    #[test]
+    fn the_counts_and_the_viewer_cover_only_what_claude_changed_in_this_session() {
+        let calls = wings();
+        chat::with(|c| {
+            c.session = crate::session::Session::default();
+            c.cwd = "/shop".into();
+            assert!(chat::changes(c).is_none(), "nothing changed, so no count");
+            c.session.edits.heard_counts(5, 2);
+        });
+        // A later turn's edit adds to the same file's count.
+        chat::with(|c| c.session.edits.heard_counts(1, 0));
+        let total = chat::with(|c| chat::changes(c)).expect("changed");
+        assert_eq!((total.files.len(), total.added, total.removed), (1, 6, 2));
+        chat::review_changes();
+        task::block_on(async {});
+        let opened = calls.borrow().iter().find(|(method, _)| method == "openDiff").cloned().expect("opened the viewer").1;
+        assert_eq!(opened["allowNewComments"], true);
+        let patch = opened["patch"].as_str().unwrap();
+        assert!(patch.contains("f.rs") && patch.contains("+new 4") && patch.contains("-old 1"), "{patch}");
+        assert!(chat::with(|c| c.reviewing == ["chat:1"]));
+    }
+
+    #[test]
+    fn a_comment_in_a_viewer_this_chat_opened_is_kept_and_one_in_another_viewer_is_not() {
+        chat::with(|c| (c.review.clear(), c.reviewing = vec!["chat:1".into()]));
+        let comment = |viewer: &str| json!({ "diffId": viewer, "path": "f.rs", "side": "new", "line": 3, "quote": "let a = 1;", "body": "Why?", "id": -1 });
+        chat::viewer_comment(&comment("other:9"));
+        assert!(chat::with(|c| c.review.is_empty()));
+        chat::viewer_comment(&comment("chat:1"));
+        assert_eq!(chat::with(|c| c.review.iter().map(|comment| comment.place()).collect::<Vec<_>>()), ["f.rs:3"]);
+        chat::viewer_comment(&json!({ "diffId": "chat:1", "delete": true, "id": -1 }));
+        assert!(chat::with(|c| c.review.is_empty()));
     }
 }

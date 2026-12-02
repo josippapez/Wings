@@ -126,6 +126,11 @@ pub fn start() {
             messages::tell(crate::review::EVENT, data);
         }
     });
+    // A viewer a chat opened for the changes Claude made hands its comments to this main; the chats say which are theirs.
+    wings_plugin::diff::on_comment(|comment| async move {
+        messages::tell(crate::review::VIEWER_EVENT, &comment);
+        Ok(())
+    });
     host::on_panes(|list| {
         PANES.with(|panes| *panes.borrow_mut() = list.to_vec());
         show();

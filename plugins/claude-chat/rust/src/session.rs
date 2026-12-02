@@ -220,6 +220,8 @@ pub struct Ask {
     pub cut_short: bool,
     /// Why Claude Code asks, in its own words: the request's title, description and reason.
     pub reason: Option<String>,
+    /// Claude Code marks the reason as a warning: a safety check stands behind it, or one that only you can approve.
+    pub caution: bool,
     /// The permission rules "Always allow" adds. None when Claude Code offers none, or says not to offer them.
     pub suggestions: Vec<Value>,
     pub input: Value,
@@ -636,6 +638,8 @@ pub struct Session {
     /// environment variable Wings can't set, so this is how the chat knows it may rely on them.
     reports_state: bool,
     asked_you: bool,
+    /// The turn ended on an error a second try can get past (`retry.rs`), so the error shows Try again.
+    pub retryable: bool,
     /// When each call was made, by id (ms since the epoch), from its message's timestamp: the calls whose time is known so far.
     called: std::collections::HashMap<String, f64>,
     /// How long each finished call ran, in ms, by id. A call you were asked about, or a background command, is not here.
@@ -1002,6 +1006,7 @@ impl Session {
                     detail: cut(&detail, ASK_KEPT),
                     cut_short: detail.len() > ASK_KEPT,
                     reason: reason(request),
+                    caution: caution(request),
                     suggestions,
                     tool,
                     input: request["input"].clone(),
@@ -1040,6 +1045,7 @@ impl Session {
             "result" => {
                 self.status = None;
                 self.writing = None;
+                self.retryable = false;
                 if let Some(ends) = line["credential_expires_at"].as_str().and_then(wings_plugin::format::parse_time) {
                     self.login_ends = Some(ends);
                 }
@@ -1068,6 +1074,7 @@ impl Session {
                         self.items.pop();
                     }
                     self.items.push(Item::Error(said));
+                    self.retryable = crate::retry::retryable(line);
                 } else {
                     // As Claude Code timed the turn. A result of no turns, like one for a background task answered along
                     // with another, did no work of its own.
@@ -2535,6 +2542,13 @@ fn reason(request: &Value) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| cut(&parts.join(" · "), REASON_KEPT))
+}
+
+/// Whether Claude Code marks why it asks as a warning: `decision_reason_type` says a safety check asks, or
+/// `classifier_approvable` is false, which is a check that only you may approve. (`command_reason` and
+/// `protected_file` are sent to Claude Code's VS Code panel alone, so they are not read.)
+fn caution(request: &Value) -> bool {
+    request["decision_reason_type"] == "safetyCheck" || request["classifier_approvable"] == false
 }
 
 /// `text` as one line of plain words: Claude Code's reasons can carry terminal colour codes.

@@ -110,7 +110,7 @@ pub const TABLE: &[(&str, &str, &str, Local)] = &[
     ("workflows", "Show the workflows this chat ran", "", Local::Screen(Screen::Panel("workflows"))),
     ("copy", "Copy Claude's latest reply, or the Nth back", "[N]", Local::Screen(Screen::Copy(1))),
     ("bookmarks", "Show your bookmarked messages", "", Local::Screen(Screen::Panel("bookmarks"))),
-    ("diff", "Review the changes in this folder in the diff viewer", "", Local::Diff),
+    ("diff", "Review what Claude changed in this session in the diff viewer", "", Local::Diff),
     ("add-dir", "Let Claude work in another folder too", "<path>", Local::AddDir),
     ("help", "List every command", "[command]", Local::Help),
     ("login", "Sign in to Claude Code", "", Local::Login),

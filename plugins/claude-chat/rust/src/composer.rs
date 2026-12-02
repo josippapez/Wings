@@ -174,9 +174,25 @@ impl Options {
     }
 }
 
+/// `draft` with `selected` added as a Markdown quote, one `>` line for each of its lines, and a blank line after it to
+/// write under. What was typed stays above it.
+pub fn quoted(draft: &str, selected: &str) -> String {
+    let quote: Vec<String> = selected.trim().lines().map(|line| if line.trim().is_empty() { ">".to_owned() } else { format!("> {line}") }).collect();
+    match draft.trim_end() {
+        "" => format!("{}\n\n", quote.join("\n")),
+        typed => format!("{typed}\n\n{}\n\n", quote.join("\n")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_goes_after_what_is_typed_with_a_line_to_write_under_it() {
+        assert_eq!(quoted("", "one\n\ntwo"), "> one\n>\n> two\n\n");
+        assert_eq!(quoted("Why?  ", " a line "), "Why?\n\n> a line\n\n");
+    }
 
     fn said(text: &str) -> Item {
         Item::User(text.to_owned())

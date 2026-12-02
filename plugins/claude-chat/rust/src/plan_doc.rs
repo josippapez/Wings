@@ -318,6 +318,7 @@ mod tests {
             detail: String::new(),
             cut_short: false,
             reason: None,
+            caution: false,
             suggestions: Vec::new(),
             input: json!({ "plan": plan }),
             preview: Default::default(),

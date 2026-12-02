@@ -18,6 +18,9 @@ const NOTE_KEPT: usize = 400;
 /// The most of a hook's output the chat keeps.
 const HOOK_KEPT: usize = 200;
 
+/// The most of a scheduled task's prompt its divider shows.
+const SCHEDULED_PROMPT_KEPT: usize = 80;
+
 /// What `per_turn_effort_changed` means for you.
 const EFFORT_NOTE: &str = "Effort is no longer sent with each message, so changing it now restarts the prompt cache";
 
@@ -222,6 +225,19 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
                 session.items.push(Item::Error(said));
             }
         }
+        // A scheduled task or a /loop round starts: `content` is "Running scheduled task (3:05 PM)" or "Claude resuming /loop
+        // wakeup (3:05 PM)", `prompt` the task's own text, up to 200 characters, and `taskKind` is "loop" for a /loop.
+        "scheduled_task_fire" => {
+            let prompt = text("prompt").and_then(|said| said.lines().next()).map(|first| cut(first, SCHEDULED_PROMPT_KEPT));
+            let what = if text("taskKind") == Some("loop") { "Loop round" } else { "Scheduled task" };
+            let said = match (text("content"), prompt) {
+                (Some(when), Some(prompt)) => format!("{when} · {prompt}"),
+                (Some(when), None) => when.to_owned(),
+                (None, Some(prompt)) => format!("{what} · {prompt}"),
+                (None, None) => what.to_owned(),
+            };
+            session.items.push(Item::Divider(said));
+        }
         "agents_killed" => note(session, Some("Background agents were stopped".to_owned())),
         _ => return false,
     }
@@ -322,6 +338,14 @@ mod tests {
         again.hear(&line);
         again.hear(&line);
         assert_eq!(again.items.len(), 1);
+    }
+
+    #[test]
+    fn a_scheduled_task_or_loop_round_starts_with_a_divider_that_names_its_time_and_prompt() {
+        let session = heard(r#"{"type":"system","subtype":"scheduled_task_fire","content":"Running scheduled task (3:05 PM)","taskId":"t1","cron":"*/5 * * * *","prompt":"check the deploy\nand report","session_id":"s"}"#);
+        assert_eq!(session.items, [Item::Divider("Running scheduled task (3:05 PM) · check the deploy".into())]);
+        let session = heard(r#"{"type":"system","subtype":"scheduled_task_fire","content":"Claude resuming /loop wakeup (3:10 PM) · 2 no-op ticks since 3:00 PM","taskKind":"loop","noOpStreak":2,"prompt":"poll"}"#);
+        assert_eq!(session.items, [Item::Divider("Claude resuming /loop wakeup (3:10 PM) · 2 no-op ticks since 3:00 PM · poll".into())]);
     }
 
     #[test]

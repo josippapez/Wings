@@ -72,6 +72,12 @@ pub struct AgentProgress {
     pub tokens: u64,
     pub tool_uses: u64,
     pub duration_ms: u64,
+    /// Its kind (`subagent_type`, like "Explore"), the tool it called last (`last_tool_name`) and its own one-line status
+    /// (`summary`, which Claude Code only writes when its agent progress summaries are on). A line that lacks one leaves
+    /// what the last line said.
+    pub kind: Option<String>,
+    pub last_tool: Option<String>,
+    pub summary: Option<String>,
 }
 
 /// What a session counts as it hears the stream.
@@ -153,12 +159,17 @@ impl Meter {
             return;
         };
         let usage = &line["usage"];
+        let before = self.agents.remove(call).unwrap_or_default();
+        let said = |key: &str, was: Option<String>| line[key].as_str().map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned).or(was);
         self.agents.insert(
             call.to_owned(),
             AgentProgress {
                 tokens: usage["total_tokens"].as_u64().unwrap_or(0),
                 tool_uses: usage["tool_uses"].as_u64().unwrap_or(0),
                 duration_ms: usage["duration_ms"].as_u64().unwrap_or(0),
+                kind: said("subagent_type", before.kind),
+                last_tool: said("last_tool_name", before.last_tool),
+                summary: said("summary", before.summary),
             },
         );
     }
@@ -267,10 +278,19 @@ mod tests {
     }
 
     #[test]
+    fn task_progress_keeps_the_agent_type_its_last_tool_and_its_status_until_a_line_changes_them() {
+        let mut meter = Meter::default();
+        meter.progress(&json!({ "tool_use_id": "t", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading the parser", "usage": { "tool_uses": 2 } }));
+        meter.progress(&json!({ "tool_use_id": "t", "last_tool_name": "Read", "usage": { "tool_uses": 3 } }));
+        let seen = &meter.agents["t"];
+        assert_eq!((seen.kind.as_deref(), seen.last_tool.as_deref(), seen.summary.as_deref()), (Some("Explore"), Some("Read"), Some("Reading the parser")));
+    }
+
+    #[test]
     fn a_subagent_row_reads_tool_calls_and_time_from_task_progress() {
         let mut meter = Meter::default();
         meter.progress(&json!({ "type": "system", "subtype": "task_progress", "task_id": "a1", "tool_use_id": "toolu_1", "description": "scan", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }));
-        assert_eq!(meter.agents["toolu_1"], AgentProgress { tokens: 4_200, tool_uses: 7, duration_ms: 12_000 });
+        assert_eq!(meter.agents["toolu_1"], AgentProgress { tokens: 4_200, tool_uses: 7, duration_ms: 12_000, ..Default::default() });
         // A line without a call id names no row.
         meter.progress(&json!({ "usage": { "tool_uses": 1 } }));
         assert_eq!(meter.agents.len(), 1);

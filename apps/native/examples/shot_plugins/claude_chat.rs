@@ -303,6 +303,37 @@ esac"##,
         json!({ "decision_reason": "rm -rf isn't in your allowed commands",
             "permission_suggestions": [{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "pnpm build" }], "behavior": "allow", "destination": "localSettings" }] }),
     );
+    // A safety check asks: the reason is a warning, and Always allow has its key.
+    let ask_caution = asked(
+        "Bash",
+        json!({ "command": "echo $(cat ~/.ssh/config) > notes.txt", "description": "Write the SSH config into a note" }),
+        json!({ "decision_reason": "Contains command substitution, which could run something this check can't read", "decision_reason_type": "safetyCheck", "classifier_approvable": false,
+            "permission_suggestions": [{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "echo:*" }], "behavior": "allow", "destination": "localSettings" }] }),
+    );
+    // Code in a question of Claude's, in its options and their descriptions.
+    let question_code = asked(
+        "AskUserQuestion",
+        json!({ "questions": [
+            { "question": "Should `formatDate` take a `Date` or an ISO string?", "header": "Signature", "multiSelect": false, "options": [
+                { "label": "`Date`", "description": "No parsing, but callers build a `new Date()` first" }, { "label": "ISO string", "description": "Parsed with `dayjs(value)` inside" }] },
+        ] }),
+        json!({}),
+    );
+    // Your own message with code in it: an inline span and a fenced block.
+    let message_code = opened(vec![
+        init.clone(),
+        user("Why does `formatDate(null)` throw? Here is the call:\n```ts\nconst label = formatDate(order.shippedAt);\nconsole.log(label);\n```\nIt works with `undefined`."),
+        text("`formatDate` reads `value.getTime()` before it checks for null."),
+    ]);
+    // A long conversation scrolled up to its start, which is away from its end: the arrow back to the latest shows.
+    let scrolled_up = {
+        let mut lines = vec![init.clone()];
+        for n in 0..14 {
+            lines.push(user(&format!("Step {n}: run the checkout suite again.")));
+            lines.push(text(&format!("Step {n} passes: the discount rounds in cents and the cart agrees.")));
+        }
+        opened(lines)
+    };
     let question = asked(
         "AskUserQuestion",
         json!({ "questions": [
@@ -1194,6 +1225,27 @@ esac"##,
         ("limit-card", limit_hit, None, None, "Continue when it resets"),
         // Claude Code refused the message for want of a sign-in: its error line has a Sign in button, as the banner of a Claude Code that stopped for it does.
         ("not-logged-in", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0.0 })]), None, None, "Please run /login"),
+        // A reply that failed on an overloaded API or a lost connection has Try again, which sends the last message again.
+        ("retry-overloaded", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "API Error: Overloaded. This is a server-side issue, usually temporary — try again in a moment.", "api_error_status": 529, "api_error_type": "overloaded_error", "total_cost_usd": 0.0 })]), None, None, "Try again"),
+        // A scheduled task or a /loop round starts with a line that says when it ran and what it asked.
+        ("scheduled-fire", opened(vec![
+            init.clone(),
+            user("/loop 5m check the deploy"),
+            json!({ "type": "system", "subtype": "scheduled_task_fire", "content": "Claude resuming /loop wakeup (3:05 PM)", "taskId": "t1", "cron": "*/5 * * * *", "taskKind": "loop", "prompt": "check the deploy and say if it is red" }),
+            text("The deploy is green."),
+            json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 }),
+            json!({ "type": "system", "subtype": "scheduled_task_fire", "content": "Running scheduled task (3:10 PM)", "taskId": "t2", "cron": "*/10 * * * *", "prompt": "summarise the open pull requests" }),
+        ]), None, None, "Running scheduled task (3:10 PM)"),
+        // A running subagent's row names its type and its latest step.
+        ("subagent-step", opened(vec![
+            init.clone(),
+            user("Which tests cover the discount code?"),
+            turn_start.clone(),
+            tool("w1", "Task", json!({ "description": "Check the rounding in the cart", "subagent_type": "Explore", "prompt": "Does the cart round?" })),
+            json!({ "type": "system", "subtype": "task_progress", "task_id": "w1a", "tool_use_id": "w1", "description": "Check the rounding", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading how the cart rounds a discount", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }),
+        ]), None, None, "Reading how the cart rounds a discount"),
+        // The panel counts and reviews only what Claude changed in this session.
+        ("session-changes", edited.clone(), None, None, "Changes · 2 files"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("disclose:Ran 1 command"), "esav.txt"),
@@ -1311,6 +1363,10 @@ esac"##,
         // A plugin's own command typed while Claude works is held until the turn ends: it says so, next to a message that Claude reads at its next step.
         ("queue-plugin-command", plugin_command, None, Some("type:/toolbox:lint src/discount.ts;keys:enter;type:and add a changelog line;keys:enter"), "Runs when Claude finishes"),
         ("ask-bash", ask_bash, None, None, "Allow Bash?"),
+        ("ask-caution", ask_caution, None, None, "Allow Bash?"),
+        ("question-code", question_code, None, None, "Something else"),
+        ("message-code", message_code, None, None, "formatDate"),
+        ("scrolled-up", scrolled_up, None, Some("scroll:up"), "Step 0"),
         // The change read against its file: line numbers, the lines round it, and a button that opens it in the diff viewer.
         ("ask-edit", ask_edit.clone(), None, None, "Open in diff viewer"),
         ("ask-edit-split", ask_edit, None, None, "One column"),
@@ -1324,7 +1380,7 @@ esac"##,
         ("mention", opened(vec![init.clone()]), None, Some("type:fix the rounding in @che"), "checkout.test.ts"),
         // Folders come in the same menu, ending in a slash; a line range after a picked file is part of its mention and hides the menu.
         ("mention-folder", opened(vec![init.clone()]), None, Some("type:look through @sr"), "src/"),
-        ("mention-range", opened(vec![init.clone()]), None, Some("type:why is @src/cart.ts#L10-20 slow"), "Review changes"),
+        ("mention-range", edited.clone(), None, Some("type:why is @src/cart.ts#L10-20 slow"), "Changes · 2 files"),
         // Two pasted pictures wait in the message box as chips, with a message under them.
         ("paste", opened(vec![init.clone()]), None, Some("paste:;paste:;type:what is in these?"), "Image 2"),
         // Each subagent's call has Open, which opens its conversation in Wings' sidebar (the `subagent-sidebar` scene); the
@@ -1446,7 +1502,7 @@ esac"##,
         // A long message that wraps keeps Rewind and Fork from here clear of it, under it at the right.
         ("long-message", wrapped, None, None, "which of the two places"),
         // A turn that changed files ends with a card of them, and the files its reply names are links.
-        ("edits", edited, None, None, "Edited 2 files"),
+        ("edits", edited.clone(), None, None, "Edited 2 files"),
         ("edits-long", edited_long, None, None, "Edited 3 files"),
         // Undo asks first, and says what goes back.
         ("edits-undo", edited_undo, None, Some("press:Undo"), "Undo the changes to 2 files from this turn?"),
@@ -1485,7 +1541,7 @@ esac"##,
         // with a failing check, one with none, and the dialog the Merge button asks in.
         ("pull-request", opened(vec![init.clone()]), None, None, "Add the checkout rounding"),
         ("pull-request-failing", opened(vec![init.clone()]), None, None, "1 failed, 3 passed"),
-        ("pull-request-none", opened(vec![init.clone()]), None, None, "Review changes"),
+        ("pull-request-none", edited.clone(), None, None, "Changes · 2 files"),
         ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
