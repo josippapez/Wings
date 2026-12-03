@@ -1,7 +1,7 @@
 {
   "id": "claude-chat",
   "name": "Claude chat",
-  "version": "0.71.1",
+  "version": "0.72.0",
   "minWingsVersion": "0.2.158",
   "description": "Experimental. Runs Claude Code as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
@@ -9,6 +9,7 @@
   "permissions": {
     "statusline": true,
     "paneOutput": true,
+    "localFiles": true,
     "claudeAccounts": true,
     "worktrees": true,
     "callTools": ["changes changed_files", "pr-tracker pull_request", "tasks get", "tasks list"],

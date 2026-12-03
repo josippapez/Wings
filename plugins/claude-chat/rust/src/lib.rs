@@ -50,6 +50,9 @@ mod elicitation;
 #[cfg(feature = "chat")]
 mod elicitation_view;
 mod findings;
+mod shared_files;
+#[cfg(feature = "chat")]
+mod shared_files_view;
 #[cfg(feature = "chat")]
 mod findings_view;
 mod dialogs;

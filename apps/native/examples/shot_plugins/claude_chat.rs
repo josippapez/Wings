@@ -628,6 +628,28 @@ esac"##,
             "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": screen } }] }] } }),
         text("The third bar is a fraction of the first because the cart reloads and its counter starts again, as the checkout screen shows."),
     ]);
+    // Claude shares two screenshots and two files with SendUserFile: the pictures inline, the files as cards.
+    let shared_dir = out.join("fixture-shared-files");
+    std::fs::create_dir_all(&shared_dir).unwrap();
+    let keep_file = |name: &str, base64: &str| {
+        use base64::Engine;
+        std::fs::write(shared_dir.join(name), base64::engine::general_purpose::STANDARD.decode(base64).unwrap()).unwrap();
+        shared_dir.join(name).to_string_lossy().into_owned()
+    };
+    let (shot_a, shot_b) = (keep_file("checkout.png", &screen), keep_file("chart.png", &chart));
+    std::fs::write(shared_dir.join("report.html"), "<h1>Report</h1>").unwrap();
+    std::fs::write(shared_dir.join("notes.md"), "# Notes").unwrap();
+    let shared = opened(vec![
+        init.clone(),
+        user("Show me the checkout and the chart."),
+        tool("sh1", "Bash", json!({ "command": "pnpm shot" })),
+        output("sh1", "done", false),
+        text("Here they are."),
+        tool("sh2", "SendUserFile", json!({ "files": [shot_a, shot_b, shared_dir.join("report.html").to_string_lossy(), shared_dir.join("notes.md").to_string_lossy()],
+            "caption": "The checkout and the chart, with the report and my notes.", "display": "render", "status": "proactive" })),
+        output("sh2", "4 files delivered to user.", false),
+        text("The third bar is small because the counter restarts."),
+    ]);
     // Two reads of pictures beside a command, which fold into one line.
     let folded_reads = opened(vec![
         init.clone(),
@@ -1530,6 +1552,7 @@ esac"##,
             "contains a secret",
         ),
         // The picture you attached shows in your message, and the one Read gave back under its line, once the run is opened.
+        ("shared-files", shared.clone(), None, None, "The checkout and the chart"),
         ("pictures", pictures.clone(), None, Some("disclose:Read 1 file"), "its counter starts again"),
         // Compact with File reads on: the pictures Reads gave back show under the run's line, shut. Off, they stay inside it.
         ("picture-folded", folded_reads.clone(), None, None, "Read 2 files"),

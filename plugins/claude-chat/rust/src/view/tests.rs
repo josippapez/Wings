@@ -1697,3 +1697,88 @@ fn the_left_split_waits_for_the_right_panel_only_while_it_is_open_and_the_column
         c.side_rail = None;
     });
 }
+
+/// Times what a streamed delta costs the page of a long session. `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_streamed_delta_in_a_long_session() {
+    let tool = |n: usize| Item::Tool(crate::session::Tool { id: format!("t{n}"), name: "Bash".into(), summary: format!("ls {n}"), output: Some(("ok\n".repeat(20), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
+    let answer = |n: usize| Item::Text(format!("## Answer {n}\n\nThis is **bold** and `code` with a [link](https://example.com) and a list:\n\n- one\n- two\n- three\n\n```rust\nfn main() {{ println!(\"{n}\"); }}\n```\n"));
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session.items = (0..2_000).flat_map(|n| [Item::User(format!("Prompt {n}")), tool(n), tool(n + 1), answer(n)]).collect();
+        c.session.working = true;
+        c.shown = PAGE;
+        c.until = None;
+    });
+    let n = 150;
+    let (mut built, mut exported, mut printed) = (std::time::Duration::MAX, std::time::Duration::MAX, std::time::Duration::MAX);
+    let start = std::time::Instant::now();
+    for i in 0..n {
+        chat::with(|c| c.session.live.push_str(&format!("word{i} ")));
+        let t = std::time::Instant::now();
+        let page = view();
+        built = built.min(t.elapsed());
+        let t = std::time::Instant::now();
+        let (json, _) = wings_plugin::ui::export(page);
+        exported = exported.min(t.elapsed());
+        let t = std::time::Instant::now();
+        std::hint::black_box(json.to_string());
+        printed = printed.min(t.elapsed());
+    }
+    let per = start.elapsed() / n;
+    println!("[measure] fastest build {built:?}, export {exported:?}, print {printed:?}");
+    let nodes = chat::with(|c| chat_page(c).count());
+    println!("[measure] {per:?} per delta, {nodes} nodes in the page");
+    chat::with(|c| (c.session.items.clear(), c.session.live.clear(), c.until = None));
+}
+
+/// What Claude shares with `SendUserFile` is its own block with the caption, the pictures and a card for the other files,
+/// and it is not one of the run's calls.
+#[test]
+fn shared_files_are_their_own_block_with_pictures_and_file_cards_and_not_in_the_steps() {
+    crate::images::mark_file("/tmp/shots/a.png", true);
+    crate::images::mark_file("/tmp/shots/b.png", true);
+    let call = |id: &str, name: &str, input: serde_json::Value| serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+    let result = |id: &str, said: &str| serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": said }] } });
+    let tree = chat::with(|c| {
+        c.state = State::Running;
+        c.session = Session::default();
+        c.session.hear(&call("b1", "Bash", serde_json::json!({ "command": "ls" })));
+        c.session.hear(&result("b1", "ok"));
+        c.session.hear(&call("s1", "SendUserFile", serde_json::json!({ "files": ["/tmp/shots/a.png", "/tmp/shots/b.png", "/tmp/shots/notes.md"], "caption": "Two shots and the notes", "display": "render", "status": "proactive" })));
+        c.session.hear(&result("s1", "3 files delivered to user."));
+        let tree = page_text(c);
+        c.session = Session::default();
+        tree
+    });
+    assert!(tree.contains("Two shots and the notes"), "{tree}");
+    assert_eq!(tree.matches("\"Image\"").count(), 2, "{tree}");
+    assert!(tree.contains("notes.md") && tree.contains("/tmp/shots") && tree.contains("Show in Finder") && tree.contains("Open"), "{tree}");
+    // The run's line counts the Bash call alone.
+    assert!(tree.contains("Ran 1 command") && !tree.contains("Used 1 tool"), "{tree}");
+}
+
+/// A picture Wings can't read (an older Wings, a file that is gone) is a file card, and a call that failed says so.
+#[test]
+fn a_shared_picture_wings_cannot_read_is_a_file_card_and_a_failed_share_says_why() {
+    crate::images::mark_file("/tmp/shots/gone.png", false);
+    let call = |id: &str| serde_json::json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "SendUserFile", "input": { "files": ["/tmp/shots/gone.png"], "caption": "The shot" } }] } });
+    let failed = serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "s2", "is_error": true, "content": "No such file" }] } });
+    let (running, card, error) = chat::with(|c| {
+        c.state = State::Running;
+        c.session = Session::default();
+        c.session.hear(&call("s1"));
+        let running = page_text(c);
+        c.session.hear(&serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "s1", "content": "1 file delivered to user." }] } }));
+        let card = page_text(c);
+        c.session.hear(&call("s2"));
+        c.session.hear(&failed);
+        let error = page_text(c);
+        c.session = Session::default();
+        (running, card, error)
+    });
+    assert!(running.contains("Sharing 1 file") && running.contains("Spinner"), "{running}");
+    assert!(card.contains("gone.png") && card.contains("Show in Finder") && !card.contains("\"Image\""), "{card}");
+    assert!(error.contains("Couldn't share 1 file: No such file"), "{error}");
+}

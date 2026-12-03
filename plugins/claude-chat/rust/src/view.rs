@@ -765,7 +765,7 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// An item that folds into the line of the tool calls around it: a call, or a question you answered about one.
 pub(crate) fn folds(item: &Item) -> bool {
-    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_)) ) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
+    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_))) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
@@ -898,6 +898,7 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::Report(report) => report_node(at, report, c),
         Item::Tool(tool) => match &tool.detail {
             Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+            Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
             _ => return None,
         },
         Item::Ask(_) => return None,

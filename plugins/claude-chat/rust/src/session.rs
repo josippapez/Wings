@@ -182,6 +182,8 @@ pub enum Detail {
     Search,
     /// What /code-review reports (`findings.rs`), shown as a card.
     Findings(crate::findings::Findings),
+    /// What `SendUserFile` shares (`shared_files.rs`), shown as its own block.
+    Shared(crate::shared_files::Shared),
 }
 
 /// The lines an Edit or MultiEdit changes, as `(added, text)`, cut at `DIFF_KEPT`.
@@ -2593,6 +2595,7 @@ fn doing(tool: &str, summary: &str) -> String {
         "WebSearch" => "Searching the web".into(),
         "WebFetch" => format!("Fetching {}", cut(summary, 60)),
         "Task" | "Agent" => "Running a subagent".into(),
+        crate::shared_files::TOOL => "Sharing files".into(),
         UNNAMED => "Using a tool with no name".into(),
         // MCP tools are mcp__<server>__<tool>, and a plugin's server is plugin_<plugin>_<server>.
         _ => match tool.strip_prefix("mcp__").and_then(|rest| rest.split("__").next()) {
@@ -2744,6 +2747,13 @@ fn detail(tool: &str, input: &Value) -> Detail {
         }
         "Grep" | "Glob" => Detail::Search,
         crate::findings::TOOL => Detail::Findings(crate::findings::Findings::parse(input)),
+        crate::shared_files::TOOL => {
+            let shared = crate::shared_files::Shared::parse(input);
+            for file in shared.files.iter().filter(|file| crate::shared_files::is_picture(file)) {
+                crate::images::keep_file(file);
+            }
+            Detail::Shared(shared)
+        }
         _ => Detail::Plain,
     }
 }
