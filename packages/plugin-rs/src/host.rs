@@ -896,6 +896,28 @@ pub fn open_file(path: &str, line: Option<u32>) -> Pending<Result<Value, String>
     call("openFile", json!({ "path": path, "line": line }))
 }
 
+/// `wings.registerImageFile` (Wings 0.2.161): like `register_image`, but Wings reads the picture from `path`, the full path
+/// of a png, jpeg, gif or webp of up to 5 MB anywhere on this computer (judged by its first bytes, not its name). Needs the
+/// `localFiles` permission. The answer is an error when the file is missing, too big or not a picture. On an older Wings
+/// it is an error too, so a page shows no picture there. The call goes out now.
+pub fn register_image_file(id: &str, path: &str) -> Pending<Result<Value, String>> {
+    call("registerImageFile", json!({ "id": id, "path": path }))
+}
+
+/// `wings.openLocalFile` (Wings 0.2.161): opens the file at `path`, anywhere on this computer, in its default app. Needs
+/// the `localFiles` permission, and Wings opens it only right after your click or key in the page, once per click. A
+/// program or script (an app, a `.command`, a file with the execute bit) is refused: use `reveal_file`. The call goes out now.
+pub fn open_local_file(path: &str) -> Pending<Result<Value, String>> {
+    call("openLocalFile", json!({ "path": path }))
+}
+
+/// `wings.revealFile` (Wings 0.2.161): shows the file at `path` selected in Finder (the file manager elsewhere). Needs the
+/// `localFiles` permission, and Wings does it only right after your click or key in the page, once per click. The call
+/// goes out now.
+pub fn reveal_file(path: &str) -> Pending<Result<Value, String>> {
+    call("revealFile", json!({ "path": path }))
+}
+
 /// `wings.openLink`: opens what the plugins' `contributes.links` make of `text`, as a click on that text in a page would,
 /// like a pull request's address in the pr-tracker's tab. The whole text must be one link. Wings opens it only right after
 /// your click or key in the page, once per click. The call goes out now.

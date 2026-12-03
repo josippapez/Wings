@@ -78,6 +78,10 @@ pub struct Permissions {
     /// site data in a store of the plugin's own, and add browser extensions you pick, with `wings.webData` and
     /// `wings.webExtensions`.
     pub web_view: bool,
+    /// Lets the plugin read a picture from any file on this computer to show it (`wings.registerImageFile`), open a
+    /// file in its default app (`wings.openLocalFile`) and show it in the file manager (`wings.revealFile`), wherever
+    /// the file is. Opening only follows a click.
+    pub local_files: bool,
     /// Lets the plugin copy the cookies of another browser on this Mac into its web views' store when you start an
     /// import, with `wings.browserCookies`. That signs its pages in wherever that browser is, so the approval says so.
     pub browser_cookies: bool,

@@ -853,6 +853,25 @@ impl Env for AppEnv {
             .map_err(|_| "The Wings window is closed or busy".into())
     }
 
+    fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
+        let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        if reveal && cfg!(target_os = "macos") {
+            command.arg("-R");
+        }
+        // Linux has no way to select a file: its folder opens instead.
+        let target = match file.parent() {
+            Some(folder) if reveal && !cfg!(target_os = "macos") => folder,
+            _ => file,
+        };
+        command.arg(target);
+        let mut child = command.spawn().map_err(|error| format!("Couldn't open {}: {error}", file.display()))?;
+        // Waited for off this thread, so it leaves no zombie.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
     fn open_link(&self, text: &str) -> Result<(), String> {
         self.events.try_send(UiEvent::OpenLink(text.to_owned())).map_err(|_| "The Wings window is closed or busy".into())
     }

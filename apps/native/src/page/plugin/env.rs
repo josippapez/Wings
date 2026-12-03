@@ -546,6 +546,11 @@ pub trait Env: Send + Sync + 'static {
     fn open_file(&self, _file: &std::path::Path, _line: Option<u32>) -> Result<(), String> {
         Err("Opening a file isn't available in this host".into())
     }
+    /// Opens `file` in its default app (`reveal` false) or shows it selected in the file manager (`reveal` true). The host
+    /// has checked the plugin may, that it is a plain file and, for opening, that you just clicked.
+    fn open_local_file(&self, _file: &std::path::Path, _reveal: bool) -> Result<(), String> {
+        Err("Opening a file isn't available in this host".into())
+    }
     /// Opens what the plugins' links make of `text`, as a click on that text in a page would. The host has checked that you
     /// just clicked.
     fn open_link(&self, _text: &str) -> Result<(), String> {

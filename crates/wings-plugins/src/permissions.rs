@@ -17,6 +17,11 @@ pub fn may_read_pane_output(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.pane_output
 }
 
+/// Whether the plugin may read pictures from, open and reveal files anywhere on this computer.
+pub fn may_use_local_files(plugin: &Plugin) -> bool {
+    plugin.manifest.permissions.local_files
+}
+
 /// Whether the plugin's pages may show web pages, keep their site data and add browser extensions.
 pub fn may_show_web_views(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.web_view

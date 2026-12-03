@@ -7,8 +7,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnimationExt, AnyElement, Bounds, ClipboardItem, Context, ElementId, ExternalPaths, FontWeight, KeyDownEvent,
-    MouseButton, Pixels, Role, SharedString, deferred, div, prelude::*, px, rgb, rgba,
-};
+    MouseButton, Pixels, Role, SharedString, deferred, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use wings_plugins::{
     manifest::Manifest,
     store::{self, Available, PluginView, Source},
@@ -158,6 +158,7 @@ pub(super) fn access_groups(manifest: &Manifest) -> Vec<(&'static str, Vec<Strin
         ("Read what your OpenCode sessions are doing: their latest prompts, tool calls and token use", on(p.agent_activity)),
         ("See which local ports the programs in your terminals listen on", on(p.ports)),
         (PANE_OUTPUT, on(p.pane_output)),
+        (LOCAL_FILES, on(p.local_files)),
         ("Read the names and sizes of the files and folders on your disks", on(p.disk_usage)),
         ("Open links that start with", list(&p.open_url)),
         (WEB_VIEW, on(p.web_view)),
@@ -179,6 +180,9 @@ fn plain_items(title: &str) -> bool {
 
 /// How the approval names `paneOutput`. Terminal output is where programs print tokens and passwords, so it says so.
 const PANE_OUTPUT: &str = "Read what your terminals show, their recent output. That can include passwords, tokens and other secrets a program printed";
+
+/// How the approval names `localFiles`: a file anywhere, not only in a project.
+const LOCAL_FILES: &str = "Show pictures from, open and show in Finder any file on this computer that you or Claude name, such as the screenshots and files Claude shares";
 
 /// How the approval names `webView`. The pages it shows are any site, with a cookie store of the plugin's own.
 const WEB_VIEW: &str = "Show web pages in its tabs, keep their cookies and site data, and add browser extensions you choose";
@@ -402,7 +406,7 @@ pub(super) fn access_summary(manifest: &Manifest) -> String {
         (!p.fetch.is_empty() || !p.post.is_empty() || !p.secrets.is_empty(), "call web addresses"),
         (p.panes.is_some() || p.send_to_agents || p.worktrees, "open terminals and type into your agents"),
         (
-            !p.transcript.is_empty() || p.pane_output || p.statusline || p.agent_activity || p.disk_usage || p.ports || p.claude_accounts,
+            !p.transcript.is_empty() || p.pane_output || p.local_files || p.statusline || p.agent_activity || p.disk_usage || p.ports || p.claude_accounts,
             "read what your terminals, sessions or disks hold",
         ),
         (p.web_view, "show web pages"),
@@ -1233,6 +1237,17 @@ mod tests {
         .unwrap();
         assert_eq!(access_groups(&manifest), [(PANE_OUTPUT, vec![])]);
         assert!(PANE_OUTPUT.starts_with("Read what your terminals show") && PANE_OUTPUT.contains("secrets"));
+    }
+
+    #[test]
+    fn the_review_says_local_files_are_any_file_on_the_computer() {
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "demo", "name": "Demo", "version": "1.0.0", "api": 1, "main": "main.js",
+            "permissions": { "localFiles": true },
+        }))
+        .unwrap();
+        assert_eq!(access_groups(&manifest), [(LOCAL_FILES, vec![])]);
+        assert!(LOCAL_FILES.contains("any file on this computer"));
     }
 
     #[test]

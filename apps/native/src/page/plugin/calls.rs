@@ -576,6 +576,9 @@ impl Shared {
             "openUrl" => self.off_thread(reply, move |_| open_url(&access, &params)),
             // Right after your click or key, which the frame has checked, as a link in a page is clicked.
             "openFile" => self.off_thread(reply, move |_| open_file(&access, &params)),
+            "registerImageFile" => self.off_thread(reply, move |_| local_files::register_image_file(&access, &params)),
+            "openLocalFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, false)),
+            "revealFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, true)),
             "openLink" => self.off_thread(reply, move |_| open_link(&access, &params)),
             "notify" => {
                 self.off_thread(reply, move |_| this.notify(&access, &params));
@@ -1248,6 +1251,7 @@ fn open_url(access: &Access, params: &Value) -> Result<String, String> {
 mod auto_continue;
 #[cfg(test)]
 mod claude;
+mod local_files;
 mod pictures;
 mod pr_tracker;
 mod sections;
