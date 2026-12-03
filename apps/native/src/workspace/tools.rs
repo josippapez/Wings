@@ -50,6 +50,8 @@ pub(super) struct Tools {
     terminals: Vec<Subscription>,
     /// The updates running or failed, by program. One runs at a time, as Homebrew allows one `upgrade` at a time.
     runs: HashMap<String, Run>,
+    /// What "Update all" still has to update, each once the one before ends.
+    queue: Vec<String>,
 }
 
 /// An Update run from its row.
@@ -73,6 +75,7 @@ impl Default for Tools {
             timer: None,
             terminals: Vec::new(),
             runs: HashMap::new(),
+            queue: Vec::new(),
         }
     }
 }
@@ -249,6 +252,29 @@ impl Workspace {
         cx.notify_workspace();
     }
 
+    /// Updates every tool that has an update, one after another, as their rows' Update buttons would.
+    fn update_all(&mut self, cx: &mut Context<Self>) {
+        self.tools.queue = self
+            .tools
+            .list
+            .iter()
+            .flatten()
+            .filter(|tool| tool.command().is_some())
+            .map(|tool| tool.program.clone())
+            .collect();
+        self.tools.queue.reverse();
+        self.next_update(cx);
+    }
+
+    /// Starts the next update "Update all" has waiting, past any that can't start.
+    fn next_update(&mut self, cx: &mut Context<Self>) {
+        while !self.tools.is_updating() {
+            let Some(program) = self.tools.queue.pop() else { return };
+            self.tools.runs.remove(&program);
+            self.start_update(program, cx);
+        }
+    }
+
     fn updated(
         &mut self,
         program: String,
@@ -273,6 +299,7 @@ impl Workspace {
                 self.tools.runs.insert(program, Run::Failed { error: error.into(), command });
             }
         }
+        self.next_update(cx);
         cx.notify_workspace();
     }
 
@@ -360,11 +387,19 @@ impl Workspace {
         .when(!tools.checking, |b| {
             b.on_click(cx.listener(|this, _, _, cx| this.check_tools(cx)))
         });
+        let updatable = tools.list.iter().flatten().filter(|tool| tool.command().is_some()).count();
+        let busy = tools.is_updating();
+        let update_all = (updatable > 0).then(|| {
+            ui::button("tools-update-all", "Update every tool that has an update", Variant::Secondary, busy, format!("Update all ({updatable})"))
+                .px(px(8.0))
+                .children(ui::spot(|| "tools-update-all".into()))
+                .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.update_all(cx))))
+        });
         let mut rows = vec![ui::setting_row(
             "Command-line tools",
             "What Wings and its plugins run. Checked when Wings starts and every six hours.",
             tools.error.clone(),
-            check,
+            div().flex().flex_wrap().justify_end().gap(px(8.0)).children(update_all).child(check),
         )];
         match &tools.list {
             None => rows.push(div().px(px(16.0)).py(px(12.0)).text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child(if tools.checking { "Looking for your tools…" } else { "Not checked yet." }).into_any_element()),

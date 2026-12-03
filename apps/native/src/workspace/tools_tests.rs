@@ -214,6 +214,20 @@ fn update_runs_in_its_row_with_settings_open_and_shows_the_new_version() {
 }
 
 #[test]
+fn update_all_updates_every_tool_with_an_update_one_after_another() {
+    use crate::workspace::plugin_tests::click_spot;
+    let (app, mut window, mac) = open_with_mac();
+    checked(&app, &mut window);
+    open_tools(&mut window);
+    assert_eq!(window.read(|w, _| w.tools.updates()), 2);
+    click_spot(&mut window, "tools-update-all");
+    until(&app, &mut window, "the updates never ended", |w| !w.tools.is_updating() && w.tools.queue.is_empty());
+    let ran = mac.updates.lock().unwrap().clone();
+    assert_eq!(ran.len(), 2, "both tools were updated: {ran:?}");
+    assert!(ran.iter().any(|line| line == "/bin/brew upgrade gh"));
+}
+
+#[test]
 fn a_failed_update_shows_what_it_printed_and_offers_the_terminal() {
     let (app, mut window, mac) = open_with_updates(Some("Error: needs a password"));
     checked(&app, &mut window);
