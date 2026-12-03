@@ -164,7 +164,17 @@ pub fn sync() {
         drop(pages::name(Some(&name)));
     }
     let open = RELAY.with(|relay| subagents::watching(&relay.borrow().names, &session));
-    let states: Vec<(String, Value)> = chat::with(|c| open.iter().map(|(page, agent)| (page.clone(), subagents::state_of(&c.session, agent, title.as_deref(), ready))).collect());
+    let account = chat::links_account();
+    let states: Vec<(String, Value)> = chat::with(|c| {
+        open.iter()
+            .map(|(page, agent)| {
+                let mut state = subagents::state_of(&c.session, agent, title.as_deref(), ready);
+                // The account its artifact links open under, the chat's own.
+                state["account"] = account.clone();
+                (page.clone(), state)
+            })
+            .collect()
+    });
     for (page, state) in states {
         let changed = RELAY.with(|relay| {
             let mut relay = relay.borrow_mut();
@@ -253,6 +263,17 @@ mod tests {
         let lines = told_pages(&calls);
         assert_eq!(lines.len(), 1);
         assert_eq!((lines[0].0.as_str(), lines[0].1["kind"].as_str()), ("subagent-side:s1:b2c3d4e5f60718a9b", Some("line")));
+    }
+
+    #[test]
+    fn a_subagents_page_is_told_the_account_its_chat_runs_under() {
+        let calls = record();
+        two_subagents();
+        chat::with(|c| c.accounts = vec![host::AccountChoice { name: Some("work".into()), email: None, signed_in: true, current: true }]);
+        names_changed(&[subagents::tab_page("s1", "a1b2c3d4e5f60718a")]);
+        sync();
+        let state = told_pages(&calls).into_iter().map(|(_, message)| message).find(|message| message["kind"] == "state").expect("the state is told");
+        assert_eq!(state["account"], json!({ "name": "work" }));
     }
 
     /// Claude Code 2.1.330 prints no line of a subagent's for the message SendMessage wakes it with: what a tab open on it

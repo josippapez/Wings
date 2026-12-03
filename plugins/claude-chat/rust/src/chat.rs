@@ -365,9 +365,24 @@ fn link_account(c: &Chat) -> Value {
 /// A click on a link in a chat: an artifact opens in a tab of its own under this chat's account, any other link in the
 /// system browser.
 pub(crate) fn open_link(href: &str) {
-    if !crate::artifact::open_link(href, with(|c| link_account(c))) {
+    if !hook_link(href) {
         host::open_url(href);
     }
+}
+
+/// The account a link on this page opens under: on a subagent's page the one its chat said, else this chat's.
+fn page_account() -> Value {
+    crate::subagent_tab::with(|tab| tab.state["account"].clone()).unwrap_or_else(|| with(|c| link_account(c)))
+}
+
+/// Opens `href` in a tab of its own when it is an artifact link, and says whether it did: the markdown's link hook.
+pub(crate) fn hook_link(href: &str) -> bool {
+    crate::artifact::open_link(href, page_account())
+}
+
+/// The account this chat's links open under, for its subagents' pages (`subagent_relay`).
+pub(crate) fn links_account() -> Value {
+    with(|c| link_account(c))
 }
 
 /// Opens the artifact at `url` in a tab beside this chat, from the pill's menu.
@@ -394,7 +409,7 @@ pub fn start() {
         return;
     }
     wings_plugin::run_filled(crate::view::view);
-    wings_plugin::markdown::set_link_hook(|href| crate::artifact::artifact_link(href).is_some_and(|_| crate::artifact::open_link(href, with(|c| link_account(c)))));
+    wings_plugin::markdown::set_link_hook(hook_link);
     crate::subagent_relay::start();
     crate::auto_continue::start();
     crate::mod_pane::start();

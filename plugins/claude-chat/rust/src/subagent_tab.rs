@@ -106,6 +106,7 @@ pub fn start_sidebar() {
 /// What a subagent's tab and the sidebar both do as they start.
 fn begin() {
     wings_plugin::run_filled(crate::subagent_view::view);
+    wings_plugin::markdown::set_link_hook(chat::hook_link);
     chat::with(|c| {
         c.detailed = prefs::detailed().get();
         c.show_thinking = prefs::thinking().get();
@@ -322,6 +323,20 @@ mod tests {
         told(&subagents::show_message("s1", "../x", "x"));
         told(&subagents::show_message("", "a1b2c3d4e5f60718a", "x"));
         assert_eq!(with(|tab| tab.agent.clone()).as_deref(), Some("b2c3d4e5f60718a9b"));
+    }
+
+    #[test]
+    fn an_artifact_link_in_a_subagents_page_opens_under_the_account_its_chat_said() {
+        let calls = record();
+        start_sidebar();
+        told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
+        told(&json!({ "kind": "state", "account": { "name": "work" } }));
+        assert!(chat::hook_link("https://claude.ai/artifact/abc"));
+        wings_plugin::task::block_on(async {});
+        let opened: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "openView").map(|(_, params)| params["args"].clone()).collect();
+        assert_eq!(opened, [json!({ "url": "https://claude.ai/artifact/abc", "account": { "name": "work" } })]);
+        // Any other link isn't the hook's: it goes to the system browser as before.
+        assert!(!chat::hook_link("https://example.com/"));
     }
 
     #[test]

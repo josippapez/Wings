@@ -137,7 +137,7 @@ fn go(action: &'static str) {
 
 /// What a page that finished loading says of the account: signed in to claude.ai, or not (`signed_in_by`).
 fn signed_in_seen(state: &WebState) -> Option<bool> {
-    if state.loading || state.error.is_some() { None } else { signed_in_by(&state.url) }
+    if state.loading || state.error.is_some() { None } else { signed_in_by(&state.url, &state.title) }
 }
 
 /// A window the page opened: Google and SSO sign-in come as one, shown over the artifact until it closes itself. A plain new
@@ -178,13 +178,14 @@ mod tests {
     }
 
     fn at(url: &str, loading: bool) -> WebState {
-        WebState { url: url.into(), loading, ..WebState::default() }
+        WebState { url: url.into(), loading, title: "Claude".into(), ..WebState::default() }
     }
 
     #[test]
     fn a_loaded_claude_page_says_whether_the_account_is_signed_in() {
         assert_eq!(signed_in_seen(&at("https://claude.ai/login", false)), Some(false));
         assert_eq!(signed_in_seen(&at("https://claude.ai/artifact/abc", false)), Some(true));
+        assert_eq!(signed_in_seen(&WebState { title: "Sign in – Claude".into(), ..at("https://claude.ai/artifact/abc", false) }), Some(false));
         assert_eq!(signed_in_seen(&at("https://claude.ai/artifact/abc", true)), None, "still loading");
         assert_eq!(signed_in_seen(&at("https://accounts.google.com/", false)), None);
         assert_eq!(signed_in_seen(&WebState { error: Some("offline".into()), ..at("https://claude.ai/login", false) }), None);

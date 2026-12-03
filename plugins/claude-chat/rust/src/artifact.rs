@@ -74,15 +74,19 @@ pub fn open_home(name: Option<String>) {
 }
 
 /// Whether a page the `artifact` view finished loading says its account is signed in to claude.ai: false on the sign-in
-/// page, true on any other claude.ai page, None for a page elsewhere (a sign-in provider's, say), which says nothing.
-pub fn signed_in_by(url: &str) -> Option<bool> {
+/// page and on a page that asks you to sign in (a signed-out artifact keeps its address and is titled "Sign in – Claude"),
+/// true on any other claude.ai page once it has a title, None for a page elsewhere (a sign-in provider's, say).
+pub fn signed_in_by(url: &str, title: &str) -> Option<bool> {
     let rest = url.strip_prefix("https://")?;
     let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     if !matches!(host, "claude.ai" | "www.claude.ai") {
         return None;
     }
     let route = path.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
-    Some(route != "/login")
+    if route == "/login" || title.starts_with("Sign in") {
+        return Some(false);
+    }
+    (!title.trim().is_empty()).then_some(true)
 }
 
 /// Runs `open` once this plugin's web views use Chromium, where claude.ai's bot check passes, when this Wings has it.
@@ -245,15 +249,20 @@ mod tests {
 
     #[test]
     fn the_sign_in_page_says_signed_out_and_any_other_claude_page_signed_in() {
-        assert_eq!(signed_in_by("https://claude.ai/login"), Some(false));
-        assert_eq!(signed_in_by("https://claude.ai/login?returnTo=%2Fartifact%2Fabc"), Some(false));
-        assert_eq!(signed_in_by("https://claude.ai/"), Some(true));
-        assert_eq!(signed_in_by("https://claude.ai/artifact/abc"), Some(true));
-        assert_eq!(signed_in_by("https://claude.ai/new"), Some(true));
+        assert_eq!(signed_in_by("https://claude.ai/login", "Sign in or create an account | Claude.ai"), Some(false));
+        assert_eq!(signed_in_by("https://claude.ai/login?returnTo=%2Fartifact%2Fabc", ""), Some(false));
+        // A signed-out artifact keeps its address and asks you to sign in, as claude.ai served it on 2026-12-03.
+        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", "Sign in – Claude"), Some(false));
+        assert_eq!(signed_in_by("https://claude.ai/", "Claude"), Some(true));
+        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", "Q3 deck"), Some(true));
+        assert_eq!(signed_in_by("https://claude.ai/new", "Claude"), Some(true));
+        // No title yet says nothing.
+        assert_eq!(signed_in_by("https://claude.ai/artifact/abc", ""), None);
         for url in ["https://accounts.google.com/o/oauth2", "https://claude.ai.example.com/", "about:blank", ""] {
-            assert_eq!(signed_in_by(url), None, "{url}");
+            assert_eq!(signed_in_by(url, "Sign in"), None, "{url}");
         }
     }
+
 
     #[test]
     fn an_account_key_is_a_partition_name() {
