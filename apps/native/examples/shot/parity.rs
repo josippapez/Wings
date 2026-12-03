@@ -282,7 +282,7 @@ pub(super) fn made_up_tools() -> (Vec<wings_native::tools::ToolStatus>, Vec<wing
         tool("gh", "GitHub CLI", "PR tracker, Changes, Tasks", Some("2.105.0"), Some("2.105.0"), Source::Homebrew("gh".into())),
         tool("opencode", "OpenCode", "Connecting OpenCode to Wings", Some("2.3.0"), Some("2.4.0"), Source::Homebrew("anomalyco/tap/opencode-v2".into())),
         tool("glab", "GitLab CLI", "PR tracker", None, None, Source::Unknown),
-        tool("az", "Azure CLI", "PR tracker, Schedules, Work item", Some("2.92.0"), Some("2.93.0"), Source::HomebrewCask("azure-cli".into())),
+        tool("az", "Azure CLI", "PR tracker, Schedules", Some("2.92.0"), Some("2.93.0"), Source::HomebrewCask("azure-cli".into())),
         tool("git", "Git", "Branches and changes, PR tracker, Worktrees, and 4 more", Some("2.39.5"), None, Source::Unknown),
     ];
     let entry = |version: &str, notes: &[&str]| Entry {

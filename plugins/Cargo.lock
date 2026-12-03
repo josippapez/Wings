@@ -214,14 +214,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "work-item"
-version = "0.0.0"
-dependencies = [
- "serde_json",
- "wings-plugin",
-]
-
-[[package]]
 name = "worktrees"
 version = "0.0.0"
 dependencies = [

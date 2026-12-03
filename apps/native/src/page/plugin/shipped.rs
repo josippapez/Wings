@@ -8,7 +8,6 @@ mod hud;
 mod pr_tracker;
 mod schedules;
 mod tasks;
-mod work_item;
 mod worktrees;
 
 use std::{

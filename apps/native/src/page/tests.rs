@@ -1446,7 +1446,7 @@ fn a_clamped_text_ends_its_third_line_in_an_ellipsis() {
     );
 }
 
-/// A chip that holds a dot and a word, as Work item's state menu and Issues' parent chip: the word can be pressed.
+/// A chip that holds a dot and a word, as Issues' parent chip: the word can be pressed.
 fn dot_chip() -> String {
     counting(|pressed| {
         json!({ "id": 0, "type": "#root", "children": [

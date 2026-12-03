@@ -2,8 +2,7 @@
 //! the output folder, never the user's. With `--changes` it renders Changes' built
 //! pages, with `--schedules` Schedules' list and forms, and with
 //! `--share` Share's modal (a port asked about, what is shared, nothing shared), `--hud` the HUD's sidebar, with
-//! `--disk` Disk usage's overview and the map of a folder of made-up files it scans, with `--work-item` Work item's tab
-//! and Sprint block, and with `--tasks` the Issues board, list, issue and block, each over made-up data. With
+//! `--disk` Disk usage's overview and the map of a folder of made-up files it scans, with `--tasks` the Issues board, list, issue and block, each over made-up data. With
 //! `--external <folder>` it renders the separately shipped Sprint board and Cyclops plugins from their repos in that
 //! folder, popovers too (`shot_plugins/external.rs`).
 //! `--claude-chat` renders Claude chat's page over a fake `claude` that prints made-up sessions.
@@ -59,8 +58,6 @@ mod share;
 mod small_scenes;
 #[path = "shot_plugins/tasks.rs"]
 mod tasks;
-#[path = "shot_plugins/work_item.rs"]
-mod work_item;
 #[path = "shot_plugins/worktrees_hud.rs"]
 mod worktrees_hud;
 use claude_chat::*;
@@ -70,7 +67,6 @@ use schedules::*;
 use share::*;
 use small_scenes::*;
 use tasks::*;
-use work_item::*;
 use worktrees_hud::*;
 
 fn wait(cx: &mut VisualTestAppContext, window: AnyWindowHandle, duration: Duration) {
@@ -150,7 +146,6 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--claude-accounts", help: "Claude accounts' sidebar and popover with one account signed out", run: claude_accounts },
     Scene { flag: "--hud", help: "the HUD's sidebar: two sessions on two accounts, then none", run: hud },
     Scene { flag: "--disk", help: "Disk usage's overview and the map of a folder of made-up files", run: disk },
-    Scene { flag: "--work-item", help: "Work item's tab and Sprint block over a fake `az`", run: work_item },
     Scene { flag: "--external", help: "<folder>: the separately shipped Cyclops plugin, from its repo in <folder>, popovers too", run: external_plugins },
     Scene { flag: "--tooltips", help: "a titled Button and Text, each pointed at until its tooltip shows", run: tooltips },
     Scene { flag: "--prompt-rail", help: "a PromptRail of 40 prompts with one pointed at, and one of 300 that has scrolled", run: prompt_rail },

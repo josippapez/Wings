@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## Unreleased
+
+- Work item is no longer in Wings' plugin list. Its features moved to a private plugin.
+
 ## 0.2.162 · 2026-12-03
 
 - **Softer depth**: lighter shadows, and cards only a little darker than the page, so nothing stands out too far.

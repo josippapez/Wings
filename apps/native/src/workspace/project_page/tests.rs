@@ -394,7 +394,7 @@ fn a_plugins_block_keeps_the_state_it_saved_with_the_project_page() {
     );
 }
 
-/// Work item names `kanban` for its Sprint block, which the block's title and the Add menu showed on the desktop.
+/// A plugin names `kanban` for a block, which the block's title and the Add menu showed on the desktop.
 #[test]
 fn a_plugins_block_shows_the_icon_its_manifest_names_over_it_and_in_the_add_menu() {
     let data = Data::temp();

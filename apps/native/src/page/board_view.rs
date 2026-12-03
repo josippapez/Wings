@@ -40,7 +40,7 @@ pub(super) fn meter(meter: &tree::Meter) -> AnyElement {
 impl PageView {
     /// plugin-ui.css's `.w-board`: columns 10px apart and, when it fills a page's `flush` body, 14px in from the page's
     /// edges, as Issues' board is; a board of lanes is then 14px in at its sides and bottom, under the columns' names
-    /// (`.w-board-lanes`). A board in a padded page or block, like Work item's sprint, sits in that padding, as its own
+    /// (`.w-board-lanes`). A board in a padded page or block, like a sprint board, sits in that padding, as its own
     /// CSS takes the board's away.
     pub(super) fn board(
         &self,
