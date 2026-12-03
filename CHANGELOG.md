@@ -2,6 +2,17 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.161 · 2026-12-03
+
+- **A Light theme**: Settings, Appearance, Theme has Light, and "Follow the system" shows Light while macOS is in light mode and your chosen theme while it's dark.
+- **Past sessions in the Sessions sidebar**: under the running ones, your recent sessions are listed newest first, and a click resumes one.
+- **Hide a plugin's sidebar section everywhere**: a plugin's page in Plugins has a switch for each section it adds under your projects.
+- **Choose a project's tools at session start in Settings**: Settings, Agents lists your projects, each with a Choose button.
+- **Update all in Settings, Tools** updates every command-line tool that has an update, one after another.
+- **Files Claude shares show in the reply** (Claude chat 0.72.0): images show inline, and other files can be opened or shown in Finder.
+- **Less CPU while Claude writes**: plugin pages rebuild what they send to Wings about four times faster, so a long chat no longer keeps two cores busy.
+- **A chat Schedules opens uses your model** (Claude chat 0.72.1): it starts on the model and effort you last picked, with no "Claude Code didn't get that" error.
+
 ## 0.2.160 · 2026-12-03
 
 - **A new look, made of one material**: what you can press or have chosen is raised, where you type or already are is sunk, and panels, menus and dialogs float. Tabs, buttons, switches, fields, Settings, the sidebar, lists and plugin pages all follow it, and cards sit a step darker than what's around them.
