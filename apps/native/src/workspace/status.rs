@@ -161,7 +161,10 @@ impl Workspace {
             .filter_map(|agent| Some((loose_key(&agent.pane_id)?, agent)))
             .collect();
         if loose != self.loose_agents {
-            self.loose_agents = loose;
+            let before = std::mem::replace(&mut self.loose_agents, loose);
+            if self.session_ended(before.values()) {
+                self.refresh_recent(true, cx);
+            }
             self.sync_sidebar_activity();
             cx.notify_workspace();
         }
@@ -188,6 +191,9 @@ impl Workspace {
             let before = std::mem::replace(&mut self.agents, agents);
             self.sync_sidebar_activity();
             self.sync_sessions();
+            if self.session_ended(before.values()) {
+                self.refresh_recent(true, cx);
+            }
             self.inbox_agents(&before);
             self.pane_info = info;
             // A chat's page shows whether each terminal its agent opened still runs.

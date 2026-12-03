@@ -102,6 +102,7 @@ impl Workspace {
             self.save(cx);
         }
         cx.notify_workspace();
+        self.refresh_recent(true, cx);
     }
 
     pub(in crate::workspace) fn set_group_by(&mut self, group: GroupBy, cx: &mut Context<Self>) {

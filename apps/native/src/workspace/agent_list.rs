@@ -734,7 +734,7 @@ fn compact_model(model: &str) -> String {
         .map(str::to_owned).unwrap_or_else(|| model.to_owned())
 }
 
-fn age(since: u64, now: u64) -> String {
+pub(super) fn age(since: u64, now: u64) -> String {
     let seconds = now.saturating_sub(since) / 1000;
     match seconds {
         0..60 => format!("{seconds}s"),

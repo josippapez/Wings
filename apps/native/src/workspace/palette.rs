@@ -8,8 +8,8 @@ use std::{path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
     Action, AnyElement, App, Context, Entity, FocusHandle, MouseButton, Role, ScrollHandle,
-    SharedString, Subscription, Task, Window, div, prelude::*, px, rgb, rgba,
-};
+    SharedString, Subscription, Task, Window, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use wings_agents::history::{Filter, Hit};
 
 use crate::ui::behaviors::{Reveal, RevealExt, TrapTabExt};
@@ -29,7 +29,7 @@ use crate::{
 
 use super::{
     Active, Workspace,
-    history::{SessionRef, ago, now_ms, one_line},
+    history::{SessionRef, ago, now_ms},
     panes::tildify,
     rank::{Item, Kind, group_of, rank},
 };
@@ -132,24 +132,9 @@ pub(super) fn shortcut_label(action: &dyn Action, cx: &App) -> Option<String> {
 
 /// A recent session as a line: its name, and where and when it was.
 pub(super) fn session_entry(hit: &Hit) -> Option<Entry> {
-    let cwd = hit.cwd.clone()?;
-    let title = one_line(
-        hit.title
-            .as_deref()
-            .or(hit.name.as_deref())
-            .or(hit.first_prompt.as_deref())
-            .unwrap_or("Untitled session"),
-    );
-    let mut line = Item::new(
-        Kind::Session,
-        title,
-        Run::Session(SessionRef {
-            id: hit.id.clone(),
-            cwd: cwd.clone(),
-            agent: hit.agent,
-            transcript: hit.transcript.clone(),
-        }),
-    );
+    let session = SessionRef::of_hit(hit)?;
+    let cwd = session.cwd.clone();
+    let mut line = Item::new(Kind::Session, super::history::hit_title(hit), Run::Session(session));
     let place = cwd.rsplit('/').next().map(str::to_owned);
     line.subtitle = Some(
         // When it was as "5 minutes ago", as the sessions sheet says it, not the raw timestamp.
@@ -306,9 +291,7 @@ impl Workspace {
                 self.open_plugin_view(&plugin, &view, None, window, cx);
             }
             Run::Session(session) => {
-                if let Err(error) = self.launch_session(&session, false, window, cx) {
-                    self.show_notice("Couldn't resume the session".into(), error, cx);
-                }
+                self.resume_past(&session, window, cx);
             }
         }
     }

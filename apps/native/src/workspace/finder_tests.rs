@@ -1049,3 +1049,57 @@ fn the_history_sheet_is_full_height_its_meta_lines_up_with_the_title_and_its_sco
     let height = window.update(|_, window, _| window.viewport_size().height);
     assert_eq!((sheet.origin.y, sheet.size.height), (gpui::px(0.0), height), "the sheet covers the window's height");
 }
+
+/// A Claude Code folder with a session per `(id, first prompt, time)`, all in `cwd`.
+fn dated_claude(dir: &Path, cwd: &Path, sessions: &[(&str, &str, &str)]) -> PathBuf {
+    let projects = dir.join("claude/projects").join(slug(cwd));
+    std::fs::create_dir_all(&projects).unwrap();
+    for (id, prompt, time) in sessions {
+        let user = serde_json::json!({ "type": "user", "cwd": cwd, "timestamp": time,
+            "message": { "role": "user", "content": prompt } });
+        let file = projects.join(format!("{id}.jsonl"));
+        std::fs::write(&file, format!("{user}\n")).unwrap();
+        // The history orders by when a transcript was last written.
+        let at = chrono::DateTime::parse_from_rfc3339(time).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(at.into()).unwrap();
+    }
+    dir.join("claude")
+}
+
+/// The Sessions style of the sidebar lists the past sessions under the running ones, newest first, leaves out the one
+/// that runs in Wings, and resumes the one that is clicked where it started.
+#[test]
+fn the_sessions_sidebar_lists_past_sessions_newest_first_and_resumes_the_clicked_one() {
+    use crate::agents::{Agent, AgentKind, AgentState, Scan};
+    let (old, mid, new, live) = ("a0000000-0000-4000-8000-000000000001", "a0000000-0000-4000-8000-000000000002", "a0000000-0000-4000-8000-000000000003", "a0000000-0000-4000-8000-000000000004");
+    let project = folder("recent-project");
+    let claude = dated_claude(&folder("recent-claude"), &project, &[
+        (old, "Oldest idea", "2026-09-01T10:00:00.000Z"),
+        (new, "Newest idea", "2026-11-01T10:00:00.000Z"),
+        (live, "Running right now", "2026-11-02T10:00:00.000Z"),
+        (mid, "Middle idea", "2026-10-01T10:00:00.000Z"),
+    ]);
+    let (app, mut window) = open_over(&project, &claude);
+    let pane = window.read(|w, _| w.focused_pane().unwrap());
+    let agent = Agent {
+        pane_id: pane.to_string(), space_id: project.to_string_lossy().into_owned(), pid: 1, kind: AgentKind::Claude,
+        session_id: Some(live.into()), name: Some("Running right now".into()), state: AgentState::Working, waiting_for: None,
+        args: Vec::new(), launcher: None, started_at: 1, state_since: Some(1), direct: true, summary: None, weak_name: false,
+        claude_dir: None,
+    };
+    window.update(|w, _, cx| {
+        w.apply(Scan { agents: vec![agent], panes: Default::default() }, cx);
+        w.set_sidebar_style(crate::workspace::sidebar::SidebarStyle::Sessions, cx);
+    });
+    wait_for(&app, &window, |w| w.side.recent.rows.len() == 4, "the past sessions never loaded");
+    window.draw();
+    let y = |id: &str| crate::ui::spot_at(&format!("recent-session:{id}")).unwrap_or_else(|| panic!("{id} wasn't listed")).origin.y;
+    assert!(y(new) < y(mid) && y(mid) < y(old), "newest first");
+    assert!(crate::ui::spot_at(&format!("recent-session:{live}")).is_none(), "the running session is left out");
+    let tabs = window.read(|w, _| w.terminals.len());
+    let at = crate::ui::spot_at(&format!("recent-session:{mid}")).unwrap().center();
+    window.simulate_click(at, gpui::MouseButton::Left);
+    app.run_until_parked();
+    assert_eq!(window.read(|w, _| w.terminals.len()), tabs + 1, "a new tab");
+    echoes(&app, &window, &format!("claude --resume {mid}"));
+}

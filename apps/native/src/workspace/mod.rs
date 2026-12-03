@@ -590,6 +590,9 @@ impl Workspace {
                 if this.window_active && this.disk_access.granting {
                     this.check_disk_access(cx);
                 }
+                if this.window_active {
+                    this.refresh_recent(false, cx);
+                }
                 if this.window_active && this.manage.check_due {
                     this.manage.check_due = false;
                     this.check_plugin_updates(false, cx);
@@ -666,6 +669,7 @@ impl Workspace {
         }
         this.sidebar = settings.sidebar_open.unwrap_or(true);
         this.start_sidebar(&settings, window, cx);
+        this.refresh_recent(true, cx);
         this.plugin_ui.right_size = right_edge::Size::load(&settings);
         this.plugin_ui.diff_dock = diff::Dock::load(&settings);
         // The desktop showed the projects in its own saved order, not the list's. Once, the list takes that order.
@@ -757,13 +761,21 @@ impl Workspace {
             official_plugins_asked: settings.official_plugins_asked == Some(true),
             theme: theme::Theme::from_key(settings.theme.as_deref()),
             transparent: settings.transparent == Some(true),
+            follow_system: settings.follow_system == Some(true),
             update_channel: if settings.update_channel.as_deref() == Some("preview") {
                 crate::updater::Channel::Preview
             } else {
                 crate::updater::Channel::Stable
             },
         };
-        theme::set(this.prefs.theme, this.prefs.transparent);
+        this.paint_theme(true, cx);
+        // macOS changing between light and dark, with "Follow the system" on.
+        cx.observe_window_appearance(window, |this, _, cx| {
+            if this.prefs.follow_system && this.paint_theme(false, cx) {
+                this.theme_changed(cx);
+            }
+        })
+        .detach();
         this.find_editors(cx);
         this.start_global_hotkey(window, cx);
         this.listen_for_notification_clicks(window, cx);

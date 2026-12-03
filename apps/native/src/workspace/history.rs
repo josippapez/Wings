@@ -14,8 +14,8 @@ use std::{
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
     HighlightStyle, KeyDownEvent, MouseButton, Role, SharedString, Stateful, StyledText,
-    Pixels, Subscription, Task, Window, div, prelude::*, px, relative, rgb, rgba,
-};
+    Pixels, Subscription, Task, Window, div, prelude::*, px, relative, rgb, };
+use crate::theme::rgba;
 use wings_agents::{
     ai::{Ai, Made},
     history::{Agent, Filter, History, Hit, Results, Role as Speaker, Snippet, fold, terms},
@@ -64,6 +64,29 @@ pub(super) struct SessionRef {
     pub agent: Agent,
     /// A Claude session's transcript, in the folder of the account it ran under.
     pub transcript: Option<PathBuf>,
+}
+
+impl SessionRef {
+    /// The session behind a hit, where it started; none when the hit doesn't say.
+    pub(super) fn of_hit(hit: &Hit) -> Option<Self> {
+        Some(Self {
+            id: hit.id.clone(),
+            cwd: hit.cwd.clone()?,
+            agent: hit.agent,
+            transcript: hit.transcript.clone(),
+        })
+    }
+}
+
+/// A session's name for a list: its title, else the name Wings made, else its first prompt.
+pub(super) fn hit_title(hit: &Hit) -> String {
+    one_line(
+        hit.title
+            .as_deref()
+            .or(hit.name.as_deref())
+            .or(hit.first_prompt.as_deref())
+            .unwrap_or("Untitled session"),
+    )
 }
 
 /// The history behind the sheet and the palette, kept between searches so each one reads only what was added.
@@ -758,6 +781,14 @@ impl Workspace {
         Ok(())
     }
 
+    /// Resumes a session picked from a list (the palette, the sidebar's Recent) in a new tab where it started, and says
+    /// so when it can't.
+    pub(super) fn resume_past(&mut self, session: &SessionRef, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.launch_session(session, false, window, cx) {
+            self.show_notice("Couldn't resume the session".into(), error, cx);
+        }
+    }
+
     /// Copies a session's transcript into the account in folder `account`, `None` being the default one, when it ran
     /// under another (see `bring_transcript`).
     fn bring_over(&self, session: &SessionRef, account: Option<PathBuf>) -> Result<(), String> {
@@ -1193,13 +1224,7 @@ impl Workspace {
     ) -> AnyElement {
         let session = self.session_of(hit);
         let launchable = session.is_some();
-        let title = one_line(
-            hit.title
-                .as_deref()
-                .or(hit.name.as_deref())
-                .or(hit.first_prompt.as_deref())
-                .unwrap_or("Untitled session"),
-        );
+        let title = hit_title(hit);
         let detail: Option<AnyElement> = match hit.snippets.first() {
             Some(snippet) => Some(snippet_text(snippet, hit.agent, words)),
             None => under_title(hit).map(|prompt| muted_lines(one_line(prompt)).into_any_element()),

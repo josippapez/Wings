@@ -18,13 +18,14 @@ use crate::{
     ui::{self, ButtonSize},
     workspace::{
         HAIRLINE, NotifyWorkspace, Workspace,
-        agent_list::{At, Shape, tab_state},
+        agent_list::{At, Shape, age, tab_state},
     },
 };
 
 use super::{
     AgentKey, GroupBy,
     activity::creation,
+    recent::Past,
     style::group_label,
     text::Scale,
 };
@@ -292,7 +293,9 @@ impl Workspace {
             .px(px(8.0))
             .pb(px(8.0))
             .overflow_y_scroll();
-        if count == 0 {
+        let running = self.running_session_ids();
+        let past: Vec<_> = self.side.recent.rows.iter().filter(|past| !running.contains(&past.session.id)).collect();
+        if count == 0 && past.is_empty() {
             list = list.child(
                 div()
                     .px(px(8.0))
@@ -342,6 +345,34 @@ impl Workspace {
             );
             if open {
                 list = list.children(pending.into_iter().map(|row| self.pending_entry(row, focused, Shape::Card, cx)));
+            }
+        }
+        if !past.is_empty() {
+            let (shown, now) = (self.side.recent.shown(), super::now_ms());
+            let more = past.len() > shown || self.side.recent.total > self.side.recent.rows.len();
+            list = list.child(group_label(scale, "Recent", past.len().min(shown)));
+            for (at, row) in past.into_iter().take(shown).enumerate() {
+                list = list.child(recent_row(scale, at, row, now, cx));
+            }
+            if more {
+                list = list.child(
+                    div()
+                        .id("recent-more")
+                        .role(Role::Button)
+                        .h(scale.px(28.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .px(px(8.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .text_size(scale.px(12.0))
+                        .text_color(rgb(theme::muted_foreground()))
+                        .hover(|style| crate::ui::material::hovered(style).text_color(rgb(theme::foreground())))
+                        .on_click(cx.listener(|this, _, _, cx| this.show_more_recent(cx)))
+                        .children(ui::spot(|| "recent-more".into()))
+                        .child("Show more"),
+                );
             }
         }
         vec![self.sessions_header(count, cx), list.into_any_element(), self.projects_part(cx)]
@@ -410,6 +441,56 @@ impl Workspace {
     }
 }
 
+/// A past session: one line, its title, and its folder and age muted on the right. A click resumes it where it started.
+fn recent_row(scale: Scale, at: usize, past: &Past, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
+    let session = past.session.clone();
+    let id = past.session.id.clone();
+    let mark = match past.agent() {
+        wings_agents::history::Agent::Claude => icon(Icon::Claude, 14.0, theme::claude()),
+        wings_agents::history::Agent::OpenCode => icon(Icon::Opencode, 14.0, theme::foreground()),
+    };
+    crate::ui::material::row_hover(
+        div()
+            .id(("recent-session", at))
+            .role(Role::Button)
+            .aria_label(format!("{}, {}", past.title, past.place))
+            .h(scale.px(28.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(9.0))
+            .rounded(px(6.0))
+            .cursor_pointer(),
+    )
+    .on_click(cx.listener(move |this, _, window, cx| this.resume_past(&session, window, cx)))
+    .children(ui::spot(move || format!("recent-session:{id}")))
+    .child(div().size(px(16.0)).flex_none().flex().items_center().justify_center().child(mark))
+    .child(
+        ui::behaviors::cut_text(("recent-title", at), past.title.clone())
+            .flex_1()
+            .text_size(scale.px(12.0))
+            .line_height(scale.px(16.0)),
+    )
+    .child(
+        div()
+            .min_w_0()
+            .max_w(relative(0.25))
+            .truncate()
+            .text_size(scale.px(11.0))
+            .text_color(rgb(theme::muted_foreground()))
+            .child(past.place.clone()),
+    )
+    .child(
+        div()
+            .flex_none()
+            .text_size(scale.px(11.0))
+            .text_color(rgb(theme::muted_foreground()))
+            .child(age(past.at, now)),
+    )
+    .into_any_element()
+}
+
 /// Made-up sessions and choices for the offscreen scenes (`examples/shot.rs`), never the user's.
 #[cfg(feature = "test-support")]
 impl Workspace {
@@ -446,6 +527,28 @@ impl Workspace {
             }
         }
         self.sync_sidebar_activity();
+        let (now, minute) = (super::now_ms(), 60_000u64);
+        let titles = [
+            ("acme-web", "Add a dark mode toggle to the settings page", 12),
+            ("acme-api", "Why does the retry queue stall after a deploy?", 95),
+            ("acme-web-login", "Login redirect loop", 5 * 60),
+            ("acme-web", "Tidy", 26 * 60),
+            ("acme-api", "Write the migration for the billing provider switch and its rollback", 30 * 60),
+        ];
+        self.side.recent.rows = (0..18)
+            .map(|n| {
+                let (project, title, ago) = titles[n % titles.len()];
+                super::recent::Past {
+                    session: crate::workspace::history::SessionRef {
+                        id: format!("sample-{n}"), cwd: format!("/work/{project}"),
+                        agent: if n % 4 == 3 { wings_agents::history::Agent::OpenCode } else { wings_agents::history::Agent::Claude },
+                        transcript: None,
+                    },
+                    title: title.into(), place: project.into(), at: now - ago * minute * (n as u64 / 5 + 1),
+                }
+            })
+            .collect();
+        self.side.recent.total = 40;
         cx.notify_workspace();
     }
 

@@ -8,6 +8,7 @@ pub(in crate::workspace) use activity::AgentKey;
 mod git;
 pub(super) mod highlight;
 mod nav_rows;
+mod recent;
 mod sessions;
 mod style;
 pub(super) use style::{GroupBy, SidebarStyle};
@@ -57,6 +58,8 @@ pub(super) struct State {
     /// The Sessions list's "Earlier" group and its "Projects" part are open.
     earlier_open: bool,
     projects_open: bool,
+    /// The past sessions under the Sessions list.
+    pub(super) recent: recent::Recent,
     style_menu: Option<style::Menu>,
     style_trigger: style::Trigger,
     /// The plugin sections turned off under each project, as `plugin:section`, by folder.
@@ -127,6 +130,7 @@ impl Default for State {
             group: GroupBy::default(),
             earlier_open: true,
             projects_open: false,
+            recent: Default::default(),
             style_menu: None,
             style_trigger: style::Trigger::default(),
             sections_off: BTreeMap::new(),
@@ -174,6 +178,7 @@ impl State {
             group: GroupBy::parse(settings.sidebar_group.as_deref()),
             earlier_open: settings.sessions_earlier_open.unwrap_or(true),
             projects_open: settings.sessions_projects_open.unwrap_or(false),
+            recent: Default::default(),
             filters: filters::Filters {
                 idle: settings.sidebar_show_idle.unwrap_or(true),
                 worktrees: settings.sidebar_show_worktrees.unwrap_or(true),
