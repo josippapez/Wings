@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.166 · 2026-12-03
+
+- **Pages can go full screen**: a page in a plugin's web view that asks for full screen, like a Claude presentation's Present, now fills the screen. Escape brings it back. Before, Wings refused the request.
+
 ## 0.2.165 · 2026-12-03
 
 - **claude.ai artifacts open in Wings** (Claude chat 0.74.0): clicking an artifact link in a chat opens it in a tab beside the chat, signed in as that chat's Claude account. Each account keeps its own sign-in, so your personal and work artifacts open side by side without logging out.

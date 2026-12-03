@@ -182,6 +182,14 @@ fn start(bundle: &std::path::Path) -> Result<(), String> {
             None,
         )
     };
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            &observer,
+            sel!(leftFullScreen:),
+            Some(objc2_app_kit::NSWindowDidExitFullScreenNotification),
+            None,
+        )
+    };
     RUNTIME.with_borrow_mut(|runtime| runtime.observer = Some(observer));
     #[cfg(debug_assertions)]
     super::debug::listen();
@@ -415,6 +423,14 @@ define_class!(
         fn quitting(&self, _notification: &NSNotification) {
             if RUNTIME.with_borrow(|runtime| matches!(runtime.phase, Phase::Ready) && !runtime.quitting) {
                 shutdown();
+            }
+        }
+
+        /// A window left macOS full screen: a page full screen over it leaves too (`page::window_left_fullscreen`).
+        #[unsafe(method(leftFullScreen:))]
+        fn left_full_screen(&self, notification: &NSNotification) {
+            if let Some(window) = notification.object() {
+                super::page::window_left_fullscreen(&window);
             }
         }
     }

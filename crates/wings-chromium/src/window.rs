@@ -268,14 +268,26 @@ pub fn never_main(child: &NSWindow) -> String {
 /// Marks the windows `never_fullscreen` keeps windowed.
 static WINDOWED: u8 = 0;
 
+/// What the host does when Chrome asks a window `never_fullscreen` marked to go full screen or back
+/// (`on_fullscreen`).
+static FULLSCREEN: std::sync::OnceLock<fn(&AnyObject) -> Option<bool>> = std::sync::OnceLock::new();
+
+/// Lets the host answer Chrome's toggle of a marked window: `toggle` gets the window and returns `Some(true)` when it
+/// showed it full screen, so Chrome hears it entered, and `Some(false)` or `None` when it is windowed, so Chrome hears
+/// that. Without one every marked window stays windowed.
+pub fn on_fullscreen(toggle: fn(&AnyObject) -> Option<bool>) {
+    let _ = FULLSCREEN.set(toggle);
+}
+
 /// Keeps `child`, a page or a popup glued over the host, out of macOS fullscreen, and tells Chrome so at once.
 ///
 /// A page's `requestFullscreen` has Chrome ask AppKit for fullscreen (`-[NSWindow toggleFullScreen:]`) and wait in a
 /// transition for AppKit's answer. AppKit ignored the request for a page's window (glued over the host's, borderless,
 /// and `FullScreenAuxiliary` from `attach`, which Chrome leaves as it is) and never answered, so Chrome waited for
 /// ever, and it puts off closing a window until its transition ends: the window never closed, the Chrome browser
-/// behind it outlived its page, and `cef::shutdown` crashed destroying it with the profile. Chrome now hears that the window stays windowed,
-/// as AppKit's `windowDidExitFullScreen:` says, so it leaves the page's fullscreen and closes the window when asked.
+/// behind it outlived its page, and `cef::shutdown` crashed destroying it with the profile. Chrome now hears at once that
+/// the window entered fullscreen, when the host showed it so (`on_fullscreen`), or that it stays windowed, so its
+/// transition always ends and it closes the window when asked.
 /// Like `never_main`, it replaces the method on the window's class once, for the windows marked here.
 pub fn never_fullscreen(child: &NSWindow) -> String {
     keep_windowed(child)
@@ -292,7 +304,10 @@ pub fn keep_windowed(object: &AnyObject) -> String {
             let original: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) = unsafe { std::mem::transmute(ORIGINAL.load(Ordering::Relaxed)) };
             return original(this, cmd, sender);
         }
-        stayed_windowed(this);
+        match FULLSCREEN.get().and_then(|toggle| toggle(this)) {
+            Some(true) => tell_delegate(this, sel!(windowDidEnterFullScreen:), unsafe { objc2_app_kit::NSWindowDidEnterFullScreenNotification }),
+            _ => stayed_windowed(this),
+        }
     }
     unsafe {
         // `class`, not the runtime class: KVO may have moved the window to a subclass of its own.
@@ -318,20 +333,22 @@ pub fn keep_windowed(object: &AnyObject) -> String {
 /// Tells `window`'s delegate, Chrome's, that it is windowed, as AppKit does after a transition out of fullscreen: Chrome
 /// ends the transition it began, leaves the page's fullscreen, and closes the window if it was asked to meanwhile.
 fn stayed_windowed(window: &AnyObject) {
+    tell_delegate(window, sel!(windowDidExitFullScreen:), unsafe { objc2_app_kit::NSWindowDidExitFullScreenNotification });
+}
+
+/// Sends `window`'s delegate `said` with the notification `name`, as AppKit does at the end of a transition.
+fn tell_delegate(window: &AnyObject, said: Sel, name: &objc2_foundation::NSNotificationName) {
     unsafe {
         let delegate: *mut AnyObject = msg_send![window, delegate];
         if delegate.is_null() {
             return;
         }
-        let hears: bool = msg_send![delegate, respondsToSelector: sel!(windowDidExitFullScreen:)];
+        let hears: bool = msg_send![delegate, respondsToSelector: said];
         if !hears {
             return;
         }
-        let notification = objc2_foundation::NSNotification::notificationWithName_object(
-            objc2_app_kit::NSWindowDidExitFullScreenNotification,
-            Some(window),
-        );
-        let _: () = msg_send![delegate, windowDidExitFullScreen: &*notification];
+        let notification = objc2_foundation::NSNotification::notificationWithName_object(name, Some(window));
+        let _: *mut AnyObject = msg_send![delegate, performSelector: said, withObject: &*notification];
     }
 }
 

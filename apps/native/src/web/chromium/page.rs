@@ -13,7 +13,7 @@ use std::{
 use cef::*;
 use gpui::{Bounds, Pixels, Window};
 use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSAlert, NSEvent, NSModalResponse, NSSecureTextField, NSTextField, NSView, NSWindow};
+use objc2_app_kit::{NSAlert, NSEvent, NSModalResponse, NSSecureTextField, NSTextField, NSView, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use wings_chromium::window as frameless;
@@ -171,6 +171,50 @@ pub fn first() -> Option<Rc<Shared>> {
     PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).find(|page| !page.closed.get()))
 }
 
+/// Chrome asks for full screen for a page's window, as a page's `requestFullscreen` (a deck's Present) or its end does: the
+/// page goes over the whole of Wings' window, which goes full screen if it wasn't, and comes back as it was. Another
+/// window (an extension's popup) stays windowed.
+fn toggle_fullscreen(window: &objc2::runtime::AnyObject) -> Option<bool> {
+    let page = PAGES.with_borrow(|pages| {
+        pages.iter().filter_map(Weak::upgrade).find(|page| !page.closed.get() && page.ns.borrow().as_deref().is_some_and(|ns| std::ptr::eq((ns as *const NSWindow).cast(), window)))
+    })?;
+    let parent = page.parent.borrow().clone()?;
+    let was_full = parent.styleMask().contains(NSWindowStyleMask::FullScreen);
+    let entering = match page.fullscreen.take() {
+        None => {
+            page.fullscreen.set(Some(was_full));
+            if !was_full {
+                parent.toggleFullScreen(None);
+            }
+            true
+        }
+        Some(before) => {
+            if !before && was_full {
+                parent.toggleFullScreen(None);
+            }
+            false
+        }
+    };
+    page.apply_place();
+    Some(entering)
+}
+
+/// Wings' window `window` left full screen on its own (Ctrl-Cmd-F, its green button): a page full screen over it ends its
+/// full screen too, which Chrome then asks for (`toggle_fullscreen`), instead of staying stretched over the whole window.
+pub(super) fn window_left_fullscreen(window: &objc2::runtime::AnyObject) {
+    let pages: Vec<Rc<Shared>> = PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).collect());
+    for page in pages {
+        let over = page.parent.borrow().as_deref().is_some_and(|parent| std::ptr::eq((parent as *const NSWindow).cast(), window));
+        if over && page.fullscreen.get() == Some(false) {
+            // As if it had been full screen before: Chrome's toggle back leaves the window as it is now.
+            page.fullscreen.set(Some(true));
+            if let Some(host) = page.browser.borrow().as_ref().and_then(Browser::host) {
+                host.exit_fullscreen(1);
+            }
+        }
+    }
+}
+
 /// What lies over the page `window` is of, if it is a page's: a dialog's backdrop, or a menu or the like over a part of it.
 fn over(window: &NSWindow, is: impl Fn(&Overlaid) -> bool) -> bool {
     PAGES.with_borrow(|pages| {
@@ -292,6 +336,8 @@ pub struct Shared {
     asked: RefCell<Vec<String>>,
     downloads: RefCell<HashMap<u32, u64>>,
     stops: RefCell<HashMap<u32, DownloadItemCallback>>,
+    /// While the page is full screen (`toggle_fullscreen`): whether Wings' window already was before it.
+    fullscreen: Cell<Option<bool>>,
 }
 
 struct Page(Rc<Shared>);
@@ -380,6 +426,7 @@ impl Shared {
             asked: RefCell::default(),
             downloads: RefCell::default(),
             stops: RefCell::default(),
+            fullscreen: Cell::new(None),
         });
         runtime::opened();
         PAGES.with_borrow_mut(|pages| pages.push(Rc::downgrade(&page)));
@@ -473,6 +520,7 @@ impl Shared {
         let Some(ns) = frameless::ns_window(window) else { return };
         frameless::never_main(&ns);
         frameless::never_fullscreen(&ns);
+        frameless::on_fullscreen(toggle_fullscreen);
         focus::follow_mouse();
         let parent = self.parent.borrow().clone();
         if let Some(parent) = &parent {
@@ -539,7 +587,8 @@ impl Shared {
             if layer.is_null() {
                 return;
             }
-            if over.holes.is_empty() && !live {
+            // Full screen it covers the whole window, so nothing of Wings' shows through it.
+            if (over.holes.is_empty() && !live) || self.fullscreen.get().is_some() {
                 let _: () = objc2::msg_send![layer, setMask: std::ptr::null::<objc2::runtime::AnyObject>()];
                 return;
             }
@@ -624,6 +673,9 @@ impl Shared {
     fn screen_rect(&self) -> Option<NSRect> {
         let frame = self.want.get()?;
         let parent = self.parent.borrow().clone()?;
+        if self.fullscreen.get().is_some() {
+            return Some(parent.frame());
+        }
         let content = parent.contentView()?;
         let height = content.bounds().size.height;
         let (x, y) = (f64::from(f32::from(frame.origin.x)), f64::from(f32::from(frame.origin.y)));
@@ -644,6 +696,10 @@ impl Shared {
         self.agent.page_closed();
         if let (Some(ns), Some(parent)) = (self.ns.borrow().clone(), self.parent.borrow().clone()) {
             frameless::detach(&ns, &parent);
+            // A page closed full screen gives Wings' window back as it was.
+            if self.fullscreen.take() == Some(false) && parent.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                parent.toggleFullScreen(None);
+            }
         }
         if let Some(window) = self.window.take() {
             window.close();
@@ -1820,6 +1876,13 @@ mod tests {
     /// What a stand-in window heard: AppKit asked to toggle fullscreen, and its delegate told it stayed windowed.
     static TOGGLED: AtomicUsize = AtomicUsize::new(0);
     static WINDOWED: AtomicUsize = AtomicUsize::new(0);
+    static ENTERED: AtomicUsize = AtomicUsize::new(0);
+    /// The one window the test's host shows full screen.
+    static SHOWN_FULL: std::sync::atomic::AtomicPtr<AnyObject> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    fn host_toggle(window: &AnyObject) -> Option<bool> {
+        std::ptr::eq(window, SHOWN_FULL.load(Ordering::SeqCst)).then_some(true)
+    }
 
     define_class!(
         // SAFETY: NSObject has no rules for subclasses, and this has no ivars.
@@ -1830,6 +1893,11 @@ mod tests {
             #[unsafe(method(windowDidExitFullScreen:))]
             fn exited(&self, _notification: &NSNotification) {
                 WINDOWED.fetch_add(1, Ordering::SeqCst);
+            }
+
+            #[unsafe(method(windowDidEnterFullScreen:))]
+            fn entered(&self, _notification: &NSNotification) {
+                ENTERED.fetch_add(1, Ordering::SeqCst);
             }
         }
     );
@@ -1862,6 +1930,19 @@ mod tests {
     /// Chrome's request of fullscreen for a page's window never reaches AppKit, which ignored it and so left Chrome in
     /// its transition for ever, putting off the window's close until Wings crashed quitting: Chrome hears at once that
     /// the window stays windowed. A window not kept windowed toggles as AppKit does.
+    /// A page's `requestFullscreen` was refused: Chrome heard the window stayed windowed and left the page's full screen.
+    /// Now the host shows the page full screen and Chrome hears it entered, still without asking AppKit.
+    #[test]
+    fn a_page_the_host_shows_full_screen_tells_chrome_it_entered() {
+        let page = fake_window();
+        wings_chromium::window::keep_windowed(&page);
+        SHOWN_FULL.store(Retained::as_ptr(&page) as *mut AnyObject, Ordering::SeqCst);
+        wings_chromium::window::on_fullscreen(host_toggle);
+        let (toggled, entered) = (TOGGLED.load(Ordering::SeqCst), ENTERED.load(Ordering::SeqCst));
+        let _: () = unsafe { msg_send![&*page, toggleFullScreen: std::ptr::null_mut::<AnyObject>()] };
+        assert_eq!((TOGGLED.load(Ordering::SeqCst), ENTERED.load(Ordering::SeqCst)), (toggled, entered + 1));
+    }
+
     #[test]
     fn a_pages_window_never_goes_fullscreen_and_chrome_hears_it_stayed_windowed() {
         let (page, other) = (fake_window(), fake_window());

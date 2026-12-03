@@ -655,6 +655,8 @@ fn web_page(profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>
                 // Every `window.open` comes to Wings, which opens only one your click or key led to (`new_window`): WebKit
                 // drops the others without a word, and a page then can't say one was blocked.
                 configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(true);
+                // A page's `requestFullscreen` (a deck's Present) takes the screen; WebKit refuses it otherwise.
+                configuration.preferences().setElementFullscreenEnabled(true);
                 configuration
             }
         };
