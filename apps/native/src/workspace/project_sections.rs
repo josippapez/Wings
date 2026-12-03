@@ -83,6 +83,11 @@ impl Sections {
         true
     }
 
+    /// Drops one section's rows under every project.
+    fn forget_section(&mut self, key: &str) {
+        self.rows.retain(|(_, at), _| at != key);
+    }
+
     #[cfg(all(test, feature = "test-support"))]
     pub(super) fn rows(&self, project: &Path, key: &str) -> Option<&Vec<SectionRow>> {
         self.rows.get(&(project.to_path_buf(), key.to_owned()))
@@ -324,7 +329,8 @@ impl Workspace {
             .collect()
     }
 
-    /// Every section the plugins declare, with whether `project` shows it: what the project's menu turns on and off.
+    /// Every section the plugins declare and haven't been hidden everywhere, with whether `project` shows it: what the
+    /// project's menu turns on and off.
     pub(super) fn section_choices(&self, project: &Path) -> Vec<(String, String, bool)> {
         self.plugins
             .iter()
@@ -336,6 +342,7 @@ impl Workspace {
                     .iter()
                     .map(move |section| (section_key(&plugin.id, &section.id), section.title.clone()))
             })
+            .filter(|(key, _)| !self.side.section_hidden(key))
             .map(|(key, title)| {
                 let on = !self.side.section_off(project, &key);
                 (key, title, on)
@@ -357,6 +364,19 @@ impl Workspace {
         }
         if off {
             self.sections.set(project, key, None);
+        }
+        self.save(cx);
+        cx.notify_workspace();
+    }
+
+    /// Hides a plugin's section under every project, or shows it again, from the plugin's page in Settings. Hiding drops
+    /// its rows, and the plugins hear it with each project, so the one that fills it stops working for them.
+    pub(super) fn set_section_hidden(&mut self, key: &str, hidden: bool, cx: &mut Context<Self>) {
+        if !self.side.set_section_hidden(key, hidden) {
+            return;
+        }
+        if hidden {
+            self.sections.forget_section(key);
         }
         self.save(cx);
         cx.notify_workspace();

@@ -369,17 +369,22 @@ pub(super) struct Adds {
     pub(super) kind: &'static str,
     pub(super) name: String,
     pub(super) open: Option<Open>,
+    /// A project section's id, which the page turns on and off in the sidebar.
+    pub(super) section: Option<String>,
 }
 
 /// What the manifest says a plugin adds to Wings, in the order the page lists it.
 pub(super) fn adds_to_wings(manifest: &Manifest) -> Vec<Adds> {
     let c = &manifest.contributes;
-    let item = |kind, name: String, open| Adds { kind, name, open };
+    let item = |kind, name: String, open| Adds { kind, name, open, section: None };
     c.sidebars
         .iter()
         .map(|s| item("Sidebar", s.title.clone(), Some(Open::Page(s.id.clone()))))
         .chain(c.views.iter().map(|v| item("View", v.title.clone(), Some(Open::Page(v.id.clone())))))
-        .chain(c.project_sections.iter().map(|s| item("Project section", s.title.clone(), None)))
+        .chain(c.project_sections.iter().map(|s| Adds {
+            section: Some(s.id.clone()),
+            ..item("Project section", s.title.clone(), None)
+        }))
         .chain(c.blocks.iter().map(|b| item("Project block", b.title.clone(), None)))
         .chain(c.ui.iter().map(|kind| item("Pane", ui_name(kind), None)))
         .chain(c.mcp_tools.iter().map(|t| item("MCP tool", t.name.clone(), None)))

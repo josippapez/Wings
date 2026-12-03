@@ -150,6 +150,11 @@ impl Workspace {
             .enumerate()
             .map(|(index, add)| {
                 let plugin = id.clone();
+                let shown = add.section.as_ref().map(|section| {
+                    let key = super::project_sections::section_key(&id, section);
+                    (!self.side.section_hidden(&key), key)
+                });
+                let label = add.name.clone();
                 div()
                     .flex()
                     .items_center()
@@ -163,8 +168,17 @@ impl Workspace {
                             .flex()
                             .flex_col()
                             .child(div().truncate().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(add.name))
-                            .child(muted(add.kind)),
+                            .child(muted(match shown {
+                                Some((true, _)) => format!("{}, shown in the sidebar", add.kind),
+                                Some((false, _)) => format!("{}, hidden in the sidebar", add.kind),
+                                None => add.kind.to_owned(),
+                            })),
                     )
+                    .children(shown.map(|(on, key)| {
+                        ui::switch(ElementId::NamedInteger("plugin-section-shown".into(), index as u64), on)
+                            .aria_label(format!("Show {} in the sidebar", label))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_section_hidden(&key, on, cx)))
+                    }))
                     .children(add.open.filter(|_| can_open).map(|open| {
                         small_open(index).on_click(cx.listener(move |this, _, window, cx| match &open {
                             Open::Page(page) => {

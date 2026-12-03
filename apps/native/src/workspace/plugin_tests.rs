@@ -4592,6 +4592,75 @@ fn a_section_turned_off_in_the_projects_menu_hides_for_that_project_stays_off_af
     window.read(|w, _| assert!(w.section_choices(&project)[0].2));
 }
 
+#[test]
+fn a_section_hidden_from_its_plugins_page_hides_under_every_project_stays_hidden_after_a_restart_and_the_plugin_hears_it() {
+    use std::path::Path;
+
+    use super::{
+        project_sections::{ListItem, section_key},
+    };
+    let data = Data::temp();
+    let (project, other) = (data.root.join("project"), data.root.join("other"));
+    let spaces: Vec<_> = [&project, &other]
+        .iter()
+        .map(|folder| {
+            fs::create_dir_all(folder).unwrap();
+            json!({ "id": folder, "name": folder.file_name().unwrap().to_string_lossy(), "path": folder })
+        })
+        .collect();
+    fs::write(data.root.join("spaces.json"), serde_json::to_vec(&spaces).unwrap()).unwrap();
+    data.install_script(
+        "sectioner",
+        json!({ "contributes": {
+            "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+            "projectSections": [{ "id": "issues", "title": "Issues", "all": "board" }],
+        } }),
+        &sectioner(),
+        &[("board", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "props": {}, "children": [] })))],
+        "sectioner-scope",
+    );
+    let key = section_key("sectioner", "issues");
+    let launch = |data: &Data| {
+        let (project, data_root) = (project.clone(), data.root.clone());
+        open_plugins(data, &Arc::default(), move |config| {
+            config.project = project;
+            config.projects = Some(data_root.join("spaces.json"));
+            config.state = Some(data_root.join("workspace.json"));
+        })
+    };
+    let shows = |w: &Workspace, folder: &Path| {
+        let order: Vec<usize> = (0..w.projects.len()).collect();
+        w.sidebar_slots(&order).iter().any(
+            |slot| matches!(slot, ListItem::Sections(at, groups) if *at == folder && !groups.is_empty()),
+        )
+    };
+    let (app, mut window) = launch(&data);
+    until(&app, &mut window, "the sections never listed", |w| shows(w, &project) && shows(w, &other));
+
+    // Hidden from the plugin's page, it goes under both projects and leaves the projects' menus.
+    window.update(|w, _, cx| w.set_section_hidden(&key, true, cx));
+    window.read(|w, _| {
+        assert!(!shows(w, &project) && !shows(w, &other));
+        assert!(w.section_choices(&project).is_empty() && w.section_choices(&other).is_empty());
+    });
+    until(&app, &mut window, "the plugin never heard", |_| {
+        let heard = data.saved("sectioner", "sectioner-scope", "projects").unwrap();
+        let off = |folder: &Path| heard.as_array().unwrap().iter().find(|p| p["path"] == json!(folder)).unwrap()["hiddenSections"].clone();
+        off(&project) == json!([key]) && off(&other) == json!([key])
+    });
+
+    // It stays hidden after a restart.
+    drop((window, app));
+    let (app, mut window) = launch(&data);
+    window.read(|w, _| assert!(w.side.section_hidden(&key)));
+    window.read(|w, _| assert!(!shows(w, &project) && !shows(w, &other)));
+
+    // Shown again, the plugin fills it under both.
+    window.update(|w, _, cx| w.set_section_hidden(&key, false, cx));
+    until(&app, &mut window, "the section never came back", |w| shows(w, &project) && shows(w, &other));
+    window.read(|w, _| assert_eq!(w.section_choices(&project), [(key.clone(), "Issues".to_owned(), true)]));
+}
+
 /// A plugin's section rows in the sidebar are drawn outside the sidebar's own files, and follow its text size.
 #[test]
 fn a_plugin_sections_row_follows_the_sidebar_text_size() {

@@ -61,6 +61,8 @@ pub(super) struct State {
     style_trigger: style::Trigger,
     /// The plugin sections turned off under each project, as `plugin:section`, by folder.
     sections_off: BTreeMap<String, BTreeSet<String>>,
+    /// The plugin sections hidden under every project, as `plugin:section`.
+    sections_hidden: BTreeSet<String>,
     /// When each project was last worked on, in ms, by folder.
     last_active: BTreeMap<String, u64>,
     resize: Option<Resize>,
@@ -128,6 +130,7 @@ impl Default for State {
             style_menu: None,
             style_trigger: style::Trigger::default(),
             sections_off: BTreeMap::new(),
+            sections_hidden: BTreeSet::new(),
             last_active: BTreeMap::new(),
             resize: None,
             hovered: None,
@@ -177,6 +180,7 @@ impl State {
                 ..filters::Filters::default()
             },
             sections_off: settings.sections_off.clone(),
+            sections_hidden: settings.sections_hidden.clone(),
             last_active: settings.last_active.clone(),
             ..Self::default()
         };
@@ -197,6 +201,7 @@ impl State {
             sidebar_show_idle: Some(self.filters.idle),
             sidebar_show_worktrees: Some(self.filters.worktrees),
             sections_off: self.sections_off.clone(),
+            sections_hidden: self.sections_hidden.clone(),
             last_active: self.last_active.clone(),
             ..saved::Settings::default()
         }
@@ -223,18 +228,35 @@ impl State {
         self.sections_off.retain(|folder, _| listed(folder));
     }
 
+    /// Whether `project` leaves out the section, under it alone or under every project.
     pub(in crate::workspace) fn section_off(&self, project: &Path, key: &str) -> bool {
-        self.sections_off
-            .get(project.to_string_lossy().as_ref())
-            .is_some_and(|keys| keys.contains(key))
+        self.section_hidden(key)
+            || self
+                .sections_off
+                .get(project.to_string_lossy().as_ref())
+                .is_some_and(|keys| keys.contains(key))
     }
 
-    /// The `plugin:section` keys turned off under `project`.
+    /// The `plugin:section` keys `project` leaves out, under it alone or under every project.
     pub(in crate::workspace) fn sections_off(&self, project: &Path) -> Vec<String> {
-        self.sections_off
-            .get(project.to_string_lossy().as_ref())
-            .map(|keys| keys.iter().cloned().collect())
-            .unwrap_or_default()
+        let mut keys: BTreeSet<String> = self.sections_hidden.clone();
+        if let Some(own) = self.sections_off.get(project.to_string_lossy().as_ref()) {
+            keys.extend(own.iter().cloned());
+        }
+        keys.into_iter().collect()
+    }
+
+    /// Whether the section is hidden under every project.
+    pub(in crate::workspace) fn section_hidden(&self, key: &str) -> bool {
+        self.sections_hidden.contains(key)
+    }
+
+    /// Hides the section under every project, or shows it again. Whether anything changed.
+    pub(in crate::workspace) fn set_section_hidden(&mut self, key: &str, hidden: bool) -> bool {
+        match hidden {
+            true => self.sections_hidden.insert(key.to_owned()),
+            false => self.sections_hidden.remove(key),
+        }
     }
 
     /// Whether anything changed.

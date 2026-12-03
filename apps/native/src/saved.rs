@@ -338,6 +338,9 @@ pub struct Settings {
     /// The plugin sections turned off under each project, as `plugin:section`, by its folder.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sections_off: BTreeMap<String, BTreeSet<String>>,
+    /// The plugin sections hidden under every project, as `plugin:section`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub sections_hidden: BTreeSet<String>,
     /// When each project was last worked on, in ms since the epoch, by its folder.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_active: BTreeMap<String, u64>,
