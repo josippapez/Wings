@@ -1182,6 +1182,18 @@ fn a_transcript_leaves_out_what_a_rewind_dropped() {
 }
 
 #[test]
+fn a_rewind_takes_the_artifacts_of_the_dropped_reply_with_it() {
+    let reply = |link: &str| FIRST_REPLY.replace("\"one\"", &format!("\"see https://claude.ai/artifact/{link}\""));
+    let second = SECOND_REPLY.replace("\"two\"", "\"and https://claude.ai/artifact/SECOND\"");
+    let rewound = r#"{"type":"last-prompt","lastPrompt":"Say only: two","leafUuid":"33469fd0-0000-4000-8000-000000000002","explicit":true,"rewound":true,"cutUuid":"22222222-2222-4222-8222-222222222222","sessionId":"c05c0eb5-0000-4000-8000-000000000007"}"#;
+    let before = heard(&[FIRST_USER, &reply("FIRST"), SECOND_USER, &second].join("\n"));
+    assert_eq!(before.artifacts.len(), 2);
+    let after = heard(&[FIRST_USER, &reply("FIRST"), SECOND_USER, &second, rewound].join("\n"));
+    let urls: Vec<_> = after.artifacts.newest_first().map(|found| found.url.as_str()).collect();
+    assert_eq!(urls, ["https://claude.ai/artifact/FIRST"]);
+}
+
+#[test]
 fn a_transcript_rewound_to_its_first_message_is_empty() {
     // Claude Code writes a null `leafUuid` when nothing is left.
     let rewound = r#"{"type":"last-prompt","lastPrompt":"Say only: two","leafUuid":null,"explicit":true,"rewound":true,"cutUuid":"11111111-1111-4111-8111-111111111111","sessionId":"c05c0eb5-0000-4000-8000-000000000007"}"#;

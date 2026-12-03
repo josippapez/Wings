@@ -40,10 +40,16 @@ pub fn account_key(name: Option<&str>) -> String {
 /// The address claude.ai signs in at, which the `artifact` view also opens: Settings' Sign in for an account.
 pub const SIGN_IN: &str = "https://claude.ai/login";
 
-/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`) or the sign-in page.
+/// claude.ai's start page, which Settings' Open claude.ai shows for an account that is signed in.
+pub const HOME: &str = "https://claude.ai/";
+
+/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`), the sign-in page or the
+/// start page.
 pub fn claude_page(href: &str) -> Option<String> {
-    if matches!(href.trim(), SIGN_IN | "https://www.claude.ai/login") {
-        return Some(SIGN_IN.to_owned());
+    match href.trim() {
+        SIGN_IN | "https://www.claude.ai/login" => return Some(SIGN_IN.to_owned()),
+        HOME | "https://www.claude.ai/" => return Some(HOME.to_owned()),
+        _ => {}
     }
     artifact_link(href)
 }
@@ -60,6 +66,23 @@ pub fn open_link(href: &str, account: Value) -> bool {
 /// that has it open already. Signed in there, that account's artifacts open signed in.
 pub fn sign_in(name: Option<String>) {
     in_chromium(move || drop(host::open_view_with("artifact", "tab", &json!({ "url": SIGN_IN, "account": { "name": name } }))));
+}
+
+/// Opens claude.ai's start page in the `artifact` view under the account `name` (None is the default one).
+pub fn open_home(name: Option<String>) {
+    in_chromium(move || drop(host::open_view_with("artifact", "tab", &json!({ "url": HOME, "account": { "name": name } }))));
+}
+
+/// Whether a page the `artifact` view finished loading says its account is signed in to claude.ai: false on the sign-in
+/// page, true on any other claude.ai page, None for a page elsewhere (a sign-in provider's, say), which says nothing.
+pub fn signed_in_by(url: &str) -> Option<bool> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    if !matches!(host, "claude.ai" | "www.claude.ai") {
+        return None;
+    }
+    let route = path.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+    Some(route != "/login")
 }
 
 /// Runs `open` once this plugin's web views use Chromium, where claude.ai's bot check passes, when this Wings has it.
@@ -84,6 +107,8 @@ const MAX_ARTIFACTS: usize = 50;
 pub struct Found {
     pub url: String,
     pub title: Option<String>,
+    /// The item of the conversation it was first found at, which a rewind to an earlier one takes it back with.
+    pub at: usize,
 }
 
 /// The artifacts of a chat, collected as the session's entries come in (the Artifact tool's calls and results, and the
@@ -91,42 +116,55 @@ pub struct Found {
 #[derive(Debug, Default)]
 pub struct Artifacts {
     list: Vec<Found>,
-    /// The title of each Artifact call by its id, until its result names the address.
-    titles: Vec<(String, String)>,
+    /// Each Artifact call's id, its item and its title when it gave one, until its result names the address.
+    calls: Vec<(String, usize, Option<String>)>,
 }
 
 impl Artifacts {
-    /// An Artifact tool call `id` with `input`: its title waits for the result's address.
-    pub fn called(&mut self, name: &str, id: &str, input: &Value) {
-        if name == "Artifact" && let Some(title) = input["title"].as_str().map(str::trim).filter(|title| !title.is_empty()) {
-            self.titles.push((id.to_owned(), title.to_owned()));
+    /// An Artifact tool call `id` with `input`, which becomes item `at`: its title waits for the result's address.
+    pub fn called(&mut self, name: &str, id: &str, input: &Value, at: usize) {
+        if name == "Artifact" {
+            let title = input["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
+            self.calls.push((id.to_owned(), at, title));
         }
     }
 
-    /// The result of the Artifact tool call `id`: the artifact it published.
-    pub fn answered(&mut self, name: &str, id: &str, output: &str) {
+    /// The result of the Artifact tool call `id`: the artifact it published, found where the call stands, else at `at`.
+    pub fn answered(&mut self, name: &str, id: &str, output: &str, at: usize) {
         if name != "Artifact" {
             return;
         }
-        let title = self.titles.iter().position(|(call, _)| call == id).map(|at| self.titles.remove(at).1);
+        let (at, title) = match self.calls.iter().position(|(call, ..)| call == id) {
+            Some(call) => {
+                let (_, at, title) = self.calls.remove(call);
+                (at, title)
+            }
+            None => (at, None),
+        };
         for url in links_in(output) {
-            self.add(url, title.clone());
+            self.add(url, title.clone(), at);
         }
     }
 
-    /// Claude's reply: the artifact links in it.
-    pub fn said(&mut self, text: &str) {
+    /// Claude's reply, which becomes item `at`: the artifact links in it.
+    pub fn said(&mut self, text: &str, at: usize) {
         for url in links_in(text) {
-            self.add(url, None);
+            self.add(url, None, at);
         }
     }
 
-    fn add(&mut self, url: String, title: Option<String>) {
+    /// A rewind dropped the items from `at` on: the artifacts first found there go too.
+    pub fn cut(&mut self, at: usize) {
+        self.list.retain(|found| found.at < at);
+        self.calls.retain(|(_, call, _)| *call < at);
+    }
+
+    fn add(&mut self, url: String, title: Option<String>, at: usize) {
         let same = |found: &Found| found.url.split(['?', '#']).next() == url.split(['?', '#']).next();
         match self.list.iter_mut().find(|found| same(found)) {
             Some(found) => found.title = found.title.take().or(title),
             None => {
-                self.list.push(Found { url, title });
+                self.list.push(Found { url, title, at });
                 if self.list.len() > MAX_ARTIFACTS {
                     self.list.remove(0);
                 }
@@ -196,11 +234,24 @@ mod tests {
     }
 
     #[test]
-    fn the_artifact_tab_shows_artifacts_and_the_sign_in_page_only() {
+    fn the_artifact_tab_shows_artifacts_the_sign_in_page_and_the_start_page_only() {
         assert_eq!(claude_page("https://claude.ai/login").as_deref(), Some(SIGN_IN));
+        assert_eq!(claude_page("https://claude.ai/").as_deref(), Some(HOME));
         assert_eq!(claude_page("https://claude.ai/artifact/abc").as_deref(), Some("https://claude.ai/artifact/abc"));
-        for href in ["https://claude.ai/", "https://claude.ai/new", "https://claude.ai/login?next=https://evil.example", "https://example.com/login"] {
+        for href in ["https://claude.ai", "https://claude.ai/new", "https://claude.ai/?next=https://evil.example", "https://claude.ai/login?next=https://evil.example", "https://example.com/login"] {
             assert_eq!(claude_page(href), None, "{href}");
+        }
+    }
+
+    #[test]
+    fn the_sign_in_page_says_signed_out_and_any_other_claude_page_signed_in() {
+        assert_eq!(signed_in_by("https://claude.ai/login"), Some(false));
+        assert_eq!(signed_in_by("https://claude.ai/login?returnTo=%2Fartifact%2Fabc"), Some(false));
+        assert_eq!(signed_in_by("https://claude.ai/"), Some(true));
+        assert_eq!(signed_in_by("https://claude.ai/artifact/abc"), Some(true));
+        assert_eq!(signed_in_by("https://claude.ai/new"), Some(true));
+        for url in ["https://accounts.google.com/o/oauth2", "https://claude.ai.example.com/", "about:blank", ""] {
+            assert_eq!(signed_in_by(url), None, "{url}");
         }
     }
 
@@ -226,11 +277,11 @@ mod found_tests {
     #[test]
     fn artifacts_come_from_results_and_replies_once_each_newest_first() {
         let mut found = Artifacts::default();
-        found.called("Artifact", "t1", &json!({ "title": "Q3 deck", "file_path": "/tmp/deck.html" }));
-        found.answered("Artifact", "t1", "Published: https://claude.ai/artifact/AAA111");
-        found.said("See [the notes](https://claude.ai/code/artifact/notes-BBB222), and https://claude.ai/artifact/AAA111.");
-        found.said("An old chat: https://claude.ai/chat/xyz and https://example.com/artifact/CCC");
-        found.answered("Bash", "t2", "https://claude.ai/artifact/ZZZ");
+        found.called("Artifact", "t1", &json!({ "title": "Q3 deck", "file_path": "/tmp/deck.html" }), 1);
+        found.answered("Artifact", "t1", "Published: https://claude.ai/artifact/AAA111", 2);
+        found.said("See [the notes](https://claude.ai/code/artifact/notes-BBB222), and https://claude.ai/artifact/AAA111.", 3);
+        found.said("An old chat: https://claude.ai/chat/xyz and https://example.com/artifact/CCC", 4);
+        found.answered("Bash", "t2", "https://claude.ai/artifact/ZZZ", 5);
         let list: Vec<_> = found.newest_first().map(|found| (found.url.as_str(), label(found))).collect();
         assert_eq!(list, [("https://claude.ai/code/artifact/notes-BBB222", "notes-BBB222".to_owned()), ("https://claude.ai/artifact/AAA111", "Q3 deck".to_owned())]);
         assert_eq!(found.len(), 2);
@@ -239,7 +290,22 @@ mod found_tests {
     #[test]
     fn a_chat_with_none_has_none() {
         let mut found = Artifacts::default();
-        found.said("Nothing here, just https://claude.ai/ and words.");
+        found.said("Nothing here, just https://claude.ai/ and words.", 0);
+        assert_eq!(found.len(), 0);
+    }
+
+    #[test]
+    fn a_rewind_takes_back_the_artifacts_found_after_it() {
+        let mut found = Artifacts::default();
+        found.said("https://claude.ai/artifact/KEEP", 1);
+        found.called("Artifact", "t1", &json!({ "title": "Later" }), 4);
+        // The result comes after other items, but the artifact stands where its call does.
+        found.answered("Artifact", "t1", "https://claude.ai/artifact/LATER", 7);
+        found.said("https://claude.ai/artifact/KEEP and https://claude.ai/artifact/GONE", 6);
+        found.cut(4);
+        let list: Vec<_> = found.newest_first().map(|found| found.url.as_str()).collect();
+        assert_eq!(list, ["https://claude.ai/artifact/KEEP"]);
+        found.cut(0);
         assert_eq!(found.len(), 0);
     }
 }

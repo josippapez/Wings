@@ -375,6 +375,11 @@ pub(crate) fn open_artifact(url: &str) {
     crate::artifact::open_link(url, with(|c| link_account(c)));
 }
 
+/// Signs in to claude.ai in a tab beside this chat, as the account its links open under.
+pub(crate) fn sign_in_to_claude_ai() {
+    crate::artifact::sign_in(with(|c| link_account(c))["name"].as_str().map(str::to_owned));
+}
+
 /// The account a tab's saved state or its args picked: `{ "name": null | "<name>" }`.
 fn picked_of(saved: &Value, args: &Value) -> Option<Option<String>> {
     let pick = saved.get("account").filter(|pick| pick.is_object()).or_else(|| args.get("account").filter(|pick| pick.is_object()))?;

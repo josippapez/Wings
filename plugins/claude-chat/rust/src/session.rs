@@ -1270,6 +1270,7 @@ impl Session {
         self.prompts.retain(|prompt| prompt.at < at);
         self.mods.cut(at);
         self.edits.cut(at);
+        self.artifacts.cut(at);
     }
 
     /// The live set of background tasks, as `background_tasks_changed` gives it whole. One that left it has ended; one
@@ -1523,7 +1524,7 @@ impl Session {
                     self.live.clear();
                     let text = block["text"].as_str().unwrap_or_default().trim();
                     if !text.is_empty() {
-                        self.artifacts.said(text);
+                        self.artifacts.said(text, self.items.len());
                         self.push_done(Item::Text(text.to_owned()), at);
                     }
                 }
@@ -1540,7 +1541,7 @@ impl Session {
                     let name = block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned();
                     let id = block["id"].as_str().unwrap_or_default().to_owned();
                     self.track(&name, &id, &block["input"]);
-                    self.artifacts.called(&name, &id, &block["input"]);
+                    self.artifacts.called(&name, &id, &block["input"], self.items.len());
                     self.mods.tool_called(&id, &block["input"]);
                     // A command in the background answers at once, so what it took is not when its answer came.
                     if let (Some(at), false) = (at, block["input"]["run_in_background"] == true) {
@@ -1614,6 +1615,7 @@ impl Session {
                     let output = unwrapped(&output).to_owned();
                     // A Read of an image, a screenshot or an MCP tool gives pictures back as image blocks.
                     let shots: Vec<String> = block["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").take(images::PER_RESULT).filter_map(images::of_block).collect();
+                    let now = self.items.len();
                     let tool = self.items.iter_mut().rev().find_map(|item| match item {
                         Item::Tool(tool) if tool.id == id => Some(tool),
                         _ => None,
@@ -1622,7 +1624,7 @@ impl Session {
                     if let Some(tool) = tool {
                         tool.output = Some((cut(&output, OUTPUT_KEPT), block["is_error"] == true));
                         if block["is_error"] != true {
-                            self.artifacts.answered(&tool.name, id, &output);
+                            self.artifacts.answered(&tool.name, id, &output, now);
                         }
                         refusal = (block["is_error"] == true).then(|| crate::refused::of(tool, &output)).flatten();
                         if let (Some(end), Some(start)) = (at, self.called.remove(id)) {
