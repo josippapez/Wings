@@ -323,13 +323,3 @@ fn open_with_state(
         .unwrap();
     (runtime, received, saved)
 }
-
-fn chips_value(nodes: &[Node], label: &str) -> Option<String> {
-    nodes.iter().find_map(|node| match node {
-        Node::Chips(chips) if chips.label == label => chips.value.clone(),
-        other => other
-            .parts()
-            .into_iter()
-            .find_map(|part| chips_value(part, label)),
-    })
-}
