@@ -5,9 +5,9 @@ use crate::workspace::NotifyWorkspace;
 use std::{cell::{Cell, RefCell}, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels,
-    Role, SharedString, StyleRefinement, Subscription, Window, div, prelude::*, px, rgb, rgba,
-};
+    App, WindowAppearance, AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels,
+    Role, SharedString, StyleRefinement, Subscription, Window, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, icon, plugin_glyph},
@@ -189,6 +189,8 @@ pub(super) struct Prefs {
     /// Settings, Appearance: the colour theme, and whether the sidebar and title bar are on the window's glass.
     pub(super) theme: theme::Theme,
     pub(super) transparent: bool,
+    /// "Follow the system": macOS in light mode shows Light, in dark mode `theme`.
+    pub(super) follow_system: bool,
     /// "Updates": the releases a check offers.
     pub(super) update_channel: crate::updater::Channel,
 }
@@ -216,6 +218,7 @@ impl Default for Prefs {
             official_plugins_asked: false,
             theme: theme::Theme::Wings,
             transparent: false,
+            follow_system: false,
             update_channel: Default::default(),
         }
     }
@@ -1033,6 +1036,15 @@ impl Workspace {
                 cx,
             ),
             self.switch_row(
+                "follow-system",
+                "Follow the system",
+                "Shows the Light theme while macOS is in light mode, and the theme chosen above while it is in dark \
+                 mode (Wings if that is Light).",
+                self.prefs.follow_system,
+                |this, on, cx| this.set_follow_system(on, cx),
+                cx,
+            ),
+            self.switch_row(
                 "transparent",
                 "Transparent sidebar and title bar",
                 "Lets what is behind the window show through them, blurred. Turned off, they have a solid \
@@ -1064,7 +1076,7 @@ impl Workspace {
                     .cursor_pointer()
                     .bg(rgb(swatch))
                     .border_1()
-                    .border_color(rgba(if swatch == color { 0xffffffcc } else { theme::line_strong() }))
+                    .border_color(rgba(if swatch == color { theme::foreground() << 8 | 0xcc } else { theme::line_strong() }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_terminal_background(Some(swatch), cx)))
             }));
             card.push(ui::setting_row(
@@ -1080,9 +1092,43 @@ impl Workspace {
     /// Paints in `theme` from now on, with the sidebar and title bar see-through or solid, and saves it. Every window
     /// draws again once, cached pieces included (`refresh_windows`); nothing draws again per frame for it.
     pub fn set_appearance(&mut self, theme: theme::Theme, transparent: bool, cx: &mut Context<Self>) {
-        theme::set(theme, transparent);
         self.set_prefs(|prefs| (prefs.theme, prefs.transparent) = (theme, transparent), cx);
-        // Terminals read the theme's background through their look, so they hear of it the way they hear of a setting.
+        self.paint_theme(true, cx);
+        self.theme_changed(cx);
+    }
+
+    /// "Follow the system" on or off, saved.
+    pub fn set_follow_system(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set_prefs(|prefs| prefs.follow_system = on, cx);
+        self.paint_theme(true, cx);
+        self.theme_changed(cx);
+    }
+
+    /// The theme in use: the chosen one, or with "Follow the system" Light while macOS is light and the chosen dark theme
+    /// while it is dark.
+    fn effective_theme(&self, cx: &App) -> theme::Theme {
+        let system_light = !matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        theme::Theme::resolve(self.prefs.theme, self.prefs.follow_system, system_light)
+    }
+
+    /// Makes `theme::current` the effective theme, and with `chrome` the native window's chrome (title bar, the sidebar's
+    /// vibrancy, menus) light or dark to match it, or the system's own while following it. Returns whether the colours
+    /// changed, so only then do windows draw again.
+    pub(super) fn paint_theme(&mut self, chrome: bool, cx: &mut App) -> bool {
+        if chrome {
+            let own = (!self.prefs.follow_system).then(|| {
+                if self.prefs.theme.is_light() { WindowAppearance::Light } else { WindowAppearance::Dark }
+            });
+            cx.set_window_appearance(own);
+        }
+        let (before, transparent) = (theme::current(), theme::transparent());
+        let theme = self.effective_theme(cx);
+        theme::set(theme, self.prefs.transparent);
+        (theme, self.prefs.transparent) != (before, transparent)
+    }
+
+    /// Terminals read the theme's background through their look, so they hear of it the way they hear of a setting.
+    pub(super) fn theme_changed(&mut self, cx: &mut Context<Self>) {
         cx.set_global(look(cx));
         cx.refresh_windows();
     }

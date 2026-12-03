@@ -120,6 +120,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 official_plugins_asked: false,
                 theme: crate::theme::Theme::Nord,
                 transparent: false,
+                follow_system: false,
                 update_channel: crate::updater::Channel::Stable,
             }
         );

@@ -2230,3 +2230,31 @@ fn the_update_channel_is_saved_and_read_back() {
     window.read(|w, _| assert_eq!(w.prefs.update_channel, crate::updater::Channel::Preview));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// "Follow the system" is saved and read back, and while on, the window's colours are Light when macOS is light (the test
+/// platform always is) and the chosen theme again once it is off.
+#[test]
+fn follow_the_system_is_saved_read_back_and_picks_the_theme() {
+    let dir = std::env::temp_dir().join(format!("wings-native-follow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("native-workspace.json");
+    {
+        let (_app, mut window) = open_with(Some(state.clone()));
+        window.read(|w, _| assert!(!w.prefs.follow_system));
+        window.update(|w, _, cx| w.set_appearance(crate::theme::Theme::Nord, false, cx));
+        assert_eq!(crate::theme::current(), crate::theme::Theme::Nord);
+        window.update(|w, _, cx| w.set_follow_system(true, cx));
+        assert_eq!(crate::theme::current(), crate::theme::Theme::Light, "macOS is light: Light, whatever was chosen");
+        window.update(|w, _, cx| w.set_follow_system(false, cx));
+        assert_eq!(crate::theme::current(), crate::theme::Theme::Nord);
+        window.update(|w, _, cx| w.set_follow_system(true, cx));
+    }
+    let saved = crate::saved::load_settings(&state);
+    assert_eq!((saved.follow_system, saved.theme.as_deref()), (Some(true), Some("nord")));
+    let (_app, window) = open_with(Some(state.clone()));
+    window.read(|w, _| assert!(w.prefs.follow_system));
+    assert_eq!(crate::theme::current(), crate::theme::Theme::Light, "a Wings opened again follows it too");
+    crate::theme::set(Default::default(), false);
+    std::fs::remove_dir_all(dir).unwrap();
+}
