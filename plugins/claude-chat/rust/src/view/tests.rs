@@ -1782,3 +1782,96 @@ fn a_shared_picture_wings_cannot_read_is_a_file_card_and_a_failed_share_says_why
     assert!(card.contains("gone.png") && card.contains("Show in Finder") && !card.contains("\"Image\""), "{card}");
     assert!(error.contains("Couldn't share 1 file: No such file"), "{error}");
 }
+
+fn ended(n: usize, status: &str) -> Item {
+    Item::Finished(Finished { task: format!("t{n}"), call: String::new(), kind: "Command", description: format!("Build {n}"), status: status.into(), took: Some(2000), report: String::new() })
+}
+
+fn allowed(n: usize) -> Item {
+    Item::Allowed("this command in the subagent “Audit”".into(), format!("git push {n}"))
+}
+
+/// Where each block of what the page shows starts and ends, oldest first.
+fn blocks_of(items: Vec<Item>) -> Vec<(usize, usize)> {
+    chat::with(|c| {
+        c.session = Session::default();
+        c.session.items = items;
+        c.open_steps.clear();
+        c.detailed = false;
+        let end = end_of(c);
+        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        shown.reverse();
+        shown
+    })
+}
+
+fn drawn(at: usize) -> String {
+    chat::with(|c| {
+        let end = c.session.items.len();
+        wings_plugin::ui::tree_json(block_before(c, end, at).1.unwrap().node).to_string()
+    })
+}
+
+#[test]
+fn a_run_of_ended_tasks_and_approvals_is_one_line_that_counts_them() {
+    let items = vec![ended(1, "completed"), ended(2, "completed"), allowed(1), ended(3, "completed"), allowed(2)];
+    assert_eq!(blocks_of(items), [(0, 5)]);
+    let tree = drawn(0);
+    assert!(tree.contains("3 background tasks finished · 2 approvals"), "{tree}");
+    assert!(!tree.contains("Build 1"), "shut, the notices are not built: {tree}");
+}
+
+#[test]
+fn a_notice_alone_is_not_a_group_of_one() {
+    assert_eq!(blocks_of(vec![ended(1, "completed")]), [(0, 1)]);
+    let tree = drawn(0);
+    assert!(tree.contains("Command “Build 1” finished") && !tree.contains("background task"), "{tree}");
+}
+
+#[test]
+fn a_failed_task_stays_a_line_of_its_own_between_two_folded_runs() {
+    let items = vec![ended(1, "completed"), ended(2, "completed"), ended(3, "failed"), ended(4, "completed"), ended(5, "completed")];
+    assert_eq!(blocks_of(items), [(0, 2), (2, 3), (3, 5)]);
+    let tree = chat::with(|c| wings_plugin::ui::tree_json(item_node(2, &c.session.items[2], c, true).unwrap())).to_string();
+    assert!(tree.contains("Command “Build 3” failed"), "{tree}");
+}
+
+#[test]
+fn an_auto_mode_block_that_waits_for_you_stays_shown_and_an_allowed_one_folds() {
+    let said = "Auto mode blocked Bash: push";
+    let tool = |id: &str| Tool { id: id.into(), name: "Bash".into(), summary: "git push".into(), output: None, detail: Detail::Command("git push".into()), input: Default::default(), images: Vec::new() };
+    let items = vec![ended(1, "completed"), ended(2, "completed"), Item::Tool(tool("t1")), Item::Notice(said.into()), ended(3, "completed"), ended(4, "completed")];
+    let shown = chat::with(|c| {
+        c.session = Session::default();
+        c.session.items = items;
+        c.open_steps.clear();
+        crate::blocked::keep(&mut c.session, crate::blocked::of(said, &tool("t1"), 1));
+        let end = end_of(c);
+        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        shown.reverse();
+        shown
+    });
+    assert_eq!(shown, [(0, 2), (2, 3), (3, 4), (4, 6)], "the waiting block is its own row");
+    chat::with(|c| c.session.blocked[0].allowed = Some(5));
+    let shown = chat::with(|c| {
+        let end = end_of(c);
+        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        shown.reverse();
+        shown
+    });
+    assert_eq!(shown, [(0, 2), (2, 3), (3, 6)], "once allowed, it folds with the tasks after it");
+}
+
+#[test]
+fn a_click_on_the_line_opens_the_notices_as_they_are_drawn_alone() {
+    blocks_of(vec![ended(1, "completed"), ended(2, "completed")]);
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![quiet_run(0, 2, c)]));
+    assert!(!tree.to_string().contains("Build 1"), "{tree}");
+    let fold = tree[0].clone();
+    assert!(handlers.call(fold["props"]["onOpenChange"].as_str().unwrap_or_default(), &serde_json::json!({})), "{tree}");
+    assert!(chat::with(|c| c.open_steps.contains(&0)));
+    let opened = chat::with(|c| wings_plugin::ui::tree_json(quiet_run(0, 2, c))).to_string();
+    for said in ["Command “Build 1” finished", "Command “Build 2” finished", "2 background tasks finished"] {
+        assert!(opened.contains(said), "{said} in {opened}");
+    }
+}

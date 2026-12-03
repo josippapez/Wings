@@ -629,6 +629,9 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
     while joins(c, start) && start > from && joins(c, start - 1) {
         start -= 1;
     }
+    while quiet(c, start) && start > from && quiet(c, start - 1) {
+        start -= 1;
+    }
     let node = match joins(c, start) {
         true => {
             let parts: Vec<RunPart> = (start..end)
@@ -650,6 +653,8 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
                 }
             }
         }
+        // Two or more background tasks and approvals in a row are one line.
+        false if end - start > 1 && quiet(c, start) => Some(quiet_run(start, end, c)),
         false => item_node(start, &items[start], c, true),
     };
     let node = node.map(|node| crate::search::mark(c, start, end, node));
@@ -694,7 +699,7 @@ fn forward(c: &Chat, start: usize, size: usize) -> usize {
     let (mut at, mut spent) = (start, 0);
     while at < items.len() && spent < size {
         let mut end = at + 1;
-        while joins(c, at) && end < items.len() && joins(c, end) {
+        while (joins(c, at) && end < items.len() && joins(c, end)) || (quiet(c, at) && end < items.len() && quiet(c, end)) {
             end += 1;
         }
         spent += block_before(c, end, at).1.map_or(0, |block| block.size());
@@ -774,6 +779,41 @@ pub(crate) fn folds(item: &Item) -> bool {
 pub(crate) fn joins(c: &Chat, at: usize) -> bool {
     let item = &c.session.items[at];
     folds(item) || (matches!(item, Item::Thought(..)) && !crate::folds::is_open(c, Kind::Thought, false))
+}
+
+/// Whether the item at `at` is a notice that folds into the line of the ones around it: a background task that ended
+/// without failing, an approval of yours, and an action auto mode blocked that nothing waits on. A failed task and a block
+/// still waiting for your Allow stay lines of their own, where you see them.
+pub(crate) fn quiet(c: &Chat, at: usize) -> bool {
+    match &c.session.items[at] {
+        Item::Finished(done) => !done.failed(),
+        Item::Allowed(..) => true,
+        Item::Notice(said) => said.starts_with("Auto mode blocked") && !crate::blocked::pending(at, said, c),
+        _ => false,
+    }
+}
+
+/// A run of `quiet` notices from `first` to before `end` as one line, "9 background tasks finished · 3 approvals", which
+/// opens to the notices as each is drawn alone. Its state is a run's (`open_steps`, by its first item), so Compact starts it
+/// shut and Detailed open. Shut, its notices aren't built at all.
+fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
+    let items = &c.session.items[first..end];
+    let tasks = items.iter().filter(|item| matches!(item, Item::Finished(_))).count();
+    let approvals = items.iter().filter(|item| matches!(item, Item::Allowed(..))).count();
+    let blocks = items.iter().filter(|item| matches!(item, Item::Notice(_))).count();
+    let said: Vec<String> = [
+        (tasks > 0).then(|| format!("{} finished", plural(tasks, "background task"))),
+        (approvals > 0).then(|| plural(approvals, "approval")),
+        (blocks > 0).then(|| format!("{} blocked by auto mode", plural(blocks, "action"))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&first));
+    let rows = if open { stack().prop("gap", "s").children((first..end).filter_map(|at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
+    let fold = disclosure(said.join(" · "), rows).prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
+    let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
+    fold.key(format!("notices-{first}"))
 }
 
 /// An item too big to lay out, as one plain text.

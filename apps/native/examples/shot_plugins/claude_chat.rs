@@ -1118,6 +1118,41 @@ esac"##,
         text("The login test waits on a timer; I made it wait for the page instead."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
     ]);
+    // A dozen background commands ended and a few approvals went by in a row: one line counts them, which opens to the notices as
+    // each is drawn alone. The one that failed after them stays a line of its own.
+    let notice_run = {
+        let mut lines = vec![init.clone(), user("Run the checks for every package in the background.")];
+        let approval = |said: &str| user(&format!("Auto mode blocked this command in the subagent “Audit the discount code”:\n\n```\n{said}\n```\n\nI meant it and approve it: go ahead and retry it."));
+        let names = ["lint", "types", "unit tests", "build web", "build api", "e2e", "bundle size", "docs", "migrations"];
+        let task_of = |n: usize, name: &str| json!({ "task_id": format!("bg{n}"), "run_id": format!("run-{n}"), "task_type": "local_bash", "description": name });
+        for (n, name) in names.iter().enumerate() {
+            let call = format!("toolu_bg{n}");
+            lines.push(tool(&call, "Bash", json!({ "command": format!("pnpm {name}"), "description": name, "run_in_background": true })));
+            lines.push(started(&task_of(n, name), &call));
+            lines.push(output(&call, &format!("Command running in background with ID: bg{n}."), false));
+        }
+        lines.push(live(names.iter().enumerate().map(|(n, name)| task_of(n, name)).collect()));
+        lines.push(text("All nine run in the background."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 6_000, "num_turns": 3, "result": "", "total_cost_usd": 0.04 }));
+        // Their notices come one after the other once the turn is over.
+        for (n, name) in names.iter().enumerate() {
+            lines.extend(ended(&task_of(n, name), &format!("toolu_bg{n}"), "completed", &format!("Background command \"{name}\" completed (exit code 0)"), false));
+            if n == 3 {
+                lines.push(approval("pnpm install --frozen-lockfile"));
+            }
+            if n == 6 {
+                lines.push(approval("git push origin fix/discount"));
+                lines.push(approval("gh pr create --fill"));
+            }
+        }
+        let flaky = json!({ "task_id": "bgf", "run_id": "run-f", "task_type": "local_bash", "description": "smoke tests" });
+        lines.push(tool("toolu_bgf", "Bash", json!({ "command": "pnpm smoke", "description": "smoke tests", "run_in_background": true })));
+        lines.push(started(&flaky, "toolu_bgf"));
+        lines.push(live(vec![flaky.clone()]));
+        lines.extend(ended(&flaky, "toolu_bgf", "failed", "Background command \"smoke tests\" failed (exit code 1)", false));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02, "origin": { "kind": "task-notification" } }));
+        opened(lines)
+    };
     // A push auto mode blocked, then allowed from its note: the approval shows as what it allowed, not its words.
     let allowed = opened(vec![
         init.clone(),
@@ -1658,6 +1693,9 @@ esac"##,
         ("agent-message", agent, None, Some("press:Message"), "passes your message on"),
         // The agent and the command that ended each leave a line, the agent's report folded under its own.
         ("tasks-finished", finished, None, None, "Command “Run the tests” failed"),
+        // A run of ended tasks and approvals is one line; the failed one stays shown. Opened, each is drawn as it was alone.
+        ("notices-folded", notice_run.clone(), None, None, "9 background tasks finished · 3 approvals"),
+        ("notices-open", notice_run, None, Some("disclose:9 background tasks finished · 3 approvals"), "Command “bundle size” finished"),
         // The side panel lists them as done, the agent under Subagents and the command under Background tasks.
         ("tasks-done", finished_panel, None, None, "Background tasks · 1 failed"),
         // Each section of the panel folds on its heading, and what you folded is kept in storage (seeded here, as a restart reads it):

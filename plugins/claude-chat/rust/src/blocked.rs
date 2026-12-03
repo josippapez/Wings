@@ -163,6 +163,16 @@ fn action(at: usize, blocked: &Blocked) -> Node {
 }
 
 #[cfg(feature = "chat")]
+/// Whether the notice item `at` is a block that still waits for your Allow.
+pub fn pending(at: usize, said: &str, c: &Chat) -> bool {
+    let call = at.checked_sub(1).and_then(|before| match c.session.items.get(before) {
+        Some(crate::session::Item::Tool(tool)) => Some(tool.id.as_str()),
+        _ => None,
+    });
+    call.and_then(|call| c.session.blocked.iter().find(|blocked| blocked.tool_id == call && blocked.notice == said)).is_some_and(|blocked| blocked.allowed.is_none())
+}
+
+#[cfg(feature = "chat")]
 /// The notice item `at` in the conversation: with its button when it sits under a call the chat kept a block of. Found
 /// by that call, not the notice's words, which two calls blocked for one reason share.
 pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
