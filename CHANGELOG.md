@@ -2,9 +2,10 @@
 
 What changed in each Wings release, newest first.
 
-## Unreleased
+## 0.2.163 · 2026-12-03
 
-- Work item is no longer in Wings' plugin list. Its features moved to a private plugin.
+- **Usage pills light up as a whole**: pointing at Context, 5-hour or Week in Claude chat lights the whole pill, not a smaller box inside it.
+- **Work item is no longer in Wings' plugin list.** Its features moved to a private plugin.
 
 ## 0.2.162 · 2026-12-03
 
