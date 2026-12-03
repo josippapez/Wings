@@ -4661,6 +4661,36 @@ fn a_section_hidden_from_its_plugins_page_hides_under_every_project_stays_hidden
     window.read(|w, _| assert_eq!(w.section_choices(&project), [(key.clone(), "Issues".to_owned(), true)]));
 }
 
+/// Settings, Appearance lists each plugin's sidebar section with a switch that hides it under every project.
+#[test]
+fn settings_appearance_hides_a_plugins_sidebar_section_everywhere() {
+    let data = Data::temp();
+    data.install_script(
+        "sectioner",
+        json!({ "contributes": {
+            "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+            "projectSections": [{ "id": "issues", "title": "Issues", "all": "board" }],
+        } }),
+        &sectioner(),
+        &[("board", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "props": {}, "children": [] })))],
+        "sectioner-scope",
+    );
+    let key = super::project_sections::section_key("sectioner", "issues");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the plugin never loaded", |w| !w.plugins.is_empty());
+    window.update(|w, window, cx| {
+        w.open_settings(window, cx);
+        w.set_settings_section(super::settings::Section::Appearance, cx);
+    });
+    app.run_until_parked();
+    window.draw();
+    click_spot(&mut window, "sidebar-section-0");
+    window.read(|w, _| assert!(w.side.section_hidden(&key)));
+    window.draw();
+    click_spot(&mut window, "sidebar-section-0");
+    window.read(|w, _| assert!(!w.side.section_hidden(&key)));
+}
+
 /// A plugin's section rows in the sidebar are drawn outside the sidebar's own files, and follow its text size.
 #[test]
 fn a_plugin_sections_row_follows_the_sidebar_text_size() {

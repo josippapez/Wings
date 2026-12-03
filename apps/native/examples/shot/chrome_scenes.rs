@@ -838,5 +838,15 @@ pub(super) fn sections(cx: &mut VisualTestAppContext, base: &Config, out: &Path)
         click(cx, window, spot("section-toggle:lists:issues"));
         wait(cx, window, Duration::from_millis(300));
         save(cx, window, &out.join(format!("sections-open-{width}.png")));
+        // Settings, Appearance lists each section with a switch that hides it under every project.
+        cx.simulate_keystrokes(window, "cmd-,");
+        wait(cx, window, Duration::from_millis(300));
+        let left = (width - 820.0f32.min(width - 64.0)) / 2.0;
+        let (nav_x, first_row) = if width < 800.0 { (28.0, 65.0) } else { (70.0, 117.0) };
+        click(cx, window, point(px(left + nav_x), px(first_row + 34.0)));
+        settle(cx, window, Duration::from_millis(200));
+        click(cx, window, spot("sidebar-section-2"));
+        settle(cx, window, Duration::from_millis(200));
+        save(cx, window, &out.join(format!("sections-settings-{width}.png")));
     }
 }

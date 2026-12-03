@@ -1086,7 +1086,36 @@ impl Workspace {
                 div().flex().items_center().gap(px(12.0)).child(swatches).child(ui::input(dialog.background.clone())),
             ));
         }
-        vec![card]
+        let mut cards = vec![card];
+        // The sections plugins add under each project, each shown or hidden everywhere at once. A project's menu turns one
+        // off for that project alone.
+        let sections: Vec<AnyElement> = self
+            .plugins
+            .iter()
+            .flat_map(|installed| {
+                let plugin = &installed.plugin.manifest;
+                plugin.contributes.project_sections.iter().map(move |section| {
+                    (super::project_sections::section_key(&plugin.id, &section.id), section.title.clone(), plugin.name.clone())
+                })
+            })
+            .enumerate()
+            .map(|(at, (key, title, plugin))| {
+                let on = !self.side.section_hidden(&key);
+                ui::setting_row(
+                    &title,
+                    &format!("From {plugin}. Off hides it under every project."),
+                    None,
+                    ui::switch(gpui::ElementId::NamedInteger("sidebar-section".into(), at as u64), on)
+                        .aria_label(format!("Show {title} in the sidebar"))
+                        .children(ui::spot(move || format!("sidebar-section-{at}")))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_section_hidden(&key, on, cx))),
+                )
+            })
+            .collect();
+        if !sections.is_empty() {
+            cards.push(sections);
+        }
+        cards
     }
 
     /// Paints in `theme` from now on, with the sidebar and title bar see-through or solid, and saves it. Every window
