@@ -574,11 +574,30 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
     let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get()) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
     // A chat opened with a prompt sends it with its start, as your first message, since a page may write later only on a click or a key.
-    let opening = opening + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
+    // Opened by Schedules no click comes at all, so the model and effort you last picked go with the start too, before it.
+    let choice = match (&prompt, resume.is_none()) {
+        (Some(_), true) => {
+            let accounts = host::accounts_under(&account, &cwd).await.unwrap_or_default();
+            with(|c| opening_choice(c, accounts, &prefs::model_choice().get()))
+        }
+        _ => String::new(),
+    };
+    let opening = opening + &choice + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // In Wings' terminal server, so the turn goes on while Wings restarts or updates, and this tab takes it over after.
     let process = host::spawn_surviving(&account, &program, &args, &cwd, &opening, move |line| hear(run, line));
     crate::reattach::started(run, process.input());
     follow(run, process).await;
+}
+
+/// The lines that switch a new chat to the model and effort you last picked under the account it runs under, among
+/// `accounts`, to go with its start. Nothing when there is no choice kept for it.
+fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &prefs::Choices) -> String {
+    if !accounts.is_empty() {
+        c.accounts = accounts;
+    }
+    c.requests += 1;
+    let n = c.requests;
+    restore_from(c, n, choices).unwrap_or_default()
 }
 
 /// The line that sends `text` as the chat's first message, which is shown as yours at once.

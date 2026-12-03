@@ -583,6 +583,39 @@ fn a_new_chat_opened_with_a_prompt_sends_it_once_as_the_first_message_and_shows_
 }
 
 #[test]
+fn a_chat_schedules_opened_with_a_prompt_asks_its_account_before_it_starts_and_writes_nothing_after() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(match method {
+            "claudeAccountChoices" => json!([{ "name": null, "signedIn": true, "current": true }]),
+            _ => Value::Null,
+        })
+    });
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "prompt": "Run the tests" }), json!({})));
+    let order: Vec<String> = calls.borrow().iter().map(|(method, _)| method.clone()).collect();
+    let asked_at = order.iter().position(|method| method == "claudeAccountChoices").expect("asked");
+    let spawned_at = order.iter().position(|method| method == "spawn").expect("spawned");
+    // Its model and effort go with the start, as no click comes to let a write through after it.
+    assert!(asked_at < spawned_at, "{order:?}");
+    assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
+}
+
+#[test]
+fn the_model_and_effort_kept_for_the_account_go_before_the_first_prompt() {
+    let choices: crate::prefs::Choices = serde_json::from_value(json!({ "": { "model": "sonnet", "effort": "low" } })).unwrap();
+    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true };
+    let lines = with(|c| {
+        c.choice_due = true;
+        super::opening_choice(c, vec![account], &choices)
+    });
+    let subtypes: Vec<String> = lines.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter_map(|line| line["request"]["subtype"].as_str().map(str::to_owned)).collect();
+    assert_eq!(subtypes, ["set_model", "apply_flag_settings", "get_settings"]);
+    assert!(with(|c| !c.choice_due), "not again once Claude Code runs");
+}
+
+#[test]
 fn a_session_brought_to_the_picked_account_asks_wings_to_copy_its_transcript_and_a_plain_resume_does_not() {
     let id = "3c21b0c5-8113-4f55-9493-fa156c3fa369";
     let account = |args: Value| {
