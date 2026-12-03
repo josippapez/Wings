@@ -292,11 +292,9 @@ impl ProjectPage {
             .aria_label(title.clone())
             .group(SharedString::from(format!("section-{id}")))
             .rounded(px(12.0))
-            .border_1()
-            .border_color(rgba(ui::HAIRLINE))
-            .bg(rgba(0xffffff05))
             .px(px(20.0))
             .py(px(16.0))
+            .map(|card| ui::material::raised_card(card, Some(rgb(theme::surface()))))
             .hover(|style| style.border_color(rgba(theme::hairline_strong())));
         if self.editors.contains_key(id) {
             return mark_style(card, mark)

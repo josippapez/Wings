@@ -238,7 +238,7 @@ impl Workspace {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+                                        .font_family(crate::fonts::MONO)
                                         .text_size(px(11.0))
                                         .text_color(rgb(theme::muted_foreground()))
                                         .child(version),

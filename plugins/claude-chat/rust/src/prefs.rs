@@ -150,6 +150,12 @@ pub fn fold_reports() -> Setting<bool> {
     Setting::boolean("fold-reports", false)
 }
 
+/// Claude gets Claude Code's checklist tools (TaskCreate and the rest), which the chat shows as its checklist card. Claude
+/// Code gives them only to older models unless this asks for them.
+pub fn checklist() -> Setting<bool> {
+    Setting::boolean("checklist", true)
+}
+
 pub const REMOTE_ON_START: &str = "remote-on-start";
 
 pub fn remote_on_start() -> Setting<bool> {

@@ -45,7 +45,7 @@ pub(super) fn themes(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }
-    wings_native::theme::set(Default::default(), true);
+    wings_native::theme::set(Default::default(), false);
 }
 
 pub(super) fn parity(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {

@@ -297,7 +297,7 @@ impl PageView {
                 .focusable()
                 .tab_stop(true)
                 .cursor_pointer()
-                .hover(|s| s.bg(rgba(theme::hover())))
+                .hover(crate::ui::material::hovered)
                 .focus_visible(|s| s.border_color(rgb(theme::palette().foreground)))
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                     if let Some(handler) = &key_handler
@@ -641,9 +641,8 @@ impl PageView {
                 .pl(px(8.0))
                 .pr(px(6.0))
                 .text_size(px(13.0))
-                .text_color(rgb(theme::palette().muted_foreground))
-                .border_color(gpui::transparent_black())
-                .bg(gpui::transparent_black()),
+                // A small raised chip, as the buttons beside it in a message box.
+                .text_color(rgb(theme::palette().foreground)),
             false => trigger.w_full(),
         })
         .capture_any_mouse_down(cx.listener(move |view, _, _, _| {
@@ -867,7 +866,7 @@ impl PageView {
                     )
                     .children(ui::spot(|| format!("combobox-option:{label}")))
                     .when(highlight == Some(at), |row| {
-                        row.bg(rgba(theme::hover_strong()))
+                        crate::ui::material::row_selected(row)
                     })
                     .on_click(cx.listener(move |view, _, _, cx| view.pick_suggestion(&handler, cx)))
                     .into_any_element()

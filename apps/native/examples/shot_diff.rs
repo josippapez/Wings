@@ -21,6 +21,7 @@ fn main() {
         gpui_platform::current_platform(false),
         Arc::new(Assets),
     );
+    cx.update(|cx| wings_native::fonts::load(cx));
     for width in [1000.0, 640.0] {
         for state in [
             "normal",

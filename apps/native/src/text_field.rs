@@ -18,11 +18,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{
     actions::{self, Paste},
     theme,
-    ui::{motion, readout, slots},
+    ui::{self, motion, readout, slots},
 };
 
-/// The border of a field that draws its own frame: the desktop's `--input`.
-const FRAME: u32 = 0xffffff1a;
 /// The desktop terminal's `selectionBackground`.
 const SELECTED: u32 = 0xffffff33;
 
@@ -821,10 +819,8 @@ impl Render for TextField {
                     .w_full()
                     .min_w_0()
                     .rounded(px(8.0))
-                    .border_1()
-                    .border_color(rgba(FRAME))
-                    .bg(rgba(theme::hover()))
-                    .focus(|style| style.border_color(rgb(theme::foreground())))
+                    .map(ui::material::sunk)
+                    .focus(|style| ui::material::sunk_focus(style, theme::palette().info))
             })
             .when(self.fill && self.bare, |field| field.w_full().min_w_0())
             .when(!self.fill, |field| field.w(self.width))

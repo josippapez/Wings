@@ -19,7 +19,7 @@ impl Viewer {
             .group(SharedString::from(format!("diff-line-{index}")))
             .flex()
             .text_size(px(13.0))
-            .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+            .font_family(crate::fonts::MONO)
             .when(!self.wrap, |row| row.h(px(ROW)).whitespace_nowrap());
         match self.rows[index] {
             CodeRow::Hunk(h) => {

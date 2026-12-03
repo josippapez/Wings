@@ -314,7 +314,7 @@ impl Workspace {
                     .px(px(8.0))
                     .rounded(px(theme::RADIUS))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_settings(window, cx);
                         if let Some(dialog) = &mut this.settings {

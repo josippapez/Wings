@@ -465,7 +465,7 @@ impl Workspace {
                     false,
                 )
                 .aria_expanded(open)
-                .when(open, |item| item.bg(gpui::rgba(0xffffff14)))
+                .when(open, |item| crate::ui::material::row_selected(item))
                 .child(crate::icons::icon(
                     Icon::ChevronRight,
                     16.0,
@@ -530,6 +530,12 @@ impl Workspace {
                 "Worktree setup…".into(),
                 false,
                 at(|this, path, window, cx| this.open_worktree_setup(path, window, cx)),
+            ),
+            Item(
+                Icon::SlidersHorizontal,
+                "Tools at session start…".into(),
+                false,
+                at(|this, path, window, cx| this.open_tools_at_start(path, window, cx)),
             ),
             Item(
                 Icon::FolderOpen,

@@ -2,8 +2,8 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, FocusHandle, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Role, SharedString, Window, div, hsla, point, prelude::*, px, rgb, rgba,
+    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, MouseButton,
+    MouseDownEvent, Role, SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::ui::behaviors::{Reveal, RevealExt};
@@ -17,33 +17,16 @@ use crate::{
 
 use super::{Active, TerminalTab, Workspace, context_menu::MenuTarget, shortcut_label};
 
-/// The desktop's shown tab, `bg-white/[0.07]`.
-const SELECTED_TAB: u32 = 0xffffff12;
 /// The close button's `top-1 right-1`, measured inside the tab's 1px border.
 const CLOSE_INSET: f32 = 3.0;
 /// The widest a tab grows for a long name, which it then cuts short.
 const TAB_MAX: f32 = 220.0;
+/// The design's tab radius.
+pub(super) const TAB_RADIUS: f32 = 8.0;
 
 /// The look of the tab shown: a raised pill, which the sliding highlight (`tab_motion`) draws too.
 pub(crate) fn raised<E: Styled>(tab: E) -> E {
-    tab.bg(rgba(SELECTED_TAB))
-        .border_color(rgba(theme::hairline_strong()))
-        .shadow(vec![
-            BoxShadow {
-                color: hsla(0.0, 0.0, 1.0, 0.06),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: true,
-            },
-            BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, 0.25),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(3.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-        ])
+    ui::material::raised(tab)
 }
 
 impl Workspace {
@@ -411,7 +394,7 @@ impl Workspace {
         .absolute()
         .top(px(CLOSE_INSET))
         .right(px(CLOSE_INSET))
-        .opacity(0.0)
+        .opacity(if selected { 1.0 } else { 0.0 })
         .group_hover(group.clone(), |style| style.opacity(1.0))
         .on_click(cx.listener(move |this, _, window, cx| this.close_tab_of(active, window, cx)));
         // Cmd-1 to Cmd-9 reach the first nine.
@@ -447,11 +430,11 @@ impl Workspace {
             .relative()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .pl(px(10.0))
+            .gap(px(7.0))
+            .pl(px(12.0))
             // `pr-7`: the close button sits over this room, so the title never runs under it.
             .pr(px(28.0))
-            .rounded(px(theme::RADIUS))
+            .rounded(px(TAB_RADIUS))
             .border_1()
             .border_color(rgba(0))
             .cursor_pointer()
@@ -466,8 +449,7 @@ impl Workspace {
             .when(selected && !self.tab_motion.highlighted, raised)
             .when(!selected, |tab| {
                 tab.hover(|style| {
-                    style
-                        .bg(rgba(theme::hover()))
+                    crate::ui::material::hovered(style)
                         .text_color(rgb(theme::foreground()))
                 })
             })

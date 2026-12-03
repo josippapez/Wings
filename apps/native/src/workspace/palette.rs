@@ -587,7 +587,7 @@ impl Workspace {
                             .px(px(10.0))
                             .rounded(px(6.0))
                             .text_size(px(13.0))
-                            .when(at == active, |row| row.bg(rgba(theme::hover_strong())))
+                            .when(at == active, |row| crate::ui::material::row_selected(row))
                             .when(item.disabled, |row| row.opacity(0.5))
                             .when(!item.disabled, |row| row.cursor_pointer())
                             .on_mouse_move(cx.listener(move |this, _, _, cx| {

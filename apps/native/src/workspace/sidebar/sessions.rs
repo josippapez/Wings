@@ -329,7 +329,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_size(scale.px(11.0))
                     .text_color(rgb(theme::muted_foreground()))
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side.earlier_open = !this.side.earlier_open;
                         this.save(cx);
@@ -379,7 +379,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_size(scale.px(11.0))
                     .text_color(rgb(theme::muted_foreground()))
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side.projects_open = !this.side.projects_open;
                         this.save(cx);

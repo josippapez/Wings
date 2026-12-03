@@ -146,6 +146,64 @@ pub(super) fn plugins_install(cx: &mut VisualTestAppContext, base: &Config, out:
     }
 }
 
+/// The dialog that chooses which Wings tools a project's Claude sessions load at start, with two made-up plugins' tools
+/// under Wings' own.
+pub(super) fn tools_at_start(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let data = Data::temp();
+    // Issues' list and create load at start by default, as the real plugin marks them.
+    let tools = |names: &[(&str, &str)]| -> serde_json::Value {
+        names
+            .iter()
+            .map(|(name, about)| serde_json::json!({ "name": name, "description": about, "alwaysLoad": matches!(*name, "list" | "create") }))
+            .collect()
+    };
+    data.install_script(
+        "tasks",
+        serde_json::json!({ "name": "Issues", "version": "1.0.0", "description": "Issues.",
+            "contributes": { "mcpTools": tools(&[
+                ("list", "Lists the issues the user tracks for this project. Call it before you start work."),
+                ("create", "Creates an issue in this project and returns its key. Never for a question."),
+                ("update", "Changes an issue: its status, title or description."),
+            ]) } }),
+        &fake::idle("main"),
+        &[],
+        "tasks-scope",
+    );
+    data.install_script(
+        "browser",
+        serde_json::json!({ "name": "Browser", "version": "1.0.0", "description": "A browser.",
+            "contributes": { "mcpTools": tools(&[
+                ("open", "Opens a web page in the Wings Browser, which is a real browser with the user's own sign-ins, and shows it to them."),
+                ("snapshot", "Reads the page as a compact outline of text, headings, tables, links, buttons and fields."),
+                ("click", "Clicks an element, scrolled into view first."),
+            ]) } }),
+        &fake::idle("main"),
+        &[],
+        "browser-scope",
+    );
+    let mut config = base.clone();
+    config.plugins = Some(data.paths());
+    for (width, height, tag) in [(1000.0, 640.0, ""), (640.0, 640.0, ""), (1000.0, 1500.0, "-tall")] {
+        let config = config.clone();
+        let project = config.project.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(height)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open tools at session start fixture");
+        let window: AnyWindowHandle = handle.into();
+        settle(cx, window, Duration::from_secs(1));
+        handle
+            .update(cx, |w, window, cx| {
+                w.show_tools_at_start(project, window, cx)
+            })
+            .unwrap();
+        wait(cx, window, Duration::from_millis(600));
+        save(cx, window, &out.join(format!("tools-at-start-{width}{tag}.png")));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 pub(super) fn setup_existing_worktree(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
     for width in [1000.0, 640.0] {
         let config = base.clone();

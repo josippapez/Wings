@@ -46,7 +46,6 @@ impl Workspace {
             .flex_none()
             .flex()
             .items_center()
-            .pr(px(10.0))
             .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, _| {
                 if event.click_count == 2 {
                     window.titlebar_double_click();
@@ -95,31 +94,51 @@ impl Workspace {
                     move |left, share, _| left.w_auto().min_w(px((width + 12.0) * share)),
                 ),
             )
+            // The strip, its buttons and the hairline under them: the chrome's ground is the window's glass.
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .flex()
+                    .items_center()
+                    .pr(px(10.0))
+                    .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(
+                            div()
+                                .id("tabs")
+                                .role(Role::TabList)
+                                .aria_label("Tabs")
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .overflow_x_scroll()
+                                .track_scroll(&self.tab_scroll)
+                                .children(tabs)
+                                .children(crate::ui::cutoff::clips_on_purpose()),
+                        )
+                        .children(self.tab_edge(90.0, offset.x < px(-TAB_EDGE_SLACK)))
+                        .children(self.tab_edge(270.0, offset.x > -max.x + px(TAB_EDGE_SLACK))),
+                    )
+                    // With no project there is nothing to open a tab in.
+                    .when(!self.welcome, |bar| bar.child(self.new_tab_buttons(cx)))
                     .child(
                         div()
-                            .id("tabs")
-                            .role(Role::TabList)
-                            .aria_label("Tabs")
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(2.0))
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll)
-                            .children(tabs)
-                            .children(crate::ui::cutoff::clips_on_purpose()),
-                    )
-                    .children(self.tab_edge(90.0, offset.x < px(-TAB_EDGE_SLACK)))
-                    .children(self.tab_edge(270.0, offset.x > -max.x + px(TAB_EDGE_SLACK))),
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(1.0))
+                            .bg(gpui::rgba(ui::HAIRLINE)),
+                    ),
             )
-            // With no project there is nothing to open a tab in.
-            .when(!self.welcome, |bar| bar.child(self.new_tab_buttons(cx)))
             .children(self.tab_drag_listeners(cx))
             .into_any_element()
     }

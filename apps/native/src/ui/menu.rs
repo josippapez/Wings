@@ -2,8 +2,8 @@
 //! pointer, each an icon and a label, with hairlines between groups. It fades and slides in as the desktop's does.
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Div, ElementId, IntoElement, Pixels, Point, Role, SharedString,
-    Stateful, div, hsla, point, prelude::*, px, rgb, rgba,
+    AnyElement, Bounds, Div, ElementId, IntoElement, Pixels, Point, Role, SharedString,
+    Stateful, div, prelude::*, px, rgb, rgba,
 };
 
 use super::{
@@ -14,9 +14,6 @@ use crate::{
     icons::{Icon, icon},
     theme,
 };
-
-/// The desktop's `--accent` under the item you point at.
-const ACCENT: u32 = 0xffffff14;
 
 /// The open menu, drawn above everything else with its corner at `at` (in window coordinates), or its bottom corner
 /// there when it doesn't fit under it (`behaviors::popup_at`). Add the close handler (`behaviors::bind_layer`) to `menu`.
@@ -56,17 +53,8 @@ pub fn menu(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Statefu
         .flex()
         .flex_col()
         .rounded(px(8.0))
-        .border_1()
-        .border_color(rgba(0xece9e41a))
-        .bg(rgb(theme::palette().dialog))
+        .map(super::material::floating)
         .text_color(rgb(theme::palette().foreground))
-        .shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.3),
-            offset: point(px(0.0), px(4.0)),
-            blur_radius: px(12.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
 }
 
 /// One item: its icon and label, red when it destroys something, dimmed and inert while `disabled`. Add the click
@@ -148,18 +136,18 @@ fn item(
         })
         .when(!disabled, |item| {
             item.cursor_pointer().hover(move |style| {
-                style.bg(rgba(if destructive {
-                    theme::palette().danger << 8 | 0x33
+                if destructive {
+                    style.bg(rgba(theme::palette().danger << 8 | 0x33))
                 } else {
-                    ACCENT
-                }))
+                    super::material::hovered(style)
+                }
             })
         })
 }
 
 /// An item the arrow keys are on, in the look of the one under the pointer.
 pub fn menu_highlight<E: Styled>(item: E, on: bool) -> E {
-    if on { item.bg(rgba(ACCENT)) } else { item }
+    if on { super::material::row_selected(item) } else { item }
 }
 
 /// The hairline between groups of items.

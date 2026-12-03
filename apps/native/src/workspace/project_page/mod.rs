@@ -446,7 +446,7 @@ impl ProjectPage {
                 .px(px(6.0))
                 .py(px(2.0))
                 .rounded(px(6.0))
-                .bg(rgba(theme::hover()))
+                .map(crate::ui::material::chip)
                 .child(icon(glyph, 14.0, theme::muted_foreground()))
                 .child(div().truncate().child(text))
         };
@@ -526,7 +526,7 @@ impl ProjectPage {
                             .items_center()
                             .pl(px(8.0))
                             .rounded(px(8.0))
-                            .bg(rgba(theme::hover()))
+                            .map(crate::ui::material::sunk)
                             .child(icon(Icon::Search, 14.0, theme::muted_foreground()))
                             .child(self.search.clone()),
                     )

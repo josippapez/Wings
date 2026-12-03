@@ -908,7 +908,7 @@ fn a_diff_docks_beside_the_tab_it_opened_from_and_shows_only_on_that_tab() {
     open_diff(&mut window);
     // In the 1000 window the tab keeps its 320 beside the 248 sidebar, and the dock has what's left, under its 620.
     let width = 1000.0 - 248.0 - 320.0;
-    let docked = (1000.0 - width + 1.0, 1000.0 - 8.0 - 1.0);
+    let docked = (1000.0 - width + 1.0, 1000.0);
     let at = diff_at();
     assert_eq!((at.left().as_f32(), at.right().as_f32()), docked);
     assert_eq!(
@@ -1066,10 +1066,10 @@ fn a_diff_from_a_sidebar_shows_in_its_place_over_the_panes_and_back_returns_the_
         let viewer = w.plugin_ui.diff.as_ref().unwrap().0.read(cx);
         assert!(viewer.docked && viewer.back && !viewer.can_dock);
     });
-    // The dock's 620, less the card's border and the 8px beside the window's edge.
+    // The dock's 620, less the line on its left; flat to the window's edge.
     let at = diff_at();
-    assert_eq!(at.right().as_f32() - at.left().as_f32(), 620.0 - 8.0 - 2.0);
-    assert_eq!(at.right().as_f32(), 1000.0 - 8.0 - 1.0);
+    assert_eq!(at.right().as_f32() - at.left().as_f32(), 620.0 - 1.0);
+    assert_eq!(at.right().as_f32(), 1000.0);
     assert_eq!(terminal_right(&window, 0), right, "the panes keep their size");
     assert_eq!(settled_grid(&app, &mut window), cells);
 
@@ -1115,7 +1115,7 @@ fn a_narrow_window_shows_a_sidebar_diff_filling_it() {
     settle_slide(&app, &mut window);
     // 600 less the 248 sidebar and the 64 sliver is under the dock's 360.
     let at = diff_at();
-    assert_eq!((at.left().as_f32(), at.right().as_f32()), (1.0, 600.0 - 8.0 - 1.0));
+    assert_eq!((at.left().as_f32(), at.right().as_f32()), (1.0, 600.0));
 }
 
 /// A diff goes with the sidebar it replaced: with that sidebar closed it is gone, and one that names a sidebar that
@@ -3357,7 +3357,7 @@ fn a_sidebar_shows_the_icon_its_manifest_names_on_its_button_and_over_its_panel(
     assert!(
         button.center().x > px(900.0)
             && button.center().y > px(40.0)
-            && button.center().y < px(76.0),
+            && button.center().y < px(80.0),
         "{button:?}"
     );
     window.simulate_click(point(px(978.0), px(58.0)), MouseButton::Left);
@@ -3365,11 +3365,11 @@ fn a_sidebar_shows_the_icon_its_manifest_names_on_its_button_and_over_its_panel(
     app.run_until_parked();
     window.draw();
     // Then before the sidebar's title over the 360 panel, after its 1 point line and 12 of padding, in the middle of
-    // its 36 point header (as tall as the project bar beside it) less the line under it.
+    // its 40 point header (as tall as the project bar beside it) less the line under it.
     let title = glyph_at("clock").unwrap();
     assert_eq!(
         (title.left(), title.center().y),
-        (px(1000.0 - 360.0 + 13.0), px(40.0 + 35.0 / 2.0))
+        (px(1000.0 - 360.0 + 13.0), px(40.0 + 39.0 / 2.0))
     );
 }
 
@@ -4618,6 +4618,27 @@ fn a_plugin_sections_row_follows_the_sidebar_text_size() {
     };
     let (small, default, large) = (height_after(&mut window, 11.0), height_after(&mut window, 12.0), height_after(&mut window, 13.0));
     assert!(small < default && default < large, "{small} {default} {large}");
+}
+
+/// The current project's sections sit in its raised card, under its rows.
+#[test]
+fn the_current_projects_sections_sit_in_its_card() {
+    let data = Data::temp();
+    data.install_script(
+        "sectioner",
+        json!({ "contributes": {
+            "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+            "projectSections": [{ "id": "issues", "title": "Issues", "all": "board" }],
+        } }),
+        &sectioner(),
+        &[("board", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "props": {}, "children": [] })))],
+        "sectioner-scope",
+    );
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the section row never drew", |_| crate::ui::spot_at("section-row:r1").is_some());
+    let card = crate::ui::spot_at("current-project-card").expect("the project has no card");
+    let row = crate::ui::spot_at("section-row:r1").unwrap();
+    assert!(card.contains(&row.center()), "the section row {row:?} is outside the card {card:?}");
 }
 
 /// A section shows its first row and a count until its name is clicked, so a project's lists don't push the next

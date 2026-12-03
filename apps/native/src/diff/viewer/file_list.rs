@@ -76,8 +76,7 @@ impl Viewer {
                     .aria_expanded(*open)
                     .text_color(rgb(theme::muted_foreground()))
                     .hover(|style| {
-                        style
-                            .bg(rgba(theme::hover()))
+                        crate::ui::material::hovered(style)
                             .text_color(rgb(theme::foreground()))
                     })
                     .child(icon(
@@ -116,12 +115,12 @@ impl Viewer {
                         Some(depth) => 8.0 + *depth as f32 * 12.0 + 18.0,
                         None => 8.0,
                     }))
-                    .bg(rgba(if selected { 0xffffff14 } else { 0 }))
+                    .when(selected, crate::ui::material::row_selected)
                     .role(Role::ListBoxOption)
                     .aria_label(SharedString::from(path))
                     .aria_selected(selected)
                     .when(!selected, |row| {
-                        row.hover(|style| style.bg(rgba(theme::hover())))
+                        row.hover(|style| crate::ui::material::hovered(style))
                     })
                     .child(
                         div()

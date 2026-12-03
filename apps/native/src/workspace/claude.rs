@@ -33,7 +33,7 @@ use wings_plugins::permissions::NotifyLog;
 use wings_spaces::{
     claude_accounts,
     project_info::Store,
-    spaces::{Made, Space},
+    spaces::{Made, Space, settings_owner_in},
     worktree::Existing,
 };
 
@@ -59,6 +59,9 @@ const CALL_TIMEOUT_MAX: Duration = Duration::from_secs(2 * 60 * 60);
 const HOOK_TIMEOUT: Duration = Duration::from_millis(1500);
 /// How long a request waits for the window. Opening a pane or reading one is quick; a window that is stuck says so.
 const WINDOW_WAIT: Duration = Duration::from_secs(10);
+
+/// How long a tool list waits for the window, which the bridge gives 5 s.
+const LIST_WAIT: Duration = Duration::from_secs(3);
 
 /// The shortest and longest measurement the `performance` tool makes, and what it makes without `seconds`.
 const PERFORMANCE_SECONDS: (f64, f64, f64) = (1.0, 30.0, 3.0);
@@ -166,6 +169,14 @@ impl Snapshot {
             Some(id) => session_pane(&self.agents, id),
             None => ppid.and_then(|pid| server::pane_of(&self.shells, pid)),
         }
+    }
+
+    /// The tools the project of `pane` chose to load at session start (a worktree follows its project), or `None` for
+    /// the default ones, as for a caller from no pane.
+    fn always_load(&self, pane: Option<String>) -> Option<Vec<String>> {
+        let id = pane.as_ref()?;
+        let row = self.panes.iter().chain(&self.pages).find(|p| &p.id == id)?;
+        settings_owner_in(&self.spaces, &row.space_id)?.always_load.clone()
     }
 
     /// Who called from `pane`, as a plugin's handler is told.
@@ -534,19 +545,36 @@ fn tool_result(answer: Option<Result<String, String>>, plugin: &str) -> Result<T
     })
 }
 
+/// Wings' own tools, the project info ones when `info` says the app has a store for them.
+pub(super) fn builtin_tools(info: bool) -> Vec<Value> {
+    wings_agents::history::mcp_tools()
+        .into_iter()
+        .chain(panes::tools())
+        .chain([performance_tool()])
+        .chain(wings_connect::project_info::mcp_tools().into_iter().filter(|_| info))
+        .collect()
+}
+
+/// `tools` as the caller's project wants them loaded at session start: exactly its chosen ones marked, when it chose. A
+/// caller from no pane, or OpenCode's, gets them as they are.
+fn tools_for(tools: Vec<Value>, snapshot: &Snapshot, ppid: Option<u32>, session_id: Option<&str>) -> Vec<Value> {
+    match session_id.is_none().then(|| snapshot.always_load(snapshot.pane(ppid, None))).flatten() {
+        Some(chosen) => server::with_always_load(tools, &chosen),
+        None => tools,
+    }
+}
+
 impl Handler for Server {
-    fn tools(&self) -> Vec<Value> {
-        wings_agents::history::mcp_tools()
-            .into_iter()
-            .chain(panes::tools())
-            .chain([performance_tool()])
-            .chain(
-                wings_connect::project_info::mcp_tools()
-                    .into_iter()
-                    .filter(|_| self.info.is_some()),
-            )
-            .chain(self.env.running.mcp_tools())
-            .collect()
+    fn tools(&self, ppid: Option<u32>, session_id: Option<&str>) -> Vec<Value> {
+        let tools: Vec<Value> = builtin_tools(self.info.is_some()).into_iter().chain(self.env.running.mcp_tools()).collect();
+        // The window is asked only once some project has a choice, so a list costs nothing more until then.
+        if !self.env.spaces().any_always_load() {
+            return tools;
+        }
+        match self.snapshot(LIST_WAIT) {
+            Ok(snapshot) => tools_for(tools, &snapshot, ppid, session_id),
+            Err(_) => tools,
+        }
     }
 
     fn instructions(&self) -> Vec<String> {
@@ -1303,4 +1331,44 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
         ..snapshot
     };
     assert_eq!(snapshot.caller(pane).session, json!({ "id": "s-1", "name": "Fix the checkout", "kind": "claude" }));
+}
+
+/// A project that chose its tools lists exactly those as loading at session start, the others unmarked, the default ones
+/// included; a worktree follows its project; a project with no choice and a caller from no pane list the defaults.
+#[cfg(test)]
+#[test]
+fn a_session_lists_the_tools_its_project_chose_to_load_at_start() {
+    let pane = |id: &str, space: &str| PaneRow { id: id.into(), space_id: space.into(), cwd: space.into(), command: None, title: String::new() };
+    let space = |id: &str, parent: Option<&str>, choice: Option<&[&str]>| -> Space {
+        serde_json::from_value(json!({ "id": id, "name": id, "path": id, "parent": parent, "alwaysLoad": choice })).unwrap()
+    };
+    let program = std::process::id();
+    let snapshot = |pane_space: &str| Snapshot {
+        shells: HashMap::from([(program, "p".to_owned())]),
+        panes: vec![pane("p", pane_space)],
+        spaces: vec![
+            space("/chose", None, Some(&["read_pane", "tasks__list"])),
+            space("/chose-tree", Some("/chose"), None),
+            space("/plain", None, None),
+        ],
+        ..Snapshot::default()
+    };
+    let tools = || {
+        vec![
+            server::always_load(json!({ "name": "open_pane" })),
+            json!({ "name": "read_pane" }),
+            json!({ "name": "tasks__list" }),
+            json!({ "name": "browser__open" }),
+        ]
+    };
+    let upfront = |tools: Vec<Value>| -> Vec<String> {
+        tools.iter().filter(|t| server::loads_at_start(t)).map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/chose"), Some(program), None)), ["read_pane", "tasks__list"]);
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/chose-tree"), Some(program), None)), ["read_pane", "tasks__list"]);
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/plain"), Some(program), None)), ["open_pane"]);
+    // From no pane, or from OpenCode, whose session isn't a pane of this list: the defaults.
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/chose"), Some(program + 1), None)), ["open_pane"]);
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/chose"), None, None)), ["open_pane"]);
+    assert_eq!(upfront(tools_for(tools(), &snapshot("/chose"), Some(program), Some("ses_1"))), ["open_pane"]);
 }

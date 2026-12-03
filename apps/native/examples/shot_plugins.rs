@@ -127,6 +127,7 @@ fn app() -> VisualTestAppContext {
     );
     cx.executor().allow_parking();
     cx.update(actions::bind);
+    cx.update(|cx| wings_native::fonts::load(cx));
     cx
 }
 
@@ -175,7 +176,7 @@ fn main() {
         .unwrap_or(&SCENES[SCENES.len() - 1]);
     // `--theme <name>` paints every scene in that colour theme, as Settings, Appearance would.
     if let Some(name) = args.iter().skip_while(|arg| *arg != "--theme").nth(1) {
-        wings_native::theme::set(wings_native::theme::Theme::from_key(Some(name)), true);
+        wings_native::theme::set(wings_native::theme::Theme::from_key(Some(name)), false);
     }
     // The modules' compiled code is kept for the next run, which then loads it in place of compiling: Claude chat's took
     // 26 s to compile with the debug build's Cranelift, and 5 s with the optimised one.

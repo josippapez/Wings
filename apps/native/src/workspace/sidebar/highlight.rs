@@ -20,7 +20,7 @@ use crate::{
         self,
         motion::{self, Transition},
     },
-    workspace::{Workspace, parts::Piece, tabs::raised},
+    workspace::{Workspace, parts::Piece},
 };
 
 /// The slide from one project's card to the next's: the tabs' length.
@@ -166,7 +166,7 @@ impl Workspace {
         drop(state);
         let clip = self.side.scroll.bounds();
         let top = span.top + f32::from(self.side.scroll.offset().y);
-        let card = raised(div().absolute())
+        let card = crate::ui::material::raised_card(div().absolute(), Some(gpui::rgba(theme::glass())))
             .left(px(span.left) - clip.left())
             .top(px(top) - clip.top())
             .w(px(span.width))

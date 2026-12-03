@@ -1,0 +1,262 @@
+//! The app's four heights as style helpers: ground (flat, nothing to apply), raised, sunk and floating, plus the two
+//! accent finishes on a raised control. Every recipe is white and black at an alpha, never a fixed grey, so it reads on
+//! each of the (dark) themes. The numbers are from `design/tactile`.
+
+use gpui::{
+    BoxShadow, Hsla, StatefulInteractiveElement, Styled, hsla, linear_color_stop, linear_gradient, point, px, rgb,
+};
+
+use crate::theme;
+
+fn white(alpha: f32) -> Hsla {
+    hsla(0.0, 0.0, 1.0, alpha)
+}
+
+fn black(alpha: f32) -> Hsla {
+    hsla(0.0, 0.0, 0.0, alpha)
+}
+
+/// `top` over `bottom`, the colour a translucent accent has when laid on a raised fill, as an opaque-enough Hsla.
+fn over(top: (u32, f32), bottom: (u32, f32)) -> Hsla {
+    let channels = |c: u32| [(c >> 16) as u8, (c >> 8) as u8, c as u8].map(|v| v as f32 / 255.0);
+    let (t, b) = (channels(top.0), channels(bottom.0));
+    let alpha = top.1 + bottom.1 * (1.0 - top.1);
+    let mixed = |i: usize| (t[i] * top.1 + b[i] * bottom.1 * (1.0 - top.1)) / alpha;
+    let rgba = gpui::Rgba { r: mixed(0), g: mixed(1), b: mixed(2), a: alpha };
+    rgba.into()
+}
+
+/// `a` moved `by` of the way toward `b`, for text and edges tinted toward an accent.
+fn mix(a: u32, b: u32, by: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (x, y) = ((a >> shift & 0xff) as f32, (b >> shift & 0xff) as f32);
+        (x + (y - x) * by).round() as u32
+    };
+    channel(16) << 16 | channel(8) << 8 | channel(0)
+}
+
+fn shadow(y: f32, blur: f32, spread: f32, color: Hsla, inset: bool) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.0), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset,
+    }
+}
+
+/// A fill that is `top` at its top edge and `bottom` at its foot: GPUI's angle 180 runs down, as CSS does.
+fn fill(top: Hsla, bottom: Hsla) -> gpui::Background {
+    linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0))
+}
+
+/// What a raised control rests on: its lip, its bottom shade and a short drop.
+fn raised_shadows() -> Vec<BoxShadow> {
+    vec![
+        shadow(1.0, 0.0, 0.0, white(LIP), true),
+        shadow(-1.0, 0.0, 0.0, black(SHADE), true),
+        shadow(1.0, 2.0, 0.0, black(0.30), false),
+        shadow(2.0, 6.0, -1.0, black(0.20), false),
+    ]
+}
+
+/// The lit top edge and the shade along the foot of a raised control: a hint of light, not a sheen.
+const LIP: f32 = 0.035;
+const SHADE: f32 = 0.14;
+
+/// A raised control or the chosen tab: a lit top edge and a drop say it can be pressed. It colours the edge but leaves
+/// its width to the element, since the project card has none and a border there would shift its rows.
+pub fn raised<E: Styled>(el: E) -> E {
+    el.border_color(white(0.08))
+        .bg(fill(white(0.065), white(0.055)))
+        .shadow(raised_shadows())
+}
+
+/// `raised` that lifts when pointed at and sinks while pressed. The press shows on mouse down, so a click reads at once.
+pub fn raised_hover<E: Styled + StatefulInteractiveElement>(el: E) -> E {
+    raised(el)
+        .hover(|style| {
+            style.shadow(lifted())
+        })
+        .active(pressed)
+}
+
+/// The pressed look, for `.active(...)`: the fill goes dark and the control sinks, with no edge or lip.
+pub fn pressed(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    style
+        .bg(black(0.22))
+        .border_color(black(0.0))
+        .shadow(vec![shadow(1.0, 2.0, 0.0, black(0.45), true)])
+}
+
+/// Black at `alpha` laid on `ground`, as one colour.
+fn shaded(alpha: f32, ground: gpui::Rgba) -> Hsla {
+    let a = alpha + ground.a * (1.0 - alpha);
+    let mix = |c: f32| c * ground.a * (1.0 - alpha) / a;
+    gpui::Rgba { r: mix(ground.r), g: mix(ground.g), b: mix(ground.b), a }.into()
+}
+
+/// A card or the current project: a plate a step darker than what it lies on, with a faint light edge and a long soft
+/// drop. GPUI draws a drop shadow under the card as well as around it, so on a known `ground` the fill is laid on it,
+/// opaque, and the card is as dark as it is meant to be wherever the drop falls.
+pub fn raised_card<E: Styled>(el: E, ground: Option<gpui::Rgba>) -> E {
+    let (top, bottom) = match ground {
+        Some(ground) => (shaded(0.30, ground), shaded(0.34, ground)),
+        None => (black(0.30), black(0.34)),
+    };
+    el.border_1().border_color(white(0.06)).bg(fill(top, bottom)).shadow(vec![
+        shadow(1.0, 0.0, 0.0, white(0.025), true),
+        shadow(1.0, 2.0, 0.0, black(0.30), false),
+        shadow(10.0, 24.0, -10.0, black(0.50), false),
+    ])
+}
+
+/// A row pointed at, or focused by the keyboard: the raised fill at half strength and its lit top edge, no drop, so a
+/// list of them stays quiet. The one place rows get their hover: for `.hover(...)`, `.focus_visible(...)`,
+/// `.group_hover(...)`.
+pub fn hovered(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    style.bg(fill(white(0.06), white(0.05))).shadow(vec![shadow(1.0, 0.0, 0.0, white(LIP), true)])
+}
+
+/// A small pill or badge (a count, a key hint, an avatar): a faint fill, not a row.
+pub fn chip<E: Styled>(el: E) -> E {
+    el.bg(white(0.06))
+}
+
+/// `el` that takes the `hovered` look when pointed at.
+pub fn row_hover<E: Styled + StatefulInteractiveElement>(el: E) -> E {
+    el.hover(hovered)
+}
+
+/// The row the keyboard or a selection is on (a palette result, a menu item, the chosen file): raised, as the chosen
+/// tab is.
+pub fn row_selected<E: Styled>(el: E) -> E {
+    raised(el)
+}
+
+/// The row that is the page you are on: sunk, as the open chat is.
+pub fn row_here<E: Styled>(el: E) -> E {
+    sunk(el)
+}
+
+/// A well in the surface: text fields, tracks and "you are here".
+pub fn sunk<E: Styled>(el: E) -> E {
+    el.bg(black(0.24)).shadow(sunk_shadows())
+}
+
+fn sunk_shadows() -> Vec<BoxShadow> {
+    vec![shadow(1.0, 2.0, 0.0, black(0.38), true), shadow(0.0, 0.0, 1.0, white(0.035), true)]
+}
+
+/// A sunk field's focus: an `accent` ring, which the well's own edge would not show.
+pub fn sunk_focus(style: gpui::StyleRefinement, accent: u32) -> gpui::StyleRefinement {
+    let mut shadows = sunk_shadows();
+    shadows.push(shadow(0.0, 0.0, 1.0, Hsla::from(rgb(accent).alpha(0.65)), false));
+    style.border_color(Hsla::from(rgb(accent).alpha(0.65))).shadow(shadows)
+}
+
+/// Dialogs, menus, popovers and floating panels: the dialog's fill, a 1px ring and a deep drop. No outline besides.
+pub fn floating<E: Styled>(el: E) -> E {
+    el.border_1().border_color(white(0.06)).bg(rgb(theme::palette().dialog)).shadow(vec![
+        shadow(1.0, 0.0, 0.0, white(0.03), true),
+        shadow(14.0, 40.0, 0.0, black(0.50), false),
+        shadow(2.0, 8.0, 0.0, black(0.30), false),
+    ])
+}
+
+/// A status or a toggle that is on: the raised fill with `accent` over it, an accent edge and text mixed toward it.
+pub fn tinted<E: Styled>(el: E, accent: u32) -> E {
+    let (top, bottom) = (over((accent, 0.18), (0xffffff, 0.065)), over((accent, 0.15), (0xffffff, 0.055)));
+    el.border_1()
+        .border_color(Hsla::from(rgb(accent).alpha(0.30)))
+        .bg(fill(top, bottom))
+        .text_color(rgb(mix(accent, theme::palette().foreground, 0.25)))
+        .shadow(raised_shadows())
+}
+
+/// `tinted` that lifts and sinks like `raised_hover`.
+pub fn tinted_hover<E: Styled + StatefulInteractiveElement>(el: E, accent: u32) -> E {
+    tinted(el, accent).hover(|style| style.shadow(lifted())).active(pressed)
+}
+
+pub fn lifted() -> Vec<BoxShadow> {
+    vec![
+        shadow(1.0, 0.0, 0.0, white(LIP), true),
+        shadow(-1.0, 0.0, 0.0, black(SHADE), true),
+        shadow(2.0, 4.0, 0.0, black(0.30), false),
+        shadow(6.0, 14.0, -4.0, black(0.30), false),
+    ]
+}
+
+/// The one primary action: `accent` lit a little at the top, with an edge darker than itself and dark text on it.
+pub fn solid<E: Styled>(el: E, accent: u32) -> E {
+    el.border_1()
+        .border_color(rgb(mix(accent, 0x000000, 0.25)))
+        .bg(fill(rgb(mix(accent, 0xffffff, 0.06)).into(), rgb(accent).into()))
+        .shadow(vec![
+            shadow(1.0, 0.0, 0.0, white(0.14), true),
+            shadow(-1.0, 0.0, 0.0, black(0.12), true),
+            shadow(1.0, 2.0, 0.0, black(0.30), false),
+            shadow(2.0, 6.0, -1.0, black(0.20), false),
+        ])
+}
+
+/// `solid` that lifts when pointed at and darkens a little while pressed.
+pub fn solid_hover<E: Styled + StatefulInteractiveElement>(el: E, accent: u32) -> E {
+    solid(el, accent)
+        .hover(|style| style.shadow(lifted_solid()))
+        .active(|style| style.bg(fill(rgb(mix(accent, 0x000000, 0.12)).into(), rgb(mix(accent, 0x000000, 0.2)).into())))
+}
+
+fn lifted_solid() -> Vec<BoxShadow> {
+    let mut shadows = lifted();
+    shadows[0] = shadow(1.0, 0.0, 0.0, white(0.14), true);
+    shadows[1] = shadow(-1.0, 0.0, 0.0, black(0.12), true);
+    shadows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every row highlight comes from this file: a pane that paints `theme::hover()` or `hover_strong()` itself skips the
+    /// four heights, so a design change would miss it. Files that use them for something that is not a row are listed.
+    #[test]
+    fn rows_take_their_hover_and_selection_from_the_helpers() {
+        const NOT_ROWS: [&str; 3] = ["theme.rs", "ui/button.rs", "workspace/semantic.rs"];
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let offenders: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                rel != "ui/material.rs"
+                    && !rel.ends_with("tests.rs")
+                    && !NOT_ROWS.contains(&rel.as_str())
+                    && std::fs::read_to_string(path).unwrap().contains("theme::hover")
+            })
+            .collect();
+        assert!(offenders.is_empty(), "use ui::material::{{hovered, row_hover, row_selected, row_here, chip}}: {offenders:?}");
+    }
+
+    /// A card's fill on a known ground hides the drop under it, and is that ground a step darker.
+    #[test]
+    fn a_card_on_a_known_ground_is_opaque_and_darker_than_it() {
+        let ground = gpui::rgb(0x15131a);
+        let fill = gpui::Rgba::from(shaded(0.26, ground));
+        assert!((fill.a - 1.0).abs() < 1e-6, "{fill:?} lets the drop show through");
+        let expected = |c: f32| c * (1.0 - 0.26);
+        assert!((fill.r - expected(ground.r)).abs() < 1e-4 && (fill.b - expected(ground.b)).abs() < 1e-4, "{fill:?}");
+    }
+}

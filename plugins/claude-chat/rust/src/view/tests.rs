@@ -39,9 +39,10 @@ fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
     let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
     let offered = drawn(serde_json::json!({ "permission_suggestions": rules, "decision_reason": "Runs a nested command", "decision_reason_type": "safetyCheck" }));
     assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-enter\"").count(), 1, "{offered}");
-    assert!(offered.contains("\"tone\":\"warn\"") && offered.contains("Runs a nested command"), "{offered}");
+    // The card's own edge is always warm; the caution's text is warm too.
+    assert!(offered.matches("\"tone\":\"warn\"").count() == 2 && offered.contains("Runs a nested command"), "{offered}");
     let once = drawn(serde_json::json!({ "decision_reason": "Not allowed yet" }));
-    assert!(!once.contains("shortcut") && !once.contains("\"tone\":\"warn\""), "{once}");
+    assert!(!once.contains("shortcut") && once.matches("\"tone\":\"warn\"").count() == 1, "{once}");
 }
 
 /// Code in your message and in Claude's question shows as code, where it was plain text before.

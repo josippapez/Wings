@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, prelude::*,
-    px, rgb, rgba,
+    px, rgb,
 };
 
 use crate::{
@@ -90,11 +90,10 @@ fn styled(
         .child(text);
     match look {
         Look::Plain => row.cursor_pointer().hover(|style| {
-            style
-                .bg(rgba(theme::hover()))
+            crate::ui::material::hovered(style)
                 .text_color(rgb(theme::foreground()))
         }),
-        Look::Current => crate::workspace::tabs::raised(row.cursor_pointer())
+        Look::Current => crate::ui::material::row_here(row.cursor_pointer())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(theme::foreground())),
         Look::Disabled => row.opacity(0.5).a11y_synthetic_children(|builder| {
@@ -211,8 +210,7 @@ impl Workspace {
                         .focusable()
                         .tab_stop(true)
                         .focus_visible(|style| {
-                            style
-                                .bg(rgba(theme::hover()))
+                            crate::ui::material::hovered(style)
                                 .text_color(rgb(theme::foreground()))
                         })
                         .tooltip(ui::tooltip(tip, None))

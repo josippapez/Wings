@@ -3,7 +3,7 @@
 use crate::workspace::NotifyWorkspace;
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px, rgb, rgba};
 
 use crate::{
     icons::{Icon, icon},
@@ -16,7 +16,7 @@ use super::{Parked, Workspace, editor::EditorForm};
 pub(super) const SIDEBAR_FOREGROUND: u32 = 0xe4e0da;
 
 /// The project bar's height, which the right sidebar's header matches.
-pub(super) const PROJECT_BAR: f32 = 36.0;
+pub(super) const PROJECT_BAR: f32 = 40.0;
 
 /// What the project bar keeps, in points, when its column is narrow: its padding, the gap between its parts, the few
 /// letters of the name and of the branch, an icon button and the gap between plugin buttons.
@@ -441,8 +441,20 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .pl(px(14.0))
-            .pr(px(10.0))
+            .pl(px(18.0))
+            .pr(px(12.0))
+            .relative()
+            // The canvas's ground, under the title bar's chrome, with the hairline along its foot.
+            .bg(rgb(theme::surface()))
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.0))
+                    .bg(rgba(crate::ui::HAIRLINE)),
+            )
             // A name cut short in a narrow column says itself on hover.
             .child(
                 div()

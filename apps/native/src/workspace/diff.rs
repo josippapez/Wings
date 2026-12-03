@@ -7,8 +7,8 @@ use crate::workspace::NotifyWorkspace;
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyElement, AppContext, BoxShadow, Context, ElementId, Focusable, Pixels, SharedString,
-    StyleRefinement, Window, div, hsla, point, prelude::*, px, rgb, rgba,
+    AnyElement, AppContext, Context, ElementId, Focusable, Pixels, SharedString,
+    StyleRefinement, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::{Active, HAIRLINE, Workspace};
@@ -359,8 +359,8 @@ impl Workspace {
         }
     }
 
-    /// The docked diff right of the tab, under the project bar, as the desktop's `p-2 pt-0 pl-0` around a card like a
-    /// page's. None unless the diff is docked and its tab is on screen.
+    /// The docked diff right of the tab, under the project bar: flat, edge to edge, a hairline between it and the panes.
+    /// None unless the diff is docked and its tab is on screen.
     pub(super) fn diff_dock(&self, viewport: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.diff_shown() != Some(Shown::Docked) {
             return None;
@@ -373,16 +373,14 @@ impl Workspace {
                 .w(px(self.diff_width(viewport)))
                 .h_full()
                 .flex()
-                .pr(px(8.0))
-                .pb(px(8.0))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
                         .overflow_hidden()
-                        .rounded(px(14.0))
-                        .border_1()
+                        // Flat beside the panes, with one line between them as a split's.
+                        .border_l_1()
                         .border_color(rgba(HAIRLINE))
                         .bg(rgb(theme::surface()))
                         // Kept as last drawn until it changes, so a busy terminal beside it doesn't rebuild it.
@@ -414,17 +412,9 @@ impl Workspace {
         let card = div()
             .size_full()
             .overflow_hidden()
-            .rounded(px(14.0))
-            .border_1()
+            .border_l_1()
             .border_color(rgba(HAIRLINE))
             .bg(rgb(theme::surface()))
-            .shadow(vec![BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, 0.5),
-                offset: point(px(0.0), px(24.0)),
-                blur_radius: px(64.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
             .child(
                 viewer
                     .clone()
@@ -438,8 +428,6 @@ impl Workspace {
             .bottom_0()
             .right_0()
             .flex()
-            .pr(px(8.0))
-            .pb(px(8.0))
             .child(
                 div().flex_1().min_w_0().relative().overflow_hidden().child(
                     div()
@@ -447,7 +435,7 @@ impl Workspace {
                         .top_0()
                         .bottom_0()
                         .right_0()
-                        .w(px((width - 8.0).max(0.0)))
+                        .w(px(width.max(0.0)))
                         .child(card),
                 ),
             )

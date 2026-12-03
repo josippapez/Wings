@@ -234,21 +234,13 @@ impl PageView {
         // colour only its light edge told it apart, which read as an outline.
         // Pills under the cards float on their own, each on its own opaque base, not on the cards' layer.
         let (alone, backed): (Vec<Node>, Vec<Node>) = split.end.iter().cloned().partition(pills_only);
-        let under = div()
+        let under = ui::material::floating(div())
             .id(ElementId::NamedInteger("page-split-float-under".into(), id))
             .flex()
             .flex_col()
             .when(card_scrolls, |under| under.min_h_0())
             .gap(px(8.0))
             .rounded(px(14.0))
-            .bg(rgb(theme::palette().dialog))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                offset: gpui::point(px(0.0), px(10.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
             .children(ui::spot(move || format!("page-split-float-under-{id}")))
             .child(ui::bounds_into(over))
             .children(self.nodes(&backed, cx));

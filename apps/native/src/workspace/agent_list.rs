@@ -208,9 +208,9 @@ impl Workspace {
             .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(focused, super::tabs::raised)
+            .when(focused, |row| here(row, card))
             .when(!focused && !blocked, |row| {
-                row.hover(|style| style.bg(rgba(theme::hover())))
+                row.hover(|style| crate::ui::material::hovered(style))
             })
             .when(blocked, |row| {
                 row.bg(rgba(blocked_row()))
@@ -373,8 +373,8 @@ impl Workspace {
             .border_color(rgba(if card { HAIRLINE } else { 0 }))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(shown, super::tabs::raised)
-            .when(!shown && !blocked, |row| row.hover(|style| style.bg(rgba(theme::hover()))))
+            .when(shown, |row| here(row, card))
+            .when(!shown && !blocked, |row| row.hover(|style| crate::ui::material::hovered(style)))
             .when(blocked, |row| row.bg(rgba(blocked_row())).hover(|style| style.bg(rgba(blocked_row_hover()))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_project(path.clone(), window, cx);
@@ -590,9 +590,9 @@ impl Workspace {
             .border_color(rgba(0))
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(focused == Some(pane), super::tabs::raised)
+            .when(focused == Some(pane), |row| here(row, slim))
             .when(focused != Some(pane), |row| {
-                row.hover(|style| style.bg(rgba(theme::hover())))
+                row.hover(|style| crate::ui::material::hovered(style))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go_to_pane(path.clone(), pane, window, cx)
@@ -747,7 +747,7 @@ fn age(since: u64, now: u64) -> String {
 fn agent_metadata(scale: Scale, name: String, model: Option<String>, since: Option<u64>) -> Div {
     div().flex_none().flex().items_center().gap(px(4.0))
         .text_size(scale.px(11.0)).line_height(scale.px(16.0))
-        .font_family("Menlo").font_weight(FontWeight::NORMAL)
+        .font_family(crate::fonts::MONO).font_weight(FontWeight::NORMAL)
         .text_color(rgb(theme::muted_foreground()))
         .children(model.map(|model| crate::ui::behaviors::cut_text("model", model).max_w(scale.px(58.0))))
         .children(since.map(|since| {
@@ -779,6 +779,11 @@ fn glyph(kind: AgentKind) -> (Icon, u32) {
         AgentKind::Opencode => (Icon::Opencode, theme::foreground()),
         _ => (Icon::Terminal, theme::foreground()),
     }
+}
+
+/// The row of the open tab: a raised card at the foot of the sidebar, a sunk well among a project card's rows.
+fn here<E: gpui::Styled>(row: E, card: bool) -> E {
+    if card { crate::ui::material::raised_card(row, Some(gpui::rgba(crate::theme::glass()))) } else { crate::ui::material::sunk(row) }
 }
 
 /// How an agent is drawn: a row of the Agents section, or a card of the Sessions list.

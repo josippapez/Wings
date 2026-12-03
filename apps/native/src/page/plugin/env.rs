@@ -173,18 +173,22 @@ impl Running {
 
     /// Every running plugin's MCP tools, as Claude Code lists them, `<plugin>__<tool>`, and what only Wings' bridge reads.
     pub fn mcp_tools(&self) -> Vec<serde_json::Value> {
+        self.mcp_tool_groups().into_iter().flat_map(|(_, tools)| tools).collect()
+    }
+
+    /// `mcp_tools` by plugin, each with the plugin's display name, in the order of their ids.
+    pub fn mcp_tool_groups(&self) -> Vec<(String, Vec<serde_json::Value>)> {
         let running = self.0.lock().unwrap();
         let mut ids: Vec<&String> = running.keys().collect();
         ids.sort();
         ids.into_iter()
-            .flat_map(|id| {
-                running[id]
-                    .plugin
-                    .manifest
+            .map(|id| {
+                let manifest = &running[id].plugin.manifest;
+                let tools = manifest
                     .contributes
                     .mcp_tools
                     .iter()
-                    .map(move |tool| {
+                    .map(|tool| {
                         let mut listed = serde_json::json!({
                             "name": format!("{id}__{}", tool.name),
                             "description": tool.description,
@@ -199,6 +203,8 @@ impl Running {
                         }
                         if tool.cli_only { wings_connect::server::cli_only(listed) } else { listed }
                     })
+                    .collect();
+                (manifest.name.clone(), tools)
             })
             .collect()
     }

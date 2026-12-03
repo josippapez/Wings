@@ -37,6 +37,10 @@ pub struct Space {
     /// The Claude Code account (`claude_accounts`) this project's new terminals use. Unset means the default one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
+    /// The Wings MCP tools (`open_pane`, `tasks__list`...) Claude Code loads at the start of this project's sessions; every
+    /// other one waits behind its tool search. Unset means the tools Wings and its plugins mark by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always_load: Option<Vec<String>>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -152,6 +156,16 @@ impl SpaceStore {
         Ok(())
     }
 
+    /// Chooses the tools Claude Code loads at session start for the project `id` belongs to (a worktree follows its
+    /// project), or clears the choice with `None`.
+    pub fn set_always_load(&mut self, id: &str, tools: Option<Vec<String>>) -> Result<(), String> {
+        let owner = settings_owner_in(&self.spaces, id).ok_or("No such project in Wings")?.id.clone();
+        let space = self.spaces.iter_mut().find(|s| s.id == owner).ok_or("No such project in Wings")?;
+        space.always_load = tools;
+        self.save();
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == id)
     }
@@ -254,6 +268,7 @@ pub fn new_space(path: &str) -> Space {
         worktree_include: None,
         worktree_setup: None,
         claude_account: None,
+        always_load: None,
     }
 }
 
@@ -365,6 +380,22 @@ mod tests {
             assert!(setup_text(bad).unwrap_err().contains("plain ASCII"), "{bad:?}");
         }
         assert!(setup_text(&"a".repeat(SETUP_MAX + 1)).unwrap_err().contains("at most"));
+    }
+
+    #[test]
+    fn a_projects_tool_choice_is_kept_on_it_from_a_worktree_too_and_unset_by_none() {
+        let file = std::env::temp_dir().join(format!("wings-spaces-tools-{}.json", std::process::id()));
+        let mut store = SpaceStore { file: Some(file.clone()), spaces: vec![] };
+        store.add("/x/proj");
+        store.add_worktree("/x/proj-fix", "/x/proj");
+        store.set_always_load("/x/proj-fix", Some(vec!["open_pane".into()])).unwrap();
+        assert_eq!(store.get("/x/proj").unwrap().always_load.as_deref(), Some(&["open_pane".to_string()][..]));
+        assert_eq!(store.get("/x/proj-fix").unwrap().always_load, None);
+        assert_eq!(SpaceStore::load(file.clone()).spaces[0].always_load, store.spaces[0].always_load);
+        store.set_always_load("/x/proj", None).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("alwaysLoad"));
+        assert!(store.set_always_load("/nope", None).is_err());
+        let _ = fs::remove_file(&file);
     }
 
     #[test]

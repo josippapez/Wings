@@ -2,7 +2,7 @@
 //! folder it was started in, so this shows once the last project has been removed from the sidebar.
 
 use crate::workspace::NotifyWorkspace;
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, rgb};
 
 use crate::{
     actions::TogglePalette,
@@ -60,7 +60,7 @@ impl Workspace {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(rgba(theme::hover_strong()))
+                        .map(crate::ui::material::chip)
                         .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(theme::foreground()))
@@ -162,7 +162,7 @@ fn kbd(keys: String) -> AnyElement {
         .flex()
         .items_center()
         .rounded(px(4.0))
-        .bg(rgba(theme::hover_strong()))
+        .map(crate::ui::material::chip)
         .text_size(px(12.0))
         .text_color(rgb(theme::foreground()))
         .child(keys)

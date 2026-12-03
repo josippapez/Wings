@@ -6,8 +6,8 @@ use crate::workspace::NotifyWorkspace;
 use std::{cell::Cell, collections::HashSet, path::PathBuf};
 
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
-    Window, div, hsla, point, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
+    Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::{
@@ -317,7 +317,7 @@ impl Workspace {
             })
             .aria_expanded(open)
             .when(open, |row| {
-                row.bg(rgba(theme::hover()))
+                crate::ui::material::row_here(row)
                     .text_color(rgb(theme::foreground()))
             })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -487,17 +487,8 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .rounded(px(8.0))
-                        .border_1()
-                        .border_color(rgba(0xece9e41a))
-                        .bg(rgb(0x201d23))
+                        .map(crate::ui::material::floating)
                         .text_color(rgb(theme::foreground()))
-                        .shadow(vec![BoxShadow {
-                            color: hsla(0.0, 0.0, 0.0, 0.3),
-                            offset: point(px(0.0), px(4.0)),
-                            blur_radius: px(12.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }])
                         .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                         .child(header)
                         .child(body),
@@ -541,13 +532,15 @@ impl Workspace {
             }
         }
         div()
+            .id(("inbox-entry", id as usize))
             .flex()
             .items_start()
             .gap(px(10.0))
             .px(px(10.0))
             .py(px(8.0))
             .rounded(px(8.0))
-            .when(fresh, |row| row.bg(rgba(0xffffff0a)))
+            .map(crate::ui::material::row_hover)
+            .when(fresh, crate::ui::material::row_here)
             .child(
                 div()
                     .mt(px(4.0))

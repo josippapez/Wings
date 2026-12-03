@@ -89,6 +89,7 @@ mod title_bar;
 mod updater;
 mod usage;
 mod welcome;
+mod tools_at_start;
 mod worktree_setup;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -341,6 +342,7 @@ pub struct Workspace {
     /// Setup commands agents asked to set, waiting for you.
     setup_asks: setup_approval::SetupAsks,
     worktree_setup: Option<worktree_setup::WorktreeSetupDialog>,
+    tools_at_start: Option<tools_at_start::ToolsAtStartDialog>,
     /// A check for drives mounting runs while a pane waits for one.
     watching_mounts: bool,
     /// Whether the terminals can read other apps' data, and the dialog that asks for it.
@@ -363,38 +365,28 @@ pub struct Workspace {
     _page_claims: Subscription,
 }
 
-/// How far inside the main column a tab's card holds its content on each side: its margin and its border.
-const CARD_INSET: f32 = 9.0;
+/// How far inside the main column a tab's content holds off its edges: none, it runs flat edge to edge.
+const CARD_INSET: f32 = 0.0;
 
-/// A tab's body, a page or the panes: a card in the desktop's `p-2 pt-0`. The project bar draws no line over it, which ran
-/// past the card's corner.
+/// A tab's body, a page or the panes: flat on the canvas under the project bar, edge to edge. The project bar's own line
+/// is its top edge.
 fn page_card(page: impl IntoElement) -> AnyElement {
     page_card_over(page, None)
 }
 
 /// `page_card`, with the slot of the backdrop the page asks for (`ui::backdrop_slot`) under the page in place of the
-/// card's ground.
+/// ground.
 fn page_card_over(page: impl IntoElement, backdrop: Option<AnyElement>) -> AnyElement {
     div()
+        .relative()
+        .children(ui::spot(|| "page-card".into()))
         .size_full()
-        .flex()
-        .p(px(8.0))
-        .pt_0()
-        .child(
-            div()
-                .relative()
-                .children(ui::spot(|| "page-card".into()))
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_hidden()
-                .rounded(px(14.0))
-                .border_1()
-                .border_color(rgba(HAIRLINE))
-                .when(backdrop.is_none(), |card| card.bg(rgb(theme::surface())))
-                .children(backdrop)
-                .child(page),
-        )
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .when(backdrop.is_none(), |card| card.bg(rgb(theme::surface())))
+        .children(backdrop)
+        .child(page)
         .into_any_element()
 }
 
@@ -553,6 +545,7 @@ impl Workspace {
             review_recovery: Default::default(),
             setup_asks: Default::default(),
             worktree_setup: None,
+            tools_at_start: None,
             watching_mounts: false,
             disk_access: Default::default(),
             first_launch: Default::default(),
@@ -763,7 +756,7 @@ impl Workspace {
             app_data_asked: settings.app_data_asked == Some(true),
             official_plugins_asked: settings.official_plugins_asked == Some(true),
             theme: theme::Theme::from_key(settings.theme.as_deref()),
-            transparent: settings.transparent != Some(false),
+            transparent: settings.transparent == Some(true),
         };
         theme::set(this.prefs.theme, this.prefs.transparent);
         this.find_editors(cx);
@@ -976,7 +969,7 @@ impl Workspace {
                                 .clone()
                                 .cached(StyleRefinement::default().size_full()),
                             backdrop.map(|(kind, palette)| {
-                                ui::backdrop_slot(format!("tab-{}", tab.id), kind, palette, 13.0).into_any_element()
+                                ui::backdrop_slot(format!("tab-{}", tab.id), kind, palette, 0.0).into_any_element()
                             }),
                         )
                     }
@@ -1249,6 +1242,7 @@ impl Render for Workspace {
                 }),
             )
             .text_color(rgb(theme::foreground()))
+            .font_family(crate::fonts::SANS)
             .text_size(px(13.0))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_terminal(window, cx)))
             .on_action(
@@ -1394,6 +1388,8 @@ impl Render for Workspace {
             // The glass everything lies on, with a hole where a tab's backdrop shows in the layer under the window.
             .child(ui::window_glass(rgba(theme::glass())))
             .child(title_bar)
+            // The sidebar's edge, a hairline the window's height; it moves with the edge while the sidebar slides.
+            .children(self.sidebar_edge_line())
             // The current project's card while it slides, under the sidebar, which leaves the raised look to it.
             .children(self.parts.as_ref().map(|parts| parts.card.clone()))
             .child(

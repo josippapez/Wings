@@ -1046,8 +1046,7 @@ impl Workspace {
                     .text_size(px(12.0))
                     .text_color(rgb(theme::muted_foreground()))
                     .hover(|style| {
-                        style
-                            .bg(rgba(theme::hover()))
+                        crate::ui::material::hovered(style)
                             .text_color(rgb(theme::foreground()))
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1219,7 +1218,7 @@ impl Workspace {
             .gap(px(8.0))
             .p(px(10.0))
             .rounded(px(10.0))
-            .hover(|style| style.bg(rgba(theme::hover())))
+            .hover(|style| crate::ui::material::hovered(style))
             .child(
                 div()
                     .min_w_0()
@@ -1281,7 +1280,7 @@ impl Workspace {
                     .gap(px(2.0))
                     .pl(px(4.0))
                     .rounded(px(8.0))
-                    .group_hover(group, |style| style.bg(rgba(theme::hover())))
+                    .group_hover(group, |style| crate::ui::material::hovered(style))
                     .child({
                         let session = session.clone();
                         let disabled = running || !launchable;
@@ -1474,7 +1473,7 @@ fn menu_item(
         .when(disabled, |item| item.opacity(0.5))
         .when(!disabled, |item| {
             item.cursor_pointer()
-                .hover(|style| style.bg(rgba(theme::hover_strong())))
+                .hover(|style| crate::ui::material::hovered(style))
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon(glyph, 16.0, theme::muted_foreground()))

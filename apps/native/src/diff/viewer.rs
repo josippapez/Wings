@@ -192,6 +192,7 @@ impl Render for Viewer {
             // Docked, the dock's card is the background.
             .when(!docked, |viewer| viewer.bg(rgb(theme::background())))
             .text_color(rgb(theme::foreground()))
+            .font_family(crate::fonts::SANS)
             .text_size(px(13.0))
             // Only filling the window is it a dialog; in the dock it's a part of the window beside the tab.
             .role(if docked { Role::Region } else { Role::Dialog })

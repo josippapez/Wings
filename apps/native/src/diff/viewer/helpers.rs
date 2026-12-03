@@ -109,7 +109,7 @@ pub(super) fn toggle(
         .cursor_pointer()
         .bg(rgba(if pressed { 0xffffff17 } else { 0 }))
         .when(!pressed, |item| {
-            item.hover(|style| style.bg(rgba(theme::hover())))
+            item.hover(|style| crate::ui::material::hovered(style))
         })
         .child(icon(which, 16.0, theme::foreground()))
         .children(text)

@@ -1829,12 +1829,16 @@ impl Session {
     /// What the chat asks Claude Code as it starts: the models and commands it has, how full the context is, your
     /// settings and how much of your plan's limits is used, to keep file checkpoints, and, with a `mode`, to start in it.
     /// With `trusted`, the folder you trusted on the trust card, which Claude Code records as its own trust dialog does.
-    /// `tools` is what Claude Code's `ENABLE_TOOL_SEARCH` is set to, if anything (`prefs::tool_search`).
-    pub fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>) -> String {
+    /// `tools` is what Claude Code's `ENABLE_TOOL_SEARCH` is set to, if anything (`prefs::tool_search`). With `checklist`,
+    /// Claude has the checklist tools on any model (`prefs::checklist`).
+    pub fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, checklist: bool) -> String {
         // Without `CLAUDE_CODE_REPORT_FINDINGS`, /code-review prints its findings as text instead of calling `ReportFindings`.
         let mut env = json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1" });
         if let Some(search) = tools {
             env["ENABLE_TOOL_SEARCH"] = json!(search);
+        }
+        if checklist {
+            env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = json!("1");
         }
         let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
         // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.

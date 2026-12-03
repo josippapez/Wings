@@ -308,8 +308,8 @@ impl PageView {
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(if selected { theme::foreground() } else { theme::muted_foreground() }))
-            .when(selected, |tab| tab.bg(rgba(theme::hover_strong())).border_color(rgba(theme::hairline_strong())))
-            .when(!selected, |tab| tab.hover(|style| style.bg(rgba(theme::hover())).text_color(rgb(theme::foreground()))))
+            .when(selected, crate::ui::material::raised)
+            .when(!selected, |tab| tab.hover(|style| crate::ui::material::hovered(style).text_color(rgb(theme::foreground()))))
             .focus_visible(|style| style.border_color(rgb(theme::foreground())))
             .on_mouse_down(
                 MouseButton::Middle,

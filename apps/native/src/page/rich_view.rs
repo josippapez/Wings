@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     page::links::{LinkTarget, PageLinks},
-    terminal_view::DEFAULT_FONT_FAMILY,
+    fonts::MONO,
     theme,
 };
 use wings_plugins::links::Found;
@@ -151,7 +151,7 @@ impl PageView {
         let families: Vec<_> = spans
             .iter()
             .filter(|span| span.style.mono)
-            .map(|span| (span.range.clone(), SharedString::from(DEFAULT_FONT_FAMILY)))
+            .map(|span| (span.range.clone(), SharedString::from(MONO)))
             .collect();
         let chips: Vec<Range<usize>> = families.iter().map(|(range, _)| range.clone()).collect();
         if !families.is_empty() {
@@ -354,7 +354,7 @@ impl PageView {
         let families: Vec<_> = runs
             .iter()
             .filter(|run| run.style.mono)
-            .map(|run| (run.range.clone(), SharedString::from(DEFAULT_FONT_FAMILY)))
+            .map(|run| (run.range.clone(), SharedString::from(MONO)))
             .collect();
         let chips: Vec<Range<usize>> = families.iter().map(|(range, _)| range.clone()).collect();
         if !families.is_empty() {

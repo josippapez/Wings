@@ -2,6 +2,13 @@
 use super::*;
 
 impl PageView {
+    /// What the page's cards lie on: its own plain colour, and none known over a backdrop or a gradient.
+    fn ground(&self) -> Option<gpui::Rgba> {
+        let gradient = self.tree.as_ref().and_then(|tree| tree.palette).is_some_and(|palette| palette.ground.is_some());
+        (self.backdrop().is_none() && !gradient)
+            .then(|| rgb(if self.popover { theme::palette().dialog } else { theme::palette().surface }))
+    }
+
     pub(super) fn node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         #[cfg(feature = "test-support")]
         if self.hidden_for_bench(node) {
@@ -121,7 +128,7 @@ impl PageView {
                     .into_any_element()
                 }),
             Node::Checkbox(checkbox) => self.checkbox(checkbox, cx),
-            Node::Confirm(confirm) => ui::plain_card(vec![
+            Node::Confirm(confirm) => ui::material::raised_card(ui::plain_card(vec![
                 div()
                     .px(px(12.0))
                     .pt(px(12.0))
@@ -144,7 +151,9 @@ impl PageView {
                     .gap(px(4.0))
                     .children(self.nodes(&confirm.actions, cx))
                     .into_any_element(),
-            ])
+            ]), self.ground())
+            // A tone tints the card's edge, as a permission prompt's warning does.
+            .when_some(confirm.tone, |card, tone| card.border_color(gpui::Hsla::from(rgb(tone_color(tone)).alpha(0.45))))
             .into_any_element(),
             Node::Badge(badge) => {
                 // A pill is never wider than its row: its words are cut short with an ellipsis, and a `title` says all.
@@ -172,7 +181,7 @@ impl PageView {
                     .focusable()
                     .tab_stop(true)
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .focus_visible(|style| style.border_color(rgb(theme::palette().foreground)))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         cx.stop_propagation();
@@ -208,20 +217,10 @@ impl PageView {
                     .children(children);
                 let shell = ui::plain_card([body.into_any_element()]).min_h_0().overflow_hidden().children(ui::spot(|| format!("page-card-{}", card.id)));
                 let shell = match card.raised {
-                    true => shell
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .rounded(px(14.0))
-                        .border_color(rgba(theme::hairline_strong()))
-                        .shadow(vec![gpui::BoxShadow {
-                            color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
-                            offset: gpui::point(px(0.0), px(6.0)),
-                            blur_radius: px(18.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }]),
+                    true => shell.px(px(12.0)).py(px(10.0)).rounded(px(14.0)),
                     false => shell,
                 };
+                let shell = ui::material::raised_card(shell, self.ground());
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             // A slim raised chip in the look of the tab that is shown (`tabs::raised`), at a tab's height and corner radius.
@@ -233,21 +232,16 @@ impl PageView {
                 let shell = div().flex_none().rounded(px(theme::RADIUS)).children(ui::spot(move || format!("page-pill-{id}"))).bg(rgb(theme::palette().background)).child(self.card_hovering(card.id, shell, reveals, cx));
                 shell.into_any_element()
             }
+            // A well in the page: the sunk fill and no edge of its own, for where something is typed.
+            Node::Card(card) if card.well => {
+                let (children, reveals) = self.card_children(card, cx);
+                let shell = ui::plain_card(children).gap(px(6.0)).px(px(12.0)).py(px(10.0)).rounded(px(14.0));
+                let shell = ui::material::sunk(shell).border_color(rgba(0));
+                self.card_hovering(card.id, shell, reveals, cx)
+            }
             Node::Card(card) if card.raised => {
                 let (children, reveals) = self.card_children(card, cx);
-                let shell = ui::plain_card(children)
-                .gap(px(6.0))
-                .px(px(12.0))
-                .py(px(10.0))
-                .rounded(px(14.0))
-                .border_color(rgba(theme::hairline_strong()))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
-                    offset: gpui::point(px(0.0), px(6.0)),
-                    blur_radius: px(18.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                }]);
+                let shell = ui::material::raised_card(ui::plain_card(children).gap(px(6.0)).px(px(12.0)).py(px(10.0)).rounded(px(14.0)), self.ground());
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             // Rows split by hairlines, as Wings' Settings groups its own: each row keeps the card's inset.
@@ -266,11 +260,12 @@ impl PageView {
             .gap(px(0.0))
             .px(px(0.0))
             .py(px(0.0));
+                let shell = ui::material::raised_card(shell, self.ground());
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             Node::Card(card) => {
                 let (children, reveals) = self.card_children(card, cx);
-                self.card_hovering(card.id, ui::plain_card(children), reveals, cx)
+                self.card_hovering(card.id, ui::material::raised_card(ui::plain_card(children), self.ground()), reveals, cx)
             }
             Node::Heading(heading) => ui::heading(self.inline(&heading.children, cx))
                 .when(heading.section, |el| {

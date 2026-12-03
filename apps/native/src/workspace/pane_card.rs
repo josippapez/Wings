@@ -26,8 +26,8 @@ const GRAB: f32 = 3.0;
 /// A pane header's height, and the rule along the top of the focused one's.
 pub(super) const HEADER: f32 = 32.0;
 
-/// The inside radius of the card around the panes (`page_card`'s, less its border).
-pub(super) const ROUND: f32 = 13.0;
+/// The radius of the panes' outer corners: none, the panes run flat to the window frame.
+pub(super) const ROUND: f32 = 0.0;
 
 /// The layer of the window that draws the panes' terminals, over their cards (`ui::slot_layer`).
 pub(super) const TERMINALS: &str = "terminals";

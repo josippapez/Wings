@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn the_chat_declares_the_dialog_so_claude_code_asks_instead_of_failing() {
-        let opening: Vec<Value> = Session::opening(None, None, None).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let opening: Vec<Value> = Session::opening(None, None, None, false).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(opening[0]["request"]["supportedDialogKinds"], json!(["refusal_fallback_prompt", "fable_overage_consent_prompt", "auto_mode_server_fallback"]));
     }
 

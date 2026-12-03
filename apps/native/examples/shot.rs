@@ -345,6 +345,7 @@ fn scenes() {
         std::sync::Arc::new(Assets),
     );
     cx.update(actions::bind);
+    cx.update(|cx| wings_native::fonts::load(cx));
     if std::env::args().nth(2).as_deref() == Some("plugin-updates") {
         for width in [1000.0, 640.0] {
             let config = config.clone();
@@ -537,6 +538,10 @@ fn scenes() {
     // `-- <out-dir> plugins-install` renders only managing plugins and the agent approvals.
     if std::env::args().nth(2).as_deref() == Some("plugins-install") {
         return plugins_install(&mut cx, &config, &out);
+    }
+    // `-- <out-dir> tools-at-start` renders only the dialog that chooses the tools a project's sessions load at start.
+    if std::env::args().nth(2).as_deref() == Some("tools-at-start") {
+        return tools_at_start(&mut cx, &config, &out);
     }
     if std::env::args().nth(2).as_deref() == Some("--setup-existing-worktree") {
         return setup_existing_worktree(&mut cx, &config, &out);

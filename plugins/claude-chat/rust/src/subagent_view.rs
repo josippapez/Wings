@@ -238,7 +238,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         });
         row().prop("gap", "s").prop("wrap", true).children(chips).key("pictures")
     });
-    let message_box = card().prop("variant", "raised").maybe(pictures).child(field.key("field")).child(controls);
+    let message_box = card().prop("variant", "well").maybe(pictures).child(field.key("field")).child(controls);
     let refused = tab.refused.as_deref().map(|why| notice("danger", why));
     Node::new("Bar").prop("edge", "none").child(stack().prop("gap", "s").prop("maxWidth", view::COLUMN).maybe(refused).child(message_box))
 }

@@ -187,7 +187,7 @@ impl Theme {
 }
 
 thread_local! {
-    static THEME: Cell<(Theme, bool)> = const { Cell::new((Theme::Wings, true)) };
+    static THEME: Cell<(Theme, bool)> = const { Cell::new((Theme::Wings, false)) };
 }
 
 /// Paints in `theme` from the next draw, with the sidebar and title bar on the window's glass or, `transparent` off, on a

@@ -6,7 +6,7 @@ use gpui::{
     Role, SharedString, Stateful, Toggled, div, hsla, point, prelude::*, px, relative, rgb, rgba,
 };
 
-use super::{HAIRLINE, INPUT_BORDER, dialog};
+use super::{HAIRLINE, dialog};
 use crate::{
     icons::{Icon, icon},
     theme,
@@ -102,9 +102,7 @@ pub fn search_box(field: impl IntoElement, status: Option<AnyElement>) -> Div {
         .pl(px(10.0))
         .pr(px(8.0))
         .rounded(px(8.0))
-        .border_1()
-        .border_color(rgba(INPUT_BORDER))
-        .bg(rgba(theme::hover()))
+        .map(super::material::sunk)
         .child(icon(Icon::Search, 16.0, theme::palette().muted_foreground))
         .child(div().min_w_0().flex_1().overflow_hidden().child(field))
         .child(
@@ -124,17 +122,14 @@ pub fn segmented(items: impl IntoIterator<Item = Stateful<Div>>) -> Div {
         .flex()
         .items_center()
         .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(8.0))
-        .bg(rgba(0xffffff0d))
+        .p(px(3.0))
+        .rounded(px(9.0))
+        .map(super::material::sunk)
         .children(items)
 }
 
 /// How long a segment's light takes to come or go when the choice moves: Tailwind's `transition` time.
 const SEGMENT_FADE: std::time::Duration = std::time::Duration::from_millis(150);
-/// A lit segment's ground, `bg-white/9`.
-const SEGMENT_LIT: u32 = 0x17;
-
 /// How much of its light a segment shows `t` of the way through turning `on` or off.
 fn segment_light(on: bool, t: f32) -> f32 {
     if on { t } else { 1.0 - t }
@@ -146,15 +141,15 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
     use gpui::{Animation, AnimationExt};
     let id = id.into();
     let label = label.into();
-    let ground = div().absolute().top_0().left_0().size_full().rounded(px(6.0));
+    // The chosen segment is a raised chip, which fades in and out as the choice moves.
+    let ground = super::material::raised(div().absolute().top_0().left_0().size_full().rounded(px(6.0)).border_1());
     let ground = match super::motion::flips(&id, on) {
-        0 => ground.when(on, |ground| ground.bg(rgba(0xffffff00 | SEGMENT_LIT))).into_any_element(),
+        0 => ground.when(!on, |ground| ground.opacity(0.0)).into_any_element(),
         flipped => {
             let ease = super::motion::cubic_bezier(super::motion::EASE);
             ground
                 .with_animation(("segment-light", flipped), Animation::new(SEGMENT_FADE).with_easing(ease), move |ground, t| {
-                    let alpha = (SEGMENT_LIT as f32 * segment_light(on, t)).round() as u32;
-                    ground.bg(rgba(0xffffff00 | alpha))
+                    ground.opacity(segment_light(on, t))
                 })
                 .into_any_element()
         }

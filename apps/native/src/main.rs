@@ -99,6 +99,7 @@ fn run() -> Result<(), String> {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
+            wings_native::fonts::load(cx);
             actions::bind(cx);
             wings_native::ui::motion::follow_reduce_motion(cx);
             cx.set_menus(actions::menus());

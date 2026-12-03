@@ -197,7 +197,7 @@ impl Workspace {
                 .py(px(8.0))
                 .rounded(px(8.0))
                 .bg(rgba(0xffffff0f))
-                .font_family("Menlo")
+                .font_family(crate::fonts::MONO)
                 .text_size(px(12.0))
                 .when(dim, |code| code.text_color(rgb(theme::muted_foreground())))
                 .child(text)

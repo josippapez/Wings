@@ -272,7 +272,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .child(div().min_w_0().truncate().font_family("Menlo").child(id.clone()))
+                    .child(div().min_w_0().truncate().font_family(crate::fonts::MONO).child(id.clone()))
                     .child(
                         ui::icon_button("plugin-copy-id", Icon::Copy, "Copy ID", ButtonSize::Xs).on_click(
                             cx.listener(move |_, _, _, cx| {

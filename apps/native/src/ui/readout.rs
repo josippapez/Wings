@@ -334,7 +334,7 @@ impl Render for Readout {
             .bg(rgba(theme::popover()))
             .text_size(px(11.0))
             .line_height(px(14.0))
-            .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+            .font_family(crate::fonts::MONO)
             .child(line("CPU".into(), format!("{}%", shown.cpu)))
             .child(line("Frames".into(), format!("{}/s", shown.frames)))
             .child(

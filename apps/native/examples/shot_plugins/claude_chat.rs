@@ -2328,7 +2328,7 @@ esac"##,
         // /add-dir restarts the chat with the folder, which the sidebar lists with a Remove.
         ("session-sidebar-folder", worked_again_side, Some(add_dir.as_str()), "Folders", None, None),
         // The terminal Claude opened, live in the sidebar with what it runs and buttons to open it as a tab and close it.
-        ("session-sidebar-terminal", built_side, None, "resets 18:00", None, None),
+        ("session-sidebar-terminal", built_side, None, "fixture-claude-chat", None, None),
         // A click on a task opens the end of what it printed in a dialog over the chat.
         ("session-sidebar-task-output", tasks_open_side, None, "Background tasks", Some("row:Watch the test suite"), Some("Waiting for file changes")),
         // A background agent's Message opens the chat's dialog to write to it.

@@ -138,7 +138,7 @@ impl PageView {
         let id = code.id;
         let size = px(scaled(12.0));
         let system = cx.text_system();
-        let column = system.ch_advance(system.resolve_font(&gpui::font(DEFAULT_FONT_FAMILY)), size).unwrap_or(size * 0.6);
+        let column = system.ch_advance(system.resolve_font(&gpui::font(MONO)), size).unwrap_or(size * 0.6);
         // Each source line on its own, its indent drawn as a margin, so a line that wraps goes on under its first
         // character and not at the block's left edge. Each line selects as a line of its own, and a drag runs over them.
         let block = (if code.tone.is_some() || code.band { 0 } else { id }, code.language.clone().unwrap_or_default());
@@ -167,7 +167,7 @@ impl PageView {
         }
         let lines = div()
             .min_w_0()
-            .font_family(DEFAULT_FONT_FAMILY)
+            .font_family(MONO)
             .text_size(size)
             .children(rows);
         let lines = if code.scroll { self.sideways(id, lines) } else { lines };

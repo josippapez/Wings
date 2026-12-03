@@ -30,8 +30,38 @@ pub fn cli_only(mut tool: Value) -> Value {
 /// Marks a tool definition as one Claude Code loads at session start even with tool search on, while the server's other
 /// tools stay deferred (`_meta["anthropic/alwaysLoad"]` in the `tools/list` reply).
 pub fn always_load(mut tool: Value) -> Value {
-    tool["_meta"] = json!({ "anthropic/alwaysLoad": true });
+    tool["_meta"] = json!({ ALWAYS_LOAD_KEY: true });
     tool
+}
+
+/// The `_meta` key that marks a tool Claude Code loads at session start.
+pub const ALWAYS_LOAD_KEY: &str = "anthropic/alwaysLoad";
+
+/// Whether `tool` is marked to load at session start.
+pub fn loads_at_start(tool: &Value) -> bool {
+    tool["_meta"][ALWAYS_LOAD_KEY] == true
+}
+
+/// `tools` with exactly the ones named in `chosen` marked to load at session start, and every other one unmarked, the
+/// default marks included.
+pub fn with_always_load(tools: Vec<Value>, chosen: &[String]) -> Vec<Value> {
+    tools
+        .into_iter()
+        .map(|mut tool| {
+            let wanted = tool["name"].as_str().is_some_and(|name| chosen.iter().any(|c| c == name));
+            if wanted {
+                tool["_meta"][ALWAYS_LOAD_KEY] = json!(true);
+            } else if let Some(fields) = tool.as_object_mut() {
+                if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.remove(ALWAYS_LOAD_KEY);
+                }
+                if fields.get("_meta").and_then(Value::as_object).is_some_and(|m| m.is_empty()) {
+                    fields.remove("_meta");
+                }
+            }
+            tool
+        })
+        .collect()
 }
 
 /// What a tool call returns to Claude: text, and whether it failed.
@@ -45,8 +75,9 @@ pub struct ToolResult {
 /// What the app answers on the socket. Every method is called on a thread of the request's own, so the requests of
 /// one connection can run at the same time.
 pub trait Handler: Send + Sync + 'static {
-    /// Wings' own tools, then those of every plugin that is on, as MCP tool definitions.
-    fn tools(&self) -> Vec<Value>;
+    /// Wings' own tools, then those of every plugin that is on, as MCP tool definitions. `ppid` and `session_id` say who
+    /// asks, as for `call`, when it is a session's bridge: a project may choose which tools that session loads at start.
+    fn tools(&self, ppid: Option<u32>, session_id: Option<&str>) -> Vec<Value>;
     /// The `mcpInstructions` line of every plugin that is on.
     fn instructions(&self) -> Vec<String>;
     /// Runs a tool for the bridge or the CLI. `ppid` is the caller's parent process, `session_id` the OpenCode session
@@ -126,7 +157,10 @@ fn reply(handler: &dyn Handler, request: &Value) -> Value {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let ppid = request.get("ppid").and_then(Value::as_u64).map(|p| p as u32);
     match request.get("op").and_then(Value::as_str) {
-        Some("list") => json!({ "id": id, "tools": handler.tools(), "instructions": handler.instructions() }),
+        Some("list") => {
+            let session_id = request.get("sessionId").and_then(Value::as_str);
+            json!({ "id": id, "tools": handler.tools(ppid, session_id), "instructions": handler.instructions() })
+        }
         Some("call") => {
             let name = request.get("name").and_then(Value::as_str).unwrap_or_default();
             let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -273,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_tool_call_carries_the_project_of_its_pane_and_the_agent_session_running_there() {
-        let web = Space { id: "s1".into(), name: "web".into(), path: "/work/web".into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None };
+        let web = Space { id: "s1".into(), name: "web".into(), path: "/work/web".into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None };
         let claude = agent(AgentKind::Claude, Some("abc"), Some("fix totals"));
         assert_eq!(caller(Some(&web), Some(&claude)), (json!({ "id": "s1", "name": "web", "path": "/work/web" }), json!({ "id": "abc", "name": "fix totals", "kind": "claude" })));
         // A session without a name yet is still a session.
@@ -285,7 +319,7 @@ mod tests {
             assert_eq!(caller(Some(&web), without_session.as_ref()).1, Value::Null);
         }
         // A worktree Wings made names the project it belongs to.
-        let tree = Space { id: "s2".into(), name: "web-fix".into(), path: "/work/web-fix".into(), parent: Some("s1".into()), added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None };
+        let tree = Space { id: "s2".into(), name: "web-fix".into(), path: "/work/web-fix".into(), parent: Some("s1".into()), added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None };
         assert_eq!(caller(Some(&tree), None).0, json!({ "id": "s2", "name": "web-fix", "path": "/work/web-fix", "parentId": "s1" }));
         // A call from outside every pane has neither.
         assert_eq!(caller(None, None), (Value::Null, Value::Null));
@@ -325,6 +359,51 @@ mod tests {
         assert_eq!(hook_event(&json!({})), None);
     }
 
+    /// Says who asked for its list.
+    struct Who;
+
+    impl Handler for Who {
+        fn tools(&self, ppid: Option<u32>, session_id: Option<&str>) -> Vec<Value> {
+            vec![json!({ "name": "who", "description": format!("{ppid:?} {session_id:?}") })]
+        }
+        fn instructions(&self) -> Vec<String> {
+            vec![]
+        }
+        fn call(&self, _: &str, _: Value, _: Option<u32>, _: Option<&str>) -> Result<ToolResult, String> {
+            unreachable!()
+        }
+        fn hook(&self, _: &Value, _: Option<u32>) -> Value {
+            json!({})
+        }
+        fn control(&self, _: &str, _: &Value) -> Option<Result<Value, String>> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_list_request_tells_the_handler_who_asked() {
+        let listed = |request: Value| reply(&Who, &request)["tools"][0]["description"].as_str().unwrap().to_owned();
+        assert_eq!(listed(json!({ "op": "list", "id": 1, "ppid": 77, "sessionId": "ses_1" })), "Some(77) Some(\"ses_1\")");
+        assert_eq!(listed(json!({ "op": "list", "id": 2 })), "None None");
+    }
+
+    #[test]
+    fn the_chosen_tools_are_marked_and_every_other_one_is_not() {
+        let tools = vec![
+            always_load(json!({ "name": "open_pane" })),
+            json!({ "name": "tasks__list" }),
+            always_load(json!({ "name": "tasks__create", "cliOnly": true })),
+            json!({ "name": "read_pane", "_meta": { "other": 1 } }),
+        ];
+        let shown = with_always_load(tools.clone(), &["tasks__list".into(), "read_pane".into()]);
+        let marked: Vec<&str> = shown.iter().filter(|t| loads_at_start(t)).map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(marked, ["tasks__list", "read_pane"]);
+        assert!(shown[0].get("_meta").is_none(), "an empty _meta goes with the mark");
+        assert_eq!(shown[2]["cliOnly"], true);
+        assert_eq!(shown[3]["_meta"]["other"], 1, "other _meta stays");
+        assert!(with_always_load(tools, &[]).iter().all(|t| !loads_at_start(t)));
+    }
+
     #[test]
     fn connections_that_hung_up_are_let_go() {
         let (open, open_peer) = UnixStream::pair().unwrap();
@@ -344,7 +423,7 @@ mod tests {
     struct Scan(Mutex<std::sync::mpsc::Receiver<()>>);
 
     impl Handler for Scan {
-        fn tools(&self) -> Vec<Value> {
+        fn tools(&self, _: Option<u32>, _: Option<&str>) -> Vec<Value> {
             (0..200).map(|i| json!({ "name": format!("tool_{i}"), "description": "Scans a folder" })).collect()
         }
         fn instructions(&self) -> Vec<String> {

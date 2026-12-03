@@ -142,7 +142,7 @@ const CROSS_SESSION: &str = "Any Claude Code session on this computer can call t
 
 /// The tools left out of Claude's MCP tool list: `wings call <tool>` in Bash.
 /// The built-in tools Claude Code loads at session start instead of behind tool search.
-const ALWAYS_LOAD: [&str; 1] = ["open_pane"];
+pub const ALWAYS_LOAD: [&str; 1] = ["open_pane"];
 const CLI_ONLY: [&str; 3] = ["create_worktree", "worktree_setup", "setup_worktree"];
 
 pub fn tools() -> Vec<Value> {
@@ -884,7 +884,7 @@ mod tests {
     }
 
     fn space(id: &str, name: &str, path: &str) -> Space {
-        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None }
+        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None }
     }
 
     fn row(id: &str, space_id: &str, cwd: &str) -> PaneRow {

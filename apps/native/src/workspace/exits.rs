@@ -283,6 +283,12 @@ impl Workspace {
             |this, cx| this.worktree_setup_dialog(window, cx),
             cx,
         );
+        let tools_at_start = self.layer(
+            "tools-at-start",
+            |this| &mut this.tools_at_start,
+            |this, cx| this.tools_at_start_dialog(window, cx),
+            cx,
+        );
         let sheet = self.layer("sheet", |this| &mut this.sheet, Self::sheet_layer, cx);
         let palette = self.layer(
             "palette",
@@ -321,6 +327,7 @@ impl Workspace {
             dialog("app-data-access", disk_access),
             dialog("first-launch-plugins", first_launch),
             dialog("worktree-setup", worktree_setup),
+            dialog("tools-at-start", tools_at_start),
             sheet.map(|(sheet, phase)| motion::sheet_layer(phase, sheet)),
             dialog("palette", palette),
             dialog("remove", remove),

@@ -231,7 +231,12 @@ fn handle(bridge: &Bridge, message: Value) {
         }
         "ping" => Ok(json!({})),
         "tools/list" => {
-            let tools = bridge.ask(json!({ "op": "list" }), Duration::from_secs(5)).ok().and_then(|r| r.get("tools").cloned());
+            let request = json!({
+                "op": "list",
+                "ppid": std::os::unix::process::parent_id(),
+                "sessionId": message["params"]["_meta"]["ai.opencode/sessionID"],
+            });
+            let tools = bridge.ask(request, Duration::from_secs(5)).ok().and_then(|r| r.get("tools").cloned());
             *bridge.waits.lock().unwrap() = waits(&tools);
             Ok(json!({ "tools": listed(tools) }))
         }
@@ -309,8 +314,8 @@ mod tests {
     struct Echo;
 
     impl crate::server::Handler for Echo {
-        fn tools(&self) -> Vec<Value> {
-            vec![json!({ "name": "echo", "inputSchema": { "type": "object" } }), json!({ "name": "quiet", "cliOnly": true, "inputSchema": { "type": "object" } })]
+        fn tools(&self, ppid: Option<u32>, _: Option<&str>) -> Vec<Value> {
+            vec![json!({ "name": "echo", "asked_by": ppid, "inputSchema": { "type": "object" } }), json!({ "name": "quiet", "cliOnly": true, "inputSchema": { "type": "object" } })]
         }
         fn instructions(&self) -> Vec<String> {
             vec!["Echo (echo): says it back.".into()]
@@ -367,7 +372,7 @@ mod tests {
         assert!(init["instructions"].as_str().unwrap().ends_with("\nEcho (echo): says it back."));
         handle(&bridge, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
         // The cli-only tool stays out of Claude's list, but the app still lists it for `wings tools` and a call still runs it.
-        assert_eq!(replies(2)[1]["result"]["tools"], json!([{ "name": "echo", "inputSchema": { "type": "object" } }]));
+        assert_eq!(replies(2)[1]["result"]["tools"], json!([{ "name": "echo", "asked_by": std::os::unix::process::parent_id(), "inputSchema": { "type": "object" } }]));
         assert_eq!(bridge.ask(json!({ "op": "list" }), Duration::from_secs(5)).unwrap()["tools"][1]["name"], "quiet");
         handle(&bridge, json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "quiet", "arguments": {} } }));
         assert_eq!(replies(3)[2]["result"]["content"][0]["text"], "quiet {}");

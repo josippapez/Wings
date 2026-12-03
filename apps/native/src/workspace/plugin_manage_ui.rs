@@ -225,7 +225,7 @@ pub(super) fn access_list(manifest: &Manifest) -> AnyElement {
                                 .py(px(2.0))
                                 .rounded(px(6.0))
                                 .bg(rgba(0xffffff0f))
-                                .when(!plain_items(title), |chip| chip.font_family("Menlo"))
+                                .when(!plain_items(title), |chip| chip.font_family(crate::fonts::MONO))
                                 .text_size(px(12.0))
                                 .child(item)
                         }),
@@ -864,7 +864,7 @@ impl Workspace {
             .px(px(16.0))
             .h(px(ROW_H))
             .cursor_pointer()
-            .hover(|style| style.bg(rgba(theme::hover())))
+            .hover(|style| crate::ui::material::hovered(style))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.manage.selected = Some(select.clone());
                 this.manage.removing = None;

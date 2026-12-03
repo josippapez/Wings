@@ -186,6 +186,25 @@ pub fn remote(on: bool) -> Node {
         .child(small(said))
 }
 
+/// The checklist card over the message box as Claude works through a task, or the note that there is none.
+pub fn checklist(on: bool) -> Node {
+    if !on {
+        return muted("Claude works through a task without a checklist.").prop("size", "small").key("checklist-off");
+    }
+    let line = |mark: &str, tone: &str, said: &str| row().prop("gap", "s").prop("align", "baseline").child(text(mark).prop("tone", tone).prop("size", "small")).child(text(said).prop("size", "small"));
+    card()
+        .prop("variant", "raised")
+        .key("checklist-on")
+        .child(text("1 of 3 done").prop("weight", "medium"))
+        .child(
+            stack()
+                .prop("gap", "none")
+                .child(line("✓", "success", "Find every place that applies a discount"))
+                .child(line("●", "info", "Writing tests for the rounding"))
+                .child(line("○", "muted", "Run the whole suite")),
+        )
+}
+
 /// A gauge filled to `percent`, amber for where Claude pauses and red for where a chat stops.
 pub fn limit(label: &str, percent: f64, stops: bool) -> Node {
     let levels = if stops { (percent as u32, percent as u32) } else { (percent as u32, 101) };

@@ -81,6 +81,25 @@ impl Workspace {
         )
     }
 
+    /// The 1px line on the docked sidebar's right edge, from the window's top to its bottom. It takes no pointer: it has
+    /// no id and no handlers.
+    pub(in crate::workspace) fn sidebar_edge_line(&self) -> Option<AnyElement> {
+        if !self.docked() && !self.side.slide.running {
+            return None;
+        }
+        let width = self.side.width;
+        let line = div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(px(1.0))
+            .left(px((width - 1.0).max(0.0)))
+            .bg(gpui::rgba(crate::ui::HAIRLINE));
+        Some(self.follow_slide("sidebar-edge-slide", line, move |line, share, _| {
+            line.left(px((width * share - 1.0).max(0.0)))
+        }))
+    }
+
     /// `element` moving with the docked sidebar while it slides: `animate` gets the share of its width the sidebar
     /// takes and the opacity of its contents, each frame. Just `element` when it isn't sliding.
     pub(in crate::workspace) fn follow_slide<E: IntoElement + 'static>(
@@ -245,7 +264,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_size(scale.px(11.0))
                     .text_color(rgb(theme::muted_foreground()))
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_older(cx)))
                     .children(ui::spot(|| "older".into()))
                     .child(crate::icons::disclosure("older", open, 12.0, theme::muted_foreground()))
@@ -266,7 +285,7 @@ impl Workspace {
         self.side.follow = Some(path.to_path_buf());
     }
 
-    /// Which of the list's children is the row of `path`, the current project's rows being one card.
+    /// Which of the list's children is the row of `path`, the current project's rows and sections being one card.
     fn list_row(&self, path: &Path, shown: Vec<usize>) -> Option<usize> {
         let shown = self.dragged_order(shown);
         let mut position = 0;
@@ -274,6 +293,9 @@ impl Workspace {
         let mut row = None;
         for item in self.sidebar_slots(&shown) {
             let card = matches!(&item, ListItem::Row(index) if self.current_project_group(*index));
+            if in_card && matches!(&item, ListItem::Sections(..)) {
+                continue;
+            }
             if card && in_card {
                 if matches!(&item, ListItem::Row(index) if self.projects[*index].path == path) {
                     row = Some(position - 1);
@@ -452,7 +474,7 @@ impl Workspace {
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
             .when(!active, |row| {
-                row.hover(|style| style.bg(rgba(theme::hover())))
+                row.hover(|style| crate::ui::material::hovered(style))
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let next = if *over {

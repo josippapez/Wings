@@ -354,6 +354,11 @@ pub fn rows_card(rows: impl IntoIterator<Item = Node>) -> Node {
 pub fn pill(children: impl IntoIterator<Item = Node>) -> Node {
     Node::new("Card").prop("variant", "pill").children(children)
 }
+/// A card sunk into the page, a well for what is typed, with its controls as raised chips inside. Needs a Wings that
+/// draws `variant: "well"` on a card; an older one draws a plain card.
+pub fn well(children: impl IntoIterator<Item = Node>) -> Node {
+    Node::new("Card").prop("variant", "well").children(children)
+}
 pub fn list() -> Node {
     Node::new("List")
 }

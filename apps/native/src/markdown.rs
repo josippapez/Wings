@@ -10,7 +10,7 @@ use gpui::{
     StrikethroughStyle, StyledText, UnderlineStyle, Window, div, hsla, prelude::*, px, rgb, rgba,
 };
 
-use crate::{terminal_view::DEFAULT_FONT_FAMILY, theme};
+use crate::{fonts::MONO, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -458,7 +458,7 @@ fn inline_with(id: impl Into<SharedString>, content: &Inline, open: Option<&Open
         let range = pair[0]..pair[1];
         let covers = |r: &Range<usize>| r.start <= range.start && range.end <= r.end;
         if content.styles.iter().any(|(r, mark)| matches!(mark, Style::Code) && covers(r)) {
-            monospace.push((range.clone(), SharedString::from(DEFAULT_FONT_FAMILY)));
+            monospace.push((range.clone(), SharedString::from(MONO)));
         }
         let mut style = HighlightStyle::default();
         for (_, mark) in content.styles.iter().filter(|(r, _)| covers(r)) {
@@ -565,7 +565,7 @@ fn block(id: &str, b: &Block, open: Option<&Opener>) -> AnyElement {
             .bg(rgba(0xffffff0d))
             .border_1()
             .border_color(rgba(theme::border()))
-            .font_family(DEFAULT_FONT_FAMILY)
+            .font_family(MONO)
             .text_size(px(12.0))
             .line_height(px(18.0))
             .child(code.clone())

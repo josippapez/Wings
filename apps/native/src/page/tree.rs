@@ -1204,6 +1204,8 @@ pub struct Confirm {
     pub title: Vec<Node>,
     pub body: Vec<Node>,
     pub actions: Vec<Node>,
+    /// `tone`: the colour the card's edge takes, as a permission prompt's warning.
+    pub tone: Option<Tone>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1244,6 +1246,8 @@ pub struct Card {
     pub raised: bool,
     /// `variant: "pill"`: a slim raised chip in the look of the selected tab, for a small readout or a button.
     pub pill: bool,
+    /// `variant: "well"`: sunk into the page, where you type, as a chat's message box is.
+    pub well: bool,
     /// `variant: "rows"`: each child a row, split from the one above by a hairline, as Wings' Settings groups its rows.
     pub rows: bool,
     /// `scroll: true`: in a column with too little room, as a floating panel over the page, the card shrinks to fit and
@@ -2421,6 +2425,7 @@ impl Walk {
                     title: slots.take("title"),
                     body: slots.take("body"),
                     actions: slots.take("actions"),
+                    tone,
                 })
             }
             "Badge" => Node::Badge(Badge {
@@ -2452,6 +2457,7 @@ impl Walk {
                 id,
                 raised: str_prop(&props, "variant") == Some("raised"),
                 pill: str_prop(&props, "variant") == Some("pill"),
+                well: str_prop(&props, "variant") == Some("well"),
                 rows: str_prop(&props, "variant") == Some("rows"),
                 scrolls: on("scroll"),
                 children: parts(children),

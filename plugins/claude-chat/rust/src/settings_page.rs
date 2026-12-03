@@ -228,7 +228,16 @@ fn new_chats() -> Node {
                 "Tools",
                 "When Claude gets its tools. At the start, it has every one with no search first, and each session starts with all their descriptions in its context, which can be tens of thousands of tokens. While they fit, it has them all at the start until they take a tenth of its context, and searches above that. As needed, it searches for the rarer ones. Applies to chats you start or open again.",
                 chips("Tools", &prefs::TOOL_LOADS, &tools, |load| drop(prefs::tools().set(load.to_owned()))),
-            )]
+            ), together([
+                setting_toggle(
+                    "Claude's checklist",
+                    "Claude can keep a checklist of a longer task, shown over the message box as it works through it. Newer models don't get it unless this is on. It takes about 3,000 tokens of context. Applies to chats you start or open again.",
+                    prefs::checklist().get(),
+                    |on| drop(prefs::checklist().set(on)),
+                )
+                .key("checklist"),
+                preview(settings_preview::checklist(prefs::checklist().get())),
+            ])]
             .into_iter()
             .chain(PROJECTS.with(|projects| per_project(&projects.borrow())))
             .collect::<Vec<_>>(),
@@ -458,7 +467,7 @@ mod tests {
     #[test]
     fn each_settings_page_shows_its_own_groups_and_no_args_shows_them_all() {
         let (chats, appearance, limits, claude) = (texts(Some("chats")), texts(Some("appearance")), texts(Some("limits")), texts(Some("claude")));
-        assert!(chats.contains("\"New chats\"") && chats.contains("Permission mode") && !chats.contains("Plan limit") && !chats.contains("Session preview"));
+        assert!(chats.contains("\"New chats\"") && chats.contains("Permission mode") && chats.contains("Claude's checklist") && !chats.contains("Plan limit") && !chats.contains("Session preview"));
         assert!(appearance.contains("Session preview") && appearance.contains("\"Output\"") && appearance.contains("Chat width") && !appearance.contains("Permission mode"));
         assert!(limits.contains("Plan limit") && limits.contains("Pause at") && !limits.contains("Chat width"));
         assert!(claude.contains("\"Remote Control\"") && claude.contains("\"Claude Code\"") && !claude.contains("Pause at"));
@@ -565,8 +574,8 @@ mod tests {
             ticks_seen += ticks;
             assert!(examples >= ticks, "a tick without its example: {row}");
         }
-        // The fold kinds, subagent reports, continue, pause, stop and Remote Control.
-        assert_eq!(ticks_seen, KINDS.len() + 5);
+        // The fold kinds, subagent reports, continue, pause, stop, Remote Control and the checklist.
+        assert_eq!(ticks_seen, KINDS.len() + 6);
         // Remote Control's example shows the lit (secondary) icon button only when it starts on.
         let json = |on| wings_plugin::ui::tree_json(settings_preview::remote(on)).to_string();
         assert!(json(true).contains("\"secondary\"") && !json(false).contains("\"secondary\""));
@@ -599,7 +608,7 @@ mod tests {
         let page = wings_plugin::ui::tree_json(stack().children(view()));
         let mut boxes = Vec::new();
         walk(&page, &mut boxes, "Checkbox");
-        assert_eq!(boxes.len(), KINDS.len() + 5);
+        assert_eq!(boxes.len(), KINDS.len() + 6);
         assert!(boxes.iter().all(|b| b["props"]["switch"] == true), "every boolean is a switch");
         let mut columns = Vec::new();
         walk(&page, &mut columns, "Stack");

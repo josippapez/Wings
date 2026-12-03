@@ -9,7 +9,6 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, Styled, Window, div, prelude::*, px,
 };
 
-use crate::theme;
 use crate::ui::{
     self,
     motion::{self, Transition},
@@ -113,7 +112,7 @@ impl Workspace {
             .left(px(left))
             .w(px(width))
             .h(px(TAB_HEIGHT))
-            .rounded(px(theme::RADIUS))
+            .rounded(px(super::tabs::TAB_RADIUS))
             .border_1()
             .children(ui::spot(|| "tab-highlight".into()));
         Some(highlight.into_any_element())

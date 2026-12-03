@@ -32,6 +32,7 @@ pub mod hover;
 pub mod hover_cue;
 pub mod launch;
 pub mod live;
+pub(crate) mod material;
 mod menu;
 pub mod motion;
 #[cfg(target_os = "macos")]
@@ -90,8 +91,8 @@ pub use tooltip::{hold_tooltips, tip, tooltip, tooltip_exit, tooltip_with};
 pub(crate) use tooltip::shown_in as tooltip_shown_in;
 
 use gpui::{
-    AnyElement, BoxShadow, Div, ElementId, Entity, FocusHandle, FontWeight, IntoElement,
-    MouseButton, Role, SharedString, Stateful, Toggled, anchored, deferred, div, hsla, point,
+    AnyElement, Div, ElementId, Entity, FocusHandle, FontWeight, IntoElement,
+    MouseButton, Role, SharedString, Stateful, Toggled, anchored, deferred, div,
     prelude::*, px, relative, rgb, rgba,
 };
 
@@ -114,11 +115,6 @@ const INPUT_BORDER: u32 = 0xffffff1a;
 const BACKDROP: u32 = 0x00000066;
 /// `--input` at 30%, the fill of a field or a select, and at 50% when pointed at.
 pub(crate) const INPUT_FILL: u32 = 0xffffff08;
-const INPUT_FILL_HOVER: u32 = 0xffffff0d;
-/// The dialog's `ring-1 ring-foreground/10`.
-fn dialog_ring() -> u32 {
-    theme::foreground() << 8 | 0x1a
-}
 
 /// shadcn's square button sizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,10 +197,9 @@ pub fn untipped_ghost_button(
         } else {
             theme::palette().muted_foreground
         }))
-        .when(pressed, |button| button.bg(rgba(theme::hover())))
+        .when(pressed, |button| material::row_here(button))
         .hover(|style| {
-            style
-                .bg(rgba(theme::hover()))
+            crate::ui::material::hovered(style)
                 .text_color(rgb(theme::palette().foreground))
         })
         .focus_visible(|style| style.border_color(rgb(theme::palette().foreground)))
@@ -247,9 +242,7 @@ pub fn input(field: Entity<TextField>) -> Div {
         .flex()
         .items_center()
         .rounded(px(theme::RADIUS))
-        .border_1()
-        .border_color(rgba(INPUT_BORDER))
-        .bg(rgba(INPUT_FILL))
+        .map(material::sunk)
         .text_size(px(14.0))
         .child(field)
 }
@@ -262,9 +255,8 @@ pub fn card(rows: impl IntoIterator<Item = AnyElement>) -> Div {
         .flex()
         .flex_col()
         .rounded(px(14.0))
-        .border_1()
-        .border_color(rgba(HAIRLINE))
-        .bg(rgba(0xffffff08))
+        // Settings' groups, on the dialog.
+        .map(|card| material::raised_card(card, Some(rgb(theme::palette().dialog))))
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
                 .when(index > 0, |row| {
@@ -369,9 +361,7 @@ pub fn dialog(
         .flex()
         .overflow_hidden()
         .rounded(px(14.0))
-        .border_1()
-        .border_color(rgba(dialog_ring()))
-        .bg(rgb(theme::palette().dialog))
+        .map(material::floating)
         .text_color(rgb(theme::palette().foreground))
         // Where it is, so a web page under the backdrop shows dimmed around it.
         .child(slots::cover(div().absolute().top_0().left_0().size_full()).rounded(14.0));
@@ -486,12 +476,9 @@ pub fn select_trigger_with(
         .pl(px(10.0))
         .pr(px(8.0))
         .rounded(px(theme::RADIUS))
-        .border_1()
-        .border_color(rgba(INPUT_BORDER))
-        .bg(rgba(INPUT_FILL))
+        .map(material::raised_hover)
         .cursor_pointer()
         .text_size(px(14.0))
-        .hover(|style| style.bg(rgba(INPUT_FILL_HOVER)))
         .focus_visible(|style| style.border_color(rgb(theme::palette().foreground)))
         .child(content)
         .child(icon(Icon::ChevronDown, 16.0, theme::palette().muted_foreground))
@@ -586,7 +573,7 @@ pub fn select_expander(
         .rounded(px(6.0))
         .cursor_pointer()
         .text_size(px(13.0))
-        .hover(|style| style.bg(rgba(theme::hover_strong())))
+        .hover(|style| crate::ui::material::hovered(style))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(pill.map(|pill| {
             div()
@@ -594,7 +581,7 @@ pub fn select_expander(
                 .px(px(8.0))
                 .py(px(1.0))
                 .rounded_full()
-                .bg(rgba(theme::hover_strong()))
+                .map(crate::ui::material::chip)
                 .text_size(px(11.0))
                 .text_color(rgb(muted))
                 .child(pill)
@@ -708,7 +695,7 @@ pub(crate) fn select_row(
         .rounded(px(6.0))
         .cursor_pointer()
         .text_size(px(13.0))
-        .hover(|style| style.bg(rgba(theme::hover_strong())))
+        .hover(|style| crate::ui::material::hovered(style))
         // A label wider than the menu, like a Cyclops project's name and client, ends in an ellipsis inside it.
         .child(div().flex_1().min_w_0().truncate().child(content))
         .when(selected, |item| {
@@ -727,16 +714,7 @@ pub fn select_menu(items: impl IntoIterator<Item = AnyElement>) -> Div {
         .flex()
         .flex_col()
         .rounded(px(10.0))
-        .border_1()
-        .border_color(rgba(theme::hairline_strong()))
-        .bg(rgb(theme::palette().dialog))
-        .shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.4),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(24.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
+        .map(material::floating)
         .children(items)
 }
 

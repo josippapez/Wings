@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn the_opening_says_the_chat_shows_held_messages() {
-        assert!(Session::opening(None, None, None).lines().map(sent).any(|line| line["request"] == json!({ "subtype": "set_peer_delivery", "shows_held_messages": true })));
+        assert!(Session::opening(None, None, None, false).lines().map(sent).any(|line| line["request"] == json!({ "subtype": "set_peer_delivery", "shows_held_messages": true })));
     }
 
     #[test]

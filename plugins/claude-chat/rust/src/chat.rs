@@ -576,7 +576,7 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
         false => host::projects().await.unwrap_or_default(),
     };
     let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
-    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
+    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get()) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
     // A chat opened with a prompt sends it with its start, as your first message, since a page may write later only on a click or a key.
     let opening = opening + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // In Wings' terminal server, so the turn goes on while Wings restarts or updates, and this tab takes it over after.

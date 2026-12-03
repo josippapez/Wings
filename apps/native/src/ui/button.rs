@@ -6,7 +6,7 @@ use gpui::{
     rgb, rgba,
 };
 
-use super::INPUT_BORDER;
+use super::{INPUT_BORDER, material};
 use crate::theme;
 
 /// The `variant` of both a button and a badge.
@@ -65,11 +65,7 @@ pub fn button(
         .px(px(10.0))
         .rounded(px(theme::RADIUS))
         .border_1()
-        .border_color(rgba(if variant == Variant::Outline {
-            INPUT_BORDER
-        } else {
-            0
-        }))
+        .border_color(rgba(0))
         .bg(rgba(bg))
         .text_color(rgb(fg))
         .text_size(px(14.0))
@@ -83,12 +79,19 @@ pub fn button(
             })
         })
         .when(!disabled, |button| {
-            button
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .hover(|style| style.bg(rgba(hover)))
+            button.focusable().tab_stop(true).cursor_pointer()
         })
+        // Raised variants lift and sink instead of changing fill; a disabled one keeps the look and loses the press.
+        .map(|button| match variant {
+            Variant::Default => material::solid_hover(button, theme::palette().foreground),
+            Variant::Secondary | Variant::Outline => material::raised_hover(button),
+            Variant::Destructive => material::tinted_hover(button, theme::palette().danger),
+            Variant::Ghost | Variant::Link => {
+                button.when(!disabled, |button| button.hover(|style| style.bg(rgba(hover))))
+            }
+        })
+        // The tint's text mixes toward the accent, the solid's is dark on it.
+        .when(variant == Variant::Default, |button| button.text_color(rgb(fg)))
         .child(content)
 }
 
@@ -125,10 +128,12 @@ pub fn chip(
         .gap(px(4.0))
         .px(px(10.0))
         .rounded(px(8.0))
-        .border_1()
-        .border_color(rgba(0))
-        .when(pressed, |chip| chip.bg(rgba(theme::hover())))
         .text_color(rgb(theme::palette().foreground))
+        .map(|chip| if pressed {
+            material::tinted(chip, theme::palette().info)
+        } else {
+            material::raised(chip)
+        })
         .text_size(px(12.8))
         .font_weight(gpui::FontWeight::MEDIUM)
         .whitespace_nowrap()
@@ -140,10 +145,7 @@ pub fn chip(
             })
         })
         .when(!disabled, |chip| {
-            chip.focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .hover(|style| style.bg(rgba(theme::hover())))
+            chip.focusable().tab_stop(true).cursor_pointer().hover(|style| style.shadow(material::lifted())).active(material::pressed)
         })
         .child(div().min_w_0().truncate().child(content))
 }
@@ -159,7 +161,7 @@ pub fn badge(variant: Variant, tone: Option<u32>, small: bool, content: impl Int
         // A secondary badge is the same pill as a secondary button, and a default one the filled pill.
         (None, _) => (fg, bg, 0),
     };
-    div()
+    let chip = div()
         .h(px(if small { 18.0 } else { 20.0 }))
         .flex_none()
         .flex()
@@ -177,5 +179,10 @@ pub fn badge(variant: Variant, tone: Option<u32>, small: bool, content: impl Int
         .font_weight(gpui::FontWeight::MEDIUM)
         .whitespace_nowrap()
         // Words wider than a pill that is made narrower end in an ellipsis, rather than clipped on both sides.
-        .child(div().min_w_0().truncate().child(content))
+        .child(div().min_w_0().truncate().child(content));
+    // A status in a colour is the raised fill with that colour over it.
+    match (tone, variant) {
+        (Some(_), Variant::Outline) | (None, _) => chip,
+        (Some(tone), _) => material::tinted(chip, tone),
+    }
 }

@@ -726,6 +726,7 @@ mod tests {
             worktree_include: None,
             worktree_setup: None,
             claude_account: account.map(String::from),
+            always_load: None,
         }
     }
 

@@ -71,7 +71,7 @@ use super::{
     runtime::{Event, Message, PageRuntime},
     tree::{self, Align, Gap, Justify, Level, Node, TextSize, Tone, Tree, Weight, plain_text},
 };
-use crate::{terminal_view::DEFAULT_FONT_FAMILY, theme, ui, ui::behaviors::EscapeExt};
+use crate::{fonts::MONO, theme, ui, ui::behaviors::EscapeExt};
 
 /// What the page thread has sent that the view hasn't taken yet: only the newest tree matters, so a page that
 /// renders faster than the window can draw never builds up a backlog.
@@ -620,6 +620,7 @@ impl Render for PageView {
                 })
             })
             .text_color(rgb(theme::palette().foreground))
+            .font_family(crate::fonts::SANS)
             .text_size(px(13.0))
             // plugin-ui.css's body line height, so rows come out as tall as the desktop's.
             .line_height(relative(1.45))

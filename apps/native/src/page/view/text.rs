@@ -55,7 +55,7 @@ impl PageView {
             .when(text.clamp, three_lines)
             // In a page with no layers over it (a dialog), GPUI shows it as the pointer comes onto the stack.
             .when_some(hovers.clone().filter(|_| !self.spin_in_layer.get()), |el, (_, group)| el.opacity(0.0).group_hover(group, |style| style.opacity(1.0)))
-            .when(text.mono, |el| el.font_family(DEFAULT_FONT_FAMILY))
+            .when(text.mono, |el| el.font_family(MONO))
             .map(|el| match text.size {
                 TextSize::Normal => el,
                 TextSize::Small => el.text_size(px(scaled(12.0))),

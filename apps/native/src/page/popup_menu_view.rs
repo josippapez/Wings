@@ -124,9 +124,6 @@ impl PageView {
     }
 }
 
-/// The desktop's `--accent` under the item you point at, as `ui::menu` draws it.
-const ACCENT: u32 = 0xffffff14;
-
 impl PageView {
     /// A `PopupMenu`: its items in the look of a `Menu`'s list, over the page at the point the page gave, moved in to
     /// stay in the window. A click on an item sends its `onClick` and the page then leaves the menu out; Escape and a
@@ -170,7 +167,9 @@ impl PageView {
             Some(match item.on_click.clone() {
                 Some(handler) if !item.disabled => row
                     .cursor_pointer()
-                    .hover(move |style| style.bg(rgba(if destructive { theme::palette().danger << 8 | 0x33 } else { ACCENT })))
+                    .hover(move |style| {
+                        if destructive { style.bg(rgba(theme::palette().danger << 8 | 0x33)) } else { crate::ui::material::hovered(style) }
+                    })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         cx.stop_propagation();
                         view.act(&handler, None);

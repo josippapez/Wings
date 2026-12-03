@@ -4,11 +4,14 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, Div, ElementId, InteractiveElement, ParentElement, Role, Stateful, Styled, Toggled, div,
-    prelude::*, px, rgb, rgba,
+    BoxShadow, Animation, AnimationExt, Div, ElementId, InteractiveElement, ParentElement, Role, Stateful, Styled, Toggled, div,
+    hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
 };
 
-use crate::{theme, ui::motion};
+use crate::{
+    theme,
+    ui::{material, motion},
+};
 
 /// Tailwind's `transition` time, which shadcn's switch takes.
 const FLIP: Duration = Duration::from_millis(150);
@@ -24,7 +27,12 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .children(super::spot(|| format!("switch-knob:{id}")))
         .size(px(16.0))
         .rounded_full()
-        .bg(rgb(if on { 0x17151a } else { theme::palette().foreground }));
+        // A light knob that sits above its track, whatever the track's colour.
+        .bg(linear_gradient(180.0, linear_color_stop(rgb(0xf4f4f6), 0.0), linear_color_stop(rgb(0xcfcfd5), 1.0)))
+        .shadow(vec![
+            BoxShadow { color: hsla(0.0, 0.0, 0.0, 0.35), offset: point(px(0.0), px(1.0)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+            BoxShadow { color: hsla(0.0, 0.0, 0.0, 0.12), offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(0.5), inset: false },
+        ]);
     // A new animation each flip, from where the knob was; GPUI draws its end at once under Reduce motion.
     let knob = match flipped {
         0 => knob.ml(px(to)).into_any_element(),
@@ -50,8 +58,16 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .border_1()
         .border_color(rgba(0))
         .cursor_pointer()
-        // Off, `dark:bg-input/80`.
-        .bg(rgba(if on { theme::palette().foreground << 8 | 0xff } else { 0xffffff14 }))
+        // A sunk track, filled with the info colour while on.
+        .map(|track| {
+            if on {
+                track
+                    .bg(rgb(theme::palette().info))
+                    .shadow(vec![BoxShadow { color: hsla(0.0, 0.0, 0.0, 0.3), offset: point(px(0.0), px(1.0)), blur_radius: px(2.0), spread_radius: px(0.0), inset: true }])
+            } else {
+                material::sunk(track)
+            }
+        })
         .child(knob)
 }
 

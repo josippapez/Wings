@@ -28,7 +28,7 @@ fn two_panes_share_one_line_with_no_gutter() {
 }
 
 #[test]
-fn the_panes_and_a_tab_page_sit_in_the_same_rounded_card() {
+fn the_panes_and_a_tab_page_fill_the_same_flat_area() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(700.0))), |_| {});
     window.draw();
     let panes = window.read(|w, _| w.area.expect("the pane area is measured"));
@@ -43,30 +43,25 @@ fn the_panes_and_a_tab_page_sit_in_the_same_rounded_card() {
     assert_eq!(card, around);
     assert_eq!(panes, card, "the panes fill their card");
     let bar = ui::spot_at("project-bar").expect("the project bar");
-    assert!(card.left() >= bar.left() + px(8.0) && card.right() <= bar.right() - px(8.0), "an inset card: {card:?} under {bar:?}");
+    assert!(card.left() == bar.left() && card.right() == bar.right() && card.top() >= bar.bottom(), "flat, edge to edge under the bar: {card:?} under {bar:?}");
 }
 
-/// Only the panes at the corners of the card are round there, and a terminal's ground with them: gpui clips to a
-/// rectangle, so a square one ran past the card's corner.
+/// The panes run flat to the window frame: none is round at the area's corners, whatever the splits.
 #[test]
-fn a_pane_is_round_where_it_is_at_the_cards_corner() {
+fn no_pane_is_round_at_the_areas_corner() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(700.0))), |_| {});
     window.draw();
     let round = |window: &gpui::TestAppWindow<super::Workspace>, pane: usize| {
         window.read(|w, cx| w.panes[&pane].view.as_ref().unwrap().read(cx).bottom_radii())
     };
-    assert_eq!(round(&window, 0), (13.0, 13.0), "the only pane");
+    assert_eq!(round(&window, 0), (0.0, 0.0), "the only pane");
     window.update(|w, window, cx| w.split(Dir::Row, window, cx));
     window.draw();
     let right = window.read(|w, _| w.terminals[0].focused);
-    assert_eq!((round(&window, 0), round(&window, right)), ((13.0, 0.0), (0.0, 13.0)));
-    window.update(|w, window, cx| w.split(Dir::Column, window, cx));
-    window.draw();
-    let below = window.read(|w, _| w.terminals[0].focused);
-    assert_eq!((round(&window, right), round(&window, below)), ((0.0, 0.0), (0.0, 13.0)));
+    assert_eq!((round(&window, 0), round(&window, right)), ((0.0, 0.0), (0.0, 0.0)));
     window.update(|w, window, cx| w.toggle_zoom(right, window, cx));
     window.draw();
-    assert_eq!(round(&window, right), (13.0, 13.0), "zoomed, it has the card to itself");
+    assert_eq!(round(&window, right), (0.0, 0.0), "zoomed, it has the area to itself");
 }
 
 #[test]

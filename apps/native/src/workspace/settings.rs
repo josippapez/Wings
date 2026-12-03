@@ -213,7 +213,7 @@ impl Default for Prefs {
             app_data_asked: false,
             official_plugins_asked: false,
             theme: theme::Theme::Wings,
-            transparent: true,
+            transparent: false,
         }
     }
 }
@@ -1654,7 +1654,7 @@ impl Workspace {
             nav_item(
                 SharedString::from(format!("settings-{}", item.label())),
                 item.label(),
-                icon(item.icon(), 16.0, theme::muted_foreground()),
+                icon(item.icon(), 16.0, if *section == item { theme::info() } else { theme::muted_foreground() }),
                 *section == item,
                 compact,
             )
@@ -1687,14 +1687,16 @@ impl Workspace {
         let mut plugin_nav: Vec<AnyElement> = Vec::new();
         for (id, name, own, pages) in plugin_settings {
             // The plugin's own icon, as the plugin manager and its tabs show it, else the puzzle piece.
-            let glyph = |named: &str| plugin_glyph(named, own.as_deref(), 16.0, theme::muted_foreground());
+            let glyph = |named: &str, selected: bool| {
+                plugin_glyph(named, own.as_deref(), 16.0, if selected { theme::info() } else { theme::muted_foreground() })
+            };
             if pages.is_empty() {
                 let id = id.clone();
                 plugin_nav.push(
                     nav_item(
                         SharedString::from(format!("plugin-settings-{id}")),
                         name,
-                        glyph(""),
+                        glyph("", section.plugin() == Some(id.as_str())),
                         section.plugin() == Some(id.as_str()),
                         compact,
                     )
@@ -1719,7 +1721,7 @@ impl Workspace {
                     nav_item(
                         SharedString::from(format!("plugin-settings-{id}")),
                         name.clone(),
-                        glyph(""),
+                        glyph("", false),
                         false,
                         false,
                     )
@@ -1734,7 +1736,7 @@ impl Workspace {
                 let row = nav_item(
                         SharedString::from(format!("plugin-settings-{id}-{sub}")),
                         if compact { format!("{name}: {}", page.title) } else { page.title.clone() },
-                        glyph(&page.icon),
+                        glyph(&page.icon, shown.as_deref() == Some(page.id.as_str())),
                         shown.as_deref() == Some(page.id.as_str()),
                         compact,
                     )
@@ -2000,13 +2002,13 @@ fn nav_item(
         .cursor_pointer()
         .text_size(px(13.0))
         .font_weight(FontWeight::MEDIUM)
-        // The desktop's section trigger: muted, and bright on `bg-white/[0.07]` when chosen.
+        // Muted with a faint fill when pointed at; the chosen page is a raised row.
         .when(selected, |item| {
-            item.bg(rgba(0xffffff12)).text_color(rgb(theme::foreground()))
+            ui::material::raised(item).text_color(rgb(theme::foreground()))
         })
         .when(!selected, |item| {
             item.text_color(rgb(theme::muted_foreground()))
-                .hover(|style| style.text_color(rgb(theme::foreground())))
+                .hover(|style| crate::ui::material::hovered(style).text_color(rgb(theme::foreground())))
         })
         .child(glyph)
         .children(ui::spot(|| format!("settings-nav:{label}")))

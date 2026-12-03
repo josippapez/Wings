@@ -233,25 +233,30 @@ impl Workspace {
                             rows.push(self.sidebar_row(next, cx));
                         }
                     }
-                    // The same raised chip as the selected tab, so the two say "you are here" alike. While it slides from
+                    // Its chats, issues and pull requests sit in the card too.
+                    if let Some(ListItem::Sections(..)) = slots.peek()
+                        && let Some(ListItem::Sections(project, groups)) = slots.next()
+                    {
+                        rows.push(self.project_sections(project, groups, cx));
+                    }
+                    // A raised card under the project's rows. While it slides from
                     // the project shown before (`sidebar::highlight`), a view under the sidebar draws it.
                     let now = cx.background_executor().now();
                     let sliding = self.docked() && self.side.highlight.borrow().hides(now);
                     let card = div()
                         .relative().flex_none().flex().flex_col().gap(px(1.0))
                         .rounded(px(theme::RADIUS))
+                        .when(!sliding, |card| {
+                            // A layer of its own, so the card's border doesn't move its rows by a point.
+                            card.child(ui::material::raised_card(
+                                div().absolute().top_0().left_0().size_full().rounded(px(theme::RADIUS)),
+                                Some(gpui::rgba(theme::glass())),
+                            ))
+                        })
                         .children(ui::spot(|| "current-project-card".into()))
                         .children(self.card_recorder())
                         .children(rows);
-                    elements.push(if sliding {
-                        card.into_any_element()
-                    } else {
-                        super::tabs::raised(card)
-                            .child(div().absolute().top_0().left_0().size_full()
-                                .rounded(px(theme::RADIUS))
-                                .border_1().border_color(rgba(theme::hairline_strong())))
-                            .into_any_element()
-                    });
+                    elements.push(card.into_any_element());
                 }
                 ListItem::Row(index) => elements.push(self.sidebar_row(index, cx)),
                 ListItem::Sections(project, groups) => elements.push(self.project_sections(project, groups, cx)),
@@ -453,9 +458,9 @@ impl Workspace {
                     .cursor_pointer()
                     .text_size(scale.px(11.0))
                     .text_color(rgb(theme::muted_foreground()))
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .focusable()
-                    .focus_visible(|style| style.bg(rgba(theme::hover())))
+                    .focus_visible(|style| crate::ui::material::hovered(style))
                     .on_click(toggle)
                     .children(ui::spot({
                         let key = group.key.clone();
@@ -489,8 +494,7 @@ impl Workspace {
                         .text_size(scale.px(11.0))
                         .text_color(rgb(theme::muted_foreground()))
                         .hover(|style| {
-                            style
-                                .bg(rgba(theme::hover()))
+                            crate::ui::material::hovered(style)
                                 .text_color(rgb(theme::foreground()))
                         })
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -529,8 +533,7 @@ impl Workspace {
                         .text_size(scale.px(12.5))
                         .text_color(rgb(theme::muted_foreground()))
                         .hover(|style| {
-                            style
-                                .bg(rgba(theme::hover()))
+                            crate::ui::material::hovered(style)
                                 .text_color(rgb(theme::foreground()))
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -686,9 +689,9 @@ impl Workspace {
                     .when(depth > 0, |row| row.pl(px(guide)))
                     .rounded(px(6.0))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgba(theme::hover())))
+                    .hover(|style| crate::ui::material::hovered(style))
                     .focusable()
-                    .focus_visible(|style| style.bg(rgba(theme::hover())))
+                    .focus_visible(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let new_tab = event.modifiers().secondary(cx);
                         this.open_section_view(

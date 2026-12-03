@@ -243,6 +243,27 @@ impl Projects {
         store.update_worktree_settings(&id, include, setup)
     }
 
+    /// The tools chosen to load at the start of the sessions of the project in folder `project` (a worktree follows its
+    /// project), or `None` for the default ones.
+    pub fn always_load(&self, project: &str) -> Option<Vec<String>> {
+        let store = self.store.lock().unwrap();
+        let id = store.spaces.iter().find(|space| space.path == project)?.id.clone();
+        spaces::settings_owner_in(&store.spaces, &id)?.always_load.clone()
+    }
+
+    /// Whether any project chose its tools, so a list for a session has something to look up.
+    pub fn any_always_load(&self) -> bool {
+        self.store.lock().unwrap().spaces.iter().any(|space| space.always_load.is_some())
+    }
+
+    /// Chooses the tools Claude Code loads at the start of the sessions of the project in folder `project`, or with
+    /// `None` goes back to the default ones.
+    pub fn set_always_load(&self, project: &str, tools: Option<Vec<String>>) -> Result<(), String> {
+        let mut store = self.store.lock().unwrap();
+        let id = self.id_of(&mut store, project, true);
+        store.set_always_load(&id, tools)
+    }
+
     /// The setup line waiting for the first pane in the worktree `project`, which now has it.
     pub fn take_setup(&self, project: &Path) -> Option<String> {
         self.setup.lock().unwrap().remove(project)

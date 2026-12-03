@@ -797,8 +797,7 @@ impl Viewer {
                     .role(Role::Button)
                     .aria_label(SharedString::from(format!("Show {label}")))
                     .hover(|style| {
-                        style
-                            .bg(rgba(theme::hover()))
+                        crate::ui::material::hovered(style)
                             .text_color(rgb(theme::foreground()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.open_fold(file, fold, cx)))
@@ -853,7 +852,7 @@ impl Viewer {
             .w_full()
             .flex()
             .text_size(px(13.0))
-            .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+            .font_family(crate::fonts::MONO)
             .when(!self.wrap, |row| row.h(px(ROW)).whitespace_nowrap())
             .child(self.split_half(left))
             .child(div().w(px(1.0)).flex_none().bg(rgba(ui::HAIRLINE)))
@@ -935,7 +934,7 @@ impl Viewer {
             .w_full()
             .flex()
             .text_size(px(13.0))
-            .font_family(crate::terminal_view::DEFAULT_FONT_FAMILY)
+            .font_family(crate::fonts::MONO)
             .when(!self.wrap, |row| row.h(px(ROW)).whitespace_nowrap())
             .bg(rgba(bg))
             .text_color(rgb(color))
@@ -1104,8 +1103,8 @@ impl Viewer {
             .cursor_pointer()
             .text_size(px(13.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .when(self.stack.scopes_open, |picker| picker.bg(rgba(theme::hover())))
-            .hover(|style| style.bg(rgba(theme::hover())))
+            .when(self.stack.scopes_open, |picker| crate::ui::material::row_here(picker))
+            .hover(|style| crate::ui::material::hovered(style))
             .child(
                 canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
                     .absolute()

@@ -158,9 +158,9 @@ pub(in super::super) fn three_lines<E: Styled>(el: E) -> E {
 /// The font a page's text is drawn in.
 pub(super) fn page_font(weight: FontWeight, mono: bool, cx: &gpui::App) -> gpui::FontId {
     let family = if mono {
-        DEFAULT_FONT_FAMILY
+        MONO
     } else {
-        ".SystemUIFont"
+        crate::fonts::SANS
     };
     cx.text_system().resolve_font(&gpui::Font {
         weight,

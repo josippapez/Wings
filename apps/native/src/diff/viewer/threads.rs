@@ -101,8 +101,8 @@ impl Viewer {
                     .role(Role::ListBoxOption)
                     .aria_label(SharedString::from(format!("Discussion, {count} comments")))
                     .aria_selected(open)
-                    .bg(rgba(if open { 0xffffff14 } else { 0 }))
-                    .when(!open, |row| row.hover(|style| style.bg(rgba(theme::hover()))))
+                    .when(open, crate::ui::material::row_selected)
+                    .when(!open, |row| row.hover(|style| crate::ui::material::hovered(style)))
                     .children(ui::spot(|| "diff-discussion".into()))
                     .child(icon(Icon::MessageSquare, 12.0, theme::muted_foreground()))
                     .child(
@@ -228,7 +228,7 @@ impl Viewer {
                     .rounded_full()
                     .border_1()
                     .border_color(rgba(theme::border()))
-                    .bg(rgba(theme::hover()))
+                    .map(crate::ui::material::chip)
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(theme::muted_foreground()))
@@ -317,8 +317,7 @@ impl Viewer {
                         .focusable()
                         .tab_stop(true)
                         .hover(|style| {
-                            style
-                                .bg(rgba(theme::hover()))
+                            crate::ui::material::hovered(style)
                                 .text_color(rgb(theme::foreground()))
                         })
                         .focus_visible(|style| style.border_color(rgb(theme::foreground())))

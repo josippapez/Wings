@@ -854,14 +854,14 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
     let (drawn, reworded) = if own { crate::mods_view::message(c, at, item) } else { (None, None) };
     let said_now = |said: &str| reworded.clone().unwrap_or_else(|| said.to_owned());
     let node = match item {
-        Item::User(_) if drawn.is_some() => bubble(card().maybe(drawn), rewind()),
+        Item::User(_) if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
         Item::User(said) => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));
-            bubble(card().child(message_text(at, &reworded.clone().unwrap_or_else(|| typed.to_owned()), c)).maybe(note), rewind())
+            bubble(card().prop("variant", "raised").child(message_text(at, &reworded.clone().unwrap_or_else(|| typed.to_owned()), c)).maybe(note), rewind())
         }
         Item::UserImages(said, pictures) => {
-            let card = card().maybe(thumbs(pictures, "Attached picture"));
+            let card = card().prop("variant", "raised").maybe(thumbs(pictures, "Attached picture"));
             bubble(if said.is_empty() { card } else { card.child(message_text(at, said, c)) }, rewind())
         }
         Item::Images(pictures) => thumbs(pictures, "Picture").unwrap_or_else(stack),
@@ -965,6 +965,8 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
         None => disclosure(said, rows),
     };
     let fold = fold.prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
+    // Opened, the run's calls are one raised card.
+    let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
     // A shut run shows the pictures its reads gave back under its line when File reads is on, in call order: opened, each
     // shows under its own call instead.
     let pictures: Vec<String> = tools.iter().filter(|tool| tool.name == "Read" && c.opens.get(Kind::Read)).flat_map(|tool| tool.images.iter().cloned()).collect();
@@ -1372,6 +1374,8 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
             .chain(edit)
             .chain(always),
     )
+    // A permission prompt's edge is the warning colour.
+    .prop("tone", "warn")
 }
 
 /// Lucide's `circle` and `square` outlines (the same 18-point size in a 24-point box), with the dot a picked round mark
@@ -1586,7 +1590,7 @@ fn composer(c: &Chat) -> Node {
             .key("tab")
     });
     // As big and as round as the send button, so the row's ends match.
-    let attach = button("", "ghost", false, chat::attach)
+    let attach = button("", "secondary", false, chat::attach)
         .prop("size", "icon-sm")
         .prop("round", true)
         .prop("label", "Attach images")
@@ -1605,7 +1609,7 @@ fn composer(c: &Chat) -> Node {
     // that the arrows move through and Enter picks from, as a combobox's. Keyed, so the field stays the same one as the
     // list comes and goes, and keeps the keyboard.
     let field = stack().prop("gap", "s").key("message").child(field.prop("grow", true).key("field")).maybe(suggestions(c));
-    let message_box = card().prop("variant", "raised").maybe(keep_notes(c)).maybe(review_chips(c)).maybe(pasted(c)).child(field).child(controls);
+    let message_box = card().prop("variant", "well").maybe(keep_notes(c)).maybe(review_chips(c)).maybe(pasted(c)).child(field).child(controls);
     // Reading an older part, the conversation ends at the bar in a line of text cut through: a hairline makes it an edge, and the
     // button over the message box has room round it.
     let older = c.until.is_some();
