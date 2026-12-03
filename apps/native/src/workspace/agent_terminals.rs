@@ -14,8 +14,8 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString,
-    StyleRefinement, Window, canvas, div, prelude::*, px, rgb, rgba,
-};
+    StyleRefinement, Window, canvas, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, icon},

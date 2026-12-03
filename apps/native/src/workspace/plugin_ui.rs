@@ -13,8 +13,8 @@ use gpui::{
     AnyElement, Bounds, BoxShadow, Context, ElementId, Entity, FocusHandle, FontWeight,
     ClickEvent, HoverListenerMode, IntoElement, MouseButton, MouseDownEvent, Pixels, Render, Role,
     SharedString, Subscription, Task, Window, canvas, div,
-    hsla, point, prelude::*, px, relative, rgb, rgba,
-};
+    hsla, point, prelude::*, px, relative, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, plugin_glyph},
@@ -38,7 +38,9 @@ use super::{Workspace, plugin_env::ACTION_TIMEOUT};
 const INLINE_BUTTONS: usize = 3;
 
 /// The desktop's `--popover`, the card's colour.
-const CARD: u32 = 0x201d23;
+fn card() -> u32 {
+    if theme::is_light() { theme::dialog() } else { 0x201d23 }
+}
 /// A pane's status strip: fixed, so an update never changes the terminal's rows. Only the strip appearing or going away
 /// does (`STATUS_STRIP_HEIGHT`).
 pub(super) const STRIP_HEIGHT: f32 = 22.0;
@@ -261,7 +263,7 @@ impl Workspace {
             .gap(px(12.0))
             .rounded(px(12.0))
             // The desktop's card is 95% over a blur; without the blur the text behind would show through, so it's solid.
-            .bg(rgb(CARD))
+            .bg(rgb(card()))
             .border_1()
             .border_color(rgba(HAIRLINE))
             .shadow(vec![BoxShadow {
@@ -1595,7 +1597,7 @@ impl Render for RowsTip {
                     .rounded(px(12.0))
                     .border_1()
                     .border_color(rgba(HAIRLINE))
-                    .bg(rgb(CARD))
+                    .bg(rgb(card()))
                     .text_size(px(12.0))
                     .text_color(rgb(theme::foreground()))
                     .child(rows_grid(&rows, false))

@@ -6,8 +6,8 @@ use std::ops::Range;
 use gpui::{
     AnyElement, Bounds, Context, ElementId, FontStyle, FontWeight, StrikethroughStyle, HighlightStyle, InteractiveText, IntoElement, Pixels, Point,
     SharedString, StyledText, TextLayout, UnderlineStyle, canvas, div, fill, hsla, point, prelude::*, px, relative, rgb,
-    rgba,
-};
+    };
+use crate::theme::rgba;
 
 use super::{
     PageView,

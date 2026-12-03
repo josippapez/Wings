@@ -14,7 +14,10 @@ use gpui::{
 use std::{rc::Rc, time::Duration};
 
 /// The card's `bg-[#1d1b22]`.
-pub(super) const CARD: u32 = 0x1d1b22;
+/// A comment's card: a step above the page.
+pub(super) fn card() -> u32 {
+    if theme::is_light() { theme::dialog() } else { 0x1d1b22 }
+}
 
 /// An open reply box: what's typed, and while the plugin posts it, nothing more can be.
 pub(super) struct ReplyBox {
@@ -158,7 +161,7 @@ impl Viewer {
             .rounded(px(12.0))
             .border_1()
             .border_color(rgba(ui::HAIRLINE))
-            .bg(rgb(CARD))
+            .bg(rgb(card()))
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.25),
                 offset: point(px(0.0), px(6.0)),

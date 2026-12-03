@@ -23,8 +23,8 @@ use std::{
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, Render, Role, ScrollHandle, SharedString,
-    Subscription, Task, Window, canvas, div, prelude::*, px, rgb, rgba,
-};
+    Subscription, Task, Window, canvas, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use wings_spaces::project_info::{
     Info, Item, MAX_BLOCKS, MAX_SECTIONS, Op, Place, Store, dir_name,
 };

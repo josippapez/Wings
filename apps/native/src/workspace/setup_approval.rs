@@ -6,7 +6,8 @@
 use crate::workspace::NotifyWorkspace;
 use std::{sync::mpsc, time::Duration};
 
-use gpui::{AnyElement, Context, KeyDownEvent, Task, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, KeyDownEvent, Task, div, prelude::*, px, rgb};
+use crate::theme::rgba;
 use wings_connect::panes::SETUP_APPROVAL_WAIT;
 
 use crate::{

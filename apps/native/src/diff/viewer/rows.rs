@@ -123,7 +123,7 @@ impl Viewer {
             let span = spans.get(spans.partition_point(|span| span.end <= cut[0]));
             let marked = changed.iter().any(|words| words.start <= cut[0] && cut[1] <= words.end);
             let style = HighlightStyle {
-                color: span.map(|span| rgb(if marked { on_mark(span.color) } else { span.color }).into()),
+                color: span.map(|span| rgb(highlight::drawn(if marked { on_mark(span.color) } else { span.color })).into()),
                 font_style: span.filter(|span| span.italic).map(|_| gpui::FontStyle::Italic),
                 background_color: marked.then(|| rgba(ground).into()),
                 ..HighlightStyle::default()
@@ -140,7 +140,7 @@ impl Viewer {
             }
         );
         let text = StyledText::new(text).with_highlights(highlights.collect::<Vec<_>>());
-        let code = div().text_color(rgb(highlight::FOREGROUND));
+        let code = div().text_color(rgb(highlight::foreground()));
         if self.wrap {
             code.flex_1().min_w_0().pr(px(12.0)).child(text)
         } else {

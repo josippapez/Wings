@@ -3,8 +3,8 @@
 
 use gpui::{
     Div, ElementId, IntoElement, MouseButton, Role, SharedString, Stateful, div, prelude::*, px,
-    rgb, rgba,
-};
+    rgb, };
+use crate::theme::rgba;
 
 use super::{INPUT_BORDER, material};
 use crate::theme;
@@ -21,13 +21,11 @@ pub enum Variant {
     Link,
 }
 
-/// `--wings-primary-fg`: the dark text on the light filled button.
-const PRIMARY_FG: u32 = 0x17151a;
 
 /// A variant's text colour, background and hover background, as plugin-ui.css sets them.
 fn colors(variant: Variant) -> (u32, u32, u32) {
     match variant {
-        Variant::Default => (PRIMARY_FG, theme::palette().foreground << 8 | 0xff, 0xece9e4cc),
+        Variant::Default => (theme::on_foreground(), theme::palette().foreground << 8 | 0xff, theme::palette().foreground << 8 | 0xcc),
         Variant::Secondary => (theme::palette().foreground, 0xffffff14, 0xffffff1d),
         Variant::Outline => (theme::palette().foreground, theme::hover(), theme::hover_strong()),
         Variant::Ghost => (theme::palette().foreground, 0, 0xffffff08),

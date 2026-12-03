@@ -5,8 +5,8 @@ use std::rc::Rc;
 use crate::{theme, ui};
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, IntoElement, Role, div, prelude::*, px, relative,
-    rgb, rgba,
-};
+    rgb, };
+use crate::theme::rgba;
 
 /// A lanes board with more lanes than this draws them a window at a time: each lane is a row of cells of cards.
 const WINDOW_LANES: usize = 12;

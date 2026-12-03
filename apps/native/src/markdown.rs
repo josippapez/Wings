@@ -7,8 +7,8 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString,
-    StrikethroughStyle, StyledText, UnderlineStyle, Window, div, hsla, prelude::*, px, rgb, rgba,
-};
+    StrikethroughStyle, StyledText, UnderlineStyle, Window, div, hsla, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use crate::{fonts::MONO, theme};
 

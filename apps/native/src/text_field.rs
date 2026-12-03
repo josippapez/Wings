@@ -11,8 +11,9 @@ use gpui::{
     Focusable, GlobalElementId, ImageFormat, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent, SharedString,
     Style, TextAlign, TextRun, TextStyle, UTF16Selection, UnderlineStyle, WeakEntity, Window, WindowId, WrappedLine,
-    canvas, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    canvas, div, fill, point, prelude::*, px, relative, rgb, size,
 };
+use crate::theme::rgba;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{

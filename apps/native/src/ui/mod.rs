@@ -93,8 +93,8 @@ pub(crate) use tooltip::shown_in as tooltip_shown_in;
 use gpui::{
     AnyElement, Div, ElementId, Entity, FocusHandle, FontWeight, IntoElement,
     MouseButton, Role, SharedString, Stateful, Toggled, anchored, deferred, div,
-    prelude::*, px, relative, rgb, rgba,
-};
+    prelude::*, px, relative, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, icon},
@@ -485,7 +485,9 @@ pub fn select_trigger_with(
 }
 
 /// The colour of a setting a select's menu offers as a toggle, and of the word its trigger shows while it is on.
-pub const TOGGLE_ACCENT: u32 = 0xc4a7ff;
+pub fn toggle_accent() -> u32 {
+    if theme::is_light() { 0x7b55e0 } else { 0xc4a7ff }
+}
 
 /// A select's toggle row: a setting, not a choice. A sparkle and its `label` in the accent colour, a muted `detail`
 /// under it, and a switch showing `on`, on a faint accent ground, set apart from the choices above by a line.
@@ -509,9 +511,9 @@ pub fn toggle_item(
         .py(px(6.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(rgba(TOGGLE_ACCENT << 8 | 0x1a))
-        .hover(|style| style.bg(rgba(TOGGLE_ACCENT << 8 | 0x2e)))
-        .child(icon(Icon::Sparkles, 14.0, TOGGLE_ACCENT))
+        .bg(rgba(toggle_accent() << 8 | 0x1a))
+        .hover(|style| style.bg(rgba(toggle_accent() << 8 | 0x2e)))
+        .child(icon(Icon::Sparkles, 14.0, toggle_accent()))
         .child(
             div()
                 .flex_1()
@@ -521,7 +523,7 @@ pub fn toggle_item(
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .text_color(rgb(TOGGLE_ACCENT))
+                        .text_color(rgb(toggle_accent()))
                         .child(label),
                 )
                 .children(detail.map(|detail| {

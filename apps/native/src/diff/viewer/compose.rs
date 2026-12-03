@@ -5,7 +5,7 @@
 
 use super::{
     Viewer,
-    threads::{CARD, small},
+    threads::{card, small},
 };
 use crate::{
     diff::{comments::Comment, rows::file_path},
@@ -296,7 +296,7 @@ impl Viewer {
             .rounded(px(12.0))
             .border_1()
             .border_color(rgba(ui::HAIRLINE))
-            .bg(rgb(CARD))
+            .bg(rgb(card()))
             .shadow(vec![BoxShadow {
                 color: hsla(0.0, 0.0, 0.0, 0.25),
                 offset: point(px(0.0), px(6.0)),

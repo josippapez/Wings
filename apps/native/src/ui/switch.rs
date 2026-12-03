@@ -22,15 +22,17 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     let id = id.into();
     let flipped = motion::flips(&id, on);
     let to = if on { TRAVEL } else { 0.0 };
+    // The design's `--knob`: the light theme's is paper, the dark one's a little grey at its foot.
+    let knob = if theme::is_light() { (0xffffff, 0xf1f1f4) } else { (0xf4f4f6, 0xcfcfd5) };
     let knob = div()
         .relative()
         .children(super::spot(|| format!("switch-knob:{id}")))
         .size(px(16.0))
         .rounded_full()
         // A light knob that sits above its track, whatever the track's colour.
-        .bg(linear_gradient(180.0, linear_color_stop(rgb(0xf4f4f6), 0.0), linear_color_stop(rgb(0xcfcfd5), 1.0)))
+        .bg(linear_gradient(180.0, linear_color_stop(rgb(knob.0), 0.0), linear_color_stop(rgb(knob.1), 1.0)))
         .shadow(vec![
-            BoxShadow { color: hsla(0.0, 0.0, 0.0, 0.35), offset: point(px(0.0), px(1.0)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
+            BoxShadow { color: hsla(0.0, 0.0, 0.0, if theme::is_light() { 0.25 } else { 0.35 }), offset: point(px(0.0), px(1.0)), blur_radius: px(2.0), spread_radius: px(0.0), inset: false },
             BoxShadow { color: hsla(0.0, 0.0, 0.0, 0.12), offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(0.5), inset: false },
         ]);
     // A new animation each flip, from where the knob was; GPUI draws its end at once under Reduce motion.

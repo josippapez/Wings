@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FontWeight, Role, SharedString, Subscription, Window,
-    div, prelude::*, px, rgb, rgba,
-};
+    div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use wings_spaces::project_info::{Fact, Info, MAX_FACTS, MAX_KEY, MAX_VALUE, Op, Who};
 
 use crate::{

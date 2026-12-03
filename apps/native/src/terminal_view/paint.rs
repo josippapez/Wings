@@ -5,9 +5,9 @@ use std::{rc::Rc, sync::Arc};
 use gpui::{
     BorderStyle, Bounds, ContentMask, Context, Corners, ElementInputHandler, Global, Pixels, Point,
     RenderImage, Role, ShapedLine, SharedString, StrikethroughStyle, TextAlign, TextRun,
-    UnderlineStyle, Window, canvas, div, fill, font, outline, point, prelude::*, px, rgb, rgba,
-    size,
+    UnderlineStyle, Window, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
 };
+use crate::theme::rgba;
 use wings_terminal::grid::{CursorShape, FOREGROUND, Flags, ImageLayer};
 
 use crate::{
@@ -25,8 +25,9 @@ use super::{
 const SELECTION: u32 = 0xffffff33;
 const SCROLLBAR: u32 = 0xffffff40;
 /// The desktop find bar's `matchBackground` and `activeMatchBackground`.
-const FIND_MATCH: u32 = 0x5b4b1f;
-const FIND_ACTIVE: u32 = 0xe9a23b;
+/// A find match's ground and the active one's, as dark ones on a dark terminal and pale ones on a light one.
+const FIND_MATCH: [u32; 2] = [0x5b4b1f, 0xf1dc8e];
+const FIND_ACTIVE: [u32; 2] = [0xe9a23b, 0xf0a93a];
 
 /// WCAG's relative luminance of a 0xRRGGBB colour, as xterm.js works it out.
 pub(super) fn luminance(color: u32) -> f32 {
@@ -39,6 +40,13 @@ pub(super) fn luminance(color: u32) -> f32 {
         }
     };
     channel(16) * 0.2126 + channel(8) * 0.7152 + channel(0) * 0.0722
+}
+
+/// The ANSI palette is made for dark grounds (its white and bright yellow vanish on paper), so a light ground, the theme's
+/// or a chosen colour, darkens text to at least 4.5:1 whatever the contrast setting says.
+fn on_light(look: &super::TerminalLook) -> f32 {
+    let ground = look.background.unwrap_or_else(crate::theme::surface);
+    if luminance(ground) > 0.4 { look.min_contrast.max(4.5) } else { look.min_contrast }
 }
 
 pub(super) fn contrast(a: f32, b: f32) -> f32 {
@@ -483,7 +491,7 @@ impl Render for TerminalView {
                                 && view.focus.is_focused(window)
                         })
                         .map(|(row, col, ..)| (row, col));
-                    let shaping = (look.family, font_px, look.min_contrast, cell_width);
+                    let shaping = (look.family.clone(), font_px, on_light(&look), cell_width);
                     let snapshot = view.snapshot.clone();
                     view.rows
                         .shape(&snapshot, block_cursor, shaping, &base_run, window)
@@ -571,6 +579,7 @@ impl Render for TerminalView {
                     // In one layer, so the quads share one place in the window's draw order instead of each taking one.
                     window.paint_layer(|window| {
                         let background = data.snapshot.background;
+                        let light = luminance(background) > 0.4;
                         for (at, color) in spans(&data.snapshot.cells, |cell| {
                             (cell.bg != background).then_some(cell.bg)
                         }) {
@@ -578,8 +587,8 @@ impl Render for TerminalView {
                         }
                         for (at, color) in spans(&data.snapshot.cells, |cell| match cell.found {
                             Found::No => None,
-                            Found::Match => Some(FIND_MATCH),
-                            Found::Active => Some(FIND_ACTIVE),
+                            Found::Match => Some(FIND_MATCH[light as usize]),
+                            Found::Active => Some(FIND_ACTIVE[light as usize]),
                         }) {
                             window.paint_quad(fill(span(at), rgb(color)));
                         }

@@ -144,7 +144,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(icon(Icon::FolderPlus, 16.0, 0x17151a))
+                        .child(icon(Icon::FolderPlus, 16.0, theme::on_foreground()))
                         .child("Add a project"),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),

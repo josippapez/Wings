@@ -7,8 +7,8 @@ use std::{cell::Cell, collections::HashSet, path::PathBuf};
 
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful,
-    Window, div, prelude::*, px, rgb, rgba,
-};
+    Window, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     agents::{self, Agent, AgentState},

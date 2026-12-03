@@ -1,4 +1,4 @@
-//! The dark palettes. Plugin pages get the same colours from the `tokens:start` block in
+//! The palettes: six dark and one light. Plugin pages get the same colours from the `tokens:start` block in
 //! packages/plugin-ui/plugin-ui.css, so a change to Wings' own palette goes there too.
 //!
 //! A theme is a set of `Colors`. The one in use is a thread-local, as `PAINTING` is: the colours are read as elements are
@@ -43,11 +43,28 @@ pub enum Theme {
     Nord,
     Forest,
     Dusk,
+    /// The tactile design's `.light`: paper greys, ink-coloured edges. The only light one.
+    Light,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 6] =
-        [Theme::Wings, Theme::Midnight, Theme::Graphite, Theme::Nord, Theme::Forest, Theme::Dusk];
+    pub const ALL: [Theme; 7] =
+        [Theme::Wings, Theme::Midnight, Theme::Graphite, Theme::Nord, Theme::Forest, Theme::Dusk, Theme::Light];
+
+    pub const fn is_light(self) -> bool {
+        matches!(self, Theme::Light)
+    }
+
+    /// The theme in use for a chosen one: with `follow` the system's appearance picks between Light and the chosen dark
+    /// theme (Wings when the chosen one is Light); without it the chosen theme is used.
+    pub fn resolve(chosen: Theme, follow: bool, system_light: bool) -> Theme {
+        match (follow, system_light) {
+            (false, _) => chosen,
+            (true, true) => Theme::Light,
+            (true, false) if chosen.is_light() => Theme::Wings,
+            (true, false) => chosen,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -57,6 +74,7 @@ impl Theme {
             Theme::Nord => "Nord",
             Theme::Forest => "Forest",
             Theme::Dusk => "Dusk",
+            Theme::Light => "Light",
         }
     }
 
@@ -69,6 +87,7 @@ impl Theme {
             Theme::Nord => "nord",
             Theme::Forest => "forest",
             Theme::Dusk => "dusk",
+            Theme::Light => "light",
         }
     }
 
@@ -182,6 +201,26 @@ impl Theme {
                 idle: 0x8f86a3,
                 claude: 0xe08a6a,
             },
+            // The design's `.light`: `--chrome` is the ground and glass, `--canvas` the page, `--dialog` a dialog.
+            Theme::Light => Colors {
+                background: 0xececef,
+                glass: 0xe6e6ea,
+                solid: 0xececef,
+                surface: 0xf7f7f8,
+                dialog: 0xffffff,
+                popover: 0xffffff,
+                foreground: 0x1d1d21,
+                muted_foreground: 0x6a6a72,
+                secondary_foreground: 0x3a3a40,
+                info: 0x2f7ae5,
+                danger: 0xd6453d,
+                // The design's --warn is #c98500, 2.6:1 on the chrome grey; a little deeper so it reads as a label.
+                working: 0xb07600,
+                // The design's --success is #1f9d62, 2.94:1 on the chrome grey.
+                done: 0x1a9460,
+                idle: 0x85858d,
+                claude: 0xc96442,
+            },
         }
     }
 }
@@ -234,12 +273,50 @@ pub fn idle() -> u32 { colors().idle }
 /// The Claude spark's brand orange, as in the desktop's `PaneIcon`.
 pub fn claude() -> u32 { colors().claude }
 /// The redesign's `--line-2`: an outlined button's border.
-pub fn line_strong() -> u32 { 0xffffff24 }
-pub fn border() -> u32 { 0xffffff14 }
-pub fn hover() -> u32 { 0xffffff0f }
+pub fn line_strong() -> u32 { if is_light() { 0x14141e29 } else { 0xffffff24 } }
+pub fn border() -> u32 { if is_light() { 0x14141e14 } else { 0xffffff14 } }
+pub fn hover() -> u32 { if is_light() { 0x14141e0a } else { 0xffffff0f } }
 /// `--pressed`, and hover over something already tinted.
-pub fn hover_strong() -> u32 { 0xffffff1a }
-pub fn hairline_strong() -> u32 { 0xffffff29 }
+pub fn hover_strong() -> u32 { if is_light() { 0x14141e17 } else { 0xffffff1a } }
+pub fn hairline_strong() -> u32 { if is_light() { 0x14141e24 } else { 0xffffff29 } }
+/// Text on a `foreground`-coloured fill (the default button): the page's own ground.
+pub fn on_foreground() -> u32 { if is_light() { 0xf7f7f8 } else { 0x17151a } }
+
+/// Ink at a low alpha: what a light ground's edges, wells and hovers are made of, as white is on a dark one.
+pub const INK: u32 = 0x14141e;
+
+/// Whether what is drawn now is on a light ground: the theme's, or a plugin page's own palette's surface.
+pub fn is_light() -> bool {
+    match PAINTING.with(std::cell::Cell::get) {
+        Some(palette) => luminance(palette.surface) > 0.4,
+        None => current().is_light(),
+    }
+}
+
+pub fn luminance(c: u32) -> f32 {
+    let channel = |shift: u32| {
+        let v = ((c >> shift) & 0xff) as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// A translucent colour for painting: on a light ground the app's white overlays (`0xffffffNN` up to half strength, and
+/// the warm white of Wings' own foreground) are ink at the same alpha, so a hover, a well or an edge written for dark
+/// shows on light. A near-opaque white (a popover's `0xfffffff2`) is a surface, not an overlay, and stays.
+pub fn adapt(color: u32) -> u32 {
+    if is_light() && matches!(color >> 8, 0xffffff | 0xece9e4) && color & 0xff <= 0x80 {
+        INK << 8 | color & 0xff
+    } else {
+        color
+    }
+}
+
+/// `gpui::rgba` of `adapt(color)`: files that paint white overlays use this in place of GPUI's.
+#[cfg(feature = "ui")]
+pub fn rgba(color: u32) -> gpui::Rgba {
+    gpui::rgba(adapt(color))
+}
 
 /// The colours a plugin page may paint in place of the app's, from a mod's theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -343,6 +420,29 @@ mod tests {
     }
 
     #[test]
+    fn follow_the_system_picks_light_or_the_dark_choice() {
+        use Theme::*;
+        assert_eq!(Theme::resolve(Nord, false, true), Nord, "not following: the choice stands");
+        assert_eq!(Theme::resolve(Light, false, false), Light);
+        assert_eq!(Theme::resolve(Nord, true, true), Light);
+        assert_eq!(Theme::resolve(Nord, true, false), Nord);
+        assert_eq!(Theme::resolve(Light, true, false), Wings, "no dark choice yet: Wings");
+    }
+
+    #[test]
+    fn light_turns_white_overlays_into_ink_and_dark_is_untouched() {
+        set(Theme::Nord, true);
+        assert_eq!((adapt(0xffffff14), border(), hover()), (0xffffff14, 0xffffff14, 0xffffff0f));
+        set(Theme::Light, true);
+        assert_eq!((adapt(0xffffff14), adapt(0xece9e41a), adapt(0x00000066)), (0x14141e14, 0x14141e1a, 0x00000066));
+        assert_eq!((border(), hover()), (0x14141e14, 0x14141e0a));
+        let _page = painting(Palette::of(Theme::Nord));
+        assert_eq!(adapt(0xffffff14), 0xffffff14, "a page with a dark palette stays dark inside a light app");
+        drop(_page);
+        set(Theme::Wings, true);
+    }
+
+    #[test]
     fn glass_is_see_through_only_while_transparency_is_on() {
         set(Theme::Forest, true);
         assert_eq!(glass(), Theme::Forest.colors().glass << 8 | 0x94);
@@ -364,15 +464,17 @@ mod tests {
     fn every_theme_keeps_its_text_readable_on_its_grounds() {
         for theme in Theme::ALL {
             let c = theme.colors();
+            // The light theme's accents are the design's (`.light`): 3:1 as labels and icons, with the text colours at the full ratio.
+            let accent = if theme.is_light() { 3.0 } else { 4.5 };
             for ground in [c.background, c.surface, c.dialog, c.solid] {
                 for (name, text, least) in [
                     ("foreground", c.foreground, 7.0),
                     ("secondary", c.secondary_foreground, 4.5),
                     ("muted", c.muted_foreground, 4.5),
-                    ("info", c.info, 4.5),
-                    ("danger", c.danger, 4.5),
-                    ("working", c.working, 4.5),
-                    ("done", c.done, 4.5),
+                    ("info", c.info, accent),
+                    ("danger", c.danger, accent),
+                    ("working", c.working, accent),
+                    ("done", c.done, accent),
                     ("idle", c.idle, 3.0),
                 ] {
                     let ratio = contrast(text, ground);

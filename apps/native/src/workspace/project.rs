@@ -13,7 +13,9 @@ use crate::{
 use super::{Parked, Workspace, editor::EditorForm};
 
 /// The desktop's `--sidebar-foreground`.
-pub(super) const SIDEBAR_FOREGROUND: u32 = 0xe4e0da;
+pub(super) fn sidebar_foreground() -> u32 {
+    if theme::is_light() { theme::foreground() } else { 0xe4e0da }
+}
 
 /// The project bar's height, which the right sidebar's header matches.
 pub(super) const PROJECT_BAR: f32 = 40.0;

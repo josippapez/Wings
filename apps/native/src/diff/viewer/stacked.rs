@@ -19,8 +19,8 @@ use crate::{
 use gpui::{
     AnyElement, Bounds, ClickEvent, ClipboardItem, Context, ElementId, FontWeight, ListAlignment,
     ListOffset, ListState, MouseDownEvent, Pixels, Point, Role, SharedString, Task, canvas, div,
-    list, point, prelude::*, px, rgb, rgba,
-};
+    list, point, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},

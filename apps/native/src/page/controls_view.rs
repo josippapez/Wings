@@ -5,8 +5,8 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, KeyDownEvent, Pixels, Role, SharedString, Toggled,
-    canvas, div, prelude::*, px, rgb, rgba,
-};
+    canvas, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use super::{
     InputState, Node, PageView, SearchState, line_height, plain_text, scaled, send_shortcut, tree,
@@ -625,7 +625,7 @@ impl PageView {
         ).children(select.badge.clone().map(|badge| {
             div()
                 .flex_none()
-                .text_color(rgb(ui::TOGGLE_ACCENT))
+                .text_color(rgb(ui::toggle_accent()))
                 .child(format!("· {badge}"))
         }));
         let trigger = ui::select_trigger_with(

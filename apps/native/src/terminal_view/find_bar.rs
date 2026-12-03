@@ -1,8 +1,8 @@
 //! The find bar: the view's find methods, the bar itself and its buttons.
 
 use gpui::{
-    BoxShadow, Context, FocusHandle, Role, Window, div, hsla, point, prelude::*, px, rgb, rgba,
-};
+    BoxShadow, Context, FocusHandle, Role, Window, div, hsla, point, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, icon},

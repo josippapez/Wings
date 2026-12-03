@@ -4,8 +4,8 @@
 
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, IntoElement, Role, SharedString, Stateful, div,
-    prelude::*, px, rgb, rgba,
-};
+    prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use super::HAIRLINE;
 use crate::theme;

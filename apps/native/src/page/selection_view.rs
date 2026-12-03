@@ -12,8 +12,8 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, ClipboardItem, Context, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, point, prelude::*, px, rgb, rgba,
-};
+    MouseMoveEvent, Pixels, Point, StyledText, TextLayout, Window, canvas, div, point, prelude::*, px, rgb, };
+use crate::theme::rgba;
 
 use super::{FIND, PageView, WRITING, tree::{Node, Stack, Text, TextSize, Weight}};
 use crate::theme;

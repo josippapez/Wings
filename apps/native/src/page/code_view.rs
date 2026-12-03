@@ -127,7 +127,7 @@ impl PageView {
                 .into_iter()
                 .map(|(range, color, italic)| {
                     let style = HighlightStyle {
-                        color: Some(rgb(color).into()),
+                        color: Some(rgb(highlight::drawn(color)).into()),
                         font_style: italic.then_some(FontStyle::Italic),
                         ..Default::default()
                     };

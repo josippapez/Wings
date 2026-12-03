@@ -37,6 +37,9 @@ pub(super) fn word_mark(kind: DiffLineKind) -> u32 {
 
 /// A syntax colour on a changed word's ground: the greys of comments and punctuation are too dim there.
 pub(super) fn on_mark(color: u32) -> u32 {
+    if crate::theme::is_light() {
+        return color;
+    }
     let dim = color.to_be_bytes()[1..].iter().all(|channel| *channel < 0x90);
     if dim { 0xd4d4d4 } else { color }
 }

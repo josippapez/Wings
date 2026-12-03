@@ -209,7 +209,9 @@ pub(super) fn sidebar(cx: &mut VisualTestAppContext, base: &Config, out: &Path) 
     std::fs::write(
         dir.join("workspace.json"),
         format!(
-            r#"{{"version":1,"last_active":{{{}}},"projects":{{}}}}"#,
+            r#"{{"version":1,{}"last_active":{{{}}},"projects":{{}}}}"#,
+            // `SHOT_THEME=<name>`, as the other scenes take it.
+            std::env::var("SHOT_THEME").map(|name| format!(r#""theme":"{name}","#)).unwrap_or_default(),
             times.join(",")
         ),
     )

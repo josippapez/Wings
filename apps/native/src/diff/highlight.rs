@@ -17,6 +17,32 @@ use super::patch::{DiffFile, DiffLineKind};
 
 /// The text colour where no rule of the theme applies: its `editor.foreground`.
 pub const FOREGROUND: u32 = 0xfafafa;
+/// The text colour on the ground in use: `FOREGROUND` on a dark one, the theme's own on a light one.
+pub fn foreground() -> u32 {
+    if crate::theme::is_light() { crate::theme::foreground() } else { FOREGROUND }
+}
+
+/// The colour a span is drawn in. The grammar's colours are made for a dark ground; on a light one each is darkened,
+/// 10% at a time as the terminal's minimum contrast does, until it reads at 4.5:1 on the page.
+pub fn drawn(color: u32) -> u32 {
+    if !crate::theme::is_light() {
+        return color;
+    }
+    let ground = crate::theme::surface();
+    let ratio = |c: u32| {
+        let (a, b) = (crate::theme::luminance(c), crate::theme::luminance(ground));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    let mut channels = [color >> 16 & 0xff, color >> 8 & 0xff, color & 0xff];
+    let pack = |c: [u32; 3]| c[0] << 16 | c[1] << 8 | c[2];
+    while ratio(pack(channels)) < 4.5 && channels.iter().any(|&c| c > 0) {
+        for c in &mut channels {
+            *c -= (*c as f32 * 0.1).ceil() as u32;
+        }
+    }
+    pack(channels)
+}
+
 /// A line this long or longer, in UTF-16 units, is drawn plain, as @pierre/diffs' `tokenizeMaxLineLength`.
 const MAX_LINE: usize = 1000;
 /// A side of a file with more lines than this is drawn plain, as @pierre/diffs' `tokenizeMaxLength`.

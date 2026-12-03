@@ -255,6 +255,8 @@ pub(super) fn snapshot(
             )
         });
     let (_, background, cursor_color) = pane.theme_colors();
+    // The default cursor is as light as the default text; on a light ground it takes the dark ink the text takes there.
+    let cursor_color = if cursor_color == CURSOR && super::paint::luminance(background) > 0.4 { BACKGROUND } else { cursor_color };
     Snapshot {
         cells,
         images,

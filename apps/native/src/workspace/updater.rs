@@ -10,8 +10,8 @@ use crate::{
 };
 use gpui::{
     AnimationExt, AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    Render, SharedString, Task, Window, div, prelude::*, px, relative, rgb, rgba,
-};
+    Render, SharedString, Task, Window, div, prelude::*, px, relative, rgb, };
+use crate::theme::rgba;
 use std::time::Duration;
 
 /// What restarting does to open terminals. A server started without launchd (`direct`) may end with the app, and its

@@ -4,8 +4,8 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb, rgba,
-};
+    AnyElement, Context, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb, };
+use crate::theme::rgba;
 use wings_connect::harnesses::{self, Auth, HarnessStatus, Lookup};
 
 use crate::{

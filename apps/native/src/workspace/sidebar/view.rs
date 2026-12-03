@@ -26,7 +26,7 @@ use crate::workspace::{
     Workspace,
     context_menu::MenuTarget,
     drag_slot::Slot,
-    project::SIDEBAR_FOREGROUND,
+    project::sidebar_foreground,
     project_sections::ListItem,
 };
 
@@ -548,7 +548,7 @@ impl Workspace {
                                                 FontWeight::MEDIUM
                                             })
                                             .when(unread, |name| name.children(ui::spot(|| format!("project-unread:{}", entry.name))))
-                                            .text_color(rgb(SIDEBAR_FOREGROUND))
+                                            .text_color(rgb(sidebar_foreground()))
                                             .child(title),
                                     )
                                     .children(beside_title),

@@ -2,8 +2,8 @@
 
 use gpui::{
     AnyElement, Context, Corners, MouseButton, MouseDownEvent, Orientation, Role, SharedString, Window, div,
-    prelude::*, px, relative, rgb, rgba,
-};
+    prelude::*, px, relative, rgb, };
+use crate::theme::rgba;
 
 use crate::{
     icons::{Icon, icon},

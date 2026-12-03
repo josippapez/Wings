@@ -278,7 +278,13 @@ fn save(cx: &mut VisualTestAppContext, window: AnyWindowHandle, path: &Path) {
 const VIBRANCY: u32 = 0x39252f;
 
 fn main() {
-    wings_native::ui::set_screenshot_ground(VIBRANCY);
+    // Pages drawn without a workspace (the components page) take the theme in use, which a workspace would set itself.
+    if let Ok(name) = std::env::var("SHOT_THEME") {
+        wings_native::theme::set(wings_native::theme::Theme::from_key(Some(&name)), false);
+    }
+    // What the window's vibrancy shows in a screenshot: a light wallpaper's blur for the light theme.
+    let light = std::env::var("SHOT_THEME").is_ok_and(|name| name == "light");
+    wings_native::ui::set_screenshot_ground(if light { 0xdcdce0 } else { VIBRANCY });
     scenes();
     wings_native::ui::cutoff::end_run();
 }
@@ -332,6 +338,14 @@ fn scenes() {
         .expect("options, not --help");
     // Renders never read or change the user's saved tabs, or ask the user's model for names and summaries.
     config.state = None;
+    // `SHOT_THEME=<name>` (a `theme::Theme::key`) paints every scene in that theme: a made-up settings file that says so, which
+    // every window opened reads as the app does.
+    if let Ok(name) = std::env::var("SHOT_THEME") {
+        let state = std::env::temp_dir().join("wings-native-shot-theme/native-workspace.json");
+        std::fs::create_dir_all(state.parent().unwrap()).expect("make the settings folder");
+        std::fs::write(&state, format!(r#"{{"version":1,"theme":"{name}","projects":{{}}}}"#)).expect("write the settings");
+        config.state = Some(state);
+    }
     config.ai = None;
     config.semantic = None;
     config.projects = Some(fake.join("spaces.json"));
