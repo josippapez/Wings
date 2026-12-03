@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.165 · 2026-12-03
+
+- **claude.ai artifacts open in Wings** (Claude chat 0.74.0): clicking an artifact link in a chat opens it in a tab beside the chat, signed in as that chat's Claude account. Each account keeps its own sign-in, so your personal and work artifacts open side by side without logging out.
+- **Plan and Artifacts pills in Claude chat**: above the message box, like the Claude mobile app. Artifacts lists the chat's artifacts and opens one.
+
 ## 0.2.164 · 2026-12-03
 
 - **claude.ai opens in the Browser again**: Cloudflare's "Verifying..." check no longer hangs forever.
