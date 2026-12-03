@@ -3,7 +3,7 @@ use std::{io::Write, path::Path};
 use super::*;
 
 fn profile(plugin: &str) -> Profile {
-    Profile { plugin: plugin.into(), scope: "main".into(), dir: PathBuf::from("/unused") }
+    Profile { plugin: plugin.into(), scope: "main".into(), dir: PathBuf::from("/unused"), partition: String::new() }
 }
 
 /// A tar entry written by hand, as `tar::Builder` refuses `..` and absolute paths.
@@ -360,4 +360,12 @@ fn the_generation_bumps() {
     let before = generation();
     bump();
     assert!(generation() > before);
+}
+
+/// A plugin's engine choice covers all its partitions, so its Chromium and its signed-in accounts don't part ways.
+#[test]
+fn the_engine_choice_is_the_same_for_every_partition_of_a_plugin() {
+    let base = profile("chat");
+    assert_eq!(key(&base), key(&base.with_partition("work")));
+    assert_eq!(key(&base.with_partition("a")), key(&base.with_partition("b")));
 }

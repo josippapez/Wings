@@ -353,6 +353,28 @@ fn picked_json(picked: &Option<Option<String>>) -> Value {
     picked.as_ref().map_or(Value::Null, |name| json!({ "name": name }))
 }
 
+/// The account a link opens under, as `picked_json` gives it: the one picked for this tab, else the one the chat runs under.
+fn link_account(c: &Chat) -> Value {
+    match (&c.picked, current_account(c)) {
+        (Some(_), _) => picked_json(&c.picked),
+        (None, Some(name)) => json!({ "name": name }),
+        (None, None) => Value::Null,
+    }
+}
+
+/// A click on a link in a chat: an artifact opens in a tab of its own under this chat's account, any other link in the
+/// system browser.
+pub(crate) fn open_link(href: &str) {
+    if !crate::artifact::open_link(href, with(|c| link_account(c))) {
+        host::open_url(href);
+    }
+}
+
+/// Opens the artifact at `url` in a tab beside this chat, from the pill's menu.
+pub(crate) fn open_artifact(url: &str) {
+    crate::artifact::open_link(url, with(|c| link_account(c)));
+}
+
 /// The account a tab's saved state or its args picked: `{ "name": null | "<name>" }`.
 fn picked_of(saved: &Value, args: &Value) -> Option<Option<String>> {
     let pick = saved.get("account").filter(|pick| pick.is_object()).or_else(|| args.get("account").filter(|pick| pick.is_object()))?;
@@ -367,6 +389,7 @@ pub fn start() {
         return;
     }
     wings_plugin::run_filled(crate::view::view);
+    wings_plugin::markdown::set_link_hook(|href| crate::artifact::artifact_link(href).is_some_and(|_| crate::artifact::open_link(href, with(|c| link_account(c)))));
     crate::subagent_relay::start();
     crate::auto_continue::start();
     crate::mod_pane::start();

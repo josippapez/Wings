@@ -25,6 +25,8 @@ pub struct Spec {
     pub name: SharedString,
     pub url: Option<String>,
     pub keep_data: bool,
+    /// The named store of the plugin's it keeps its cookies in (`Profile::with_partition`); empty is the plugin's one.
+    pub partition: String,
     pub commands: Vec<WebCommand>,
     /// The page draws no place for it (a tab in the background), yet its view is made and keeps its commands and tellings.
     pub hidden: bool,
@@ -458,6 +460,8 @@ pub fn update(page: EntityId, profile: &Profile, specs: &[Spec], told: &Told, sc
         for spec in specs {
             let key = (page, spec.name.clone());
             if !views.contains_key(&key) {
+                // Its popups and downloads are of its store too.
+                let profile = &profile.with_partition(&spec.partition);
                 let mut entry = Entry {
                     profile: profile.clone(),
                     keep_data: spec.keep_data,
@@ -797,6 +801,11 @@ pub(crate) mod testing {
         }
     }
 
+    /// The profile the view `name` of `page` has, as `update` made it.
+    pub fn profile_of(page: EntityId, name: &str) -> Option<Profile> {
+        VIEWS.with_borrow(|views| views.get(&(page, name.into())).map(|entry| entry.profile.clone()))
+    }
+
     /// How a view of no page on screen tells, and what it told.
     pub fn tell() -> (Tell, async_channel::Receiver<(SharedString, Heard)>) {
         let (told, heard) = async_channel::unbounded();
@@ -864,6 +873,34 @@ mod tests {
         assert_eq!(long[0].name.chars().count(), 100);
         // What an extension worked out from a page signed in with imported cookies never reaches the plugin.
         assert!(shown(found, true).iter().all(|button| button.badge.is_empty()));
+    }
+
+    /// Two web views of one page kept their cookies in the plugin's one store whatever they asked for, so a plugin could
+    /// not keep two accounts of a site signed in at once.
+    #[test]
+    fn web_views_of_different_partitions_have_different_profiles() {
+        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let spec = |name: &str, partition: &str| Spec {
+            name: name.to_owned().into(),
+            url: None,
+            keep_data: true,
+            partition: partition.into(),
+            commands: Vec::new(),
+            hidden: true,
+            live: true,
+            popup: None,
+            popups: false,
+            downloads: false,
+        };
+        let page = EntityId::from(u64::MAX >> 2);
+        let (told, _) = async_channel::unbounded();
+        update(page, &base, &[spec("a", "personal"), spec("b", "work"), spec("c", "")], &told, false, &mut || false);
+        let of = |name: &str| testing::profile_of(page, name).unwrap();
+        assert_eq!(of("a"), base.with_partition("personal"));
+        assert_eq!(of("b"), base.with_partition("work"));
+        assert_ne!(of("a"), of("b"));
+        assert_eq!(of("c"), base, "no partition is the plugin's one store");
+        forget_page(page);
     }
 
     #[test]

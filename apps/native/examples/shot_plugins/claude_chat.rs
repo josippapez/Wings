@@ -371,6 +371,22 @@ esac"##,
         tool("pl2", "ExitPlanMode", json!({ "plan": plan_text })),
         json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "ExitPlanMode", "tool_use_id": "pl2", "input": { "plan": plan_text } } }),
     ]);
+    // A plan, two artifacts (one the Artifact tool published, one a reply links to) and a repeat of the first, for the pills
+    // above the message box.
+    let pills = opened(vec![
+        init.clone(),
+        user("Plan the Q3 review and put it in a deck."),
+        tool("pl1", "ExitPlanMode", json!({ "plan": "## Q3 review deck\n\n1. Pull the numbers\n2. Draft six slides" })),
+        output("pl1", "User has approved your plan. You can now start coding.", false),
+        tool("ar1", "Artifact", json!({ "title": "Q3 review deck", "file_path": "/work/shop/deck.html" })),
+        output("ar1", "Published https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", false),
+        text("The deck is up. The numbers behind it are in [the notes](https://claude.ai/code/artifact/q3-notes-2fT9xLm), and the deck again: https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu."),
+    ]);
+    let mut two_plans = pills.clone();
+    two_plans.splice(5..5, [
+        tool("pl2", "ExitPlanMode", json!({ "plan": "## Q4 forecast\n\n1. Model the pipeline" })),
+        output("pl2", "User has approved your plan. You can now start coding.", false),
+    ]);
     // Two subagents the session started: one still at work, one done, each with the lines it printed, which carry the id of
     // the call that started it and the subagent's own id, which its tab is opened by.
     let within = |parent: &str, mut line: serde_json::Value| {
@@ -1538,6 +1554,10 @@ esac"##,
         // then says the comment goes with it.
         ("plan-doc", plans.clone(), None, Some("press:Open as document"), "Press a speech bubble"),
         ("plan-comment", plans, None, Some("press:Open as document;press:Comment on line 3;type:Why not keep it in the app?;press:Add comment"), "Revise with 1 comment"),
+        // "Plan" and "Artifacts · 2" over the message box, the artifacts' menu open, and the plans' menu with two.
+        ("artifact-pills", pills.clone(), None, None, "Artifacts · 2"),
+        ("artifact-pills-menu", pills, None, Some("menu:Artifacts · 2"), "Q3 review deck"),
+        ("plan-pills-menu", two_plans, None, Some("menu:Plans · 2"), "Q4 forecast"),
         ("mention", opened(vec![init.clone()]), None, Some("type:fix the rounding in @che"), "checkout.test.ts"),
         // Folders come in the same menu, ending in a slash; a line range after a picked file is part of its mention and hides the menu.
         ("mention-folder", opened(vec![init.clone()]), None, Some("type:look through @sr"), "src/"),
@@ -2740,6 +2760,34 @@ esac"##,
         save(&mut cx, window, out.join(format!("claude-chat-{scene}-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
         let _ = cx.update_window(chat, |_, window, _| window.remove_window());
+    }
+    // The artifact tab: an artifact of a made-up work account, and a tab opened without an artifact link.
+    if only.as_deref().is_none_or(|only| only == "artifact-view") {
+        let host = host_over("fixture-storage-claude-chat-artifact", &[]);
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/artifact.wasm");
+        let page = page.canonicalize().expect("the claude-chat artifact page is built, in plugins/");
+        wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
+        let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
+        for (state, args, expected) in [
+            ("loaded", json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "account": { "name": "work" } }), "me@work.example.com"),
+            ("error", json!({ "url": "https://example.com/not-an-artifact" }), "isn't a claude.ai artifact"),
+        ] {
+            for width in [1000.0, 640.0] {
+                let handle = cx
+                    .open_offscreen_window(size(px(width), px(500.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&host, &source, Some(&args), cx)))
+                    .unwrap();
+                let window = handle.into();
+                handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
+                    assert!(Instant::now() < deadline, "page did not show {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                wait(&mut cx, window, Duration::from_millis(300));
+                save(&mut cx, window, out.join(format!("claude-chat-artifact-{state}-{width}.png")));
+                let _ = cx.update_window(window, |_, window, _| window.remove_window());
+            }
+        }
     }
     // The page in Wings Settings, with a mode, Detailed and Large text picked.
     if only.as_deref().is_none_or(|only| only == "settings") {

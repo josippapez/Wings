@@ -347,8 +347,16 @@ impl Workspace {
         // what WebKit keeps apart from it (cookies, site data, extensions' storage).
         if let Some(paths) = &self.config.plugins {
             let profile = crate::web::Profile::of(id, &old.scope, &paths.storage);
+            // Each partition's own store goes too (`WebView`'s `partition`): its folder is under the web folder, which
+            // goes below, but WebKit's store of it and Chromium's folder of it are found by the names listed here.
+            #[cfg(target_os = "macos")]
+            for partition in crate::web::partitions(&profile) {
+                crate::web::mac::forget_profile(&profile.with_partition(&partition));
+            }
             #[cfg(target_os = "macos")]
             crate::web::mac::forget_profile(&profile);
+            #[cfg(target_os = "macos")]
+            crate::web::chromium::runtime::remove_partition_folders(&profile);
             match std::fs::remove_dir_all(&profile.dir) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => eprintln!("[plugins] couldn't delete {id} web data: {error}"),
                 _ => {}

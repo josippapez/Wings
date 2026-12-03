@@ -150,6 +150,7 @@ impl PageView {
                 name: web.name.clone().into(),
                 url: web.url.clone(),
                 keep_data: web.keep_data,
+                partition: web.partition.clone(),
                 commands: web.commands.clone(),
                 hidden: web.hidden,
                 live: web.live,

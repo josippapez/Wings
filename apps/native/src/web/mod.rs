@@ -431,6 +431,15 @@ pub fn keeps_refusal(keep_data: bool, per_plugin_stores: bool) -> Option<&'stati
 /// The layer of the window the places of the pages' web views are kept in (`ui::slots`).
 pub const LAYER: &str = "page-webviews";
 
+/// The folder of a plugin's web folder that holds its partitions, one folder each.
+pub const PARTITIONS: &str = "partitions";
+
+/// The names of the partitions `profile` has folders for, which are the ones to forget when its plugin is removed.
+pub fn partitions(profile: &Profile) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(profile.base_dir().join(PARTITIONS)) else { return Vec::new() };
+    read.flatten().filter(|entry| entry.path().is_dir()).filter_map(|entry| entry.file_name().into_string().ok()).collect()
+}
+
 /// What a plugin's web pages are kept under: its id and install scope, so one removed and added again starts with no
 /// cookies, and the folder its extensions are kept in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -439,20 +448,44 @@ pub struct Profile {
     pub scope: String,
     /// The plugin's web folder: its extensions, apart from its storage.
     pub dir: std::path::PathBuf,
+    /// A named store of the plugin's of its own, apart from the plugin's one (`WebView`'s `partition`): empty is that one.
+    pub partition: String,
 }
 
 impl Profile {
     /// The profile of the plugin `plugin` installed as `scope`, whose storage is kept under `storage_root`.
     pub fn of(plugin: &str, scope: &str, storage_root: &std::path::Path) -> Self {
         let base = storage_root.parent().unwrap_or(storage_root);
-        Self { plugin: plugin.into(), scope: scope.into(), dir: base.join("plugin-web").join(format!("{plugin}.{scope}")) }
+        Self { plugin: plugin.into(), scope: scope.into(), dir: base.join("plugin-web").join(format!("{plugin}.{scope}")), partition: String::new() }
+    }
+
+    /// The profile of the partition `partition` of this plugin's store, whose cookies and site data are its own, so a
+    /// plugin can keep two accounts of a site signed in at once. Empty is this profile again. Its folder is under the
+    /// plugin's web folder (`PARTITIONS`), so removing the plugin removes it.
+    pub fn with_partition(&self, partition: &str) -> Self {
+        let base = self.base_dir();
+        let dir = if partition.is_empty() { base.clone() } else { base.join(PARTITIONS).join(partition) };
+        Self { plugin: self.plugin.clone(), scope: self.scope.clone(), dir, partition: partition.into() }
+    }
+
+    /// The plugin's own web folder, whichever partition this is.
+    pub fn base_dir(&self) -> std::path::PathBuf {
+        if self.partition.is_empty() {
+            return self.dir.clone();
+        }
+        self.dir.parent().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf).unwrap_or_else(|| self.dir.clone())
     }
 
     /// The identifier of the profile's kept store: the same for the same plugin and scope in every run, as WebKit asks
     /// a UUID of a store it finds again (`WKWebsiteDataStore(forIdentifier:)`).
     pub fn uuid(&self) -> [u8; 16] {
         use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(format!("wings-web\0{}\0{}", self.plugin, self.scope));
+        // A partition adds to the input, and none leaves it as it was, so the stores made before partitions keep their ids.
+        let mut input = format!("wings-web\0{}\0{}", self.plugin, self.scope);
+        if !self.partition.is_empty() {
+            input.push_str(&format!("\0{}", self.partition));
+        }
+        let digest = Sha256::digest(input);
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&digest[..16]);
         // A version 8 (custom) UUID of RFC 9562, so it is a valid one.
@@ -480,6 +513,31 @@ mod tests {
         let uuid = profile("a").uuid();
         assert_eq!((uuid[6] >> 4, uuid[8] >> 6), (8, 0b10), "a version 8 UUID");
         assert_eq!(profile("a").dir, std::path::Path::new("/data/plugin-web/browser.a"));
+    }
+
+    #[test]
+    fn a_partition_has_a_store_of_its_own_and_none_is_the_plugins_one() {
+        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let (a, b) = (base.with_partition("a"), base.with_partition("b"));
+        assert_eq!(a.dir, std::path::Path::new("/data/plugin-web/chat.s/partitions/a"));
+        assert_ne!((a.dir.clone(), a.uuid()), (b.dir.clone(), b.uuid()));
+        assert_ne!(a.uuid(), base.uuid());
+        // None is today's profile, with the id WebKit's stores made before partitions have.
+        let none = base.with_partition("");
+        assert_eq!((&none, none.uuid()), (&base, base.uuid()));
+        use sha2::{Digest, Sha256};
+        assert_eq!(base.uuid()[..6], Sha256::digest("wings-web\0chat\0s")[..6], "the digest input of a plugin's one store is as it was");
+        // A partition of a partition is of the plugin, and its folder is found from either.
+        assert_eq!(a.with_partition("b"), b);
+        assert_eq!(a.base_dir(), base.dir);
+    }
+
+    #[cfg(all(feature = "ui", target_os = "macos"))]
+    #[test]
+    fn chromium_keeps_each_partition_in_a_folder_of_its_own() {
+        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let name = |partition: &str| chromium::runtime::dir_name(&base.with_partition(partition));
+        assert_eq!((name("").as_str(), name("a").as_str(), name("b").as_str()), ("chat.s", "chat.s~a", "chat.s~b"));
     }
 
     /// Opening a Browser tab in a debug build quit the app: `NSUUID::from_bytes` failed objc2's argument type check.

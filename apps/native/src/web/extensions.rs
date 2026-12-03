@@ -392,7 +392,7 @@ mod tests {
 
     fn profile() -> (Profile, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
-        (Profile { plugin: "browser".into(), scope: "s".into(), dir: dir.path().join("web") }, dir)
+        (Profile { plugin: "browser".into(), scope: "s".into(), dir: dir.path().join("web"), partition: String::new() }, dir)
     }
 
     fn extension(at: &Path, name: &str) {

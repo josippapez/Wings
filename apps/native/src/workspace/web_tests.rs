@@ -613,8 +613,8 @@ fn a_live_page_is_made_in_the_window_that_holds_it_whichever_draws_first() {
     let (in_popped, _) = record(handle.window_id());
     let popped_page = window.read(|_, cx| handle.read(cx).unwrap().page_id());
     let agents = |page, name: &'static str| {
-        let profile = Profile { plugin: name.into(), scope: "s".into(), dir: "/unused".into() };
-        let spec = Spec { name: name.into(), url: None, keep_data: true, commands: Vec::new(), hidden: true, live: true, popup: None, popups: false, downloads: false };
+        let profile = Profile { plugin: name.into(), scope: "s".into(), dir: "/unused".into(), partition: String::new() };
+        let spec = Spec { name: name.into(), url: None, keep_data: true, commands: Vec::new(), hidden: true, live: true, popup: None, popups: false, downloads: false, partition: String::new() };
         let (told, _) = async_channel::unbounded();
         crate::web::update(page, &profile, &[spec], &told, false, &mut || false);
     };

@@ -184,7 +184,9 @@ pub fn textarea(label: &str, value: &str, rows: u32, on_change: impl Fn(String) 
 /// A web page drawn by WebKit over this page (Wings 0.2.113). Wings keeps the web engine's view by `name`, the key within
 /// the page, for as long as the node stays in the tree, so building the page again never reloads it. Props, set with
 /// `.prop`: `url` (http, https or `about:blank`, loaded when the view is first made), `command` (`web_command`),
-/// `keepData` (default true; false keeps cookies and site data only while Wings runs), `height` in points (default 400)
+/// `keepData` (default true; false keeps cookies and site data only while Wings runs), `partition` (1 to 32 of `a-z`,
+/// `0-9` and `-`; keeps its cookies and site data in a store of the plugin's of that name, apart from its other web
+/// views', so one site can stay signed in as two accounts at once, Wings 0.2.165; windows it opens share it), `height` in points (default 400)
 /// or `fill: true` to take the rest of its container's height, and `onState` (`WebState::from_event`). With `onPopup`
 /// (`WebPopup`) the windows the page opens come to the plugin, a `popup` prop takes the view made for one, and `onClose`
 /// hears it close itself; with `onDownload` (`WebDownload`) it downloads (Wings 0.2.132). It is drawn under a dialog or

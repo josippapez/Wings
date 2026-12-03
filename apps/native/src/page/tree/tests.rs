@@ -1054,6 +1054,7 @@ fn a_web_view_loads_only_web_addresses_and_takes_each_command_by_its_token() {
             url: Some("https://example.com/".into()),
             commands: vec![WebCommand { go: WebGo::Load("http://localhost:5173/".into()), token: 3 }],
             keep_data: true,
+            partition: String::new(),
             height: 400.0,
             fill: true,
             on_state: Some("1:state".into()),
@@ -1861,4 +1862,47 @@ fn a_mermaid_diagram_parses_with_its_source_as_code_and_another_kind_is_dropped(
     assert_eq!(diagram.source, "flowchart LR\n A-->B");
     assert_eq!(plain_text(&parsed.children), "flowchart LR\n A-->B");
     assert!(matches!(&parsed.children[0].parts()[..], [[Node::Code(_)]]));
+}
+
+/// A `WebView`'s `partition` is a folder name: a short run of `a-z`, `0-9` and `-`, and any other is none.
+#[test]
+fn a_web_views_partition_is_a_short_name_of_lowercase_letters_digits_and_dashes() {
+    let parsed = tree(json!([
+        {"id":1,"type":"WebView","props":{"name":"a","partition":"work-2"}},
+        {"id":2,"type":"WebView","props":{"name":"b","partition":"../escape"}},
+        {"id":3,"type":"WebView","props":{"name":"c","partition":"Work"}},
+        {"id":4,"type":"WebView","props":{"name":"d","partition":"x".repeat(33)}},
+        {"id":5,"type":"WebView","props":{"name":"e","partition":""}},
+        {"id":6,"type":"WebView","props":{"name":"f"}}
+    ]))
+    .unwrap();
+    let partitions: Vec<String> = parsed
+        .children
+        .iter()
+        .map(|node| match node {
+            Node::WebView(web) => web.partition.clone(),
+            other => panic!("not a web view: {other:?}"),
+        })
+        .collect();
+    assert_eq!(partitions, ["work-2", "", "", "", "", ""]);
+}
+
+/// A partition asked for and refused loads nothing, so it never falls back to the plugin's one store and its sign-ins.
+#[test]
+fn a_web_view_with_a_refused_partition_loads_nothing() {
+    let parsed = tree(json!([
+        {"id":1,"type":"WebView","props":{"name":"a","url":"https://claude.ai/","partition":"Work","command":{"action":"load","url":"https://claude.ai/","token":1}}},
+        {"id":2,"type":"WebView","props":{"name":"b","url":"https://claude.ai/","partition":"work"}},
+        {"id":3,"type":"WebView","props":{"name":"c","url":"https://claude.ai/","command":{"action":"load","url":"https://claude.ai/","token":1}}}
+    ]))
+    .unwrap();
+    let loads: Vec<(bool, usize)> = parsed
+        .children
+        .iter()
+        .map(|node| match node {
+            Node::WebView(web) => (web.url.is_some(), web.commands.len()),
+            other => panic!("not a web view: {other:?}"),
+        })
+        .collect();
+    assert_eq!(loads, [(false, 0), (true, 0), (true, 1)]);
 }

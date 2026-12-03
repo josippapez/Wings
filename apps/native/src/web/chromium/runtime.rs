@@ -240,7 +240,19 @@ pub(super) fn profiles_root() -> Option<std::path::PathBuf> {
 
 /// The folder of `profile` under the profiles' root.
 pub fn dir_name(profile: &Profile) -> String {
-    format!("{}.{}", profile.plugin, profile.scope)
+    match profile.partition.as_str() {
+        "" => format!("{}.{}", profile.plugin, profile.scope),
+        partition => format!("{}.{}~{partition}", profile.plugin, profile.scope),
+    }
+}
+
+/// Removes the folders Chromium keeps the partitions of `profile`'s plugin in (`Profile::with_partition`), which was
+/// uninstalled. Nothing keeps a folder for a plugin that never made one.
+pub fn remove_partition_folders(profile: &Profile) {
+    let Some(root) = engine::profiles() else { return };
+    for partition in crate::web::partitions(profile) {
+        let _ = std::fs::remove_dir_all(root.join(dir_name(&profile.with_partition(&partition))));
+    }
 }
 
 /// CEF is up or couldn't start: the pages waiting hear which. `retry`: the engine's generation when its files failed

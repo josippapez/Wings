@@ -14,6 +14,9 @@
 #[cfg(any(feature = "main", feature = "chat", test))]
 pub const SESSION_SAVED: &str = "session-saved";
 
+mod artifact;
+#[cfg(feature = "artifact")]
+mod artifact_page;
 mod actions;
 #[cfg(feature = "chat")]
 mod auto_continue;
@@ -98,6 +101,8 @@ mod pictures_view;
 mod plan_doc;
 #[cfg(feature = "chat")]
 mod plan_doc_view;
+#[cfg(feature = "chat")]
+mod pills;
 mod plan_limit;
 mod plugins;
 #[cfg(feature = "chat")]

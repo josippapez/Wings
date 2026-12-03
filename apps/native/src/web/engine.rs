@@ -150,6 +150,7 @@ fn bump() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The partition is left out: a plugin's engine choice covers all its partitions.
 fn key(profile: &Profile) -> String {
     format!("{}.{}", profile.plugin, profile.scope)
 }

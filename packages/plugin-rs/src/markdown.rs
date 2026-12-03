@@ -405,8 +405,25 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
     out
 }
 
+thread_local! {
+    static LINK_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Lets the page answer a click on a link in the Markdown `markdown` draws before Wings' default of opening it in the
+/// system browser: `hook` gets the address and returns true when it handled the click. Without one every link opens as
+/// before.
+pub fn set_link_hook(hook: impl Fn(&str) -> bool + 'static) {
+    LINK_HOOK.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(hook)));
+}
+
 fn open_link(href: String) -> impl Fn(&serde_json::Value) {
-    move |_| drop(host::call("openUrl", json!({ "url": href })))
+    move |_| {
+        let hook = LINK_HOOK.with(|slot| slot.borrow().clone());
+        if hook.is_some_and(|hook| hook(&href)) {
+            return;
+        }
+        drop(host::call("openUrl", json!({ "url": href })))
+    }
 }
 
 fn spans(source: &str) -> Node {

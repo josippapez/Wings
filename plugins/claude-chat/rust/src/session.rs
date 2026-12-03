@@ -754,6 +754,8 @@ pub struct Session {
     pub scheduled: crate::scheduled::Scheduled,
     /// The plans Claude proposed with ExitPlanMode, which stay readable and commentable after the answer (`plan_doc.rs`).
     pub plans: crate::plan_doc::Plans,
+    /// The claude.ai artifacts the chat made or linked to (`artifact.rs`).
+    pub artifacts: crate::artifact::Artifacts,
     /// Fast mode and the output style.
     pub options: crate::composer::Options,
     /// What Claude Code says it is doing beyond a tool call, like compacting or retrying a request, for the status line.
@@ -1521,6 +1523,7 @@ impl Session {
                     self.live.clear();
                     let text = block["text"].as_str().unwrap_or_default().trim();
                     if !text.is_empty() {
+                        self.artifacts.said(text);
                         self.push_done(Item::Text(text.to_owned()), at);
                     }
                 }
@@ -1537,6 +1540,7 @@ impl Session {
                     let name = block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned();
                     let id = block["id"].as_str().unwrap_or_default().to_owned();
                     self.track(&name, &id, &block["input"]);
+                    self.artifacts.called(&name, &id, &block["input"]);
                     self.mods.tool_called(&id, &block["input"]);
                     // A command in the background answers at once, so what it took is not when its answer came.
                     if let (Some(at), false) = (at, block["input"]["run_in_background"] == true) {
@@ -1617,6 +1621,9 @@ impl Session {
                     let mut refusal = None;
                     if let Some(tool) = tool {
                         tool.output = Some((cut(&output, OUTPUT_KEPT), block["is_error"] == true));
+                        if block["is_error"] != true {
+                            self.artifacts.answered(&tool.name, id, &output);
+                        }
                         refusal = (block["is_error"] == true).then(|| crate::refused::of(tool, &output)).flatten();
                         if let (Some(end), Some(start)) = (at, self.called.remove(id)) {
                             self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);

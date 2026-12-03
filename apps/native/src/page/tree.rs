@@ -401,6 +401,9 @@ pub struct WebView {
     pub commands: Vec<WebCommand>,
     /// `keepData: false` keeps its cookies and site data only while Wings runs, in a store apart from the kept one.
     pub keep_data: bool,
+    /// `partition` keeps its cookies and site data in a store of the plugin's named so, apart from its other web views'
+    /// (`web::Profile::with_partition`): 1 to 32 of `a-z`, `0-9` and `-`. Empty is the plugin's one store.
+    pub partition: String,
     pub height: f32,
     pub fill: bool,
     pub on_state: Option<String>,
@@ -674,6 +677,11 @@ const WEB_COMMANDS_MAX: usize = 32;
 
 /// The most characters of a `WebView`'s `name`, which is a key and never shown.
 const WEB_NAME_MAX: usize = 64;
+
+/// Whether `name` may name a `WebView`'s `partition`: it becomes a folder name, so a short run of `a-z`, `0-9` and `-`.
+pub fn web_partition(name: &str) -> bool {
+    (1..=32).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
 
 /// An address a `WebView` may load: `http`, `https` or `about:blank`, up to 8 KB. A `file:`, `javascript:` or `data:`
 /// address would read this computer's files or run the plugin's own script in the page, so none of those.
@@ -2331,27 +2339,35 @@ impl Walk {
                 height: number(&props, "height").unwrap_or(220.0).clamp(80.0, 800.0) as f32,
                 fill: on("fill"),
             }),
-            "WebView" => Node::WebView(WebView {
-                id,
-                name: str_prop(&props, "name").filter(|name| name.len() <= WEB_NAME_MAX).unwrap_or_default().to_owned(),
-                url: str_prop(&props, "url").and_then(web_address),
-                commands: match props.get("command") {
-                    Some(Value::Array(list)) => list.iter().take(WEB_COMMANDS_MAX).filter_map(web_command).collect(),
-                    Some(one) => web_command(one).into_iter().collect(),
-                    None => Vec::new(),
-                },
-                keep_data: props.get("keepData") != Some(&Value::Bool(false)),
-                height: number(&props, "height").unwrap_or(400.0).clamp(80.0, 4000.0) as f32,
-                fill: on("fill"),
-                on_state: handler("onState"),
-                on_result: handler("onResult"),
-                hidden: on("hidden"),
-                live: on("live"),
-                popup: props.get("popup").and_then(Value::as_u64),
-                on_popup: handler("onPopup"),
-                on_close: handler("onClose"),
-                on_download: handler("onDownload"),
-            }),
+            "WebView" => {
+                // A partition asked for and not valid loads nothing, rather than the plugin's one store: a page that
+                // keeps two accounts apart would otherwise show one account's sign-in in the other's view.
+                let partition = props.get("partition").map(|name| name.as_str().filter(|name| web_partition(name)));
+                let refused = matches!(partition, Some(None));
+                Node::WebView(WebView {
+                    id,
+                    name: str_prop(&props, "name").filter(|name| name.len() <= WEB_NAME_MAX).unwrap_or_default().to_owned(),
+                    url: str_prop(&props, "url").and_then(web_address).filter(|_| !refused),
+                    commands: match props.get("command") {
+                        _ if refused => Vec::new(),
+                        Some(Value::Array(list)) => list.iter().take(WEB_COMMANDS_MAX).filter_map(web_command).collect(),
+                        Some(one) => web_command(one).into_iter().collect(),
+                        None => Vec::new(),
+                    },
+                    keep_data: props.get("keepData") != Some(&Value::Bool(false)),
+                    partition: partition.flatten().unwrap_or_default().to_owned(),
+                    height: number(&props, "height").unwrap_or(400.0).clamp(80.0, 4000.0) as f32,
+                    fill: on("fill"),
+                    on_state: handler("onState"),
+                    on_result: handler("onResult"),
+                    hidden: on("hidden"),
+                    live: on("live"),
+                    popup: props.get("popup").and_then(Value::as_u64),
+                    on_popup: handler("onPopup"),
+                    on_close: handler("onClose"),
+                    on_download: handler("onDownload"),
+                })
+            }
             "Avatar" => Node::Avatar(Avatar {
                 id,
                 name: text_prop(&props, "name"),

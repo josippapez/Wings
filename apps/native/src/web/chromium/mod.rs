@@ -71,7 +71,7 @@ mod check {
         engine::verify_bundle(&bundle).unwrap();
         let named = var("WINGS_CHECK_PROFILE");
         let (plugin, scope) = named.split_once('.').unwrap();
-        let profile = Profile { plugin: plugin.into(), scope: scope.into(), dir: std::path::PathBuf::from(var("WINGS_CHECK_WEB")) };
+        let profile = Profile { plugin: plugin.into(), scope: scope.into(), dir: std::path::PathBuf::from(var("WINGS_CHECK_WEB")), partition: String::new() };
         engine::set_choice(&profile, engine::Kind::Chromium).unwrap();
         assert_eq!(engine::choice(&profile), engine::Kind::Chromium);
         if let Ok(folder) = std::env::var("WINGS_CHECK_EXTENSION") {
@@ -96,7 +96,7 @@ mod check {
         assert!(var("HOME").starts_with("/tmp/"), "a test copy's own HOME, never yours");
         let named = var("WINGS_CHECK_PROFILE");
         let (plugin, scope) = named.split_once('.').unwrap();
-        let profile = Profile { plugin: plugin.into(), scope: scope.into(), dir: std::path::PathBuf::from(var("WINGS_CHECK_WEB")) };
+        let profile = Profile { plugin: plugin.into(), scope: scope.into(), dir: std::path::PathBuf::from(var("WINGS_CHECK_WEB")), partition: String::new() };
         if let Ok(id) = std::env::var("WINGS_CHECK_REMOVE") {
             super::extensions::unload(&profile, &id, || eprintln!("taken out"));
         }

@@ -1659,6 +1659,7 @@ fn composer(c: &Chat) -> Node {
             .prop("gap", if older { "m" } else { "s" })
             .prop("maxWidth", column_of(c))
             .maybe(todo_card(c))
+            .maybe(crate::pills::row_of(c))
             .maybe(crate::goal_view::chip(c))
             .maybe(crate::mods_view::above_prompt(c))
             .maybe(queued(c))
