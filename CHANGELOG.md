@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.162 · 2026-12-03
+
+- **Softer depth**: lighter shadows, and cards only a little darker than the page, so nothing stands out too far.
+- **Show or hide plugin sidebar sections in Settings**: Settings, Appearance lists each section a plugin adds under your projects, with a switch that hides it everywhere.
+- **Background tasks and approvals fold into one line** (Claude chat 0.73.0): "9 background tasks finished · 3 approvals", which opens to the list. A failed task or a block waiting on you still shows on its own.
+
 ## 0.2.161 · 2026-12-03
 
 - **A Light theme**: Settings, Appearance, Theme has Light, and "Follow the system" shows Light while macOS is in light mode and your chosen theme while it's dark.
