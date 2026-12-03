@@ -225,8 +225,15 @@ impl PageView {
             }
             // A slim raised chip in the look of the tab that is shown (`tabs::raised`), at a tab's height and corner radius.
             Node::Card(card) if card.pill => {
-                let (children, reveals) = self.card_children(card, cx);
-                let shell = crate::workspace::tabs::raised(ui::plain_card(children).flex_row().items_center().gap(px(6.0)).h(px(26.0)).px(px(10.0)).py(px(0.0)));
+                // A pill that is one button is that button, inside the pill's 1 point edge.
+                let (children, reveals, inset) = match card.children.as_slice() {
+                    [Node::Button(button)] => (vec![self.pill_button(button, cx)], false, 0.0),
+                    _ => {
+                        let (children, reveals) = self.card_children(card, cx);
+                        (children, reveals, 10.0)
+                    }
+                };
+                let shell = crate::workspace::tabs::raised(ui::plain_card(children).flex_row().items_center().gap(px(6.0)).h(px(26.0)).px(px(inset)).py(px(0.0)));
                 // The tab's fill is see-through: on the page's own colour underneath, text it floats over stays out.
                 let id = card.id;
                 let shell = div().flex_none().rounded(px(theme::RADIUS)).children(ui::spot(move || format!("page-pill-{id}"))).bg(rgb(theme::palette().background)).child(self.card_hovering(card.id, shell, reveals, cx));

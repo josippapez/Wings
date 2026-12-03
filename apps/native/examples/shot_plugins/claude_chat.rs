@@ -1393,6 +1393,8 @@ esac"##,
         ]), None, None, "Reading how the cart rounds a discount"),
         // The panel counts and reviews only what Claude changed in this session.
         ("session-changes", edited.clone(), None, None, "Changes · 2 files"),
+        // Pointing at a usage pill lights the whole pill.
+        ("usage-hover", edited.clone(), None, Some("hover:856,195"), "Changes · 2 files"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("disclose:Ran 1 command"), "esav.txt"),

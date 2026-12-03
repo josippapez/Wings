@@ -4,7 +4,23 @@ use super::*;
 impl PageView {
     /// A `Button`, or a chip. In a baseline row it starts `drop` points down, as a text there does.
     pub(super) fn button(&self, button: &tree::Button, drop: f32, cx: &mut Context<Self>) -> AnyElement {
-        let element = self.button_element(button, drop, cx);
+        self.clickable(button, self.button_element(button, drop, cx), cx)
+    }
+
+    /// The one button a pill holds, filling it with the pill's own padding and corners, so pointing at it lights the
+    /// whole pill: with the pill's padding round it, only a smaller box inside the pill lit up.
+    pub(super) fn pill_button(&self, button: &tree::Button, cx: &mut Context<Self>) -> AnyElement {
+        let id = button.id;
+        let element = self
+            .button_element(button, 0.0, cx)
+            .h_full()
+            .px(px(10.0))
+            .rounded(px(theme::RADIUS))
+            .children(ui::spot(move || format!("page-pill-button-{id}")));
+        self.clickable(button, element, cx)
+    }
+
+    fn clickable(&self, button: &tree::Button, element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> AnyElement {
         match button.on_click.clone() {
             Some(handler) => element
                 .on_click(cx.listener(move |view, _, _, cx| {

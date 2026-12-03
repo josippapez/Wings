@@ -959,6 +959,31 @@ fn a_cards_show_on_hover_button_shows_only_while_the_pointer_is_on_the_card() {
     assert_eq!(hidden(&mut window), [6], "the pointer left the card");
 }
 
+/// Claude chat's usage readouts: a pill card in a row, holding one ghost button.
+fn pill_with_a_button() -> String {
+    fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "props": {}, "children": [
+            { "id": 1, "type": "Page", "props": {}, "children": [{ "id": 2, "type": "Slot", "props": { "name": "body" }, "children": [
+                { "id": 6, "type": "Row", "props": {}, "children": [{ "id": 3, "type": "Card", "props": { "variant": "pill" }, "children": [
+                    { "id": 4, "type": "Button", "props": { "variant": "ghost", "size": "xs", "onClick": "4:onClick" }, "children": [text_node(5, "5-hour 76%")] }
+                ] }] }
+            ] }] }] })
+    })
+}
+
+/// Pointing at the pill lights all of it: its one button fills it, where the pill's padding round the button lit only
+/// a smaller box inside.
+#[test]
+fn a_pill_holding_one_button_is_filled_by_it() {
+    let (app, mut window) = open(pill_with_a_button());
+    settle(&app, &mut window, shows("5-hour 76%"));
+    window.draw();
+    let pill = crate::ui::spot_at("page-pill-3").expect("the pill is drawn");
+    let button = crate::ui::spot_at("page-pill-button-4").expect("the button is drawn as the pill's");
+    // A spot is measured inside its element's edge: the pill's 1 point edge and the button's own.
+    assert_eq!(button.size, gpui::size(pill.size.width - px(4.0), pill.size.height - px(4.0)));
+}
+
 #[test]
 fn what_the_page_throws_is_shown_under_it_and_what_the_host_does_not_know_is_not_drawn() {
     let (app, mut window) = open(throws());
