@@ -462,6 +462,11 @@ pub fn update(page: EntityId, profile: &Profile, specs: &[Spec], told: &Told, sc
             if !views.contains_key(&key) {
                 // Its popups and downloads are of its store too.
                 let profile = &profile.with_partition(&spec.partition);
+                // The folder is what lists a kept partition (`web::partitions`), so removing the plugin finds its store
+                // and forgets it: Chromium keeps the cookies elsewhere, and WebKit by an id.
+                if !spec.partition.is_empty() && spec.keep_data {
+                    let _ = std::fs::create_dir_all(&profile.dir);
+                }
                 let mut entry = Entry {
                     profile: profile.clone(),
                     keep_data: spec.keep_data,
@@ -900,6 +905,30 @@ mod tests {
         assert_eq!(of("b"), base.with_partition("work"));
         assert_ne!(of("a"), of("b"));
         assert_eq!(of("c"), base, "no partition is the plugin's one store");
+        forget_page(page);
+    }
+
+    /// A partition kept no folder, so removing its plugin found none to forget and left its sign-ins behind.
+    #[test]
+    fn a_kept_partition_is_listed_for_removal_and_one_kept_only_while_wings_runs_is_not() {
+        let storage = tempfile::tempdir().unwrap();
+        let base = Profile::of("chat", "s", &storage.path().join("plugin-storage"));
+        let spec = |name: &str, partition: &str, keep_data: bool| Spec {
+            name: name.to_owned().into(),
+            url: None,
+            keep_data,
+            partition: partition.into(),
+            commands: Vec::new(),
+            hidden: true,
+            live: true,
+            popup: None,
+            popups: false,
+            downloads: false,
+        };
+        let page = EntityId::from((u64::MAX >> 2) - 1);
+        let (told, _) = async_channel::unbounded();
+        update(page, &base, &[spec("a", "personal", true), spec("b", "passing", false), spec("c", "", true)], &told, false, &mut || false);
+        assert_eq!(crate::web::partitions(&base), vec!["personal".to_owned()]);
         forget_page(page);
     }
 
