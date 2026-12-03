@@ -1465,6 +1465,30 @@ impl Workspace {
                     s.on_click(cx.listener(move |this, _, _, cx| this.change_claude(Change::Connect(Some(!on)), cx)))
                 }),
             ));
+            // Each project's own choice, which its menu in the sidebar also opens.
+            for (at, project) in self.projects.iter().filter(|entry| !entry.child).enumerate() {
+                let chosen = self.spaces.always_load(&project.path.to_string_lossy());
+                let said = match chosen.as_ref().map(Vec::len) {
+                    None => "Tools at session start: the default.".to_owned(),
+                    Some(1) => "Tools at session start: 1 chosen for this project.".to_owned(),
+                    Some(count) => format!("Tools at session start: {count} chosen for this project."),
+                };
+                let path = project.path.clone();
+                main.push(ui::setting_row(
+                    &project.name,
+                    &said,
+                    None,
+                    ui::button(
+                        gpui::ElementId::NamedInteger("tools-at-start-project".into(), at as u64),
+                        format!("Choose tools for {}", project.name),
+                        ui::Variant::Secondary,
+                        false,
+                        "Choose…",
+                    )
+                    .children(ui::spot(move || format!("tools-at-start-project-{at}")))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_tools_at_start(path.clone(), window, cx))),
+                ));
+            }
         }
         let accounts: Vec<AnyElement> = link
             .accounts

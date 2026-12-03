@@ -315,6 +315,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(list.parent().unwrap());
     }
 
+    /// Settings, Agents lists each project with a Choose button that opens its dialog, so the choice isn't only in the
+    /// project's menu.
+    #[test]
+    fn settings_agents_opens_a_projects_tools_at_start() {
+        use crate::workspace::{claude::AccountStatus, plugin_tests::click_spot, settings::Section};
+        let (alpha, list) = project("settings", Some(&["read_pane"]));
+        let (app, mut window) = super::super::tests::open_sized(Some(gpui::size(gpui::px(1280.0), gpui::px(900.0))), {
+            let (alpha, list) = (alpha.clone(), list.clone());
+            move |config| {
+                config.project = alpha;
+                config.projects = Some(list);
+            }
+        });
+        let status = wings_connect::register::Status { claude: true, connected: true, statusline: true, always_load: false };
+        window.update(|w, window, cx| {
+            w.show_claude_accounts(vec![AccountStatus { name: None, status }], cx);
+            w.open_settings(window, cx);
+            w.set_settings_section(Section::Agents, cx);
+        });
+        app.run_until_parked();
+        window.draw();
+        // The project rows sit below the dialog's fold.
+        window.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(900.0), gpui::px(450.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-3000.0))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        window.draw();
+        click_spot(&mut window, "tools-at-start-project-0");
+        window.read(|w, _| {
+            let dialog = w.tools_at_start.as_ref().expect("the dialog opened");
+            assert_eq!(dialog.project, alpha);
+            assert!(w.settings.is_some(), "Settings stays open under it");
+        });
+        let _ = std::fs::remove_dir_all(list.parent().unwrap());
+    }
+
     #[test]
     fn a_description_is_cut_to_its_first_sentence() {
         assert_eq!(super::first_sentence("Open a terminal. Then more."), "Open a terminal.");
