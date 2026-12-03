@@ -299,20 +299,30 @@ fn a_long_session_with_many_subagents_stays_within_the_page_limit_as_you_scroll_
 }
 
 #[test]
-fn a_suggestion_taken_with_tab_shows_again_once_the_box_is_emptied_and_typing_your_own_dismisses_it() {
+fn a_suggestion_shows_again_once_the_box_is_emptied_and_goes_once_a_message_is_sent() {
     chat::with(|c| {
         c.state = chat::State::Running;
+        c.draft.clear();
+        c.images.clear();
         c.session.suggestion = Some("run the tests".into());
     });
+    let shown = || chat::with(|c| chat::suggested(c).map(str::to_owned));
+    // Typing your own message hides it, and deleting what you typed brings it back.
+    chat::typed("no, ");
+    assert_eq!(shown(), None);
+    chat::typed("");
+    assert_eq!(shown().as_deref(), Some("run the tests"));
+    // Taken with Tab and edited, the same.
     chat::accept_suggestion();
     assert_eq!(chat::with(|c| c.draft.clone()), "run the tests");
     chat::typed("run the tes");
     chat::typed("");
-    assert_eq!(chat::with(|c| chat::suggested(c).map(str::to_owned)).as_deref(), Some("run the tests"));
-    // A new turn's suggestion is dismissed by typing, as Claude Code does.
-    chat::with(|c| c.session.suggestion = Some("commit it".into()));
-    chat::typed("no, ");
+    assert_eq!(shown().as_deref(), Some("run the tests"));
+    // Sending a message answers it.
+    chat::typed("commit it");
+    chat::send();
     assert_eq!(chat::with(|c| c.session.suggestion.clone()), None);
+    chat::with(|c| c.draft.clear());
 }
 
 #[test]

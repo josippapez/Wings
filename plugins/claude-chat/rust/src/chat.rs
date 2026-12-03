@@ -68,9 +68,6 @@ pub struct Chat {
     pub session: Session,
     /// The message being typed.
     pub draft: String,
-    /// The suggestion you put in the message box with Tab: editing it keeps the suggestion, so emptying the box shows it
-    /// again.
-    took_suggestion: Option<String>,
     /// Whether Tab on a bare mid-message `/` asked for every command.
     slash_all: bool,
     /// When the slash menu last asked Claude Code to look for skills again (`menu_reload.rs`).
@@ -252,7 +249,6 @@ thread_local! {
     static CHAT: RefCell<Chat> = RefCell::new(Chat {
         session: Session::default(),
         draft: String::new(),
-        took_suggestion: None,
         slash_all: false,
         menu_reload: Default::default(),
         images: Vec::new(),
@@ -1101,6 +1097,12 @@ fn open_builtin(c: &mut Chat, local: crate::builtin::Local) -> String {
 /// runs only in its terminal, isn't sent (`builtin.rs`).
 pub fn send() {
     use crate::builtin::{Found, Local};
+    // Whatever goes out answers the suggestion, so the emptied box doesn't offer it again.
+    with(|c| {
+        if !c.draft.trim().is_empty() || !c.images.is_empty() {
+            c.session.suggestion = None;
+        }
+    });
     let found = with(|c| c.images.is_empty().then(|| crate::builtin::recognize(&c.draft, &c.session.commands).map(|found| (crate::builtin::note(&found), own(&found)))).flatten());
     match found {
         // A command it can't run as typed, or one only Claude Code's terminal runs: the chat says so, and sends nothing.
@@ -1876,12 +1878,11 @@ pub fn suggested(c: &Chat) -> Option<&str> {
     c.session.suggestion.as_deref().filter(|_| empty && c.state == State::Running)
 }
 
-/// Puts the suggested next message in the message box, to send or change. The suggestion stays until the next turn, so
-/// emptying the box shows it again.
+/// Puts the suggested next message in the message box, to send or change. The suggestion stays until a message is sent
+/// or the next turn starts, so emptying the box shows it again.
 pub fn accept_suggestion() {
     with(|c| {
         if let Some(text) = suggested(c).map(str::to_owned) {
-            c.took_suggestion = Some(text.clone());
             c.draft = text;
         }
     });
@@ -1894,17 +1895,14 @@ fn drawn_from(c: &Chat) -> Option<(bool, bool)> {
     (!list).then(|| (c.draft.is_empty(), c.draft.trim().is_empty()))
 }
 
-/// What you typed in the message box. Typing your own message dismisses the suggestion, as in Claude Code; editing the
-/// one you took with Tab doesn't. False when the page draws the same as before the key, which is every key that neither
-/// empties nor fills the box nor is in a `/`, `@` or `#` word: the field shows what was typed itself.
+/// What you typed in the message box. Typing hides the suggestion and emptying the box shows it again; sending a message
+/// dismisses it. False when the page draws the same as before the key, which is every key that neither empties nor fills
+/// the box nor is in a `/`, `@` or `#` word: the field shows what was typed itself.
 pub fn typed(value: &str) -> bool {
     let before = with(|c| drawn_from(c).zip(Some(c.session.suggestion.clone())));
     with(|c| {
         c.draft = value.to_owned();
         c.slash_all = false;
-        if !c.draft.is_empty() && c.took_suggestion.as_ref().is_none_or(|took| Some(took) != c.session.suggestion.as_ref()) {
-            c.session.suggestion = None;
-        }
     });
     // A `#word` lists issues, which are read the first time and then once a minute at most.
     if with(|c| !c.draft.starts_with('/') && issues::active(&c.draft).is_some()) {
