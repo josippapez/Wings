@@ -209,8 +209,8 @@ fn choices(page: Option<&str>) -> Node {
         Some("chats") => vec![new_chats()],
         Some("appearance") => vec![output(), appearance()],
         Some("limits") => vec![plan_limit()],
-        Some("claude") => vec![remote_control(), claude_code()],
-        _ => vec![new_chats(), output(), plan_limit(), remote_control(), appearance(), claude_code()],
+        Some("claude") => vec![remote_control(), claude_ai(), claude_code()],
+        _ => vec![new_chats(), output(), plan_limit(), remote_control(), claude_ai(), appearance(), claude_code()],
     };
     stack().prop("gap", "l").children(groups)
 }
@@ -348,6 +348,25 @@ fn remote_control() -> Node {
         )
 }
 
+/// A Sign in to claude.ai for each account, so its artifacts open signed in without waiting for a link to one.
+fn claude_ai() -> Node {
+    let accounts = ACCOUNTS.with(|accounts| accounts.borrow().clone());
+    let about_row = about(
+        "Artifacts",
+        "Artifact links in a chat open in a tab beside it, signed in to claude.ai as the chat's account. Each account signs in once, and they stay signed in side by side.",
+    );
+    let rows = accounts.into_iter().map(|account| {
+        let key = format!("claude-ai-{}", account.name.as_deref().unwrap_or("default"));
+        let label = account_label(&account);
+        let name = account.name.clone();
+        let button = wings_plugin::ui::button("Sign in", "outline", false, move || crate::artifact::sign_in(name.clone()))
+            .size("sm")
+            .aria_label(&format!("Sign in to claude.ai as {label}"));
+        entry(Entry { lead: None, title: text(&label).prop("weight", "medium"), detail: None, trailing: Some(button) }).key(key)
+    });
+    group("claude.ai", std::iter::once(about_row).chain(rows).collect::<Vec<_>>())
+}
+
 /// How the chat looks.
 fn appearance() -> Node {
     let split = prefs::diff_split().get();
@@ -476,6 +495,19 @@ mod tests {
         for part in ["New chats", "Session preview", "\"Output\"", "Plan limit", "\"Remote Control\"", "Chat width", "\"Claude Code\""] {
             assert!(all.contains(part), "{part}");
         }
+    }
+
+    /// Signing in to claude.ai waited for an artifact link: each account has a Sign in of its own on the Claude page.
+    #[test]
+    fn the_claude_page_has_a_claude_ai_sign_in_for_each_account() {
+        let account = |name: Option<&str>, email: &str| AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current: false };
+        ACCOUNTS.with(|kept| *kept.borrow_mut() = vec![account(None, "me@example.com"), account(Some("work"), "me@work.example")]);
+        let claude = texts(Some("claude"));
+        assert!(claude.contains("\"claude.ai\""), "{claude}");
+        assert!(claude.contains("Sign in to claude.ai as Default account · me@example.com"), "{claude}");
+        assert!(claude.contains("Sign in to claude.ai as work · me@work.example"), "{claude}");
+        assert!(!texts(Some("chats")).contains("Sign in to claude.ai"));
+        ACCOUNTS.with(|kept| kept.borrow_mut().clear());
     }
 
     #[test]

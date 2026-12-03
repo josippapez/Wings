@@ -37,13 +37,34 @@ pub fn account_key(name: Option<&str>) -> String {
     if key.is_empty() { "account".into() } else { key.to_owned() }
 }
 
+/// The address claude.ai signs in at, which the `artifact` view also opens: Settings' Sign in for an account.
+pub const SIGN_IN: &str = "https://claude.ai/login";
+
+/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`) or the sign-in page.
+pub fn claude_page(href: &str) -> Option<String> {
+    if matches!(href.trim(), SIGN_IN | "https://www.claude.ai/login") {
+        return Some(SIGN_IN.to_owned());
+    }
+    artifact_link(href)
+}
+
 /// Opens `href` in the `artifact` view beside this tab if it is an artifact link, under `account` (`{ "name": ... }` as
 /// `chat::picked_json` gives it). False for any other link, which the caller opens as before.
-///
-/// claude.ai's bot check passes in Chromium, so a Wings that has it switches this plugin's web views to it first. Only a
-/// page that was just clicked may switch, so it happens here in the chat's click, not in the artifact's tab.
 pub fn open_link(href: &str, account: Value) -> bool {
     let Some(url) = artifact_link(href) else { return false };
+    in_chromium(move || drop(host::open_new_tab_beside("artifact", &json!({ "url": url, "account": account }))));
+    true
+}
+
+/// Opens claude.ai's sign-in in the `artifact` view under the account `name` (None is the default one), or shows the tab
+/// that has it open already. Signed in there, that account's artifacts open signed in.
+pub fn sign_in(name: Option<String>) {
+    in_chromium(move || drop(host::open_view_with("artifact", "tab", &json!({ "url": SIGN_IN, "account": { "name": name } }))));
+}
+
+/// Runs `open` once this plugin's web views use Chromium, where claude.ai's bot check passes, when this Wings has it.
+/// Only a page that was just clicked may switch, so this runs in the click that opens the tab, not in the tab.
+fn in_chromium(open: impl FnOnce() + 'static) {
     task::spawn(async move {
         if let Ok(status) = host::web_engine_status().await
             && status["installed"] == true
@@ -51,9 +72,8 @@ pub fn open_link(href: &str, account: Value) -> bool {
         {
             drop(host::web_engine_use("chromium").await);
         }
-        drop(host::open_new_tab_beside("artifact", &json!({ "url": url, "account": account })));
+        open();
     });
-    true
 }
 
 /// The most artifacts a chat keeps.
@@ -172,6 +192,15 @@ mod tests {
             "/artifact/abc",
         ] {
             assert_eq!(artifact_link(href), None, "{href}");
+        }
+    }
+
+    #[test]
+    fn the_artifact_tab_shows_artifacts_and_the_sign_in_page_only() {
+        assert_eq!(claude_page("https://claude.ai/login").as_deref(), Some(SIGN_IN));
+        assert_eq!(claude_page("https://claude.ai/artifact/abc").as_deref(), Some("https://claude.ai/artifact/abc"));
+        for href in ["https://claude.ai/", "https://claude.ai/new", "https://claude.ai/login?next=https://evil.example", "https://example.com/login"] {
+            assert_eq!(claude_page(href), None, "{href}");
         }
     }
 

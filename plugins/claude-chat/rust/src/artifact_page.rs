@@ -9,7 +9,7 @@ use wings_plugin::{
     ui::{self, Node, WebPopup, WebState, button, icons, icon_button, row, title_with_context, toolbar_titled, web_reload, web_view},
 };
 
-use crate::artifact::{account_key, artifact_link};
+use crate::artifact::{account_key, claude_page};
 
 #[derive(Default)]
 struct Page {
@@ -43,7 +43,7 @@ async fn open() {
     let args = host::view_args().unwrap_or(Value::Null);
     let saved = host::tab_state().await.unwrap_or(Value::Null);
     let pick = if saved["url"].is_string() { &saved } else { &args };
-    let url = pick["url"].as_str().and_then(artifact_link);
+    let url = pick["url"].as_str().and_then(claude_page);
     let account = pick["account"]["name"].as_str().map(str::to_owned);
     let email = host::accounts().await.ok().and_then(|all| all.into_iter().find(|choice| choice.name == account)).and_then(|choice| choice.email).unwrap_or_default();
     if let Some(url) = &url {
