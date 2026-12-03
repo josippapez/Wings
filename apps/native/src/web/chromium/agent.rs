@@ -393,9 +393,11 @@ pub fn frame_setup() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// Frames of other sites are attached to as they come, and wait to start until they are readied.
+/// Frames of other sites are attached to as they come, and wait to start until they are readied. Workers are attached to
+/// as well, only to be let go (`attached`): the filter doesn't keep a worker from waiting for a debugger, only from being
+/// told of, and Cloudflare's check never finished on the workers it starts in its frame (measured in Chromium 158).
 fn auto_attach() -> Value {
-    json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "iframe" }, { "exclude": true }] })
+    json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "iframe" }, { "type": "worker" }, { "exclude": true }] })
 }
 
 /// `Runtime.evaluate` of `expression` in the context `unique`, waiting for its promise and answering its value.
@@ -597,8 +599,8 @@ pub fn feed_net(page: &Shared, message: &[u8]) {
     net::feed(&page.agent.net, message);
 }
 
-/// A frame of another site, in a process of its own, waits to start: it gets the watch first. One that couldn't be
-/// readied counts as holding a secret field, as nothing watches it.
+/// A frame of another site, in a process of its own, or a worker waits to start: a frame gets the watch first. One that
+/// couldn't be readied counts as holding a secret field, as nothing watches it.
 fn attached(page: &Shared, params: &Value) {
     let (Some(session), Some(channel)) = (params["sessionId"].as_str(), page.agent.channel.borrow().clone()) else { return };
     if params["targetInfo"]["type"] == "iframe" {
@@ -2186,6 +2188,10 @@ mod tests {
         assert!(steps.iter().any(|(_, params)| params["worldName"] == PLUGIN_WORLD));
         let attach = steps.iter().find(|(method, _)| *method == "Target.setAutoAttach").unwrap();
         assert_eq!((attach.1["waitForDebuggerOnStart"].as_bool(), attach.1["flatten"].as_bool()), (Some(true), Some(true)));
+        // A worker waits as a frame does, told of or not, so it is told of and let go: Cloudflare's check hung otherwise.
+        for attach in [&attach.1, &frame_setup().last().unwrap().1] {
+            assert_eq!(attach["filter"], json!([{ "type": "iframe" }, { "type": "worker" }, { "exclude": true }]));
+        }
         let frame: Vec<&str> = frame_setup().iter().map(|(method, _)| *method).collect();
         assert_eq!(frame, ["Page.enable", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Target.setAutoAttach"]);
         assert!(steps.iter().any(|(method, _)| *method == "Page.enable"), "a new document's scripts run in its own world only then");
