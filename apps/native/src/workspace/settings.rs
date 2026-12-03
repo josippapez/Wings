@@ -189,6 +189,8 @@ pub(super) struct Prefs {
     /// Settings, Appearance: the colour theme, and whether the sidebar and title bar are on the window's glass.
     pub(super) theme: theme::Theme,
     pub(super) transparent: bool,
+    /// "Updates": the releases a check offers.
+    pub(super) update_channel: crate::updater::Channel,
 }
 
 impl Default for Prefs {
@@ -214,6 +216,7 @@ impl Default for Prefs {
             official_plugins_asked: false,
             theme: theme::Theme::Wings,
             transparent: false,
+            update_channel: Default::default(),
         }
     }
 }
@@ -970,6 +973,21 @@ impl Workspace {
                 "Projects open with",
                 "The first tab of a project that has no tabs open, like one you just added.",
                 opens,
+                cx,
+            ),
+            self.select_row(
+                "update-channel",
+                "Updates",
+                "Stable offers each release once it's out. Preview also offers the newest preview, a release that \
+                 comes out earlier to try what's next, and may still change.",
+                [(crate::updater::Channel::Stable, "Stable"), (crate::updater::Channel::Preview, "Preview")]
+                    .into_iter()
+                    .map(|(channel, label)| {
+                        let choose: Choose =
+                            Box::new(move |this, cx| this.set_prefs(|prefs| prefs.update_channel = channel, cx));
+                        (label.into(), channel == self.prefs.update_channel, choose)
+                    })
+                    .collect(),
                 cx,
             ),
         ]];

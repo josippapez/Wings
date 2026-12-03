@@ -123,7 +123,7 @@ fn fixture(archive: Vec<u8>, change: impl FnOnce(&mut Release)) -> Fixture {
     }
 }
 fn checked(f: &Fixture) -> Result<Option<Available>> {
-    check_with(f, &f.key, "0.1.0", platform())
+    check_with(f, &f.key, "0.1.0", platform(), Channel::Stable)
 }
 fn temp() -> tempfile::TempDir {
     tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
@@ -587,7 +587,7 @@ fn packaged_release_downloads_verifies_stages_and_swaps_only_inside_a_fixture() 
         r.version = VERSION.into();
         r.artifact = format!("Wings-native-{VERSION}-{}.app.tar.gz", platform());
     });
-    let available = check_with(&fixture, &fixture.key, "0.0.0", platform())
+    let available = check_with(&fixture, &fixture.key, "0.0.0", platform(), Channel::Stable)
         .unwrap()
         .unwrap();
     let target = dir.path().join("Installed.app");
@@ -665,7 +665,7 @@ fn the_feed_and_its_signature_are_asked_for_at_once() {
         waiting: Mutex::new(0),
         arrived: Condvar::new(),
     };
-    let available = check_with(&together, &key, "0.1.0", platform()).unwrap();
+    let available = check_with(&together, &key, "0.1.0", platform(), Channel::Stable).unwrap();
     assert_eq!(available.unwrap().release.version, "0.2.0");
 }
 
@@ -778,7 +778,7 @@ impl Transport for Outage {
 #[test]
 fn when_github_com_fails_the_update_comes_through_the_api() {
     let outage = Outage::new(fixture(archive("0.2.0", None, None), |_| {}), 504, None);
-    let available = check_with(&outage, &outage.inner.key, "0.1.0", platform())
+    let available = check_with(&outage, &outage.inner.key, "0.1.0", platform(), Channel::Stable)
         .unwrap()
         .unwrap();
     assert_eq!(available.release.version, "0.2.0");
@@ -813,14 +813,14 @@ fn when_the_api_fails_too_the_check_says_what_github_com_said() {
         504,
         Some(503),
     );
-    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform()).unwrap_err();
+    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform(), Channel::Stable).unwrap_err();
     assert_eq!(error, status_error(504));
 }
 
 #[test]
 fn a_file_github_com_says_is_missing_is_not_asked_of_the_api() {
     let outage = Outage::new(fixture(archive("0.2.0", None, None), |_| {}), 404, None);
-    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform()).unwrap_err();
+    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform(), Channel::Stable).unwrap_err();
     assert_eq!(error, "Update request failed: HTTP 404");
     assert!(outage.asked().iter().all(|(url, _)| url.starts_with(REPO)));
 }
@@ -829,7 +829,7 @@ fn a_file_github_com_says_is_missing_is_not_asked_of_the_api() {
 fn a_file_the_api_lists_outside_this_repo_is_not_downloaded() {
     let mut outage = Outage::new(fixture(archive("0.2.0", None, None), |_| {}), 504, None);
     outage.asset_url = |i| format!("https://api.github.com/repos/someone/else/releases/assets/{i}");
-    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform()).unwrap_err();
+    let error = check_with(&outage, &outage.inner.key, "0.1.0", platform(), Channel::Stable).unwrap_err();
     assert_eq!(error, status_error(504));
     assert!(
         !outage
@@ -882,7 +882,7 @@ fn the_second_feed_says_which_terminal_server_the_release_brings() {
         second: Some((manifest, signature)),
         asked: Mutex::new(Vec::new()),
     };
-    let available = check_with(&feeds, &key, "0.1.0", platform())
+    let available = check_with(&feeds, &key, "0.1.0", platform(), Channel::Stable)
         .unwrap()
         .unwrap();
     assert_eq!(available.release.server_version, Some(7));
@@ -906,7 +906,7 @@ fn a_release_with_only_the_first_feed_brings_no_server_version() {
         second: None,
         asked: Mutex::new(Vec::new()),
     };
-    let available = check_with(&feeds, &key, "0.1.0", platform())
+    let available = check_with(&feeds, &key, "0.1.0", platform(), Channel::Stable)
         .unwrap()
         .unwrap();
     assert_eq!(available.release.server_version, None);
@@ -933,4 +933,55 @@ fn the_first_feed_stays_readable_by_apps_that_refuse_unknown_fields() {
     assert!(serde_json::from_slice::<ReleaseUpTo0_2_10>(&first).is_ok());
     let with_server = serde_json::to_vec(&Release { server_version: Some(1), ..serde_json::from_slice(&first).unwrap() }).unwrap();
     assert!(serde_json::from_slice::<ReleaseUpTo0_2_10>(&with_server).is_err(), "why the server's version is in the second feed only");
+}
+
+/// The latest release's feed, and the preview's when there is one, as GitHub serves them.
+struct Channels {
+    stable: Fixture,
+    preview: Option<Fixture>,
+}
+impl Transport for Channels {
+    fn get(
+        &self,
+        url: &str,
+        accept: &str,
+        max: u64,
+        output: &mut dyn Write,
+    ) -> std::result::Result<(), Refused> {
+        if url.contains(&format!("/download/{PREVIEW_TAG}/")) || url.contains(&format!("/tags/{PREVIEW_TAG}")) {
+            return match &self.preview {
+                Some(preview) => preview.get(url, accept, max, output),
+                None => Err("Update request failed: HTTP 404".into()),
+            };
+        }
+        self.stable.get(url, accept, max, output)
+    }
+}
+
+fn offered(feeds: &Channels, channel: Channel) -> Option<String> {
+    check_with(feeds, &feeds.stable.key, "0.1.0", platform(), channel)
+        .unwrap()
+        .map(|available| available.release.version)
+}
+
+fn release(version: &str) -> Fixture {
+    fixture(archive(version, None, None), |release| {
+        release.version = version.into();
+        release.artifact = format!("Wings-native-{version}-{}.app.tar.gz", platform());
+    })
+}
+
+#[test]
+fn the_preview_channel_offers_a_newer_preview_and_the_stable_one_never_does() {
+    let feeds = Channels { stable: release("0.2.0"), preview: Some(release("0.3.0")) };
+    assert_eq!(offered(&feeds, Channel::Stable).as_deref(), Some("0.2.0"));
+    assert_eq!(offered(&feeds, Channel::Preview).as_deref(), Some("0.3.0"));
+}
+
+#[test]
+fn the_preview_channel_keeps_the_latest_release_when_the_preview_is_older_or_missing() {
+    let older = Channels { stable: release("0.3.0"), preview: Some(release("0.2.0")) };
+    assert_eq!(offered(&older, Channel::Preview).as_deref(), Some("0.3.0"));
+    let none = Channels { stable: release("0.2.0"), preview: None };
+    assert_eq!(offered(&none, Channel::Preview).as_deref(), Some("0.2.0"));
 }

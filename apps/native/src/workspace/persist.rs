@@ -368,6 +368,7 @@ impl Workspace {
             official_plugins_asked: self.prefs.official_plugins_asked.then_some(true),
             theme: Some(self.prefs.theme.key().into()),
             transparent: Some(self.prefs.transparent),
+            update_channel: (self.prefs.update_channel == crate::updater::Channel::Preview).then(|| "preview".into()),
             tools_read: self.tools.read.clone(),
             right_width: Some(self.plugin_ui.right_size.width),
             window_bounds: self.window_bounds.clone(),

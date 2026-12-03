@@ -20,6 +20,20 @@ You also need the local code-signing certificate from [signing.md](signing.md), 
    gh release create v<version> <the seven files> --repo josippapez/Wings --target main --title "Wings <version>" --notes-file <notes.md> --latest
    ```
 
+## Preview releases
+
+Settings, General, "Updates" offers Stable or Preview. Stable checks the latest release, as above. Preview also checks the prerelease tagged `preview`, and offers whichever of the two is newer, so a preview that stable has caught up with is passed over.
+
+To ship a preview, do steps 1 and 2 as usual, then:
+
+```sh
+gh release create v<version> <the seven files> --repo josippapez/Wings --target main --title "Wings <version> (preview)" --notes-file <notes.md> --prerelease
+gh release view preview --repo josippapez/Wings >/dev/null 2>&1 || gh release create preview --repo josippapez/Wings --target main --title "Preview" --notes "The newest preview's update feeds." --prerelease
+gh release upload preview <the four wings-latest-darwin-<architecture> feed files> --repo josippapez/Wings --clobber
+```
+
+The feeds point at the archive in `v<version>`, which the app downloads from there. To promote the preview to everyone, make that release the latest: `gh release edit v<version> --repo josippapez/Wings --prerelease=false --latest`.
+
 Plugins don't need a release. Wings installs and updates `github.com/josippapez/Wings/plugins/<id>` from `main`, and offers an update when the plugin's `version` in `wings-plugin.json` goes up. To ship a plugin change, bump that version and push. If the change needs something only a newer Wings has, also set `minWingsVersion` to that Wings version, so older apps don't install it.
 
 The version must be higher than the running app's, or nothing is offered. The script only builds for the Mac architecture it runs on (`darwin-aarch64` on Apple silicon).

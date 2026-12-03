@@ -757,6 +757,11 @@ impl Workspace {
             official_plugins_asked: settings.official_plugins_asked == Some(true),
             theme: theme::Theme::from_key(settings.theme.as_deref()),
             transparent: settings.transparent == Some(true),
+            update_channel: if settings.update_channel.as_deref() == Some("preview") {
+                crate::updater::Channel::Preview
+            } else {
+                crate::updater::Channel::Stable
+            },
         };
         theme::set(this.prefs.theme, this.prefs.transparent);
         this.find_editors(cx);

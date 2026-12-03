@@ -9,6 +9,7 @@ What changed in each Wings release, newest first.
 - **Geist and Geist Mono** are the app's typefaces.
 - **Choose which tools load at the start, per project**: a project's sessions can load a different set of Wings tools up front than the rest.
 - **The sidebar is solid by default**, so it matches the theme exactly. "Transparent sidebar and title bar" in Settings, Appearance turns the glass back on.
+- **Choose Stable or Preview updates**: Settings, General, "Updates" set to Preview also offers preview releases, which come out earlier to try what's next.
 - **Claude's checklist shows for every model** (Claude chat 0.71.0): newer models get the checklist tools too, shown over the message box as Claude works through a longer task. Settings, Claude chat, Chats turns it off.
 
 ## 0.2.159 · 2026-12-02

@@ -2212,3 +2212,21 @@ mod readout {
         assert_eq!(readout::counted(), (0, 0));
     }
 }
+
+/// "Updates" set to Preview is saved, and a Wings opened again checks the preview channel.
+#[test]
+fn the_update_channel_is_saved_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("wings-native-channel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("native-workspace.json");
+    {
+        let (_app, mut window) = open_with(Some(state.clone()));
+        window.read(|w, _| assert_eq!(w.prefs.update_channel, crate::updater::Channel::Stable));
+        window.update(|w, _, cx| w.set_prefs(|prefs| prefs.update_channel = crate::updater::Channel::Preview, cx));
+    }
+    assert_eq!(crate::saved::load_settings(&state).update_channel.as_deref(), Some("preview"));
+    let (_app, window) = open_with(Some(state.clone()));
+    window.read(|w, _| assert_eq!(w.prefs.update_channel, crate::updater::Channel::Preview));
+    std::fs::remove_dir_all(dir).unwrap();
+}

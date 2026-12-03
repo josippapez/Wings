@@ -694,9 +694,10 @@ impl Workspace {
         self.updates.state = State::Checking;
         self.set_activity(Activity::Spinning("Looking for a newer release…"), cx);
         cx.notify_workspace();
-        let work = cx.background_executor().spawn(async {
+        let channel = self.prefs.update_channel;
+        let work = cx.background_executor().spawn(async move {
             updater::destination()?;
-            updater::check()
+            updater::check(channel)
         });
         self.updates.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;

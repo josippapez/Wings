@@ -389,6 +389,9 @@ pub struct Settings {
     /// The colour theme, by `theme::Theme::key`. Absent is Wings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// "Updates": `preview` also offers the newest preview release. Absent is stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_channel: Option<String>,
     /// The sidebar and title bar are see-through, on the window's glass. Absent is off: the solid ground matches the theme exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transparent: Option<bool>,

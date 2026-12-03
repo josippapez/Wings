@@ -146,6 +146,12 @@ impl Release {
         Ok(version > semver::Version::parse(current).map_err(err)?)
     }
 
+    /// Whether this release's version is above `other`'s. Both were validated as stable versions.
+    fn newer_than(&self, other: &Release) -> bool {
+        let parse = |release: &Release| semver::Version::parse(&release.version).ok();
+        parse(self) > parse(other)
+    }
+
     fn tag(&self) -> String {
         format!("{}{}", APP.tag, self.version)
     }
@@ -401,15 +407,51 @@ impl Transport for Https {
     }
 }
 
+/// Which releases a check offers: the latest one, or also the newest preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Channel {
+    #[default]
+    Stable,
+    Preview,
+}
+
+/// The prerelease that holds the newest preview's feeds, replaced by each preview. Its archive stays in the release
+/// tagged with its version, a prerelease until it is promoted to the latest one.
+pub const PREVIEW_TAG: &str = "preview";
+
 fn check_with(
     transport: &impl Transport,
     key: &str,
     current: &str,
     arch: &str,
+    channel: Channel,
+) -> Result<Option<Available>> {
+    let stable = check_at(transport, key, current, arch, None);
+    if channel == Channel::Stable {
+        return stable;
+    }
+    // A preview older than the latest release, or none published yet, leaves the latest one.
+    match (stable, check_at(transport, key, current, arch, Some(PREVIEW_TAG))) {
+        (Ok(Some(stable)), Ok(Some(preview))) => Ok(Some(
+            if preview.release.newer_than(&stable.release) { preview } else { stable },
+        )),
+        (Ok(found), Ok(None) | Err(_)) => Ok(found),
+        (Ok(None) | Err(_), Ok(Some(preview))) => Ok(Some(preview)),
+        (Err(error), _) => Err(error),
+    }
+}
+
+/// The release whose feed is in the release tagged `tag`, or in the latest one.
+fn check_at(
+    transport: &impl Transport,
+    key: &str,
+    current: &str,
+    arch: &str,
+    tag: Option<&str>,
 ) -> Result<Option<Available>> {
     let fetch = |name: &str, max: u64| -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        download(transport, None, name, max, &mut bytes)?;
+        download(transport, tag, name, max, &mut bytes)?;
         Ok(bytes)
     };
     // The feed and its signature are asked for together, so a check waits for one trip through GitHub's redirects, as
@@ -438,8 +480,8 @@ fn check_with(
     }))
 }
 
-pub fn check() -> Result<Option<Available>> {
-    check_with(&Https, PUBLIC_KEY, VERSION, platform())
+pub fn check(channel: Channel) -> Result<Option<Available>> {
+    check_with(&Https, PUBLIC_KEY, VERSION, platform(), channel)
 }
 
 /// Only the actual running bundle decides where to install. Debug/source runs never auto-install.

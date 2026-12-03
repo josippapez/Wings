@@ -120,6 +120,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 official_plugins_asked: false,
                 theme: crate::theme::Theme::Nord,
                 transparent: false,
+                update_channel: crate::updater::Channel::Stable,
             }
         );
         // What was drawn in is what was saved, not only what the prefs say.
