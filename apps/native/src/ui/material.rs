@@ -77,14 +77,14 @@ fn raised_shadows() -> Vec<BoxShadow> {
     vec![
         shadow(1.0, 0.0, 0.0, white(LIP), true),
         shadow(-1.0, 0.0, 0.0, black(SHADE), true),
-        shadow(1.0, 2.0, 0.0, black(0.30), false),
-        shadow(2.0, 6.0, -1.0, black(0.20), false),
+        shadow(1.0, 2.0, 0.0, black(0.16), false),
+        shadow(2.0, 5.0, -1.0, black(0.08), false),
     ]
 }
 
 /// The lit top edge and the shade along the foot of a raised control: a hint of light, not a sheen.
 const LIP: f32 = 0.035;
-const SHADE: f32 = 0.14;
+const SHADE: f32 = 0.10;
 
 /// A raised control or the chosen tab: a lit top edge and a drop say it can be pressed. It colours the edge but leaves
 /// its width to the element, since the project card has none and a border there would shift its rows.
@@ -115,9 +115,9 @@ pub fn pressed(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
         ]);
     }
     style
-        .bg(black(0.22))
+        .bg(black(0.16))
         .border_color(black(0.0))
-        .shadow(vec![shadow(1.0, 2.0, 0.0, black(0.45), true)])
+        .shadow(vec![shadow(1.0, 2.0, 0.0, black(0.30), true)])
 }
 
 /// Black at `alpha` laid on `ground`, as one colour.
@@ -136,17 +136,17 @@ pub fn raised_card<E: Styled>(el: E, ground: Option<gpui::Rgba>) -> E {
         return el.border_1().border_color(ink(0.09)).bg(fill(paper(0xffffff), paper(0xfcfcfd))).shadow(vec![
             shadow(1.0, 0.0, 0.0, paper(0xffffff), true),
             shadow(1.0, 2.0, 0.0, ink(0.05), false),
-            shadow(8.0, 20.0, -10.0, ink(0.14), false),
+            shadow(6.0, 16.0, -8.0, ink(0.09), false),
         ]);
     }
     let (top, bottom) = match ground {
-        Some(ground) => (shaded(0.30, ground), shaded(0.34, ground)),
-        None => (black(0.30), black(0.34)),
+        Some(ground) => (shaded(0.16, ground), shaded(0.19, ground)),
+        None => (black(0.16), black(0.19)),
     };
     el.border_1().border_color(white(0.06)).bg(fill(top, bottom)).shadow(vec![
         shadow(1.0, 0.0, 0.0, white(0.025), true),
-        shadow(1.0, 2.0, 0.0, black(0.30), false),
-        shadow(10.0, 24.0, -10.0, black(0.50), false),
+        shadow(1.0, 2.0, 0.0, black(0.14), false),
+        shadow(6.0, 16.0, -8.0, black(0.22), false),
     ])
 }
 
@@ -186,14 +186,14 @@ pub fn row_here<E: Styled>(el: E) -> E {
 
 /// A well in the surface: text fields, tracks and "you are here".
 pub fn sunk<E: Styled>(el: E) -> E {
-    el.bg(if light() { ink(0.05) } else { black(0.24) }).shadow(sunk_shadows())
+    el.bg(if light() { ink(0.05) } else { black(0.18) }).shadow(sunk_shadows())
 }
 
 fn sunk_shadows() -> Vec<BoxShadow> {
     if light() {
         return vec![shadow(1.0, 2.0, 0.0, ink(0.09), true), shadow(0.0, 0.0, 1.0, ink(0.05), true)];
     }
-    vec![shadow(1.0, 2.0, 0.0, black(0.38), true), shadow(0.0, 0.0, 1.0, white(0.035), true)]
+    vec![shadow(1.0, 2.0, 0.0, black(0.26), true), shadow(0.0, 0.0, 1.0, white(0.035), true)]
 }
 
 /// A sunk field's focus: an `accent` ring, which the well's own edge would not show.
@@ -213,8 +213,8 @@ pub fn floating<E: Styled>(el: E) -> E {
     }
     el.border_1().border_color(white(0.06)).bg(rgb(theme::palette().dialog)).shadow(vec![
         shadow(1.0, 0.0, 0.0, white(0.03), true),
-        shadow(14.0, 40.0, 0.0, black(0.50), false),
-        shadow(2.0, 8.0, 0.0, black(0.30), false),
+        shadow(12.0, 32.0, 0.0, black(0.34), false),
+        shadow(2.0, 6.0, 0.0, black(0.18), false),
     ])
 }
 
@@ -249,8 +249,8 @@ pub fn lifted() -> Vec<BoxShadow> {
     vec![
         shadow(1.0, 0.0, 0.0, white(LIP), true),
         shadow(-1.0, 0.0, 0.0, black(SHADE), true),
-        shadow(2.0, 4.0, 0.0, black(0.30), false),
-        shadow(6.0, 14.0, -4.0, black(0.30), false),
+        shadow(2.0, 4.0, 0.0, black(0.18), false),
+        shadow(4.0, 10.0, -3.0, black(0.14), false),
     ]
 }
 
@@ -270,8 +270,8 @@ pub fn solid<E: Styled>(el: E, accent: u32) -> E {
             vec![
                 shadow(1.0, 0.0, 0.0, white(0.14), true),
                 shadow(-1.0, 0.0, 0.0, black(0.12), true),
-                shadow(1.0, 2.0, 0.0, black(0.30), false),
-                shadow(2.0, 6.0, -1.0, black(0.20), false),
+                shadow(1.0, 2.0, 0.0, black(0.16), false),
+                shadow(2.0, 5.0, -1.0, black(0.08), false),
             ]
         })
 }
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(press[0].color, paper(0xffffff));
         crate::theme::set(crate::theme::Theme::Wings, true);
         assert_eq!(raised_shadows()[0].color, white(LIP));
-        assert_eq!(sunk_shadows()[0].color, black(0.38));
+        assert_eq!(sunk_shadows()[0].color, black(0.26));
         assert_eq!(lifted()[0].color, white(LIP));
     }
 
