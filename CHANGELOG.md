@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.160 · 2026-12-03
+
+- **A new look, made of one material**: what you can press or have chosen is raised, where you type or already are is sunk, and panels, menus and dialogs float. Tabs, buttons, switches, fields, Settings, the sidebar, lists and plugin pages all follow it, and cards sit a step darker than what's around them.
+- **The window is flatter**: a thin line runs between the sidebar and the panes, under the tabs and under the project bar, and tabs, pages and a docked diff fill their space edge to edge instead of sitting in a rounded card.
+- **Geist and Geist Mono** are the app's typefaces.
+- **Choose which tools load at the start, per project**: a project's sessions can load a different set of Wings tools up front than the rest.
+- **The sidebar is solid by default**, so it matches the theme exactly. "Transparent sidebar and title bar" in Settings, Appearance turns the glass back on.
+- **Claude's checklist shows for every model** (Claude chat 0.71.0): newer models get the checklist tools too, shown over the message box as Claude works through a longer task. Settings, Claude chat, Chats turns it off.
+
 ## 0.2.159 · 2026-12-02
 
 - **The usage pills float on their own** under the session panel, without a dark box behind them.
