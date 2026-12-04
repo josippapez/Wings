@@ -25,6 +25,7 @@ use crate::{
 use super::{
     AgentKey, GroupBy,
     activity::creation,
+    order::{Sort, natural},
     recent::Past,
     style::group_label,
     text::Scale,
@@ -94,19 +95,41 @@ struct Live {
     project: String,
     /// Where its project stands in the sidebar's order.
     rank: usize,
-    /// Its turn in the order agents were first seen, until it has one: those come first, newest started first.
-    seq: Option<u64>,
-    created: (u64, u8, usize),
     /// When it was made, for Group by date.
     at: u64,
+    keys: SortKeys,
     card: AnyElement,
 }
 
-impl Live {
-    /// Sorting by this lists the newest first.
-    fn newest(&self) -> Reverse<(bool, u64, (u64, u8, usize))> {
-        Reverse((self.seq.is_none(), self.seq.unwrap_or(0), self.created))
+/// What the sidebar's sort orders a session by, besides when it was made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct SortKeys {
+    newest: Reverse<(bool, u64, (u64, u8, usize))>,
+    name: String,
+    /// When its state last changed, else when it was made.
+    active: u64,
+    /// When its project was added to the sidebar.
+    added: u64,
+}
+
+impl SortKeys {
+    fn newest(seq: Option<u64>, created: (u64, u8, usize)) -> Reverse<(bool, u64, (u64, u8, usize))> {
+        Reverse((seq.is_none(), seq.unwrap_or(0), created))
     }
+}
+
+/// Orders sessions as the sidebar's sort says. Manual keeps the newest first, and every other sort falls back to it on a tie.
+fn sort_sessions<T>(items: &mut [T], sort: Sort, keys: impl Fn(&T) -> &SortKeys) {
+    items.sort_by(|a, b| {
+        let (a, b) = (keys(a), keys(b));
+        match sort {
+            Sort::Manual => std::cmp::Ordering::Equal,
+            Sort::Added => b.added.cmp(&a.added),
+            Sort::Worked => b.active.cmp(&a.active),
+            Sort::Name => natural(&a.name, &b.name),
+        }
+        .then_with(|| a.newest.cmp(&b.newest))
+    });
 }
 
 /// Which day group a session made `days` days ago is in.
@@ -171,15 +194,32 @@ impl Workspace {
         let ranks = self.project_ranks();
         let now = super::now_ms();
         let mut live = Vec::new();
-        let mut add = |key: AgentKey, started: u64, state, project: String, path: Option<&Path>, card: AnyElement| {
+        let mut add = |key: AgentKey,
+                       started: u64,
+                       state,
+                       since: Option<u64>,
+                       name: Option<String>,
+                       project: String,
+                       path: Option<&Path>,
+                       card: AnyElement| {
             let placed = self.placed(key);
+            let (seq, created) = (placed.map(|placed| placed.seq), creation(key, started));
+            let at = placed.map(|placed| placed.at).unwrap_or(if started > 0 { started } else { now });
+            let added = path
+                .and_then(|path| self.projects.iter().find(|entry| entry.path == path))
+                .and_then(|entry| entry.added)
+                .unwrap_or(0);
             live.push(Live {
                 state,
                 rank: path.and_then(|path| ranks.get(path)).copied().unwrap_or(usize::MAX),
+                keys: SortKeys {
+                    newest: SortKeys::newest(seq, created),
+                    name: name.unwrap_or_else(|| project.clone()),
+                    active: since.unwrap_or(at),
+                    added,
+                },
                 project,
-                seq: placed.map(|placed| placed.seq),
-                created: creation(key, started),
-                at: placed.map(|placed| placed.at).unwrap_or(if started > 0 { started } else { now }),
+                at,
                 card,
             });
         };
@@ -187,32 +227,42 @@ impl Workspace {
             let at = At::Pane(*pane);
             let project = self.agent_project(at, agent, cx);
             let card = self.agent_entry(at, agent, focused == Some(*pane), Shape::Card, cx);
-            add(AgentKey::Pane(*pane), agent.started_at, agent.state, project, Some(Path::new(&agent.space_id)), card);
+            add(
+                AgentKey::Pane(*pane),
+                agent.started_at,
+                agent.state,
+                agent.state_since,
+                agent.name.clone(),
+                project,
+                Some(Path::new(&agent.space_id)),
+                card,
+            );
         }
         for (key, agent) in &self.loose_agents {
             let at = At::Loose(*key);
             let project = self.agent_project(at, agent, cx);
             let card = self.agent_entry(at, agent, shown_loose == Some(*key), Shape::Card, cx);
-            add(AgentKey::Loose(*key), agent.started_at, agent.state, project, None, card);
+            add(AgentKey::Loose(*key), agent.started_at, agent.state, agent.state_since, agent.name.clone(), project, None, card);
         }
         for (path, tab, agent) in self.tab_agents() {
             let state = tab_state(&agent.state);
             let project = self.tab_agent_project(&path);
+            let name = Some(agent.name.clone()).filter(|name| !name.is_empty());
             let card = self.tab_agent_entry(path.clone(), tab, agent, state, Shape::Card, cx);
-            add(AgentKey::Tab(tab), 0, state, project, Some(&path), card);
+            add(AgentKey::Tab(tab), 0, state, None, name, project, Some(&path), card);
         }
         live
     }
 
     /// The cards under their group's label, or in one run with none.
     fn grouped(&self, mut live: Vec<Live>) -> Vec<(Option<(String, usize)>, Vec<AnyElement>)> {
-        live.sort_by_key(Live::newest);
+        sort_sessions(&mut live, self.side.sort, |session| &session.keys);
         let by = self.side.group;
         if by == GroupBy::Flat {
             return vec![(None, live.into_iter().map(|session| session.card).collect())];
         }
         let now = super::now_ms();
-        // Each group's place among the groups, its label and its cards, which stay newest first.
+        // Each group's place among the groups, its label and its cards, which keep the sort's order.
         let mut groups: Vec<((usize, String), Vec<AnyElement>)> = Vec::new();
         for session in live {
             let key = match by {
@@ -574,7 +624,7 @@ mod tests {
 
     #[test]
     fn the_unplaced_come_first_then_the_latest_placed() {
-        let key = |seq: Option<u64>, started: u64, id: usize| Reverse((seq.is_none(), seq.unwrap_or(0), creation(AgentKey::Pane(id), started)));
+        let key = |seq: Option<u64>, started: u64, id: usize| SortKeys::newest(seq, creation(AgentKey::Pane(id), started));
         let mut order = [(Some(1), 5, 1), (Some(3), 1, 2), (None, 9, 3), (None, 2, 4), (Some(2), 7, 5)];
         order.sort_by_key(|&(seq, started, id)| key(seq, started, id));
         assert_eq!(order.map(|(_, _, id)| id), [3, 4, 2, 5, 1]);

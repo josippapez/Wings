@@ -16,7 +16,7 @@ use crate::{
     workspace::{NotifyWorkspace, Workspace},
 };
 
-use super::text::Scale;
+use super::{order::Sort, text::Scale};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::workspace) enum SidebarStyle {
@@ -131,7 +131,7 @@ impl Workspace {
         }
     }
 
-    /// The menu's items in order: the two styles, then, in Sessions, the groupings.
+    /// The menu's items in order: the two styles, then, in Sessions, the groupings and the sorts.
     fn style_menu_choices(&self) -> Vec<(String, bool)> {
         let mut choices: Vec<_> = SidebarStyle::ALL
             .into_iter()
@@ -139,6 +139,7 @@ impl Workspace {
             .collect();
         if self.side.style == SidebarStyle::Sessions {
             choices.extend(GroupBy::ALL.into_iter().map(|group| (group.label().to_owned(), group == self.side.group)));
+            choices.extend(Sort::ALL.into_iter().map(|sort| (sort.label().to_owned(), sort == self.side.sort)));
         }
         choices
     }
@@ -146,10 +147,14 @@ impl Workspace {
     fn pick_style_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         match at {
             0 | 1 => self.set_sidebar_style(SidebarStyle::ALL[at], cx),
-            _ => match GroupBy::ALL.get(at - SidebarStyle::ALL.len()) {
-                Some(group) => self.set_group_by(*group, cx),
-                None => return,
-            },
+            _ => {
+                let at = at - SidebarStyle::ALL.len();
+                match (GroupBy::ALL.get(at), at.checked_sub(GroupBy::ALL.len()).and_then(|at| Sort::ALL.get(at))) {
+                    (Some(group), _) => self.set_group_by(*group, cx),
+                    (None, Some(sort)) => self.set_sort(*sort, cx),
+                    (None, None) => return,
+                }
+            }
         }
         self.close_style_menu(window, cx);
     }
@@ -208,8 +213,9 @@ impl Workspace {
             .into_any_element()
         };
         let mut items: Vec<AnyElement> = Vec::new();
+        let sorts = styles + GroupBy::ALL.len();
         for (at, (label, on)) in choices.iter().enumerate() {
-            if at == styles {
+            if at == styles || at == sorts {
                 items.push(ui::menu_separator());
                 items.push(
                     div()
@@ -217,14 +223,16 @@ impl Workspace {
                         .py(px(4.0))
                         .text_size(px(12.0))
                         .text_color(rgb(theme::muted_foreground()))
-                        .child(SharedString::from("Group by"))
+                        .child(SharedString::from(if at == styles { "Group by" } else { "Sort by" }))
                         .into_any_element(),
                 );
             }
             let (id, spot) = if at < styles {
                 ("sidebar-style-choice", format!("sidebar-style:{label}"))
-            } else {
+            } else if at < sorts {
                 ("sidebar-group-choice", format!("sidebar-group:{label}"))
+            } else {
+                ("sidebar-sort-choice", format!("sidebar-sort:{label}"))
             };
             items.push(item(at, label, *on, id, spot, cx));
         }

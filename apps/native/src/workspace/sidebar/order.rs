@@ -113,7 +113,7 @@ pub(super) fn order(entries: &[ProjectEntry], by: &Context) -> Ordered {
 }
 
 /// Names in the order a person reads them: case doesn't matter and "app2" comes before "app10".
-fn natural(a: &str, b: &str) -> Ordering {
+pub(super) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     let number = |chars: &mut std::iter::Peekable<std::str::Chars>| {
         let mut digits = String::new();

@@ -1626,3 +1626,41 @@ fn the_list_gives_back_scroll_it_no_longer_needs() {
     assert_eq!(offset(&window), scrolled, "a hand scroll stays");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_sessions_menu_sorts_the_cards_by_each_of_the_sidebars_sorts() {
+    let (_app, mut window, folders, dir) = sessions_open();
+    let now = super::now_ms();
+    let [first, second, third] = three_agents(&mut window, &folders, [AgentState::Idle; 3], [now - 3000, now - 2000, now - 1000]);
+    // beta was added after alpha, and the oldest session was the last to change state.
+    window.update(|w, _, cx| {
+        for entry in &mut w.projects {
+            entry.added = Some(if entry.path == folders[1] { 20 } else { 10 });
+        }
+        cx.notify();
+    });
+    let mut agents = window.read(|w, _| [first, second, third].map(|pane| w.agents[&pane].clone()));
+    agents[0].state_since = Some(now);
+    apply(&mut window, agents.into());
+    let order = |window: &TestAppWindow<Workspace>| {
+        let _ = window;
+        let mut cards = [first, second, third].map(|pane| (y(&format!("agent-row:{pane}")) as i32, pane)).to_vec();
+        cards.sort();
+        cards.into_iter().map(|(_, pane)| pane).collect::<Vec<_>>()
+    };
+    let pick = |window: &mut TestAppWindow<Workspace>, label: &str| {
+        click(window, "sidebar-style");
+        click(window, &format!("sidebar-sort:{label}"));
+        assert!(window.read(|w, _| w.side.style_menu.is_none()), "picking a sort closes the menu");
+    };
+    assert_eq!(order(&window), [third, second, first], "Manual isn't newest first");
+    pick(&mut window, "Name");
+    assert_eq!(order(&window), [first, second, third], "Name isn't by the session's name");
+    pick(&mut window, "Last worked on");
+    assert_eq!(order(&window), [first, third, second], "Last worked on isn't by the latest change");
+    pick(&mut window, "Added");
+    assert_eq!(order(&window), [second, third, first], "Added isn't by the project's added time");
+    pick(&mut window, "Manual");
+    assert_eq!(order(&window), [third, second, first]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
