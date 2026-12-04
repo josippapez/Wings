@@ -5,7 +5,7 @@
 //! process, so it stays up until Wings quits, its work's own 30 Hz round running only while a page or a popup is open
 //! (`opened`/`gone`, `wings_chromium::pump`).
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::{HashMap, HashSet}};
 
 use cef::*;
 use objc2::{MainThreadMarker, define_class, msg_send, rc::Retained, runtime::NSObject, sel, MainThreadOnly};
@@ -40,6 +40,37 @@ impl Phase {
 
 type Then = Box<dyn FnOnce(Result<(), String>)>;
 
+/// What waits for each key to be ready: `when` holds a callback until `ready` hears of its key, and runs it at once for a
+/// key that already is. CEF's `CefBrowserView::CreateBrowserView` returns null for a request context whose browser
+/// context isn't initialized yet (`VerifyBrowserContext`), so a page's window made with it showed nothing, ever.
+struct Readiness<K> {
+    ready: HashSet<K>,
+    waiting: Vec<(K, Box<dyn FnOnce()>)>,
+}
+
+impl<K: Eq + std::hash::Hash + Clone> Readiness<K> {
+    fn new() -> Self {
+        Self { ready: HashSet::new(), waiting: Vec::new() }
+    }
+
+    /// `then` back when `key` is ready now, for the caller to run outside any borrow; else it waits.
+    fn when(&mut self, key: K, then: Box<dyn FnOnce()>) -> Option<Box<dyn FnOnce()>> {
+        if self.ready.contains(&key) {
+            return Some(then);
+        }
+        self.waiting.push((key, then));
+        None
+    }
+
+    /// `key` is ready: what waited for it, in the order it asked.
+    fn ready(&mut self, key: K) -> Vec<Box<dyn FnOnce()>> {
+        self.ready.insert(key.clone());
+        let (now, later) = std::mem::take(&mut self.waiting).into_iter().partition(|(of, _)| *of == key);
+        self.waiting = later;
+        now.into_iter().map(|(_, then)| then).collect()
+    }
+}
+
 struct Runtime {
     phase: Phase,
     waiting: Vec<Then>,
@@ -47,6 +78,8 @@ struct Runtime {
     global: Option<Profile>,
     /// The other profiles' contexts, by profile and whether they keep their data.
     contexts: HashMap<(Profile, bool), RequestContext>,
+    /// Which of those contexts CEF initialized (`Quiet`), and the pages waiting for one (`context_ready`).
+    initialized: Readiness<(Profile, bool)>,
     /// Every browser alive, the ones Chrome opens itself included: all close before `cef::shutdown`.
     browsers: Vec<Browser>,
     /// Pages and popups open now.
@@ -70,6 +103,7 @@ thread_local! {
         waiting: Vec::new(),
         global: None,
         contexts: HashMap::new(),
+        initialized: Readiness::new(),
         browsers: Vec::new(),
         open: 0,
         wind_down: 0,
@@ -354,11 +388,35 @@ pub fn context(profile: &Profile, keep_data: bool) -> Option<RequestContext> {
                 let settings = RequestContextSettings { cache_path: CefString::from(cache_path.as_str()), ..Default::default() };
                 // A kept context is a profile of its own, which extensions can load into once it is ready.
                 let ready = keep_data.then(|| profile.clone());
-                request_context_create_context(Some(&settings), Some(&mut Quiet::new(ready))).expect("CEF makes a request context")
+                request_context_create_context(Some(&settings), Some(&mut Quiet::new(ready, Some((profile.clone(), keep_data))))).expect("CEF makes a request context")
             })
             .clone()
             .into()
     })
+}
+
+/// Runs `then` once the request context of `profile`'s pages (`context`) is initialized: at once for the global one and
+/// for one that is, else when CEF says so (`Quiet`). A page's window made before that has no browser view.
+pub fn context_ready(profile: &Profile, keep_data: bool, then: impl FnOnce() + 'static) {
+    if context(profile, keep_data).is_none() {
+        return then();
+    }
+    let key = (profile.clone(), keep_data);
+    let now = RUNTIME.with_borrow_mut(|runtime| runtime.initialized.when(key, Box::new(then)));
+    if let Some(then) = now {
+        then();
+    }
+}
+
+/// CEF initialized the context of `key`: the pages waiting for it open, on the next turn, as CEF may say it from inside
+/// the call that made the context.
+fn initialized(key: (Profile, bool)) {
+    super::next_turn(move || {
+        let waiting = RUNTIME.with_borrow_mut(|runtime| runtime.initialized.ready(key));
+        for then in waiting {
+            then();
+        }
+    });
 }
 
 /// The request contexts of `profile` CEF holds now, each with whether it keeps its data: the global one for the profile
@@ -450,6 +508,7 @@ fn shutdown() {
     let left = RUNTIME.with_borrow(|runtime| runtime.browsers.len());
     RUNTIME.with_borrow_mut(|runtime| {
         runtime.contexts.clear();
+        runtime.initialized = Readiness::new();
         runtime.quieted = None;
         runtime.last_used = None;
     });
@@ -630,7 +689,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             // A context sharing the global one's profile, which hears when that profile is ready (`Quiet`).
             let mut global = request_context_get_global_context();
-            let shared = request_context_cef_create_context_shared(global.as_mut(), Some(&mut Quiet::new(None)));
+            let shared = request_context_cef_create_context_shared(global.as_mut(), Some(&mut Quiet::new(None, None)));
             let last_used = watch_last_used();
             if last_used.is_none() {
                 eprintln!("[chromium] Chromium's last used profile isn't watched, so extensions load only in the Browser");
@@ -655,10 +714,12 @@ wrap_browser_process_handler! {
     }
 }
 
-// `ready`: the profile of a kept context, which hears it is ready (`extensions::context_ready`).
+// `ready`: the profile of a kept context, which hears it is ready (`extensions::context_ready`). `made`: the context
+// `context` made, whose pages wait for it (`context_ready`).
 wrap_request_context_handler! {
     struct Quiet {
         ready: Option<Profile>,
+        made: Option<(Profile, bool)>,
     }
 
     impl RequestContextHandler {
@@ -668,6 +729,9 @@ wrap_request_context_handler! {
             }
             if let Some(profile) = &self.ready {
                 super::extensions::context_ready(profile);
+            }
+            if let Some(key) = &self.made {
+                initialized(key.clone());
             }
         }
     }
@@ -798,6 +862,35 @@ fn hide_window_of(host: &BrowserHost) {
 
 #[cfg(test)]
 mod tests {
+    /// A page asked to open in a context CEF hasn't initialized waits for it and opens once, and one asking after opens
+    /// at once: its window made earlier got no browser view (`CreateBrowserView` returns null), so it never showed.
+    #[test]
+    fn a_page_opens_in_a_new_context_only_once_cef_initialized_it() {
+        use std::{cell::RefCell, rc::Rc};
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let ask = |gate: &mut super::Readiness<&'static str>, key, name: &'static str| {
+            let opened = opened.clone();
+            if let Some(then) = gate.when(key, Box::new(move || opened.borrow_mut().push(name))) {
+                then();
+            }
+        };
+        let mut gate = super::Readiness::new();
+        ask(&mut gate, "personal", "first");
+        ask(&mut gate, "work", "other");
+        assert!(opened.borrow().is_empty(), "a context CEF hasn't initialized opens nothing");
+        for then in gate.ready("personal") {
+            then();
+        }
+        assert_eq!(*opened.borrow(), ["first"], "only the pages of the context that is ready");
+        ask(&mut gate, "personal", "second");
+        assert_eq!(*opened.borrow(), ["first", "second"], "a ready context opens at once");
+        assert!(gate.ready("personal").is_empty(), "each waits for one call");
+        for then in gate.ready("work") {
+            then();
+        }
+        assert_eq!(*opened.borrow(), ["first", "second", "other"]);
+    }
+
     /// Chromium's cookie key stays out of the Keychain, its GPU crashes never end Wings, and the pipe is on only when
     /// Wings holds it.
     #[test]

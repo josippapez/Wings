@@ -95,6 +95,7 @@ wrap_window_delegate! {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let browser_view = self.browser_view.borrow().clone();
             let (Some(window), Some(browser_view)) = (window, browser_view) else {
+                eprintln!("[chromium] a page's window was made with no browser view, so it stays blank");
                 return;
             };
             window.add_child_view(Some(&mut View::from(&browser_view)));

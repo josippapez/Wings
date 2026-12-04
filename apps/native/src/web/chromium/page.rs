@@ -484,8 +484,19 @@ impl Shared {
         );
     }
 
-    /// Opens its window, once CEF is up.
+    /// Opens its window, once CEF is up and its context is initialized: CEF makes no browser view in one that isn't
+    /// (`CreateBrowserView` returns null), which left the first page of a new partition blank for good.
     fn open(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        runtime::context_ready(&self.profile, self.keep_data, move || {
+            if let Some(page) = weak.upgrade().filter(|page| !page.closed.get()) {
+                page.open_now();
+            }
+        });
+    }
+
+    /// Opens its window, in its initialized context.
+    fn open_now(self: &Rc<Self>) {
         // A plugin that may run scripts in its pages gets the address once its channel is readied (`ready`), and a page
         // whose context's storage a Clear data left to it once that's cleared.
         let waiting = CLEAR_NEXT.with_borrow_mut(|next| {
