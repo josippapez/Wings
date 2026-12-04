@@ -34,22 +34,7 @@ impl PageView {
             .pr(px(6.0))
             .overflow_y_scroll()
             .track_scroll(&handle)
-            .on_scroll(move |event, window, cx| {
-                // The scroll's own listener ran first and moved the offset without clamping it, so what it was before the
-                // step is the offset less the step.
-                let step = event.delta.pixel_delta(window.line_height()).y;
-                let offset = wheel.offset();
-                let most = wheel.max_offset().y;
-                let before = offset.y - step;
-                // Compared with half a point to spare: `Pixels` orders by `total_cmp`, where 0 is above -0, so a list with
-                // nothing to scroll (`most` 0, an offset of 0) counted as one that could still go down and took the step.
-                let slack = px(0.5);
-                let moved = (step > px(0.0) && before < -slack) || (step < px(0.0) && before > -most + slack);
-                wheel.set_offset(point(offset.x, offset.y.clamp(-most, px(0.0))));
-                if moved {
-                    cx.stop_propagation();
-                }
-            })
+            .on_scroll(move |event, window, cx| take_wheel_step(&wheel, event, window, cx))
             .children(self.nodes(&scroll.children, cx));
         let thumb = canvas(
             |_, _, _| {},
@@ -271,5 +256,29 @@ impl PageView {
             let entity = entity.clone();
             cx.defer(move |cx| entity.update(cx, |view, _| view.send(&handler, None)));
         }
+    }
+}
+
+/// Keeps a wheel step for the scroll area it moved: the area's own listener ran first and moved the offset without clamping
+/// it, so this puts the offset back in range and, when the step really moved the area, stops the step there, so the scroll
+/// area around it (a card's page inside the Project page, say) doesn't scroll too. An area at its end lets the step through.
+pub(super) fn take_wheel_step(
+    handle: &gpui::ScrollHandle,
+    event: &gpui::ScrollEvent,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    // What the offset was before the step is the offset less the step.
+    let step = event.delta.pixel_delta(window.line_height()).y;
+    let offset = handle.offset();
+    let most = handle.max_offset().y;
+    let before = offset.y - step;
+    // Compared with half a point to spare: `Pixels` orders by `total_cmp`, where 0 is above -0, so a list with nothing to
+    // scroll (`most` 0, an offset of 0) counted as one that could still go down and took the step.
+    let slack = px(0.5);
+    let moved = (step > px(0.0) && before < -slack) || (step < px(0.0) && before > -most + slack);
+    handle.set_offset(point(offset.x, offset.y.clamp(-most, px(0.0))));
+    if moved {
+        cx.stop_propagation();
     }
 }

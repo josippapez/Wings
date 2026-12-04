@@ -665,7 +665,13 @@ impl Render for PageView {
                     })
                     // A desktop page longer than its frame scrolls in it.
                     .when(!fill, |shell| {
-                        shell.overflow_y_scroll().track_scroll(&self.shell_scroll)
+                        let wheel = self.shell_scroll.clone();
+                        shell
+                            .overflow_y_scroll()
+                            .track_scroll(&self.shell_scroll)
+                            // A page in a card on the Project page takes the wheel while it can move, so the Project page
+                            // under it holds still.
+                            .on_scroll(move |event, window, cx| scroll::take_wheel_step(&wheel, event, window, cx))
                     })
                     .children(body),
             ))

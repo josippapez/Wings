@@ -729,3 +729,63 @@ fn a_section_and_a_block_in_one_row_have_their_title_bars_level() {
     assert_eq!(section.origin.y, cell(&a).origin.y + px(1.0), "the title bar is inside the card, under its edge");
     assert_eq!(block_head.origin.y, cell(&block).origin.y + px(1.0));
 }
+
+/// A block page with sixty rows, far taller than its card.
+fn long_block() -> String {
+    fake::page("page", |_| {
+        let rows: Vec<Value> = (0..60)
+            .map(|i| json!({ "id": 10 + i, "type": "Text", "children": [{ "id": 100 + i, "type": "#text", "text": format!("Row {i}") }] }))
+            .collect();
+        json!({ "id": 0, "type": "#root", "props": {}, "children": [{ "id": 1, "type": "Stack", "props": {}, "children": rows }] })
+    })
+}
+
+/// The wheel over a block whose page is taller than its card scrolls that page, not the project page under it.
+#[test]
+fn the_wheel_over_a_block_taller_than_its_card_scrolls_the_block_not_the_project_page() {
+    let data = Data::temp();
+    let project = data.root.join("block-scroll-project");
+    std::fs::create_dir_all(&project).unwrap();
+    let app_data = data.root.join("block-scroll-app-data");
+    let _info = InfoStore::open(&app_data);
+    data.install_script(
+        "longer",
+        json!({ "contributes": { "blocks": [{ "id": "long", "title": "Long", "page": "dist/long.html" }] } }),
+        &idle("main"),
+        &[("long", &long_block())],
+        "longer-scope",
+    );
+    let (app, mut window) = open_sized(Some(size(px(1000.0), px(500.0))), |config| {
+        config.plugins = Some(data.paths());
+        config.project = project.clone();
+        config.project_info = Some(app_data.clone());
+    });
+    window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
+    until(&app, &mut window, "the page never loaded", |w, cx| {
+        w.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
+    });
+    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    window.update(|_, _, cx| {
+        page.update(cx, |page, cx| page.add_at(Place::End, Added::Block("longer".into(), "long".into()), cx))
+    });
+    until(&app, &mut window, "the block never ran its page", |_, cx| {
+        page.read(cx).block_views.values().any(|view| view.read(cx).text().contains("Row 59"))
+    });
+    let block = window.read(|_, cx| page.read(cx).block_views.values().next().cloned().unwrap());
+    window.draw();
+    let page_can_scroll = window.read(|_, cx| page.read(cx).scroll.max_offset().y > px(0.0));
+    // The block's body starts 385 points down and the page is 500 tall, so 450 is over the block.
+    window.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(500.0), px(450.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
+        modifiers: gpui::Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    app.run_until_parked();
+    window.draw();
+    let inner = window.read(|_, cx| block.read(cx).scrolled());
+    let outer = -window.read(|_, cx| page.read(cx).scroll.offset().y.as_f32());
+    assert!(page_can_scroll, "the project page has no overflow, so the test proves nothing");
+    assert!(inner > 0.0 && outer == 0.0, "the block scrolled {inner}, the page {outer}");
+}

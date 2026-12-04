@@ -48,7 +48,7 @@ impl PageView {
 
     /// How far the page's shell is scrolled down, in points.
     #[cfg(test)]
-    pub(in super::super) fn scrolled(&self) -> f32 {
+    pub(crate) fn scrolled(&self) -> f32 {
         -self.shell_scroll.offset().y.as_f32()
     }
 
