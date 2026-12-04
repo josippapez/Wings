@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.174 · 2026-12-04
+
+- **Tapping a link opens it**: with tap to click on, a tap on a link in a chat reply or any page text did nothing, so a claude.ai artifact link never opened. It does now.
+- **Scrolling a project page card scrolls the card**: the wheel over a block taller than its card scrolled the whole project page too.
+- **GPUI 0.3.15**, the UI library Wings draws with.
+
 ## 0.2.173 · 2026-12-04
 
 - **The project page is a board**: its sections and blocks sit in up to three columns that follow the window's width. Drag a card by its handle to move it, and make it one, two or three columns wide.
