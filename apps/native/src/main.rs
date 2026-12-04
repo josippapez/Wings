@@ -1,5 +1,5 @@
 use gpui::{
-    App, TitlebarOptions, WindowBackgroundAppearance, WindowOptions, point, prelude::*, px, size,
+    App, TitlebarOptions, WindowBackgroundAppearance, WindowOptions, point, prelude::*, px,
 };
 use wings_native::{
     actions, data_dir,
@@ -144,7 +144,7 @@ fn run() -> Result<(), String> {
                     } else {
                         WindowBackgroundAppearance::Blurred
                     },
-                    window_min_size: Some(ui::zoom::laid_out_min()),
+                    window_min_size: Some(wings_native::ui::zoom::laid_out_min()),
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| Workspace::new(config, window, cx)),
