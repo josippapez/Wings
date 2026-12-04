@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.175 · 2026-12-04
+
+- **The first artifact tab after a restart loads**: the first claude.ai artifact opened for an account after Wings started could stay blank, and Reload didn't help. The same went for the first page of any web view with its own sign-ins.
+
 ## 0.2.174 · 2026-12-04
 
 - **Tapping a link opens it**: with tap to click on, a tap on a link in a chat reply or any page text did nothing, so a claude.ai artifact link never opened. It does now.
