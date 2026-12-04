@@ -46,8 +46,14 @@ fn context(state: &State, s: &Session) -> Option<Context> {
     {
         let u = &live["currentUsage"];
         let count = |name: &str| u[name].as_f64().unwrap_or(0.0);
-        let tokens = if u.is_object() { count("inputTokens") + count("cacheCreationInputTokens") + count("cacheReadInputTokens") } else { (used / 100.0 * window).round() };
-        return Some(Context { percent: used.round(), tokens, window, cache: live["promptCache"].clone() });
+        // Claude Code 2.1.336 counts `used` against the auto-compact window, so the share of the whole window is worked out.
+        let (tokens, percent) = if u.is_object() {
+            let tokens = count("inputTokens") + count("cacheCreationInputTokens") + count("cacheReadInputTokens");
+            (tokens, (tokens / window * 100.0).round().min(100.0))
+        } else {
+            ((used / 100.0 * window).round(), used.round())
+        };
+        return Some(Context { percent, tokens, window, cache: live["promptCache"].clone() });
     }
     let tokens = s.tokens?;
     let window = s.window.unwrap_or(200_000.0);
@@ -347,6 +353,16 @@ mod tests {
         // Wings itself couldn't be asked: nothing is known, so nothing is claimed.
         quiet.tokens = Some(1000.0);
         assert!(!silent(&State::default(), &quiet, later));
+    }
+
+    #[test]
+    fn the_context_share_is_of_the_whole_window_whatever_claude_code_counts_it_against() {
+        let s = session("s");
+        // 2.1.336 reports 60% of the auto-compact window for 100k tokens of a 200k window.
+        let live = json!({ "usedPercentage": 60, "contextWindowSize": 200000, "at": 0, "currentUsage": { "inputTokens": 90000, "cacheReadInputTokens": 10000 } });
+        let state = State { reported: Some(json!({ "sessions": { "s": live } })), ..State::default() };
+        let ctx = context(&state, &s).unwrap();
+        assert_eq!((ctx.percent, ctx.tokens, ctx.window), (50.0, 100000.0, 200000.0));
     }
 
     #[test]
