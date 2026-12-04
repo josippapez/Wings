@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.167 · 2026-12-04
+
+- **Things come in and go out instead of jumping**: panes, tabs, toasts, plugin dialogs and sidebar rows fade and rise in, and fade out where they were. Dragged rows and tabs slide the others out of the way. Reduce motion keeps only the fades.
+- **Google sign-in works in claude.ai artifacts**: "Continue with Google" showed a white page. Its sign-in window now opens in the artifact tab.
+- **The Sessions sidebar follows the sidebar's sort**, and its menu has a Sort by section.
+- **Subagent pages fold calls and thoughts into one line** (Claude chat 0.77.1), as the chat does.
+- **The HUD's context share is of the whole window** (HUD 0.10.5).
+
 ## 0.2.166 · 2026-12-03
 
 - **Pages can go full screen**: a page in a plugin's web view that asks for full screen, like a Claude presentation's Present, now fills the screen. Escape brings it back. Before, Wings refused the request.
