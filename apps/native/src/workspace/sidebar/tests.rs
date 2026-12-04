@@ -15,7 +15,7 @@ use crate::{
     saved,
     workspace::{
         Workspace, NotifyWorkspace,
-        tests::{drag_to, moves, open_config, open_sized, press, release},
+        tests::{drag_to, moves, open_config, open_sized, press, release, rest},
     },
 };
 
@@ -778,7 +778,7 @@ fn names(window: &TestAppWindow<Workspace>) -> Vec<String> {
 #[test]
 fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_let_go() {
     let dir = test_dir("sidebar-drag");
-    let (_app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+    let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
     window.draw();
     let file = dir.join("spaces.json");
     let before = std::fs::read(&file).unwrap();
@@ -807,7 +807,6 @@ fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_l
         "it follows the pointer: {:?} vs {mid:?}",
         row("gamma")
     );
-    assert_eq!(row("beta").y, gamma.y, "beta moved down into gamma's place");
     assert_eq!(row("alpha").y, alpha.y);
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -824,6 +823,8 @@ fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_l
         sidebar_after >= sidebar + 12,
         "the sidebar drew each move: {sidebar} to {sidebar_after}"
     );
+    rest(&app, &mut window);
+    assert_eq!(row("beta").y, gamma.y, "beta moved down into gamma's place");
     let total: Duration = frames.iter().sum();
     eprintln!(
         "[measure] project drag: {} frames, {:.2} ms a frame on average, {:.2} ms at most",
@@ -856,10 +857,11 @@ fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_l
             .collect::<Vec<_>>(),
         ["gamma", "alpha", "beta"]
     );
+    rest(&app, &mut window);
     assert_eq!(row("gamma").y, alpha.y, "it sits in its new place");
 
     // The order comes back after a relaunch.
-    drop((window, _app));
+    drop((window, app));
     let (_app, window, _) = open(&dir, &["alpha", "beta", "gamma"]);
     assert_eq!(names(&window), ["gamma", "alpha", "beta"]);
     std::fs::remove_dir_all(dir).unwrap();
@@ -870,7 +872,7 @@ fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_l
 #[test]
 fn a_press_that_hardly_moves_still_selects_and_escape_puts_a_dragged_project_back() {
     let dir = test_dir("sidebar-drag-click");
-    let (_app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+    let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
     window.draw();
     let file = dir.join("spaces.json");
     let before = std::fs::read(&file).unwrap();
@@ -893,9 +895,11 @@ fn a_press_that_hardly_moves_still_selects_and_escape_puts_a_dragged_project_bac
     let gamma = row("gamma");
     let top = point(gamma.x, alpha.y - px(4.0));
     drag_to(&mut window, gamma, top, 10);
+    rest(&app, &mut window);
     assert_eq!(row("alpha").y, beta.y, "alpha made room");
     window.simulate_keystroke("escape");
     window.draw();
+    rest(&app, &mut window);
     assert_eq!(row("gamma").y, gamma.y);
     assert_eq!(row("alpha").y, alpha.y);
     // The pointer is on alpha's row now, where it was let go.
@@ -1418,6 +1422,7 @@ fn earlier_and_projects_stay_open_or_shut_after_a_relaunch() {
     assert!(crate::ui::spot_at("project:alpha").is_none(), "Projects starts shut");
     click(&mut window, "earlier-sessions");
     click(&mut window, "sessions-projects");
+    rest(&app, &mut window);
     crate::ui::forget_spots();
     window.update(|_, _, cx| cx.notify_workspace());
     window.draw();
@@ -1663,4 +1668,340 @@ fn the_sessions_menu_sorts_the_cards_by_each_of_the_sidebars_sorts() {
     pick(&mut window, "Manual");
     assert_eq!(order(&window), [third, second, first]);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What the sidebar's lists do when something comes into them, goes out of them or is dragged: the disclosures' bodies
+/// rise in and fade out, new cards and rows rise in, gone ones fade where they were, and a drag's rows glide.
+mod motion {
+    use super::*;
+    use crate::ui::motion::{forget_noted, noted};
+
+    fn pass(app: &TestApp, window: &mut TestAppWindow<Workspace>, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    /// Lets every transition finish.
+    fn settle(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+        for _ in 0..8 {
+            pass(app, window, 60);
+        }
+    }
+
+    fn sleeper(window: &mut TestAppWindow<Workspace>) -> usize {
+        window.update(|w, _, cx| {
+            cx.notify_workspace();
+            let pane = w.focused_pane().unwrap();
+            let open = w.panes.get_mut(&pane).unwrap();
+            open.session = Some(saved::SavedSession { kind: saved::SessionKind::Claude, id: "s1".into(), args: Vec::new(), name: Some("Old chat".into()), launcher: None });
+            open.asleep = true;
+            pane
+        })
+    }
+
+    #[test]
+    fn earlier_rises_in_when_it_opens_and_fades_out_when_it_closes() {
+        let (app, mut window, _, dir) = sessions_open();
+        let pane = sleeper(&mut window);
+        window.draw();
+        settle(&app, &mut window);
+        assert!(noted("disclosure:earlier").is_none(), "it starts open and settled, with no rise");
+        let row = format!("earlier-row:{pane}");
+        forget_noted();
+        click(&mut window, "earlier-sessions");
+        let (opacity, offset) = noted("disclosure:earlier").expect("kept while it fades");
+        assert!(opacity > 0.95 && offset == 0.0, "{opacity} {offset}");
+        assert!(crate::ui::spot_at(&row).is_some());
+        pass(&app, &mut window, 60);
+        let (opacity, _) = noted("disclosure:earlier").unwrap();
+        assert!(opacity > 0.0 && opacity < 0.8, "going: {opacity}");
+        pass(&app, &mut window, 100);
+        crate::ui::forget_spots();
+        window.update(|_, _, cx| cx.notify_workspace());
+        window.draw();
+        assert!(crate::ui::spot_at(&row).is_none(), "gone once it has faded");
+        forget_noted();
+        click(&mut window, "earlier-sessions");
+        let (opacity, offset) = noted("disclosure:earlier").expect("rising in");
+        assert!(opacity < 0.05 && offset > 7.0, "clear and below its place: {opacity} {offset}");
+        pass(&app, &mut window, 80);
+        let (opacity, offset) = noted("disclosure:earlier").unwrap();
+        assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
+        settle(&app, &mut window);
+        assert_eq!(noted("disclosure:earlier"), Some((1.0, 0.0)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn projects_part_rises_in_and_fades_out_like_earlier() {
+        let (app, mut window, _, dir) = sessions_open();
+        settle(&app, &mut window);
+        forget_noted();
+        click(&mut window, "sessions-projects");
+        let (opacity, offset) = noted("disclosure:projects").expect("rising in");
+        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
+        settle(&app, &mut window);
+        forget_noted();
+        click(&mut window, "sessions-projects");
+        let (opacity, _) = noted("disclosure:projects").expect("fading out");
+        assert!(opacity > 0.95);
+        pass(&app, &mut window, 60);
+        assert!(noted("disclosure:projects").unwrap().0 < 0.8);
+        settle(&app, &mut window);
+        crate::ui::forget_spots();
+        window.update(|_, _, cx| cx.notify_workspace());
+        window.draw();
+        assert!(crate::ui::spot_at("project:alpha").is_none(), "gone after it faded");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn older_rises_in_when_it_opens_and_under_reduce_motion_only_fades() {
+        let dir = test_dir("sidebar-older-motion");
+        let (mut app, mut window, folders) = open(&dir, &["alpha", "beta", "old"]);
+        window.update(|w, _, cx| {
+            w.side.last_active.insert(folders[2].to_string_lossy().into_owned(), 1);
+            cx.notify_workspace();
+        });
+        window.draw();
+        settle(&app, &mut window);
+        forget_noted();
+        window.update(|w, _, cx| w.toggle_older(cx));
+        window.draw();
+        let (opacity, offset) = noted("disclosure:older").expect("rising in");
+        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
+        settle(&app, &mut window);
+        app.update(|cx| cx.set_reduce_motion(true));
+        forget_noted();
+        window.update(|w, _, cx| w.toggle_older(cx));
+        window.draw();
+        assert_eq!(noted("disclosure:older"), Some((1.0, 0.0)), "fading out");
+        settle(&app, &mut window);
+        forget_noted();
+        window.update(|w, _, cx| w.toggle_older(cx));
+        window.draw();
+        let (opacity, offset) = noted("disclosure:older").expect("fades in");
+        assert!(opacity < 0.05 && offset == 0.0, "no rise under Reduce motion: {opacity} {offset}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn card(window: &TestAppWindow<Workspace>, pane: usize) -> Option<(f32, f32)> {
+        let _ = window;
+        noted(&format!("row:sessions:Pane({pane})"))
+    }
+
+    fn add_agent(window: &mut TestAppWindow<Workspace>, folders: &[PathBuf], pane: usize, state: AgentState) {
+        window.update(|w, _, cx| {
+            w.agents.insert(pane, sidebar_agent(pane, &folders[0], state));
+            cx.notify_workspace();
+        });
+        window.draw();
+    }
+
+    #[test]
+    fn a_new_card_rises_in_once_and_a_card_present_at_the_first_draw_doesnt() {
+        let dir = test_dir("sidebar-card-in");
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+        window.update(|w, _, cx| {
+            w.agents.insert(5, sidebar_agent(5, &folders[0], AgentState::Working));
+            w.set_sidebar_style(SidebarStyle::Sessions, cx);
+        });
+        window.draw();
+        assert_eq!(card(&window, 5), None, "the first draw is settled");
+        add_agent(&mut window, &folders, 6, AgentState::Working);
+        let (opacity, offset) = card(&window, 6).expect("it comes in");
+        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
+        pass(&app, &mut window, 80);
+        let (opacity, offset) = card(&window, 6).unwrap();
+        assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
+        assert_eq!(card(&window, 5), None, "the one that was there doesn't");
+        settle(&app, &mut window);
+        assert_eq!(card(&window, 6), Some((1.0, 0.0)));
+        // A state change, a regrouping and a project switch move no card.
+        forget_noted();
+        add_agent(&mut window, &folders, 6, AgentState::Done);
+        window.update(|w, _, cx| w.set_sort(Sort::Name, cx));
+        window.draw();
+        window.update(|w, window, cx| w.switch_project(folders[1].clone(), window, cx));
+        window.draw();
+        settle(&app, &mut window);
+        assert_eq!((card(&window, 5), card(&window, 6)), (None, None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_card_that_is_gone_fades_out_where_it_was_then_goes() {
+        let dir = test_dir("sidebar-card-out");
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+        window.update(|w, _, cx| {
+            w.agents.insert(5, sidebar_agent(5, &folders[0], AgentState::Working));
+            w.agents.insert(6, sidebar_agent(6, &folders[0], AgentState::Working));
+            w.set_sidebar_style(SidebarStyle::Sessions, cx);
+        });
+        window.draw();
+        settle(&app, &mut window);
+        forget_noted();
+        window.update(|w, _, cx| {
+            w.agents.remove(&5);
+            cx.notify_workspace();
+        });
+        window.draw();
+        let (opacity, offset) = card(&window, 5).expect("still drawn, fading");
+        assert!(opacity > 0.95 && offset == 0.0, "{opacity} {offset}");
+        assert!(crate::ui::spot_at("agent-row:5").is_some());
+        pass(&app, &mut window, 70);
+        let (opacity, _) = card(&window, 5).unwrap();
+        assert!(opacity > 0.0 && opacity < 0.7, "going: {opacity}");
+        crate::ui::forget_spots();
+        pass(&app, &mut window, 150);
+        assert!(crate::ui::spot_at("agent-row:5").is_none(), "gone once its exit is over");
+        assert!(crate::ui::spot_at("agent-row:6").is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn under_reduce_motion_a_card_only_fades_in() {
+        let dir = test_dir("sidebar-card-reduce");
+        let (mut app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+        window.update(|_, _, cx| cx.notify_workspace());
+        window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Sessions, cx));
+        window.draw();
+        app.update(|cx| cx.set_reduce_motion(true));
+        add_agent(&mut window, &folders, 6, AgentState::Working);
+        assert_eq!(card(&window, 6).map(|(_, offset)| offset), Some(0.0));
+        pass(&app, &mut window, 80);
+        let (opacity, offset) = card(&window, 6).unwrap();
+        assert!(opacity > 0.2 && opacity < 0.98 && offset == 0.0, "{opacity} {offset}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_agent_row_rises_in_and_a_gone_one_fades_in_the_projects_style() {
+        let dir = test_dir("sidebar-agent-row");
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+        window.draw();
+        add_agent(&mut window, &folders, 6, AgentState::Working);
+        window.draw();
+        settle(&app, &mut window);
+        forget_noted();
+        add_agent(&mut window, &folders, 7, AgentState::Working);
+        let (opacity, offset) = noted("row:agents:Pane(7)").expect("it comes in");
+        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
+        settle(&app, &mut window);
+        forget_noted();
+        window.update(|w, _, cx| {
+            w.agents.remove(&6);
+            cx.notify_workspace();
+        });
+        window.draw();
+        assert!(noted("row:agents:Pane(6)").is_some_and(|(opacity, _)| opacity > 0.95), "fading where it was");
+        settle(&app, &mut window);
+        crate::ui::forget_spots();
+        window.update(|_, _, cx| cx.notify_workspace());
+        window.draw();
+        assert!(crate::ui::spot_at("agent-row:6").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_added_rises_in_and_one_removed_fades_where_it_was() {
+        let dir = test_dir("sidebar-project-row");
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+        window.draw();
+        settle(&app, &mut window);
+        assert!(noted(&format!("row:projects:{:?}", folders[1])).is_none(), "the first draw is settled");
+        forget_noted();
+        window.update(|w, window, cx| w.remove_project(folders[1].clone(), window, cx));
+        window.draw();
+        let (opacity, offset) = noted(&format!("row:projects:{:?}", folders[1])).expect("fading");
+        assert!(opacity > 0.95 && offset == 0.0, "{opacity} {offset}");
+        assert!(crate::ui::spot_at("project:beta").is_some(), "kept for its exit");
+        pass(&app, &mut window, 70);
+        assert!(noted(&format!("row:projects:{:?}", folders[1])).unwrap().0 < 0.7);
+        crate::ui::forget_spots();
+        pass(&app, &mut window, 150);
+        assert!(crate::ui::spot_at("project:beta").is_none(), "gone");
+        assert!(crate::ui::spot_at("project:gamma").is_some());
+        let added = dir.join("delta");
+        std::fs::create_dir_all(&added).unwrap();
+        forget_noted();
+        window.update(|w, window, cx| w.add_project(&added, window, cx));
+        window.draw();
+        let (opacity, offset) = noted(&format!("row:projects:{added:?}")).expect("it comes in");
+        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn glide(path: &Path) -> Option<f32> {
+        noted(&format!("glide:{path:?}")).map(|(_, offset)| offset)
+    }
+
+    #[test]
+    fn the_rows_that_make_room_glide_and_the_row_let_go_settles_into_its_place() {
+        let dir = test_dir("sidebar-glide");
+        let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+        window.draw();
+        settle(&app, &mut window);
+        let (alpha, beta, gamma) = (row("alpha"), row("beta"), row("gamma"));
+        forget_noted();
+        window.simulate_mouse_down(gamma, MouseButton::Left);
+        window.draw();
+        let mid = point(gamma.x, beta.y - px(4.0));
+        moves(&mut window, gamma, mid, 16);
+        let offset = glide(&folders[1]).expect("beta glides down into gamma's place");
+        assert!(offset < -10.0, "it starts where it was, above: {offset}");
+        pass(&app, &mut window, 60);
+        let part = glide(&folders[1]).unwrap();
+        assert!(part < 0.0 && part > offset, "partway: {part} of {offset}");
+        pass(&app, &mut window, 200);
+        assert_eq!(glide(&folders[1]), Some(0.0), "in its place");
+        assert_eq!(row("beta").y, gamma.y);
+        // Let go on alpha's old place: gamma settles from where it was drawn.
+        let top = point(gamma.x, alpha.y - px(4.0));
+        moves(&mut window, mid, top, 6);
+        pass(&app, &mut window, 200);
+        forget_noted();
+        release(&mut window, top);
+        let from = glide(&folders[2]).expect("it settles");
+        assert!(from.abs() > 1.0, "from where it was drawn: {from}");
+        pass(&app, &mut window, 60);
+        let part = glide(&folders[2]).unwrap();
+        assert!(part.abs() > 0.0 && part.abs() < from.abs(), "partway: {part} of {from}");
+        pass(&app, &mut window, 200);
+        assert_eq!(glide(&folders[2]), Some(0.0));
+        assert_eq!(row("gamma").y, alpha.y);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn escape_glides_the_rows_back_and_reduce_motion_jumps() {
+        let dir = test_dir("sidebar-glide-escape");
+        let (mut app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+        window.draw();
+        settle(&app, &mut window);
+        let (beta, gamma) = (row("beta"), row("gamma"));
+        let mid = point(gamma.x, beta.y - px(4.0));
+        drag_to(&mut window, gamma, mid, 16);
+        pass(&app, &mut window, 200);
+        forget_noted();
+        window.simulate_keystroke("escape");
+        window.draw();
+        assert!(glide(&folders[1]).is_some_and(|offset| offset > 10.0), "beta glides back up: {:?}", glide(&folders[1]));
+        assert!(glide(&folders[2]).is_some(), "and the dragged row settles");
+        release(&mut window, mid);
+        settle(&app, &mut window);
+        assert_eq!(row("beta").y, beta.y);
+        app.update(|cx| cx.set_reduce_motion(true));
+        forget_noted();
+        drag_to(&mut window, gamma, mid, 16);
+        assert_eq!(glide(&folders[1]), None, "no glide under Reduce motion");
+        assert_eq!(row("beta").y, gamma.y, "it jumped");
+        release(&mut window, mid);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

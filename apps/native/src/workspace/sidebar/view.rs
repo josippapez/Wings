@@ -31,7 +31,7 @@ use crate::workspace::{
 };
 
 use super::{
-    MIN_WIDTH, SidebarStyle, now_ms,
+    MIN_WIDTH, SidebarStyle, arrivals::ProjectSnap, now_ms,
     text::{Scale, text_size},
     order::{self, Context as OrderBy, Ordered, Sort},
 };
@@ -139,8 +139,14 @@ impl Workspace {
             // then Settings in `mx-2 mt-1` above the sidebar's `pb-2`.
             .children(self.sidebar_nav(cx))
             .children(match self.side.style {
-                SidebarStyle::Projects => vec![self.projects_header(cx), self.project_list(cx)],
-                SidebarStyle::Sessions => self.sessions_parts(cx),
+                SidebarStyle::Projects => {
+                    self.side.arrivals.sessions.forget();
+                    vec![self.projects_header(cx), self.project_list(cx)]
+                }
+                SidebarStyle::Sessions => {
+                    self.side.arrivals.agents.forget();
+                    self.sessions_parts(cx)
+                }
             })
             .children(self.plugin_list(cx))
             .children(match self.side.style {
@@ -246,7 +252,29 @@ impl Workspace {
             .filter(|&&row| !self.projects[row].child)
             .count();
         let open = self.side.older_open;
+        let now = cx.background_executor().now();
+        let snap = |index: usize| {
+            let entry = &self.projects[index];
+            let branch = self.side.git.status.get(&entry.path).and_then(|status| status.branch.clone()).or_else(|| entry.branch.clone());
+            (entry.path.clone(), ProjectSnap::new(&entry.name, branch, entry.child))
+        };
+        let plan = self.side.arrivals.projects.track(shown.iter().chain(&older).map(|&index| snap(index)).collect(), now);
+        if plan.fresh {
+            self.after_exit(motion::ROW_OUT, cx);
+        }
         let mut rows = self.sidebar_rows(&shown, cx);
+        // The projects that went, where they were among the listed ones.
+        let mut gone = Vec::new();
+        for index in 0..=shown.len() {
+            let at = shown
+                .get(index)
+                .and_then(|&row| self.list_row(&self.projects[row].path, shown.clone()))
+                .unwrap_or(rows.len());
+            gone.extend(plan.ghosts_at("projects", index, |snap| self.project_ghost(snap, cx)).into_iter().map(|ghost| (at, ghost)));
+        }
+        for (at, ghost) in gone.into_iter().rev() {
+            rows.insert(at.min(rows.len()), ghost);
+        }
         if tops > 0 {
             rows.push(
                 div()
@@ -273,9 +301,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        if open {
-            rows.extend(self.sidebar_rows(&older, cx));
-        }
+        rows.extend(self.disclosure_body("older", open, 1.0, false, now, || self.sidebar_rows(&older, cx)));
         rows
     }
 
@@ -473,7 +499,7 @@ impl Workspace {
             .relative()
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(!active, |row| {
+            .when(!active && dragged.is_none(), |row| {
                 row.hover(|style| crate::ui::material::hovered(style))
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -488,7 +514,7 @@ impl Workspace {
                 }
             }))
             .when(dragged.is_some(), |row| {
-                row.cursor_grabbing().block_mouse_except_scroll()
+                crate::ui::material::dragged(row.cursor_grabbing().block_mouse_except_scroll())
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.drag_click() {
@@ -642,6 +668,10 @@ impl Workspace {
                     }),
             )
             .into_any_element();
+        let row = match self.side.arrivals.projects.entering_now(&entry.path, cx.background_executor().now()) {
+            Some(number) => motion::row("projects", &format!("{:?}", entry.path), number, motion::Phase::In, row),
+            None => row,
+        };
         // A project's row can be dragged up or down in the Manual sort, so where it is laid out is noted.
         if self.side.sort == Sort::Manual && !entry.child {
             Slot::new(
@@ -758,7 +788,7 @@ impl Workspace {
 }
 
 /// A folder for a project, a branch for its worktrees, as in the desktop sidebar.
-fn project_icon(worktree: bool) -> AnyElement {
+pub(super) fn project_icon(worktree: bool) -> AnyElement {
     icon(
         if worktree {
             Icon::GitBranch

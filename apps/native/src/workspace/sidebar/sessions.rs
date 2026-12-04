@@ -15,7 +15,7 @@ use crate::{
     agents::AgentState,
     icons::{Icon, icon},
     theme,
-    ui::{self, ButtonSize},
+    ui::{self, ButtonSize, motion},
     workspace::{
         HAIRLINE, NotifyWorkspace, Workspace,
         agent_list::{At, Shape, age, tab_state},
@@ -25,6 +25,7 @@ use crate::{
 use super::{
     AgentKey, GroupBy,
     activity::creation,
+    arrivals::{self, Snap},
     order::{Sort, natural},
     recent::Past,
     style::group_label,
@@ -98,6 +99,8 @@ struct Live {
     /// When it was made, for Group by date.
     at: u64,
     keys: SortKeys,
+    key: AgentKey,
+    snap: Snap,
     card: AnyElement,
 }
 
@@ -201,6 +204,7 @@ impl Workspace {
                        name: Option<String>,
                        project: String,
                        path: Option<&Path>,
+                       snap: Snap,
                        card: AnyElement| {
             let placed = self.placed(key);
             let (seq, created) = (placed.map(|placed| placed.seq), creation(key, started));
@@ -220,6 +224,8 @@ impl Workspace {
                 },
                 project,
                 at,
+                key,
+                snap,
                 card,
             });
         };
@@ -235,6 +241,7 @@ impl Workspace {
                 agent.name.clone(),
                 project,
                 Some(Path::new(&agent.space_id)),
+                Snap::Pane(*pane, agent.clone()),
                 card,
             );
         }
@@ -242,49 +249,76 @@ impl Workspace {
             let at = At::Loose(*key);
             let project = self.agent_project(at, agent, cx);
             let card = self.agent_entry(at, agent, shown_loose == Some(*key), Shape::Card, cx);
-            add(AgentKey::Loose(*key), agent.started_at, agent.state, agent.state_since, agent.name.clone(), project, None, card);
+            add(AgentKey::Loose(*key), agent.started_at, agent.state, agent.state_since, agent.name.clone(), project, None, Snap::Loose(*key, agent.clone()), card);
         }
         for (path, tab, agent) in self.tab_agents() {
             let state = tab_state(&agent.state);
             let project = self.tab_agent_project(&path);
             let name = Some(agent.name.clone()).filter(|name| !name.is_empty());
+            let snap = Snap::Tab(path.clone(), tab, agent.clone(), state);
             let card = self.tab_agent_entry(path.clone(), tab, agent, state, Shape::Card, cx);
-            add(AgentKey::Tab(tab), 0, state, None, name, project, Some(&path), card);
+            add(AgentKey::Tab(tab), 0, state, None, name, project, Some(&path), snap, card);
         }
         live
     }
 
-    /// The cards under their group's label, or in one run with none.
-    fn grouped(&self, mut live: Vec<Live>) -> Vec<(Option<(String, usize)>, Vec<AnyElement>)> {
+    /// The cards under their group's label, or in one run with none, a card that is new rising in and one that went
+    /// fading where it was.
+    fn grouped(&self, mut live: Vec<Live>, cx: &mut Context<Self>) -> Vec<(Option<(String, usize)>, Vec<AnyElement>)> {
         sort_sessions(&mut live, self.side.sort, |session| &session.keys);
         let by = self.side.group;
-        if by == GroupBy::Flat {
-            return vec![(None, live.into_iter().map(|session| session.card).collect())];
-        }
-        let now = super::now_ms();
-        // Each group's place among the groups, its label and its cards, which keep the sort's order.
-        let mut groups: Vec<((usize, String), Vec<AnyElement>)> = Vec::new();
-        for session in live {
-            let key = match by {
-                GroupBy::Status => {
-                    let (at, label) = status_group(session.state);
-                    (at, label.to_owned())
+        type Row = (AgentKey, Snap, AnyElement);
+        let mut groups: Vec<(Option<(String, usize)>, Vec<Row>)> = if by == GroupBy::Flat {
+            vec![(None, live.into_iter().map(|session| (session.key, session.snap, session.card)).collect())]
+        } else {
+            let now = super::now_ms();
+            // Each group's place among the groups, its label and its cards, which keep the sort's order.
+            let mut groups: Vec<((usize, String), Vec<Row>)> = Vec::new();
+            for session in live {
+                let key = match by {
+                    GroupBy::Status => {
+                        let (at, label) = status_group(session.state);
+                        (at, label.to_owned())
+                    }
+                    GroupBy::Date => {
+                        let (at, label) = date_group(days_ago(session.at, now));
+                        (at, label.to_owned())
+                    }
+                    _ => (session.rank, session.project.clone()),
+                };
+                let row = (session.key, session.snap, session.card);
+                match groups.iter_mut().find(|(group, _)| *group == key) {
+                    Some((_, cards)) => cards.push(row),
+                    None => groups.push((key, vec![row])),
                 }
-                GroupBy::Date => {
-                    let (at, label) = date_group(days_ago(session.at, now));
-                    (at, label.to_owned())
-                }
-                _ => (session.rank, session.project.clone()),
-            };
-            match groups.iter_mut().find(|(group, _)| *group == key) {
-                Some((_, cards)) => cards.push(session.card),
-                None => groups.push((key, vec![session.card])),
             }
+            groups.sort_by(|(a, _), (b, _)| a.cmp(b));
+            groups.into_iter().map(|((_, label), cards)| (Some((label, cards.len())), cards)).collect()
+        };
+        let rows = groups.iter().flat_map(|(_, rows)| rows.iter().map(|(key, snap, _)| (*key, snap.clone()))).collect();
+        let plan = self.side.arrivals.sessions.track(rows, cx.background_executor().now());
+        if plan.fresh {
+            self.after_exit(motion::ROW_OUT, cx);
         }
-        groups.sort_by(|(a, _), (b, _)| a.cmp(b));
+        if groups.is_empty() {
+            groups.push((None, Vec::new()));
+        }
+        let (last, mut at) = (groups.len() - 1, 0);
         groups
             .into_iter()
-            .map(|((_, label), cards)| (Some((label, cards.len())), cards))
+            .enumerate()
+            .map(|(group, (label, rows))| {
+                let mut cards = Vec::new();
+                for (key, _, card) in rows {
+                    cards.extend(plan.ghosts_at("sessions", at, |snap| self.agent_ghost(snap, Shape::Card, cx)));
+                    cards.push(plan.row("sessions", &key, &arrivals::key_label(key), card));
+                    at += 1;
+                }
+                if group == last {
+                    cards.extend(plan.ghosts_at("sessions", at, |snap| self.agent_ghost(snap, Shape::Card, cx)));
+                }
+                (label, cards)
+            })
             .collect()
     }
 
@@ -356,7 +390,7 @@ impl Workspace {
                     .child("No sessions yet. Start Claude in a terminal or a chat and it shows here."),
             );
         }
-        for (label, cards) in self.grouped(live) {
+        for (label, cards) in self.grouped(live, cx) {
             if let Some((label, count)) = label {
                 list = list.child(group_label(scale, &label, count));
             }
@@ -385,6 +419,7 @@ impl Workspace {
                     .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side.earlier_open = !this.side.earlier_open;
+                        this.flip_disclosure("earlier", this.side.earlier_open, cx);
                         this.save(cx);
                         cx.notify_workspace();
                     }))
@@ -393,9 +428,11 @@ impl Workspace {
                     .child("Earlier")
                     .child(earlier.to_string()),
             );
-            if open {
-                list = list.children(pending.into_iter().map(|row| self.pending_entry(row, focused, Shape::Card, cx)));
-            }
+            let now = cx.background_executor().now();
+            let body = self.disclosure_body("earlier", open, 4.0, false, now, || {
+                pending.into_iter().map(|row| self.pending_entry(row, focused, Shape::Card, cx)).collect()
+            });
+            list = list.children(body);
         }
         if !past.is_empty() {
             let (shown, now) = (self.side.recent.shown(), super::now_ms());
@@ -432,6 +469,9 @@ impl Workspace {
     fn projects_part(&self, cx: &mut Context<Self>) -> AnyElement {
         let scale = Scale::of(cx);
         let open = self.side.projects_open;
+        if !open {
+            self.side.arrivals.projects.forget();
+        }
         let tops = self.projects.iter().filter(|project| !project.child).count();
         div()
             .flex_none()
@@ -463,6 +503,7 @@ impl Workspace {
                     .hover(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side.projects_open = !this.side.projects_open;
+                        this.flip_disclosure("projects", this.side.projects_open, cx);
                         this.save(cx);
                         cx.notify_workspace();
                     }))
@@ -471,8 +512,9 @@ impl Workspace {
                     .child("Projects")
                     .child(tops.to_string()),
             )
-            .when(open, |part| {
-                part.child(
+            .children({
+                let now = cx.background_executor().now();
+                self.disclosure_body("projects", open, 0.0, true, now, || vec![
                     div()
                         .id("sidebar")
                         .role(Role::Navigation)
@@ -484,8 +526,9 @@ impl Workspace {
                         .pb(px(4.0))
                         .overflow_y_scroll()
                         .track_scroll(&self.side.scroll)
-                        .children(self.project_rows(self.project_order(), cx)),
-                )
+                        .children(self.project_rows(self.project_order(), cx))
+                        .into_any_element(),
+                ])
             })
             .into_any_element()
     }

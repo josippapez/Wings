@@ -237,6 +237,12 @@ pub fn tinted_hover<E: Styled + StatefulInteractiveElement>(el: E, accent: u32) 
     tinted(el, accent).hover(|style| style.shadow(lifted())).active(pressed)
 }
 
+/// A row or tab dragged over others: the popover's surface, opaque so what it passes under doesn't show through, and
+/// lifted.
+pub fn dragged<E: Styled>(el: E) -> E {
+    el.bg(gpui::rgba(theme::popover() | 0xff)).shadow(lifted())
+}
+
 pub fn lifted() -> Vec<BoxShadow> {
     if light() {
         return vec![

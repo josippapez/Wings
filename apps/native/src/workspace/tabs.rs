@@ -447,7 +447,7 @@ impl Workspace {
             }))
             // While the highlight slides to it (`tab_motion`), the highlight is the raised look.
             .when(selected && !self.tab_motion.highlighted, raised)
-            .when(!selected, |tab| {
+            .when(!selected && self.dragged_left(active).is_none(), |tab| {
                 tab.hover(|style| {
                     crate::ui::material::hovered(style)
                         .text_color(rgb(theme::foreground()))
@@ -456,7 +456,7 @@ impl Workspace {
             .focus_visible(|style| style.border_color(rgb(theme::foreground())))
             // Over the tabs it passes, which don't take the pointer from it, as the sidebar's dragged row.
             .when(self.dragged_left(active).is_some(), |tab| {
-                tab.cursor_grabbing().block_mouse_except_scroll()
+                crate::ui::material::dragged(tab.cursor_grabbing().block_mouse_except_scroll())
             })
             // Not a window drag: a press that moves 5px drags the tab instead.
             .on_mouse_down(

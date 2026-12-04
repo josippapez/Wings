@@ -122,6 +122,83 @@ pub(super) fn toast_motion(cx: &mut VisualTestAppContext, base: &Config, out: &P
     }
 }
 
+/// The sidebar's Sessions list: Earlier and Projects closing and opening, a card coming in and going out, and the
+/// Projects style's project dragged, each caught partway (60ms in) and settled.
+pub(super) fn sidebar_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    for width in [1000.0, 640.0] {
+        let config = base.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("sidebar-motion-{state}-{width}.png"));
+        settle(cx, window, Duration::from_secs(2));
+        let show = |cx: &mut VisualTestAppContext, agents: usize, sessions: bool| {
+            handle
+                .update(cx, |w, _, cx| {
+                    w.sample_sessions(agents, cx);
+                    w.sample_sidebar(sessions, "none", 248.0, false, cx);
+                })
+                .expect("set the sidebar");
+        };
+        let both = |cx: &mut VisualTestAppContext, state: &str| {
+            wait(cx, window, Duration::from_millis(60));
+            save(cx, window, &name(&format!("{state}-mid")));
+            wait(cx, window, Duration::from_millis(400));
+            save(cx, window, &name(&format!("{state}-done")));
+        };
+        show(cx, 5, true);
+        wait(cx, window, Duration::from_millis(400));
+        click(cx, window, spot("earlier-sessions"));
+        both(cx, "earlier-close");
+        click(cx, window, spot("earlier-sessions"));
+        both(cx, "earlier-open");
+        click(cx, window, spot("sessions-projects"));
+        both(cx, "projects-open");
+        click(cx, window, spot("sessions-projects"));
+        both(cx, "projects-close");
+        show(cx, 6, true);
+        both(cx, "card-in");
+        show(cx, 5, true);
+        both(cx, "card-out");
+        // A project dragged up the Projects style's list, most of the way onto the one above, then let go.
+        show(cx, 5, false);
+        wait(cx, window, Duration::from_millis(400));
+        let (from, over) = (spot("project:acme-api"), spot("project:acme-web"));
+        let to = point(from.x, over.y - px(4.0));
+        mouse_move(cx, window, from, false);
+        cx.simulate_event(
+            window,
+            MouseDownEvent {
+                position: from,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            },
+        );
+        for step in 1..=8 {
+            let y = from.y + (to.y - from.y) * (step as f32 / 8.0);
+            mouse_move(cx, window, point(from.x, y), true);
+            wait(cx, window, Duration::from_millis(20));
+        }
+        save(cx, window, &name("drag-mid"));
+        wait(cx, window, Duration::from_millis(300));
+        save(cx, window, &name("drag-held"));
+        cx.simulate_event(
+            window,
+            gpui::MouseUpEvent { position: to, button: MouseButton::Left, modifiers: Modifiers::default(), click_count: 1 },
+        );
+        wait(cx, window, Duration::from_millis(60));
+        save(cx, window, &name("drop-mid"));
+        wait(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("drop-done"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 pub(super) fn git(dir: &Path, args: &[&str]) {
     let ok = std::process::Command::new("git")
         .args([

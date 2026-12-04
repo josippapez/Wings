@@ -899,6 +899,51 @@ pub fn toast(group: u8, id: usize, phase: Phase, card: impl IntoElement) -> AnyE
     inert_out(phase, toast)
 }
 
+/// How long a row of a list that is gone from it fades.
+pub const ROW_OUT: Duration = Duration::from_millis(150);
+
+/// A row of a list (`list`, its `key` and the `number` of this arrival or exit) coming in as a page's new item does
+/// (`rise_frame`), or on its way out fading where it is, out of the pointer's reach. Reduce motion keeps the fade.
+pub fn row(list: &'static str, key: &str, number: u64, phase: Phase, row: impl IntoElement) -> AnyElement {
+    let (name, duration) = match phase {
+        Phase::In => (format!("row-in-{list}-{number}"), RISE),
+        Phase::Out(_) => (format!("row-out-{list}-{number}"), ROW_OUT),
+    };
+    let key = key.to_owned();
+    let row = tween(
+        div().relative().flex_none().child(row),
+        ElementId::Name(name.into()),
+        duration,
+        move |row, t, reduced| {
+            let (opacity, offset) = match phase {
+                Phase::In => rise_frame(t, reduced),
+                Phase::Out(_) => (exit_frame(t, reduced).opacity, 0.0),
+            };
+            note(|| format!("row:{list}:{key}"), opacity, offset);
+            row.opacity(opacity).top(px(offset))
+        },
+    );
+    inert_out(phase, row)
+}
+
+/// The body of a disclosure `name` (`number` of its opening or closing) rising in as a page's does when it opens, and
+/// fading where it is when it closes, out of the pointer's reach. Reduce motion keeps the fade.
+pub fn disclosure(name: &'static str, number: u64, phase: Phase, body: Div) -> AnyElement {
+    let (id, duration) = match phase {
+        Phase::In => (format!("sidebar-disclosure-in-{name}-{number}"), RISE),
+        Phase::Out(_) => (format!("sidebar-disclosure-out-{name}-{number}"), POPUP_IN),
+    };
+    let body = tween(body.relative(), ElementId::Name(id.into()), duration, move |body, t, reduced| {
+        let (opacity, offset) = match phase {
+            Phase::In => rise_frame(t, reduced),
+            Phase::Out(_) => (exit_frame(t, reduced).opacity, 0.0),
+        };
+        note(|| format!("disclosure:{name}"), opacity, offset);
+        body.opacity(opacity).top(px(offset))
+    });
+    inert_out(phase, body)
+}
+
 fn full(layer: Div) -> Div {
     layer.absolute().top_0().left_0().size_full()
 }

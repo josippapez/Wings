@@ -545,6 +545,10 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("pane-motion") {
         return pane_motion(&mut cx, &config, &out);
     }
+    // `-- <out-dir> sidebar-motion` renders the sidebar's disclosures, cards and a dragged project, partway and settled.
+    if std::env::args().nth(2).as_deref() == Some("sidebar-motion") {
+        return sidebar_motion(&mut cx, &config, &out);
+    }
     // `-- <out-dir> toast-motion` renders notices coming in and going out, partway and settled.
     if std::env::args().nth(2).as_deref() == Some("toast-motion") {
         return toast_motion(&mut cx, &config, &out);

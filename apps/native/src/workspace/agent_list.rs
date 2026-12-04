@@ -20,7 +20,7 @@ use crate::{
     theme,
 };
 
-use super::{Active, HAIRLINE, Workspace, context_menu::MenuTarget, sidebar::{AgentKey, Scale}};
+use super::{Active, HAIRLINE, Workspace, context_menu::MenuTarget, sidebar::{AgentKey, Scale, Snap}};
 
 /// The desktop's `bg-blocked/10` behind an agent that needs you, and `/15` on hover.
 fn blocked_row() -> u32 {
@@ -38,26 +38,40 @@ impl Workspace {
         let pending = self.pending_agents(cx.background_executor().now());
         let tabs = self.tab_agents();
         if self.agents.is_empty() && self.loose_agents.is_empty() && pending.is_empty() && tabs.is_empty() {
+            self.side.arrivals.agents.forget();
             return None;
         }
         let count = self.agents.len() + self.loose_agents.len() + pending.len() + tabs.len();
         let focused = self.focused_pane();
         // Rows keep their place: a click, a state change or a project switch never moves one. A blocked agent shows
         // in its row's colour instead.
-        let mut rows: Vec<AnyElement> = in_place(&self.agents)
+        let mut tracked: Vec<(AgentKey, Snap, AnyElement)> = in_place(&self.agents)
             .into_iter()
-            .map(|(pane, agent)| self.agent_row(At::Pane(pane), agent, focused == Some(pane), cx))
+            .map(|(pane, agent)| {
+                (AgentKey::Pane(pane), Snap::Pane(pane, agent.clone()), self.agent_row(At::Pane(pane), agent, focused == Some(pane), cx))
+            })
             .collect();
         let shown_loose = self.loose_page();
-        rows.extend(
-            in_place(&self.loose_agents)
-                .into_iter()
-                .map(|(key, agent)| self.agent_row(At::Loose(key), agent, shown_loose == Some(key), cx)),
-        );
-        rows.extend(tabs.into_iter().map(|(project, tab, agent)| {
-            let state = tab_state(&agent.state);
-            self.tab_agent_row(project, tab, agent, state, cx)
+        tracked.extend(in_place(&self.loose_agents).into_iter().map(|(key, agent)| {
+            (AgentKey::Loose(key), Snap::Loose(key, agent.clone()), self.agent_row(At::Loose(key), agent, shown_loose == Some(key), cx))
         }));
+        tracked.extend(tabs.into_iter().map(|(project, tab, agent)| {
+            let state = tab_state(&agent.state);
+            let snap = Snap::Tab(project.clone(), tab, agent.clone(), state);
+            (AgentKey::Tab(tab), snap, self.tab_agent_row(project, tab, agent, state, cx))
+        }));
+        let plan = self.side.arrivals.agents.track(
+            tracked.iter().map(|(key, snap, _)| (*key, snap.clone())).collect(),
+            cx.background_executor().now(),
+        );
+        if plan.fresh {
+            self.after_exit(crate::ui::motion::ROW_OUT, cx);
+        }
+        let mut rows = plan.arrange(
+            "agents",
+            tracked.into_iter().map(|(key, _, row)| (key, format!("{key:?}"), row)).collect(),
+            |snap| self.agent_ghost(snap, Shape::Row, cx),
+        );
         rows.extend(
             pending
                 .into_iter()

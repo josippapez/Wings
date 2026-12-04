@@ -137,6 +137,7 @@ impl Workspace {
         }
         // The release makes a click on the tab it ends on, which isn't one.
         self.tab_drags.swallow_click = true;
+        self.tab_drags.laid.dropped(drag.tab, drag.x - drag.grab, cx.background_executor().now());
         let to = drag
             .order
             .iter()
@@ -150,7 +151,10 @@ impl Workspace {
 
     /// Escape: the tab goes back where it was and nothing is saved. The release still to come is no click.
     fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
-        if self.tab_drags.drag.take().is_some() {
+        if let Some(drag) = self.tab_drags.drag.take() {
+            if drag.moving {
+                self.tab_drags.laid.dropped(drag.tab, drag.x - drag.grab, cx.background_executor().now());
+            }
             self.tab_drags.swallow_click = true;
             self.redraw_title_bar(cx);
         }
@@ -176,6 +180,7 @@ impl Workspace {
     /// the dragged one drawn under the pointer.
     pub(super) fn tab_strip(&self, tabs: Vec<(Active, AnyElement)>) -> Vec<AnyElement> {
         let mut tabs: Vec<Option<(Active, AnyElement)>> = tabs.into_iter().map(Some).collect();
+        self.tab_drags.laid.drag(self.tab_drags.drag.as_ref().is_some_and(|drag| drag.moving));
         if let Some(drag) = self.tab_drags.drag.as_ref().filter(|drag| drag.moving) {
             let moving: Vec<(Active, AnyElement)> = drag
                 .order

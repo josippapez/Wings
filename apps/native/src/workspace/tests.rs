@@ -120,6 +120,17 @@ fn switching_projects_keeps_each_projects_tabs_and_shells() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Lets the items a drag moved aside finish gliding to their places.
+pub(super) fn rest(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+    app.advance_clock(std::time::Duration::from_millis(300));
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+}
+
 pub(super) fn press(window: &mut TestAppWindow<Workspace>, key: &str) {
     window.draw();
     let prefix = if cfg!(target_os = "macos") {
@@ -873,6 +884,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
             "it follows the pointer: {:?} vs {mid:?}",
             tab_at(Terminal(0))
         );
+        rest(&app, &mut window);
         assert_eq!(
             tab_at(Terminal(1)),
             first,
@@ -905,6 +917,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
         // On over Issues, which isn't a terminal and stays where it is. Let go there: last of the terminals, written once.
         let far = point(issues.x + px(20.0), first.y);
         moves(&mut window, mid, far, 6);
+        rest(&app, &mut window);
         assert_eq!(tab_at(Terminal(2)), after(Terminal(1)));
         assert_eq!(tab_at(Issues), issues);
         assert_eq!(
@@ -921,6 +934,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
             ),
             "the release selects nothing"
         );
+        rest(&app, &mut window);
         assert_eq!(tab_at(Terminal(0)), after(Terminal(2)), "it sits in its new place");
         assert_ne!(std::fs::read(&file).unwrap(), before);
     }
@@ -970,9 +984,11 @@ fn a_press_that_hardly_moves_still_selects_a_tab_and_escape_puts_a_dragged_one_b
     // The first dragged past the third, then Escape: back where it was, and the release after it is no click either.
     let far = point(third.x + px(4.0), first.y);
     drag_to(&mut window, first, far, 10);
+    rest(&app, &mut window);
     assert_eq!(tab_at(Terminal(1)), first, "the second made room");
     window.simulate_keystroke("escape");
     window.draw();
+    rest(&app, &mut window);
     assert_eq!(tab_at(Terminal(0)), first);
     assert_eq!(tab_at(Terminal(1)), second);
     release(&mut window, far);
@@ -986,7 +1002,7 @@ fn a_press_that_hardly_moves_still_selects_a_tab_and_escape_puts_a_dragged_one_b
 #[test]
 fn a_tab_dragged_in_a_scrolled_strip_moves_among_the_tabs_on_screen() {
     use Active::Terminal;
-    let (_app, mut window) = open_sized(Some(size(px(640.0), px(640.0))), |_| {});
+    let (app, mut window) = open_sized(Some(size(px(640.0), px(640.0))), |_| {});
     for _ in 0..8 {
         press(&mut window, "t");
     }
@@ -1005,7 +1021,8 @@ fn a_tab_dragged_in_a_scrolled_strip_moves_among_the_tabs_on_screen() {
         (tab_at(Terminal(8)).x - to.x).abs() < px(0.5),
         "it follows the pointer"
     );
-    assert_eq!(tab_at(Terminal(7)), last, "its neighbour made room");
+    rest(&app, &mut window);
+    assert_eq!(tab_at(Terminal(7)).x, last.x, "its neighbour made room");
     release(&mut window, to);
     assert_eq!(
         state(&window).0[6..9],

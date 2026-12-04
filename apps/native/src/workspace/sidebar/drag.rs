@@ -159,6 +159,7 @@ impl Workspace {
         }
         // The release makes a click on the row it ends on, which isn't one.
         self.side.swallow_click = true;
+        self.side.rows.dropped(drag.project.clone(), drag.y - drag.grab, cx.background_executor().now());
         let slot = drag
             .order
             .iter()
@@ -180,7 +181,10 @@ impl Workspace {
 
     /// Escape: the project goes back where it was and nothing is saved. The release still to come is no click.
     fn cancel_drag(&mut self, cx: &mut Context<Self>) {
-        if self.side.drag.take().is_some() {
+        if let Some(drag) = self.side.drag.take() {
+            if drag.moving {
+                self.side.rows.dropped(drag.project, drag.y - drag.grab, cx.background_executor().now());
+            }
             self.side.swallow_click = true;
             self.redraw_sidebar(cx);
         }
@@ -194,6 +198,7 @@ impl Workspace {
 
     /// `shown` with the dragged project's rows, and its worktrees, in the place the drag has reached.
     pub(super) fn dragged_order(&self, shown: Vec<usize>) -> Vec<usize> {
+        self.side.rows.drag(self.side.drag.as_ref().is_some_and(|drag| drag.moving));
         let Some(drag) = self.side.drag.as_ref().filter(|drag| drag.moving) else {
             return shown;
         };

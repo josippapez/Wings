@@ -1,10 +1,12 @@
 //! The project sidebar: its width you drag, the order and "Older" group of its projects, the git counts on its rows,
 //! adding, removing, pinning and moving projects, and the peek of a closed sidebar. The window draws it from `view`.
 
+mod arrivals;
 mod drag;
 mod activity;
 mod filters;
 pub(in crate::workspace) use activity::AgentKey;
+pub(in crate::workspace) use arrivals::Snap;
 mod git;
 pub(super) mod highlight;
 mod nav_rows;
@@ -75,6 +77,8 @@ pub(super) struct State {
     drag: Option<drag::Drag>,
     /// Where the rows a drag moves among were laid out.
     rows: drag::Rows,
+    /// What the lists rise in and fade out.
+    pub(in crate::workspace) arrivals: arrivals::Lists,
     /// A drag just ended: the click its release makes doesn't select the project.
     swallow_click: bool,
     /// The sort menu is open.
@@ -140,6 +144,7 @@ impl Default for State {
             hovered: None,
             drag: None,
             rows: drag::Rows::default(),
+            arrivals: Default::default(),
             swallow_click: false,
             sort_menu: false,
             filters: filters::Filters::default(),
@@ -399,6 +404,7 @@ impl Workspace {
 
     fn toggle_older(&mut self, cx: &mut Context<Self>) {
         self.side.older_open = !self.side.older_open;
+        self.flip_disclosure("older", self.side.older_open, cx);
         self.save(cx);
         cx.notify_workspace();
     }
