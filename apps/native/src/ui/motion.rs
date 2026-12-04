@@ -309,6 +309,33 @@ pub fn pulse_scale(t: f32) -> f32 {
     }
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    /// What each named tween last drew: its opacity and how far it was from its place.
+    static NOTED: std::cell::RefCell<std::collections::HashMap<String, (f32, f32)>> = std::cell::RefCell::default();
+}
+
+/// Notes what the tween `name` drew in this frame, for tests that look in the middle of a transition. Nothing outside
+/// them.
+pub fn note(name: impl FnOnce() -> String, opacity: f32, offset: f32) {
+    #[cfg(feature = "test-support")]
+    NOTED.with_borrow_mut(|noted| noted.insert(name(), (opacity, offset)));
+    #[cfg(not(feature = "test-support"))]
+    let _ = (name, opacity, offset);
+}
+
+/// The opacity and offset the tween `name` drew last.
+#[cfg(feature = "test-support")]
+pub fn noted(name: &str) -> Option<(f32, f32)> {
+    NOTED.with_borrow(|noted| noted.get(name).copied())
+}
+
+/// Forgets what every tween drew, so a test can tell one that has stopped from one that drew earlier.
+#[cfg(feature = "test-support")]
+pub fn forget_noted() {
+    NOTED.with_borrow_mut(|noted| noted.clear());
+}
+
 /// Whether to keep to fades, as macOS's Reduce motion asks: GPUI's own flag, which `follow_reduce_motion` sets. The
 /// app's transitions draw with `tween`, which doesn't snap on it, so each picks what to keep.
 pub fn reduced(cx: &App) -> bool {

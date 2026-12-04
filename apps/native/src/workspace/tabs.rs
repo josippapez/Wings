@@ -2,7 +2,7 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, FontWeight, MouseButton,
+    AnyElement, App, Context, Div, FocusHandle, Focusable, Stateful, FontWeight, MouseButton,
     MouseDownEvent, Role, SharedString, Window, div, prelude::*, px, rgb, rgba,
 };
 
@@ -327,7 +327,7 @@ impl Workspace {
         state: Option<AgentState>,
         focus: &FocusHandle,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         // While a sidebar terminal fills the pane area, no tab is the one shown, as in the desktop app.
         let selected = self.active == active && self.loose_page().is_none();
         let id = match active {

@@ -480,6 +480,7 @@ impl Workspace {
             tab.focused = pane;
             tab.zoomed = None;
         }
+        self.begin_pane_enter(&[(pane, 0.0)], cx);
         self.show(self.active, window, cx);
     }
 
@@ -498,9 +499,12 @@ impl Workspace {
         #[cfg(unix)]
         let older = self.on_older_server(pane, cx);
         self.panes.remove(&pane);
+        self.end_pane_enter(pane);
         let tab = &mut self.terminals[index];
         if tab.take_out(pane) {
             if self.active == Active::Terminal(tab.id) {
+                let rest = self.others_resized(pane);
+                self.begin_pane_enter(&rest, cx);
                 self.show(self.active, window, cx);
             }
         } else {
@@ -556,6 +560,7 @@ impl Workspace {
     }
 
     pub(super) fn focus_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut unzoomed = false;
         if let Some(tab) = self
             .terminals
             .iter_mut()
@@ -564,14 +569,18 @@ impl Workspace {
             tab.focused = pane;
             // Another pane taking focus brings the rest back.
             if tab.zoomed != Some(pane) {
-                tab.zoomed = None;
+                unzoomed = tab.zoomed.take().is_some();
             }
+        }
+        if unzoomed {
+            self.begin_unzoom_enter(pane, cx);
         }
         self.show(self.active, window, cx);
     }
 
     /// Fills the tab with the pane, or brings the others back if it already does.
     pub fn toggle_zoom(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut zoomed = false;
         if let Some(tab) = self
             .terminals
             .iter_mut()
@@ -579,6 +588,13 @@ impl Workspace {
         {
             tab.zoomed = (tab.zoomed != Some(pane)).then_some(pane);
             tab.focused = pane;
+            zoomed = tab.zoomed.is_some();
+        }
+        // Zoomed, the pane fills the tab; unzoomed, it and the others settle back into their places.
+        if zoomed {
+            self.begin_pane_enter(&[(pane, super::pane_motion::RESIZED)], cx);
+        } else {
+            self.begin_unzoom_enter(pane, cx);
         }
         self.show(self.active, window, cx);
     }

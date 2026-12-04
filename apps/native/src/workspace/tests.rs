@@ -799,6 +799,17 @@ fn tab_at(tab: Active) -> gpui::Point<gpui::Pixels> {
     gpui::point(bounds.origin.x + px(20.0), bounds.center().y)
 }
 
+/// Lets the tabs just opened finish coming into the strip, so they are where a drag finds them.
+fn tabs_in(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+    app.advance_clock(std::time::Duration::from_millis(500));
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+}
+
 /// The desktop's `dragTab`: a tab follows the pointer, the others of its kind make room as it passes their middles, and
 /// the order is written once, when it is let go, without selecting the tab. Each frame of the drag draws the title bar
 /// alone. A terminal goes no further than the last terminal, as Move Tab Right: Issues stays last.
@@ -817,13 +828,14 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
         })
     };
     {
-        let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| {
+        let (app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| {
             config.state = Some(file.clone())
         });
         press(&mut window, "d");
         press(&mut window, "t");
         press(&mut window, "t");
         window.draw();
+        tabs_in(&app, &mut window);
         assert_eq!(split_at(&window), Some(0));
         let before = std::fs::read(&file).unwrap();
         let drawn = |window: &TestAppWindow<Workspace>| {
@@ -926,12 +938,13 @@ fn a_press_that_hardly_moves_still_selects_a_tab_and_escape_puts_a_dragged_one_b
     let dir = std::env::temp_dir().join(format!("wings-native-tab-click-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("workspace.json");
-    let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| {
+    let (app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| {
         config.state = Some(file.clone())
     });
     press(&mut window, "t");
     press(&mut window, "t");
     window.draw();
+    tabs_in(&app, &mut window);
     let (first, second, third) = (
         tab_at(Terminal(0)),
         tab_at(Terminal(1)),

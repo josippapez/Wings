@@ -56,6 +56,49 @@ pub(super) fn tab_drag(cx: &mut VisualTestAppContext, base: &Config, out: &Path)
     }
 }
 
+/// Panes and tabs coming and going, each caught partway (60ms in) and settled: a tab opened and closed, a pane split off,
+/// closed, zoomed and brought back.
+pub(super) fn pane_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    for width in [1000.0, 640.0] {
+        let config = base.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("{state}-{width}.png"));
+        let act = |cx: &mut VisualTestAppContext, action: Box<dyn gpui::Action>| {
+            let _ = cx.update_window(window, |_, window, cx| window.dispatch_action(action, cx));
+        };
+        // Each: the change, a frame 60ms into it, then settled.
+        let step = |cx: &mut VisualTestAppContext, state: &str| {
+            wait(cx, window, Duration::from_millis(60));
+            save(cx, window, &name(&format!("{state}-mid")));
+            // In real time too, for the shell to refit and redraw.
+            settle(cx, window, Duration::from_millis(600));
+            save(cx, window, &name(&format!("{state}-done")));
+        };
+        settle(cx, window, Duration::from_secs(2));
+        cx.simulate_input(window, "ls /");
+        cx.simulate_keystrokes(window, "enter");
+        settle(cx, window, Duration::from_secs(1));
+        cx.simulate_keystrokes(window, "cmd-t");
+        step(cx, "tab-open");
+        act(cx, Box::new(actions::CloseTab));
+        step(cx, "tab-close");
+        cx.simulate_keystrokes(window, "cmd-d");
+        step(cx, "split");
+        act(cx, Box::new(actions::ZoomPane));
+        step(cx, "zoom");
+        act(cx, Box::new(actions::ZoomPane));
+        step(cx, "unzoom");
+        act(cx, Box::new(actions::ClosePane));
+        step(cx, "pane-close");
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 pub(super) fn git(dir: &Path, args: &[&str]) {
     let ok = std::process::Command::new("git")
         .args([

@@ -447,7 +447,7 @@ impl Workspace {
                     }),
             )
             .children(ui::spot(|| format!("pane-header:{pane}")));
-        div()
+        let card = div()
             .id(SharedString::from(format!("pane-{pane}")))
             .group(group)
             .role(Role::Group)
@@ -466,7 +466,8 @@ impl Workspace {
             .child(header)
             .child(div().flex().flex_1().min_h_0().child(body))
             .children(strip)
-            .into_any_element()
+            .into_any_element();
+        self.rise_in(pane, card, cx)
     }
 }
 

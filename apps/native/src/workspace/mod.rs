@@ -80,6 +80,7 @@ mod sleep;
 mod sound;
 mod status;
 mod summaries;
+mod pane_motion;
 mod tab_drag;
 mod tab_motion;
 pub(crate) mod tabs;
@@ -258,6 +259,8 @@ pub struct Workspace {
     tab_scroll: ScrollHandle,
     /// The highlight sliding between tabs and the main column's fade (`tab_motion`).
     tab_motion: tab_motion::TabMotion,
+    /// The panes coming in after a split, a close or a zoom (`pane_motion`).
+    pane_motion: pane_motion::PaneMotion,
     /// A tab being dragged along the strip (`tab_drag`).
     tab_drags: tab_drag::TabDrags,
     /// The inputs that change the tab strip's available width.
@@ -495,6 +498,7 @@ impl Workspace {
             new_focus: cx.focus_handle().tab_stop(true),
             tab_scroll: ScrollHandle::new(),
             tab_motion: Default::default(),
+            pane_motion: Default::default(),
             tab_drags: Default::default(),
             tab_layout: None,
             aside: false,
@@ -841,67 +845,52 @@ impl Workspace {
     /// The title bar with the tabs, drawn as a piece of its own (`parts`).
     fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let highlight = self.tab_highlight(window, cx);
+        let mut named: Vec<(Active, SharedString)> = self
+            .terminals
+            .iter()
+            .map(|tab| (Active::Terminal(tab.id), self.label(tab.id, cx)))
+            .chain(self.plugin_tabs.iter().map(|tab| (Active::Plugin(tab.id), tab.label())))
+            .collect();
+        if self.project_page.is_some() {
+            named.push((Active::Project, "Project page".into()));
+        }
+        if self.issues_open && !self.has_tasks_board() {
+            named.push((Active::Issues, "Issues".into()));
+        }
+        if self.welcome {
+            named.clear();
+        }
+        self.track_tabs(named, cx);
         let mut tabs: Vec<(Active, AnyElement)> = self
             .terminals
             .iter()
             .map(|tab| {
-                (
-                    Active::Terminal(tab.id),
-                    self.tab(
-                        Active::Terminal(tab.id),
-                        self.label(tab.id, cx),
-                        self.tab_state(tab.id),
-                        &tab.focus,
-                        cx,
-                    )
-                    .into_any_element(),
-                )
+                let active = Active::Terminal(tab.id);
+                let shown = self.tab(active, self.label(tab.id, cx), self.tab_state(tab.id), &tab.focus, cx);
+                (active, self.tab_in(active, shown, cx))
             })
             .collect();
         tabs.extend(self.plugin_tabs.iter().map(|tab| {
-            (
-                Active::Plugin(tab.id),
-                self.tab(
-                    Active::Plugin(tab.id),
-                    tab.label(),
-                    None,
-                    &tab.focus,
-                    cx,
-                )
-                .into_any_element(),
-            )
+            let active = Active::Plugin(tab.id);
+            let shown = self.tab(active, tab.label(), None, &tab.focus, cx);
+            (active, self.tab_in(active, shown, cx))
         }));
         if self.project_page.is_some() {
-            tabs.push((
-                Active::Project,
-                self.tab(
-                    Active::Project,
-                    "Project page".into(),
-                    None,
-                    &self.project_page_focus,
-                    cx,
-                )
-                .into_any_element(),
-            ));
+            let shown = self.tab(Active::Project, "Project page".into(), None, &self.project_page_focus, cx);
+            tabs.push((Active::Project, self.tab_in(Active::Project, shown, cx)));
         }
         // With the Issues plugin's own board, that is the Issues tab, among the plugin pages.
         if self.issues_open && !self.has_tasks_board() {
-            tabs.push((
-                Active::Issues,
-                self.tab(
-                    Active::Issues,
-                    "Issues".into(),
-                    None,
-                    &self.issues_focus,
-                    cx,
-                )
-                .into_any_element(),
-            ));
+            let shown = self.tab(Active::Issues, "Issues".into(), None, &self.issues_focus, cx);
+            tabs.push((Active::Issues, self.tab_in(Active::Issues, shown, cx)));
         }
         if self.welcome {
             tabs.clear();
         }
         let mut tabs = self.tab_strip(tabs);
+        for (at, ghost) in self.tab_ghosts(cx) {
+            tabs.insert(at.min(tabs.len()), ghost);
+        }
         // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
         tabs.extend(highlight);
         self.title_bar(tabs, cx)
@@ -1066,7 +1055,10 @@ impl Workspace {
                     .size_full()
                     .role(gpui::Role::Group)
                     .aria_label(self.pane_title(pane, cx))
-                    .child(view.clone().cached(StyleRefinement::default().size_full()))
+                    .child(match self.rising_terminal(pane, cx) {
+                        Some(rise) => rise.cached(StyleRefinement::default().size_full()).into_any_element(),
+                        None => view.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+                    })
                     .into_any_element();
                 Some((pane_card::terminal_slot(pane), terminal))
             })

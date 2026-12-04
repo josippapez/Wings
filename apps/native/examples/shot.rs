@@ -541,6 +541,10 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("tab-drag") {
         return tab_drag(&mut cx, &config, &out);
     }
+    // `-- <out-dir> pane-motion` renders panes and tabs coming and going, partway and settled.
+    if std::env::args().nth(2).as_deref() == Some("pane-motion") {
+        return pane_motion(&mut cx, &config, &out);
+    }
     // `-- <out-dir> themes` renders the window and Settings, Appearance in each theme, and with the glass off.
     if std::env::args().nth(2).as_deref() == Some("themes") {
         return themes(&mut cx, &config, &out);
