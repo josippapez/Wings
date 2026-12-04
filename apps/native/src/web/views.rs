@@ -424,10 +424,12 @@ pub fn popup(opener: &Tell, profile: &Profile, keep_data: bool, engine: super::e
     opener.tell(Heard::Popup { popup: Some(id), url: url.to_owned(), background });
 }
 
-/// The popup view `id` waiting for `page` of `profile`, taken.
+/// The popup view `id` waiting for `page` of `profile`'s plugin, taken. It keeps its opener's store, whichever partition its
+/// own node asks for: a page asked for a sign-in popup without its opener's partition, and got an empty view instead.
 fn take_popup(id: u64, page: EntityId, profile: &Profile) -> Option<Waiting> {
     WAITING.with_borrow_mut(|waiting| {
-        let at = waiting.iter().position(|one| one.id == id && one.page == page && one.profile == *profile)?;
+        let plugin = profile.with_partition("");
+        let at = waiting.iter().position(|one| one.id == id && one.page == page && one.profile.with_partition("") == plugin)?;
         Some(waiting.remove(at))
     })
 }
@@ -491,7 +493,7 @@ pub fn update(page: EntityId, profile: &Profile, specs: &[Spec], told: &Told, sc
                 // at its address: only one waiting for this page.
                 if let Some(popup) = spec.popup.and_then(|id| take_popup(id, page, profile)) {
                     popup.tell.named(spec.name.clone());
-                    (entry.keep_data, entry.engine, entry.tell, entry.native) = (popup.keep_data, popup.engine, popup.tell, Some(popup.native));
+                    (entry.profile, entry.keep_data, entry.engine, entry.tell, entry.native) = (popup.profile, popup.keep_data, popup.engine, popup.tell, Some(popup.native));
                 }
                 views.insert(key.clone(), entry);
             }
@@ -905,6 +907,42 @@ mod tests {
         assert_eq!(of("b"), base.with_partition("work"));
         assert_ne!(of("a"), of("b"));
         assert_eq!(of("c"), base, "no partition is the plugin's one store");
+        forget_page(page);
+    }
+
+    /// A sign-in popup of a web view in a partition waited for a node of that partition, and the page's popup node, which
+    /// names none, got an empty view: Google sign-in in a claude.ai artifact was a white page.
+    #[test]
+    fn a_popup_is_taken_by_its_node_whatever_partition_it_names_and_keeps_its_openers_store() {
+        struct Nothing;
+        impl Native for Nothing {
+            fn place(&mut self, _: &Window, _: Option<Bounds<Pixels>>) {}
+            fn go(&mut self, _: &WebGo, _: u64) {}
+        }
+        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let spec = |name: &str, partition: &str, popup: Option<u64>| Spec {
+            name: name.to_owned().into(),
+            url: None,
+            keep_data: true,
+            partition: partition.into(),
+            commands: Vec::new(),
+            hidden: true,
+            live: true,
+            popup,
+            popups: true,
+            downloads: false,
+        };
+        let page = EntityId::from((u64::MAX >> 2) - 2);
+        let (told, heard) = async_channel::unbounded();
+        update(page, &base, &[spec("artifact", "personal", None)], &told, false, &mut || false);
+        let opener = Tell::new(told.clone(), page, Some("artifact".into()));
+        let personal = base.with_partition("personal");
+        popup(&opener, &personal, true, crate::web::engine::Kind::Chromium, Box::new(Nothing), opener.for_popup(), "https://accounts.example/", false);
+        let Ok((_, Heard::Popup { popup: Some(id), .. })) = heard.try_recv() else { panic!("the page hears of its popup") };
+        update(page, &base, &[spec("artifact", "personal", None), spec("popup", "", Some(id))], &told, false, &mut || false);
+        assert_eq!(testing::profile_of(page, "popup"), Some(personal), "the popup keeps its opener's store");
+        assert!(VIEWS.with_borrow(|views| views[&(page, "popup".into())].native.is_some()), "its node shows the popup, not an empty view");
+        assert!(WAITING.with_borrow(|waiting| waiting.iter().all(|one| one.page != page)));
         forget_page(page);
     }
 
