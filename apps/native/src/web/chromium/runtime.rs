@@ -59,6 +59,8 @@ struct Runtime {
     /// A context sharing the global one's profile, kept until CEF shuts down, which turned Chrome's password manager off
     /// in it once it was ready (`quiet`).
     quieted: Option<RequestContext>,
+    /// CEF's observer of Chromium's last used profile (`watch_last_used`), dropped before CEF shuts down.
+    last_used: Option<Registration>,
     observer: Option<Retained<Quitting>>,
 }
 
@@ -74,6 +76,7 @@ thread_local! {
         quitting: false,
         pipe: None,
         quieted: None,
+        last_used: None,
         observer: None,
     });
 }
@@ -246,22 +249,52 @@ pub(super) fn profiles_root() -> Option<std::path::PathBuf> {
     std::fs::canonicalize(root).ok()
 }
 
-/// Makes `profile` Chromium's last used profile, which the DevTools protocol loads and uninstalls extensions in
-/// (`Extensions.loadUnpacked` takes `DevToolsBrowserContextManager::GetDefaultBrowserContext`, that is
-/// `ProfileManager::GetLastUsedProfileIfLoaded`, read from Local State's `profile.last_used` at each call). Chrome sets
-/// it to the profile of the window activated last, a page of any plugin's, so each request about extensions sets it to
-/// the profile it is for right before it is sent. False when CEF refused.
-pub fn pin(profile: &Profile) -> bool {
-    let Some(root) = profiles_root() else { return false };
-    let name = last_used_name(&root, profile);
+/// The name Chromium's last used profile has when it is `profile`: the DevTools protocol loads and uninstalls extensions
+/// in that profile (`Extensions.loadUnpacked` takes `DevToolsBrowserContextManager::GetDefaultBrowserContext`, that is
+/// `ProfileManager::GetLastUsedProfileIfLoaded`, read from Local State's `profile.last_used` at each call), so each
+/// request about extensions names it first (`pinned`).
+pub fn last_used(profile: &Profile) -> Option<String> {
+    Some(last_used_name(&profiles_root()?, profile))
+}
+
+/// Makes the profile named `name` Chromium's last used profile (`last_used`). Chrome sets it to the profile of the window
+/// activated last, a page of any plugin's, which `watch_last_used` hears. False when CEF refused.
+pub fn pin_name(name: &str) -> bool {
     let (Some(prefs), Some(mut value)) = (preference_manager_get_global(), value_create()) else { return false };
-    value.set_string(Some(&CefString::from(name.as_str())));
+    value.set_string(Some(&CefString::from(name)));
     let mut error = CefString::from(" ");
     let set = prefs.set_preference(Some(&CefString::from(LAST_USED)), Some(&mut value), Some(&mut error)) == 1;
     if !set {
         eprintln!("[chromium] couldn't name the profile extensions load in: {}", error.to_string().trim());
     }
     set
+}
+
+/// Whether Chromium's last used profile is watched (`watch_last_used`): without it, a call about extensions can't tell it
+/// acted on another profile, so the Browser's extensions load in no plugin's.
+pub fn watching() -> bool {
+    RUNTIME.with_borrow(|runtime| runtime.last_used.is_some())
+}
+
+/// Tells the calls about extensions out (`pinned`) of each change of Chromium's last used profile, for as long as CEF
+/// runs.
+fn watch_last_used() -> Option<Registration> {
+    preference_manager_get_global()?.add_preference_observer(Some(&CefString::from(LAST_USED)), Some(&mut LastUsed::new()))
+}
+
+// Hears `profile.last_used` change, on the UI thread, as Chromium sets it (`watch_last_used`).
+wrap_preference_observer! {
+    struct LastUsed {}
+
+    impl PreferenceObserver {
+        fn on_preference_changed(&self, _name: Option<&CefString>) {
+            let now = preference_manager_get_global()
+                .and_then(|prefs| prefs.preference(Some(&CefString::from(LAST_USED))))
+                .map(|value| CefString::from(&value.string()).to_string())
+                .unwrap_or_default();
+            super::pinned::queue().moved(&now);
+        }
+    }
 }
 
 /// Local State's name of the last used profile (`prefs::kProfileLastUsed`).
@@ -418,6 +451,7 @@ fn shutdown() {
     RUNTIME.with_borrow_mut(|runtime| {
         runtime.contexts.clear();
         runtime.quieted = None;
+        runtime.last_used = None;
     });
     end(left, || pump::drain(10), cef::shutdown);
     // Removed in Settings while it ran, it wrote to its profiles until now: they go too.
@@ -593,7 +627,14 @@ wrap_browser_process_handler! {
             // A context sharing the global one's profile, which hears when that profile is ready (`Quiet`).
             let mut global = request_context_get_global_context();
             let shared = request_context_cef_create_context_shared(global.as_mut(), Some(&mut Quiet::new(None)));
-            RUNTIME.with_borrow_mut(|runtime| runtime.quieted = shared);
+            let last_used = watch_last_used();
+            if last_used.is_none() {
+                eprintln!("[chromium] Chromium's last used profile isn't watched, so extensions load only in the Browser");
+            }
+            RUNTIME.with_borrow_mut(|runtime| {
+                runtime.quieted = shared;
+                runtime.last_used = last_used;
+            });
             finish(Ok(()), None);
             super::extensions::started();
         }

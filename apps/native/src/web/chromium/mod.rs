@@ -28,6 +28,7 @@ mod logpoint;
 mod mock;
 mod net;
 pub mod page;
+mod pinned;
 pub mod runtime;
 mod styles;
 

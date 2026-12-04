@@ -25,7 +25,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use serde_json::{Value, json};
 use wings_chromium::window as frameless;
 
-use super::{page::Shared, runtime};
+use super::{page::Shared, pinned, runtime};
 use crate::web::{Profile, extensions, views};
 
 /// Why a click on an extension's button did nothing.
@@ -123,7 +123,7 @@ pub fn pages_open(open: bool) {
 }
 
 /// Asks the browser target `method` with `params`, and `done` hears its answer.
-fn ask(method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
+pub(super) fn ask(method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
     ask_in(None, method, params, done);
 }
 
@@ -139,13 +139,15 @@ fn ask_in(session: Option<&str>, method: &str, params: Value, done: impl FnOnce(
     }
 }
 
-/// `ask`, about the extensions of `profile`: the protocol acts on Chromium's last used profile, so `profile` is made that
-/// first (`runtime::pin`), and nothing is asked when it can't be, rather than act on another plugin's.
-fn ask_for(profile: &Profile, method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
-    if !runtime::pin(profile) {
-        return done(Err("Chromium can't load extensions in this page's profile".into()));
-    }
-    ask(method, params, done);
+/// The name Chromium's last used profile has as `profile`, which the calls about its extensions name (`pinned`).
+fn named(profile: &Profile) -> Result<String, String> {
+    runtime::last_used(profile).ok_or_else(|| "Chromium can't load extensions in this page's profile".to_owned())
+}
+
+/// Whether the profile named `name` should hold the extension Chromium knows as `chrome`: one loaded in it, by its own
+/// profile or lent (`pinned::Queue::load`).
+fn holds() -> pinned::Holds {
+    Rc::new(|name, chrome| LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded.chrome == chrome && runtime::last_used(&loaded.into).as_deref() == Some(name))))
 }
 
 /// The events of the browser target and its workers that `heard` follows.
@@ -324,7 +326,7 @@ fn load_checked() {
 /// Browser's, `web::extensions::lender_of`). `done` hears whether the first did. Nothing when Chromium isn't up for
 /// `profile`: it loads its extensions as it starts, and a plugin's context as it is ready (`context_ready`).
 pub fn load(profile: &Profile, extension: &extensions::Verified, done: impl FnOnce(Result<(), String>) + 'static) {
-    let borrowing = BORROWING.with_borrow(|borrowing| borrowing.iter().filter(|into| extensions::lender_of(into).as_ref() == Some(profile)).cloned().collect::<Vec<_>>());
+    let borrowing = runtime::watching().then(|| BORROWING.with_borrow(|borrowing| borrowing.iter().filter(|into| extensions::lender_of(into).as_ref() == Some(profile)).cloned().collect::<Vec<_>>())).unwrap_or_default();
     for into in borrowing {
         load_into(&into, profile, extension, |result| {
             if let Err(why) = result {
@@ -348,6 +350,10 @@ pub fn context_ready(profile: &Profile) {
             borrowing.push(profile.clone());
         }
     });
+    // Without it, a load that landed in another plugin's profile would go unnoticed.
+    if !runtime::watching() {
+        return eprintln!("[chromium] the Browser's extensions don't load in a plugin's page: Chromium's last used profile isn't watched");
+    }
     let into = profile.clone();
     std::thread::spawn(move || {
         let verified = extensions::loadable(&lender, &|| extensions::key(&lender));
@@ -364,8 +370,8 @@ pub fn context_ready(profile: &Profile) {
 }
 
 /// Loads `extension`, `owner`'s, into the profile `into`, unless it is there: the protocol loads it in Chromium's last
-/// used profile, which is made `into` first (`ask_for`), and learns `into`'s browser context, which its worker's badges
-/// are told by.
+/// used profile, which is made `into` first, one call at a time (`pinned`), and learns `into`'s browser context, which
+/// its worker's badges are told by.
 fn load_into(into: &Profile, owner: &Profile, extension: &extensions::Verified, done: impl FnOnce(Result<(), String>) + 'static) {
     let here = |loaded: &Loaded| loaded.id == extension.id && loaded.into == *into;
     if LOADED.with_borrow(|loaded| loaded.iter().any(here)) {
@@ -383,15 +389,19 @@ fn load_into(into: &Profile, owner: &Profile, extension: &extensions::Verified, 
         }
         Err(why) => return done(Err(why)),
     };
-    let learned = into.clone();
-    ask_for(&into, "Target.getBrowserContexts", json!({}), move |answer| {
-        if let Some(context) = answer.ok().and_then(|answer| answer["defaultBrowserContextId"].as_str().map(str::to_owned)) {
+    let profile_name = match named(&into) {
+        Ok(profile_name) => profile_name,
+        Err(why) => return done(Err(why)),
+    };
+    let (queue, learned) = (pinned::queue(), into.clone());
+    queue.ask(&profile_name, "Target.getBrowserContexts", json!({}), move |answer, moved| {
+        // One the profile moved under named another's.
+        if let (true, Some(context)) = (moved.is_empty(), answer.ok().and_then(|answer| answer["defaultBrowserContextId"].as_str().map(str::to_owned))) {
             CONTEXTS.with_borrow_mut(|contexts| contexts.insert(learned, context));
         }
     });
-    ask_for(&into.clone(), "Extensions.loadUnpacked", json!({ "path": &dir }), move |answer| match answer {
-        Ok(result) => {
-            let Some(chrome) = result["id"].as_str().map(str::to_owned) else { return done(Err("Chromium didn't say which extension it loaded".into())) };
+    queue.load(&profile_name, &dir.clone(), holds(), move |answer| match answer {
+        Ok(chrome) => {
             #[cfg(debug_assertions)]
             eprintln!("[chromium] loaded {chrome} in {}; Wings works out {:?}", runtime::dir_name(&into), chromium_id(&manifest_of(std::path::Path::new(&dir)), std::path::Path::new(&dir)));
             let (button, popup) = action_of(&manifest);
@@ -455,8 +465,9 @@ fn unload_from(profile: &Profile, id: &str, from: impl Fn(&Profile) -> bool, don
         if let Some(context) = CONTEXTS.with_borrow(|contexts| contexts.get(&loaded.into).cloned()) {
             BADGES.with_borrow_mut(|badges| badges.remove(&(context, loaded.chrome.clone())));
         }
+        let (into, chrome) = (loaded.into.clone(), loaded.chrome.clone());
         // Uninstalling it deletes what it stored in that profile.
-        ask_for(&loaded.into.clone(), "Extensions.uninstall", json!({ "id": loaded.chrome }), move |answer| {
+        let uninstalled = move |answer: Result<(), String>| {
             if let Err(why) = answer {
                 eprintln!("[chromium] couldn't uninstall an extension: {why}");
             }
@@ -470,7 +481,11 @@ fn unload_from(profile: &Profile, id: &str, from: impl Fn(&Profile) -> bool, don
             {
                 done();
             }
-        });
+        };
+        match named(&into) {
+            Ok(name) => pinned::queue().uninstall(&name, &chrome, uninstalled),
+            Err(why) => uninstalled(Err(why)),
+        }
     }
 }
 
@@ -571,8 +586,10 @@ fn forget_each(profile: Profile, mut left: Vec<Forget>, then: Box<dyn FnOnce()>)
         eprintln!("[chromium] no stand-in for an extension taken out: {error}");
         return forget_each(profile, left, then);
     }
-    ask_for(&profile.clone(), "Extensions.loadUnpacked", json!({ "path": stand_in.to_string_lossy() }), move |answer| {
-        let Some(chrome) = answer.ok().and_then(|result| result["id"].as_str().map(str::to_owned)) else {
+    let Ok(name) = named(&profile) else { return then() };
+    let path = stand_in.to_string_lossy().into_owned();
+    pinned::queue().load(&name.clone(), &path, holds(), move |answer| {
+        let Ok(chrome) = answer else {
             let _ = std::fs::remove_dir_all(&stand_in);
             eprintln!("[chromium] a stand-in for an extension taken out didn't load");
             return forget_each(profile, left, then);
@@ -580,7 +597,7 @@ fn forget_each(profile: Profile, mut left: Vec<Forget>, then: Box<dyn FnOnce()>)
         if chrome != forget.chrome {
             eprintln!("[chromium] a stand-in for an extension taken out loaded as another: {chrome}");
         }
-        ask_for(&profile.clone(), "Extensions.uninstall", json!({ "id": chrome }), move |answer| {
+        pinned::queue().uninstall(&name, &chrome.clone(), move |answer| {
             if let Err(why) = answer {
                 eprintln!("[chromium] couldn't uninstall a stand-in for an extension taken out: {why}");
             }
