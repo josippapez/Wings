@@ -153,22 +153,24 @@ fn allow(at: usize) {
 /// Saves block `at`'s allow rule to your user settings with Claude Code's own command, from your click, then sends its
 /// approval. Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
 fn always(at: usize) {
-    let Some((edit, account, cwd)) = chat::with(|c| {
+    let Some((edit, call, account, cwd)) = chat::with(|c| {
         let account = chat::account(c, c.session.id.as_deref());
         let blocked = c.session.blocked.get_mut(at).filter(|blocked| blocked.allowed.is_none())?;
         blocked.refused = None;
-        Some((Edit::AddRule { behavior: "allow".into(), rule: blocked.rule.clone()?, file: "userSettings".into() }, account, c.cwd.clone()))
+        Some((Edit::AddRule { behavior: "allow".into(), rule: blocked.rule.clone()?, file: "userSettings".into() }, blocked.tool_id.clone(), account, c.cwd.clone()))
     }) else {
         return;
     };
     task::spawn(async move {
-        match crate::setup::run(&account, &cwd, &edit).await {
+        let outcome = crate::setup::run(&account, &cwd, &edit).await;
+        // Found again by its call: a new conversation while the rule was saved clears the list, and another block could
+        // be at `at` by now.
+        let Some(at) = chat::with(|c| c.session.blocked.iter().position(|blocked| blocked.tool_id == call)) else {
+            return;
+        };
+        match outcome {
             Ok(_) => allow(at),
-            Err(why) => chat::with(|c| {
-                if let Some(blocked) = c.session.blocked.get_mut(at) {
-                    blocked.refused = Some(crate::setup::refused(&why));
-                }
-            }),
+            Err(why) => chat::with(|c| c.session.blocked[at].refused = Some(crate::setup::refused(&why))),
         }
     });
 }
@@ -372,6 +374,29 @@ mod tests {
             let tree = drawn().0.to_string();
             assert!(tree.contains("Claude Code didn't make this change. The settings file is not valid JSON."), "{tree}");
             assert!(tree.contains("Allow and retry"), "{tree}");
+        }
+
+        /// The retry went by the block's place in the list: a new conversation while the rule was saved put another there.
+        #[test]
+        fn a_new_conversation_while_the_rule_is_saved_retries_nothing() {
+            let calls = blocked(0, "");
+            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+            chat::with(|c| c.input = Some(process.input()));
+            let kept = calls.clone();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                if method == "spawn" && params["args"][0] == "edit-permission-rules" {
+                    chat::with(|c| {
+                        c.session.reset("new");
+                        let push = tool("Bash", "git push", Detail::Command("git push".into()));
+                        keep(&mut c.session, of("Auto mode blocked Bash: push", &Tool { id: "t9".into(), ..push }, 2));
+                    });
+                }
+                Ok(if method == "spawn" { json!({ "code": 0, "stderr": "" }) } else { Value::Null })
+            });
+            press("Always allow");
+            assert!(chat::with(|c| c.session.blocked[0].allowed.is_none()), "the new conversation's block waits for you");
+            assert!(!calls.borrow().iter().any(|(method, params)| method == "processWrite" && params["text"].as_str().is_some_and(|text| text.contains("I meant it"))));
         }
 
         #[test]
