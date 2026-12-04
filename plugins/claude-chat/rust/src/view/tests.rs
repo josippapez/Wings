@@ -1604,6 +1604,42 @@ fn the_usage_section_is_three_pills_coloured_by_level_with_resets_in_the_tooltip
     });
 }
 
+/// A limit used faster than an even pace shows it: a tick on the pill's ring where the pace would be, an arrow once it is
+/// above that line, amber when the rate ends the window close to the limit and red when it runs out first, with the time
+/// to the limit in the tooltip. On pace, only the tick shows.
+#[test]
+fn a_limit_pill_marks_the_even_pace_and_turns_amber_or_red_by_where_its_rate_ends() {
+    let hour = 3_600_000.0;
+    let five = |used: u64| {
+        chat::with(|c| {
+            c.panel_closed.clear();
+            c.session.context = None;
+            // 2.5 hours of the 5-hour window have passed.
+            c.session.limits = vec![("5h", used, Some(1_000_000_000.0 + 2.5 * hour))];
+            wings_plugin::host::testing::set_now(1_000_000_000.0);
+            fn find(v: &serde_json::Value, out: &mut Vec<String>) {
+                if v["type"] == "Button" && v["props"]["title"].as_str().is_some_and(|t| t.starts_with("The 5-hour")) {
+                    out.push(v.to_string());
+                }
+                v["children"].as_array().into_iter().flatten().for_each(|child| find(child, out));
+            }
+            let mut all = Vec::new();
+            find(&wings_plugin::ui::tree_json(chat_page(c)), &mut all);
+            assert_eq!(all.len(), 1, "{all:?}");
+            all.remove(0)
+        })
+    };
+    // 30% at half the window ends at 60%: on track, the tick at 50% (a line from the ring's centre side out), no arrow.
+    let calm = five(30);
+    assert!(calm.contains("\"line\"") && calm.contains("\"tone\":\"success\"") && !calm.contains('↑') && calm.contains("On track: about 60% used by the reset"), "{calm}");
+    // 46% ends at 92%: close, though still under the line, so no arrow.
+    let close = five(46);
+    assert!(close.contains("\"tone\":\"warn\"") && !close.contains('↑') && close.contains("Close: at this rate about 92%"), "{close}");
+    // 60% is below the usual amber and red levels, yet at this rate the limit is hit 50 minutes before the reset.
+    let out = five(60);
+    assert!(out.contains("\"tone\":\"danger\"") && out.contains("5-hour 60% ↑") && out.contains("hit the limit about 50m before it resets"), "{out}");
+}
+
 #[test]
 fn the_column_is_as_wide_as_the_setting_says_and_the_panels_are_told_what_room_it_needs() {
     assert_eq!([Width::of("reading").column(), Width::of("wide").column(), Width::of("junk").column()], [760, 1000, 760]);

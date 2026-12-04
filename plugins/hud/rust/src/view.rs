@@ -7,7 +7,11 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use wings_plugin::{format::{clock, tokens}, host};
+use wings_plugin::{
+    format::{clock, tokens},
+    host,
+    pace::{self, Pace},
+};
 
 #[derive(Default)]
 pub struct State {
@@ -75,29 +79,44 @@ struct Limit {
     resets: Option<String>,
     left: Option<String>,
     resets_at: Option<f64>,
+    /// Whether the rate so far runs the limit out before the window resets.
+    pace: Option<Pace>,
 }
 
 impl Limit {
     fn json(&self) -> Value {
-        json!({ "percent": self.percent, "resets": self.resets, "left": self.left, "resetsAt": self.resets_at })
+        let pace = self.pace.map(|pace| json!({ "tone": pace.tone(), "say": pace.say() }));
+        json!({ "percent": self.percent, "resets": self.resets, "left": self.left, "resetsAt": self.resets_at, "pace": pace })
+    }
+
+    /// The tone by percent, raised to amber or red when the pace says the limit is close or runs out.
+    fn tone(&self) -> &'static str {
+        let by_percent = tone(self.percent, LIMIT_WARN, LIMIT_CRITICAL);
+        match self.pace.and_then(|pace| pace.tone()) {
+            Some("danger") => "danger",
+            Some(_) if by_percent != "danger" => "warning",
+            _ => by_percent,
+        }
     }
 }
 
-/// A limit window, unless it has already reset: Claude Code reports the new one with the next reply.
-fn limit(window: &Value, now: f64) -> Option<Limit> {
+/// A limit window of `window_ms`, unless it has already reset: Claude Code reports the new one with the next reply.
+fn limit(window: &Value, window_ms: f64, now: f64) -> Option<Limit> {
     if !window.is_object() {
         return None;
     }
     let resets_at = window["resetsAt"].as_f64().filter(|at| *at != 0.0);
     // Past its reset the window is empty until the next message starts a new one.
     if resets_at.is_some_and(|at| at * 1000.0 <= now) {
-        return Some(Limit { percent: 0.0, resets: None, left: None, resets_at: None });
+        return Some(Limit { percent: 0.0, resets: None, left: None, resets_at: None, pace: None });
     }
+    let percent = window["usedPercentage"].as_f64().unwrap_or(0.0).round();
     Some(Limit {
-        percent: window["usedPercentage"].as_f64().unwrap_or(0.0).round(),
+        percent,
         resets: resets_at.map(|at| until(at, now, false)),
         left: resets_at.map(|at| until(at, now, true)),
         resets_at,
+        pace: pace::pace(percent, resets_at.map(|at| at * 1000.0), window_ms, now),
     })
 }
 
@@ -140,7 +159,7 @@ pub fn pane_status(state: &State, s: &Session, now: f64) -> Value {
     let account = state.reported.as_ref().and_then(|reported| reported["sessions"][&s.id].get("account"));
     let silent = silent(state, s, now);
     let own = if silent { None } else { account.and_then(|account| all.iter().find(|l| l["account"] == *account)).or(all.first()) };
-    let (five_hour, seven_day) = own.map_or((None, None), |l| (limit(&l["fiveHour"], now), limit(&l["sevenDay"], now)));
+    let (five_hour, seven_day) = own.map_or((None, None), |l| (limit(&l["fiveHour"], pace::FIVE_HOUR_MS, now), limit(&l["sevenDay"], pace::SEVEN_DAY_MS, now)));
     let named = own.filter(|_| all.len() > 1).map(|l| l["account"].as_str().unwrap_or("default").to_owned());
 
     let all_servers = servers(s);
@@ -155,7 +174,7 @@ pub fn pane_status(state: &State, s: &Session, now: f64) -> Value {
     let limit_item = |label: &str, l: &Option<Limit>| match l {
         Some(l) => {
             let left = l.left.as_ref().map(|left| format!(" · {left}")).unwrap_or_default();
-            json!({ "label": label, "value": format!("{}%{left}", l.percent), "percent": l.percent.min(100.0), "tone": tone(l.percent, LIMIT_WARN, LIMIT_CRITICAL) })
+            json!({ "label": label, "value": format!("{}%{left}", l.percent), "percent": l.percent.min(100.0), "tone": l.tone() })
         }
         None => json!({ "label": label, "value": "–" }),
     };
@@ -163,7 +182,8 @@ pub fn pane_status(state: &State, s: &Session, now: f64) -> Value {
     for (label, l) in [("5-hour limit", &five_hour), ("Weekly limit", &seven_day)] {
         if let Some(l) = l {
             let resets = l.resets.as_ref().map(|resets| format!(", resets in {resets}")).unwrap_or_default();
-            rows.push(json!({ "label": label, "value": format!("{}% used{resets}", l.percent), "tone": tone(l.percent, LIMIT_WARN, LIMIT_CRITICAL) }));
+            let pace = l.pace.map(|pace| format!(" · {}", pace.say())).unwrap_or_default();
+            rows.push(json!({ "label": label, "value": format!("{}% used{resets}{pace}", l.percent), "tone": l.tone() }));
         }
     }
     if let Some(account) = &named {
@@ -229,7 +249,7 @@ fn statusline(state: &State) -> bool {
 pub fn limits(state: &State, now: f64) -> Vec<Value> {
     all_limits(state)
         .iter()
-        .map(|l| json!({ "account": l["account"], "fiveHour": limit(&l["fiveHour"], now).map(|l| l.json()), "sevenDay": limit(&l["sevenDay"], now).map(|l| l.json()) }))
+        .map(|l| json!({ "account": l["account"], "fiveHour": limit(&l["fiveHour"], pace::FIVE_HOUR_MS, now).map(|l| l.json()), "sevenDay": limit(&l["sevenDay"], pace::SEVEN_DAY_MS, now).map(|l| l.json()) }))
         .collect()
 }
 
@@ -353,6 +373,34 @@ mod tests {
         // Wings itself couldn't be asked: nothing is known, so nothing is claimed.
         quiet.tokens = Some(1000.0);
         assert!(!silent(&State::default(), &quiet, later));
+    }
+
+    /// A limit used faster than an even pace turns the strip's item and the card's row amber or red, below the percent levels,
+    /// and the row says the time to the limit.
+    #[test]
+    fn a_limit_used_faster_than_an_even_pace_turns_amber_or_red_and_says_when_it_runs_out() {
+        let now = 1_000_000_000_000.0;
+        // 2.5 hours into the 5-hour window, resets in 2.5 hours; and the week 3.5 days in.
+        let five = |used: f64| json!({ "usedPercentage": used, "resetsAt": (now + 2.5 * 3_600_000.0) / 1000.0 });
+        let week = json!({ "usedPercentage": 20, "resetsAt": (now + 3.5 * 86_400_000.0) / 1000.0 });
+        let strip = |used: f64| {
+            let limits = json!([{ "account": null, "fiveHour": five(used), "sevenDay": week, "at": 0 }]);
+            let state = State { reported: Some(json!({ "rateLimits": limits, "sessions": {} })), ..State::default() };
+            pane_status(&state, &session("s"), now)
+        };
+        let (calm, close, out) = (strip(30.0), strip(46.0), strip(60.0));
+        assert_eq!(calm["items"][0]["tone"], "success");
+        assert_eq!(close["items"][0]["tone"], "warning");
+        assert_eq!(out["items"][0]["tone"], "danger");
+        // The week at 20% a half through is on track.
+        assert_eq!(out["items"][1]["tone"], "success");
+        let row = |status: &Value| status["rows"][0]["value"].as_str().unwrap().to_owned();
+        assert_eq!(row(&out), "60% used, resets in 2h 30m · At this rate you'll hit the limit about 50m before it resets");
+        assert!(row(&calm).ends_with("On track: about 60% used by the reset"), "{}", row(&calm));
+        assert_eq!(out["rows"][0]["tone"], "danger");
+        // What the sidebar is sent carries the pace too.
+        let sent = limits(&State { reported: Some(json!({ "rateLimits": [{ "account": null, "fiveHour": five(60.0), "sevenDay": null }], "sessions": {} })), ..State::default() }, now);
+        assert_eq!(sent[0]["fiveHour"]["pace"]["tone"], "danger");
     }
 
     #[test]

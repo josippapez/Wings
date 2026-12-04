@@ -169,7 +169,7 @@ pub(super) fn hud(out: PathBuf) {
             "fiveHour": { "usedPercentage": five, "resetsAt": hours(2) }, "sevenDay": { "usedPercentage": week, "resetsAt": hours(60) } })
     };
     *STATUSLINE.lock().unwrap() = Some(json!({
-        "rateLimits": [limits(serde_json::Value::Null, 12, 61), limits("work".into(), 88, 34)],
+        "rateLimits": [limits(serde_json::Value::Null, 58, 61), limits("work".into(), 74, 34)],
         "sessions": { SECOND: { "account": "work", "model": "Opus 5.5", "contextWindowSize": 200_000, "usedPercentage": 23,
             "totalInputTokens": null, "totalOutputTokens": null, "currentUsage": null,
             "promptCache": { "warm": true, "ttl": "1h", "expiresAt": hours(1) }, "at": now_ms() } },

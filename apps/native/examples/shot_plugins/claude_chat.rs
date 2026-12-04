@@ -1120,6 +1120,19 @@ esac"##,
     // A hit usage limit, as Claude Code 2.1.328 prints it: a `rate_limit_event` whose window is `rejected`, then the turn's
     // `result` with the limit as its text. The reset is a little over two hours from now, so the card has a time to wait for.
     let limit_resets = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 2 * 3600 + 14 * 60;
+    // A chat whose limits are paced: `five` percent used 5-hour window `five_gone` hours in, `week` percent of the week `week_gone` days in.
+    let pace_scene = |five: u64, five_gone: f64, week: u64, week_gone: f64| {
+        let (hour, day) = (3_600_000.0, 86_400_000.0);
+        opened(vec![
+            init.clone(),
+            user("How are we doing on the limits?"),
+            text("The pills under the message box show the pace of each limit."),
+            json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
+            answer("usage", json!({ "rate_limits": {
+                "five_hour": { "utilization": five, "resets_at": iso_in(((5.0 - five_gone) * hour) as u64) },
+                "seven_day": { "utilization": week, "resets_at": iso_in(((7.0 - week_gone) * day) as u64) } } })),
+        ])
+    };
     let limit_hit = opened(vec![
         init.clone(),
         user("Run the whole checkout suite and fix what fails."),
@@ -1384,6 +1397,11 @@ esac"##,
         ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
         ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
         ("limit-card", limit_hit, None, None, "Continue when it resets"),
+        // The 5-hour and weekly pills' pace: a tick on the ring where an even pace would be, amber when the rate ends the window
+        // close to the limit and red, with an arrow, when it runs out first (made-up numbers, `used` of a window `elapsed` through).
+        ("pace-on-track", pace_scene(30, 2.5, 20, 3.5), None, None, "5-hour 30%"),
+        ("pace-close", pace_scene(46, 2.5, 30, 3.5), None, None, "5-hour 46%"),
+        ("pace-runs-out", pace_scene(72, 2.5, 80, 3.5), None, None, "5-hour 72% ↑"),
         // Claude Code refused the message for want of a sign-in: its error line has a Sign in button, as the banner of a Claude Code that stopped for it does.
         ("not-logged-in", opened(vec![init.clone(), user("Run the checkout tests."), json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0.0 })]), None, None, "Please run /login"),
         // A reply that failed on an overloaded API or a lost connection has Try again, which sends the last message again.

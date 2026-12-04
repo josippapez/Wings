@@ -307,7 +307,15 @@ fn now_ms() -> u64 {
 
 /// An ISO time for a transcript entry, `ago_ms` before now.
 fn iso(ago_ms: u64) -> String {
-    let secs = (now_ms() - ago_ms) / 1000;
+    iso_at((now_ms() - ago_ms) / 1000)
+}
+
+/// An ISO time `ahead_ms` after now, for a limit's reset.
+fn iso_in(ahead_ms: u64) -> String {
+    iso_at((now_ms() + ahead_ms) / 1000)
+}
+
+fn iso_at(secs: u64) -> String {
     let (days, rest) = (secs / 86_400, secs % 86_400);
     // Days since 1970 to a civil date (Hinnant's algorithm).
     let z = days as i64 + 719_468;

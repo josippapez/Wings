@@ -8,6 +8,7 @@ use wings_plugin::{
     format::{clock, grouped, plural, truncate},
     local_time::local,
     markdown::markdown,
+    pace,
     ui::{
         Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, muted,
         notice, row, select, slot, spinner, stack, text, text_input,
@@ -1699,22 +1700,29 @@ fn usage_row(c: &Chat) -> Option<Node> {
             Some(warm) => format!("Context is {percent}% full · {warm}. The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm"),
             None => format!("Context is {percent}% full"),
         };
-        segments.push(usage_pill("Context", Some(percent), (70, 90), "info", None, tip, Panel::Context));
+        segments.push(usage_pill("Context", Some(percent), (70, 90), "info", None, None, tip, Panel::Context));
     } else if waiting {
-        segments.push(usage_pill("Context", None, (70, 90), "info", None, "Context, while Claude Code is still to say it".into(), Panel::Context));
+        segments.push(usage_pill("Context", None, (70, 90), "info", None, None, "Context, while Claude Code is still to say it".into(), Panel::Context));
     }
     for (label, used, resets) in &c.session.limits {
         let (name, long, hue) = if *label == "5h" { ("5-hour", "The 5-hour limit", "success") } else { ("Week", "The weekly limit", "warn") };
-        let tip = match resets {
+        let mut tip = match resets {
             Some(ms) if *label == "5h" => format!("{long} is {used}% used · resets {}", clock(*ms)),
             Some(ms) => format!("{long} is {used}% used · resets {} {}", WEEKDAYS[local(*ms as i64).weekday as usize % 7], clock(*ms)),
             None => format!("{long} is {used}% used"),
         };
-        segments.push(usage_pill(name, Some(*used), (80, 95), hue, resets.map(|ms| until(ms, now)), tip, Panel::Usage));
+        // Whether the rate so far runs the limit out before the reset: a tick on the ring where an even pace would be, and the
+        // tone, from the poll's numbers, so nothing redraws for it between polls.
+        let window = if *label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
+        let paced = pace::pace(*used as f64, *resets, window, now);
+        if let Some(paced) = &paced {
+            tip = format!("{tip}. {}", paced.say());
+        }
+        segments.push(usage_pill(name, Some(*used), (80, 95), hue, resets.map(|ms| until(ms, now)), paced, tip, Panel::Usage));
     }
     if waiting && !c.session.limits_answered && c.session.limits.is_empty() {
         for (name, hue) in [("5-hour", "success"), ("Week", "warn")] {
-            segments.push(usage_pill(name, None, (80, 95), hue, None, format!("The {name} limit, while Claude Code is still to say it"), Panel::Usage));
+            segments.push(usage_pill(name, None, (80, 95), hue, None, None, format!("The {name} limit, while Claude Code is still to say it"), Panel::Usage));
         }
     }
     if segments.is_empty() {
@@ -1949,25 +1957,35 @@ pub(crate) const TERMINALS_SHOWN: usize = 3;
 pub(crate) const TERMINAL_HEIGHT: u32 = 220;
 
 /// One segment of the usage capsule: a small ring, the label and percent in the segment's hue (`hue`, a tone) and, muted,
-/// when it resets (`soon`). The hue gives way to amber or red from `levels`, as the bar did. A press opens `panel`.
-fn usage_pill(label: &str, percent: Option<u64>, levels: (u64, u64), hue: &'static str, soon: Option<String>, tip: String, panel: Panel) -> Node {
+/// when it resets (`soon`). The hue gives way to amber or red from `levels`, as the bar did, and from the `pace` of a limit:
+/// amber when its rate ends the window close to the limit, red when it runs out first. A tick on the ring marks where an
+/// even pace would be, and an arrow after the percent says the use is above that line while the pace is amber or red.
+/// A press opens `panel`.
+fn usage_pill(label: &str, percent: Option<u64>, levels: (u64, u64), hue: &'static str, soon: Option<String>, paced: Option<pace::Pace>, tip: String, panel: Panel) -> Node {
     let tone = match percent {
         Some(p) if p >= levels.1 => "danger",
         Some(p) if p >= levels.0 && hue != "warn" => "warn",
         _ => hue,
     };
+    let tone = match paced.and_then(|paced| paced.tone()) {
+        Some("danger") => "danger",
+        Some(_) if tone != "danger" => "warn",
+        _ => tone,
+    };
+    let above = if paced.is_some_and(|paced| paced.ahead && paced.tone().is_some()) { " ↑" } else { "" };
     let shown = percent.map_or("—".to_owned(), |percent| format!("{percent}%"));
     let small = |said: String| text(said).prop("size", "small");
     let face = button("", "ghost", false, || {})
         .prop("size", "xs")
-        .child(usage_ring(percent.unwrap_or(0) as f64, tone))
-        .child(small(format!("{label} {shown}")).prop("tone", tone))
+        .child(usage_ring(percent.unwrap_or(0) as f64, tone, paced.map(|paced| paced.expected)))
+        .child(small(format!("{label} {shown}{above}")).prop("tone", tone))
         .maybe(soon.map(|soon| small(format!("· {soon}")).prop("tone", "muted")));
     face.prop("title", tip).on("onClick", move |_| chat::open_panel(panel)).key(label)
 }
 
-/// A small donut, `percent` of its circle drawn in `tone` over a faint track.
-fn usage_ring(percent: f64, tone: &str) -> Node {
+/// A small donut, `percent` of its circle drawn in `tone` over a faint track, and, with `line`, a thin tick across the ring
+/// at that percent: where an even pace would be.
+fn usage_ring(percent: f64, tone: &str, line: Option<f64>) -> Node {
     let (c, r) = (7.0_f64, 5.0_f64);
     let angle = (percent.clamp(0.0, 99.9) / 100.0) * std::f64::consts::TAU;
     let (x, y) = (c + r * angle.sin(), c - r * angle.cos());
@@ -1975,6 +1993,12 @@ fn usage_ring(percent: f64, tone: &str) -> Node {
     let mut shapes = vec![serde_json::json!(["circle", { "cx": c, "cy": c, "r": r, "opacity": 0.2 }])];
     if percent > 0.0 {
         shapes.push(serde_json::json!(["path", { "d": arc }]));
+    }
+    if let Some(line) = line {
+        let angle = (line.clamp(0.0, 100.0) / 100.0) * std::f64::consts::TAU;
+        let at = |radius: f64| (c + radius * angle.sin(), c - radius * angle.cos());
+        let (round, ((x1, y1), (x2, y2))) = (|n: f64| (n * 100.0).round() / 100.0, (at(3.0), at(6.9)));
+        shapes.push(serde_json::json!(["line", { "x1": round(x1), "y1": round(y1), "x2": round(x2), "y2": round(y2), "strokeWidth": 1.2 }]));
     }
     Node::new("Svg")
         .prop("viewBox", "0 0 14 14")

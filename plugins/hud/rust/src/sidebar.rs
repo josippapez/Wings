@@ -35,9 +35,21 @@ fn heading(title: impl Into<String>) -> Node {
     Node::new("Heading").text(title)
 }
 
+/// A limit's bar. Its note says when it resets and, once the rate so far makes the limit close or runs it out before then,
+/// what the pace is, and the bar turns amber or red for that whatever it has used so far.
 fn limit(label: &str, of: &str, l: &Value) -> Option<Node> {
-    let note = l["resets"].as_str().map(|resets| format!("Resets in {resets}"));
-    l.is_object().then(|| gauge(format!("{label}{of}"), l["percent"].as_f64().unwrap_or(0.0), LIMIT_LEVELS, note))
+    let resets = l["resets"].as_str().map(|resets| format!("Resets in {resets}"));
+    let pace = l["pace"]["say"].as_str();
+    let note = match (resets, pace) {
+        (Some(resets), Some(pace)) => Some(format!("{resets} · {pace}")),
+        (resets, pace) => resets.or(pace.map(str::to_owned)),
+    };
+    let levels = match l["pace"]["tone"].as_str() {
+        Some("danger") => (0, 0),
+        Some(_) => (0, LIMIT_LEVELS.1),
+        None => LIMIT_LEVELS,
+    };
+    l.is_object().then(|| gauge(format!("{label}{of}"), l["percent"].as_f64().unwrap_or(0.0), levels, note))
 }
 
 fn server_row(server: &Value) -> Node {
@@ -190,6 +202,21 @@ pub fn start() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The bar of a limit used faster than an even pace is amber or red whatever its percent, and its note says what the pace is.
+    #[test]
+    fn a_limit_bar_turns_amber_or_red_by_pace_and_says_how_it_ends() {
+        let gauge = |l: Value| wings_plugin::ui::tree_json(limit("5-hour limit", "", &l).unwrap()).to_string();
+        let calm = gauge(json!({ "percent": 30.0, "resets": "2h 30m", "pace": { "tone": null, "say": "On track: about 60% used by the reset" } }));
+        assert!(calm.contains("[75,90]") && calm.contains("Resets in 2h 30m · On track: about 60% used by the reset"), "{calm}");
+        let close = gauge(json!({ "percent": 46.0, "resets": "2h 30m", "pace": { "tone": "warn", "say": "Close: at this rate about 92% will be used by the reset" } }));
+        assert!(close.contains("[0,90]"), "{close}");
+        let out = gauge(json!({ "percent": 60.0, "resets": "2h 30m", "pace": { "tone": "danger", "say": "At this rate you'll hit the limit about 50m before it resets" } }));
+        assert!(out.contains("[0,0]") && out.contains("hit the limit about 50m before it resets"), "{out}");
+        // No pace yet: as before.
+        let plain = gauge(json!({ "percent": 60.0, "resets": "2h 30m" }));
+        assert!(plain.contains("[75,90]") && plain.contains("Resets in 2h 30m") && !plain.contains("·"), "{plain}");
+    }
 
     #[test]
     fn a_followed_session_that_is_gone_says_so_instead_of_showing_another_sessions_numbers() {
