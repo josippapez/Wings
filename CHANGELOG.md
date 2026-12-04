@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.172 · 2026-12-04
+
+- **Your agents no longer ask you before answering each other**: while Wings runs, a message one of your sessions sends another through Wings counts as yours, so the other one replies or takes the task without asking. It still asks before a push, release, delete, sending anything to other people or a settings change.
+
 ## 0.2.171 · 2026-12-04
 
 - **Signing in with a passkey on your phone or tablet no longer crashes Wings**: macOS now asks for Bluetooth access instead.
