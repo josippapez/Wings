@@ -53,8 +53,13 @@ pub(super) fn write_text_file(access: &Access, params: &Value) -> Result<String,
     let name = target.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
     let target = folder.join(&name);
     let beside = folder.join(format!(".{name}.wings-{}.tmp", std::process::id()));
+    // `create_new` refuses a file or a link already at that name, so a link planted there can't send the text elsewhere.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&beside)
+        .map_err(|error| format!("Couldn't save {}: {error}", target.display()))?;
     let saved = (|| {
-        let mut file = fs::File::create(&beside)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         if let Ok(meta) = fs::metadata(&target) {
@@ -118,6 +123,17 @@ mod tests {
         assert_eq!(page.call_after_click("writeTextFile", json!({ "path": dir.join("CLAUDE.md"), "text": "# New" })), Ok(serde_json::Value::Null));
         assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "# New");
         assert!(std::fs::read_dir(&dir).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")), "no file left beside it");
+        // A link planted where the text is written first is refused, and what it points at stays as it was.
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere.txt");
+            std::fs::write(&elsewhere, "keep").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join(format!(".CLAUDE.md.wings-{}.tmp", std::process::id()))).unwrap();
+            assert!(page.call_after_click("writeTextFile", json!({ "path": dir.join("CLAUDE.md"), "text": "evil" })).unwrap_err().contains("Couldn't save"));
+            assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
+            assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), "# New");
+            std::fs::remove_file(dir.join(format!(".CLAUDE.md.wings-{}.tmp", std::process::id()))).unwrap();
+        }
         assert_eq!(page.call_after_click("writeTextFile", json!({ "path": "CLAUDE.md", "text": "x" })), Err("writeTextFile needs the file's full path".into()));
         assert!(page.call_after_click("writeTextFile", json!({ "path": dir.join("gone/CLAUDE.md"), "text": "x" })).unwrap_err().contains("isn't there"));
         assert_eq!(page.call_after_click("writeTextFile", json!({ "path": dir.join("CLAUDE.md") })), Err("writeTextFile needs the text to save".into()));
