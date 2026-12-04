@@ -14,7 +14,10 @@ use wings_plugin::{
 };
 
 #[cfg(feature = "chat")]
-use crate::chat::{self, Chat};
+use crate::{
+    chat::{self, Chat},
+    setup::Edit,
+};
 use crate::session::{Detail, Session, Tool};
 
 /// One action auto mode blocked in this chat.
@@ -36,6 +39,11 @@ pub struct Blocked {
     pub at: u64,
     /// The subagent that made the call, as its row in the Subagents names it; None for this chat's own.
     pub subagent: Option<String>,
+    /// The allow rule Always allow saves: an MCP tool's own name. None for the other tools, whose calls differ each time (a
+    /// command, a file), so a rule for one call would rarely match the next.
+    pub rule: Option<String>,
+    /// Why Claude Code didn't save that rule, after a click on Always allow.
+    pub refused: Option<String>,
 }
 
 /// How long the side panel's Recently blocked goes on listing a block you allowed (ms). One you didn't stays until you allow
@@ -44,7 +52,7 @@ pub const LISTED_FOR: u64 = 5 * 60 * 1000;
 
 /// A block the classifier made on `tool` at `at` (ms), said as `notice`.
 pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
-    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: None, dismissed: false, at, subagent: None }
+    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: None, dismissed: false, at, subagent: None, rule: tool.name.starts_with("mcp__").then(|| tool.name.clone()), refused: None }
 }
 
 /// A block the classifier made on `tool`, a call of the subagent `agent` (the description its row shows) at `at` (ms).
@@ -142,6 +150,30 @@ fn allow(at: usize) {
 }
 
 #[cfg(feature = "chat")]
+/// Saves block `at`'s allow rule to your user settings with Claude Code's own command, from your click, then sends its
+/// approval. Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
+fn always(at: usize) {
+    let Some((edit, account, cwd)) = chat::with(|c| {
+        let account = chat::account(c, c.session.id.as_deref());
+        let blocked = c.session.blocked.get_mut(at).filter(|blocked| blocked.allowed.is_none())?;
+        blocked.refused = None;
+        Some((Edit::AddRule { behavior: "allow".into(), rule: blocked.rule.clone()?, file: "userSettings".into() }, account, c.cwd.clone()))
+    }) else {
+        return;
+    };
+    task::spawn(async move {
+        match crate::setup::run(&account, &cwd, &edit).await {
+            Ok(_) => allow(at),
+            Err(why) => chat::with(|c| {
+                if let Some(blocked) = c.session.blocked.get_mut(at) {
+                    blocked.refused = Some(crate::setup::refused(&why));
+                }
+            }),
+        }
+    });
+}
+
+#[cfg(feature = "chat")]
 /// The button that takes block `at` off the side panel's list.
 fn dismiss(at: usize) -> Node {
     icon_button("Dismiss", &icons::CLOSE, move || {
@@ -159,7 +191,18 @@ fn action(at: usize, blocked: &Blocked) -> Node {
     if blocked.allowed.is_some() {
         return text("You allowed it").prop("size", "small").prop("tone", "success");
     }
-    button("Allow and retry", "outline", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone())
+    let retry = button("Allow and retry", "outline", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
+    let Some(rule) = &blocked.rule else {
+        return retry;
+    };
+    let always = button("Always allow", "outline", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."));
+    row().prop("gap", "s").prop("align", "center").child(retry).child(always)
+}
+
+#[cfg(feature = "chat")]
+/// Why Claude Code didn't save block `at`'s rule, under its buttons.
+fn refusal(blocked: &Blocked) -> Option<Node> {
+    blocked.refused.as_ref().filter(|_| blocked.allowed.is_none()).map(|why| text(why.clone()).prop("size", "small").prop("tone", "danger"))
 }
 
 #[cfg(feature = "chat")]
@@ -188,7 +231,12 @@ pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
     if c.session.blocked[at].allowed.is_some() {
         return muted(format!("{said} · Allowed")).prop("size", "small");
     }
-    row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(line).child(action(at, &c.session.blocked[at]))
+    let blocked = &c.session.blocked[at];
+    let line = row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(line).child(action(at, blocked));
+    match refusal(blocked) {
+        Some(why) => stack().prop("gap", "xs").child(line).child(why),
+        None => line,
+    }
 }
 
 #[cfg(feature = "chat")]
@@ -203,7 +251,10 @@ pub fn section(c: &Chat) -> Option<Node> {
         let said = text(blocked.summary.clone()).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", format!("{}\n{}", blocked.summary, blocked.notice));
         // A subagent's block says whose it is, on a line under.
         let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
-        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(row().prop("gap", "s").prop("align", "center").child(said).child(action(at, blocked)).maybe(blocked.allowed.is_none().then(|| dismiss(at)))).maybe(by)).key(format!("blocked-{at}"))
+        // Two buttons beside the call left its name a letter wide: they go on a line of their own under it.
+        let two = blocked.rule.is_some() && blocked.allowed.is_none();
+        let head = row().prop("gap", "s").prop("align", "center").child(said).maybe((!two).then(|| action(at, blocked))).maybe(blocked.allowed.is_none().then(|| dismiss(at)));
+        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(by).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
     });
     // "Recently blocked" over a row that said "Allowed" read as a contradiction: the title says who blocked it.
     Some(crate::view::fold(c, "blocked", format!("Blocked by auto mode · {count}"), rows))
@@ -240,6 +291,101 @@ mod tests {
         session.hear(&serde_json::json!({ "type": "user", "uuid": "u", "message": { "role": "user", "content": approval(&bash) } }));
         let shown = || crate::session::Item::Allowed("this command".into(), "git push origin main".into());
         assert_eq!(session.items, [shown(), shown()]);
+    }
+
+    /// An MCP tool blocked by auto mode needed your OK on every call: Always allow saves its name as an allow rule.
+    #[test]
+    fn only_an_mcp_tool_gets_a_rule_to_always_allow() {
+        assert_eq!(of("n", &tool("mcp__wings__open_pane", "", Detail::Plain), 1).rule.as_deref(), Some("mcp__wings__open_pane"));
+        assert_eq!(of("n", &tool("Bash", "git push", Detail::Command("git push".into())), 1).rule, None);
+        assert_eq!(of("n", &tool("WebFetch", "https://example.com", Detail::Plain), 1).rule, None);
+    }
+
+    #[cfg(feature = "chat")]
+    mod always {
+        use std::{cell::RefCell, rc::Rc};
+
+        use serde_json::{Value, json};
+        use wings_plugin::{host, task, ui};
+
+        use super::*;
+        use crate::session::Item;
+
+        const SAID: &str = "Auto mode blocked mcp__wings__open_pane: It opens a terminal";
+
+        /// A chat in `/work/shop` whose last call auto mode blocked, with Wings answering `claude` with `code` and
+        /// `stderr`; gives every call the chat made.
+        fn blocked(code: i32, stderr: &str) -> Rc<RefCell<Vec<(String, Value)>>> {
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let (kept, stderr) = (calls.clone(), stderr.to_owned());
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                Ok(if method == "spawn" { json!({ "code": code, "stderr": stderr }) } else { Value::Null })
+            });
+            let open = || tool("mcp__wings__open_pane", "", Detail::Plain);
+            chat::with(|c| {
+                c.cwd = "/work/shop".into();
+                c.session = Session::default();
+                c.session.items = vec![Item::Tool(open()), Item::Notice(SAID.into())];
+                keep(&mut c.session, of(SAID, &open(), 1));
+            });
+            calls
+        }
+
+        fn drawn() -> (Value, ui::Handlers) {
+            chat::with(|c| ui::export(vec![notice(1, SAID, c)]))
+        }
+
+        fn press(label: &str) {
+            fn find<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
+                if node["type"] == "Button" && node["children"].as_array().is_some_and(|children| children.iter().any(|child| child["text"] == label)) {
+                    return Some(node);
+                }
+                node["children"].as_array()?.iter().find_map(|child| find(child, label))
+            }
+            let (tree, handlers) = drawn();
+            let button = tree.as_array().unwrap().iter().find_map(|node| find(node, label)).unwrap_or_else(|| panic!("no {label} in {tree}"));
+            assert!(handlers.call(button["props"]["onClick"].as_str().unwrap(), &json!({})));
+            task::block_on(async {});
+        }
+
+        #[test]
+        fn always_allow_saves_the_tools_rule_to_your_user_settings_then_retries() {
+            let calls = blocked(0, "");
+            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+            chat::with(|c| c.input = Some(process.input()));
+            press("Always allow");
+            let spawn = calls.borrow().iter().find(|(method, params)| method == "spawn" && params["args"][0] == "edit-permission-rules").map(|(_, params)| params.clone()).expect("claude ran");
+            assert_eq!((&spawn["program"], &spawn["args"], &spawn["cwd"]), (&json!("claude"), &json!(["edit-permission-rules", "--json"]), &json!("/work/shop")));
+            let input: Value = serde_json::from_str(spawn["input"].as_str().unwrap()).unwrap();
+            assert_eq!(input, json!({ "op": "add", "rules": ["mcp__wings__open_pane"], "behavior": "allow", "destination": "userSettings" }));
+            assert!(chat::with(|c| c.session.blocked[0].allowed.is_some()), "and it is retried");
+            let written: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").filter_map(|(_, params)| params["text"].as_str().map(str::to_owned)).collect();
+            assert!(written.iter().any(|line| line.contains("I meant it and approve it")), "{written:?}");
+        }
+
+        #[test]
+        fn a_rule_claude_code_refuses_says_why_and_leaves_the_call_waiting() {
+            blocked(1, "the settings file is not valid JSON\n");
+            press("Always allow");
+            assert!(chat::with(|c| c.session.blocked[0].allowed.is_none()));
+            let tree = drawn().0.to_string();
+            assert!(tree.contains("Claude Code didn't make this change. The settings file is not valid JSON."), "{tree}");
+            assert!(tree.contains("Allow and retry"), "{tree}");
+        }
+
+        #[test]
+        fn a_blocked_command_has_no_always_allow() {
+            blocked(0, "");
+            let push = || tool("Bash", "git push", Detail::Command("git push".into()));
+            chat::with(|c| {
+                c.session = Session::default();
+                c.session.items = vec![Item::Tool(push()), Item::Notice(SAID.into())];
+                keep(&mut c.session, of(SAID, &push(), 1));
+            });
+            let tree = drawn().0.to_string();
+            assert!(tree.contains("Allow and retry") && !tree.contains("Always allow"), "{tree}");
+        }
     }
 
     #[test]

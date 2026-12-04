@@ -1206,6 +1206,10 @@ esac"##,
         tool("bp1", "Bash", json!({ "command": "git push origin main", "description": "Push main" })),
         output("bp1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Create Public Surface]. If you have other tasks that don't depend on this action, continue working on those.", true),
         json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "bp1", "decision_reason_type": "classifier", "decision_reason": "Create Public Surface" }),
+        // An MCP tool's block has Always allow too.
+        tool("bm1", "mcp__wings__open_pane", json!({ "command": "pnpm dev", "run": true })),
+        output("bm1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Unrequested Process].", true),
+        json!({ "type": "system", "subtype": "permission_denied", "tool_name": "mcp__wings__open_pane", "tool_use_id": "bm1", "decision_reason_type": "classifier", "decision_reason": "Unrequested Process" }),
     ];
     let refused = opened(refused_lines);
     // Two replies of a session read back, with the times its transcript has.
