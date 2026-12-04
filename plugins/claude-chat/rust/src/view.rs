@@ -633,26 +633,7 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
         start -= 1;
     }
     let node = match joins(c, start) {
-        true => {
-            let parts: Vec<RunPart> = (start..end)
-                .filter_map(|at| match &items[at] {
-                    Item::Tool(tool) => Some(RunPart::Call(tool)),
-                    Item::Thought(said, ms) => Some(RunPart::Thought(at, said, *ms)),
-                    _ => None,
-                })
-                .collect();
-            match parts.iter().any(|part| matches!(part, RunPart::Call(_))) {
-                true => Some(run(start, &parts, c)),
-                // Thoughts with no call beside them stay their own lines.
-                false => {
-                    let mut nodes: Vec<Node> = (start..end).filter_map(|at| item_node(at, &items[at], c, true)).collect();
-                    match nodes.len() {
-                        0 | 1 => nodes.pop(),
-                        _ => Some(stack().prop("gap", "s").children(nodes)),
-                    }
-                }
-            }
-        }
+        true => joined(c, start, end, true),
         // Two or more background tasks and approvals in a row are one line.
         false if end - start > 1 && quiet(c, start) => Some(quiet_run(start, end, c)),
         false => item_node(start, &items[start], c, true),
@@ -662,6 +643,28 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
     // A turn that changed files ends with a card of them, after its last item.
     let edited = c.session.turn_ending_at(end).map(|(from, turn)| crate::edits_view::card_of(c, from, end, &turn));
     (start, node.map(|node| Block { start, end, node, edited }))
+}
+
+/// The items from `start` to before `end` that `joins` puts together: one run line of their calls and the thoughts between
+/// them, or the thoughts alone when no call is beside them. `rewind` as `item_node` takes it.
+pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option<Node> {
+    let items = &c.session.items;
+    let parts: Vec<RunPart> = (start..end)
+        .filter_map(|at| match &items[at] {
+            Item::Tool(tool) => Some(RunPart::Call(tool)),
+            Item::Thought(said, ms) => Some(RunPart::Thought(at, said, *ms)),
+            _ => None,
+        })
+        .collect();
+    if parts.iter().any(|part| matches!(part, RunPart::Call(_))) {
+        return Some(run(start, &parts, c));
+    }
+    // Thoughts with no call beside them stay their own lines.
+    let mut nodes: Vec<Node> = (start..end).filter_map(|at| item_node(at, &items[at], c, rewind)).collect();
+    match nodes.len() {
+        0 | 1 => nodes.pop(),
+        _ => Some(stack().prop("gap", "s").children(nodes)),
+    }
 }
 
 /// The blocks the page shows of what ends before `end`, newest first: from there back to `from` until the page's budget is
@@ -949,6 +952,7 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
 /// A run of tool calls as one line that says what they did, open only when you open it (or, in Detailed, until you shut
 /// it): one that opened while a call ran and shut once it ended showed the calls for a moment and hid them again. The
 /// line under the conversation says what runs. Closed, its calls aren't built at all.
+#[cfg(test)]
 pub(crate) fn steps(first: usize, tools: &[&Tool], c: &Chat) -> Node {
     let parts: Vec<RunPart> = tools.iter().map(|tool| RunPart::Call(tool)).collect();
     run(first, &parts, c)

@@ -9,7 +9,7 @@ use wings_plugin::{
 
 use crate::{
     chat::{self, Chat},
-    session::{Item, Tool, model_name},
+    session::{Item, model_name},
     subagent_tab::{self, Tab},
     view,
 };
@@ -144,14 +144,12 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
     let mut end = items.len();
     while end > 0 {
         let mut start = end - 1;
-        while view::folds(&items[start]) && start > 0 && view::folds(&items[start - 1]) {
+        // Its calls and the thoughts between them are one line, as in the chat.
+        while view::joins(c, start) && start > 0 && view::joins(c, start - 1) {
             start -= 1;
         }
         let block = match &items[start] {
-            item if view::folds(item) => {
-                let tools: Vec<&Tool> = items[start..end].iter().filter_map(|item| if let Item::Tool(tool) = item { Some(tool) } else { None }).collect();
-                (!tools.is_empty()).then(|| view::steps(start, &tools, c))
-            }
+            _ if view::joins(c, start) => view::joined(c, start, end, false),
             // Its replies, the report it hands back the last of them, are this page's own items, which a Copy button names.
             Item::Text(said) => Some(crate::status_view::reply(start, said, c).key(start.to_string())),
             // Its messages aren't the chat's, so they have no rewind.
@@ -270,6 +268,19 @@ mod tests {
                 assert!(shown.contains(said), "{said} in {shown}");
             }
             assert!(shown.contains("Copy this reply"), "{shown}");
+        });
+    }
+
+    #[test]
+    fn its_calls_and_the_thoughts_between_them_are_one_line_as_in_the_chat() {
+        use crate::session::{Detail, Tool};
+        let call = |id: &str| Tool { id: id.into(), name: "Bash".into(), summary: "ls".into(), output: Some(("a".into(), false)), detail: Detail::Command("ls".into()), input: Default::default(), images: Vec::new() };
+        crate::chat::with(|c| {
+            c.session.items = vec![Item::Tool(call("a")), Item::Thought("Next".into(), 1500), Item::Tool(call("b")), Item::Thought("Then".into(), 1500), Item::Tool(call("c"))];
+            let shown = wings_plugin::ui::tree_json(page(c, &Tab { session: "s".into(), ..Tab::default() })).to_string();
+            c.session = crate::session::Session::default();
+            assert!(shown.contains("Ran 3 commands · thought for 3s"), "{shown}");
+            assert!(!shown.contains("Thought for"), "a thought line split the run: {shown}");
         });
     }
 
