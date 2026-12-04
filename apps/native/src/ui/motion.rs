@@ -453,6 +453,7 @@ pub fn tween<E: IntoElement + 'static>(
         id: id.into(),
         element: Some(element),
         duration,
+        start: None,
         animate: Some(Box::new(move |element, t, reduced| {
             (animate(element, t, reduced), None)
         })),
@@ -470,6 +471,7 @@ pub fn tween_zoom<E: IntoElement + 'static>(
         id: id.into(),
         element: Some(element),
         duration,
+        start: None,
         animate: Some(Box::new(move |element, t, reduced| {
             let (element, scale) = animate(element, t, reduced);
             (element, Some(scale))
@@ -483,6 +485,9 @@ pub struct Tween<E> {
     id: ElementId,
     element: Option<E>,
     duration: Duration,
+    /// When it began, where its owner keeps that: a view that is drawn again after a while must not begin it again, as
+    /// element state, which a frame that doesn't draw the element drops, would.
+    start: Option<Instant>,
     animate: Option<Animate<E>>,
 }
 
@@ -507,13 +512,14 @@ impl<E: IntoElement + 'static> Element for Tween<E> {
         cx: &mut App,
     ) -> (LayoutId, (AnyElement, bool)) {
         let duration = self.duration;
+        let owned = self.start;
         let element = self.element.take().expect("laid out once");
         let animate = self.animate.take().expect("laid out once");
         window.with_element_state(
             global_id.expect("a tween has an id"),
             |start: Option<Instant>, window| {
                 let now = cx.background_executor().now();
-                let start = start.unwrap_or(now);
+                let start = owned.or(start).unwrap_or(now);
                 let t = if duration.is_zero() {
                     1.0
                 } else {
@@ -897,6 +903,34 @@ pub fn toast(group: u8, id: usize, phase: Phase, card: impl IntoElement) -> AnyE
         },
     );
     inert_out(phase, toast)
+}
+
+/// Content that has just arrived, `element`'s whole body (a page's first content or a different page, a Settings section
+/// that was switched to), `started` ago as its owner kept it (`None`: it settled), coming in as a page's new item does
+/// (`rise_frame`: it fades and rises a few points, over `RISE`), once. `name` is its animation's id, which stays the same
+/// so what is under it keeps its state, and the name it is noted by. Reduce motion keeps the fade alone.
+pub fn arrive<E: Styled + IntoElement + 'static>(
+    name: &'static str,
+    started: Option<Instant>,
+    element: E,
+) -> Tween<E> {
+    let mut arrival = tween(
+        element,
+        ElementId::Name(name.into()),
+        // Settled: no time at all, so it asks for no frames.
+        if started.is_some() { RISE } else { Duration::ZERO },
+        move |element, t, reduced| {
+            let (opacity, offset) = if started.is_some() { rise_frame(t, reduced) } else { (1.0, 0.0) };
+            note(|| format!("arrive:{name}"), opacity, offset);
+            if opacity >= 1.0 && offset == 0.0 {
+                element
+            } else {
+                element.opacity(opacity).relative().top(px(offset))
+            }
+        },
+    );
+    arrival.start = started;
+    arrival
 }
 
 /// How long a row of a list that is gone from it fades.

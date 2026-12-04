@@ -98,6 +98,13 @@ impl PageView {
         self.trees
     }
 
+    /// Its content is still coming in (`motion::RISE`).
+    #[cfg(feature = "test-support")]
+    pub fn arriving(&self, cx: &gpui::App) -> bool {
+        let now = cx.background_executor().now();
+        self.arrived.is_some_and(|at| now.saturating_duration_since(at) < crate::ui::motion::RISE)
+    }
+
     /// How many times the page has rendered.
     #[cfg(feature = "test-support")]
     pub fn renders(&self) -> usize {

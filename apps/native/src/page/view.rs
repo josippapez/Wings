@@ -334,6 +334,10 @@ pub struct PageView {
     /// The `Dialog` the page just left out, drawn on its way out.
     dialog_out: Option<dialog::DialogOut>,
     dialog_exits: u64,
+    /// When the page's content last arrived (its first, or a different page's: `arrival_key`), which it fades and rises
+    /// in over `motion::RISE` from, and what told it apart.
+    arrived: Option<Instant>,
+    arrival_key: Vec<u64>,
     focus_before: Option<gpui::FocusHandle>,
     /// What an element under a right press recorded (a `Code`'s text), with where the press was, for the `Stack` round it
     /// that has an `onContextMenu` to send. GPUI hands the press to the inner element first.
@@ -636,7 +640,9 @@ impl Render for PageView {
             .text_size(px(13.0))
             // plugin-ui.css's body line height, so rows come out as tall as the desktop's.
             .line_height(relative(1.45))
-            .child(
+            .child(ui::motion::arrive(
+                "page",
+                self.arrived.filter(|at| cx.background_executor().now().saturating_duration_since(*at) < ui::motion::RISE),
                 // plugin-ui.css's `.w-shell`: a page is padded and spaced, unless it fills the frame and lays itself
                 // out edge to edge (`.w-shell[data-fill]`).
                 div()
@@ -662,7 +668,7 @@ impl Render for PageView {
                         shell.overflow_y_scroll().track_scroll(&self.shell_scroll)
                     })
                     .children(body),
-            )
+            ))
             .children(hovers)
             .when_some(self.error.clone(), |page, error| {
                 // A page that stopped can't be clicked back to life, so its error comes with a way to load it again.

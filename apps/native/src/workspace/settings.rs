@@ -252,6 +252,10 @@ pub(super) struct SettingsDialog {
     /// How far the dialog is from its size to its larger size, 0 to 1, on its way when the section changed between
     /// them. Unset until it is first drawn, which draws it at its section's size from the start.
     large: Cell<Option<motion::Transition>>,
+    /// The section the body last drew, and when it began to come in: a switch to another rises the new one in, and the
+    /// first draw shows its section as it is.
+    shown: RefCell<Option<String>>,
+    arrived: Cell<Option<std::time::Instant>>,
 }
 
 /// What choosing a select's item does.
@@ -392,6 +396,8 @@ impl Workspace {
             _search_events: search_events,
             recording: None,
             large: Cell::new(None),
+            shown: RefCell::new(None),
+            arrived: Cell::new(None),
         });
         cx.notify_workspace();
     }
@@ -418,6 +424,15 @@ impl Workspace {
             self.check_tools(cx);
         }
         cx.notify_workspace();
+    }
+
+    /// Opens Settings if it isn't, and shows the built-in section called `label`, for screenshots.
+    #[cfg(feature = "test-support")]
+    pub fn sample_settings_section(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        if let Some(section) = Section::ALL.into_iter().find(|section| section.label() == label) {
+            self.set_settings_section(section, cx);
+        }
     }
 
     /// The plugin whose settings page Settings shows.
@@ -2015,7 +2030,7 @@ impl Workspace {
                         }))
                         .children(ui::spot(|| "settings-dialog".into()))
                         .child(sidebar)
-                        .child(content)
+                        .child(motion::arrive("settings-body", dialog.arrival(cx), content))
                         .child(
                             // Its own ground, so a card scrolled under it doesn't show its border through the X.
                             div().absolute().top(px(8.0)).right(px(8.0)).rounded(px(8.0)).bg(rgb(theme::palette().dialog)).child(
@@ -2060,6 +2075,26 @@ impl Workspace {
 }
 
 impl SettingsDialog {
+    /// When the body's section began to come in, while it does: the one that is shown now differs from the one the
+    /// body last drew. None for the first draw, and once it has settled.
+    fn arrival(&self, cx: &gpui::App) -> Option<std::time::Instant> {
+        let key = match &self.section {
+            Section::Plugin(settings) => format!("plugin:{}:{:?}", settings.plugin, settings.sub),
+            other => other.label().to_owned(),
+        };
+        let now = cx.background_executor().now();
+        let mut shown = self.shown.borrow_mut();
+        match shown.as_deref() {
+            Some(drawn) if drawn == key => {}
+            Some(_) => {
+                self.arrived.set(Some(now));
+                *shown = Some(key);
+            }
+            None => *shown = Some(key),
+        }
+        self.arrived.get().filter(|at| now.saturating_duration_since(*at) < motion::RISE)
+    }
+
     /// Its width and height now: its section's size, at most the window's less 32px on each side, as the desktop's
     /// `min(…, calc(100%-4rem))`. For `RESIZE` after the section changes between the two sizes it is on its way, as
     /// the desktop's transition interpolates those `min`s.
@@ -2150,4 +2185,86 @@ fn thousands(n: usize) -> String {
         out.push(digit);
     }
     out
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod motion_tests {
+    use std::time::Duration;
+
+    use gpui::{TestApp, TestAppWindow};
+
+    use super::*;
+    use crate::workspace::tests::open_config;
+
+    /// Lets `ms` pass, with the frame that comes after it.
+    fn pass(app: &TestApp, window: &mut TestAppWindow<Workspace>, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    fn open_on_general() -> (TestApp, TestAppWindow<Workspace>) {
+        let (app, mut window) = open_config(|_| {});
+        pass(&app, &mut window, 500);
+        window.update(|w, window, cx| w.open_settings(window, cx));
+        window.draw();
+        pass(&app, &mut window, 500);
+        (app, window)
+    }
+
+    fn body() -> Option<(f32, f32)> {
+        motion::noted("arrive:settings-body")
+    }
+
+    /// Settings opens on its section as it is: it is the dialog that comes in, and the body doesn't rise.
+    #[test]
+    fn settings_opened_fresh_shows_its_body_as_it_is() {
+        let (app, mut window) = open_config(|_| {});
+        pass(&app, &mut window, 500);
+        motion::forget_noted();
+        window.update(|w, window, cx| w.open_settings(window, cx));
+        window.draw();
+        assert_eq!(body(), Some((1.0, 0.0)));
+        pass(&app, &mut window, 40);
+        assert_eq!(body(), Some((1.0, 0.0)));
+    }
+
+    /// Switching to another section rises the new one in, once; the dialog drawing again without a switch does nothing.
+    #[test]
+    fn a_section_switch_rises_the_new_section_in() {
+        let (app, mut window) = open_on_general();
+        motion::forget_noted();
+        window.update(|w, _, cx| w.set_settings_section(Section::Appearance, cx));
+        window.draw();
+        let (opacity, offset) = body().expect("the body is drawn");
+        assert!(opacity < 0.05 && offset > 7.0, "it starts clear and below its place: {opacity} {offset}");
+        pass(&app, &mut window, 60);
+        let (opacity, offset) = body().unwrap();
+        assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
+        for _ in 0..8 {
+            pass(&app, &mut window, 40);
+        }
+        assert_eq!(body(), Some((1.0, 0.0)), "in its place");
+        // The same section drawn again isn't a switch.
+        window.update(|w, _, cx| w.set_settings_section(Section::Appearance, cx));
+        window.draw();
+        assert_eq!(body(), Some((1.0, 0.0)));
+    }
+
+    /// Under Reduce motion the new section only fades.
+    #[test]
+    fn under_reduce_motion_a_section_only_fades_in() {
+        let (mut app, mut window) = open_on_general();
+        app.update(|cx| cx.set_reduce_motion(true));
+        motion::forget_noted();
+        window.update(|w, _, cx| w.set_settings_section(Section::Text, cx));
+        window.draw();
+        pass(&app, &mut window, 60);
+        let (opacity, offset) = body().unwrap();
+        assert!(opacity > 0.2 && opacity < 0.98 && offset == 0.0, "{opacity} {offset}");
+    }
 }

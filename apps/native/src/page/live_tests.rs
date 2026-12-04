@@ -103,6 +103,13 @@ fn open_tab(node: Value) -> (TestApp, TestAppWindow<Tab>) {
         window.draw();
         thread::sleep(Duration::from_millis(5));
     }
+    // Let its content come in (`motion::RISE`), so what is measured is in its place and nothing is moving.
+    app.advance_clock(crate::ui::motion::RISE * 2);
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
     window.draw();
     (app, window)
 }

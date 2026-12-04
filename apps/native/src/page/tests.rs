@@ -811,8 +811,24 @@ fn open(source: String) -> (TestApp, View) {
     (app, window)
 }
 
-/// The page runs on its own thread, so this waits in real time for the view to have what it needs.
+/// `settle_at`, then, if the page has just arrived, past its coming in (`motion::RISE`), so what a test measures or presses is in its place.
 fn settle(app: &TestApp, window: &mut View, done: impl Fn(&PageView) -> bool) {
+    settle_at(app, window, done);
+    if !window.read(|view, cx| view.arriving(cx)) {
+        return;
+    }
+    app.advance_clock(crate::ui::motion::RISE * 2);
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+}
+
+/// The page runs on its own thread, so this waits in real time for the view to have what it needs, with the clock where it
+/// was: a page that has just arrived is at the start of its coming in.
+fn settle_at(app: &TestApp, window: &mut View, done: impl Fn(&PageView) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         app.run_until_parked();
@@ -3387,6 +3403,85 @@ fn a_page_dialog_under_reduce_motion_still_fades() {
     assert!(mid > 0.2 && mid < 0.98, "{mid}");
 }
 
+/// A page that counts the clicks on its button: its text changes with each, and it is another page (its root node has
+/// another id) from the third click on.
+fn swapping_page() -> String {
+    let mut heard = 0;
+    fake::page("page", move |event| {
+        heard += u32::from(event.is_some());
+        let page = 1 + 30 * (heard / 3) as usize;
+        json!({ "id": 0, "type": "#root", "children": [{ "id": page, "type": "Page", "children": [
+            { "id": page + 1, "type": "Slot", "props": { "name": "body" }, "children": [
+                json!({ "id": 3, "type": "Button", "props": { "onClick": "3:onClick" }, "children": [text_node(4, "Step")] }),
+                text(10, 11, format!("Count {heard}.")) ] }] }] })
+    })
+}
+
+/// The page's content opacity and rise as last drawn, after `ms` more of the clock and the frame that follows.
+fn arrival_after(app: &TestApp, window: &mut View, ms: u64) -> Option<(f32, f32)> {
+    app.advance_clock(Duration::from_millis(ms));
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+    crate::ui::motion::noted("arrive:page")
+}
+
+/// A page fades and rises in once, when its first content arrives; a tree of the same page after that, whether its text
+/// or its list changed, doesn't start it again, and the page doesn't draw more for it; another page (another root) comes
+/// in as the first did.
+#[test]
+fn a_page_comes_in_with_its_first_content_and_with_another_page_but_not_with_its_own_updates() {
+    let (app, mut window) = open(swapping_page());
+    crate::ui::motion::forget_noted();
+    settle_at(&app, &mut window, shows("Count 0."));
+    let (opacity, offset) = crate::ui::motion::noted("arrive:page").expect("the first content comes in");
+    assert!(opacity < 0.05 && offset > 7.0, "it starts clear and below its place: {opacity} {offset}");
+    let (opacity, offset) = arrival_after(&app, &mut window, 60).unwrap();
+    assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
+    for _ in 0..8 {
+        arrival_after(&app, &mut window, 40);
+    }
+    assert_eq!(arrival_after(&app, &mut window, 40), Some((1.0, 0.0)), "in its place");
+    // Once it is in, a frame of the clock costs the one render the harness's own draw makes, not a frame's more.
+    for _ in 0..3 {
+        let before = window.read(|view, _| view.renders());
+        arrival_after(&app, &mut window, 50);
+        assert_eq!(window.read(|view, _| view.renders()) - before, 1, "a page that is in asks for no more frames");
+    }
+
+    // Two updates of the same page: nothing comes in, and no frames of it follow.
+    let mut before = window.read(|view, _| view.renders());
+    for count in 1..=2 {
+        click(&mut window, OPEN_BUTTON);
+        settle_at(&app, &mut window, shows(match count { 1 => "Count 1.", _ => "Count 2." }));
+        assert_eq!(crate::ui::motion::noted("arrive:page"), Some((1.0, 0.0)), "update {count} doesn't start it again");
+    }
+    before = window.read(|view, _| view.renders());
+    arrival_after(&app, &mut window, 50);
+    assert_eq!(window.read(|view, _| view.renders()) - before, 1, "and no frames after them");
+
+    // The third click shows another page.
+    click(&mut window, OPEN_BUTTON);
+    settle_at(&app, &mut window, shows("Count 3."));
+    let (opacity, offset) = crate::ui::motion::noted("arrive:page").unwrap();
+    assert!(opacity < 0.05 && offset > 7.0, "the other page starts clear and below its place: {opacity} {offset}");
+    let (opacity, _) = arrival_after(&app, &mut window, 60).unwrap();
+    assert!(opacity > 0.2 && opacity < 0.98, "partway: {opacity}");
+}
+
+/// Under Reduce motion a page's content only fades in.
+#[test]
+fn a_page_under_reduce_motion_only_fades_in() {
+    let (mut app, mut window) = open(swapping_page());
+    app.update(|cx| cx.set_reduce_motion(true));
+    settle_at(&app, &mut window, shows("Count 0."));
+    let (opacity, offset) = arrival_after(&app, &mut window, 60).unwrap();
+    assert!(opacity > 0.2 && opacity < 0.98 && offset == 0.0, "{opacity} {offset}");
+}
+
 /// A dialog that holds only a select, as Claude chat's Background in Settings: its menu hangs past the panel's foot.
 fn dialog_with_select() -> String {
     let (mut picked, mut closed) = ("a".to_owned(), 0);
@@ -4876,6 +4971,13 @@ mod field_layer {
             window.draw();
             thread::sleep(Duration::from_millis(5));
         }
+        // Let its content come in (`motion::RISE`), so what is measured is in its place and nothing is moving.
+        app.advance_clock(crate::ui::motion::RISE * 2);
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
         window.update(|_, window, cx| page.read(cx).input_focus(label, cx).expect("the field").focus(window, cx));
         window.draw();
         window.simulate_keystroke("right");

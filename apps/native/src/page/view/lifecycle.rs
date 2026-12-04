@@ -91,6 +91,8 @@ impl PageView {
         self.reveal = None;
         self.dialog_shown = None;
         self.dialog_out = None;
+        self.arrived = None;
+        self.arrival_key.clear();
         self.focus_before = None;
         self.popup_shown = None;
         self.popup_before = None;
@@ -337,6 +339,12 @@ impl PageView {
                             if let Some(dialog) = leaving {
                                 view.leave_dialog(dialog, cx);
                             }
+                            // Its first content, or a different page's (not the same page drawn again), comes in.
+                            let key = arrival_key(&tree.children);
+                            if view.tree.is_none() || key != view.arrival_key {
+                                view.arrived = Some(cx.background_executor().now());
+                                view.arrival_key = key;
+                            }
                             view.tree = Some(tree);
                             view.trees += 1;
                             view.error = None;
@@ -422,6 +430,8 @@ impl PageView {
             dialog_shown: None,
             dialog_out: None,
             dialog_exits: 0,
+            arrived: None,
+            arrival_key: Vec::new(),
             focus_before: None,
             context_hit: RefCell::default(),
             pointed_chars: RefCell::default(),

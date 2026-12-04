@@ -122,6 +122,86 @@ pub(super) fn toast_motion(cx: &mut VisualTestAppContext, base: &Config, out: &P
     }
 }
 
+/// The pilot page that is the components page from its first click on (another root), as one page.
+fn swapping() -> String {
+    let mut heard = 0;
+    fake::page("page", move |event| {
+        heard += u32::from(event.is_some());
+        let source = if heard == 0 {
+            include_str!("../../src/page/trees/pilot.json")
+        } else {
+            include_str!("../../src/page/trees/components.json")
+        };
+        serde_json::from_str(source).unwrap()
+    })
+}
+
+/// A page's first content and another page coming in, and Settings' sections switched, each caught partway (60ms in) and
+/// settled.
+pub(super) fn page_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let pages = std::sync::Arc::new(PluginHost::new(PluginConfig {
+        id: "pages".into(),
+        root: out.join("fixture-storage-pages"),
+        scope: "shot".into(),
+    }));
+    for width in [1000.0, 640.0] {
+        let source = swapping();
+        let pages = pages.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(520.0)), move |_, cx| {
+                cx.new(|cx| PageView::in_plugin(&pages, &source, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("page-{state}-{width}.png"));
+        // The clock stands still until the first content is in, so it is caught as it arrives.
+        let start = Instant::now();
+        while !handle.read_with(cx, |view, _| view.text().contains("Pilot")).unwrap_or(false) {
+            assert!(start.elapsed() < Duration::from_secs(10), "the page never drew");
+            cx.run_until_parked();
+            let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+            thread::sleep(Duration::from_millis(5));
+        }
+        wait_fake(cx, window, Duration::from_millis(60));
+        save(cx, window, &name("first-mid"));
+        wait(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("first-done"));
+        // Inside the pilot's button, under the 44px toolbar and 14px of padding: another page.
+        click(cx, window, point(px(30.0), px(44.0 + 14.0 + 12.0)));
+        let start = Instant::now();
+        while !handle.read_with(cx, |view, _| view.text().contains("Components")).unwrap_or(false) {
+            assert!(start.elapsed() < Duration::from_secs(10), "the other page never drew");
+            cx.run_until_parked();
+            let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+            thread::sleep(Duration::from_millis(5));
+        }
+        wait_fake(cx, window, Duration::from_millis(60));
+        save(cx, window, &name("swap-mid"));
+        wait(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("swap-done"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+
+        let config = base.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("settings-{state}-{width}.png"));
+        settle(cx, window, Duration::from_secs(2));
+        handle.update(cx, |w, window, cx| w.sample_settings_section("General", window, cx)).unwrap();
+        wait(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("general"));
+        handle.update(cx, |w, window, cx| w.sample_settings_section("Appearance", window, cx)).unwrap();
+        wait_fake(cx, window, Duration::from_millis(60));
+        save(cx, window, &name("switch-mid"));
+        wait(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("switch-done"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 /// The sidebar's Sessions list: Earlier and Projects closing and opening, a card coming in and going out, and the
 /// Projects style's project dragged, each caught partway (60ms in) and settled.
 pub(super) fn sidebar_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
