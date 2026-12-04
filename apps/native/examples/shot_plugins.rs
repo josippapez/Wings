@@ -141,7 +141,7 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--stopped", help: "a page that stopped, with its error and Reload, in a tab and a popover", run: stopped },
     Scene { flag: "--schedules", help: "Schedules' list and forms, empty too, and the modals that ask to allow a schedule", run: schedules },
     Scene { flag: "--share-missing", help: "Share's modal when `opentunnel` isn't installed: it offers Install", run: share_missing },
-    Scene { flag: "--share", help: "Share's modal: a port asked about, what is shared, nothing shared", run: share },
+    Scene { flag: "--share", help: "Share's modal: a port asked about, what is shared, nothing shared, a port typed and shared (waiting, failed)", run: share },
     Scene { flag: "--pr-tracker", help: "PR tracker's list, a pull request and its tabs on GitHub and Azure DevOps, settings, host states", run: pr_tracker },
     Scene { flag: "--claude-accounts", help: "Claude accounts' sidebar and popover with one account signed out", run: claude_accounts },
     Scene { flag: "--hud", help: "the HUD's sidebar: two sessions on two accounts, then none", run: hud },

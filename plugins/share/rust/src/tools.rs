@@ -440,4 +440,42 @@ mod tests {
         block_on(async { stop_share(&json!({ "name": "a" }), &json!({})).await }).unwrap();
         assert!(shares::all().is_empty());
     }
+
+    #[test]
+    fn the_modals_share_makes_a_link_without_asking_and_the_form_is_checked_before_opentunnel_runs() {
+        let fake = opentunnel(&[], &[3000]);
+        let said = block_on(crate::main_frame::serve(json!({ "op": "share", "port": " 3000 ", "name": "demo" }))).unwrap();
+        assert_eq!(said, json!({ "note": null }));
+        assert_eq!(fake.calls.borrow().last().unwrap(), &["route", "add", "3000", "--name", "demo"]);
+        assert_eq!(shares::all().iter().map(|s| (s.name.as_str(), s.port)).collect::<Vec<_>>(), [("demo", 3000)]);
+        let calls = fake.calls.borrow().len();
+        for bad in [json!({ "port": "" }), json!({ "port": "0" }), json!({ "port": "70000" }), json!({ "port": "3x" }), json!({ "port": "3000", "name": "My App" })] {
+            let mut ask = bad.clone();
+            ask["op"] = "share".into();
+            assert!(block_on(crate::main_frame::serve(ask)).is_err(), "{bad}");
+        }
+        assert_eq!(fake.calls.borrow().len(), calls, "a bad form ran opentunnel");
+    }
+
+    #[test]
+    fn the_modals_share_says_when_nothing_listens_and_when_the_route_was_not_wings() {
+        opentunnel(&[], &[]);
+        let said = block_on(crate::main_frame::serve(json!({ "op": "share", "port": "8080" }))).unwrap();
+        assert!(said["note"].as_str().unwrap().contains("no program listening on port 8080"), "{said}");
+        opentunnel(&[("mine", "127.0.0.1:3000")], &[3000]);
+        let said = block_on(crate::main_frame::serve(json!({ "op": "share", "port": "3000" }))).unwrap();
+        assert!(said["note"].as_str().unwrap().contains("already there"), "{said}");
+    }
+
+    #[test]
+    fn the_modals_share_fails_with_the_install_text_when_opentunnel_is_missing() {
+        with(|state| *state = State::default());
+        host::testing::answer(|method, _| match method {
+            "exec" => Err("opentunnel is not installed or not on PATH".into()),
+            _ => Ok(Value::Null),
+        });
+        let error = block_on(crate::main_frame::serve(json!({ "op": "share", "port": "3000" }))).unwrap_err();
+        assert!(error.contains("brew install anomalyco/tap/opentunnel"), "{error}");
+        assert_eq!(crate::main_frame::state_message()["missing"], true);
+    }
 }

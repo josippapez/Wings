@@ -184,8 +184,31 @@ async fn install() -> Result<(), String> {
     Ok(())
 }
 
+/// The modal's Share: the same path as the `share_port` tool, with the user's own click as the allow. Answers `{ note }`
+/// when there is something to tell beside the new link.
+async fn share_by_hand(ask: &Value) -> Result<Value, String> {
+    let (port, name) = tunnel::parse_form(ask["port"].as_str().unwrap_or_default(), ask["name"].as_str().unwrap_or_default())?;
+    let input = json!({ "port": port, "name": name });
+    let said = tools::share_port(&input, &json!({}), async |_, _| approvals::Answer::Allow)
+        .await
+        .map_err(|error| error.replace("call share_port again, it carries on", "press Share again, it carries on"))?;
+    let note = said["note"].as_str().unwrap_or_default();
+    let unseen = shares::all().iter().any(|share| share.port == port && !share.seen);
+    let follow_up = if note.contains("existed before") {
+        Some("This link was already there, so Wings won't take it down by itself.".to_owned())
+    } else if unseen {
+        Some(format!("Wings sees no program listening on port {port} in a terminal. The link stays until you stop it."))
+    } else {
+        None
+    };
+    Ok(json!({ "note": follow_up }))
+}
+
 /// What the modal asks for: the user's answer to an ask, a link to stop, or OpenTunnel to install.
-async fn serve(ask: Value) -> Result<Value, String> {
+pub async fn serve(ask: Value) -> Result<Value, String> {
+    if ask["op"] == "share" {
+        return share_by_hand(&ask).await;
+    }
     match ask["op"].as_str().unwrap_or_default() {
         "install" => install().await,
         "answer" => approvals::answer(ask["approval"].as_str().unwrap_or_default(), ask["allow"] == true),

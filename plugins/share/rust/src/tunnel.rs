@@ -61,6 +61,22 @@ pub fn port_of(value: &Value) -> Result<u16, String> {
     whole.map(|n| n as u16).ok_or_else(|| "port must be a whole number from 1 to 65535.".to_owned())
 }
 
+/// What the page's two fields hold: a port typed as digits (1 to 65535), and a name that may be left empty.
+pub fn parse_form(port: &str, name: &str) -> Result<(u16, Option<String>), String> {
+    let port = port.trim();
+    let bad = || "Enter a port from 1 to 65535, like 3000.".to_owned();
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.len() > 5 {
+        return Err(bad());
+    }
+    let number = port.parse::<u32>().ok().filter(|n| (1..=65535).contains(n)).ok_or_else(bad)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok((number as u16, None));
+    }
+    check_name(name)?;
+    Ok((number as u16, Some(name.to_owned())))
+}
+
 /// A route name: one lowercase DNS label, which is what OpenTunnel takes (`@`, the tunnel's own address, is not one).
 pub fn check_name(name: &str) -> Result<(), String> {
     let letters = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -172,6 +188,17 @@ pub fn note(host: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_form_takes_a_port_of_digits_from_1_to_65535_and_an_optional_valid_name() {
+        assert_eq!(parse_form(" 3000 ", ""), Ok((3000, None)));
+        assert_eq!(parse_form("65535", " demo "), Ok((65535, Some("demo".into()))));
+        for bad in ["", "0", "65536", "-1", "30 00", "3000.0", "abc", "127.0.0.1:3000", "000000", "99999999999"] {
+            assert!(parse_form(bad, "").is_err(), "{bad:?}");
+        }
+        assert!(parse_form("3000", "My App").is_err());
+        assert!(parse_form("3000", "-a").is_err());
+    }
+
     use super::*;
     use serde_json::json;
     use wings_plugin::task::block_on;

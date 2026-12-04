@@ -10,10 +10,19 @@ pub(super) fn share(out: PathBuf) {
     let bin = out.join("fixture-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("opentunnel");
-    std::fs::write(&fake, "#!/bin/sh\necho 'No routes configured.'\n").unwrap();
+    // `route add` waits while `slow` is there, and fails while `fail` is: the typed states of the form below.
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n\"route add\"*)\n[ -f {0}/slow ] && sleep 60\nif [ -f {0}/fail ]; then echo 'Error: the OpenTunnel service could not start' >&2; exit 1; fi;;\nesac\necho 'No routes configured.'\n",
+        bin.display()
+    );
+    std::fs::write(&fake, script).unwrap();
     std::process::Command::new("chmod").arg("+x").arg(&fake).status().unwrap();
-    // Wings' own search path comes first, so a real `opentunnel` on this Mac would win: it has to not be there.
-    unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };
+    // Wings looks for a program through the login shell's PATH, where a real `opentunnel` on this Mac would be found and
+    // would make real public links: no shell, and a PATH that holds the fake first.
+    unsafe {
+        std::env::set_var("SHELL", "/nonexistent-shell");
+        std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    }
     let manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/share/wings-plugin.json")).unwrap();
     let module = |frame: &str| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../plugins/share/dist/native/{frame}.wasm"));
@@ -72,6 +81,39 @@ pub(super) fn share(out: PathBuf) {
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }
+    // The form: a port typed and Share pressed while the tunnel is being made (`route add` waits), and when it fails.
+    let typed: [(&str, &str, &str, &str); 2] = [("sharing", "slow", "Making the link", "5173"), ("error", "fail", "could not start", "5173")];
+    for (name, mode, expected, port) in typed {
+        let _ = std::fs::remove_file(bin.join("slow"));
+        let _ = std::fs::remove_file(bin.join("fail"));
+        std::fs::write(bin.join(mode), "").unwrap();
+        let host = host_over(&format!("fixture-storage-share-{name}"), json!([]));
+        for width in [1000.0, 640.0] {
+            let handle = cx.open_offscreen_window(size(px(width), px(520.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
+            let window = handle.into();
+            handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+            let until = |cx: &mut VisualTestAppContext, text: &str| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !handle.read_with(cx, |view, _| view.text().contains(text)).unwrap() {
+                    assert!(Instant::now() < deadline, "page did not show {text:?}: {}", handle.read_with(cx, |view, _| view.text()).unwrap());
+                    wait(cx, window, Duration::from_millis(20));
+                }
+            };
+            until(&mut cx, "Share a port");
+            wait(&mut cx, window, Duration::from_millis(300));
+            let focus = handle.read_with(&cx, |view, cx| view.input_focus("Port", cx)).unwrap().expect("no Port field");
+            let _ = cx.update_window(window, |_, window, cx| focus.focus(window, cx));
+            cx.simulate_input(window, port);
+            wait(&mut cx, window, Duration::from_millis(300));
+            assert!(handle.read_with(&cx, |view, _| view.press("Share", 0)).unwrap(), "no Share button");
+            until(&mut cx, expected);
+            wait(&mut cx, window, Duration::from_millis(300));
+            save(&mut cx, window, out.join(format!("share-{name}-{width}.png")));
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+        }
+    }
+    let _ = std::fs::remove_file(bin.join("slow"));
+    let _ = std::fs::remove_file(bin.join("fail"));
 }
 
 /// Share's modal when Claude asked to share and `opentunnel` isn't installed: it offers Install. Its own run (`--share-missing`),

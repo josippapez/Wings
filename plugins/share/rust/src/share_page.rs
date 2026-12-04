@@ -4,13 +4,14 @@
 use crate::{
     ASK, STATE,
     shares::Share,
+    tunnel,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use wings_plugin::{
     host, messages,
     task::spawn,
-    ui::{Node, button, card, empty, loading, muted, notice, row, rows_card, slot, stack, text},
+    ui::{Node, button, card, loading, muted, notice, row, rows_card, slot, spinner, stack, text, text_input},
 };
 
 /// Allow waits this long after an ask shows, so a click meant for something else can't land on it.
@@ -37,6 +38,14 @@ struct Page {
     /// Whether main is busy with a change this page asked for.
     busy: bool,
     error: Option<String>,
+    /// The two fields of Share a port, and what is wrong with them.
+    port_text: String,
+    name_text: String,
+    form_error: Option<String>,
+    /// Whether a link is being made. The first one creates the tunnel, which takes minutes, so the rest of the page works.
+    sharing: bool,
+    /// What main said about the link just made, when there was something.
+    note: Option<String>,
 }
 
 thread_local! {
@@ -56,6 +65,48 @@ fn ask(op: &str, mut args: Value) {
         let reply = reply.await;
         with(|page| (page.busy, page.error) = (false, reply.err()));
     });
+}
+
+/// Share: checks the fields here, then main makes the link. The port field empties when it worked.
+fn share_now() {
+    let (port, name) = with(|page| (page.port_text.clone(), page.name_text.clone()));
+    if let Err(error) = tunnel::parse_form(&port, &name) {
+        with(|page| (page.form_error, page.note) = (Some(error), None));
+        return;
+    }
+    if with(|page| page.sharing) {
+        return;
+    }
+    with(|page| (page.sharing, page.form_error, page.note) = (true, None, None));
+    let reply = messages::ask(ASK, json!({ "op": "share", "port": port, "name": name }));
+    spawn(async move {
+        let reply = reply.await;
+        with(|page| {
+            page.sharing = false;
+            match reply {
+                Ok(said) => (page.port_text, page.name_text, page.note) = (String::new(), String::new(), said["note"].as_str().map(str::to_owned)),
+                Err(error) => page.form_error = Some(error),
+            }
+        });
+    });
+}
+
+/// Share a port: the port of an app that runs on this computer, and a name if it should be readable.
+fn share_form(port: &str, name: &str, sharing: bool, error: Option<&String>, note: Option<&String>) -> Node {
+    let (port_field, name_field) = (
+        text_input("Port", port, |text| with(|page| page.port_text = text)).prop("placeholder", "Port, like 3000"),
+        text_input("Name (optional)", name, |text| with(|page| page.name_text = text)).prop("placeholder", "Name, random if empty"),
+    );
+    let share = button(if sharing { "Sharing…" } else { "Share" }, "default", false, share_now).prop("size", "sm").prop("disabled", sharing || port.trim().is_empty());
+    let first_run = sharing.then(|| row().prop("gap", "s").child(spinner()).child(muted("Making the link. The first one creates the tunnel, which can take a few minutes.").prop("size", "small")));
+    stack()
+        .prop("gap", "m")
+        .child(text("Share a port").prop("weight", "strong"))
+        .child(muted("Anyone who has the link can open the app, even where its own page says it is only for this computer.").prop("size", "small"))
+        .child(row().prop("gap", "s").prop("wrap", true).prop("align", "end").child(stack().prop("grow", true).child(port_field)).child(stack().prop("grow", true).child(name_field)).child(share))
+        .maybe(first_run)
+        .maybe(error.map(|error| notice("danger", error.as_str())))
+        .maybe(note.map(|note| notice("warn", note.as_str())))
 }
 
 fn small(label: &str, variant: &str, disabled: bool, on_click: impl Fn() + 'static) -> Node {
@@ -120,14 +171,13 @@ fn view() -> Vec<Node> {
         let Some(approvals) = &p.approvals else {
             return vec![loading()];
         };
-        if approvals.is_empty() && p.shares.is_empty() && !p.missing {
-            return vec![empty("Nothing is shared", "Ask Claude to share a running app. Each link shows here, with a button to copy it.")];
-        }
         let body = stack()
             .prop("gap", "m")
             .maybe(p.missing.then(|| install_card(p.busy)))
             .maybe(approvals.first().map(|first| card().child(approval_card(first, approvals.len() - 1, p.busy, p.armed))))
+            .child(card().child(share_form(&p.port_text, &p.name_text, p.sharing, p.form_error.as_ref(), p.note.as_ref())))
             .maybe(p.error.clone().map(|error| notice("danger", error)))
+            .maybe(p.shares.is_empty().then(|| muted("Nothing is shared yet. Enter the port of an app running on this computer above, or ask Claude to share it. Each link shows here, with a button to copy it.")))
             .maybe((!p.shares.is_empty()).then(|| {
                 stack()
                     .prop("gap", "s")

@@ -1,10 +1,10 @@
 {
   "id": "share",
   "name": "Share",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "minWingsVersion": "0.2.57",
   "icon": "icon.svg",
-  "description": "Puts an app that runs on your computer at a public https link with OpenTunnel, for Claude to send you or someone else: share_port, list_shares and stop_share. You allow each port in Wings first, a badge on the pane of a shared program has Open, Copy link and Stop, and a link comes down when its port closes. Anyone who has a link can open the app. Needs OpenTunnel (brew install anomalyco/tap/opentunnel).",
+  "description": "Puts an app that runs on your computer at a public https link with OpenTunnel: type a port in the Public links page, or let Claude do it with share_port, list_shares and stop_share. You allow each port Claude asks for in Wings first, a badge on the pane of a shared program has Open, Copy link and Stop, and a link comes down when its port closes. Anyone who has a link can open the app. Needs OpenTunnel (brew install anomalyco/tap/opentunnel).",
   "api": 1,
   "main": "dist/native/main.wasm",
   "mcpInstructions": "Share (share__*): share_port puts a program that runs on a local port at a public https link (OpenTunnel); list_shares shows the links; stop_share ends one by name or port. Use share_port when the user says \"share this app\", \"send me a link\", \"open it on my phone\" or \"show the running app to someone\". The user must allow each port in Wings first. Anyone with the link can open the app. Stop it when they are done.",
@@ -36,8 +36,7 @@
           "modal"
         ],
         "width": 560,
-        "height": 420,
-        "button": false
+        "height": 520
       }
     ],
     "mcpTools": [
