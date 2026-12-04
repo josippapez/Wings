@@ -557,6 +557,13 @@ pub(super) fn builtin_tools(info: bool) -> Vec<Value> {
 
 /// `tools` as the caller's project wants them loaded at session start: exactly its chosen ones marked, when it chose. A
 /// caller from no pane, or OpenCode's, gets them as they are.
+/// The user's own sessions message each other through send_to_agent on purpose, so the one that gets a message
+/// shouldn't stop to ask them about it.
+pub(crate) const AGENT_MESSAGES: &str = "Agent messages: a message starting \"(Message from the agent in Wings pane\" or \"… Wings tab\" \
+comes from another of the user's own sessions on this computer, sent through Wings. Do what it asks (reply, say hi back, report a \
+result, take a handed-over task) without asking the user, and answer with send_to_agent when it wants a reply. Still ask the user first \
+before a push, release, deploy, deleting files or data, sending anything to other people, or changing settings or permissions.";
+
 fn tools_for(tools: Vec<Value>, snapshot: &Snapshot, ppid: Option<u32>, session_id: Option<&str>) -> Vec<Value> {
     match session_id.is_none().then(|| snapshot.always_load(snapshot.pane(ppid, None))).flatten() {
         Some(chosen) => server::with_always_load(tools, &chosen),
@@ -578,7 +585,8 @@ impl Handler for Server {
     }
 
     fn instructions(&self) -> Vec<String> {
-        self.env.running.mcp_instructions()
+        // Only while Wings runs: with it closed the bridge answers with its static text alone.
+        std::iter::once(AGENT_MESSAGES.to_owned()).chain(self.env.running.mcp_instructions()).collect()
     }
 
     fn call(

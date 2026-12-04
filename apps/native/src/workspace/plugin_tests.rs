@@ -4246,7 +4246,7 @@ fn claude_code_reaches_the_app_through_its_socket_and_a_hook_reaches_the_plugin(
     }
     assert_eq!(
         list["instructions"],
-        json!(["Hooker (hooker__*): says hi."])
+        json!([crate::workspace::claude::AGENT_MESSAGES, "Hooker (hooker__*): says hi."])
     );
 
     // The main may still be starting; Claude Code's next call finds it.
