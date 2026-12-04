@@ -198,6 +198,8 @@ pub struct Chat {
     /// A new chat still to be switched to the model and effort you last picked under its account, once both its Claude
     /// Code and its account are known (`restore_choice`).
     pub(crate) choice_due: bool,
+    /// The session a chat resumed, whose own last pick (`prefs::session_choice`) it comes back on instead of its account's.
+    pub(crate) choice_session: Option<String>,
     /// Each request the chat writes gets the next number, for its id.
     pub(crate) requests: u32,
     /// Which start of Claude Code the page shows: one started before it is let go of, and its lines are dropped.
@@ -310,6 +312,7 @@ thread_local! {
         titled: None,
         input: None,
         choice_due: false,
+        choice_session: None,
         requests: 0,
         run: 0,
         cwd: String::new(),
@@ -603,8 +606,10 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     // Under the account the session's transcript is in, which a plain `claude --resume` would not find if it isn't the
     // default one; a new chat gets the account you picked, else its project's, as a terminal there does.
     let account = with(|c| {
-        // A resumed or forked session keeps its own model.
-        c.choice_due = resume.is_none();
+        // A resumed or forked session comes back on what was last picked in it: Claude Code keeps the model it sent a
+        // message on, but a pick before one, and the effort, are lost on resume.
+        c.choice_due = true;
+        c.choice_session = resume.clone();
         account(c, resume.as_deref())
     });
     load_accounts(run, resume.as_deref(), cwd.clone());
@@ -640,7 +645,7 @@ fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &pr
     }
     c.requests += 1;
     let n = c.requests;
-    restore_from(c, n, choices).unwrap_or_default()
+    restore_from(c, n, choices, &prefs::Choices::new()).unwrap_or_default()
 }
 
 /// The line that sends `text` as the chat's first message, which is shown as yours at once.
@@ -787,13 +792,25 @@ fn current_account(c: &Chat) -> Option<Option<String>> {
 
 /// The lines that switch a new chat to the model and effort you last picked under its account, once.
 fn restore_choice(c: &mut Chat, n: u32) -> Option<String> {
-    restore_from(c, n, &prefs::model_choice().get())
+    restore_from(c, n, &prefs::model_choice().get(), &prefs::session_choice().get())
 }
 
-fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices) -> Option<String> {
-    let account = current_account(c).filter(|_| c.choice_due)?;
-    c.choice_due = false;
-    let kept = choices.get(account.as_deref().unwrap_or_default())?;
+/// A new chat gets its account's pick in `choices`; a resumed one gets its own session's, in `sessions`, and a session
+/// nothing was picked in is left as Claude Code resumed it.
+fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices, sessions: &prefs::Choices) -> Option<String> {
+    let kept = match c.choice_session.clone() {
+        Some(id) => {
+            if !std::mem::replace(&mut c.choice_due, false) {
+                return None;
+            }
+            sessions.get(&id)?
+        }
+        None => {
+            let account = current_account(c).filter(|_| c.choice_due)?;
+            c.choice_due = false;
+            choices.get(account.as_deref().unwrap_or_default())?
+        }
+    };
     c.session.restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n)
 }
 
@@ -1524,8 +1541,12 @@ pub fn pick_effort(effort: &str) {
     keep_choice("effort", effort);
 }
 
-/// Keeps what you picked for the chat's account, for the next new chat under it.
+/// Keeps what you picked for the chat's account, for the next new chat under it, and for the chat's own session, for when
+/// it opens again.
 fn keep_choice(key: &str, value: &str) {
+    if let Some(id) = with(|c| c.session.id.clone()) {
+        prefs::keep_session_choice(&id, key, value);
+    }
     if let Some(account) = with(|c| current_account(c)) {
         prefs::keep_choice(account.as_deref(), key, value);
     }

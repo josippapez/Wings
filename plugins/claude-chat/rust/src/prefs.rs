@@ -165,6 +165,20 @@ pub fn keep_choice(account: Option<&str>, key: &str, value: &str) {
     drop(model_choice().set(choices));
 }
 
+/// What `SESSION_CHOICE` keeps: by session id, its `model` and `effort`, which a chat resuming it comes back on.
+pub const SESSION_CHOICE: &str = "session-choice";
+
+pub fn session_choice() -> Setting<Choices> {
+    Setting::new(SESSION_CHOICE, Choices::new(), |stored| serde_json::from_value(stored.clone()).ok(), |choices| json!(choices))
+}
+
+/// Keeps `value` as session `id`'s `model` or `effort`.
+pub fn keep_session_choice(id: &str, key: &str, value: &str) {
+    let mut choices = session_choice().get();
+    choices.entry(id.to_owned()).or_default().insert(key.to_owned(), value.to_owned());
+    drop(session_choice().set(choices));
+}
+
 /// Every new chat turns Remote Control on as it starts (`remote.rs`), so you can go on with it on claude.ai or in the Claude
 /// app.
 /// Whether a subagent's report to the chat starts folded to its first line. Off: a report shows in full, in every view

@@ -834,13 +834,13 @@ fn a_new_chat_starts_on_the_model_and_effort_last_picked_under_its_account_once(
         c.choice_due = true;
         c.accounts.clear();
         // The accounts aren't known yet: nothing is sent, and it is still due.
-        assert_eq!(super::restore_from(c, 1, &choices), None);
+        assert_eq!(super::restore_from(c, 1, &choices, &Default::default()), None);
         assert!(c.choice_due);
         c.accounts = vec![choice("home", false), choice("work", true)];
-        let lines = super::restore_from(c, 2, &choices).expect("work's choice");
+        let lines = super::restore_from(c, 2, &choices, &Default::default()).expect("work's choice");
         assert_eq!((c.session.model.as_deref(), c.session.effort.as_deref()), (Some("sonnet"), Some("low")));
         // Once only, and never for a chat that resumed a session.
-        assert_eq!(super::restore_from(c, 3, &choices), None);
+        assert_eq!(super::restore_from(c, 3, &choices, &Default::default()), None);
         lines
     });
     let sent: Vec<Value> = lines.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -848,4 +848,26 @@ fn a_new_chat_starts_on_the_model_and_effort_last_picked_under_its_account_once(
     assert_eq!(subtypes, ["set_model", "apply_flag_settings", "get_settings"]);
     assert_eq!(sent[0]["request"]["model"], "sonnet");
     assert_eq!(sent[1]["request"]["settings"]["effortLevel"], "low");
+}
+
+#[test]
+fn a_resumed_chat_comes_back_on_what_was_last_picked_in_its_session_and_an_unchanged_one_is_left_alone() {
+    let sessions: crate::prefs::Choices = serde_json::from_value(json!({ "s1": { "model": "haiku", "effort": "low" } })).unwrap();
+    let accounts: crate::prefs::Choices = serde_json::from_value(json!({ "": { "model": "opus", "effort": "max" } })).unwrap();
+    let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true };
+    let lines = with(|c| {
+        c.accounts = vec![account.clone()];
+        c.choice_due = true;
+        c.choice_session = Some("s1".into());
+        let lines = super::restore_from(c, 1, &accounts, &sessions).expect("the session's pick, not the account's");
+        assert_eq!((c.session.model.as_deref(), c.session.effort.as_deref()), (Some("haiku"), Some("low")));
+        assert_eq!(super::restore_from(c, 2, &accounts, &sessions), None, "once");
+        // A session nothing was picked in keeps what Claude Code resumed it on, whatever the account's default is.
+        c.choice_due = true;
+        c.choice_session = Some("s2".into());
+        assert_eq!(super::restore_from(c, 3, &accounts, &sessions), None);
+        assert!(!c.choice_due);
+        lines
+    });
+    assert!(lines.contains("\"model\":\"haiku\""), "{lines}");
 }
