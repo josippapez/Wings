@@ -271,6 +271,11 @@ pub fn start_with(
             let main = page_source(dir, &found.main)
                 .inspect_err(|error| eprintln!("[plugins] {id}: {}: {error}", found.main.display()))
                 .ok()?;
+            // Wings' own Browser lends the extensions added in it to the plugins whose manifests may use them.
+            if found.builtin && id == "browser" {
+                crate::web::extensions::set_lender(crate::web::Profile::of(&id, &found.scope, &paths.storage));
+            }
+            crate::web::extensions::lend_to(&id, &found.scope, wings_plugins::permissions::may_use_browser_extensions(&found.plugin));
             let host = Arc::new(PluginHost::with_access(
                 PluginConfig {
                     id: id.clone(),

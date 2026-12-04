@@ -383,9 +383,60 @@ pub fn icon_path(profile: &Profile, added: &Added) -> Option<PathBuf> {
     icon.components().all(|part| matches!(part, std::path::Component::Normal(_))).then(|| installed_dir(profile, &added.id).join(icon))
 }
 
+/// Who lends the extensions they added: the profile of Wings' own Browser, and the plugins (by id and scope) whose
+/// manifests may use them in their pages (`permissions.browserExtensions`), as each plugin starts (`installed::start`).
+struct Lent {
+    lender: Option<Profile>,
+    borrowers: std::collections::BTreeSet<(String, String)>,
+}
+
+static LENT: std::sync::Mutex<Lent> = std::sync::Mutex::new(Lent { lender: None, borrowers: std::collections::BTreeSet::new() });
+
+/// The extensions of `lender`, Wings' own Browser's profile, are the ones a plugin that may use them gets.
+pub fn set_lender(lender: Profile) {
+    LENT.lock().unwrap().lender = Some(lender.with_partition(""));
+}
+
+/// Whether the plugin `plugin` installed as `scope` may use the Browser's extensions in its pages, from its manifest as
+/// it starts: one updated without the permission no longer does.
+pub fn lend_to(plugin: &str, scope: &str, on: bool) {
+    let key = (plugin.to_owned(), scope.to_owned());
+    let mut lent = LENT.lock().unwrap();
+    if on { lent.borrowers.insert(key) } else { lent.borrowers.remove(&key) };
+}
+
+/// The profile whose extensions the pages of `profile` (any of its plugin's partitions) use besides their own: the
+/// Browser's, when `profile`'s plugin may use them and isn't the Browser.
+pub fn lender_of(profile: &Profile) -> Option<Profile> {
+    let lent = LENT.lock().unwrap();
+    let lender = lent.lender.clone()?;
+    let borrows = lent.borrowers.contains(&(profile.plugin.clone(), profile.scope.clone()));
+    (borrows && lender != profile.with_partition("")).then_some(lender)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a plugin started with the permission uses the Browser's extensions, in each of its partitions, and stops
+    /// once it starts without it; another plugin, or the same one in another scope, never does.
+    #[test]
+    fn only_a_plugin_that_may_use_the_browsers_extensions_borrows_them() {
+        let storage = Path::new("/data/plugin-storage");
+        let browser = Profile::of("browser", "lend-b", storage);
+        set_lender(browser.clone());
+        let chat = Profile::of("lend-chat", "lend-c", storage);
+        assert_eq!(lender_of(&chat.with_partition("work")), None, "not started with the permission");
+        lend_to("lend-chat", "lend-c", true);
+        assert_eq!(lender_of(&chat.with_partition("work")), Some(browser.clone()));
+        assert_eq!(lender_of(&chat), Some(browser.clone()), "its own store too");
+        assert_eq!(lender_of(&Profile::of("lend-chat", "other-scope", storage)), None, "installed again elsewhere");
+        assert_eq!(lender_of(&Profile::of("lend-notes", "lend-c", storage)), None, "another plugin");
+        lend_to("browser", "lend-b", true);
+        assert_eq!(lender_of(&browser), None, "the Browser has its own");
+        lend_to("lend-chat", "lend-c", false);
+        assert_eq!(lender_of(&chat.with_partition("work")), None, "started again without it");
+    }
 
     /// The key tests seal with: never the Keychain's.
     const KEY: KeyOf = &|| Ok([7; 32]);

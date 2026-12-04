@@ -56,6 +56,9 @@ struct Loaded {
     /// The sites its copy may reach (`ready_copy`): only on a page one of them covers does its popup hear the page's
     /// address.
     hosts: Vec<String>,
+    /// The profile it loaded in: the one that started Chromium, for its own, or a plugin's that uses the Browser's
+    /// (`web::extensions::lender_of`).
+    into: Profile,
 }
 
 type Answered = Box<dyn FnOnce(Result<Value, String>)>;
@@ -65,10 +68,19 @@ thread_local! {
     static ASKED: RefCell<HashMap<u64, Answered>> = RefCell::default();
     static NEXT: Cell<u64> = const { Cell::new(1) };
     static POPUP_OPEN: RefCell<Option<Popup>> = const { RefCell::new(None) };
-    /// The badges each extension set, by its Chromium id (`BADGE_HOOK`).
-    static BADGES: RefCell<HashMap<String, Badges>> = RefCell::default();
-    /// The extension workers followed, by their session on the browser target, with their extension's Chromium id.
-    static WORKERS: RefCell<HashMap<String, String>> = RefCell::default();
+    /// The badges each extension set, by the browser context its worker runs in and its Chromium id (`BADGE_HOOK`).
+    static BADGES: RefCell<HashMap<(String, String), Badges>> = RefCell::default();
+    /// The extension workers followed, by their session on the browser target, with their browser context and their
+    /// extension's Chromium id.
+    static WORKERS: RefCell<HashMap<String, (String, String)>> = RefCell::default();
+    /// Each profile's browser context, as the DevTools protocol names it, learned as extensions load in it.
+    static CONTEXTS: RefCell<HashMap<Profile, String>> = RefCell::default();
+    /// The kept contexts of plugins that use the Browser's extensions, ready for them (`context_ready`): one the Browser
+    /// adds an extension to while they're open gets it too.
+    static BORROWING: RefCell<Vec<Profile>> = RefCell::default();
+    /// Chromium's copy of each extension loaded, by Wings' id, and the sites it may reach: one copy serves every profile
+    /// it loads in, as making it again would pull it from under those.
+    static COPIES: RefCell<HashMap<String, (std::path::PathBuf, Vec<String>)>> = RefCell::default();
     /// The extension whose popup lost the keyboard last, when, and where the pointer was then.
     static CLOSED: RefCell<Option<Closed>> = const { RefCell::new(None) };
     /// A page or a popup is open, so the added extensions' workers are followed (`pages_open`).
@@ -97,7 +109,8 @@ pub fn pages_open(open: bool) {
         return;
     }
     if open {
-        let chromes: Vec<String> = LOADED.with_borrow(|loaded| loaded.iter().map(|loaded| loaded.chrome.clone()).collect());
+        let mut chromes: Vec<String> = LOADED.with_borrow(|loaded| loaded.iter().map(|loaded| loaded.chrome.clone()).collect());
+        chromes.dedup();
         for chrome in chromes {
             follow_running(&chrome);
         }
@@ -126,6 +139,15 @@ fn ask_in(session: Option<&str>, method: &str, params: Value, done: impl FnOnce(
     }
 }
 
+/// `ask`, about the extensions of `profile`: the protocol acts on Chromium's last used profile, so `profile` is made that
+/// first (`runtime::pin`), and nothing is asked when it can't be, rather than act on another plugin's.
+fn ask_for(profile: &Profile, method: &str, params: Value, done: impl FnOnce(Result<Value, String>) + 'static) {
+    if !runtime::pin(profile) {
+        return done(Err("Chromium can't load extensions in this page's profile".into()));
+    }
+    ask(method, params, done);
+}
+
 /// The events of the browser target and its workers that `heard` follows.
 const FOLLOWED: [&str; 3] = ["Target.attachedToTarget", "Target.detachedFromTarget", "Runtime.bindingCalled"];
 
@@ -144,7 +166,7 @@ pub fn heard(message: &[u8]) {
         match message["method"].as_str() {
             Some("Target.attachedToTarget") => worker_started(params),
             Some("Target.detachedFromTarget") => {
-                if let Some(chrome) = params["sessionId"].as_str().and_then(|session| WORKERS.with_borrow_mut(|workers| workers.remove(session))) {
+                if let Some((_, chrome)) = params["sessionId"].as_str().and_then(|session| WORKERS.with_borrow_mut(|workers| workers.remove(session))) {
                     eprintln!("[chromium] no longer following an extension's worker: {chrome}");
                 }
             }
@@ -167,7 +189,12 @@ pub fn heard(message: &[u8]) {
 /// CEF's global context is up: what extensions taken out of its profile left goes (`forget_noted`), then its profile's
 /// extensions load, each checked first, and every worker that starts waits to be looked at (`worker_started`).
 pub fn started() {
-    forget_noted(load_checked);
+    forget_noted(|| {
+        load_checked();
+        if let Some(global) = runtime::global() {
+            context_ready(&global);
+        }
+    });
     let workers = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{ "type": "service_worker" }, { "exclude": true }] });
     ask("Target.setAutoAttach", workers, |answer| {
         if let Err(why) = answer {
@@ -232,7 +259,8 @@ fn worker_started(params: &Value) {
     if !added {
         return ask("Target.detachFromTarget", json!({ "sessionId": session }), |_| {});
     }
-    if WORKERS.with_borrow_mut(|workers| workers.insert(session.to_owned(), chrome.to_owned())).is_some() {
+    let context = params["targetInfo"]["browserContextId"].as_str().unwrap_or_default();
+    if WORKERS.with_borrow_mut(|workers| workers.insert(session.to_owned(), (context.to_owned(), chrome.to_owned()))).is_some() {
         return;
     }
     // After it runs, so its `chrome.action` is there.
@@ -262,10 +290,13 @@ fn follow_running(chrome: &str) {
 
 /// A followed worker told its extension's badges: the pages show them.
 fn badges_heard(session: &str, payload: &str) {
-    let (Some(chrome), Some(badges)) = (WORKERS.with_borrow(|workers| workers.get(session).cloned()), Badges::read(payload)) else { return };
-    let changed = BADGES.with_borrow_mut(|all| all.insert(chrome, badges.clone()).is_none_or(|was| was != badges));
-    if let (true, Some(profile)) = (changed, runtime::global()) {
-        refresh(&profile.plugin);
+    let (Some((context, chrome)), Some(badges)) = (WORKERS.with_borrow(|workers| workers.get(session).cloned()), Badges::read(payload)) else { return };
+    let changed = BADGES.with_borrow_mut(|all| all.insert((context.clone(), chrome), badges.clone()).is_none_or(|was| was != badges));
+    if changed {
+        let profiles: Vec<Profile> = CONTEXTS.with_borrow(|contexts| contexts.iter().filter(|(_, id)| **id == context).map(|(profile, _)| profile.clone()).collect());
+        for profile in profiles {
+            refresh(&profile);
+        }
     }
 }
 
@@ -288,32 +319,89 @@ fn load_checked() {
     });
 }
 
-/// Loads `extension`, which passed `extensions::verify`, into Chromium when it runs for `profile`: `done` hears whether it
-/// did. Nothing when Chromium isn't up for this profile: it loads its extensions as it starts.
+/// Loads `extension` of `profile`, which passed `extensions::verify`, into Chromium: into the profile that started it
+/// when that is `profile`, and into each kept context open now of a plugin that uses `profile`'s extensions (the
+/// Browser's, `web::extensions::lender_of`). `done` hears whether the first did. Nothing when Chromium isn't up for
+/// `profile`: it loads its extensions as it starts, and a plugin's context as it is ready (`context_ready`).
 pub fn load(profile: &Profile, extension: &extensions::Verified, done: impl FnOnce(Result<(), String>) + 'static) {
+    let borrowing = BORROWING.with_borrow(|borrowing| borrowing.iter().filter(|into| extensions::lender_of(into).as_ref() == Some(profile)).cloned().collect::<Vec<_>>());
+    for into in borrowing {
+        load_into(&into, profile, extension, |result| {
+            if let Err(why) = result {
+                eprintln!("[chromium] the Browser's extension didn't load in a plugin's page: {why}");
+            }
+        });
+    }
     if runtime::global().as_ref() != Some(profile) {
         return done(Ok(()));
     }
-    if LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded.id == extension.id)) {
+    load_into(profile, profile, extension, done);
+}
+
+/// The kept context of `profile` is ready: when its plugin uses the Browser's extensions, the Browser's that are on and
+/// pass `extensions::verify` load in it, checked off the main thread as `load_checked` does. Its own load as Chromium
+/// starts, for the profile that started it.
+pub fn context_ready(profile: &Profile) {
+    let Some(lender) = extensions::lender_of(profile) else { return };
+    BORROWING.with_borrow_mut(|borrowing| {
+        if !borrowing.contains(profile) {
+            borrowing.push(profile.clone());
+        }
+    });
+    let into = profile.clone();
+    std::thread::spawn(move || {
+        let verified = extensions::loadable(&lender, &|| extensions::key(&lender));
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            for extension in verified {
+                load_into(&into, &lender, &extension, |result| {
+                    if let Err(why) = result {
+                        eprintln!("[chromium] the Browser's extension didn't load in a plugin's page: {why}");
+                    }
+                });
+            }
+        });
+    });
+}
+
+/// Loads `extension`, `owner`'s, into the profile `into`, unless it is there: the protocol loads it in Chromium's last
+/// used profile, which is made `into` first (`ask_for`), and learns `into`'s browser context, which its worker's badges
+/// are told by.
+fn load_into(into: &Profile, owner: &Profile, extension: &extensions::Verified, done: impl FnOnce(Result<(), String>) + 'static) {
+    let here = |loaded: &Loaded| loaded.id == extension.id && loaded.into == *into;
+    if LOADED.with_borrow(|loaded| loaded.iter().any(here)) {
         return done(Ok(()));
     }
-    let added = extensions::list(profile).into_iter().find(|added| added.id == extension.id);
+    let added = extensions::list(owner).into_iter().find(|added| added.id == extension.id);
     let manifest = manifest_of(&extension.dir);
-    let icon = added.as_ref().and_then(|added| extensions::icon_path(profile, added)).and_then(|path| icon(&profile.plugin, &path));
-    let (id, name, plugin) = (extension.id.clone(), added.map(|added| added.name).unwrap_or_default(), profile.plugin.clone());
-    let (dir, hosts) = match chromium_copy(extension) {
-        Ok((dir, hosts)) => (dir.to_string_lossy().into_owned(), hosts),
+    let icon = added.as_ref().and_then(|added| extensions::icon_path(owner, added)).and_then(|path| icon(&into.plugin, &path));
+    let (id, name, into) = (extension.id.clone(), added.map(|added| added.name).unwrap_or_default(), into.clone());
+    let copied = COPIES.with_borrow(|copies| copies.get(&id).cloned());
+    let (dir, hosts) = match copied.map_or_else(|| chromium_copy(extension), Ok) {
+        Ok((dir, hosts)) => {
+            COPIES.with_borrow_mut(|copies| copies.insert(id.clone(), (dir.clone(), hosts.clone())));
+            (dir.to_string_lossy().into_owned(), hosts)
+        }
         Err(why) => return done(Err(why)),
     };
-    ask("Extensions.loadUnpacked", json!({ "path": &dir }), move |answer| match answer {
+    let learned = into.clone();
+    ask_for(&into, "Target.getBrowserContexts", json!({}), move |answer| {
+        if let Some(context) = answer.ok().and_then(|answer| answer["defaultBrowserContextId"].as_str().map(str::to_owned)) {
+            CONTEXTS.with_borrow_mut(|contexts| contexts.insert(learned, context));
+        }
+    });
+    ask_for(&into.clone(), "Extensions.loadUnpacked", json!({ "path": &dir }), move |answer| match answer {
         Ok(result) => {
             let Some(chrome) = result["id"].as_str().map(str::to_owned) else { return done(Err("Chromium didn't say which extension it loaded".into())) };
             #[cfg(debug_assertions)]
-            eprintln!("[chromium] loaded {chrome}; Wings works out {:?}", chromium_id(&manifest_of(std::path::Path::new(&dir)), std::path::Path::new(&dir)));
+            eprintln!("[chromium] loaded {chrome} in {}; Wings works out {:?}", runtime::dir_name(&into), chromium_id(&manifest_of(std::path::Path::new(&dir)), std::path::Path::new(&dir)));
             let (button, popup) = action_of(&manifest);
             follow_running(&chrome);
-            LOADED.with_borrow_mut(|loaded| loaded.push(Loaded { id, chrome, name, popup, button, icon, hosts }));
-            refresh(&plugin);
+            LOADED.with_borrow_mut(|loaded| {
+                if !loaded.iter().any(|loaded| loaded.id == id && loaded.into == into) {
+                    loaded.push(Loaded { id, chrome, name, popup, button, icon, hosts, into: into.clone() });
+                }
+            });
+            refresh(&into);
             done(Ok(()))
         }
         Err(why) => done(Err(why)),
@@ -327,53 +415,76 @@ pub fn load(profile: &Profile, extension: &extensions::Verified, done: impl FnOn
 /// Bitwarden's vault and session there. What one not loaded kept in the databases all extensions share, only Chromium
 /// takes out: it does at its next start for this profile (`note_forget`, `forget_noted`).
 pub fn unload(profile: &Profile, id: &str, done: impl FnOnce() + 'static) {
-    let loaded = LOADED.with_borrow_mut(|loaded| {
-        let at = loaded.iter().position(|loaded| loaded.id == id)?;
-        Some(loaded.remove(at))
+    let of_profile = profile.clone();
+    unload_from(profile, id, move |into| *into == of_profile || extensions::lender_of(into).as_ref() == Some(&of_profile), done);
+}
+
+/// `unload`, from the profiles `from` picks of those it loaded in: one of a plugin that uses the Browser's goes as the
+/// Browser's does. Its copy, and what it stored in every profile, go once it is loaded in none.
+fn unload_from(profile: &Profile, id: &str, from: impl Fn(&Profile) -> bool, done: impl FnOnce() + 'static) {
+    let (removed, left) = LOADED.with_borrow_mut(|loaded| {
+        let (removed, kept): (Vec<Loaded>, Vec<Loaded>) = loaded.drain(..).partition(|loaded| loaded.id == id && from(&loaded.into));
+        *loaded = kept;
+        (removed, loaded.iter().any(|loaded| loaded.id == id))
     });
     if POPUP_OPEN.with_borrow(|popup| popup.as_ref().is_some_and(|popup| popup.id == id)) {
         close_popup();
     }
     let copy = copy_of(id);
     // Chromium's id of one not loaded now, and its manifest's key, which a stand-in of it takes (`forget_noted`).
-    let unloaded = loaded.is_none().then(|| {
+    let unloaded = removed.is_empty().then(|| {
         let copy = copy.as_deref()?;
         let manifest = Some(manifest_of(copy)).filter(|manifest| manifest.get("key").is_some()).or_else(|| Some(manifest_of(&extensions::folder(profile, id)?)))?;
         Some((chromium_id(&manifest, copy)?, manifest["key"].as_str().map(str::to_owned)))
     });
-    if let Some(copy) = &copy {
+    if let (false, Some(copy)) = (left, &copy) {
         let _ = std::fs::remove_dir_all(copy);
+        COPIES.with_borrow_mut(|copies| copies.remove(id));
     }
-    let Some(loaded) = loaded else {
+    if removed.is_empty() {
         if let (Some(Some((chrome, key))), Some(root)) = (unloaded, runtime::profiles_root()) {
             forget_storage(&root, &chrome);
             note_forget(&root, Forget { profile: runtime::dir_name(profile), chrome, key, copy: id.to_owned() });
         }
         return done();
-    };
-    let plugin = profile.plugin.clone();
-    BADGES.with_borrow_mut(|badges| badges.remove(&loaded.chrome));
-    ask("Extensions.uninstall", json!({ "id": loaded.chrome }), move |answer| {
-        if let Err(why) = answer {
-            eprintln!("[chromium] couldn't uninstall an extension: {why}");
+    }
+    let waiting = Rc::new(Cell::new(removed.len()));
+    let done: Rc<RefCell<Option<Box<dyn FnOnce()>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    for loaded in removed {
+        let (waiting, done) = (waiting.clone(), done.clone());
+        if let Some(context) = CONTEXTS.with_borrow(|contexts| contexts.get(&loaded.into).cloned()) {
+            BADGES.with_borrow_mut(|badges| badges.remove(&(context, loaded.chrome.clone())));
         }
-        if let Some(root) = runtime::profiles_root() {
-            forget_storage(&root, &loaded.chrome);
-        }
-        refresh(&plugin);
-        done()
-    });
+        // Uninstalling it deletes what it stored in that profile.
+        ask_for(&loaded.into.clone(), "Extensions.uninstall", json!({ "id": loaded.chrome }), move |answer| {
+            if let Err(why) = answer {
+                eprintln!("[chromium] couldn't uninstall an extension: {why}");
+            }
+            if let (false, Some(root)) = (left, runtime::profiles_root()) {
+                forget_storage(&root, &loaded.chrome);
+            }
+            refresh(&loaded.into);
+            waiting.set(waiting.get() - 1);
+            if waiting.get() == 0
+                && let Some(done) = done.borrow_mut().take()
+            {
+                done();
+            }
+        });
+    }
 }
 
 /// Clear data of the profile Chromium's extensions load into, while Chromium runs: each extension loaded is uninstalled,
 /// which deletes all it stored (`unload`), then they load again, as new. `done` hears once they're out.
 pub fn forget_data(profile: &Profile, done: impl FnOnce() + 'static) {
-    let ids: Vec<String> = LOADED.with_borrow(|loaded| loaded.iter().map(|loaded| loaded.id.clone()).collect());
+    let ids: Vec<String> = LOADED.with_borrow(|loaded| loaded.iter().filter(|loaded| loaded.into == *profile).map(|loaded| loaded.id.clone()).collect());
     let left = Rc::new(Cell::new(ids.len()));
     let done: Rc<RefCell<Option<Box<dyn FnOnce()>>>> = Rc::new(RefCell::new(Some(Box::new(done))));
+    let again = profile.clone();
     let out = Rc::new(move || {
         if let Some(done) = done.borrow_mut().take() {
             load_checked();
+            context_ready(&again);
             done();
         }
     });
@@ -381,8 +492,9 @@ pub fn forget_data(profile: &Profile, done: impl FnOnce() + 'static) {
         return out();
     }
     for id in ids {
-        let (left, out) = (left.clone(), out.clone());
-        unload(profile, &id, move || {
+        let (left, out, of_profile) = (left.clone(), out.clone(), profile.clone());
+        // Only from this profile: a plugin's that uses its extensions keeps what they stored.
+        unload_from(profile, &id, move |into| *into == of_profile, move || {
             left.set(left.get() - 1);
             if left.get() == 0 {
                 out();
@@ -447,33 +559,33 @@ fn stand_in_manifest(key: Option<&str>) -> Value {
 /// as uninstalling one loaded does.
 fn forget_noted(then: impl FnOnce() + 'static) {
     let (Some(profile), Some(root)) = (runtime::global(), runtime::profiles_root()) else { return then() };
-    forget_each(take_noted(&root, &runtime::dir_name(&profile)), Box::new(then));
+    forget_each(profile.clone(), take_noted(&root, &runtime::dir_name(&profile)), Box::new(then));
 }
 
-fn forget_each(mut left: Vec<Forget>, then: Box<dyn FnOnce()>) {
+fn forget_each(profile: Profile, mut left: Vec<Forget>, then: Box<dyn FnOnce()>) {
     let Some(forget) = left.pop() else { return then() };
-    let Some(stand_in) = copy_of(&forget.copy) else { return forget_each(left, then) };
+    let Some(stand_in) = copy_of(&forget.copy) else { return forget_each(profile, left, then) };
     let _ = std::fs::remove_dir_all(&stand_in);
     let made = std::fs::create_dir_all(&stand_in).and_then(|()| std::fs::write(stand_in.join("manifest.json"), stand_in_manifest(forget.key.as_deref()).to_string()));
     if let Err(error) = made {
         eprintln!("[chromium] no stand-in for an extension taken out: {error}");
-        return forget_each(left, then);
+        return forget_each(profile, left, then);
     }
-    ask("Extensions.loadUnpacked", json!({ "path": stand_in.to_string_lossy() }), move |answer| {
+    ask_for(&profile.clone(), "Extensions.loadUnpacked", json!({ "path": stand_in.to_string_lossy() }), move |answer| {
         let Some(chrome) = answer.ok().and_then(|result| result["id"].as_str().map(str::to_owned)) else {
             let _ = std::fs::remove_dir_all(&stand_in);
             eprintln!("[chromium] a stand-in for an extension taken out didn't load");
-            return forget_each(left, then);
+            return forget_each(profile, left, then);
         };
         if chrome != forget.chrome {
             eprintln!("[chromium] a stand-in for an extension taken out loaded as another: {chrome}");
         }
-        ask("Extensions.uninstall", json!({ "id": chrome }), move |answer| {
+        ask_for(&profile.clone(), "Extensions.uninstall", json!({ "id": chrome }), move |answer| {
             if let Err(why) = answer {
                 eprintln!("[chromium] couldn't uninstall a stand-in for an extension taken out: {why}");
             }
             let _ = std::fs::remove_dir_all(&stand_in);
-            forget_each(left, then)
+            forget_each(profile, left, then)
         });
     });
 }
@@ -539,20 +651,23 @@ fn chromium_id(manifest: &Value, copy: &std::path::Path) -> Option<String> {
 }
 
 /// The buttons of `profile`'s extensions for its page at `url`, by name (`views::shown`).
+/// The buttons of the extensions loaded in `profile`, for its page at `url`, by name (`views::shown`): its own when it
+/// started Chromium, and the Browser's when its plugin uses them.
 pub fn buttons(profile: &Profile, imported: bool, url: &str) -> Vec<views::Extension> {
-    if runtime::global().as_ref() != Some(profile) {
+    if !has_extensions(profile) {
         return Vec::new();
     }
+    let context = CONTEXTS.with_borrow(|contexts| contexts.get(profile).cloned()).unwrap_or_default();
     let found = LOADED.with_borrow(|loaded| {
         loaded
             .iter()
-            .filter(|loaded| loaded.button)
+            .filter(|loaded| loaded.button && loaded.into == *profile)
             .map(|loaded| views::Extension {
                 id: loaded.id.clone(),
                 name: loaded.name.clone(),
                 label: loaded.name.clone(),
                 icon: loaded.icon.clone(),
-                badge: BADGES.with_borrow(|badges| badges.get(&loaded.chrome).map(|badges| badges.of(url).to_owned())).unwrap_or_default(),
+                badge: BADGES.with_borrow(|badges| badges.get(&(context.clone(), loaded.chrome.clone())).map(|badges| badges.of(url).to_owned())).unwrap_or_default(),
                 enabled: true,
             })
             .collect()
@@ -560,12 +675,16 @@ pub fn buttons(profile: &Profile, imported: bool, url: &str) -> Vec<views::Exten
     crate::web::shown(found, imported)
 }
 
-/// Tells every page of the plugin `plugin` its buttons again.
-fn refresh(plugin: &str) {
-    if let Some(profile) = runtime::global().filter(|profile| profile.plugin == plugin) {
-        for page in super::page::pages_of(&profile) {
-            page.tell();
-        }
+/// Whether `profile`'s pages have extensions: the profile that started Chromium its own, a plugin's that may use the
+/// Browser's those. One that started again without the permission has none, though they stay loaded for the run.
+fn has_extensions(profile: &Profile) -> bool {
+    runtime::global().as_ref() == Some(profile) || extensions::lender_of(profile).is_some()
+}
+
+/// Tells every page of `profile` its buttons again.
+fn refresh(profile: &Profile) {
+    for page in super::page::pages_of(profile) {
+        page.tell();
     }
 }
 
@@ -734,7 +853,7 @@ pub fn click(page: &Shared, id: &str) -> Result<(), String> {
         CLOSED.with_borrow_mut(|closed| *closed = None);
         return Ok(());
     }
-    let loaded = LOADED.with_borrow(|loaded| loaded.iter().find(|loaded| loaded.id == id).cloned()).ok_or(NOT_ON)?;
+    let loaded = LOADED.with_borrow(|loaded| loaded.iter().find(|loaded| loaded.id == id && loaded.into == page.profile).cloned()).filter(|_| has_extensions(&page.profile)).ok_or(NOT_ON)?;
     let page_url = page.url_now();
     let url = loaded.popup.as_deref().and_then(|popup| popup_url(&loaded.chrome, popup, seen_page(&loaded.hosts, &page_url))).ok_or(NO_POPUP)?;
     let (Some(parent), Some(page_ns)) = (page.parent.borrow().clone(), page.ns.borrow().clone()) else { return Err("The page isn't on screen".into()) };
@@ -751,7 +870,8 @@ pub fn click(page: &Shared, id: &str) -> Result<(), String> {
         &url,
         cef_rect(frame),
         Some(PopupClient::new(loaded.chrome.clone())),
-        None,
+        // In the page's own profile, where the extension it loaded in keeps what it stores and sees the page's tab.
+        runtime::context(&page.profile, page.keep_data),
         // The theme's colour behind it while the extension's page loads, as before: only pages get white.
         None,
         None,
@@ -1090,6 +1210,43 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A page of a plugin that may use the Browser's extensions shows the buttons of those loaded in its own profile, and
+    /// its kept contexts take them as they're ready; a plugin without the permission gets neither, even with one loaded
+    /// in its profile, and no partition shows another's.
+    #[test]
+    fn a_plugins_pages_get_the_browsers_extensions_only_with_the_permission() {
+        let storage = std::path::Path::new("/data/plugin-storage");
+        // The same lender as `web::extensions`' own test, which may run alongside.
+        crate::web::extensions::set_lender(Profile::of("browser", "lend-b", storage));
+        let work = Profile::of("borrowing-chat", "c", storage).with_partition("work");
+        let personal = work.with_partition("personal");
+        let vault = Loaded {
+            id: "vault".into(),
+            chrome: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "Bitwarden".into(),
+            popup: Some("popup/index.html".into()),
+            button: true,
+            icon: Some("ext-btn-vault".into()),
+            hosts: vec!["https://*/*".into()],
+            into: work.clone(),
+        };
+        LOADED.with_borrow_mut(|loaded| loaded.push(vault));
+        let url = "https://claude.ai/artifact/abc";
+        assert!(buttons(&work, false, url).is_empty(), "a plugin without the permission");
+        context_ready(&work);
+        assert!(BORROWING.with_borrow(Vec::is_empty), "nothing loads in its contexts");
+
+        crate::web::extensions::lend_to("borrowing-chat", "c", true);
+        let shown = buttons(&work, false, url);
+        assert_eq!(shown.iter().map(|button| (button.id.as_str(), button.name.as_str(), button.icon.as_deref())).collect::<Vec<_>>(), [("vault", "Bitwarden", Some("ext-btn-vault"))]);
+        assert!(buttons(&personal, false, url).is_empty(), "loaded in another partition's profile only");
+        context_ready(&work);
+        assert_eq!(BORROWING.with_borrow(Vec::clone), [work.clone()], "the Browser's load in its context, and those it adds later");
+
+        crate::web::extensions::lend_to("borrowing-chat", "c", false);
+        assert!(buttons(&work, false, url).is_empty(), "started again without the permission");
+    }
 
     /// A press on the button while its popup shows takes the keyboard from the popup, which closes it: the click that
     /// follows must not open it again. Another extension's button, or a click long after, opens its popup.

@@ -246,6 +246,33 @@ pub(super) fn profiles_root() -> Option<std::path::PathBuf> {
     std::fs::canonicalize(root).ok()
 }
 
+/// Makes `profile` Chromium's last used profile, which the DevTools protocol loads and uninstalls extensions in
+/// (`Extensions.loadUnpacked` takes `DevToolsBrowserContextManager::GetDefaultBrowserContext`, that is
+/// `ProfileManager::GetLastUsedProfileIfLoaded`, read from Local State's `profile.last_used` at each call). Chrome sets
+/// it to the profile of the window activated last, a page of any plugin's, so each request about extensions sets it to
+/// the profile it is for right before it is sent. False when CEF refused.
+pub fn pin(profile: &Profile) -> bool {
+    let Some(root) = profiles_root() else { return false };
+    let name = last_used_name(&root, profile);
+    let (Some(prefs), Some(mut value)) = (preference_manager_get_global(), value_create()) else { return false };
+    value.set_string(Some(&CefString::from(name.as_str())));
+    let mut error = CefString::from(" ");
+    let set = prefs.set_preference(Some(&CefString::from(LAST_USED)), Some(&mut value), Some(&mut error)) == 1;
+    if !set {
+        eprintln!("[chromium] couldn't name the profile extensions load in: {}", error.to_string().trim());
+    }
+    set
+}
+
+/// Local State's name of the last used profile (`prefs::kProfileLastUsed`).
+const LAST_USED: &str = "profile.last_used";
+
+/// The folder name under `root` Chromium knows `profile` by: `Default` for the one that started Chromium (`homes`).
+fn last_used_name(root: &std::path::Path, profile: &Profile) -> String {
+    let home = super::homes::home(root, &dir_name(profile));
+    home.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// The folder of `profile` under the profiles' root.
 pub fn dir_name(profile: &Profile) -> String {
     match profile.partition.as_str() {
@@ -292,7 +319,9 @@ pub fn context(profile: &Profile, keep_data: bool) -> Option<RequestContext> {
             .or_insert_with(|| {
                 let cache_path = if keep_data { root.join(dir_name(profile)).to_string_lossy().into_owned() } else { String::new() };
                 let settings = RequestContextSettings { cache_path: CefString::from(cache_path.as_str()), ..Default::default() };
-                request_context_create_context(Some(&settings), Some(&mut Quiet::new())).expect("CEF makes a request context")
+                // A kept context is a profile of its own, which extensions can load into once it is ready.
+                let ready = keep_data.then(|| profile.clone());
+                request_context_create_context(Some(&settings), Some(&mut Quiet::new(ready))).expect("CEF makes a request context")
             })
             .clone()
             .into()
@@ -563,7 +592,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             // A context sharing the global one's profile, which hears when that profile is ready (`Quiet`).
             let mut global = request_context_get_global_context();
-            let shared = request_context_cef_create_context_shared(global.as_mut(), Some(&mut Quiet::new()));
+            let shared = request_context_cef_create_context_shared(global.as_mut(), Some(&mut Quiet::new(None)));
             RUNTIME.with_borrow_mut(|runtime| runtime.quieted = shared);
             finish(Ok(()), None);
             super::extensions::started();
@@ -581,13 +610,19 @@ wrap_browser_process_handler! {
     }
 }
 
+// `ready`: the profile of a kept context, which hears it is ready (`extensions::context_ready`).
 wrap_request_context_handler! {
-    struct Quiet {}
+    struct Quiet {
+        ready: Option<Profile>,
+    }
 
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
             if let Some(context) = request_context {
                 quiet(context);
+            }
+            if let Some(profile) = &self.ready {
+                super::extensions::context_ready(profile);
             }
         }
     }
@@ -775,6 +810,21 @@ mod tests {
         assert!(steps.borrow().is_empty(), "a browser left open: {:?}", steps.borrow());
         super::end(0, || steps.borrow_mut().push("work"), || steps.borrow_mut().push("shutdown"));
         assert_eq!(*steps.borrow(), ["work", "shutdown"]);
+    }
+
+    /// Extensions load in the profile Chromium last used, which is named by its folder: `Default` for the one that
+    /// started Chromium, whose data is kept there, and its own folder for any other (a plugin's partition).
+    #[test]
+    fn extensions_load_in_the_profile_named_by_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let browser = crate::web::Profile::of("browser", "b", std::path::Path::new("/data/plugin-storage"));
+        let work = crate::web::Profile::of("claude-chat", "c", std::path::Path::new("/data/plugin-storage")).with_partition("work");
+        super::super::homes::make_global(root, &super::dir_name(&browser)).unwrap();
+        assert_eq!(super::last_used_name(root, &browser), "Default");
+        assert_eq!(super::last_used_name(root, &work), "claude-chat.c~work");
+        super::super::homes::make_global(root, &super::dir_name(&work)).unwrap();
+        assert_eq!((super::last_used_name(root, &work).as_str(), super::last_used_name(root, &browser).as_str()), ("Default", "browser.b"));
     }
 
     /// Files that failed their check before CEF loaded keep Chromium off only until the engine is removed or installed

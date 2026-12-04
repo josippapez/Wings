@@ -164,6 +164,7 @@ pub(super) fn access_groups(manifest: &Manifest) -> Vec<(&'static str, Vec<Strin
         (WEB_VIEW, on(p.web_view)),
         (BROWSER_COOKIES, on(p.browser_cookies)),
         (WEB_SCRIPTS, on(p.web_scripts)),
+        (BROWSER_EXTENSIONS, on(p.web_view && p.browser_extensions)),
     ]
     .into_iter()
     .filter_map(|(title, items)| Some((title, items?)))
@@ -191,6 +192,9 @@ const BROWSER_COOKIES: &str = "Copy the cookies of another browser on this Mac w
 
 /// How the approval names `webScripts`: a script in a page reads and changes what you are signed in to there.
 const WEB_SCRIPTS: &str = "Run its own scripts in the web pages it shows, which can read and change what you are signed in to there";
+
+/// How the approval names `browserExtensions`: the extensions added in the Browser see and change its pages.
+const BROWSER_EXTENSIONS: &str = "Use the extensions you added in Wings' Browser in the web pages it shows, which they can read and fill in";
 
 /// What a plugin built for JavaScript says in its page in Settings.
 pub(super) const BUILT_FOR_JAVASCRIPT: &str = "Wings runs plugins built to WebAssembly. This version is written in JavaScript, so it doesn't run. Install an update if one is offered, or ask its author for a version written in Rust.";
@@ -412,6 +416,7 @@ pub(super) fn access_summary(manifest: &Manifest) -> String {
         (p.web_view, "show web pages"),
         (p.browser_cookies, "import another browser's sign-ins"),
         (p.web_scripts, "run scripts in the web pages it shows"),
+        (p.web_view && p.browser_extensions, "use your Browser's extensions in its web pages"),
         (p.notify, "show notifications"),
         (!p.call_tools.is_empty() || !p.open_views.is_empty() || !p.events.is_empty(), "use other plugins"),
     ]
@@ -1262,6 +1267,14 @@ mod tests {
             access_summary(&manifest),
             "Turned on, it can show web pages, import another browser's sign-ins and run scripts in the web pages it shows."
         );
+        // Using the Browser's extensions is a line of its own, and only with web pages to use them in.
+        let borrows: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "chat", "name": "Chat", "version": "1.0.0", "api": 1, "main": "main.js",
+            "permissions": { "webView": true, "browserExtensions": true },
+        }))
+        .unwrap();
+        assert_eq!(access_groups(&borrows), [(WEB_VIEW, vec![]), (BROWSER_EXTENSIONS, vec![])]);
+        assert_eq!(access_summary(&borrows), "Turned on, it can show web pages and use your Browser's extensions in its web pages.");
     }
 
     #[test]

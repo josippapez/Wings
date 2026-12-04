@@ -32,6 +32,11 @@ pub fn may_run_web_scripts(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.web_view && plugin.manifest.permissions.web_scripts
 }
 
+/// Whether the plugin's web pages may use the extensions added in Wings' Browser: it needs pages to use them in.
+pub fn may_use_browser_extensions(plugin: &Plugin) -> bool {
+    plugin.manifest.permissions.web_view && plugin.manifest.permissions.browser_extensions
+}
+
 /// Whether the plugin may import another browser's cookies into its web views' store, on the user's click.
 pub fn may_import_browser_cookies(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.browser_cookies
@@ -190,6 +195,9 @@ mod tests {
         // Running scripts in those pages is a third thing, and needs pages to run them in.
         assert!(!may_run_web_scripts(&web) && !may_run_web_scripts(&manifest(serde_json::json!({ "webScripts": true }))));
         assert!(may_run_web_scripts(&manifest(serde_json::json!({ "webView": true, "webScripts": true }))));
+        // Using the Browser's extensions is a fourth, also only in pages of its own.
+        assert!(!may_use_browser_extensions(&web) && !may_use_browser_extensions(&manifest(serde_json::json!({ "browserExtensions": true }))));
+        assert!(may_use_browser_extensions(&manifest(serde_json::json!({ "webView": true, "browserExtensions": true }))));
         let _ = fs::remove_dir_all(&dir);
     }
 

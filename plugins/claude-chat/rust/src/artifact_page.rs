@@ -6,7 +6,10 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 use wings_plugin::{
     host, task,
-    ui::{self, Node, WebPopup, WebState, button, icons, icon_button, row, title_with_context, toolbar_titled, web_command, web_reload, web_view},
+    ui::{
+        self, ExtensionButton, Node, WebPopup, WebState, badge, button, icons, icon_button, image, row, text, title_with_context, toolbar_titled, web_command, web_extension_action,
+        web_reload, web_view,
+    },
 };
 
 use crate::{
@@ -31,6 +34,12 @@ struct Page {
     command: Option<(&'static str, u64)>,
     can_go_back: bool,
     can_go_forward: bool,
+    /// The buttons of the Browser's extensions for the artifact's page, and for each sign-in window's (Wings 0.2.168).
+    extensions: Vec<ExtensionButton>,
+    popup_extensions: Vec<(u64, Vec<ExtensionButton>)>,
+    /// The last extension button clicked: the sign-in window it was for (none for the artifact), the extension, and its
+    /// command's token.
+    clicked: Option<(Option<u64>, String, u64)>,
 }
 
 thread_local! {
@@ -67,6 +76,7 @@ async fn open() {
 
 fn view() -> Vec<Node> {
     let (ready, url, account, email, title, popups, command, history) = with(|p| (p.ready, p.url.clone(), p.account.clone(), p.email.clone(), p.title.clone(), p.popups.clone(), p.command, (p.can_go_back, p.can_go_forward)));
+    let clicked = with(|p| p.clicked.clone());
     if !ready {
         return vec![ui::loading()];
     }
@@ -78,6 +88,15 @@ fn view() -> Vec<Node> {
     };
     let name = if title.is_empty() { "Artifact" } else { title.as_str() };
     let mut actions = row().prop("gap", "s").prop("align", "center");
+    // The extensions' buttons of what shows: the sign-in window over the artifact, or the artifact.
+    let shown = popups.last().copied();
+    let buttons = with(|p| match shown {
+        Some(id) => p.popup_extensions.iter().find(|(of, _)| *of == id).map(|(_, buttons)| buttons.clone()).unwrap_or_default(),
+        None => p.extensions.clone(),
+    });
+    for extension in &buttons {
+        actions = actions.child(extension_button(extension, shown));
+    }
     if popups.last().is_some() {
         actions = actions.child(button("Close sign-in", "outline", false, || {
             with(|p| p.popups.pop());
@@ -97,6 +116,7 @@ fn view() -> Vec<Node> {
             let state = WebState::from_event(event);
             let changed = with(|p| {
                 (p.can_go_back, p.can_go_forward) = (state.can_go_back, state.can_go_forward);
+                p.extensions = state.extensions.clone();
                 std::mem::replace(&mut p.title, state.title.clone()) != state.title
             });
             if let Some(signed_in) = signed_in_seen(&state) {
@@ -107,24 +127,72 @@ fn view() -> Vec<Node> {
             }
         })
         .on("onPopup", |event| popup_opened(WebPopup::from_event(event)));
-    match command {
-        Some(("reload", token)) => web = web.prop("command", web_reload(false, token)),
-        Some((action, token)) => web = web.prop("command", web_command(action, None, token)),
-        None => {}
+    // The artifact's last command, whichever came last of a move and an extension's click: their tokens only grow.
+    let extension_click = clicked.as_ref().filter(|(of, _, _)| of.is_none()).map(|(_, id, token)| (id.as_str(), *token));
+    match (command, extension_click) {
+        (_, Some((id, token))) if command.is_none_or(|(_, last)| token > last) => web = web.prop("command", web_extension_action(id, token)),
+        (Some(("reload", token)), _) => web = web.prop("command", web_reload(false, token)),
+        (Some((action, token)), _) => web = web.prop("command", web_command(action, None, token)),
+        (None, _) => {}
     }
     if !popups.is_empty() {
         web = web.prop("hidden", true);
     }
-    let shown = popups.last().copied();
     let mut body = vec![web];
     body.extend(popups.iter().map(|&id| {
-        let mut popup = web_view(&format!("popup-{id}")).prop("popup", id).prop("fill", true).on("onClose", move |_| with(|p| p.popups.retain(|&open| open != id)));
+        let mut popup = web_view(&format!("popup-{id}"))
+            .prop("popup", id)
+            .prop("fill", true)
+            .on("onState", move |event| {
+                let buttons = WebState::from_event(event).extensions;
+                with(|p| match p.popup_extensions.iter_mut().find(|(of, _)| *of == id) {
+                    Some((_, was)) => *was = buttons,
+                    None => p.popup_extensions.push((id, buttons)),
+                });
+            })
+            .on("onClose", move |_| {
+                with(|p| {
+                    p.popups.retain(|&open| open != id);
+                    p.popup_extensions.retain(|(of, _)| *of != id);
+                })
+            });
+        if let Some((_, extension, token)) = clicked.as_ref().filter(|(of, _, _)| *of == Some(id)) {
+            popup = popup.prop("command", web_extension_action(extension, *token));
+        }
         if Some(id) != shown {
             popup = popup.prop("hidden", true);
         }
         popup
     }));
     vec![ui::page(toolbar_titled(title_with_context(name, &email), Some(actions)), body)]
+}
+
+/// A button of an extension the Browser lends for the page of `view` (a sign-in window, or none for the artifact), as the
+/// Browser draws it: its icon, or its name's first letter, and its badge beside it. Clicked, its popup opens over the page,
+/// where it can fill a sign-in.
+fn extension_button(extension: &ExtensionButton, view: Option<u64>) -> Node {
+    let label = if extension.label.is_empty() { &extension.name } else { &extension.label };
+    let glyph = match &extension.icon {
+        Some(icon) => image(icon, &extension.name, 16, 16).prop("radius", 0),
+        None => text(extension.name.chars().next().map(|first| first.to_uppercase().to_string()).unwrap_or_default()).prop("weight", "medium"),
+    };
+    let id = extension.id.clone();
+    let button = Node::new("Button")
+        .prop("variant", "ghost")
+        .prop("label", label.as_str())
+        .prop("title", label.as_str())
+        .on("onClick", move |_| {
+            with(|p| {
+                p.sent += 1;
+                p.clicked = Some((view, id.clone(), p.sent));
+            })
+        })
+        .disabled(!extension.enabled)
+        .key(format!("extension-{}", extension.id));
+    match extension.badge.as_str() {
+        "" => button.prop("size", "icon-sm").child(glyph),
+        said => button.prop("size", "sm").child(row().prop("gap", "s").prop("align", "center").child(glyph).child(badge(said, Some("info")))),
+    }
 }
 
 /// Sends the web view `action` (back, forward or reload) once.
@@ -200,6 +268,60 @@ mod tests {
             node["children"].as_array()?.iter().find_map(|child| find(child, label))
         }
         find(&tree, label).unwrap_or_else(|| panic!("no {label} in {shown}"))
+    }
+
+    /// The web view named `name` in `tree`.
+    fn web_view_named(tree: &Value, name: &str) -> Option<Value> {
+        if tree["type"] == "WebView" && tree["props"]["name"] == name {
+            return Some(tree.clone());
+        }
+        tree.as_array().map(|all| all.iter().collect::<Vec<_>>()).unwrap_or_else(|| tree["children"].as_array().map(|all| all.iter().collect()).unwrap_or_default()).into_iter().find_map(|child| web_view_named(child, name))
+    }
+
+    fn bitwarden(badge: &str) -> Value {
+        json!({ "id": "vault", "name": "Bitwarden Password Manager", "label": "Bitwarden", "icon": "ext-btn-vault", "badge": badge, "enabled": true })
+    }
+
+    #[test]
+    fn the_browsers_extensions_show_in_the_toolbar_and_a_click_opens_one_over_what_shows() {
+        with(|p| *p = Page { ready: true, url: Some("https://claude.ai/artifact/abc".into()), ..Page::default() });
+        let (tree, handlers) = wings_plugin::ui::export(view());
+                assert!(!tree.to_string().contains("Bitwarden"), "no button before the page says it has one");
+        // The artifact's page tells its extensions' buttons with its state.
+        let artifact = web_view_named(&tree, "artifact").unwrap();
+        let state = json!({ "url": "https://claude.ai/login", "title": "Claude", "engine": "chromium", "extensions": [bitwarden("1")] });
+        assert!(handlers.call(artifact["props"]["onState"].as_str().unwrap(), &state));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let shown = tree[0].to_string();
+        let button = button_props(&shown, "Bitwarden");
+        assert_eq!((button["title"].as_str(), button["size"].as_str()), (Some("Bitwarden"), Some("sm")), "with its badge");
+        assert!(shown.contains(r#""src":"ext-btn-vault""#) && shown.contains(r#""text":"1""#), "{shown}");
+        // A click sends the artifact's web view the command that clicks it, once.
+        assert!(handlers.call(button["onClick"].as_str().unwrap(), &Value::Null));
+        let tree = wings_plugin::ui::export(view()).0;
+        assert_eq!(web_view_named(&tree, "artifact").unwrap()["props"]["command"], web_extension_action("vault", 1));
+        // Back after it is the artifact's next command.
+        go("back");
+        let tree = wings_plugin::ui::export(view()).0;
+        assert_eq!(web_view_named(&tree, "artifact").unwrap()["props"]["command"]["action"], "back");
+
+        // A Google sign-in window over it: its own buttons show, and a click goes to it, where Bitwarden fills it.
+        with(|p| p.popups.push(7));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+                let popup = web_view_named(&tree, "popup-7").unwrap();
+        let state = json!({ "url": "https://accounts.google.com/signin", "title": "Sign in", "engine": "chromium", "extensions": [bitwarden("")] });
+        assert!(handlers.call(popup["props"]["onState"].as_str().unwrap(), &state));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let button = button_props(&tree[0].to_string(), "Bitwarden");
+        assert_eq!(button["size"], "icon-sm", "the sign-in window's, with no badge");
+        assert!(handlers.call(button["onClick"].as_str().unwrap(), &Value::Null));
+        let tree = wings_plugin::ui::export(view()).0;
+        assert_eq!(web_view_named(&tree, "popup-7").unwrap()["props"]["command"], web_extension_action("vault", 3));
+        assert_eq!(web_view_named(&tree, "artifact").unwrap()["props"]["command"]["action"], "back", "not the artifact's");
+        // Closed, its buttons go and the artifact's show again.
+        assert!(handlers.call(web_view_named(&tree, "popup-7").unwrap()["props"]["onClose"].as_str().unwrap(), &Value::Null));
+        assert!(with(|p| p.popup_extensions.is_empty()));
+        assert_eq!(button_props(&wings_plugin::ui::export(view()).0[0].to_string(), "Bitwarden")["size"], "sm");
     }
 
     #[test]

@@ -2768,8 +2768,26 @@ esac"##,
         let page = page.canonicalize().expect("the claude-chat artifact page is built, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
         let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
+        // The Browser's password manager lent to the artifact's page, with a count on its button: its icon drawn here,
+        // never taken from an extension on this Mac.
+        let vault = image::RgbaImage::from_fn(32, 32, |x, y| {
+            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+            match (dx.abs() < 13.0 && dy.abs() < 13.0, dx * dx + dy * dy < 25.0) {
+                (true, true) => image::Rgba([255, 255, 255, 255]),
+                (true, false) => image::Rgba([23, 93, 220, 255]),
+                _ => image::Rgba([0, 0, 0, 0]),
+            }
+        });
+        let mut png = Vec::new();
+        vault.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        wings_native::page::images::register_bytes("claude-chat", "ext-shot-vault", png).unwrap();
+        let lent = json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "title": "Q3 review deck", "engine": "chromium", "extensions": [
+            { "id": "18f2a9c0b1", "name": "Bitwarden Password Manager", "label": "Bitwarden", "icon": "ext-shot-vault", "badge": "2", "enabled": true },
+        ] });
+        let work = json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "account": { "name": "work" } });
         for (state, args, expected) in [
-            ("loaded", json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "account": { "name": "work" } }), "me@work.example.com"),
+            ("loaded", work.clone(), "me@work.example.com"),
+            ("extensions", work, "me@work.example.com"),
             ("error", json!({ "url": "https://example.com/not-an-artifact" }), "isn't a claude.ai artifact"),
         ] {
             for width in [1000.0, 640.0] {
@@ -2782,6 +2800,12 @@ esac"##,
                 while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
                     assert!(Instant::now() < deadline, "page did not show {expected:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
                     wait(&mut cx, window, Duration::from_millis(20));
+                }
+                if state == "extensions" {
+                    while !handle.read_with(&cx, |view, _| view.tell_web_state("artifact", &lent)).unwrap() {
+                        assert!(Instant::now() < deadline, "the artifact page has no web view");
+                        wait(&mut cx, window, Duration::from_millis(20));
+                    }
                 }
                 wait(&mut cx, window, Duration::from_millis(300));
                 save(&mut cx, window, out.join(format!("claude-chat-artifact-{state}-{width}.png")));
