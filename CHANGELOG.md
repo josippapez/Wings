@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.169 · 2026-12-04
+
+- **Wings no longer crashes over and over after you open a claude.ai artifact**: once an artifact tab had loaded the Browser's extensions, the next start crashed as soon as a web page opened, and kept doing so.
+
 ## 0.2.168 · 2026-12-04
 
 - **Zoom the whole window**: Cmd-= and Cmd-- zoom everything in the window from 50% to 200%, web pages included, and Cmd-0 puts it back. The terminal font moved to Cmd-Option-= and Cmd-Option--, and the Browser zooms a page on the same Cmd-Option keys (Browser 0.10.3).

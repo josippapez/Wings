@@ -546,6 +546,10 @@ pub fn switches(piped: bool) -> Vec<String> {
         // also turns the on-device AI setting's default on (`ShouldEnableOnDeviceAiByDefault`); the override still
         // installs no model.
         "optimization-guide-manifest-override=/dev/null",
+        // Chrome starts in Local State's last used profile, which the calls about extensions name (`pin_name`) and a
+        // window activated moves: left on a plugin's partition, the next run started there, `Default` was never
+        // loaded, and the first extension loaded in it crashed Chromium, and Wings with it, at every start.
+        "profile-directory=Default",
     ]
     .map(String::from)
     .to_vec();
@@ -804,6 +808,13 @@ mod tests {
         }
         assert!(!super::switches(false).iter().any(|switch| switch == "remote-debugging-pipe"));
         assert!(!switches.iter().any(|switch| switch.contains("no-sandbox")), "the sandbox stays on");
+    }
+
+    /// Chromium starts in `Default`, where the starting profile's data is (`homes`), whatever profile it used last: a
+    /// partition left as its last used one made the next run start there and crash loading an extension in `Default`.
+    #[test]
+    fn chromium_starts_in_default_whatever_profile_it_used_last() {
+        assert!(super::switches(false).iter().any(|switch| switch == "profile-directory=Default"));
     }
 
     /// Nothing of Chromium's own phones home, no window it opens by itself draws over Wings, and only a debug build
