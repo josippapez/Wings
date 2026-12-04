@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.168 · 2026-12-04
+
+- **Zoom the whole window**: Cmd-= and Cmd-- zoom everything in the window from 50% to 200%, web pages included, and Cmd-0 puts it back. The terminal font moved to Cmd-Option-= and Cmd-Option--, and the Browser zooms a page on the same Cmd-Option keys (Browser 0.10.3).
+- **Usage pills show whether a limit will run out before it resets** (Claude chat 0.79.0, HUD 0.11.0): amber when you're on course to use about 90% by the reset, red when you'll hit it first. Pointing at a pill says it in words.
+- **Bitwarden and the Browser's other extensions work in claude.ai artifacts** (Claude chat 0.78.0): the artifact tab borrows the Browser's extensions, so you can sign in with your password manager. Claude chat asks once for the new permission.
+- **A reopened chat keeps its model and effort**: resuming a chat comes back on the model and effort last picked in it, and a new chat starts on the last ones you picked.
+- **Pages and Settings rise in** instead of jumping.
+
 ## 0.2.167 · 2026-12-04
 
 - **Things come in and go out instead of jumping**: panes, tabs, toasts, plugin dialogs and sidebar rows fade and rise in, and fade out where they were. Dragged rows and tabs slide the others out of the way. Reduce motion keeps only the fades.
