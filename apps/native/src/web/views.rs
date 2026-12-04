@@ -273,6 +273,26 @@ pub struct Overlaid {
     pub dimmed: bool,
 }
 
+impl Overlaid {
+    /// As the view's AppKit frame has it, at the window's `zoom`.
+    fn in_points(&self, zoom: f32) -> Self {
+        let holes = self
+            .holes
+            .iter()
+            .map(|hole| Hole {
+                at: crate::ui::zoom::scale_bounds(hole.at, zoom),
+                corners: hole.corners.map(|corner| corner * zoom),
+            })
+            .collect();
+        Self { holes, dimmed: self.dimmed }
+    }
+}
+
+thread_local! {
+    /// The zoom each window's engines' views were last placed at.
+    static PLACED_AT: RefCell<HashMap<gpui::WindowId, f32>> = RefCell::new(HashMap::new());
+}
+
 /// How round an overlay's corners are when it doesn't say, as a menu's (`ui::menu`).
 const ROUND: f32 = 8.0;
 
@@ -641,6 +661,10 @@ pub fn place(window: &Window, _: &App) {
     blocking.extend(backdrops.iter().copied());
     // Dropped after the borrow, as a view that ends may call back.
     let mut ended = Vec::new();
+    // The engines' views are AppKit's, placed in the window's real points: a zoom step places each again, where it is.
+    let zoom = crate::ui::zoom::of(window);
+    let rezoomed = PLACED_AT.with_borrow_mut(|placed| placed.insert(id, zoom).unwrap_or(1.0) != zoom);
+    let points = |bounds| crate::ui::zoom::to_points(bounds, zoom);
     VIEWS.with_borrow_mut(|views| {
         // Where each page's shown web view is, or was last while its Wings tab is in the background: a hidden one of its
         // page has that size.
@@ -693,8 +717,8 @@ pub fn place(window: &Window, _: &App) {
                 let Some(native) = &mut entry.native else { continue };
                 let kept = entry.live.then_some(frame);
                 if let Some(frame) = kept {
-                    if entry.kept != kept {
-                        native.keep_live(window, frame);
+                    if entry.kept != kept || rezoomed {
+                        native.keep_live(window, points(frame));
                     }
                 } else if fresh || entry.shown.is_some() || entry.kept.is_some() {
                     native.place(window, None);
@@ -734,16 +758,16 @@ pub fn place(window: &Window, _: &App) {
             }
             let over = over.unwrap_or_default();
             if let Some(native) = &mut entry.native
-                && over != entry.over
+                && (over != entry.over || rezoomed)
             {
-                entry.cuts = native.overlaid(&over);
+                entry.cuts = native.overlaid(&over.in_points(zoom));
                 entry.over = over;
             }
             let at = at.filter(|at| entry.cuts || !blocking.iter().any(|cover| cover.intersects(at)));
-            if (entry.shown != at || entry.kept.is_some())
+            if (entry.shown != at || entry.kept.is_some() || rezoomed)
                 && let Some(native) = &mut entry.native
             {
-                native.place(window, at);
+                native.place(window, at.map(points));
                 entry.shown = at;
                 entry.kept = None;
             }

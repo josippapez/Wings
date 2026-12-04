@@ -96,8 +96,17 @@ fn run() -> Result<(), String> {
     {
         eprintln!("Couldn't copy the desktop app's global shortcut: {error}");
     }
-    gpui_platform::application()
-        .with_assets(Assets)
+    // The window opens at the zoom it was left at (`ui::zoom`).
+    if let Some(zoom) = config.state.as_deref().and_then(|state| saved::load_settings(state).zoom) {
+        wings_native::ui::zoom::start_at(zoom);
+    }
+    #[cfg(target_os = "macos")]
+    let app = gpui::Application::with_platform(wings_native::ui::zoom::ZoomPlatform::wrap(
+        gpui_platform::current_platform(false),
+    ));
+    #[cfg(not(target_os = "macos"))]
+    let app = gpui_platform::application();
+    app.with_assets(Assets)
         .run(move |cx: &mut App| {
             wings_native::fonts::load(cx);
             actions::bind(cx);
@@ -135,7 +144,7 @@ fn run() -> Result<(), String> {
                     } else {
                         WindowBackgroundAppearance::Blurred
                     },
-                    window_min_size: Some(size(px(640.0), px(320.0))),
+                    window_min_size: Some(ui::zoom::laid_out_min()),
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| Workspace::new(config, window, cx)),

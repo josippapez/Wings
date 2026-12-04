@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = ["ui"]
-ui = ["dep:gpui", "dep:gpui_platform", "dep:image", "dep:objc2-metal", "dep:objc2-core-video", "dep:objc2-av-foundation", "dep:objc2-core-media", "dep:objc2-core-foundation", "dep:objc2-quartz-core", "dep:objc2-core-graphics", "dep:wings-terminal", "dep:wings-agents", "dep:async-channel", "dep:sysinfo", "dep:unicode-segmentation", "dep:chrono", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-web-kit", "dep:objc2-core-services", "dep:block2", "dep:dispatch2", "dep:global-hotkey", "dep:wings-chromium", "dep:cef", "dep:raw-window-handle", "dep:syntect", "dep:two-face", "dep:merman"]
+ui = ["dep:gpui", "dep:gpui_platform", "dep:image", "dep:objc2-metal", "dep:objc2-core-video", "dep:objc2-av-foundation", "dep:objc2-core-media", "dep:objc2-core-foundation", "dep:objc2-quartz-core", "dep:objc2-core-graphics", "dep:wings-terminal", "dep:wings-agents", "dep:async-channel", "dep:sysinfo", "dep:unicode-segmentation", "dep:chrono", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-web-kit", "dep:objc2-core-services", "dep:block2", "dep:dispatch2", "dep:global-hotkey", "dep:wings-chromium", "dep:cef", "dep:raw-window-handle", "dep:syntect", "dep:two-face", "dep:merman", "dep:accesskit", "dep:futures"]
 # Headless GPUI windows for tests that send keys and mouse events through the real view.
 test-support = ["ui", "gpui/test-support", "gpui_platform/test-support"]
 # The build that replaces the desktop app: `Wings.app` on the desktop's data folder (`src/data_dir.rs`), made by
@@ -133,6 +133,10 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = ["s
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"], optional = true }
 # The window's AppKit view, for the desktop's vibrancy under the glass. gpui-pre already builds this version.
 raw-window-handle = { version = "0.6.2", optional = true }
+# The whole window's zoom (`ui/zoom/platform.rs`) passes GPUI's windows' calls on: these are in their signatures, the
+# versions gpui-pre already builds.
+accesskit = { version = "0.24.0", optional = true }
+futures = { version = "0.3.34", optional = true }
 # The global shortcut, the version the desktop's tauri-plugin-global-shortcut uses: Carbon's RegisterEventHotKey.
 global-hotkey = { version = "=0.8.0", optional = true }
 # The Browser's opt-in Chromium engine (`web/chromium/`): CEF's bindings and C++ wrapper, which load the framework

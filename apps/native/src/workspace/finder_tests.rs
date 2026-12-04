@@ -243,7 +243,8 @@ fn the_palette_lists_the_commands_with_their_keys_and_none_the_native_app_lacks(
         assert_eq!(shortcut("New Tab"), keys("⌘T", "Ctrl+Shift+T"));
         assert_eq!(shortcut("Split Down"), keys("⇧⌘D", "Ctrl+Shift+Alt+D"));
         assert_eq!(shortcut("Focus Pane Left"), keys("⌥⌘←", "Ctrl+Shift+Alt+←"));
-        assert_eq!(shortcut("Increase Font Size"), keys("⌘+", "Ctrl+Shift++"));
+        assert_eq!(shortcut("Increase Font Size"), keys("⌥⌘+", "Ctrl+Shift+Alt++"));
+        assert_eq!(shortcut("Zoom In"), keys("⌘+", "Ctrl+Shift++"));
         assert_eq!(shortcut("Settings"), keys("⌘,", "Ctrl+,"));
         assert_eq!(shortcut("Close Tab"), None);
         assert_eq!(shortcut("Quick Terminal"), keys("⌃`", "Ctrl+`"));

@@ -762,3 +762,31 @@ fn a_view_that_hears_no_windows_or_downloads_gets_none() {
     let tell = tells.borrow()[0].clone();
     assert!(!tell.popups() && !tell.downloads());
 }
+
+/// A web view is an AppKit view, placed in the window's real points: zoomed, it is placed again at its place times the
+/// zoom, so it still lines up with the page that leaves its place.
+#[test]
+fn a_web_page_is_placed_again_in_the_zoomed_windows_points() {
+    let data = Data::temp();
+    install(&data, "browser", json!({ "webView": true }), false);
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    let (did, _) = record(id);
+    window.update(|w, window, cx| assert!(w.open_plugin_view("browser", "web", None, window, cx)));
+    until(&app, &mut window, "the web page was never made", |_| !did.borrow().is_empty());
+    settle(&app, &mut window);
+    let placed = |did: &[Did]| {
+        did.iter().rev().find_map(|did| match did {
+            Did::Placed(Some(at)) => Some(*at),
+            _ => None,
+        })
+    };
+    let at = placed(&did.borrow()).expect("shown at its place");
+    let before = did.borrow().len();
+    // The test window keeps its size, so the page leaves the same place, in points 1.1 times as large.
+    press(&mut window, "=");
+    settle(&app, &mut window);
+    assert_eq!(crate::ui::zoom::level(), 1.1);
+    let zoomed = placed(&did.borrow()[before..]).expect("placed again for the zoom");
+    assert_eq!(zoomed, crate::ui::zoom::scale_bounds(at, 1.1));
+}

@@ -672,6 +672,15 @@ impl Workspace {
         if let Some(size) = settings.font_size {
             cx.set_global(TerminalFont(size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)));
         }
+        if let Some(zoom) = settings.zoom {
+            ui::zoom::set(zoom, cx);
+        }
+        // A step of the window's zoom, from any window, is saved and said for a moment.
+        cx.observe_global::<ui::zoom::Zoom>(|this, cx| {
+            this.save(cx);
+            this.show_zoom(cx);
+        })
+        .detach();
         this.sidebar = settings.sidebar_open.unwrap_or(true);
         this.start_sidebar(&settings, window, cx);
         this.refresh_recent(true, cx);
@@ -894,7 +903,7 @@ impl Workspace {
         }
         // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
         tabs.extend(highlight);
-        self.title_bar(tabs, cx)
+        self.title_bar(tabs, window, cx)
     }
 
     /// The project bar and the active tab's content under it, drawn as a piece of its own (`parts`).
@@ -1229,7 +1238,7 @@ impl Render for Workspace {
             ui::forget_piece(window.window_handle().window_id(), "sidebar");
         }
         let right = self.right_panel(window.viewport_size().width, window.window_handle().window_id(), cx);
-        let notices = self.notices_layer(cx);
+        let notices = self.notices_layer(window, cx);
         let (under, over) = self.layers(window, cx);
         // The dialog or sheet of a page with terminals draws after their layer (`PageView::over_terminals`): what the window
         // draws over the page then draws after that, in the same order.
@@ -1454,7 +1463,7 @@ impl Render for Workspace {
             .children(self.parts.as_ref().map(|parts| parts.spinners.clone()))
             .children(self.readout_layer(cx).into_iter().map(lift))
             .children(under.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
-            .children(notices.map(|layer| lift(ui::cover(layer).into_any_element())))
+            .children(notices.map(lift))
             .children(over.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
             .child(lift(self.plugin_drop_layer(cx)))
             .child(deferred(crate::ui::tooltip_exit()).with_priority(10))

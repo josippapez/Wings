@@ -620,27 +620,74 @@ fn font_size_steps_within_the_desktop_range_and_comes_back_after_a_relaunch() {
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("workspace.json");
     let size = |window: &TestAppWindow<Workspace>| window.read(|_, cx| font_size(cx));
+    // With Option: the terminals' font, not the window's zoom.
     {
         let (_app, mut window) = open_with(Some(file.clone()));
         assert_eq!(size(&window), 13.0);
-        press(&mut window, "=");
+        press(&mut window, "alt-=");
         assert_eq!(size(&window), 14.0);
+        assert_eq!(crate::ui::zoom::level(), 1.0, "the window keeps its zoom");
         for _ in 0..10 {
-            press(&mut window, "-");
+            press(&mut window, "alt--");
         }
         assert_eq!(size(&window), 9.0);
-        press(&mut window, "0");
+        press(&mut window, "alt-0");
         assert_eq!(size(&window), 13.0);
         for _ in 0..20 {
-            press(&mut window, "=");
+            press(&mut window, "alt-=");
         }
         assert_eq!(size(&window), 24.0);
-        press(&mut window, "0");
-        press(&mut window, "=");
-        press(&mut window, "=");
+        press(&mut window, "alt-0");
+        press(&mut window, "alt-=");
+        press(&mut window, "alt-=");
+        assert_eq!(crate::ui::zoom::level(), 1.0);
     }
     let (_app, window) = open_with(Some(file));
     assert_eq!(size(&window), 15.0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The browser's keys zoom the whole window through its levels and leave the terminals' font as it is; the zoom is said
+/// for a moment, and comes back after a relaunch.
+#[test]
+fn the_zoom_keys_zoom_the_whole_window_say_it_and_it_comes_back_after_a_relaunch() {
+    use crate::ui::zoom::level;
+    let dir = std::env::temp_dir().join(format!("wings-native-zoom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("workspace.json");
+    let toast = |window: &TestAppWindow<Workspace>| window.read(|w, _| w.exits.toasts.zoom_shown());
+    {
+        let (app, mut window) = open_with(Some(file.clone()));
+        let font = window.read(|_, cx| font_size(cx));
+        assert_eq!(level(), 1.0);
+        press(&mut window, "=");
+        assert_eq!(level(), 1.1);
+        assert_eq!(toast(&window), Some(110));
+        press(&mut window, "+");
+        assert_eq!(level(), 1.25);
+        press(&mut window, "-");
+        press(&mut window, "-");
+        press(&mut window, "-");
+        assert_eq!(level(), 0.9);
+        assert_eq!(toast(&window), Some(90), "one toast, its number changing");
+        press(&mut window, "0");
+        assert_eq!(level(), 1.0);
+        for _ in 0..12 {
+            press(&mut window, "=");
+        }
+        assert_eq!(level(), 2.0, "never above 200%");
+        assert_eq!(window.read(|_, cx| font_size(cx)), font, "the terminals' font is their own");
+        app.advance_clock(std::time::Duration::from_secs(2));
+        app.run_until_parked();
+        assert_eq!(toast(&window), None, "the toast goes away");
+        press(&mut window, "-");
+        press(&mut window, "-");
+        assert_eq!(level(), 1.5);
+    }
+    crate::ui::zoom::start_at(1.0);
+    let (_app, _window) = open_with(Some(file.clone()));
+    assert_eq!(level(), 1.5, "the zoom it was left at");
+    assert_eq!(crate::saved::load_settings(&file).zoom, Some(1.5));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

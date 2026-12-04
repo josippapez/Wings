@@ -113,9 +113,9 @@ fn the_font_keys_size_a_pages_own_text_while_it_has_the_keyboard_and_the_termina
     let data = Data::temp();
     let (app, mut window) = open_keyed(&data, true);
     let (bigger, smaller, reset) = if cfg!(target_os = "macos") {
-        ("cmd-=", "cmd--", "cmd-0")
+        ("cmd-alt-=", "cmd-alt--", "cmd-alt-0")
     } else {
-        ("ctrl-shift-=", "ctrl-shift--", "ctrl-shift-0")
+        ("ctrl-shift-alt-=", "ctrl-shift-alt--", "ctrl-shift-alt-0")
     };
     for key in [bigger, smaller, reset] {
         window.simulate_keystroke(key);
@@ -144,7 +144,7 @@ fn the_font_keys_size_a_pages_own_text_while_it_has_the_keyboard_and_the_termina
 fn a_page_that_does_not_size_its_text_leaves_the_font_keys_to_the_terminals() {
     let data = Data::temp();
     let (_app, mut window) = open_keyed(&data, false);
-    window.simulate_keystroke(if cfg!(target_os = "macos") { "cmd-=" } else { "ctrl-shift-=" });
+    window.simulate_keystroke(if cfg!(target_os = "macos") { "cmd-alt-=" } else { "ctrl-shift-alt-=" });
     assert_eq!(window.read(|_, cx| font_size(cx)), 14.0);
 }
 

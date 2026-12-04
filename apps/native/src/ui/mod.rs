@@ -50,6 +50,7 @@ mod spinner_host;
 mod status_dot;
 mod switch;
 mod tooltip;
+pub mod zoom;
 
 pub use backdrop::{BackdropLayer, backdrop_slot, window_glass};
 #[cfg(test)]

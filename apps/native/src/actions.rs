@@ -38,6 +38,9 @@ actions!(
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
+        ZoomIn,
+        ZoomOut,
+        ActualSize,
         OpenSettings,
         CheckForUpdates,
         TogglePalette,
@@ -103,11 +106,17 @@ pub fn bind(cx: &mut App) {
         terminal_key("cmd-f", "ctrl-shift-f", Find),
         terminal_key("cmd-c", "ctrl-shift-c", Copy),
         terminal_key("cmd-v", "ctrl-shift-v", Paste),
-        // The desktop's "+" is the = key, with or without Shift. The first binding is the one the palette shows.
-        key("cmd-+", "ctrl-shift-+", IncreaseFontSize),
-        key("cmd-=", "ctrl-shift-=", IncreaseFontSize),
-        key("cmd--", "ctrl-shift--", DecreaseFontSize),
-        key("cmd-0", "ctrl-shift-0", ResetFontSize),
+        // The whole window zooms with a browser's keys. "+" is the = key, with or without Shift. The first binding is the
+        // one the palette shows.
+        key("cmd-+", "ctrl-shift-+", ZoomIn),
+        key("cmd-=", "ctrl-shift-=", ZoomIn),
+        key("cmd--", "ctrl-shift--", ZoomOut),
+        key("cmd-0", "ctrl-shift-0", ActualSize),
+        // With Option, only the text of what you look at: the terminals' font, or a page that sizes its own text.
+        key("cmd-alt-+", "ctrl-shift-alt-+", IncreaseFontSize),
+        key("cmd-alt-=", "ctrl-shift-alt-=", IncreaseFontSize),
+        key("cmd-alt--", "ctrl-shift-alt--", DecreaseFontSize),
+        key("cmd-alt-0", "ctrl-shift-alt-0", ResetFontSize),
         key("cmd-b", "ctrl-shift-b", ToggleSidebar),
         // Plain Ctrl elsewhere, as in the desktop app: no shell uses Ctrl-comma.
         key("cmd-,", "ctrl-,", OpenSettings),
@@ -162,6 +171,10 @@ pub fn bind(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    // In any window, Settings and dialogs too: every window zooms together.
+    cx.on_action(|_: &ZoomIn, cx| crate::ui::zoom::step(1, cx));
+    cx.on_action(|_: &ZoomOut, cx| crate::ui::zoom::step(-1, cx));
+    cx.on_action(|_: &ActualSize, cx| crate::ui::zoom::step(0, cx));
 }
 
 /// The desktop app's menus, less what the native app doesn't have yet.
@@ -221,6 +234,10 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Command Palette", TogglePalette),
         MenuItem::action("Past Sessions", OpenHistory),
         MenuItem::action("Quick Terminal", ToggleQuickTerminal),
+        MenuItem::separator(),
+        MenuItem::action("Zoom In", ZoomIn),
+        MenuItem::action("Zoom Out", ZoomOut),
+        MenuItem::action("Actual Size", ActualSize),
         MenuItem::separator(),
         MenuItem::action("Increase Font Size", IncreaseFontSize),
         MenuItem::action("Decrease Font Size", DecreaseFontSize),

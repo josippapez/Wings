@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    AnyElement, Context, FontWeight, Role, SharedString, Task, div, prelude::*, px, rgb,
+    AnyElement, Context, FontWeight, Role, SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -28,6 +28,8 @@ pub(super) enum Toast {
         title: SharedString,
         body: SharedString,
     },
+    /// The zoom a step just asked for, in percent.
+    Zoom(u32),
 }
 
 impl Toast {
@@ -37,6 +39,7 @@ impl Toast {
             Toast::Update { .. } => (0, 0),
             Toast::Plugin(notice) => (1, notice.review.slot()),
             Toast::Notice { id, .. } => (2, *id),
+            Toast::Zoom(_) => (3, 0),
         }
     }
 }
@@ -51,7 +54,20 @@ pub(super) struct Toasts {
     count: Cell<u64>,
     /// The toasts drawn, in the order they stack, and the exit of those put away.
     shown: RefCell<Vec<Shown>>,
+    /// The zoom a step just went to, shown until its timer puts it away.
+    zoom: RefCell<Option<(u32, Task<()>)>>,
 }
+
+#[cfg(test)]
+impl Toasts {
+    /// The zoom the toast says, while it shows.
+    pub(super) fn zoom_shown(&self) -> Option<u32> {
+        self.zoom.borrow().as_ref().map(|(percent, _)| *percent)
+    }
+}
+
+/// How long the zoom shows after a step: long enough to read, short enough for the next step to replace.
+const ZOOM_SHOWN: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Workspace {
     /// The toasts drawn now, each coming in or on its way out. A toast put away is kept for its exit, and one that
@@ -66,6 +82,7 @@ impl Workspace {
                 title: notice.title.clone(),
                 body: notice.body.clone(),
             }))
+            .chain(self.exits.toasts.zoom.borrow().as_ref().map(|(percent, _)| Toast::Zoom(*percent)))
             .collect::<Vec<_>>();
         let toasts = &self.exits.toasts;
         let mut shown = toasts.shown.borrow_mut();
@@ -105,37 +122,52 @@ impl Workspace {
             .collect()
     }
 
-    /// Notifications the system couldn't show, at the bottom right. A click puts one away.
-    pub(super) fn notices_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Notifications the system couldn't show, at the bottom right, as an overlay (`ui::cover`). A click puts one away.
+    pub(super) fn notices_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toasts = self.toasts_now(cx);
         if toasts.is_empty() {
             return None;
         }
-        Some(
-            div()
-                .absolute()
-                .right(px(16.0))
-                // The padding is room for a toast rising in, which the scroll box would clip.
-                .bottom(px(8.0))
-                .pb(px(8.0))
-                .w(px(320.0))
-                .max_h(gpui::relative(0.9))
-                .id("notification-stack")
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(toasts.into_iter().map(|(toast, phase)| {
-                    let (group, id) = toast.key();
-                    let card = match &toast {
-                        Toast::Update { version, notes } => self.update_toast(version, notes, cx),
-                        Toast::Plugin(notice) => self.plugin_update_notice(notice, cx),
-                        Toast::Notice { id, title, body } => self.notice_card(*id, title, body, cx),
-                    };
-                    motion::toast(group, id, phase, card)
-                }))
-                .into_any_element(),
-        )
+        // The zoom alone takes no click: a web page under it stays, as under a tooltip, rather than hiding at every step.
+        let passive = toasts.iter().all(|(toast, _)| matches!(toast, Toast::Zoom(_)));
+        let stack = div()
+            .absolute()
+            .right(px(16.0))
+            // The padding is room for a toast rising in, which the scroll box would clip.
+            .bottom(px(8.0))
+            .pb(px(8.0))
+            .w(px(320.0))
+            .max_h(gpui::relative(0.9))
+            .id("notification-stack")
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .children(toasts.into_iter().map(|(toast, phase)| {
+                let (group, id) = toast.key();
+                let card = match &toast {
+                    Toast::Update { version, notes } => self.update_toast(version, notes, cx),
+                    Toast::Plugin(notice) => self.plugin_update_notice(notice, cx),
+                    Toast::Notice { id, title, body } => self.notice_card(*id, title, body, cx),
+                    Toast::Zoom(asked) => zoom_card(*asked, crate::ui::zoom::percent(crate::ui::zoom::of(window))),
+                };
+                motion::toast(group, id, phase, card)
+            }));
+        Some(if passive { crate::ui::passive_cover(stack).into_any_element() } else { crate::ui::cover(stack).into_any_element() })
+    }
+
+    /// Says the zoom a step went to, for a moment: the steps' toast stays put, its number changing.
+    pub(super) fn show_zoom(&mut self, cx: &mut Context<Self>) {
+        let percent = crate::ui::zoom::percent(crate::ui::zoom::level());
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ZOOM_SHOWN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.exits.toasts.zoom.take();
+                cx.notify_workspace();
+            });
+        });
+        self.exits.toasts.zoom.replace(Some((percent, timer)));
+        cx.notify_workspace();
     }
 
     fn notice_card(
@@ -175,6 +207,30 @@ impl Workspace {
             })
             .into_any_element()
     }
+}
+
+/// The zoom the window draws at, and the one asked for when the window is too small for it (`ui::zoom::fits`).
+fn zoom_card(asked: u32, shown: u32) -> AnyElement {
+    let title = SharedString::from(format!("Zoom {shown}%"));
+    let short = (shown < asked).then(|| SharedString::from(format!("{asked}% needs a larger window")));
+    div()
+        .id("zoom-toast")
+        .role(Role::Status)
+        .aria_label(match &short {
+            Some(short) => SharedString::from(format!("{title}, {short}")),
+            None => title.clone(),
+        })
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(rgba(theme::hairline_strong()))
+        .bg(rgba(theme::popover()))
+        .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .children(short.map(|short| div().text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child(short)))
+        .into_any_element()
 }
 
 #[cfg(feature = "test-support")]

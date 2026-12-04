@@ -529,9 +529,9 @@ impl TerminalView {
         self.runtime.process.process_id()
     }
 
-    /// The grid the shell was last given, as columns and rows, for tests that count its resizes.
-    #[cfg(all(test, feature = "test-support"))]
-    pub(crate) fn grid(&self) -> (usize, usize) {
+    /// The grid the shell was last given, as columns and rows, for tests and screenshots that count its resizes.
+    #[cfg(feature = "test-support")]
+    pub fn grid(&self) -> (usize, usize) {
         (self.snapshot.cols, self.snapshot.rows)
     }
 

@@ -172,7 +172,7 @@ impl Drop for Viewer {
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_focus = self.refresh_focus.clone().tab_stop(!self.refreshing);
         #[cfg(feature = "test-support")]
         self.rendered_rows.set(0);
@@ -227,7 +227,7 @@ impl Render for Viewer {
                     } else if docked {
                         16.0
                     } else {
-                        ui::TRAFFIC_LIGHTS
+                        ui::zoom::traffic_lights(window)
                     }))
                     .border_b_1()
                     .border_color(rgba(ui::HAIRLINE))

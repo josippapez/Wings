@@ -178,6 +178,8 @@ pub(crate) struct Host {
     under: Retained<CALayer>,
     gpu: Gpu,
     slots: HashMap<SharedString, Layers>,
+    /// Its window, whose zoom places the backdrops (`ui::zoom::of_id`).
+    window: gpui::WindowId,
 }
 
 impl Host {
@@ -203,25 +205,27 @@ impl Host {
         // Right under GPUI's view, so over the vibrancy under it; GPUI's view, over all of it, takes the pointer.
         content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(gpui));
         let under = slots_layer(&root);
-        Ok(Self { view, under, gpu, slots: HashMap::new() })
+        Ok(Self { view, under, gpu, slots: HashMap::new(), window: window.window_handle().window_id() })
     }
 }
 
 impl Present for Host {
     fn show(&mut self, slot: &SharedString, placed: &Placed, drawing: Option<&Drawing>) -> Result<(), String> {
         let layers = self.slots.entry(slot.clone()).or_insert_with(|| Layers::new(&self.gpu.device, &self.under));
-        let frame = rect(placed.frame);
+        // In the window's real points, and its display's own pixels a point, at any zoom (`ui::zoom`).
+        let zoom = super::zoom::of_id(self.window);
+        let frame = rect(super::zoom::to_points(placed.frame, zoom));
         unanimated(|| {
             layers.clip.setFrame(frame);
-            layers.clip.setCornerRadius(f64::from(placed.radius));
-            layers.clip.setContentsScale(f64::from(placed.scale));
+            layers.clip.setCornerRadius(f64::from(placed.radius * zoom));
+            layers.clip.setContentsScale(f64::from(placed.scale / zoom));
             layers.clip.setHidden(!placed.visible);
             match drawing {
                 Some(Drawing::Cells { cell, cols, rows, .. }) => {
                     // SAFETY: A static string Core Animation defines.
                     layers.metal.setMagnificationFilter(unsafe { kCAFilterNearest });
                     // From the slot's top left corner, a whole cell wide and tall each: the clip cuts the last ones.
-                    let size = CGSize::new(f64::from(*cols as f32 * cell), f64::from(*rows as f32 * cell));
+                    let size = CGSize::new(f64::from(*cols as f32 * cell * zoom), f64::from(*rows as f32 * cell * zoom));
                     layers.metal.setFrame(CGRect::new(CGPoint::ZERO, size));
                     layers.metal.setDrawableSize(CGSize::new(f64::from(*cols), f64::from(*rows)));
                     layers.cells = true;

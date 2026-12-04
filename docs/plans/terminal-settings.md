@@ -4,7 +4,7 @@ Settings most native terminals have and Wings doesn't yet. They go in Settings (
 
 ## Already in Wings
 
-- Font size, with the zoom shortcuts.
+- Font size, with Cmd-Option-+, Cmd-Option-- and Cmd-Option-0 (Cmd-+, Cmd-- and Cmd-0 zoom the whole window).
 - Use Option as Meta: off, left, right or both. Default left.
 - Shift-Return sends Meta Return. Default on.
 - Font family, line height (1.0 to 1.6), cursor style, blink and inactive style, scrollback (1k to 100k, with the memory cost and the history drop said next to it), copy on select (on mouse-up) and minimum contrast (off, 4.5, 7). Font weight and letter spacing are not exposed yet.

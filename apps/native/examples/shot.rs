@@ -20,12 +20,15 @@ mod parity;
 mod plugin_pages;
 #[path = "shot/plugins.rs"]
 mod plugins;
+#[path = "shot/zoom_scenes.rs"]
+mod zoom_scenes;
 use chrome_scenes::*;
 use diffs::*;
 use launch_scenes::*;
 use parity::*;
 use plugin_pages::*;
 use plugins::*;
+use zoom_scenes::*;
 
 use std::{
     path::{Path, PathBuf},
@@ -354,8 +357,9 @@ fn scenes() {
     let data = Data::temp();
     data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
     config.plugins = Some(data.paths());
+    // Zoomed as the app's windows are (`ui::zoom`), at 100% unless a scene zooms.
     let mut cx = VisualTestAppContext::with_asset_source(
-        gpui_platform::current_platform(false),
+        wings_native::ui::zoom::ZoomPlatform::wrap(gpui_platform::current_platform(false)),
         std::sync::Arc::new(Assets),
     );
     cx.update(actions::bind);
@@ -556,6 +560,10 @@ fn scenes() {
     // `-- <out-dir> toast-motion` renders notices coming in and going out, partway and settled.
     if std::env::args().nth(2).as_deref() == Some("toast-motion") {
         return toast_motion(&mut cx, &config, &out);
+    }
+    // `-- <out-dir> zoom` renders the window with a page and Settings at 80%, 100%, 150% and 200%, and measures a step.
+    if std::env::args().nth(2).as_deref() == Some("zoom") {
+        return zoom(&mut cx, &config, &out);
     }
     // `-- <out-dir> themes` renders the window and Settings, Appearance in each theme, and with the glass off.
     if std::env::args().nth(2).as_deref() == Some("themes") {

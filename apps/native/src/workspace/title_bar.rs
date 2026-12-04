@@ -33,7 +33,7 @@ struct NewPage {
 }
 
 impl Workspace {
-    pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, width) = (self.docked(), self.side.width);
         let (back, forward) = (self.can_navigate(true), self.can_navigate(false));
         let (offset, max) = (self.tab_scroll.offset(), self.tab_scroll.max_offset());
@@ -64,7 +64,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(4.0))
-                        .pl(px(ui::TRAFFIC_LIGHTS))
+                        .pl(px(ui::zoom::traffic_lights(window)))
                         .when(sidebar, |left| left.w(px(width + 12.0)))
                         .when(!sidebar, |left| left.pr(px(4.0)))
                         .child(

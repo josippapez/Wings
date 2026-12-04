@@ -9189,6 +9189,7 @@ dependencies = [
 name = "wings-native"
 version = "0.2.167"
 dependencies = [
+ "accesskit",
  "async-channel",
  "base64 0.22.1",
  "block2 0.6.2",
@@ -9197,6 +9198,7 @@ dependencies = [
  "diffy",
  "dispatch2",
  "flate2",
+ "futures",
  "global-hotkey",
  "gpui-pre",
  "gpui-pre-platform",

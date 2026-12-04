@@ -19,7 +19,7 @@ use crate::{
         IncreaseFontSize, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenHistory,
         OpenProjectInEditor, OpenSettings, PaletteFirst, PaletteLast, PaletteNext, PalettePrevious,
         PreviousTab, ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleQuickTerminal,
-        TogglePerformanceReadout, ToggleSidebar, ZoomPane, SidebarProjects, SidebarSessions,
+        TogglePerformanceReadout, ToggleSidebar, ZoomPane, ZoomIn, ZoomOut, ActualSize, SidebarProjects, SidebarSessions,
     },
     agents::{self, AgentState},
     icons::{Icon, icon},
@@ -333,6 +333,9 @@ impl Workspace {
                 Rc::new(ToggleQuickTerminal),
                 self.prefs.quick_terminal,
             ),
+            ("Zoom In", "View", Rc::new(ZoomIn), true),
+            ("Zoom Out", "View", Rc::new(ZoomOut), true),
+            ("Actual Size", "View", Rc::new(ActualSize), true),
             (
                 "Increase Font Size",
                 "View",

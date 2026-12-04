@@ -131,6 +131,8 @@ pub(crate) struct Host {
     /// What the spinners' layers are in (`slots_layer`), in GPUI's view's layer.
     spinners: Retained<CALayer>,
     layers: HashMap<Key, Layers>,
+    /// Its window, whose zoom places the spinners (`ui::zoom::of_id`).
+    window: gpui::WindowId,
 }
 
 impl Host {
@@ -146,14 +148,22 @@ impl Host {
         // with its Metal layer, as it sets the window up.
         let root: Option<Retained<CALayer>> = unsafe { msg_send![gpui, layer] };
         let root = root.ok_or("GPUI's view has no layer")?;
-        Ok(Self { spinners: slots_layer(&root), layers: HashMap::new() })
+        Ok(Self { spinners: slots_layer(&root), layers: HashMap::new(), window: window.window_handle().window_id() })
     }
 }
 
 impl Present for Host {
     fn place(&mut self, key: &Key, placed: &Placed, phase: f64) {
         let spinners = &self.spinners;
-        self.layers.entry(key.clone()).or_insert_with(|| Layers::new(spinners)).place(placed, phase);
+        // In the window's real points, and its display's own pixels a point, at any zoom (`ui::zoom`).
+        let zoom = super::zoom::of_id(self.window);
+        let placed = Placed {
+            bounds: super::zoom::to_points(placed.bounds, zoom),
+            clip: super::zoom::to_points(placed.clip, zoom),
+            scale: placed.scale / zoom,
+            ..*placed
+        };
+        self.layers.entry(key.clone()).or_insert_with(|| Layers::new(spinners)).place(&placed, phase);
     }
 
     fn remove(&mut self, key: &Key) {

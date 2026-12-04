@@ -793,6 +793,11 @@ impl Native for WebPage {
             let (w, h) = (f64::from(f32::from(frame.size.width)), f64::from(f32::from(frame.size.height)));
             let y = if content.isFlipped() { y } else { height - y - h };
             self.view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
+            // The page zooms with the window (`ui::zoom`), its CSS pixels as large as the window's points.
+            let zoom = f64::from(crate::ui::zoom::of(window));
+            if self.view.pageZoom() != zoom {
+                self.view.setPageZoom(zoom);
+            }
         }
         // The page that comes on screen is the one in front, to the extensions.
         if self.view.isHidden()
