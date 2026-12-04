@@ -43,15 +43,33 @@ pub const SIGN_IN: &str = "https://claude.ai/login";
 /// claude.ai's start page, which Settings' Open claude.ai shows for an account that is signed in.
 pub const HOME: &str = "https://claude.ai/";
 
-/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`), the sign-in page or the
-/// start page.
+/// The claude.ai page the `artifact` view may show for `href`: an artifact (`artifact_link`), the sign-in page, the
+/// start page, or the page that signs Claude Code in (`authorize_link`).
 pub fn claude_page(href: &str) -> Option<String> {
     match href.trim() {
         SIGN_IN | "https://www.claude.ai/login" => return Some(SIGN_IN.to_owned()),
         HOME | "https://www.claude.ai/" => return Some(HOME.to_owned()),
         _ => {}
     }
-    artifact_link(href)
+    artifact_link(href).or_else(|| authorize_link(href))
+}
+
+/// `href` if it is the page `claude auth login` opens to sign Claude Code in: claude.com's or claude.ai's authorize page,
+/// which sends you back to the sign-in's own address on this Mac (`http://localhost:<port>/callback`). None for any other.
+pub fn authorize_link(href: &str) -> Option<String> {
+    let href = href.trim();
+    let query = ["https://claude.com/cai/oauth/authorize?", "https://claude.ai/oauth/authorize?"].iter().find_map(|page| href.strip_prefix(page))?;
+    query.split('&').any(|pair| pair.starts_with("redirect_uri=http%3A%2F%2Flocalhost%3A")).then(|| href.to_owned())
+}
+
+/// Opens the page `claude auth login` opened (`authorize_link`) in the `artifact` view beside this tab, under `account`
+/// (`{ "name": ... }`): claude.ai is signed in there as that account, so signing Claude Code in takes one click. Any other
+/// link goes to the system browser, as Claude Code would have sent it.
+pub fn open_authorize(href: &str, account: Value) {
+    match authorize_link(href) {
+        Some(url) => in_chromium(move || drop(host::open_new_tab_beside("artifact", &json!({ "url": url, "account": account })))),
+        None => host::open_url(href),
+    }
 }
 
 /// Opens `href` in the `artifact` view beside this tab if it is an artifact link, under `account` (`{ "name": ... }` as
@@ -244,6 +262,24 @@ mod tests {
         assert_eq!(claude_page("https://claude.ai/artifact/abc").as_deref(), Some("https://claude.ai/artifact/abc"));
         for href in ["https://claude.ai", "https://claude.ai/new", "https://claude.ai/?next=https://evil.example", "https://claude.ai/login?next=https://evil.example", "https://example.com/login"] {
             assert_eq!(claude_page(href), None, "{href}");
+        }
+    }
+
+    /// The page `claude auth login` opens, as Claude Code 2.1.336 opened it, shows in the tab; an authorize page that sends you
+    /// anywhere but the sign-in on this Mac doesn't.
+    #[test]
+    fn the_artifact_tab_shows_the_page_that_signs_claude_code_in() {
+        let opened = "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A63714%2Fcallback&scope=user%3Ainference&code_challenge=abc&code_challenge_method=S256&state=xyz";
+        assert_eq!(claude_page(opened).as_deref(), Some(opened));
+        let on_claude_ai = opened.replace("https://claude.com/cai/", "https://claude.ai/");
+        assert_eq!(authorize_link(&on_claude_ai), Some(on_claude_ai.clone()));
+        for href in [
+            opened.replace("localhost%3A63714", "evil.example"),
+            opened.replace("redirect_uri=http%3A%2F%2Flocalhost", "redirect_uri=https%3A%2F%2Fevil.example%2F%3Fhttp%3A%2F%2Flocalhost"),
+            opened.replace("https://claude.com/cai/", "https://evil.example/cai/"),
+            "https://claude.com/cai/oauth/authorize".to_owned(),
+        ] {
+            assert_eq!(claude_page(&href), None, "{href}");
         }
     }
 

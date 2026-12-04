@@ -3256,6 +3256,25 @@ fn pills_under_a_floating_card_sit_outside_its_backdrop() {
     assert!(pill.top() >= under.bottom(), "the pill is below the backdrop: {pill:?} {under:?}");
 }
 
+/// A stack with `floatTop` sits over the top of a scroll area beside it and takes no room of its own: the scroll starts
+/// where it does, so what scrolls runs under it. The chat's usage pills under its panel took a strip of their own in a
+/// small window, which nothing scrolled under.
+#[test]
+fn a_stack_that_floats_at_the_top_sits_over_the_scroll_beside_it() {
+    let source = fake::page("page", |_| {
+        let pill = |id: usize, label: &str| json!({ "id": id, "type": "Card", "props": { "variant": "pill" }, "children": [text_node(id + 1, label)] });
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Stack", "props": { "fill": true }, "children": [
+            { "id": 2, "type": "Scroll", "children": [{ "id": 3, "type": "Stack", "children": [pill(20, "First message")] }] },
+            { "id": 4, "type": "Stack", "props": { "floatTop": true }, "children": [pill(10, "Context 20%")] }] }] })
+    });
+    let (app, mut window) = open_narrow(source, 900.0);
+    settle(&app, &mut window, shows("Context 20%"));
+    window.draw();
+    let floating = crate::ui::spot_at("page-pill-10").expect("the floating pill is drawn");
+    let first = crate::ui::spot_at("page-pill-20").expect("the scroll's pill is drawn");
+    assert_eq!((floating.top(), floating.left()), (first.top(), first.left()), "over the scroll's first row: {floating:?} {first:?}");
+}
+
 /// A floating pane with `onClose` has the keyboard, and Escape in it sends `onClose`.
 #[test]
 fn escape_in_a_floating_pane_sends_its_on_close() {

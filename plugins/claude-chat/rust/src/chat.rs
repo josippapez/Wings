@@ -357,7 +357,7 @@ fn picked_json(picked: &Option<Option<String>>) -> Value {
 }
 
 /// The account a link opens under, as `picked_json` gives it: the one picked for this tab, else the one the chat runs under.
-fn link_account(c: &Chat) -> Value {
+pub(crate) fn link_account(c: &Chat) -> Value {
     match (&c.picked, current_account(c)) {
         (Some(_), _) => picked_json(&c.picked),
         (None, Some(name)) => json!({ "name": name }),

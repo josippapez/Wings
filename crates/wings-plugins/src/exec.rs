@@ -95,14 +95,93 @@ pub(crate) fn allowing_entry(entries: &[String], program: &str, args: &[String])
 
 /// Runs a command the manifest allows. No shell, so arguments can't smuggle in commands.
 pub fn exec(plugin: &Plugin, program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration, on_line: Option<OnLine>) -> Result<ExecResult, String> {
-    exec_under(plugin, program, args, cwd, timeout, on_line, None)
+    exec_under(plugin, program, args, cwd, timeout, on_line, None, None)
 }
 
 /// `exec` with `CLAUDE_CONFIG_DIR` set to `config_dir`, the Claude Code account a command runs under. The host picks it
-/// from an account it knows; a plugin never names the folder.
-pub fn exec_under(plugin: &Plugin, program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration, on_line: Option<OnLine>, config_dir: Option<&Path>) -> Result<ExecResult, String> {
+/// from an account it knows; a plugin never names the folder. With `on_link`, a link the program opens in a browser goes
+/// to `on_link` instead (`Links`).
+#[allow(clippy::too_many_arguments)]
+pub fn exec_under(
+    plugin: &Plugin,
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+    on_line: Option<OnLine>,
+    config_dir: Option<&Path>,
+    on_link: Option<OnLine>,
+) -> Result<ExecResult, String> {
     exec_check(plugin, program, args, cwd)?;
-    run(program, args, cwd, timeout, on_line, config_dir)
+    run_with(program, args, cwd, timeout, on_line, config_dir, on_link)
+}
+
+/// Where a program opens a link in a browser while `on_link` is listening: `BROWSER` names a script that writes the link to
+/// a pipe, which a thread reads and hands to `on_link`. Claude Code's sign-in opens its page this way, so the plugin can show
+/// it under the account it signs in instead of in the system browser.
+struct Links {
+    dir: PathBuf,
+    /// The pipe's other end, which says the program is done with an empty line.
+    stop: std::fs::File,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Links {
+    fn start(on_link: OnLine) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("wings-links-{}-{at}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        // Only this user can reach the pipe or change the script.
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        match Self::listen_in(&dir, on_link) {
+            Ok((stop, reader)) => Ok(Links { dir, stop, reader: Some(reader) }),
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(error)
+            }
+        }
+    }
+
+    /// Makes the pipe and the script in `dir`, and the thread that reads the pipe.
+    fn listen_in(dir: &Path, on_link: OnLine) -> std::io::Result<(std::fs::File, JoinHandle<()>)> {
+        use std::os::unix::fs::PermissionsExt;
+        let pipe = dir.join("links");
+        if !Command::new("/usr/bin/mkfifo").arg("-m").arg("600").arg(&pipe).status()?.success() {
+            return Err(std::io::Error::other("mkfifo failed"));
+        }
+        let script = dir.join("open");
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$1\" > \"${0%/*}/links\"\n")?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+        // Open to read and write, so opening waits for no writer and the script's write never waits for a reader.
+        let read = std::fs::OpenOptions::new().read(true).write(true).open(&pipe)?;
+        let stop = read.try_clone()?;
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(read).lines() {
+                match line {
+                    Ok(line) if !line.is_empty() => on_link(&line),
+                    _ => break,
+                }
+            }
+        });
+        Ok((stop, reader))
+    }
+
+    fn script(&self) -> PathBuf {
+        self.dir.join("open")
+    }
+}
+
+impl Drop for Links {
+    /// Hands on the links the program opened before it ended, then removes the pipe and the script.
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.stop.write_all(b"\n");
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// Everything `exec` checks before it runs a command in `cwd`.
@@ -146,9 +225,19 @@ pub(crate) fn args_check(plugin: &Plugin, program: &str, args: &[String], cwd: O
 
 /// Runs a program once its arguments have been checked.
 pub(crate) fn run(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration, on_line: Option<OnLine>, config_dir: Option<&Path>) -> Result<ExecResult, String> {
+    run_with(program, args, cwd, timeout, on_line, config_dir, None)
+}
+
+/// `run`, with the links the program opens going to `on_link` (`Links`).
+fn run_with(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration, on_line: Option<OnLine>, config_dir: Option<&Path>, on_link: Option<OnLine>) -> Result<ExecResult, String> {
     let mut cmd = command(program, args, cwd)?;
     if let Some(dir) = config_dir {
         cmd.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    // Dropped as this returns, which hands on the last links before the answer goes.
+    let links = on_link.map(Links::start).transpose().map_err(|error| format!("couldn't catch the links {program} opens: {error}"))?;
+    if let Some(links) = &links {
+        cmd.env("BROWSER", links.script());
     }
     cmd.stdin(Stdio::null());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -339,7 +428,7 @@ mod tests {
     fn a_command_runs_under_the_account_folder_the_host_gives_it() {
         let p = plugin(Path::new("/tmp"), &["printenv CLAUDE_CONFIG_DIR"], &[]);
         let args = vec!["CLAUDE_CONFIG_DIR".to_string()];
-        let out = exec_under(&p, "printenv", &args, None, EXEC_TIMEOUT, None, Some(Path::new("/accounts/work"))).unwrap();
+        let out = exec_under(&p, "printenv", &args, None, EXEC_TIMEOUT, None, Some(Path::new("/accounts/work")), None).unwrap();
         assert_eq!(out.stdout, "/accounts/work\n");
     }
 
@@ -432,6 +521,23 @@ mod tests {
         got.sort();
         assert_eq!(got, ["err", "out"]);
         assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("out\n", "err\n"));
+    }
+
+    /// A link the program opens in a browser goes to `on_link`, all of them before the answer, and not to the system browser:
+    /// Claude Code's sign-in opened its page in the system browser, signed in as whoever was there.
+    #[test]
+    fn exec_hands_the_links_a_program_opens_to_on_link() {
+        let p = plugin(Path::new("/tmp"), &["sh"], &[]);
+        let links = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = links.clone();
+        let on_link: OnLine = Arc::new(move |l| sink.lock().unwrap().push(l.to_string()));
+        let script = "\"$BROWSER\" 'https://claude.com/a?x=1&y=2'; \"$BROWSER\" https://claude.com/b; printf %s \"$BROWSER\"";
+        let out = exec_under(&p, "sh", &["-c".into(), script.into()], None, EXEC_TIMEOUT, None, None, Some(on_link)).unwrap();
+        assert_eq!(out.code, Some(0), "{}", out.stderr);
+        assert_eq!(*links.lock().unwrap(), ["https://claude.com/a?x=1&y=2", "https://claude.com/b"]);
+        // The pipe and the script are gone once the program is.
+        let browser = Path::new(&out.stdout);
+        assert!(browser.ends_with("open") && !browser.parent().unwrap().exists(), "{}", out.stdout);
     }
 
     #[test]

@@ -486,20 +486,23 @@ fn a_message_your_click_armed_goes_once_its_time_has_come_without_another_click(
     let said = "Your limit has reset. Continue.";
     let message = |text: &str| json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "uuid": "u1" }).to_string();
     let usage = "{\"type\":\"control_request\",\"request_id\":\"usage-1\",\"request\":{\"subtype\":\"get_usage\"}}";
+    // A chat asks for the context window with every message it sends (Claude chat 0.67.1): without it here, every
+    // continue at a reset was refused.
+    let context = "{\"type\":\"control_request\",\"request_id\":\"context-1\",\"request\":{\"subtype\":\"get_context_usage\"}}";
     let refused = Err("A page can write to a program only right after you click or type in it".to_owned());
     // Arming needs your click.
     assert_eq!(caller.call("processArm", json!({ "token": "chat", "text": said, "at": now - 1_000.0 })), refused);
     // Armed for later: not yet.
     assert_eq!(caller.call_after_click("processArm", json!({ "token": "chat", "text": said, "at": now + 3_600_000.0 })), Ok(Value::Null));
     assert_eq!(caller.call("processWrite", json!({ "token": "chat", "text": format!("{}\n", message(said)) })), refused);
-    // Armed for now: the same message goes, with the read of the usage after it, and only once.
+    // Armed for now: the same message goes, with the reads of the usage and the context after it, and only once.
     assert_eq!(caller.call_after_click("processArm", json!({ "token": "chat", "text": said, "at": now - 1_000.0 })), Ok(Value::Null));
     // Arming what is armed already, as a page back after an update does, needs no click.
     assert_eq!(caller.call("processArm", json!({ "token": "chat", "text": said, "at": now - 1_000.0 })), Ok(Value::Null));
     assert_eq!(caller.call("processWrite", json!({ "token": "chat", "text": format!("{}\n", message("Something else")) })), refused);
-    caller.send("processWrite", json!({ "token": "chat", "text": format!("{}\n{usage}\n", message(said)) }));
-    let (lines, answers) = hear(&caller, 3);
-    assert_eq!((lines.len(), answers), (2, vec![Ok(Value::Null)]));
+    caller.send("processWrite", json!({ "token": "chat", "text": format!("{}\n{usage}\n{context}\n", message(said)) }));
+    let (lines, answers) = hear(&caller, 4);
+    assert_eq!((lines.len(), answers), (3, vec![Ok(Value::Null)]));
     assert_eq!(caller.call("processWrite", json!({ "token": "chat", "text": format!("{}\n", message(said)) })), refused, "once");
     // Taking it back needs no click.
     assert_eq!(caller.call_after_click("processArm", json!({ "token": "chat", "text": said, "at": now - 1_000.0 })), Ok(Value::Null));

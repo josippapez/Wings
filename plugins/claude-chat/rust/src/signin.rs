@@ -57,11 +57,14 @@ fn sign_in(renewing: bool, done: impl FnOnce() + 'static) {
             return None;
         }
         c.signin = SignIn { busy: true, error: None, renewing, renewed: c.signin.renewed };
-        Some((chat::account(c, c.session.id.as_deref()), c.cwd.clone()))
+        Some((chat::account(c, c.session.id.as_deref()), c.cwd.clone(), chat::link_account(c)))
     });
-    let Some((account, cwd)) = started else { return };
+    let Some((account, cwd, opens_under)) = started else { return };
     task::spawn(async move {
-        let result = match host::exec_as(&account, &cwd, "claude", &["auth", "login"], Some(WAIT_MS)).await {
+        // Claude Code's sign-in page opens in a tab beside the chat, signed in to claude.ai as the chat's account, not in the
+        // system browser, signed in as whoever is there.
+        let open = move |link: &str| crate::artifact::open_authorize(link, opens_under.clone());
+        let result = match host::exec_as_opening(&account, &cwd, "claude", &["auth", "login"], Some(WAIT_MS), open).await {
             Ok(out) if out["code"] == 0 => Ok(()),
             Ok(out) => Err(last_line(&out).unwrap_or_else(|| "Claude Code didn't finish signing in".into())),
             Err(error) => Err(error),
@@ -221,6 +224,25 @@ mod tests {
         assert_eq!(ran[0]["cwd"], "/work/shop");
         assert!(asked(&calls, "processWrite").is_empty(), "Claude Code would answer that /login isn't available here");
         assert!(with(|c| c.draft.is_empty()));
+    }
+
+    /// The sign-in asks Wings for the page Claude Code opens, which opens beside the chat under the chat's account, where
+    /// claude.ai is signed in as it: in the system browser it was signed in as whoever was there.
+    #[test]
+    fn the_sign_in_page_opens_beside_the_chat_under_its_account() {
+        let calls = wings(0);
+        refused();
+        start();
+        wings_plugin::task::block_on(async {});
+        assert_eq!(logins(&calls)[0]["links"], true);
+        let page = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A63714%2Fcallback&state=xyz";
+        crate::artifact::open_authorize(page, with(|c| chat::link_account(c)));
+        wings_plugin::task::block_on(async {});
+        let opened = asked(&calls, "openView");
+        assert_eq!((opened.len(), opened[0]["id"].clone(), opened[0]["args"].clone()), (1, json!("artifact"), json!({ "url": page, "account": { "name": "work" } })), "{opened:?}");
+        // Any other link goes where Claude Code would have sent it.
+        crate::artifact::open_authorize("https://example.com/", json!(null));
+        assert_eq!(asked(&calls, "openUrl"), [json!({ "url": "https://example.com/" })]);
     }
 
     #[test]

@@ -81,8 +81,9 @@ pub(crate) fn column_of(c: &Chat) -> u32 {
 pub(crate) struct Layout {
     /// Under this width the panel floats over the conversation (`collapseBelow`).
     pub side_below: u32,
-    /// The width of the column the conversation is set in beside the panel keeps clear (`insetColumn`).
-    pub inset_column: u32,
+    /// The width of the column the conversation is set in beside the panel keeps clear (`insetColumn`). None sets it in by the
+    /// panel's whole width, so the column is centred in the room the panel leaves.
+    pub inset_column: Option<u32>,
     /// From this width the conversation is set in beside the open panel (`insetBelow`).
     pub inset_below: u32,
     /// Whether the conversation is set in beside the open panel at any width it has room (the panel floats over a column that
@@ -99,14 +100,15 @@ pub(crate) fn layout(width: Width, left: bool, rail: bool) -> Layout {
     let column = width.column();
     let beside = column + 16;
     match (width, left) {
-        (Width::Full, _) => Layout { side_below: FULL_LEAST + SIDE, inset_column: beside, inset_below: FULL_LEAST + SIDE, always_in: true },
+        (Width::Full, _) => Layout { side_below: FULL_LEAST + SIDE, inset_column: Some(beside), inset_below: FULL_LEAST + SIDE, always_in: true },
         // Beside the left panel the right one has no room on both sides of a centred column, but it needs one side only: the
-        // conversation is set in from it, by enough to leave the prompt rail its room beside the column once the tab holds that too
-        // (up to the panel's width, so a tab without it keeps the column and loses the rail, not the left panel).
-        (_, true) => Layout { side_below: beside + LEFT, inset_column: beside + if rail { 2 * (64 + 28) } else { 0 }, inset_below: FULL_LEAST + SIDE, always_in: true },
+        // conversation is set in from it by the panel's whole width, which centres the column between the two panels. Set in
+        // only as far as the column needed, the column stayed centred in the room right of the left panel, under the right
+        // one's edge in a wide tab. A tab too narrow for the rail beside the column keeps the column and loses the rail.
+        (_, true) => Layout { side_below: beside + LEFT, inset_column: None, inset_below: FULL_LEAST + SIDE, always_in: true },
         _ => Layout {
             side_below: beside + 2 * LEFT,
-            inset_column: beside,
+            inset_column: Some(beside),
             inset_below: if rail { (beside + 2 * SIDE + column + 2 * (64 + 28) + 8) / 2 } else { FULL_LEAST + SIDE },
             always_in: false,
         },
@@ -191,7 +193,12 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
     let pilled = pill.is_some();
     // Where the open panel has no room beside the conversation, it sits above it in the flow, as tall as `INLINE_HEIGHT` at most.
     let inline = side_inline(c);
-    let conversation = stack().prop("fill", true).prop("gap", "none").maybe(pill).maybe((inline && !side(c).is_empty()).then(|| in_bar(c, side(c)).key("side-inline"))).children(marks).child(body).maybe(latest(c));
+    let (cards, pills) = if inline { side_parts(c) } else { (Vec::new(), None) };
+    // Its usage pills float over the conversation's top, which scrolls under them as it does under the panel beside it: in
+    // the flow, under the card, they took a strip of their own. The conversation's first child keeps their room at its top.
+    let pills = pills.map(|pills| stack().prop("floatTop", true).child(stack().prop("maxWidth", column_of(c)).child(pills)).key("side-pills"));
+    let body = stack().prop("fill", true).prop("gap", "none").child(body).maybe(pills).key("conversation");
+    let conversation = stack().prop("fill", true).prop("gap", "none").maybe(pill).maybe((!cards.is_empty()).then(|| in_bar(c, cards).key("side-inline"))).children(marks).child(body).maybe(latest(c));
     let conversation = crate::search::marked(c, conversation);
     // The session panel is a card on the right that the app leaves out of a narrow tab and that shows by default; only the
     // header's button puts it away and brings it back, also where it covers the conversation in a narrow tab. A panel left
@@ -207,7 +214,11 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
             .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), payload["inset"].as_bool().unwrap_or(false)));
         // An open panel in a narrow tab sets the conversation in beside it where there's room for both.
         let set_in = (c.narrow == Some(true) || layout.always_in) && side_shown(c) && !side_railed(c);
-        let split = if set_in { split.prop("insetBelow", layout.inset_below).prop("insetColumn", layout.inset_column) } else { split };
+        let split = match (set_in, layout.inset_column) {
+            (true, Some(column)) => split.prop("insetBelow", layout.inset_below).prop("insetColumn", column),
+            (true, None) => split.prop("insetBelow", layout.inset_below),
+            (false, _) => split,
+        };
         // Where the panel covers the conversation, in a narrow tab, the message box is under the split, not in it: the
         // panel ends above the box and scrolls when it is taller than that, so it never covers what you type, nor the
         // box's buttons. In a wide tab, or set in beside it, the panel sits beside the column and reaches down beside the box.
@@ -476,6 +487,20 @@ fn column(c: &Chat) -> Node {
     stack().prop("gap", "l").prop("maxWidth", column_of(c))
 }
 
+/// How much room the usage pills floating over the conversation's top take: their 26 points and a gap under them.
+const PILLS_ROOM: u32 = 34;
+
+/// The column's first child, empty, so the column's gap sits above the first message: the slim header has no room under it,
+/// and the scroll keeps none at its top, so the message touched the header. Where the usage pills float over the
+/// conversation's top (`chat_page`), it keeps their room, so the first message starts under them.
+fn top_of(c: &Chat) -> Node {
+    let top = stack().key("top");
+    match side_inline(c) && usage_row(c).is_some() {
+        true => top.prop("pt", PILLS_ROOM),
+        false => top,
+    }
+}
+
 /// The conversation, or what shows before it has any, with where each of your messages is among the children of its column,
 /// as (item, child), oldest first, and the column's last child.
 fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
@@ -495,7 +520,7 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
             }
         };
         // The same empty first child as the conversation has: its gap keeps a failure's banner clear of the header.
-        return (Node::new("Scroll").child(column(c).child(stack().key("top")).child(body)), Vec::new(), 0);
+        return (Node::new("Scroll").child(column(c).child(top_of(c)).child(body)), Vec::new(), 0);
     }
     let items = &c.session.items;
     let (end, newest) = (end_of(c), c.until.is_none());
@@ -517,9 +542,7 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
     blocks.reverse();
     // A fork says where it came from, at the top.
     let forked = c.forked_from.as_ref().map(|from| muted(format!("Forked from {}", truncate(from, 80))).prop("size", "small").key("forked"));
-    // An empty first child, so the column's gap sits above the first message: the slim header has no room under it, and
-    // the scroll keeps none at its top, so the message touched the header.
-    let top = stack().key("top");
+    let top = top_of(c);
     let lead = 1 + usize::from(forked.is_some());
     let prompts: Vec<(usize, usize)> = prompts.into_iter().rev().map(|(item, back)| (item, lead + built - 1 - back)).collect();
     crate::rail::place(placed.into_iter().map(|(start, end, back)| (start, end, lead + built - 1 - back)).collect());
@@ -1843,14 +1866,20 @@ fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
 /// how many things run in it. Nothing when there is nothing to say yet. The terminals Claude opened are docked beside the
 /// whole page instead (`dock_terminals`).
 fn side(c: &Chat) -> Vec<Node> {
+    let (cards, capsule) = side_parts(c);
+    cards.into_iter().chain(capsule).collect()
+}
+
+/// `side` as the panel's cards and the usage capsule under them, which float apart where the panel sits above the conversation.
+fn side_parts(c: &Chat) -> (Vec<Node>, Option<Node>) {
     let sections = side_sections_of(c, true, left_docked(c));
     if side_railed(c) {
-        return rail(c, sections.is_empty()).into_iter().collect();
+        return (rail(c, sections.is_empty()).into_iter().collect(), None);
     }
     // The usage capsule floats under the card, outside it, with a gap the pane's own gap makes.
     let capsule = usage_row(c);
     if sections.is_empty() {
-        return capsule.into_iter().collect();
+        return (Vec::new(), capsule);
     }
     let collapse = icon_button("Collapse the side panel", &icons::CHEVRON_RIGHT, || chat::set_side_rail(true)).tooltip("Collapse the side panel to a rail");
     let top = row().prop("align", "center").child(inset(muted("Session").prop("size", "small")).prop("grow", true)).child(collapse).key("side-collapse");
@@ -1861,7 +1890,7 @@ fn side(c: &Chat) -> Vec<Node> {
     } else {
         card().prop("variant", "raised").prop("scroll", true).child(body)
     };
-    [Some(summary), capsule].into_iter().flatten().collect()
+    (vec![summary], capsule)
 }
 
 /// The session panel's sections, which the chat draws in its own card and tells Wings' sidebar (`session_side.rs`): the

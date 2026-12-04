@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.170 · 2026-12-04
+
+- **Claude chat's Sign in opens beside the chat** (Claude chat 0.80.0): Claude Code's sign-in page opens in a tab next to the chat, signed in as that chat's claude.ai account, instead of in your default browser. Authorize there and the chat is signed in.
+- **"Continue when it resets" goes again**: since Claude chat 0.67.1 Wings refused every message that continued on its own, so the chat showed it sent and never went on.
+- **The chat sits in the middle** (Claude chat 0.80.0) of the space between the side panels when both are open.
+- **Usage pills float over the chat in a narrow window** (Claude chat 0.80.0), when the panel sits above the conversation, instead of taking a row of their own.
+
 ## 0.2.169 · 2026-12-04
 
 - **Wings no longer crashes over and over after you open a claude.ai artifact**: once an artifact tab had loaded the Browser's extensions, the next start crashed as soon as a web page opened, and kept doing so.

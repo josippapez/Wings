@@ -129,6 +129,10 @@ struct ExecRequest {
     /// Runs under a Claude Code account: see `account`.
     #[serde(default)]
     account: Option<AccountRequest>,
+    /// Send each link the program opens in a browser to the frame as `{ "link": url }`, instead of opening it. Each output
+    /// line then comes as a JSON string, so no line the program prints reads as a link.
+    #[serde(default)]
+    links: bool,
 }
 
 #[derive(Deserialize)]
@@ -710,9 +714,20 @@ impl Shared {
             timeout_ms: requested,
             stream,
             account,
+            links,
         } = request;
         let timeout = exec::exec_timeout(timeout_ms(requested)?);
-        let on_line = stream.then(|| -> exec::OnLine { reply.lines() });
+        let send = reply.lines();
+        let on_line = stream.then(|| -> exec::OnLine {
+            match links {
+                true => {
+                    let send = send.clone();
+                    Arc::new(move |line| send(&Value::from(line).to_string()))
+                }
+                false => send.clone(),
+            }
+        });
+        let on_link = links.then(|| -> exec::OnLine { Arc::new(move |link| send(&json!({ "link": link }).to_string())) });
         let any_repo = worktrees_call_in_any_repo(access.builtin, &program, &args);
         let cwd = exec_cwd(
             &program,
@@ -730,6 +745,7 @@ impl Shared {
             timeout,
             on_line,
             config_dir.as_deref(),
+            on_link,
         )?;
         to_json(&result)
     }

@@ -385,6 +385,24 @@ pub fn exec_as(account: &Account, cwd: &str, program: &str, args: &[&str], timeo
     call("exec", json!({ "program": program, "args": args, "cwd": cwd, "timeoutMs": timeout_ms, "stream": false, "account": account.0 }))
 }
 
+/// `exec_as` that hands `on_link` each link the program opens in a browser, which then doesn't open: Claude Code's sign-in
+/// page, say, for the plugin to show signed in as the account it signs in. An older Wings opens them in the system browser.
+/// Needs Wings 0.2.170.
+pub fn exec_as_opening(account: &Account, cwd: &str, program: &str, args: &[&str], timeout_ms: Option<u32>, on_link: impl Fn(&str) + 'static) -> Pending<Result<Value, String>> {
+    let id = next_id();
+    OUTPUTS.with(|outputs| {
+        outputs.borrow_mut().insert(
+            id,
+            Rc::new(move |sent: &Value| {
+                if let Some(link) = sent["link"].as_str() {
+                    on_link(link);
+                }
+            }),
+        )
+    });
+    call_as(id, "exec", json!({ "program": program, "args": args, "cwd": cwd, "timeoutMs": timeout_ms, "stream": false, "links": true, "account": account.0 }))
+}
+
 /// `wings.projects`: every project, each with its `id`, `path` and `name`.
 pub fn projects() -> Pending<Result<Value, String>> {
     call("projects", json!({}))
@@ -1245,6 +1263,21 @@ mod tests {
             }
         });
         calls
+    }
+
+    /// `exec_as_opening` asks Wings for the links the program opens, and hands each one Wings sends back to `on_link`; a
+    /// line that isn't a link (a printed line comes as a JSON string) is not one.
+    #[test]
+    fn an_exec_that_catches_links_hands_on_each_link() {
+        let calls = record(&[]);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let kept = opened.clone();
+        let id = NEXT.with(|next| *next.borrow());
+        drop(exec_as_opening(&Account::of_session(None), "/work", "claude", &["auth", "login"], Some(1000), move |link| kept.borrow_mut().push(link.to_owned())));
+        assert_eq!(calls.borrow()[0].1["links"], true);
+        deliver("output", id, r#"{"link":"https://claude.com/cai/oauth/authorize?x=1"}"#.into());
+        deliver("output", id, r#""{\"link\":\"https://elsewhere\"}""#.into());
+        assert_eq!(*opened.borrow(), ["https://claude.com/cai/oauth/authorize?x=1"]);
     }
 
     /// A subagent's transcript is read with its strings cut and the entries it asks for, in one call.

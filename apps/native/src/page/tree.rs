@@ -319,6 +319,9 @@ pub struct Stack {
     /// `floatBottom: true`: out of the flow, over the foot of its parent, centred, so a small control (a round "to the latest"
     /// button) sits over a scroll area without taking a row of its own.
     pub float_bottom: bool,
+    /// `floatTop: true`: out of the flow, over the top of its parent, as far in as a Bar's content, so a row (the chat's
+    /// usage pills under a panel above it) sits over a scroll area that runs under it.
+    pub float_top: bool,
     pub children: Vec<Node>,
 }
 
@@ -2290,6 +2293,7 @@ impl Walk {
                 quote: on("quote"),
                 pt: number(&props, "pt").filter(|pt| *pt > 0.0).map(|pt| pt.min(200.0) as f32),
                 float_bottom: on("floatBottom"),
+                float_top: on("floatTop"),
                 children: parts(children),
             }),
             "ListRow" => kit::list_row(id, children, handler("onClick"), title(&props)),

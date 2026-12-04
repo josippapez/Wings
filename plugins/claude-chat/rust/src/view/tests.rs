@@ -554,7 +554,7 @@ fn an_open_panel_in_a_narrow_tab_with_room_sets_the_conversation_in_beside_it() 
         c.inset = false;
         let no_room = split(&page(c));
         assert_eq!(no_room["props"]["insetBelow"], layout(Width::Reading, false, false).inset_below);
-        assert_eq!(no_room["props"]["insetColumn"], layout(Width::Reading, false, false).inset_column, "moved only as far as the column needs");
+        assert_eq!(no_room["props"]["insetColumn"], layout(Width::Reading, false, false).inset_column.unwrap(), "moved only as far as the column needs");
         assert!(!composer_in_start(&no_room), "with no room the box sits under the split");
         c.inset = true;
         assert!(composer_in_start(&split(&page(c))), "set in, the box moves with the conversation");
@@ -563,6 +563,39 @@ fn an_open_panel_in_a_narrow_tab_with_room_sets_the_conversation_in_beside_it() 
         c.narrow = Some(false);
         c.side_rail = None;
         assert!(split(&page(c))["props"].get("insetBelow").is_none(), "a wide tab has room already");
+    });
+}
+
+/// Where the open panel sits above the conversation in a small window, its usage pills float over the conversation's top,
+/// which scrolls under them as it does under the panel beside it, and the first message starts under them. In the flow,
+/// under the card, they took a strip of their own that nothing scrolled under.
+#[test]
+fn the_usage_pills_of_a_panel_above_the_conversation_float_over_its_top() {
+    fn find(node: &serde_json::Value, test: &dyn Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
+        if test(&node["props"]) {
+            return Some(node.clone());
+        }
+        node["children"].as_array()?.iter().find_map(|child| find(child, test))
+    }
+    chat::with(|c| {
+        c.state = State::Running;
+        c.side_in_wings = false;
+        c.side_open = true;
+        c.side_rail = Some(false);
+        c.narrow = Some(true);
+        c.inset = false;
+        c.session.edits.heard_counts(3, 2);
+        c.session.context = Some((20, 100));
+        c.session.live = "Reading the cart.".into();
+        let page = wings_plugin::ui::tree_json(chat_page(c));
+        let floating = find(&page, &|props| props["floatTop"] == true).expect("the pills float").to_string();
+        assert!(floating.contains("Context") && floating.contains("20%"), "{floating}");
+        assert!(find(&page, &|props| props["pt"] == PILLS_ROOM).is_some(), "the conversation keeps their room at its top");
+        // Beside the conversation, in a wide tab, they stay under the panel's card and the conversation keeps no room.
+        c.narrow = Some(false);
+        let page = wings_plugin::ui::tree_json(chat_page(c));
+        assert!(find(&page, &|props| props["floatTop"] == true).is_none());
+        assert!(find(&page, &|props| props["pt"] == PILLS_ROOM).is_none());
     });
 }
 
@@ -1646,15 +1679,17 @@ fn the_column_is_as_wide_as_the_setting_says_and_the_panels_are_told_what_room_i
     assert!(Width::of("full").column() > 3_000, "Full asks for more than any tab holds");
     // Reading and Wide float the panel over a centred column only where both sides have room, as today.
     let reading = layout(Width::Reading, false, false);
-    assert_eq!((reading.side_below, reading.inset_column, reading.always_in), (1480, 776, false));
+    assert_eq!((reading.side_below, reading.inset_column, reading.always_in), (1480, Some(776), false));
     assert_eq!(layout(Width::Wide, false, false).side_below, 1000 + 16 + 704);
     // Full sets the conversation in beside the open panel wherever there is room for both.
     let full = layout(Width::Full, false, false);
     assert!(full.always_in && full.side_below == full.inset_below);
     // The right panel beside the left needs one side's room only.
     assert_eq!(layout(Width::Reading, true, true).side_below, 776 + 352);
-    assert_eq!(layout(Width::Reading, true, true).inset_column, 776 + 184, "the rail's room either side of the column");
-    assert_eq!(layout(Width::Reading, true, false).inset_column, 776);
+    // Beside the left panel, the conversation is set in by the right panel's whole width, so the column is centred between the
+    // two: set in only as far as a column needed, it sat off to the right in a wide tab.
+    assert_eq!(layout(Width::Reading, true, true).inset_column, None);
+    assert_eq!(layout(Width::Wide, true, false).inset_column, None);
 }
 
 #[test]

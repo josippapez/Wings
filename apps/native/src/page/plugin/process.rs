@@ -588,7 +588,7 @@ impl Shared {
     }
 
     /// Whether `text` is only what a page may write to its program `token` without a click: Claude Code control requests
-    /// that draw what its plugins show (`ui_attach`, `ui_render`, `ui_panes`) or read the plan's usage (`get_usage`), or have it read its skills and plugins
+    /// that draw what its plugins show (`ui_attach`, `ui_render`, `ui_panes`) or read the plan's usage and the context window (`get_usage`, `get_context_usage`), or have it read its skills and plugins
     /// from disk again (`reload_skills`, `reload_plugins`, one every 10 s),
     /// answers to the reads and fills of the message box the program asked for (`asks`) and nobody answered yet, each in
     /// its ask's shape: `{ text, cursor }` for a read, `{ filled }` for a fill, and the one message your click armed
@@ -621,7 +621,7 @@ impl Shared {
                         reload_sent |= fits;
                         fits
                     }
-                    Some("control_request") => matches!(line["request"]["subtype"].as_str(), Some("ui_attach" | "ui_render" | "ui_panes" | "ui_pane_show" | "ui_pane_focus" | "interrupt" | "get_usage")),
+                    Some("control_request") => matches!(line["request"]["subtype"].as_str(), Some("ui_attach" | "ui_render" | "ui_panes" | "ui_pane_show" | "ui_pane_focus" | "interrupt" | "get_usage" | "get_context_usage")),
                     Some("user") => {
                         let fits = !sent_armed
                             && line["message"]["role"] == "user"

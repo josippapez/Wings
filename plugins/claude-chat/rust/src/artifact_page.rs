@@ -13,7 +13,7 @@ use wings_plugin::{
 };
 
 use crate::{
-    artifact::{account_key, claude_page, signed_in_by},
+    artifact::{HOME, account_key, authorize_link, claude_page, signed_in_by},
     prefs,
 };
 
@@ -64,7 +64,9 @@ async fn open() {
     let account = pick["account"]["name"].as_str().map(str::to_owned);
     let email = host::accounts().await.ok().and_then(|all| all.into_iter().find(|choice| choice.name == account)).and_then(|choice| choice.email).unwrap_or_default();
     if let Some(url) = &url {
-        drop(host::set_tab_state(&json!({ "url": url, "account": { "name": account } })));
+        // Claude Code's sign-in page works once, while its sign-in waits: the tab comes back on claude.ai's start page.
+        let kept = if authorize_link(url).is_some() { HOME } else { url.as_str() };
+        drop(host::set_tab_state(&json!({ "url": kept, "account": { "name": account } })));
     }
     with(|page| {
         page.ready = true;

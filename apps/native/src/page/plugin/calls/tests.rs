@@ -340,6 +340,20 @@ fn exec_streams_each_line_while_it_runs_when_asked() {
     assert_eq!(result.unwrap()["stdout"], "one\n");
 }
 
+/// With `links`, a link the program opens in a browser comes to the frame as `{ "link": url }` instead of opening, and a
+/// line it prints comes as a JSON string, so no printed line reads as a link.
+#[test]
+fn exec_sends_the_links_a_program_opens_when_asked() {
+    let rig = exec_rig(&["sh"]);
+    let mut params = exec("sh", &["-c", "echo '{\"link\":\"https://elsewhere\"}'; \"$BROWSER\" https://claude.com/a"]);
+    params["stream"] = json!(true);
+    params["links"] = json!(true);
+    let (result, mut lines) = Caller::start(&rig.host).streamed("exec", params);
+    lines.sort();
+    assert_eq!(lines, [r#""{\"link\":\"https://elsewhere\"}""#, r#"{"link":"https://claude.com/a"}"#]);
+    assert_eq!(result.unwrap()["code"], 0);
+}
+
 /// A frame that runs `sleep` and counts timers of 20 ms meanwhile, and shows how long three of them took.
 struct Ticks {
     started: std::time::Instant,
