@@ -3338,6 +3338,55 @@ fn a_dialog_moves_nothing_of_the_page_under_it() {
     assert_eq!(crate::ui::spot_at("page-card-9"), Some(foot));
 }
 
+/// The page's dialog opacity as last drawn, after `ms` more of the clock and the frame that follows.
+fn dialog_after(app: &TestApp, window: &mut View, ms: u64) -> Option<f32> {
+    app.advance_clock(Duration::from_millis(ms));
+    app.run_until_parked();
+    window.update(|_, window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+    crate::ui::motion::noted("dialog:page-dialog").map(|(opacity, _)| opacity)
+}
+
+/// A page's dialog fades in as Wings' own do, and once the page leaves it out it goes on being drawn, fading, for the
+/// same 100ms, then it is let go.
+#[test]
+fn a_page_dialog_fades_in_and_out_instead_of_jumping() {
+    let (app, mut window) = open(dialog_page());
+    settle(&app, &mut window, shows("Closed 0."));
+    crate::ui::motion::forget_noted();
+    click(&mut window, OPEN_BUTTON);
+    settle(&app, &mut window, shows("Inside the dialog"));
+    assert!(crate::ui::motion::noted("dialog:page-dialog").unwrap().0 < 0.05, "it starts clear");
+    let mid = dialog_after(&app, &mut window, 40).expect("it comes in");
+    assert!(mid > 0.2 && mid < 0.98, "partway: {mid}");
+    assert_eq!(dialog_after(&app, &mut window, 100), Some(1.0), "in its place");
+
+    key(&mut window, "escape");
+    settle(&app, &mut window, shows("Closed 1."));
+    assert!(window.read(|view, _| !view.text().contains("Inside the dialog")));
+    assert!(crate::ui::motion::noted("dialog:page-dialog").unwrap().0 > 0.95, "still drawn as it goes");
+    let mid = dialog_after(&app, &mut window, 50).expect("on its way out");
+    assert!(mid > 0.0 && mid < 0.5, "fading: {mid}");
+    dialog_after(&app, &mut window, 60);
+    crate::ui::motion::forget_noted();
+    assert_eq!(dialog_after(&app, &mut window, 10), None, "gone once its exit is over");
+}
+
+/// Under Reduce motion the dialog still fades.
+#[test]
+fn a_page_dialog_under_reduce_motion_still_fades() {
+    let (mut app, mut window) = open(dialog_page());
+    app.update(|cx| cx.set_reduce_motion(true));
+    settle(&app, &mut window, shows("Closed 0."));
+    click(&mut window, OPEN_BUTTON);
+    settle(&app, &mut window, shows("Inside the dialog"));
+    let mid = dialog_after(&app, &mut window, 40).unwrap();
+    assert!(mid > 0.2 && mid < 0.98, "{mid}");
+}
+
 /// A dialog that holds only a select, as Claude chat's Background in Settings: its menu hangs past the panel's foot.
 fn dialog_with_select() -> String {
     let (mut picked, mut closed) = ("a".to_owned(), 0);

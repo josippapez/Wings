@@ -147,6 +147,7 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--hud", help: "the HUD's sidebar: two sessions on two accounts, then none", run: hud },
     Scene { flag: "--disk", help: "Disk usage's overview and the map of a folder of made-up files", run: disk },
     Scene { flag: "--external", help: "<folder>: the separately shipped Cyclops plugin, from its repo in <folder>, popovers too", run: external_plugins },
+    Scene { flag: "--page-dialog", help: "a page's Dialog opening and closing, partway and settled", run: page_dialog },
     Scene { flag: "--tooltips", help: "a titled Button and Text, each pointed at until its tooltip shows", run: tooltips },
     Scene { flag: "--prompt-rail", help: "a PromptRail of 40 prompts with one pointed at, and one of 300 that has scrolled", run: prompt_rail },
     Scene { flag: "--ui-gallery", help: "the pages the Rust SDK's `ui` builders draw (shot_plugins/ui_gallery.json)", run: ui_gallery },

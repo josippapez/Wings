@@ -252,3 +252,60 @@ pub(super) fn stopped(out: PathBuf) {
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }
+
+/// A page's `Dialog` opening and closing, each caught a few frames in and settled.
+pub(super) fn page_dialog(out: PathBuf) {
+    let words = |id: u64, text: &str| json!([{ "id": id, "type": "#text", "text": text }]);
+    let mut open = false;
+    let source = fake::page("page", move |event| {
+        match event {
+            Some(("3:onClick", _)) => open = true,
+            Some(("9:onClick" | "6:onClose", _)) => open = false,
+            _ => {}
+        }
+        let mut body = vec![
+            json!({ "id": 3, "type": "Button", "props": { "onClick": "3:onClick" }, "children": words(4, "Open") }),
+            json!({ "id": 5, "type": "Text", "children": words(6, "The page under the dialog") }),
+        ];
+        if open {
+            body.push(json!({ "id": 6, "type": "Dialog", "props": { "title": "Clear the list?", "width": 360, "onClose": "6:onClose" },
+                "children": [
+                    { "id": 7, "type": "Text", "children": words(8, "Inside the dialog") },
+                    { "id": 9, "type": "Button", "props": { "onClick": "9:onClick" }, "children": words(10, "Done") }] }));
+        }
+        json!({ "id": 0, "type": "#root", "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": body }] }] })
+    });
+    let host = PluginHost::new(PluginConfig { id: "page-dialog".into(), root: out.join("fixture-storage-page-dialog"), scope: "shot".into() });
+    let mut cx = app();
+    for width in [1000.0, 640.0] {
+        let handle = cx.open_offscreen_window(size(px(width), px(480.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
+        let window = handle.into();
+        handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+        let until = |cx: &mut VisualTestAppContext, shown: bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while handle.read_with(cx, |view, _| view.text().contains("Inside the dialog")).unwrap() != shown {
+                assert!(Instant::now() < deadline, "the dialog never {}", if shown { "opened" } else { "closed" });
+                wait(cx, window, Duration::from_millis(20));
+            }
+        };
+        let name = |state: &str| out.join(format!("page-dialog-{state}-{width}.png"));
+        until(&mut cx, false);
+        wait(&mut cx, window, Duration::from_millis(300));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !handle.read_with(&cx, |view, _| view.press("Open", 0)).unwrap() {
+            assert!(Instant::now() < deadline, "nothing to press");
+            wait(&mut cx, window, Duration::from_millis(20));
+        }
+        until(&mut cx, true);
+        save(&mut cx, window, name("open-mid"));
+        wait(&mut cx, window, Duration::from_millis(300));
+        save(&mut cx, window, name("open-done"));
+        assert!(handle.read_with(&cx, |view, _| view.press("Done", 0)).unwrap());
+        until(&mut cx, false);
+        save(&mut cx, window, name("close-mid"));
+        wait(&mut cx, window, Duration::from_millis(300));
+        save(&mut cx, window, name("close-done"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}

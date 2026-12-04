@@ -99,6 +99,29 @@ pub(super) fn pane_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     }
 }
 
+/// Notices coming in and going out, each caught partway (40ms in) and settled.
+pub(super) fn toast_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    for width in [1000.0, 640.0] {
+        let config = base.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("{state}-{width}.png"));
+        settle(cx, window, Duration::from_secs(2));
+        for (state, now) in [("toast-in", "show"), ("toast-out", "away")] {
+            handle.update(cx, |w, _, cx| w.sample_toasts(now, cx)).unwrap();
+            wait(cx, window, Duration::from_millis(40));
+            save(cx, window, &name(&format!("{state}-mid")));
+            wait(cx, window, Duration::from_millis(400));
+            save(cx, window, &name(&format!("{state}-done")));
+        }
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 pub(super) fn git(dir: &Path, args: &[&str]) {
     let ok = std::process::Command::new("git")
         .args([

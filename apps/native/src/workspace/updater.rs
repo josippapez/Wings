@@ -760,26 +760,38 @@ impl Workspace {
 
     /// The desktop's update toast, at the bottom of the notices: the release's first line of notes, What's new to open
     /// the dialog and Install and restart to install it there.
-    pub(super) fn update_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn update_toast_content(&self) -> Option<super::toasts::Toast> {
         let update = self.updates.pending().filter(|_| self.updates.toast)?;
-        let notes = update
-            .release
-            .notes
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        Some(super::toasts::Toast::Update {
+            version: update.release.version.to_string(),
+            notes: update
+                .release
+                .notes
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+        })
+    }
+
+    /// The toast for `version`, with the first line of its notes.
+    pub(super) fn update_toast(
+        &self,
+        version: &str,
+        notes: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let button = |id: &'static str, label: &'static str, variant: Variant| {
             ui::button(id, label, variant, false, label).children(ui::spot(move || id.into()))
         };
-        Some(
+        {
             div()
                 .id("update-toast")
                 .role(gpui::Role::Alert)
                 .aria_label(format!(
                     "{} {} is available",
                     crate::data_dir::APP_NAME,
-                    update.release.version
+                    version
                 ))
                 .relative()
                 .p(px(12.0))
@@ -798,7 +810,7 @@ impl Workspace {
                         .child(format!(
                             "{} {} is available",
                             crate::data_dir::APP_NAME,
-                            update.release.version
+                            version
                         )),
                 )
                 .when(!notes.is_empty(), |card| {
@@ -806,7 +818,7 @@ impl Workspace {
                         div()
                             .text_size(px(12.0))
                             .text_color(rgb(theme::muted_foreground()))
-                            .child(notes),
+                            .child(notes.to_owned()),
                     )
                 })
                 .child(
@@ -838,8 +850,8 @@ impl Workspace {
                             })),
                     ),
                 )
-                .into_any_element(),
-        )
+                .into_any_element()
+        }
     }
 
     /// The footer's main button: installs an update, tries a failed one again, or checks again.

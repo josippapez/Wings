@@ -842,6 +842,7 @@ pub fn dialog_layer(name: &'static str, phase: Phase, layer: impl IntoElement) -
                 Phase::In => enter_frame(t, reduced),
                 Phase::Out(_) => exit_frame(t, reduced),
             };
+            note(|| format!("dialog:{name}"), frame.opacity, 0.0);
             (layer.opacity(frame.opacity), frame.scale)
         },
     );
@@ -872,6 +873,30 @@ pub fn popup_layer(
         },
     );
     inert_out(phase, layer)
+}
+
+/// A toast of the stack at a corner of the window (group `group`, `id` in it), coming in as a page's new item does
+/// (`rise_frame`: it fades and rises a few points), or on its way out fading over `POPUP_IN` where it is. On its way out
+/// the pointer passes through it. Reduce motion keeps the fade alone.
+pub fn toast(group: u8, id: usize, phase: Phase, card: impl IntoElement) -> AnyElement {
+    let (name, duration) = match phase {
+        Phase::In => (format!("toast-{group}-{id}"), RISE),
+        Phase::Out(exit) => (format!("toast-{group}-{id}-out-{exit}"), POPUP_IN),
+    };
+    let toast = tween(
+        div().relative().child(card),
+        ElementId::Name(name.into()),
+        duration,
+        move |toast, t, reduced| {
+            let (opacity, offset) = match phase {
+                Phase::In => rise_frame(t, reduced),
+                Phase::Out(_) => (exit_frame(t, reduced).opacity, 0.0),
+            };
+            note(|| format!("toast:{group}:{id}"), opacity, offset);
+            toast.opacity(opacity).top(px(offset))
+        },
+    );
+    inert_out(phase, toast)
 }
 
 fn full(layer: Div) -> Div {

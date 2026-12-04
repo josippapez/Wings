@@ -18,6 +18,7 @@ mod first_launch_plugins;
 mod drag_slot;
 mod editor;
 mod exits;
+mod toasts;
 #[cfg(all(test, feature = "test-support"))]
 mod finder_tests;
 mod floating;

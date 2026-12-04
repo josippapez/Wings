@@ -22,6 +22,7 @@ pub(super) struct Exits {
     /// Closed layers on their way out, by name: the state each closed with, while it isn't being drawn from.
     layers: HashMap<&'static str, Exit>,
     pub(super) popovers: Popovers,
+    pub(super) toasts: super::toasts::Toasts,
 }
 
 struct Exit {

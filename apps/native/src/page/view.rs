@@ -331,6 +331,9 @@ pub struct PageView {
     /// The page's `Dialog` takes the keyboard while it shows, by this handle, and gives it back to what had it before.
     dialog_focus: gpui::FocusHandle,
     dialog_shown: Option<u64>,
+    /// The `Dialog` the page just left out, drawn on its way out.
+    dialog_out: Option<dialog::DialogOut>,
+    dialog_exits: u64,
     focus_before: Option<gpui::FocusHandle>,
     /// What an element under a right press recorded (a `Code`'s text), with where the press was, for the `Stack` round it
     /// that has an `onContextMenu` to send. GPUI hands the press to the inner element first.
@@ -506,10 +509,19 @@ impl Render for PageView {
         } else {
             ui::drawing_piece(TERMINALS, id, || tree_nodes(self, cx))
         };
-        let overlay = dialog
-            .and(self.tree.as_ref())
-            .and_then(|tree| dialog_in(&tree.children))
-            .map(|dialog| self.over_terminals(self.dialog(dialog, cx)));
+        let open = dialog.and(self.tree.as_ref()).and_then(|tree| dialog_in(&tree.children));
+        if open.is_some() {
+            self.dialog_out = None;
+        }
+        let overlay = match (open, &self.dialog_out) {
+            (Some(dialog), _) => Some((self.dialog(dialog, cx), crate::ui::motion::Phase::In)),
+            (None, Some(out)) => {
+                let phase = crate::ui::motion::Phase::Out(out.number);
+                Some((crate::ui::motion::with_phase(phase, || self.dialog(&out.dialog, cx)), phase))
+            }
+            (None, None) => None,
+        }
+        .map(|(dialog, phase)| self.over_terminals(crate::ui::motion::dialog_layer("page-dialog", phase, dialog)));
         let fill = self.tree.as_ref().is_some_and(|tree| tree.fill);
         self.settle_sheets(window, cx);
         // A field that took the keyboard in the last render is brought into view once it has been drawn.

@@ -1,7 +1,31 @@
 //! A `Dialog` over the whole page.
 use super::*;
+use crate::ui::motion;
+
+/// A `Dialog` the page left out, kept as it was for its exit.
+pub(super) struct DialogOut {
+    pub(super) dialog: tree::Dialog,
+    pub(super) number: u64,
+    _timer: gpui::Task<()>,
+}
 
 impl PageView {
+    /// `dialog` is gone from the page's tree: it is drawn on its way out for `motion::POPUP_IN`, then it is let go.
+    pub(super) fn leave_dialog(&mut self, dialog: tree::Dialog, cx: &mut Context<Self>) {
+        self.dialog_exits += 1;
+        let number = self.dialog_exits;
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::POPUP_IN).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.dialog_out.as_ref().is_some_and(|out| out.number == number) {
+                    this.dialog_out = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.dialog_out = Some(DialogOut { dialog, number, _timer: timer });
+    }
+
     /// A `Dialog` over the whole page, as Wings' own dialogs are (`ui::dialog`): its title and a close button at the top,
     /// and what it holds under them, which scrolls. Escape, a press on the backdrop and the close button send `onClose`.
     pub(super) fn dialog(&self, dialog: &tree::Dialog, cx: &mut Context<Self>) -> AnyElement {

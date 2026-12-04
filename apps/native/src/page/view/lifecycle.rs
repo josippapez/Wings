@@ -90,6 +90,7 @@ impl PageView {
         self.actions_within.clear();
         self.reveal = None;
         self.dialog_shown = None;
+        self.dialog_out = None;
         self.focus_before = None;
         self.popup_shown = None;
         self.popup_before = None;
@@ -300,6 +301,16 @@ impl PageView {
                                 }
                             }
                             controls(&tree.children, &mut ids);
+                            // A dialog the page leaves out keeps its fields while it goes out.
+                            let leaving = view
+                                .tree
+                                .as_ref()
+                                .and_then(|old| dialog_in(&old.children))
+                                .filter(|_| dialog_in(&tree.children).is_none())
+                                .cloned();
+                            for dialog in leaving.iter().chain(view.dialog_out.iter().map(|out| &out.dialog)) {
+                                controls(&dialog.children, &mut ids);
+                            }
                             view.fields.borrow_mut().retain(|id, _| ids.contains(id));
                             let gone: Vec<gpui::WeakFocusHandle> = view
                                 .inputs
@@ -323,6 +334,9 @@ impl PageView {
                             view.tab_strips.borrow_mut().retain(|id, _| ids.contains(id));
                             view.keep_selection_in(&tree.children);
                             view.sync_web(&tree.children, cx);
+                            if let Some(dialog) = leaving {
+                                view.leave_dialog(dialog, cx);
+                            }
                             view.tree = Some(tree);
                             view.trees += 1;
                             view.error = None;
@@ -406,6 +420,8 @@ impl PageView {
             reveal: None,
             dialog_focus: cx.focus_handle(),
             dialog_shown: None,
+            dialog_out: None,
+            dialog_exits: 0,
             focus_before: None,
             context_hit: RefCell::default(),
             pointed_chars: RefCell::default(),

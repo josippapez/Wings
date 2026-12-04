@@ -1283,64 +1283,6 @@ impl Workspace {
             .into_any_element(),
         )
     }
-
-    /// Notifications the system couldn't show, at the bottom right. A click puts one away.
-    pub(super) fn notices_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let update = self.update_toast(cx);
-        if update.is_none()
-            && self.plugin_ui.notices.is_empty()
-            && self.manage.announcements.is_empty()
-        {
-            return None;
-        }
-        Some(
-            div()
-                .absolute()
-                .right(px(16.0))
-                .bottom(px(16.0))
-                .w(px(320.0))
-                .max_h(gpui::relative(0.9))
-                .id("notification-stack")
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(update)
-                .children(self.plugin_update_notices(cx))
-                .children(self.plugin_ui.notices.iter().map(|notice| {
-                    let id = notice.id;
-                    div()
-                        .id(("notice", id))
-                        .role(Role::Alert)
-                        .aria_label(notice.title.clone())
-                        .p(px(12.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .rounded(px(12.0))
-                        .border_1()
-                        .border_color(rgba(theme::hairline_strong()))
-                        .bg(rgba(theme::popover()))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.dismiss_notice(id, cx)))
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(notice.title.clone()),
-                        )
-                        .when(!notice.body.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(rgb(theme::muted_foreground()))
-                                    .child(notice.body.clone()),
-                            )
-                        })
-                }))
-                .into_any_element(),
-        )
-    }
 }
 
 /// One figure of a status strip: its label, its meter and its value.

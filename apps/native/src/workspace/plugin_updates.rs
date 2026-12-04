@@ -8,95 +8,83 @@ use crate::{
     ui::{self, Variant},
 };
 
-use super::{HAIRLINE, Workspace, plugin_manage::Review, settings::Section};
+use super::{HAIRLINE, Workspace, plugin_manage::{Announcement, Review}, settings::Section};
 
 impl Workspace {
-    pub(super) fn plugin_update_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.manage.announcements.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(self.manage.announcements.iter().map(|notice| {
-                    let index = notice.review.slot();
-                    let review = notice.review.clone();
+    pub(super) fn plugin_update_notice(&self, notice: &Announcement, cx: &mut Context<Self>) -> AnyElement {
+        let index = notice.review.slot();
+        let review = notice.review.clone();
+        div()
+            .id(("plugin-update-notice", index))
+            .role(Role::Alert)
+            .aria_label(notice.title.clone())
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(rgba(HAIRLINE))
+            .bg(rgba(theme::popover()))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(notice.title.clone()),
+            )
+            .when(!notice.body.is_empty(), |card| {
+                card.child(
                     div()
-                        .id(("plugin-update-notice", index))
-                        .role(Role::Alert)
-                        .aria_label(notice.title.clone())
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .border_1()
-                        .border_color(rgba(HAIRLINE))
-                        .bg(rgba(theme::popover()))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(notice.title.clone()),
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::muted_foreground()))
+                        .child(notice.body.clone()),
+                )
+            })
+            .child(
+                ui::dialog_footer()
+                    .child(
+                        ui::button(
+                            ("plugin-update-dismiss", index),
+                            "Dismiss",
+                            Variant::Ghost,
+                            false,
+                            "Dismiss",
                         )
-                        .when(!notice.body.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(rgb(theme::muted_foreground()))
-                                    .child(notice.body.clone()),
-                            )
-                        })
-                        .child(
-                            ui::dialog_footer()
-                                .child(
-                                    ui::button(
-                                        ("plugin-update-dismiss", index),
-                                        "Dismiss",
-                                        Variant::Ghost,
-                                        false,
-                                        "Dismiss",
-                                    )
-                                    .children(ui::spot(move || {
-                                        format!("plugin-update-dismiss-{index}")
-                                    }))
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.manage
-                                                .announcements
-                                                .retain(|notice| notice.review.slot() != index);
-                                            cx.notify_workspace();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    ui::button(
-                                        ("plugin-update-review", index),
-                                        "Review",
-                                        Variant::Secondary,
-                                        false,
-                                        "Review",
-                                    )
-                                    .children(ui::spot(move || {
-                                        format!("plugin-update-review-{index}")
-                                    }))
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.review_plugin_announcement(
-                                                review.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    )),
-                                ),
+                        .children(ui::spot(move || {
+                            format!("plugin-update-dismiss-{index}")
+                        }))
+                        .on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.manage
+                                    .announcements
+                                    .retain(|notice| notice.review.slot() != index);
+                                cx.notify_workspace();
+                            },
+                        )),
+                    )
+                    .child(
+                        ui::button(
+                            ("plugin-update-review", index),
+                            "Review",
+                            Variant::Secondary,
+                            false,
+                            "Review",
                         )
-                }))
-                .into_any_element(),
-        )
+                        .children(ui::spot(move || {
+                            format!("plugin-update-review-{index}")
+                        }))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.review_plugin_announcement(
+                                    review.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn review_plugin_announcement(

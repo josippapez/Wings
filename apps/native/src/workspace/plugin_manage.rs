@@ -139,6 +139,7 @@ impl UpdateSource for GithubUpdates {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Announcement {
     pub(super) title: String,
     pub(super) body: String,
