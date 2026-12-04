@@ -608,7 +608,7 @@ fn the_model_and_effort_kept_for_the_account_go_before_the_first_prompt() {
     let account = host::AccountChoice { name: None, email: None, signed_in: true, current: true };
     let lines = with(|c| {
         c.choice_due = true;
-        super::opening_choice(c, vec![account], &choices)
+        super::opening_choice(c, vec![account], &choices, &crate::prefs::Choices::new())
     });
     let subtypes: Vec<String> = lines.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter_map(|line| line["request"]["subtype"].as_str().map(str::to_owned)).collect();
     assert_eq!(subtypes, ["set_model", "apply_flag_settings", "get_settings"]);
@@ -870,4 +870,66 @@ fn a_resumed_chat_comes_back_on_what_was_last_picked_in_its_session_and_an_uncha
         lines
     });
     assert!(lines.contains("\"model\":\"haiku\""), "{lines}");
+}
+
+/// Claude Code started again with no click to let a write through, as after a sign-in, comes up on the model and effort
+/// you last picked: a new chat asks its account before it starts, so the pick goes with the start.
+#[test]
+fn a_new_chat_with_no_prompt_asks_its_account_before_it_starts_and_writes_nothing_after() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(match method {
+            "claudeAccountChoices" => json!([{ "name": null, "signedIn": true, "current": true }]),
+            _ => Value::Null,
+        })
+    });
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop" }), json!({})));
+    let order: Vec<String> = calls.borrow().iter().map(|(method, _)| method.clone()).collect();
+    let asked_at = order.iter().position(|method| method == "claudeAccountChoices").expect("asked");
+    let spawned_at = order.iter().position(|method| method == "spawn").expect("spawned");
+    assert!(asked_at < spawned_at, "{order:?}");
+    assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
+}
+
+/// A resumed session's own pick goes with its start too.
+#[test]
+fn a_resumed_sessions_kept_pick_goes_with_its_start() {
+    let sessions: crate::prefs::Choices = serde_json::from_value(json!({ "s1": { "model": "haiku" } })).unwrap();
+    let lines = with(|c| {
+        c.choice_due = true;
+        c.choice_session = Some("s1".into());
+        super::opening_choice(c, Vec::new(), &crate::prefs::Choices::new(), &sessions)
+    });
+    assert!(lines.contains("\"set_model\"") && lines.contains("\"haiku\""), "{lines}");
+    assert!(with(|c| !c.choice_due), "not again once Claude Code runs");
+}
+
+/// A file Claude makes in the folder has git asked again whether it shows it, once, so the count can say.
+#[test]
+fn a_file_claude_makes_in_the_folder_has_git_list_the_files_again_once() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    let run = with(|c| {
+        c.session = crate::session::Session::default();
+        c.cwd = "/shop".into();
+        c.files = crate::mentions::Files::from_git("src/cart.rs\0");
+        c.files_asked.clear();
+        c.run
+    });
+    let edit = |path: &str| json!({ "type": "user", "tool_use_result": { "filePath": path, "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+a"] }] } });
+    let listed = || calls.borrow().iter().filter(|(method, params)| method == "exec" && params.to_string().contains("ls-files")).count();
+    super::hear(run, &edit("/shop/src/cart.rs"));
+    super::hear(run, &edit("/elsewhere/notes.md"));
+    wings_plugin::task::block_on(async {});
+    assert_eq!(listed(), 0, "a known file, or one outside the folder, asks nothing");
+    super::hear(run, &edit("/shop/src/new.rs"));
+    super::hear(run, &edit("/shop/src/new.rs"));
+    wings_plugin::task::block_on(async {});
+    assert_eq!(listed(), 1);
 }

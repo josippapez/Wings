@@ -38,6 +38,10 @@ impl Files {
         self.paths.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
     /// Whether `path`, relative to the project, is one of its files.
     pub fn contains(&self, path: &str) -> bool {
         self.set.contains(path)

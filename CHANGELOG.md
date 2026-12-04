@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.171 · 2026-12-04
+
+- **Signing in with a passkey on your phone or tablet no longer crashes Wings**: macOS now asks for Bluetooth access instead.
+- **The chat goes on after you sign in again** (Claude chat 0.82.0): Claude Code started again after a sign-in showed "Claude Code didn't get that", because the model and effort you picked couldn't be sent without a click. They now go with its start.
+- **The side panel counts only this folder's changes** (Claude chat 0.82.0): files Claude changed outside the chat's folder, or that git ignores, show as "+N elsewhere" instead of in the count.
+
 ## 0.2.170 · 2026-12-04
 
 - **Claude chat's Sign in opens beside the chat** (Claude chat 0.80.0): Claude Code's sign-in page opens in a tab next to the chat, signed in as that chat's claude.ai account, instead of in your default browser. Authorize there and the chat is signed in.

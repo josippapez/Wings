@@ -335,6 +335,25 @@ mod session_review_tests {
         calls
     }
 
+    /// A file changed outside the chat's folder, or one git ignores, is counted apart from the folder's changes.
+    #[test]
+    fn the_count_is_the_folders_files_git_shows_and_the_rest_are_elsewhere() {
+        let _calls = wings();
+        let edit = |path: &str, added: usize| json!({ "tool_use_result": { "filePath": path, "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": added, "lines": (0..added).map(|n| format!("+l{n}")).collect::<Vec<_>>() }] } });
+        chat::with(|c| {
+            c.session = crate::session::Session::default();
+            c.cwd = "/shop".into();
+            c.files = crate::mentions::Files::from_git("src/cart.rs\0README.md\0");
+            c.session.edits.heard(&edit("/shop/src/cart.rs", 3), 1);
+            c.session.edits.heard(&edit("/shop/notes/ignored.md", 5), 2);
+            c.session.edits.heard(&edit("/home/me/.claude/rules/x.md", 7), 3);
+        });
+        let (here, elsewhere) = chat::with(|c| chat::changes(c)).expect("changed");
+        assert_eq!((here.files.len(), here.added, elsewhere), (1, 3, 2));
+        let drawn = chat::with(|c| crate::view::side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
+        assert!(drawn.contains("Changes · 1 file") && drawn.contains("+2 elsewhere"), "{drawn}");
+    }
+
     #[test]
     fn the_counts_and_the_viewer_cover_only_what_claude_changed_in_this_session() {
         let calls = wings();
@@ -346,7 +365,7 @@ mod session_review_tests {
         });
         // A later turn's edit adds to the same file's count.
         chat::with(|c| c.session.edits.heard_counts(1, 0));
-        let total = chat::with(|c| chat::changes(c)).expect("changed");
+        let (total, _) = chat::with(|c| chat::changes(c)).expect("changed");
         assert_eq!((total.files.len(), total.added, total.removed), (1, 6, 2));
         chat::review_changes();
         task::block_on(async {});

@@ -1019,6 +1019,14 @@ esac"##,
     let (finished_panel_rail, finished_panel_rail_default) = (finished.clone(), finished.clone());
     let (worked_again, worked_forking, rewound_again) = (worked.clone(), worked.clone(), rewound.clone());
     let edited_undo = edited.clone();
+    // A note outside the project too, which the side panel counts apart from the project's changes.
+    let edited_elsewhere = {
+        let mut lines = edited.clone();
+        let end = lines.len() - 2;
+        lines.insert(end, tool("e4", "Write", json!({ "file_path": "/notes/discounts.md", "content": "" })));
+        lines.insert(end + 1, edit_done("e4", json!({ "type": "create", "filePath": "/notes/discounts.md", "content": "Discounts are 10%.", "structuredPatch": [], "originalFile": null, "userModified": false })));
+        lines
+    };
     // A file deep in long folders with a long name: the name stays on one line and the folders are cut.
     let edited_long = {
         let long = "/work/shop/src/BoundedContext/CareProvision/Domain/Shop.Digital.Core.CareProvision.Domain/MedicationRequestHospitalStatus.cs";
@@ -1430,7 +1438,7 @@ esac"##,
             json!({ "type": "system", "subtype": "task_progress", "task_id": "w1a", "tool_use_id": "w1", "description": "Check the rounding", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading how the cart rounds a discount", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }),
         ]), None, None, "Reading how the cart rounds a discount"),
         // The panel counts and reviews only what Claude changed in this session.
-        ("session-changes", edited.clone(), None, None, "Changes · 2 files"),
+        ("session-changes", edited_elsewhere, None, None, "+1 elsewhere"),
         // Pointing at a usage pill lights the whole pill.
         ("usage-hover", edited.clone(), None, Some("hover:856,195"), "Changes · 2 files"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
@@ -1759,7 +1767,7 @@ esac"##,
         ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
-    for file in ["src/checkout.ts", "src/checkout.test.ts", "src/cart.ts", "api/limits.ts", "README.md"] {
+    for file in ["src/checkout.ts", "src/checkout.test.ts", "src/cart.ts", "src/discount.ts", "api/limits.ts", "README.md"] {
         let path = root.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
@@ -1936,7 +1944,8 @@ esac"##,
         };
         let fixture = root.join(format!("{name}.jsonl"));
         let printed = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
-        let printed = if name.starts_with("edits") || name.starts_with("ask-edit") { printed.replace("/work/shop", &project) } else { printed };
+        // Edits made under `/work/shop` are the scene's folder's own, as the side panel counts only those.
+        let printed = printed.replace("/work/shop", &project);
         std::fs::write(&fixture, printed).unwrap();
         // What the fake answers a request with, by its subtype: the rewind dialog's dry run, with a path in the project.
         let answers = root.join(format!("answers-{name}"));

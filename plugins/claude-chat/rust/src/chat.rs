@@ -113,6 +113,8 @@ pub struct Chat {
     pub open_outputs: HashSet<String>,
     /// The project's files, for @-mentions.
     pub files: Files,
+    /// The files Claude made that git was asked about again (`hear`), once each.
+    pub files_asked: std::collections::HashSet<String>,
     /// The Wings and GitHub issues for #-references.
     pub issues: crate::issues::Issues,
     /// What you have picked and typed on the cards that wait for an answer, by request.
@@ -274,6 +276,7 @@ thread_local! {
         open_steps: HashSet::new(),
         open_outputs: HashSet::new(),
         files: Files::default(),
+        files_asked: Default::default(),
         issues: Default::default(),
         drafts: HashMap::new(),
         todos_folded: false,
@@ -622,14 +625,13 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
     let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get()) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
     // A chat opened with a prompt sends it with its start, as your first message, since a page may write later only on a click or a key.
-    // Opened by Schedules no click comes at all, so the model and effort you last picked go with the start too, before it.
-    let choice = match (&prompt, resume.is_none()) {
-        (Some(_), true) => {
-            let accounts = host::accounts_under(&account, &cwd).await.unwrap_or_default();
-            with(|c| opening_choice(c, accounts, &prefs::model_choice().get()))
-        }
-        _ => String::new(),
+    // The model and effort you last picked go with the start too, before it: a start with no click, as Schedules' or one after
+    // a sign-in, could not write them after.
+    let accounts = match resume {
+        None => host::accounts_under(&account, &cwd).await.unwrap_or_default(),
+        Some(_) => Vec::new(),
     };
+    let choice = with(|c| opening_choice(c, accounts, &prefs::model_choice().get(), &prefs::session_choice().get()));
     let opening = opening + &choice + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // In Wings' terminal server, so the turn goes on while Wings restarts or updates, and this tab takes it over after.
     let process = host::spawn_surviving(&account, &program, &args, &cwd, &opening, move |line| hear(run, line));
@@ -637,15 +639,15 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     follow(run, process).await;
 }
 
-/// The lines that switch a new chat to the model and effort you last picked under the account it runs under, among
-/// `accounts`, to go with its start. Nothing when there is no choice kept for it.
-fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &prefs::Choices) -> String {
+/// The lines that switch the chat to the model and effort you last picked, to go with its start: a resumed session's own
+/// from `sessions`, a new chat's under the account it runs under, among `accounts`. Nothing when there is no choice kept.
+fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &prefs::Choices, sessions: &prefs::Choices) -> String {
     if !accounts.is_empty() {
         c.accounts = accounts;
     }
     c.requests += 1;
     let n = c.requests;
-    restore_from(c, n, choices, &prefs::Choices::new()).unwrap_or_default()
+    restore_from(c, n, choices, sessions).unwrap_or_default()
 }
 
 /// The line that sends `text` as the chat's first message, which is shown as yours at once.
@@ -865,7 +867,16 @@ pub(crate) fn hear(run: u32, line: &Value) {
         let was_working = c.session.working;
         let limit_before = c.session.limit.kept(&c.session.limits);
         c.session.now = host::now() as u64;
+        let edited = c.session.edits.files().len();
         c.session.hear(line);
+        // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
+        let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
+            let inside = crate::edits::relative(&c.cwd, path);
+            inside != path && !c.files.is_empty() && !c.files.contains(inside) && c.files_asked.insert(path.clone())
+        });
+        if made {
+            load_files(run, c.cwd.clone());
+        }
         let limit_changed = c.session.limit.kept(&c.session.limits) != limit_before;
         // A rewound conversation gives the message it went back before to the message box, to edit and send again.
         if let Some(said) = c.session.restored.take() {
@@ -1923,9 +1934,23 @@ pub fn open_changes() {
     drop(host::emit("open-changes", &Value::Null));
 }
 
-/// What Claude changed in this session, from its own edits and not git's working tree: None until it changed a file.
-pub fn changes(c: &Chat) -> Option<crate::edits::Turn> {
-    Some(c.session.edits.total()).filter(|total| !total.files.is_empty())
+/// What Claude changed in this session, from its own edits and not git's working tree: the files of the chat's folder that git
+/// shows, and how many others it changed elsewhere (outside the folder, or ignored by git). None until it changed a file.
+pub fn changes(c: &Chat) -> Option<(crate::edits::Turn, usize)> {
+    let total = c.session.edits.total();
+    if total.files.is_empty() {
+        return None;
+    }
+    let (here, elsewhere): (Vec<_>, Vec<_>) = total.files.into_iter().partition(|file| in_folder(c, &file.path));
+    let (added, removed) = here.iter().fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed));
+    Some((crate::edits::Turn { files: here, added, removed }, elsewhere.len()))
+}
+
+/// Whether the full `path` is in the chat's folder and git shows it: tracked, or new and not ignored. Outside a repo, or
+/// before git has answered, every file under the folder counts.
+fn in_folder(c: &Chat, path: &str) -> bool {
+    let inside = crate::edits::relative(&c.cwd, path);
+    inside != path && (c.files.is_empty() || c.files.contains(inside) || c.files.len() >= crate::mentions::MOST_FILES)
 }
 
 /// The side panel's "Review changes": everything Claude changed in this session in the diff viewer, which takes comments.

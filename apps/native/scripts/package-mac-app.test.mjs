@@ -23,6 +23,8 @@ function fixture({ arch = "arm64", os = "Darwin", version = "0.1.0", security = 
   mkdirSync(bin);
   writeFileSync(join(native, "Cargo.toml"), `[package]\nname = "wings-native"\nversion = "${version}"\n`);
   writeFileSync(join(native, "assets", "icon.icns"), "icon");
+  mkdirSync(join(native, "assets", "fonts"));
+  writeFileSync(join(native, "assets", "fonts", "OFL.txt"), "licence");
   writeFileSync(join(root, "test-updater.key"), "test only");
   for (const script of ["build-mac-app.sh", "install-mac-app.sh", "package-mac-app.sh"]) {
     cpSync(join(scripts, script), join(native, "scripts", script));
@@ -90,6 +92,7 @@ test("packages a signed native bundle and matching local metadata", (t) => {
       "Wings-native.app/Contents/MacOS/wings-plugin-worker",
       "Wings-native.app/Contents/MacOS/wings-terminal-server",
       "Wings-native.app/Contents/Resources/",
+      "Wings-native.app/Contents/Resources/Geist-OFL.txt",
       "Wings-native.app/Contents/Resources/icon.icns",
     ],
   );
@@ -118,6 +121,8 @@ test("packages a signed native bundle and matching local metadata", (t) => {
   })) {
     assert.match(plist, new RegExp(`<key>${key}</key><string>${value}</string>`));
   }
+  // Without it macOS ends the app when a page's passkey sign-in uses a phone or tablet, which goes over Bluetooth.
+  assert.match(plist, /<key>NSBluetoothAlwaysUsageDescription<\/key><string>[^<]+<\/string>/);
   for (const executable of ["wings-native", "wings-plugin-worker", "wings", "wings-terminal-server", "wings-embed"]) {
     assert.notEqual(statSync(join(bundle, "Contents/MacOS", executable)).mode & 0o111, 0, `${executable} is executable`);
   }

@@ -46,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Signing in with a passkey on your phone or tablet reaches it over Bluetooth.</string>
 </dict>
 </plist>
 EOF
