@@ -351,7 +351,7 @@ fn certificate_choice(proceed: bool) {
     }
 }
 
-/// The page's zoom, from Cmd-+, Cmd-- and Cmd-0 (`bigger`, `smaller`, `reset`) or the zoom button.
+/// The page's zoom, from Cmd-Option-+, Cmd-Option-- and Cmd-Option-0 (`bigger`, `smaller`, `reset`) or the zoom button.
 fn zoom(step: &str) {
     let step = match step {
         "bigger" => "in",
@@ -428,13 +428,15 @@ fn reopen_tab() {
 
 /// The keys the page takes while it has the keyboard, in its toolbar or in a Chromium page: Wings binds most of them for its own
 /// tabs, which the page gets first.
-/// The zoom keys are among them: `onTextScale` hears them only while Wings' part of the page has the keyboard, not the web page.
-const SHORTCUTS: [&str; 15] =
-    ["cmd-t", "cmd-w", "cmd-shift-t", "cmd-l", "cmd-r", "cmd-[", "cmd-]", "cmd-f", "cmd-g", "cmd-shift-g", "cmd-alt-i", "cmd-=", "cmd-shift-=", "cmd--", "cmd-0"];
+/// The text size keys (Cmd-Option-+, - and 0) zoom the web page and are among them: `onTextScale` hears them only while
+/// Wings' part of the page has the keyboard, not the web page. Cmd-+, - and 0 zoom the whole window, the web page with it.
+const SHORTCUTS: [&str; 15] = [
+    "cmd-t", "cmd-w", "cmd-shift-t", "cmd-l", "cmd-r", "cmd-[", "cmd-]", "cmd-f", "cmd-g", "cmd-shift-g", "cmd-alt-i", "cmd-alt-=", "cmd-alt-shift-=", "cmd-alt--", "cmd-alt-0",
+];
 
 /// The keys of `SHORTCUTS` that act on the web page and leave the keyboard in it when pressed there: a find bar's step
 /// moves along the page's matches, the rest zoom it, reload it or go back and forward.
-const PAGE_KEYS: [&str; 9] = ["cmd-r", "cmd-[", "cmd-]", "cmd-g", "cmd-shift-g", "cmd-=", "cmd-shift-=", "cmd--", "cmd-0"];
+const PAGE_KEYS: [&str; 9] = ["cmd-r", "cmd-[", "cmd-]", "cmd-g", "cmd-shift-g", "cmd-alt-=", "cmd-alt-shift-=", "cmd-alt--", "cmd-alt-0"];
 
 fn shortcut(key: &str) {
     match key {
@@ -452,9 +454,9 @@ fn shortcut(key: &str) {
         "cmd-g" => find_step(true),
         "cmd-shift-g" => find_step(false),
         "cmd-alt-i" => inspect(),
-        "cmd-=" | "cmd-shift-=" => zoom("bigger"),
-        "cmd--" => zoom("smaller"),
-        "cmd-0" => zoom("reset"),
+        "cmd-alt-=" | "cmd-alt-shift-=" => zoom("bigger"),
+        "cmd-alt--" => zoom("smaller"),
+        "cmd-alt-0" => zoom("reset"),
         _ => {}
     }
 }
@@ -1442,14 +1444,16 @@ mod tests {
         assert_eq!(shown(|tab| tab.find.clone()), None);
     }
 
-    /// The zoom keys zoom the page from wherever the keyboard is in it, the web page too, as `onTextScale` doesn't hear them there.
+    /// The text size keys zoom the page from wherever the keyboard is in it, the web page too, as `onTextScale` doesn't hear
+    /// them there; Cmd-+, - and 0 are left to Wings, which zooms the whole window.
     #[test]
     fn the_zoom_keys_zoom_the_page() {
         only(Some("https://a.com/"));
-        for (key, step) in [("cmd-=", "in"), ("cmd-shift-=", "in"), ("cmd--", "out"), ("cmd-0", "reset")] {
+        for (key, step) in [("cmd-alt-=", "in"), ("cmd-alt-shift-=", "in"), ("cmd-alt--", "out"), ("cmd-alt-0", "reset")] {
             shortcut(key);
             assert_eq!(last_command().unwrap()["do"], step, "{key}");
         }
+        assert!(!["cmd-=", "cmd-shift-=", "cmd--", "cmd-0"].iter().any(|key| SHORTCUTS.contains(key)), "the window's zoom keys");
     }
 
     #[test]

@@ -321,6 +321,10 @@ pub struct Shared {
     auth_sheet: RefCell<Option<Retained<NSAlert>>>,
     /// The page's zoom in percent: the zoom Chromium keeps for its site, read as each document loads.
     zoom: Cell<u32>,
+    /// The window's zoom it shows at over that, none at 100%, and the one it was last set to (`agent::follow_window`).
+    /// Never in the site's zoom: Chromium keeps that for every tab of the site, and for the next run.
+    pub(super) zoomed: Cell<Option<super::emulate::Zoomed>>,
+    pub(super) zoom_shown: Cell<Option<super::emulate::Zoomed>>,
     /// What its search last found: the text, and how many matches and which is current.
     find: RefCell<Option<(String, Option<u32>, u32)>>,
     /// The page's dialogs now: its generation, how many it showed, and whether the person stopped them.
@@ -350,6 +354,7 @@ impl Native for Page {
         self.0.want.set(frame);
         self.0.live.set(false);
         self.0.apply_place();
+        self.0.follow_window(crate::ui::zoom::of(window));
     }
 
     fn keep_live(&mut self, window: &Window, frame: Bounds<Pixels>) {
@@ -359,6 +364,7 @@ impl Native for Page {
         self.0.want.set(Some(frame));
         self.0.live.set(true);
         self.0.apply_place();
+        self.0.follow_window(crate::ui::zoom::of(window));
     }
 
     fn overlaid(&mut self, over: &Overlaid) -> bool {
@@ -418,6 +424,8 @@ impl Shared {
             auth: RefCell::new(None),
             auth_sheet: RefCell::new(None),
             zoom: Cell::new(100),
+            zoomed: Cell::new(None),
+            zoom_shown: Cell::new(None),
             find: RefCell::new(None),
             dialogs: Cell::new((0, 0, false)),
             forwarded: Cell::new(None),
@@ -537,6 +545,19 @@ impl Shared {
         if let (true, Some(parent)) = (parent_was_key, parent) {
             parent.makeKeyWindow();
         }
+    }
+
+    /// Shows it at `zoom`, the zoom its Wings window draws at, over its site's own, at the size it shows at now. Hidden, it
+    /// keeps the size it had.
+    fn follow_window(&self, zoom: f32) {
+        let Some(rect) = self.screen_rect() else { return };
+        self.show_zoomed(super::emulate::Zoomed::of(rect.size.width as f32, rect.size.height as f32, zoom));
+    }
+
+    /// Shows it at `zoomed`, or once its browser is made (`readied`).
+    pub(super) fn show_zoomed(&self, zoomed: Option<super::emulate::Zoomed>) {
+        self.zoomed.set(zoomed);
+        agent::follow_window(self);
     }
 
     /// Shows its window at its place over the Wings window, or hides it.
@@ -1026,6 +1047,8 @@ impl Shared {
         if let Err(why) = result {
             eprintln!("[chromium] a page's DevTools channel isn't readied, so nothing reads or acts on it: {why}");
         }
+        // Before it loads: the first view set clears Blink's memory cache.
+        agent::follow_window(self);
         if (self.scripts || self.clear_first.get()) && self.popup.is_none() {
             let start = self.start.borrow().clone();
             match self.browser.borrow().as_ref().and_then(Browser::main_frame) {

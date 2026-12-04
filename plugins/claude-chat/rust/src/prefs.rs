@@ -401,7 +401,7 @@ pub fn stepped(size: &str, step: &str) -> &'static str {
     TEXT_SIZES[to].0
 }
 
-/// Cmd-+, Cmd-- and Cmd-0 in a chat, as the page's `onTextScale` hears them: the text size of every chat, as in Settings.
+/// Cmd-Option-+, Cmd-Option-- and Cmd-Option-0 in a chat, as the page's `onTextScale` hears them: the text size of every chat, as in Settings.
 pub fn step_text_size(step: &str) {
     drop(text_size().set(stepped(&text_size().get(), step).to_owned()));
 }

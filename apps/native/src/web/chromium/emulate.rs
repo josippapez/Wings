@@ -151,26 +151,49 @@ if (typeof Permissions === 'function' && typeof Permissions.prototype.query === 
     )
 }
 
-/// The request that has the page's view be as the settings in force say, or as it is.
-pub fn view(now: &Map<String, Value>) -> (&'static str, Value) {
-    match now.get("viewport") {
+/// A page in a window drawn at a zoom other than 100% (`ui::zoom`): its size in points, and that zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoomed {
+    pub width: f32,
+    pub height: f32,
+    pub zoom: f32,
+}
+
+impl Zoomed {
+    /// A page `width` by `height` points in a window drawn at `zoom`: none at 100%, or for a page of no size.
+    pub fn of(width: f32, height: f32, zoom: f32) -> Option<Self> {
+        ((zoom - 1.0).abs() > f32::EPSILON && width >= 1.0 && height >= 1.0).then_some(Self { width, height, zoom })
+    }
+}
+
+/// The request that has the page's view be as the settings in force say, or as it is, at the window's zoom when it has
+/// one (`zoomed`). The window's zoom lays the page out as many CSS pixels narrower as it is larger and scales what it
+/// draws back up (Blink's root layer transform, which input follows: `DevToolsEmulator::InputEventsScaleForEmulation`),
+/// over the zoom Chromium keeps for its site, which stays as the person set it. An agent's viewport is shown as it
+/// asked, whatever the window's zoom.
+pub fn view(now: &Map<String, Value>, zoomed: Option<Zoomed>) -> (&'static str, Value) {
+    match (now.get("viewport"), zoomed) {
         // A scale of 0 is the screen's own.
-        Some(view) => (
+        (Some(view), _) => (
             "Emulation.setDeviceMetricsOverride",
             json!({ "width": view["width"], "height": view["height"], "deviceScaleFactor": view.get("scale").unwrap_or(&json!(0)), "mobile": view["mobile"] }),
         ),
-        None => ("Emulation.clearDeviceMetricsOverride", json!({})),
+        (None, Some(Zoomed { width, height, zoom })) => {
+            let side = |points: f32| (points / zoom).round().max(1.0) as u32;
+            ("Emulation.setDeviceMetricsOverride", json!({ "width": side(width), "height": side(height), "deviceScaleFactor": 0, "mobile": false, "scale": zoom }))
+        }
+        (None, None) => ("Emulation.clearDeviceMetricsOverride", json!({})),
     }
 }
 
 /// The requests that put in force what `set` names of the settings `now`, all of them for a reset. `script` is the
 /// identifier of the fake place's script in force (`geolocation_script`), which goes before another comes: a document
-/// already open keeps the place it was given until it loads again.
-pub fn requests(set: &Map<String, Value>, now: &Map<String, Value>, script: Option<&str>) -> Vec<(&'static str, Value)> {
+/// already open keeps the place it was given until it loads again. `zoomed` is the window's zoom (`view`).
+pub fn requests(set: &Map<String, Value>, now: &Map<String, Value>, script: Option<&str>, zoomed: Option<Zoomed>) -> Vec<(&'static str, Value)> {
     let names = |keys: &[&str]| set.get("reset") == Some(&Value::Bool(true)) || keys.iter().any(|key| set.contains_key(*key));
     let mut requests = Vec::new();
     if names(&["viewport"]) {
-        requests.push(view(now));
+        requests.push(view(now, zoomed));
         requests.push(("Emulation.setTouchEmulationEnabled", json!({ "enabled": now.get("viewport").is_some_and(|view| view["touch"] == true) })));
     }
     if names(&["colorScheme", "reducedMotion", "forcedColors", "contrast", "media"]) {
@@ -269,7 +292,7 @@ mod tests {
     fn each_setting_is_the_protocols_request_and_the_media_are_sent_whole() {
         let now = map(json!({ "viewport": { "width": 390, "height": 844, "scale": 3.0, "mobile": true, "touch": true }, "colorScheme": "dark", "contrast": "more", "media": "print", "network": "fast-3g", "cpu": 4, "userAgent": "Test/1" }));
         assert_eq!(
-            requests(&map(json!({ "viewport": {}, "userAgent": "Test/1", "cpu": 4, "network": "fast-3g" })), &now, None),
+            requests(&map(json!({ "viewport": {}, "userAgent": "Test/1", "cpu": 4, "network": "fast-3g" })), &now, None, None),
             [
                 ("Emulation.setDeviceMetricsOverride", json!({ "width": 390, "height": 844, "deviceScaleFactor": 3.0, "mobile": true })),
                 ("Emulation.setTouchEmulationEnabled", json!({ "enabled": true })),
@@ -280,12 +303,12 @@ mod tests {
         );
         // One media setting changed sends the others with it: the call replaces them all.
         let media = json!({ "media": "print", "features": [{ "name": "prefers-color-scheme", "value": "dark" }, { "name": "prefers-contrast", "value": "more" }] });
-        assert_eq!(requests(&map(json!({ "contrast": "more" })), &now, None), [("Emulation.setEmulatedMedia", media)]);
-        assert_eq!(requests(&map(json!({ "network": "offline" })), &map(json!({ "network": "offline" })), None)[0].1["offline"], true);
-        assert!(requests(&map(json!({})), &now, None).is_empty());
-        assert_eq!(view(&map(json!({ "viewport": { "width": 390, "height": 844, "mobile": false, "touch": false } }))).1["deviceScaleFactor"], 0);
+        assert_eq!(requests(&map(json!({ "contrast": "more" })), &now, None, None), [("Emulation.setEmulatedMedia", media)]);
+        assert_eq!(requests(&map(json!({ "network": "offline" })), &map(json!({ "network": "offline" })), None, None)[0].1["offline"], true);
+        assert!(requests(&map(json!({})), &now, None, None).is_empty());
+        assert_eq!(view(&map(json!({ "viewport": { "width": 390, "height": 844, "mobile": false, "touch": false } })), None).1["deviceScaleFactor"], 0);
         assert_eq!(
-            requests(&map(json!({ "reset": true })), &Map::new(), Some("7")),
+            requests(&map(json!({ "reset": true })), &Map::new(), Some("7"), None),
             [
                 ("Emulation.clearDeviceMetricsOverride", json!({})),
                 ("Emulation.setTouchEmulationEnabled", json!({ "enabled": false })),
@@ -329,19 +352,19 @@ mod tests {
     #[test]
     fn a_fake_place_is_a_script_in_the_page_and_the_override_and_goes_before_another_comes() {
         let at = |latitude: f64| map(json!({ "geolocation": { "latitude": latitude, "longitude": 15.98, "accuracy": 25.0 } }));
-        let first = requests(&at(45.815), &at(45.815), None);
+        let first = requests(&at(45.815), &at(45.815), None, None);
         assert_eq!(first.iter().map(|(method, _)| *method).collect::<Vec<_>>(), ["Emulation.setGeolocationOverride", "Page.addScriptToEvaluateOnNewDocument"]);
         assert_eq!(first[0].1, json!({ "latitude": 45.815, "longitude": 15.98, "accuracy": 25.0 }));
         let script = &first[1].1;
         assert_eq!(script["runImmediately"], true, "the document open now too");
         assert!(script.get("worldName").is_none(), "the page's own world, where its scripts ask");
         assert_eq!(script["source"].as_str(), Some(geolocation_script(&at(45.815)["geolocation"]).as_str()));
-        let moved = requests(&at(-33.9), &at(-33.9), Some("3"));
+        let moved = requests(&at(-33.9), &at(-33.9), Some("3"), None);
         assert_eq!(moved[0], ("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": "3" })));
         assert_eq!(moved.iter().map(|(method, _)| *method).collect::<Vec<_>>()[1..], ["Emulation.setGeolocationOverride", "Page.addScriptToEvaluateOnNewDocument"]);
-        let gone = requests(&map(json!({ "geolocation": null })), &Map::new(), Some("4"));
+        let gone = requests(&map(json!({ "geolocation": null })), &Map::new(), Some("4"), None);
         assert_eq!(gone, [("Page.removeScriptToEvaluateOnNewDocument", json!({ "identifier": "4" })), ("Emulation.clearGeolocationOverride", json!({}))]);
-        assert!(requests(&map(json!({ "cpu": 2 })), &at(1.0), Some("4")).iter().all(|(method, _)| !method.contains("Geolocation") && !method.contains("Script")), "only when it is named");
+        assert!(requests(&map(json!({ "cpu": 2 })), &at(1.0), Some("4"), None).iter().all(|(method, _)| !method.contains("Geolocation") && !method.contains("Script")), "only when it is named");
     }
 
     #[test]

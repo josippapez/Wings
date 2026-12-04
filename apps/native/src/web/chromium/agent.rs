@@ -1014,7 +1014,7 @@ fn shoot(page: &Shared, area: Area, then: impl FnOnce(Shot) + Send + 'static) {
 /// is set again before anything else is asked of it.
 fn interrupted(page: &Shared) {
     let Some(shooting) = page.agent.shooting.take() else { return };
-    let (method, params) = emulate::view(&page.agent.emulated.borrow());
+    let (method, params) = emulate::view(&page.agent.emulated.borrow(), page.zoom_shown.get());
     shooting.channel.ask(None, method, params, |_| {});
     shooting.fail(MOVED_ON);
 }
@@ -1499,7 +1499,8 @@ pub fn emulate(page: &Shared, set: &Map<String, Value>, token: u64) {
             Ok(now) => now,
             Err(why) => return tell(Err(why)),
         };
-        let requests = emulate::requests(&set, &now, page.agent.place_script.borrow().as_deref()).into();
+        let zoomed = page.zoomed.get();
+        let requests = emulate::requests(&set, &now, page.agent.place_script.borrow().as_deref(), zoomed).into();
         let (checked, asked, noted) = (weak.clone(), channel.clone(), place_noted(&page));
         // Not on a page it went to while it waited.
         let still = Rc::new(move || {
@@ -1511,16 +1512,44 @@ pub fn emulate(page: &Shared, set: &Map<String, Value>, token: u64) {
             let Some(page) = weak.upgrade() else { return };
             if let Err(why) = done {
                 // What some of them changed is as it was.
-                let undo = emulate::requests(&set, &page.agent.emulated.borrow(), page.agent.place_script.borrow().as_deref());
+                let undo = emulate::requests(&set, &page.agent.emulated.borrow(), page.agent.place_script.borrow().as_deref(), page.zoom_shown.get());
                 for (method, params) in undo {
                     let noted = noted.clone();
                     asked.ask(None, method, params, move |answer| noted(method, &answer));
                 }
                 return tell(Err(why));
             }
+            if set.contains_key("viewport") || set.get("reset") == Some(&Value::Bool(true)) {
+                page.zoom_shown.set(zoomed.filter(|_| !now.contains_key("viewport")));
+            }
             page.agent.emulated.replace(now.clone());
             tell(Ok(Value::Object(now)));
+            // The window's zoom may have changed while it was sent.
+            follow_window(&page);
         }));
+    });
+}
+
+/// Shows the page at the window's zoom (`Shared::zoomed`) once nothing else sets its view: no picture under way, and no
+/// agent's viewport in force, which shows as it asked. Sent once for each zoom and size, none at all at 100%.
+pub fn follow_window(page: &Shared) {
+    let weak = weak_of(page);
+    page.agent.pictures.take(move |_turn| {
+        let Some(page) = weak.upgrade() else { return };
+        let wanted = page.zoomed.get();
+        if wanted == page.zoom_shown.get() || page.agent.emulated.borrow().contains_key("viewport") {
+            return;
+        }
+        let (method, params) = emulate::view(&page.agent.emulated.borrow(), wanted);
+        page.zoom_shown.set(wanted);
+        // CEF keeps one DevTools session for a browser, so a page without a channel of its own (one whose plugin can't
+        // run scripts in it) is set through the same session, and what is set there holds as long.
+        match (page.agent.channel(), page.browser.borrow().as_ref()) {
+            (Some(channel), _) => channel.ask(None, method, params, |_| {}),
+            (None, Some(browser)) => super::devtools::once(browser, method, params, |_| {}),
+            // Its browser isn't made yet: it is set once it is (`Shared::readied`).
+            (None, None) => page.zoom_shown.set(None),
+        }
     });
 }
 
@@ -2730,6 +2759,52 @@ mod tests {
 
         fn set(value: Value) -> Map<String, Value> {
             value.as_object().unwrap().clone()
+        }
+
+        /// The window's zoom shows on the page over its site's own zoom, which stays as the person set it: Chromium keeps
+        /// that for every tab of the site and the next run, so a window at 150% left every site at 150% after it.
+        #[test]
+        fn a_page_shows_at_the_windows_zoom_without_changing_its_sites_zoom() {
+            let rig = rig();
+            let site_zoom = |rig: &Rig| {
+                rig.page.tell();
+                std::iter::from_fn(|| rig.heard.try_recv().ok()).filter_map(|(_, heard)| if let Heard::State(state) = heard { Some(state.zoom) } else { None }).last()
+            };
+            let before = site_zoom(&rig);
+            let at = |zoom| emulate::Zoomed::of(900.0, 600.0, zoom);
+            rig.page.show_zoomed(at(1.5));
+            let asked = rig.asked();
+            assert_eq!(asked.iter().map(|(method, params, _)| (method.as_str(), params.clone())).collect::<Vec<_>>(), [(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": 600, "height": 400, "deviceScaleFactor": 0, "mobile": false, "scale": 1.5 })
+            )]);
+            rig.page.show_zoomed(at(1.5));
+            assert!(rig.asked().is_empty(), "sent once for each zoom and size");
+            assert_eq!(site_zoom(&rig).or(before), before, "the site's zoom is as it was");
+
+            // An agent's viewport shows as it asked, and the window's zoom comes back with it gone.
+            emulate(&rig.page, &set(json!({ "viewport": { "width": 390, "height": 844 } })), 1);
+            let asked = rig.asked();
+            assert_eq!((asked[0].0.as_str(), asked[0].1["width"].clone()), ("Emulation.setDeviceMetricsOverride", json!(390)));
+            rig.answer(asked[0].2, Ok(json!({})));
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            rig.told();
+            rig.page.show_zoomed(at(2.0));
+            assert!(rig.asked().is_empty(), "nothing while the agent's viewport is in force");
+            emulate(&rig.page, &set(json!({ "viewport": null })), 2);
+            let asked = rig.asked();
+            assert_eq!(asked[0].1, json!({ "width": 450, "height": 300, "deviceScaleFactor": 0, "mobile": false, "scale": 2.0 }));
+            rig.answer(asked[0].2, Ok(json!({})));
+            rig.answer(rig.asked()[0].2, Ok(json!({})));
+            rig.told();
+            assert!(rig.asked().is_empty(), "already at the window's zoom");
+
+            // Back at 100% the page is as Chromium shows it, and stays so.
+            rig.page.show_zoomed(at(1.0));
+            assert_eq!(methods(&rig.asked()), ["Emulation.clearDeviceMetricsOverride"]);
+            rig.page.show_zoomed(None);
+            assert!(rig.asked().is_empty());
+            assert_eq!(site_zoom(&rig).or(before), before);
         }
 
         #[test]
