@@ -10,6 +10,7 @@ pub mod projects;
 pub mod pull;
 pub mod remote;
 pub mod retry;
+pub mod review;
 pub mod state;
 pub mod status;
 pub mod tab;

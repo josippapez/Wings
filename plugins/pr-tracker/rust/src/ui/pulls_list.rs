@@ -163,7 +163,8 @@ fn empty_title(filter: Filter) -> &'static str {
 fn dot_tone(tone: &str) -> Option<&'static str> {
     match tone {
         "neutral" => Some("muted"),
-        "info" | "merged" => Some("info"),
+        "info" => Some("info"),
+        "merged" => Some("merged"),
         "warning" => Some("warn"),
         "danger" => Some("danger"),
         _ => None,
@@ -362,7 +363,7 @@ mod tests {
     fn a_status_dot_is_green_unless_its_tone_says_more() {
         assert_eq!(dot_tone("success"), None);
         assert_eq!(dot_tone("warning"), Some("warn"));
-        assert_eq!(dot_tone("merged"), Some("info"));
+        assert_eq!(dot_tone("merged"), Some("merged"));
     }
 
     #[test]

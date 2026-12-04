@@ -16,6 +16,7 @@ use crate::{
         news::start_news,
         projects::{refresh_projects, set_notify, set_sidebar},
         pull::pull_request,
+        review::review_comments,
         retry,
         state::{self, Pane, Loaded},
         status::refresh_status,
@@ -157,6 +158,11 @@ pub fn start() {
         "failing_checks",
         json!({ "type": "object", "properties": { "cwd": { "type": "string", "minLength": 1, "maxLength": 4096 } }, "additionalProperties": false }),
         |input, caller| async move { failing_checks(caller["paneId"].as_str(), input["cwd"].as_str()).await.map(Value::from) },
+    );
+    tools::register(
+        "review_comments",
+        json!({ "type": "object", "properties": { "cwd": { "type": "string", "minLength": 1, "maxLength": 4096 } }, "required": ["cwd"], "additionalProperties": false }),
+        |input, _caller| async move { review_comments(input["cwd"].as_str().unwrap_or_default()).await.map(Value::from) },
     );
     tools::register(
         "pull_request",

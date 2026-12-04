@@ -159,6 +159,7 @@ pub(super) fn access_groups(manifest: &Manifest) -> Vec<(&'static str, Vec<Strin
         ("See which local ports the programs in your terminals listen on", on(p.ports)),
         (PANE_OUTPUT, on(p.pane_output)),
         (LOCAL_FILES, on(p.local_files)),
+        (WRITE_FILES, list(&p.write_files)),
         ("Read the names and sizes of the files and folders on your disks", on(p.disk_usage)),
         ("Open links that start with", list(&p.open_url)),
         (WEB_VIEW, on(p.web_view)),
@@ -184,6 +185,9 @@ const PANE_OUTPUT: &str = "Read what your terminals show, their recent output. T
 
 /// How the approval names `localFiles`: a file anywhere, not only in a project.
 const LOCAL_FILES: &str = "Show pictures from, open and show in Finder any file on this computer that you or Claude name, such as the screenshots and files Claude shares";
+
+/// How the approval names `writeFiles`: it replaces the text of files with these names, in any folder, after your click.
+const WRITE_FILES: &str = "Save changes you make in its pages to files with these names, in any folder on this computer, replacing their text";
 
 /// How the approval names `webView`. The pages it shows are any site, with a cookie store of the plugin's own.
 const WEB_VIEW: &str = "Show web pages in its tabs, keep their cookies and site data, and add browser extensions you choose";
@@ -413,6 +417,7 @@ pub(super) fn access_summary(manifest: &Manifest) -> String {
             !p.transcript.is_empty() || p.pane_output || p.local_files || p.statusline || p.agent_activity || p.disk_usage || p.ports || p.claude_accounts,
             "read what your terminals, sessions or disks hold",
         ),
+        (!p.write_files.is_empty(), "save files you edit in it"),
         (p.web_view, "show web pages"),
         (p.browser_cookies, "import another browser's sign-ins"),
         (p.web_scripts, "run scripts in the web pages it shows"),
@@ -1242,6 +1247,17 @@ mod tests {
         .unwrap();
         assert_eq!(access_groups(&manifest), [(PANE_OUTPUT, vec![])]);
         assert!(PANE_OUTPUT.starts_with("Read what your terminals show") && PANE_OUTPUT.contains("secrets"));
+    }
+
+    #[test]
+    fn the_review_lists_the_file_names_a_plugin_may_save_to_and_the_summary_says_so() {
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "demo", "name": "Demo", "version": "1.0.0", "api": 1, "main": "main.js",
+            "permissions": { "writeFiles": ["CLAUDE.md", "CLAUDE.local.md"] },
+        }))
+        .unwrap();
+        assert_eq!(access_groups(&manifest), [(WRITE_FILES, vec!["CLAUDE.md".to_owned(), "CLAUDE.local.md".to_owned()])]);
+        assert_eq!(access_summary(&manifest), "Turned on, it can save files you edit in it.");
     }
 
     #[test]

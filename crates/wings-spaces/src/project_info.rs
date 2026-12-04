@@ -8,6 +8,7 @@
 //! data in, plain data out, so the tests need no app.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -30,6 +31,8 @@ pub const MIN_HEIGHT: u32 = 80;
 pub const MAX_HEIGHT: u32 = 2000;
 pub const MAX_IMAGE: usize = 5 * 1024 * 1024;
 pub const MAX_IMAGES_TOTAL: u64 = 200 * 1024 * 1024;
+/// The most columns an item spans on the Project page's board. An item with no span is the board's full width.
+pub const MAX_SPAN: u8 = 3;
 
 pub const NOTES_TITLE: &str = "Notes";
 
@@ -72,12 +75,24 @@ pub struct Info {
     pub v: u32,
     pub facts: Vec<Fact>,
     pub items: Vec<Item>,
+    /// How many of the board's columns each item spans, by item id (1 to `MAX_SPAN`). An item not here is the full
+    /// width, as every item was before the board, so a page saved before it looks the same. Kept apart from the items
+    /// so a Wings from before the board still reads the file: writing it there drops only this.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub spans: BTreeMap<String, u8>,
     pub updated_at: u64,
 }
 
 impl Default for Info {
     fn default() -> Self {
-        Info { v: 1, facts: vec![], items: vec![], updated_at: 0 }
+        Info { v: 1, facts: vec![], items: vec![], spans: BTreeMap::new(), updated_at: 0 }
+    }
+}
+
+impl Info {
+    /// The columns `id` spans: 1 to `MAX_SPAN`, or `None` for the full width.
+    pub fn span(&self, id: &str) -> Option<u8> {
+        self.spans.get(id).copied()
     }
 }
 
@@ -150,6 +165,19 @@ pub enum Op {
     MoveItem {
         id: String,
         dir: i32,
+    },
+    /// Puts the item at `index` in the page's order (past the end is the end), as a drag on the board lets it go.
+    MoveTo {
+        id: String,
+        index: usize,
+    },
+    /// An item's place on the board: the columns it spans (0 for the full width, else 1 to `MAX_SPAN`), and for a
+    /// block, its height.
+    SetLayout {
+        id: String,
+        span: u8,
+        #[serde(default)]
+        height: Option<u32>,
     },
     DeleteItem {
         id: String,
@@ -234,6 +262,7 @@ fn insert_at(items: &mut Vec<Item>, at: &Place, item: Item) -> Result<(), String
 pub fn apply_op(info: &Info, op: Op, now: u64, id: &dyn Fn() -> String) -> Result<Info, String> {
     let mut facts = info.facts.clone();
     let mut items = info.items.clone();
+    let mut spans = info.spans.clone();
     match op {
         Op::SetFact { key, value, by, old_key } => {
             let key = one_line(&key);
@@ -433,8 +462,45 @@ pub fn apply_op(info: &Info, op: Op, now: u64, id: &dyn Fn() -> String) -> Resul
             let Some(at) = items.iter().position(|i| i.id() == did) else { return Ok(info.clone()) };
             items.remove(at);
         }
+        Op::MoveTo { id: mid, index } => {
+            let Some(at) = items.iter().position(|i| i.id() == mid) else { return Err("That item was removed.".into()) };
+            let to = index.min(items.len() - 1);
+            if to == at {
+                return Ok(info.clone());
+            }
+            let item = items.remove(at);
+            items.insert(to, item);
+        }
+        Op::SetLayout { id: lid, span, height } => {
+            if span > MAX_SPAN {
+                return Err(format!("An item spans 1 to {MAX_SPAN} columns, or 0 for the full width."));
+            }
+            let Some(item) = items.iter_mut().find(|i| i.id() == lid) else { return Err("That item was removed.".into()) };
+            let mut changed = false;
+            if let Some(height) = height {
+                let Item::Block { height: h, .. } = item else {
+                    return Err("Only a block has a height; a section is as tall as its text.".into());
+                };
+                if !(MIN_HEIGHT..=MAX_HEIGHT).contains(&height) {
+                    return Err(format!("A block's height is {MIN_HEIGHT} to {MAX_HEIGHT} px."));
+                }
+                changed |= *h != Some(height);
+                *h = Some(height);
+            }
+            let next = (span > 0).then_some(span);
+            changed |= spans.get(&lid).copied() != next;
+            match next {
+                Some(span) => spans.insert(lid, span),
+                None => spans.remove(&lid),
+            };
+            if !changed {
+                return Ok(info.clone());
+            }
+        }
     }
-    Ok(Info { v: 1, facts, items, updated_at: now })
+    // A span outlives no item.
+    spans.retain(|id, _| items.iter().any(|i| i.id() == id));
+    Ok(Info { v: 1, facts, items, spans, updated_at: now })
 }
 
 /// Stored JSON as `Info`, tolerant of missing optional fields, or None when it isn't one.
@@ -924,6 +990,74 @@ mod tests {
         assert_eq!(order(&i), "top,T,A,blk,B");
         let op: Op = serde_json::from_value(json!({ "kind": "addSection", "title": "x", "at": "top" })).unwrap();
         assert!(matches!(op, Op::AddSection { at: Place::Top, .. }));
+    }
+
+    #[test]
+    fn move_to_puts_an_item_at_a_place_in_the_order() {
+        let mut i = Info::default();
+        for t in ["A", "B", "C", "D"] {
+            i = app(&i, Op::AddSection { title: t.into(), at: Place::End }).unwrap();
+        }
+        let order = |i: &Info| {
+            i.items.iter().map(|x| match x {
+                Item::Section { title, .. } => title.clone(),
+                Item::Block { block_id, .. } => block_id.clone(),
+            }).collect::<String>()
+        };
+        let a = i.items[0].id().to_string();
+        let d = i.items[3].id().to_string();
+        let i = app(&i, Op::MoveTo { id: a.clone(), index: 2 }).unwrap();
+        assert_eq!(order(&i), "BCAD");
+        let i = app(&i, Op::MoveTo { id: d, index: 0 }).unwrap();
+        assert_eq!(order(&i), "DBCA");
+        // Past the end is the end, and its own place changes nothing.
+        let i = app(&i, Op::MoveTo { id: i.items[1].id().into(), index: 99 }).unwrap();
+        assert_eq!(order(&i), "DCAB");
+        assert_eq!(app(&i, Op::MoveTo { id: a.clone(), index: 2 }).unwrap(), i);
+        assert!(app(&i, Op::MoveTo { id: "gone".into(), index: 0 }).unwrap_err().contains("removed"));
+    }
+
+    #[test]
+    fn set_layout_keeps_a_span_per_item_and_a_height_per_block() {
+        let i = app(&Info::default(), Op::AddSection { title: "A".into(), at: Place::End }).unwrap();
+        let i = app(&i, Op::AddBlock { plugin_id: "p".into(), block_id: "b".into(), at: Place::End }).unwrap();
+        let (a, b) = (i.items[0].id().to_string(), i.items[1].id().to_string());
+        // Every item starts the full width.
+        assert_eq!((i.span(&a), i.span(&b)), (None, None));
+        let i = app(&i, Op::SetLayout { id: a.clone(), span: 1, height: None }).unwrap();
+        let i = app(&i, Op::SetLayout { id: b.clone(), span: 2, height: Some(320) }).unwrap();
+        assert_eq!((i.span(&a), i.span(&b)), (Some(1), Some(2)));
+        assert!(matches!(&i.items[1], Item::Block { height: Some(320), .. }));
+        // The same layout again is no change; 0 is the full width again.
+        assert_eq!(app(&i, Op::SetLayout { id: b.clone(), span: 2, height: Some(320) }).unwrap(), i);
+        let full = app(&i, Op::SetLayout { id: a.clone(), span: 0, height: None }).unwrap();
+        assert_eq!(full.span(&a), None);
+        // Out of range, a section's height, or an item that is gone, is refused.
+        assert!(app(&i, Op::SetLayout { id: a.clone(), span: MAX_SPAN + 1, height: None }).is_err());
+        assert!(app(&i, Op::SetLayout { id: a.clone(), span: 1, height: Some(300) }).unwrap_err().contains("section"));
+        assert!(app(&i, Op::SetLayout { id: b.clone(), span: 1, height: Some(MAX_HEIGHT + 1) }).is_err());
+        assert!(app(&i, Op::SetLayout { id: "gone".into(), span: 1, height: None }).unwrap_err().contains("removed"));
+        // A deleted item takes its span with it.
+        let i = app(&i, Op::DeleteItem { id: a.clone() }).unwrap();
+        assert!(!i.spans.contains_key(&a));
+        let op: Op = serde_json::from_value(json!({ "kind": "setLayout", "id": "x", "span": 2 })).unwrap();
+        assert!(matches!(op, Op::SetLayout { span: 2, height: None, .. }));
+        let op: Op = serde_json::from_value(json!({ "kind": "moveTo", "id": "x", "index": 3 })).unwrap();
+        assert!(matches!(op, Op::MoveTo { index: 3, .. }));
+    }
+
+    #[test]
+    fn a_page_saved_before_the_board_reads_the_same_and_spans_are_stored_beside_the_items() {
+        let old = json!({ "v": 1, "facts": [], "updatedAt": 1,
+            "items": [{ "kind": "section", "id": "s", "title": "A", "body": "", "by": "you", "updatedAt": 1 }] });
+        let i: Info = serde_json::from_value(old.clone()).unwrap();
+        assert!(i.spans.is_empty());
+        // Written back unchanged, with no `spans` key a Wings from before the board would trip on.
+        assert_eq!(serde_json::to_value(&i).unwrap(), old);
+        let i = app(&i, Op::SetLayout { id: "s".into(), span: 2, height: None }).unwrap();
+        let saved = serde_json::to_value(&i).unwrap();
+        assert_eq!(saved["spans"], json!({ "s": 2 }));
+        assert_eq!(saved["items"], old["items"]);
     }
 
     #[test]

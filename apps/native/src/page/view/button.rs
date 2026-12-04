@@ -152,7 +152,7 @@ impl PageView {
         let glyph = match tone {
             Tone::Danger => Icon::CircleX,
             Tone::Success => Icon::CircleCheck,
-            Tone::Warn | Tone::Info | Tone::Muted => Icon::CircleDot,
+            Tone::Warn | Tone::Info | Tone::Muted | Tone::Merged => Icon::CircleDot,
         };
         let close = toast.on_dismiss.clone().map(|handler| {
             ui::icon_button(

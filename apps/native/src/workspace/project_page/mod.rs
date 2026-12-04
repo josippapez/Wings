@@ -6,6 +6,7 @@
 //!
 //! The desktop also stores images pasted into a section and draws them; here an image shows as its alt text.
 
+mod board;
 mod facts;
 mod items;
 mod merge;
@@ -109,6 +110,18 @@ pub struct ProjectPage {
     /// The "+ Add" menus, which go out as they close.
     popovers: Popovers,
     block_views: HashMap<String, Entity<PageView>>,
+    /// How many columns the board has at the page's width (`board::columns`).
+    cols: u8,
+    /// Where each item's card was drawn, which a drag measures by.
+    laid: board::Laid,
+    /// Where each item's Layout button was drawn, which its menu opens under.
+    triggers: board::Laid,
+    /// A title bar or a corner pressed, and the move or resize it becomes.
+    drag: Option<board::BoardDrag>,
+    /// The item whose Layout menu is open.
+    layout_menu: Option<String>,
+    /// How many times the page was drawn, which the tests count.
+    renders: u32,
     error: Option<SharedString>,
     ticks: u32,
     _subs: Vec<Subscription>,
@@ -221,6 +234,12 @@ impl ProjectPage {
             menu: None,
             popovers: Popovers::default(),
             block_views: HashMap::new(),
+            cols: 1,
+            laid: board::Laid::default(),
+            triggers: board::Laid::default(),
+            drag: None,
+            layout_menu: None,
+            renders: 0,
             error: None,
             ticks: 0,
             _subs: subs,
@@ -714,18 +733,17 @@ enum Added {
 
 impl Render for ProjectPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        ui::readout::render("project-page");
         self.popovers.render();
         let panel = div()
             .id("project-page")
             .role(Role::Main)
             .aria_label(format!("{}, project page", self.name))
             .size_full()
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(rgba(ui::HAIRLINE))
             .bg(rgb(theme::surface()))
             .overflow_hidden();
-        let outer = div().size_full().px(px(8.0)).pb(px(8.0));
+        let outer = div().size_full();
         let Some(data) = self.data.clone() else {
             let note = match &self.unreadable {
                 Some(error) => format!("The page for {} can't be read: {error}", self.name),
@@ -752,7 +770,6 @@ impl Render for ProjectPage {
         children.push(
             div()
                 .w_full()
-                .max_w(px(768.0))
                 .mb(px(20.0))
                 .child(self.header(&data))
                 .into_any_element(),
@@ -770,7 +787,6 @@ impl Render for ProjectPage {
         children.push(
             div()
                 .w_full()
-                .max_w(px(768.0))
                 .mb(px(20.0))
                 .child(self.facts_section(&data, &fact_marks, window, cx))
                 .into_any_element(),
@@ -780,7 +796,6 @@ impl Render for ProjectPage {
             children.push(
                 div()
                     .w_full()
-                    .max_w(px(768.0))
                     .mb(px(20.0))
                     .py(px(40.0))
                     .flex()
@@ -814,7 +829,6 @@ impl Render for ProjectPage {
                    cx: &mut Context<Self>| {
             div()
                 .w_full()
-                .max_w(px(768.0))
                 .child(this.add_row(at, label, always, (sections, blocks), index, cx))
                 .into_any_element()
         };
@@ -831,33 +845,48 @@ impl Render for ProjectPage {
             self,
             cx,
         ));
-        for (i, item) in data.items.iter().enumerate() {
-            at_item.insert(item.id().to_owned(), children.len());
-            let mark = self.mark(&Match::Item(item.id().to_owned()), &matches);
-            let card = match item {
-                Item::Section { .. } => {
-                    self.section_card(item, i == 0, i + 1 == data.items.len(), mark, window, cx)
-                }
-                Item::Block { .. } => {
-                    self.block_item(item, i == 0, i + 1 == data.items.len(), mark, cx)
-                }
-            };
+        // The items in the rows of the board, each row a grid of the board's columns so they line up from row to row.
+        let spans: Vec<u8> = data
+            .items
+            .iter()
+            .map(|item| self.shown_layout(item.id(), data.span(item.id()), None).0)
+            .collect();
+        let last = data.items.len();
+        let target = self.move_target().map(|(_, target)| target);
+        let moving = self.moving_item().map(str::to_owned);
+        for (r, cells) in board::rows(&spans, self.cols).into_iter().enumerate() {
+            let mut cards: Vec<AnyElement> = Vec::new();
+            for &(i, span) in &cells {
+                let item = &data.items[i];
+                let id = item.id().to_owned();
+                at_item.insert(id.clone(), children.len());
+                let mark = self.mark(&Match::Item(id.clone()), &matches);
+                let card = match item {
+                    Item::Section { .. } => self.section_card(item, i == 0, i + 1 == last, mark, window, cx),
+                    Item::Block { .. } => self.block_item(item, i == 0, i + 1 == last, mark, cx),
+                };
+                cards.push(self.board_cell(&id, span, card, target == Some(i), moving.as_deref() == Some(&*id), cx));
+            }
             children.push(
                 div()
+                    .id(SharedString::from(format!("board-row-{r}")))
                     .w_full()
-                    .max_w(px(768.0))
-                    .child(card)
+                    .grid()
+                    .grid_cols(self.cols as u16)
+                    .gap_x(px(board::GAP))
+                    .children(cards)
                     .into_any_element(),
             );
-            let label = match item {
+            let (end, _) = *cells.last().expect("a row has an item");
+            let label = match &data.items[end] {
                 Item::Section { title, .. } => format!("Add after {title}"),
                 Item::Block { block_id, .. } => format!("Add after {block_id}"),
             };
             children.push(row(
-                Place::After(item.id().to_owned()),
+                Place::After(data.items[end].id().to_owned()),
                 label,
-                i + 1 == data.items.len(),
-                i + 1,
+                end + 1 == last,
+                end + 1,
                 self,
                 cx,
             ));
@@ -866,7 +895,6 @@ impl Render for ProjectPage {
             children.push(
                 div()
                     .w_full()
-                    .max_w(px(768.0))
                     .text_size(px(12.0))
                     .text_color(rgb(theme::danger()))
                     .child(error)
@@ -883,13 +911,16 @@ impl Render for ProjectPage {
             }
         }
         // The card's width, noted as it is painted: the page re-draws only when it crosses `COMPACT_BELOW`.
+        // And the board's columns, which the card's width less the page's edge holds.
         let entity = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {
                 let compact = bounds.size.width < px(COMPACT_BELOW);
+                let edge = if compact { 4.0 } else { 24.0 };
+                let cols = board::columns(f32::from(bounds.size.width) - 2.0 * edge);
                 entity.update(cx, |this, cx| {
-                    if this.compact != compact {
-                        this.compact = compact;
+                    if (this.compact, this.cols) != (compact, cols) {
+                        (this.compact, this.cols) = (compact, cols);
                         cx.notify();
                     }
                 });
@@ -900,10 +931,14 @@ impl Render for ProjectPage {
         .top_0()
         .left_0()
         .size_full();
+        let listeners = self.board_drag_listeners(cx);
+        let menu = self.layout_menu_view(cx);
         outer
+            .children(menu)
             .child(
                 panel
                     .child(measure)
+                    .children(listeners)
                     .child(
                     div()
                         .id("project-page-scroll")

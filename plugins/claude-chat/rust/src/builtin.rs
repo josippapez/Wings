@@ -59,6 +59,10 @@ pub enum Local {
     RemoteControl,
     /// Claude Code started again with the folder after it.
     AddDir,
+    /// The session goes on in the folder after it: Claude Code started again there, on the same session.
+    Cd,
+    /// A task handed to a forked background agent, which inherits the conversation: asked of Claude as a message.
+    Subtask,
     /// The chat's own sign-in.
     Login,
     /// Closes the tab, and the Claude Code it runs.
@@ -77,7 +81,7 @@ impl Local {
         match self {
             Local::Screen(Screen::Copy(_)) => rest.is_empty() || rest.parse::<usize>().is_ok_and(|n| n >= 1),
             Local::Btw => !rest.is_empty(),
-            Local::Plan | Local::RemoteControl | Local::AddDir | Local::Help => true,
+            Local::Plan | Local::RemoteControl | Local::AddDir | Local::Cd | Local::Subtask | Local::Help => true,
             _ => rest.is_empty(),
         }
     }
@@ -112,6 +116,8 @@ pub const TABLE: &[(&str, &str, &str, Local)] = &[
     ("bookmarks", "Show your bookmarked messages", "", Local::Screen(Screen::Panel("bookmarks"))),
     ("diff", "Review what Claude changed in this session in the diff viewer", "", Local::Diff),
     ("add-dir", "Let Claude work in another folder too", "<path>", Local::AddDir),
+    ("subtask", "Hand a task to a background agent that has this conversation", "<task>", Local::Subtask),
+    ("cd", "Move this chat to another folder, keeping the conversation", "<path>", Local::Cd),
     ("help", "List every command", "[command]", Local::Help),
     ("login", "Sign in to Claude Code", "", Local::Login),
     ("release-notes", "Open Claude Code's changelog", "", Local::Open(CHANGELOG)),
@@ -196,7 +202,7 @@ pub fn find(text: &str, listed: &[Command]) -> Option<Local> {
 /// folder, or what a skill takes.
 pub fn runs_bare(name: &str, listed: &[Command]) -> bool {
     match recognize(&format!("/{name}"), listed) {
-        Some(Found::Own(local, _)) => !matches!(local, Local::Plan | Local::RemoteControl | Local::AddDir),
+        Some(Found::Own(local, _)) => !matches!(local, Local::Plan | Local::RemoteControl | Local::AddDir | Local::Cd),
         Some(Found::Terminal(_)) => true,
         _ => false,
     }
@@ -329,6 +335,14 @@ mod tests {
         assert_eq!(recognize("/release-notes", &[]), Some(Found::Own(Local::Open(CHANGELOG), "")));
         assert_eq!(recognize("/diff", &[]), Some(Found::Own(Local::Diff, "")));
         assert_eq!(recognize("/login", &[]), Some(Found::Own(Local::Login, "")));
+        // Claude Code 2.1.336 answers /cd in -p with "/cd isn't available in this environment.", so the chat moves itself.
+        assert_eq!(recognize("/cd ../api", &[]), Some(Found::Own(Local::Cd, "../api")));
+        assert_eq!(recognize("/cd", &[]), Some(Found::Own(Local::Cd, "")));
+        assert!(!runs_bare("cd", &[]));
+        // Claude Code 2.1.336 has no /subtask in -p: the chat asks for a forked background agent instead.
+        assert_eq!(recognize("/subtask fix the tests", &[]), Some(Found::Own(Local::Subtask, "fix the tests")));
+        assert_eq!(recognize("/subtask", &[]), Some(Found::Own(Local::Subtask, "")));
+        assert!(all(&[]).iter().filter(|command| command.name == "cd").all(|command| !command.terminal), "listed once, as the chat's own");
         assert_eq!(recognize("/rcx", &[]), None);
         assert_eq!(recognize("/remote-controls", &[]), None);
     }

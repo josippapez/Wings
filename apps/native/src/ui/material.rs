@@ -304,7 +304,7 @@ mod tests {
     /// four heights, so a design change would miss it. Files that use them for something that is not a row are listed.
     #[test]
     fn rows_take_their_hover_and_selection_from_the_helpers() {
-        const NOT_ROWS: [&str; 3] = ["theme.rs", "ui/button.rs", "workspace/semantic.rs"];
+        const NOT_ROWS: [&str; 4] = ["theme.rs", "ui/button.rs", "workspace/semantic.rs", "workspace/project_page/items.rs"];
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();

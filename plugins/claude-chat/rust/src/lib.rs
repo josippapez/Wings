@@ -146,6 +146,7 @@ mod claude_version;
 mod settings_page;
 #[cfg(any(feature = "settings", test))]
 mod settings_preview;
+mod instructions;
 mod setup;
 mod shell;
 mod skills;

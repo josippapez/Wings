@@ -1221,6 +1221,16 @@ pub fn send() {
         }
         // /add-dir starts Claude Code again with the folder, and isn't sent as a message.
         Some((None, Some((Local::AddDir, path)))) => return fork_view::add_dir(fork::unquoted(&path).to_owned()),
+        // /cd starts Claude Code again in the folder, on the same session: `claude -p` answers it "isn't available".
+        Some((None, Some((Local::Cd, path)))) => return fork_view::cd(fork::unquoted(&path).to_owned()),
+        // A bare /subtask has nothing to hand over.
+        Some((None, Some((Local::Subtask, task))) ) if task.is_empty() => {
+            return with(|c| {
+                c.draft.clear();
+                composer::forget();
+                c.session.items.push(Item::Notice("Say what to hand over: /subtask <task>".to_owned()));
+            });
+        }
         // /diff opens the diff viewer on what changed in the folder.
         Some((None, Some((Local::Diff, _)))) => {
             with(|c| c.draft.clear());

@@ -418,8 +418,10 @@ impl ProjectPage {
             .rounded(px(8.0))
             .hover(|style| style.bg(rgba(0xffffff09)))
             .child(
+                // A third of a narrow column, so the value beside it isn't squeezed to a word a line.
                 div()
-                    .w(px(160.0))
+                    .w(gpui::relative(0.33))
+                    .max_w(px(160.0))
                     .flex_none()
                     .px(px(8.0))
                     .py(px(6.0))

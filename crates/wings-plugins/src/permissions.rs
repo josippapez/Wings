@@ -22,6 +22,11 @@ pub fn may_use_local_files(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.local_files
 }
 
+/// Whether the plugin may write a file called `name` (a file name, not a path) with `writeTextFile`.
+pub fn may_write_file(plugin: &Plugin, name: &str) -> bool {
+    plugin.manifest.permissions.write_files.iter().any(|allowed| allowed == name)
+}
+
 /// Whether the plugin's pages may show web pages, keep their site data and add browser extensions.
 pub fn may_show_web_views(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.web_view

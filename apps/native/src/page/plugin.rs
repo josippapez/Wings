@@ -497,7 +497,7 @@ impl Link for FrameLink {
             _ => false,
         };
         let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);
-        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "openLocalFile" | "revealFile" | "openLink")) && !unprompted {
+        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "openLocalFile" | "revealFile" | "writeTextFile" | "openLink")) && !unprompted {
             let handed = method == "processWrite" && self.role == Role::Page && self.shared.take_grant(self.id);
             let acted = handed
                 || self
@@ -512,6 +512,7 @@ impl Link for FrameLink {
                     "pickFiles" => "open the file picker",
                     "openFile" | "openLocalFile" => "open a file",
                     "revealFile" => "show a file",
+                    "writeTextFile" => "save a file",
                     "openLink" => "open a link",
                     "browserCookies" => "import cookies",
                     "webData" => "clear site data",

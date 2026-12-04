@@ -310,10 +310,18 @@ fn check_permissions(permissions: &Permissions) -> Result<(), String> {
     if let Some(entry) = permissions.post.iter().find(|e| post_entry(e).is_none()) {
         return Err(format!("post entry {entry:?} must be gh, glab or az and an API path, like gh repos/*/*/issues/*/comments"));
     }
+    if let Some(entry) = permissions.write_files.iter().find(|e| !write_file_name_ok(e)) {
+        return Err(format!("writeFiles entry {entry:?} must be a file name of letters, digits, . _ and -, like CLAUDE.md, not a path"));
+    }
     if let Some(entry) = permissions.panes.iter().flatten().find(|e| e.trim().is_empty() || !e.split_ascii_whitespace().all(plain_word)) {
         return Err(format!("panes entry {entry:?} must be a program and its arguments, using only letters, digits and -_./:=@%+,"));
     }
     Ok(())
+}
+
+/// A `writeFiles` entry: a plain file name, up to 64 characters, that doesn't start with a dot.
+fn write_file_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.starts_with('.') && !name.contains("..") && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// A file inside the plugin folder; `None` if the path escapes it (`..`, symlinks out).
@@ -339,6 +347,27 @@ pub fn content_type(path: &Path) -> &'static str {
 mod tests {
     use super::*;
     use crate::manifest::{Popover, SettingsPage};
+
+    /// `writeFiles` names files, never paths: a name that could reach another folder or hide as a dotfile stops the plugin loading.
+    #[test]
+    fn write_files_are_plain_file_names() {
+        let dir = std::env::temp_dir().join(format!("wings-write-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.js"), "").unwrap();
+        let load_with = |names: &[&str]| {
+            let m = serde_json::json!({ "id": "t", "name": "T", "version": "1", "api": 1, "main": "main.js", "permissions": { "writeFiles": names } });
+            fs::write(dir.join("wings-plugin.json"), m.to_string()).unwrap();
+            load(&dir)
+        };
+        let loaded = load_with(&["CLAUDE.md", "CLAUDE.local.md"]).unwrap();
+        assert!(crate::permissions::may_write_file(&loaded, "CLAUDE.md") && !crate::permissions::may_write_file(&loaded, "AGENTS.md"));
+        for bad in ["", "../CLAUDE.md", "a/CLAUDE.md", "a\\b.md", ".zshrc", "a..md", "with space.md"] {
+            let error = load_with(&[bad]).err().unwrap_or_else(|| panic!("{bad:?} loaded"));
+            assert!(error.contains("writeFiles entry"), "{bad:?}: {error}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_plugin_without_its_built_main_says_so() {

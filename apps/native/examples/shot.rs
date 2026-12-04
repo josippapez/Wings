@@ -541,6 +541,10 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("sidebar-sessions") {
         return sidebar_sessions(&mut cx, &config, &out);
     }
+    // `-- <out-dir> project-board` renders the Project page as a board at 1440, 1000 and 640, resizing and moving items.
+    if std::env::args().nth(2).as_deref() == Some("project-board") {
+        return project_board(&mut cx, &config, &out);
+    }
     // `-- <out-dir> tab-drag` renders only dragging a tab along the title bar.
     if std::env::args().nth(2).as_deref() == Some("tab-drag") {
         return tab_drag(&mut cx, &config, &out);

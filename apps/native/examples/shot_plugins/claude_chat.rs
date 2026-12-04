@@ -118,6 +118,12 @@ pub(super) fn claude_chat(out: PathBuf) {
     // answers a request made after it started, and the same request made again `<file>.again`, where there is one. One that
     // draws a mod's `instance_id` gets `instance-<id>`'s, or `component-<Component>-<id>`'s, for one of the component. Each is
     // under the request's own id where it says REQUEST_ID: a fixed number goes stale once the chat writes a line more first.
+    // `cat` is what the /memory dialog's Edit reads an instruction file with: the made-up user file has text, any other file is
+    // the real one.
+    script(
+        bin.join("cat"),
+        r##"case "$1" in /home/me/.claude/CLAUDE.md) printf '# How I work\n\n- Keep answers short, and say what you changed.\n- Run the tests before saying a change is done.\n- Ask before adding a dependency.\n';; *) exec /bin/cat "$@";; esac"##,
+    );
     std::fs::write(root.join("available.json"), include_str!("../../../../plugins/claude-chat/rust/tests/available.json")).unwrap();
     script(
         bin.join("claude"),
@@ -149,6 +155,7 @@ exec /usr/bin/git "$@""##,
     script(
         bin.join("gh"),
         r##"if [ -n "$CHAT_ISSUES" ] && [ "$1" = issue ]; then cat "$CHAT_ISSUES/gh.json"; exit 0; fi
+if [ "$1 $2" = "pr view" ] && [ "$5" = autoMergeRequest ]; then if [ -n "$CHAT_AUTO" ]; then echo '{"autoMergeRequest":{"enabledAt":"2026-12-04T10:00:00Z"}}'; else echo '{"autoMergeRequest":null}'; fi; exit 0; fi
 case "$3" in
 */pull/42) echo '{"title":"Round the discount in cents","state":"OPEN","isDraft":false,"author":{"login":"ana"},"headRefName":"fix/discount","baseRefName":"main","reviewDecision":"REVIEW_REQUIRED","additions":12,"deletions":3,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"FAILURE"},{"status":"IN_PROGRESS","conclusion":""}]}';;
 *) echo '{"title":"Checkout: one test for the rounding","state":"MERGED","isDraft":false,"author":{"login":"ivo"},"headRefName":"test/rounding","baseRefName":"main","reviewDecision":"APPROVED","additions":40,"deletions":0,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}';;
@@ -1624,6 +1631,11 @@ esac"##,
         ("hooks", opened(vec![init.clone()]), None, Some("type:/hooks;keys:enter"), "Before tool execution"),
         ("memory", opened(vec![init.clone()]), None, Some("type:/memory;keys:enter"), "412 tokens"),
         ("permissions", opened(vec![init.clone()]), None, Some("type:/permissions;keys:enter"), "set in User settings"),
+        // Edit on an instruction file opens its text in the dialog, with Draft for me and Save; typing makes it unsaved, and a
+        // write the host refuses (the made-up folder isn't there) shows why and keeps the text.
+        ("memory-edit", opened(vec![init.clone()]), None, Some("type:/memory;keys:enter;press:Edit;wait:600"), "Draft for me"),
+        ("memory-edit-dirty", opened(vec![init.clone()]), None, Some("type:/memory;keys:enter;press:Edit;wait:600;type: Prefer small commits."), "Discard changes"),
+        ("memory-edit-refused", opened(vec![init.clone()]), None, Some("type:/memory;keys:enter;press:Edit;wait:600;type: Prefer small commits.;press:Save"), "isn't there"),
         // Remove on a hook in a settings file asks first, in its place: what it removes, and from which file.
         ("hooks-remove", opened(vec![init.clone()]), None, Some("type:/hooks;keys:enter;press:Remove"), "Remove this PreToolUse hook"),
         // A new rule's form, filled in, before it is reviewed.
@@ -1764,6 +1776,12 @@ esac"##,
         ("pull-request", opened(vec![init.clone()]), None, None, "Add the checkout rounding"),
         ("pull-request-failing", opened(vec![init.clone()]), None, None, "1 failed, 3 passed"),
         ("pull-request-none", edited.clone(), None, None, "Changes · 2 files"),
+        // Checks still running: Merge when ready, and with auto-merge on, its line and Cancel auto-merge.
+        ("pull-request-waiting", opened(vec![init.clone()]), None, None, "Merge when ready"),
+        ("pull-request-auto", opened(vec![init.clone()]), None, None, "Cancel auto-merge"),
+        // /cd to a folder Wings won't run Claude Code in says so; /subtask hands the task to a forked background agent.
+        ("cd-refused", opened(vec![init.clone()]), None, Some("type:/cd /nowhere/else;keys:enter;wait:600"), "Couldn't move to /nowhere/else"),
+        ("subtask", opened(vec![init.clone()]), None, Some("type:/subtask fix the flaky login test;keys:enter;wait:600"), "fix the flaky login test"),
         ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
@@ -1938,7 +1956,7 @@ esac"##,
             "left-panel-full" => &left_full_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
-            "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" => &hash_host,
+            "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
             "ask-edit-split" | "edits-split" => &split,
             _ => &host,
         };
@@ -2088,6 +2106,7 @@ esac"##,
         let pull = root.join(format!("pull-{name}.json"));
         let (review, checks, mergeable) = match name {
             "pull-request-failing" => ("Changes requested", r#"{"passed":3,"failed":1,"running":0}"#, "false"),
+            "pull-request-waiting" | "pull-request-auto" => ("Approved", r#"{"passed":3,"failed":0,"running":2}"#, "false"),
             _ => ("Approved", r#"{"passed":4,"failed":0,"running":0}"#, "true"),
         };
         let found = format!(r##"{{"supported":true,"found":true,"provider":"GitHub","github":true,"number":214,"ref":"#214","title":"Add the checkout rounding","url":"https://github.com/acme/shop/pull/214","state":"open","draft":false,"label":"Approved","tone":"success","review":"{review}","checks":{checks},"mergeable":{mergeable}}}"##);
@@ -2101,6 +2120,7 @@ esac"##,
             std::env::set_var("CHAT_DRIP", if name == "long-rail-streaming" { drip.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_ISSUES", if name == "hash-issues" { issues_dir.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_PR", if name.starts_with("pull-request") { pull.as_os_str() } else { std::ffi::OsStr::new("") });
+            std::env::set_var("CHAT_AUTO", if name == "pull-request-auto" { "1" } else { "" });
             std::env::set_var("CHAT_BRANCHES", if name == "branch-switch" { branches.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);

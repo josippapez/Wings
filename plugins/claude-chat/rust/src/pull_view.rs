@@ -8,7 +8,7 @@ use wings_plugin::{
 
 use crate::{
     chat::Chat,
-    pull::{self, Load, Merge, Method, Pr, State},
+    pull::{self, Auto, Load, Merge, Method, Pr, State},
 };
 
 const WIDTH: u32 = 480;
@@ -48,7 +48,7 @@ fn pending_lines(pr: &Pr) -> Vec<Node> {
     pr.pending.iter().map(|check| crate::view::inset(small(pull::pending_text(check, now)).prop("tone", "muted").prop("size", "tiny").prop("truncate", true))).collect()
 }
 
-fn found(c: &Chat, pr: &Pr) -> Vec<Node> {
+fn found(c: &Chat, pr: &Pr, auto: &Auto, busy: bool) -> Vec<Node> {
     let open = pr.url.clone();
     let title = row()
         .prop("grow", true)
@@ -65,10 +65,24 @@ fn found(c: &Chat, pr: &Pr) -> Vec<Node> {
     if pr.state == State::Open && pr.github && pr.mergeable {
         actions = actions.child(ui::button("Merge", "outline", false, pull::ask_merge).prop("size", "sm").prop("title", "Merge it on GitHub, after you confirm"));
     }
-    if pr.state == State::Open && pr.checks.1 > 0 {
-        actions = actions.child(ui::button("Why failing", "outline", false, pull::explain_failing).prop("size", "sm").prop("disabled", no_claude).prop("title", "Ask Claude to read the failed checks' logs and fix them"));
+    let working = *auto == Auto::Running;
+    if pr.state == State::Open && pr.github && pr.auto {
+        actions = actions.child(ui::button("Cancel auto-merge", "outline", false, pull::cancel_auto).prop("size", "sm").prop("disabled", working).prop("title", "GitHub won't merge it by itself any more"));
+    } else if pr.state == State::Open && pr.github && !pr.draft && !pr.mergeable {
+        actions = actions.child(ui::button("Merge when ready", "outline", false, pull::arm_auto).prop("size", "sm").prop("disabled", working).prop("title", "Have GitHub merge it by itself once its checks and reviews allow"));
     }
-    [Some(head), status_line(pr)].into_iter().flatten().chain(pending_lines(pr)).chain([crate::view::inset(actions)]).collect()
+    if pr.state == State::Open && pr.checks.1 > 0 {
+        actions = actions.child(ui::button("Fix CI", "outline", false, pull::fix_ci).prop("size", "sm").prop("disabled", no_claude || busy).prop("title", "Send Claude the failed checks and the ends of their logs to fix"));
+    }
+    if pr.state == State::Open {
+        actions = actions.child(ui::button("Address review comments", "outline", false, pull::address_review).prop("size", "sm").prop("disabled", no_claude || busy).prop("title", "Send Claude the open review comments to answer in code"));
+    }
+    let auto_line = match auto {
+        Auto::Failed(why) => Some(crate::view::inset(small(why.as_str()).prop("tone", "danger"))),
+        _ if pr.state == State::Open && pr.auto => Some(crate::view::inset(small("Auto-merge is on: GitHub merges it when checks and reviews allow").prop("tone", "success").prop("truncate", true))),
+        _ => None,
+    };
+    [Some(head), status_line(pr), auto_line].into_iter().flatten().chain(pending_lines(pr)).chain([crate::view::inset(actions)]).collect()
 }
 
 /// The section, with nothing in a folder no forge knows, a chat that isn't on a branch, or before the first read.
@@ -80,7 +94,7 @@ pub fn section(c: &Chat) -> Option<Node> {
         }
         let rows = match &p.load {
             Load::Idle | Load::Unsupported => return None,
-            Load::Found(pr) => found(c, pr),
+            Load::Found(pr) => found(c, pr, &p.auto, p.asking),
             // No PR: no section. The message box offers Create PR (`create_button`).
             Load::NoPr => return None,
             Load::Failed(why) => vec![crate::view::inset(small(why.as_str()).prop("tone", "danger"))],
@@ -149,5 +163,30 @@ mod tests {
         };
         assert!(tone(r#"{ "passed": 0, "failed": 0, "running": 0 }"#).contains("\"tone\":\"muted\""));
         assert!(tone(r#"{ "passed": 2, "failed": 0, "running": 0 }"#).contains("\"tone\":\"success\""));
+    }
+
+    /// The section reads the pull state while it is borrowed: drawing it once panicked on a second read.
+    #[test]
+    fn the_section_offers_merge_when_ready_cancel_fix_ci_and_review_comments_by_what_the_pr_is() {
+        let page = |checks: &str, auto: bool| {
+            let text = format!(r##"{{ "supported": true, "found": true, "github": true, "number": 1, "ref": "#1", "title": "t", "url": "https://github.com/a/b/pull/1", "state": "open", "review": "Approved", "checks": {checks}, "mergeable": false }}"##);
+            let pull::Load::Found(pr) = pull::parse(&text) else { panic!() };
+            crate::chat::with(|c| {
+                c.branch = Some("cart".into());
+                c.side_open = true;
+            });
+            pull::with(|p| {
+                p.branch = Some("cart".into());
+                p.load = pull::Load::Found(Pr { auto, ..pr });
+            });
+            crate::chat::with(|c| wings_plugin::ui::tree_json(section(c).unwrap()).to_string())
+        };
+        let running = page(r#"{ "passed": 1, "failed": 0, "running": 2 }"#, false);
+        assert!(running.contains("Merge when ready") && !running.contains("Cancel auto-merge") && !running.contains("Fix CI"), "{running}");
+        assert!(running.contains("Address review comments"));
+        let armed = page(r#"{ "passed": 1, "failed": 0, "running": 2 }"#, true);
+        assert!(armed.contains("Cancel auto-merge") && !armed.contains("Merge when ready") && armed.contains("Auto-merge is on"), "{armed}");
+        let failing = page(r#"{ "passed": 1, "failed": 1, "running": 0 }"#, false);
+        assert!(failing.contains("Fix CI") && !failing.contains("Why failing"), "{failing}");
     }
 }

@@ -201,7 +201,7 @@ pub(super) fn typing(cx: &mut VisualTestAppContext, host: &PluginHost, source: &
     std::fs::create_dir_all(&answers).unwrap();
     // SAFETY: no page is open yet, so nothing reads these while they change.
     unsafe {
-        for empty in ["CHAT_DRIP", "CHAT_ISSUES", "CHAT_PR", "CHAT_BRANCHES", "CHAT_EXIT", "CHAT_STDERR"] {
+        for empty in ["CHAT_DRIP", "CHAT_ISSUES", "CHAT_PR", "CHAT_AUTO", "CHAT_BRANCHES", "CHAT_EXIT", "CHAT_STDERR"] {
             std::env::set_var(empty, "");
         }
         std::env::set_var("CHAT_FIXTURE", &fixture);

@@ -157,9 +157,25 @@ impl Session {
                     false => mode + &self.send(rest, &[], stamp, n),
                 }
             }
+            // `claude -p` has no /subtask: Claude is asked for the same thing with its Agent tool, a fork that inherits this
+            // conversation and runs in the background, which the background tasks list then shows.
+            Local::Subtask if !rest.is_empty() => {
+                let ask = subtask_ask(rest);
+                match self.working {
+                    true => self.queue(&ask, Vec::new(), stamp, n),
+                    false => self.send(&ask, &[], stamp, n),
+                }
+            }
             _ => return None,
         })
     }
+}
+
+/// What Claude is asked to hand `task` to a forked background agent.
+pub fn subtask_ask(task: &str) -> String {
+    format!(
+        "Hand this to a background subagent: the Agent tool with subagent_type \"fork\" and run_in_background true, so it has this conversation. Don't do it yourself; carry on here and tell me what it finds.\n\nTask: {task}"
+    )
 }
 
 /// The first eight commands that match `typed`, Claude Code's and the chat's own and the ones that run only in a terminal:
@@ -371,10 +387,27 @@ mod tests {
     }
 
     #[test]
+    fn subtask_asks_claude_for_a_forked_background_agent_with_the_task() {
+        let mut session = Session::default();
+        let lines = sent(&session.typed_command("/subtask fix the flaky login test", 7, 2).unwrap());
+        let user = lines.iter().find(|line| line["type"] == "user").unwrap();
+        let said = user["message"]["content"].as_str().unwrap();
+        assert!(said.contains("subagent_type \"fork\"") && said.contains("run_in_background true"), "{said}");
+        assert!(said.ends_with("Task: fix the flaky login test"), "{said}");
+        assert!(session.working);
+        // While Claude works it queues, as a message would.
+        let mut busy = Session::default();
+        busy.working = true;
+        assert!(sent(&busy.typed_command("/subtask x", 8, 3).unwrap()).iter().any(|line| line["priority"] == "next"));
+        // A bare /subtask hands nothing over.
+        assert_eq!(Session::default().typed_command("/subtask", 7, 3), None);
+    }
+
+    #[test]
     fn the_slash_menu_offers_these_commands_unless_claude_code_lists_them() {
         let listed = |names: &[&str]| names.iter().map(|name| Command { name: (*name).into(), ..Command::default() }).collect::<Vec<_>>();
         let own = |names: &[&str]| runnable(&listed(names)).map(|command| command.name).skip(names.len()).collect::<Vec<_>>();
-        let every = ["status", "export", "btw", "plan", "remote-control", "plugins", "mcp", "usage", "context", "hooks", "memory", "permissions", "skills", "model", "effort", "rewind", "resume", "fork", "branch", "tasks", "workflows", "copy", "bookmarks", "diff", "add-dir", "help", "login", "release-notes", "exit"];
+        let every = ["status", "export", "btw", "plan", "remote-control", "plugins", "mcp", "usage", "context", "hooks", "memory", "permissions", "skills", "model", "effort", "rewind", "resume", "fork", "branch", "tasks", "workflows", "copy", "bookmarks", "diff", "add-dir", "subtask", "cd", "help", "login", "release-notes", "exit"];
         assert_eq!(own(&["clear"]), every);
         let without: Vec<&str> = every.into_iter().filter(|name| !["plan", "status", "usage", "model"].contains(name)).collect();
         assert_eq!(own(&["plan", "status", "usage", "model"]), without);

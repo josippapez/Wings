@@ -27,7 +27,7 @@ use super::{
 /// A save goes out this long after typing stops.
 const SAVE_AFTER: Duration = Duration::from_millis(600);
 /// The most a block's page may ask for.
-const BLOCK_MAX_HEIGHT: u32 = 1200;
+pub(super) const BLOCK_MAX_HEIGHT: u32 = 1200;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Saving {
@@ -291,19 +291,23 @@ impl ProjectPage {
             .role(Role::Article)
             .aria_label(title.clone())
             .group(SharedString::from(format!("section-{id}")))
+            .flex_grow(1.0)
+            .flex()
+            .flex_col()
             .rounded(px(12.0))
-            .px(px(20.0))
-            .py(px(16.0))
+            .overflow_hidden()
             .map(|card| ui::material::raised_card(card, Some(rgb(theme::surface()))))
             .hover(|style| style.border_color(rgba(theme::hairline_strong())));
         if self.editors.contains_key(id) {
             return mark_style(card, mark)
-                .child(self.section_editor(id, cx))
+                .child(div().px(px(20.0)).py(px(16.0)).child(self.section_editor(id, cx)))
                 .into_any_element();
         }
         let group = SharedString::from(format!("section-{id}"));
         let confirm = self.removing.as_deref() == Some(id.as_str());
         let actions = self.item_actions(id, title, first, last, confirm, "Delete section", cx);
+        let layout = self.layout_button(id, title, cx);
+        let open = self.layout_menu.as_deref() == Some(id.as_str());
         let edit_id = id.clone();
         let edit = ui::icon_button(
             SharedString::from(format!("edit-{id}")),
@@ -334,38 +338,19 @@ impl ProjectPage {
         };
         let now = now_ms();
         let when = ago(*updated_at, now);
+        let glyph = icon(Icon::FileText, 14.0, theme::muted_foreground()).into_any_element();
+        let buttons = div()
+            .flex()
+            .items_center()
+            .when(!confirm && !open, |a| a.opacity(0.0).group_hover(group, |s| s.opacity(1.0)))
+            .child(actions.0)
+            .child(actions.1)
+            .child(layout)
+            .child(edit)
+            .child(actions.2);
         mark_style(card, mark)
-            .child(
-                div()
-                    .mb(px(8.0))
-                    .min_h(px(32.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(16.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .when(!confirm, |a| {
-                                a.opacity(0.0).group_hover(group, |s| s.opacity(1.0))
-                            })
-                            .child(actions.0)
-                            .child(actions.1)
-                            .child(edit)
-                            .child(actions.2),
-                    ),
-            )
-            .child(content)
-            .child(
+            .child(self.card_header(id, Some(glyph), title.clone(), buttons, cx))
+            .child(div().px(px(16.0)).pt(px(14.0)).pb(px(16.0)).child(content).child(
                 div()
                     .mt(px(12.0))
                     .flex()
@@ -389,8 +374,56 @@ impl ProjectPage {
                     })
                     .child("\u{b7}")
                     .child(when),
-            )
+            ))
             .into_any_element()
+    }
+
+    /// An item's title bar, a strip of its own at the top of its card as in GitHub's boxes: its icon, its title (which
+    /// moves the item when dragged) and its controls.
+    fn card_header(
+        &self,
+        id: &str,
+        glyph: Option<AnyElement>,
+        title: String,
+        buttons: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .min_h(px(44.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            // GPUI clips to a square, so the strip rounds its own top to the card's corners inside its edge.
+            .rounded_t(px(11.0))
+            .bg(rgba(theme::hover()))
+            .border_b_1()
+            .border_color(rgba(theme::border()))
+            .children(ui::spot(|| format!("card-head-{id}")))
+            .children(glyph)
+            .child(
+                self.move_handle(id, cx)
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::foreground()))
+                    .child(title),
+            )
+            .child(buttons)
+    }
+
+    /// An item's title, which moves the item on the board when dragged.
+    fn move_handle(&self, id: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let id = id.to_owned();
+        div()
+            .min_w_0()
+            .flex_1()
+            .truncate()
+            .cursor(gpui::CursorStyle::OpenHand)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| this.press_move(&id, event.position, cx)),
+            )
     }
 
     /// The move up, move down and delete controls of an item, the delete one asking first.
@@ -584,11 +617,14 @@ impl ProjectPage {
                 14.0,
                 theme::muted_foreground(),
             )
+            .into_any_element()
         });
         let group = SharedString::from(format!("block-{id}"));
         let confirm = self.removing.as_deref() == Some(id.as_str());
         let (up, down, remove) =
             self.item_actions(id, &title, first, last, confirm, "Remove block", cx);
+        let layout = self.layout_button(id, &title, cx);
+        let open = self.layout_menu.as_deref() == Some(id.as_str());
         let body: AnyElement = match source {
             Some(source) => {
                 let visible = self.visible;
@@ -620,24 +656,20 @@ impl ProjectPage {
                     })
                     .clone();
                 view.read(cx).set_visible(visible);
-                let px_height = height.unwrap_or(source.min_height).clamp(source.min_height, BLOCK_MAX_HEIGHT);
+                let (_, shown) = self.shown_layout(id, None, *height);
+                let px_height = shown.unwrap_or(source.min_height).clamp(source.min_height, BLOCK_MAX_HEIGHT);
+                // The page pads itself by 14 points, which with these 2 lines its text up under the title.
                 div()
                     .h(px(px_height as f32))
                     .w_full()
+                    .px(px(2.0))
                     .overflow_hidden()
-                    .rounded(px(14.0))
-                    .border_1()
-                    .border_color(rgba(ui::HAIRLINE))
-                    .bg(rgb(theme::surface()))
                     .child(view)
                     .into_any_element()
             }
             None => div()
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(rgba(theme::hairline_strong()))
-                .px(px(20.0))
-                .py(px(16.0))
+                .px(px(16.0))
+                .py(px(14.0))
                 .text_size(px(13.0))
                 .text_color(rgb(theme::muted_foreground()))
                 .child(format!(
@@ -655,41 +687,31 @@ impl ProjectPage {
                 .role(Role::Article)
                 .aria_label(title.clone())
                 .group(group.clone())
+                .flex_grow(1.0)
                 .rounded(px(12.0))
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .gap(px(6.0)),
+                .map(|card| ui::material::raised_card(card, Some(rgb(theme::surface()))))
+                .hover(|style| style.border_color(rgba(theme::hairline_strong()))),
             mark,
         )
+        // Its title bar inside its card, as a section's is, so the cards in a row start level.
         .child(
-            div()
-                .min_h(px(32.0))
-                .px(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .children(glyph)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme::muted_foreground()))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .when(known && !confirm, |a| {
-                            a.opacity(0.0).group_hover(group, |s| s.opacity(1.0))
-                        })
-                        .child(up)
-                        .child(down)
-                        .child(remove),
-                ),
+            self.card_header(
+                id,
+                glyph,
+                title,
+                div()
+                    .flex()
+                    .items_center()
+                    .when(known && !confirm && !open, |a| a.opacity(0.0).group_hover(group, |s| s.opacity(1.0)))
+                    .child(up)
+                    .child(down)
+                    .child(layout)
+                    .child(remove),
+                cx,
+            ),
         )
         .child(body)
         .into_any_element()

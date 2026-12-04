@@ -10,7 +10,7 @@ use wings_plugin::{
 
 use crate::{
     chat::{self, Chat, State},
-    fork::{Launch, add, resolve},
+    fork::{Launch, add, normalized, resolve},
     rewind_view,
     session::Item,
 };
@@ -241,6 +241,37 @@ pub fn add_dir(path: String) {
     });
 }
 
+/// `/cd <path>`, from your Enter: moves the chat to the folder and goes on with the same session there, as Claude Code's
+/// terminal `/cd` does; `claude -p` answers it "isn't available in this environment". Claude Code finds a session from any
+/// folder by its id, so it is started again in the folder with `--resume`, which loads that folder's CLAUDE.md, settings and
+/// skills, and asks to trust it when it isn't yet. The check runs in the folder itself, which Wings allows only for a folder
+/// of one of your projects, the folders a chat can run in, so one it wouldn't start in is told about before anything stops.
+pub fn cd(path: String) {
+    let (cwd, blocked) = chat::with(|c| (c.cwd.clone(), busy(c)));
+    if let Some(why) = blocked {
+        return say(why);
+    }
+    if path.is_empty() {
+        return say("Say which folder: /cd <path>");
+    }
+    let dir = normalized(&resolve(&cwd, &path));
+    if dir == cwd.trim_end_matches('/') || dir == cwd {
+        return say(format!("This chat is in {dir} already."));
+    }
+    task::spawn(async move {
+        match host::exec_in(&dir, "test", &["-d", dir.as_str()]).await {
+            Ok(out) if out["code"] == 0 => restart_with(|c| {
+                c.folder = wings_plugin::format::basename(&dir).to_owned();
+                c.cwd = dir.clone();
+                c.branch = None;
+                c.draft.clear();
+            }),
+            Ok(_) => say(format!("{dir} isn't a folder.")),
+            Err(error) => say(format!("Couldn't move to {dir}: {error}")),
+        }
+    });
+}
+
 /// Takes a folder back out, from its Remove button, and goes on with the same session.
 pub fn remove_dir(dir: &str) {
     if let Some(why) = chat::with(|c| busy(c)) {
@@ -267,6 +298,99 @@ fn restart_with(change: impl FnOnce(&mut Chat)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use serde_json::{Value, json};
+    use std::{cell::RefCell, rc::Rc};
+
+    type Calls = Rc<RefCell<Vec<(String, Value)>>>;
+
+    /// Wings as `/cd` asks it: `test -d` says yes for the folders in `exist` and Wings refuses any folder outside `projects`.
+    fn wings(exist: &'static [&'static str], projects: &'static str) -> Calls {
+        let calls = Calls::default();
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            match (method, params["program"].as_str()) {
+                ("exec", Some("test")) => {
+                    let dir = params["cwd"].as_str().unwrap_or_default();
+                    if !dir.starts_with(projects) {
+                        return Err(format!("{dir} isn't inside any of your Wings projects"));
+                    }
+                    Ok(json!({ "code": i32::from(!exist.contains(&dir)), "stdout": "", "stderr": "" }))
+                }
+                _ => Ok(Value::Null),
+            }
+        });
+        calls
+    }
+
+    fn running() {
+        chat::with(|c| {
+            c.cwd = "/work/shop".into();
+            c.folder = "shop".into();
+            c.branch = Some("main".into());
+            c.state = State::Running;
+            c.session = crate::session::Session::default();
+            c.session.id = Some("abc".into());
+            c.draft = "/cd ../api".into();
+        });
+    }
+
+    fn errors() -> Vec<String> {
+        chat::with(|c| c.session.items.iter().filter_map(|item| if let Item::Error(said) = item { Some(said.clone()) } else { None }).collect())
+    }
+
+    fn spawned(calls: &Calls) -> Vec<Value> {
+        calls.borrow().iter().filter(|(method, _)| method == "spawn").map(|(_, params)| params.clone()).collect()
+    }
+
+    #[test]
+    fn cd_goes_on_with_the_same_session_in_the_other_folder() {
+        let calls = wings(&["/work/api"], "/work");
+        running();
+        chat::send();
+        task::block_on(async {});
+        // Claude Code starts again in the folder, resuming the session, with the folder's own CLAUDE.md and settings.
+        let started = spawned(&calls);
+        assert_eq!(started.len(), 1, "{:?}", calls.borrow());
+        assert_eq!(started[0]["cwd"], "/work/api");
+        assert!(started[0]["args"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", started[0]["args"]);
+        assert_eq!(chat::with(|c| (c.cwd.clone(), c.folder.clone(), c.branch.clone(), c.draft.clone())), ("/work/api".to_owned(), "api".to_owned(), None, String::new()));
+        assert!(errors().is_empty(), "{:?}", errors());
+        // The tab keeps the folder for when it opens again.
+        let saved = calls.borrow().iter().rev().find(|(method, _)| method == "setTabState").map(|(_, params)| params.clone()).unwrap();
+        assert_eq!((saved["state"]["cwd"].as_str(), saved["state"]["sessionId"].as_str()), (Some("/work/api"), Some("abc")));
+    }
+
+    #[test]
+    fn cd_says_why_when_it_cant_move_and_nothing_restarts() {
+        for (draft, said) in [
+            ("/cd /work/missing", "/work/missing isn't a folder."),
+            ("/cd /elsewhere", "Couldn't move to /elsewhere: /elsewhere isn't inside any of your Wings projects"),
+            ("/cd .", "This chat is in /work/shop already."),
+            ("/cd ../shop/", "This chat is in /work/shop already."),
+        ] {
+            let calls = wings(&["/work/api"], "/work");
+            running();
+            chat::with(|c| c.draft = draft.into());
+            chat::send();
+            task::block_on(async {});
+            assert!(spawned(&calls).is_empty(), "{draft}");
+            assert_eq!(errors(), [said], "{draft}");
+            assert_eq!(chat::with(|c| c.cwd.clone()), "/work/shop");
+        }
+        let calls = wings(&["/work/api"], "/work");
+        running();
+        chat::with(|c| c.draft = "/cd".into());
+        chat::send();
+        assert_eq!(errors(), ["Say which folder: /cd <path>"]);
+        // While Claude works the turn would be lost, so it waits.
+        running();
+        chat::with(|c| c.session.working = true);
+        chat::send();
+        task::block_on(async {});
+        assert!(spawned(&calls).is_empty() && errors().last().unwrap().starts_with("Claude is working"));
+    }
 
     #[test]
     fn a_folder_shows_from_the_chats_folder_or_with_the_home_folder_as_a_tilde() {

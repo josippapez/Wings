@@ -66,6 +66,22 @@ pub fn resolve(cwd: &str, path: &str) -> String {
     }
 }
 
+/// `path` with its `.` and `..` parts worked out, for a folder the chat moves to: Claude Code takes it as its working
+/// directory, and the tab keeps it. A `..` past the root stays at the root.
+pub fn normalized(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
 /// Adds a folder. False when the chat has it already.
 pub fn add(dirs: &mut Vec<String>, dir: String) -> bool {
     let new = !dirs.contains(&dir);
@@ -148,6 +164,14 @@ mod tests {
         assert_eq!(resolve("/work/shop", "docs"), "/work/shop/docs");
         assert_eq!(resolve("/work/shop", "C:\\work"), "C:\\work");
         assert_eq!(resolve("/work/shop", "/"), "/");
+    }
+
+    #[test]
+    fn a_folder_to_move_to_has_its_dots_worked_out() {
+        assert_eq!(normalized(&resolve("/work/shop", "../docs")), "/work/docs");
+        assert_eq!(normalized(&resolve("/work/shop", "./api/../web/")), "/work/shop/web");
+        assert_eq!(normalized(&resolve("/work/shop", "../../../..")), "/");
+        assert_eq!(normalized("/work//shop"), "/work/shop");
     }
 
     #[test]

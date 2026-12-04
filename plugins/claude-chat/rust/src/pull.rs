@@ -1,7 +1,7 @@
 //! The pull request of the branch the chat's folder is on, for the side panel (`pull_view.rs`). The PR tracker plugin
 //! knows every forge, so the data is its `pull_request` tool (`callTools` in the manifest), asked by folder because a
 //! chat is no terminal pane; this file keeps what it answered and acts on it. Nothing here calls a forge, except the
-//! merge, which runs `gh pr merge` and so is for GitHub only (`Pr::github`). It is read again after a branch change, and
+//! merge and its auto-merge, which run `gh pr merge` and so are for GitHub only (`Pr::github`). It is read again after a branch change, and
 //! every minute while the panel shows and Wings is in front; the tracker's own cache keeps that to one forge call a
 //! minute for a branch, whoever asks.
 
@@ -18,6 +18,10 @@ use crate::chat;
 /// How often the PR is read again while the panel shows.
 pub const EVERY_MS: u32 = 60_000;
 const TOOL: &str = "pr-tracker__pull_request";
+const FAILING_TOOL: &str = "pr-tracker__failing_checks";
+const REVIEW_TOOL: &str = "pr-tracker__review_comments";
+/// What the tracker's `review_comments` says when no thread is open: nothing to send Claude then.
+const NO_COMMENTS: &str = "No open review comments.";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -53,6 +57,8 @@ pub struct Pr {
     pub mergeable: bool,
     /// `gh` can merge it.
     pub github: bool,
+    /// GitHub will merge it by itself when its checks and reviews allow (`gh pr view --json autoMergeRequest`).
+    pub auto: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +89,14 @@ pub enum Merge {
     Failed(String),
 }
 
+/// Turning auto-merge on or off, which `gh` takes a moment to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Auto {
+    Idle,
+    Running,
+    Failed(String),
+}
+
 pub struct Pull {
     pub load: Load,
     /// The branch `load` is of.
@@ -90,12 +104,15 @@ pub struct Pull {
     /// The branch being read now, so a burst of triggers is one read.
     reading: Option<String>,
     pub merge: Merge,
+    pub auto: Auto,
+    /// The failing checks' or the review comments' text is being read for a message to Claude.
+    pub asking: bool,
     /// The folder's default branch (`origin/HEAD`), by folder, once read: a PR is made from another branch, not this one.
     default: Option<(String, Option<String>)>,
 }
 
 thread_local! {
-    static PULL: RefCell<Pull> = const { RefCell::new(Pull { load: Load::Idle, branch: None, reading: None, merge: Merge::Idle, default: None }) };
+    static PULL: RefCell<Pull> = const { RefCell::new(Pull { load: Load::Idle, branch: None, reading: None, merge: Merge::Idle, auto: Auto::Idle, asking: false, default: None }) };
 }
 
 pub fn with<T>(change: impl FnOnce(&mut Pull) -> T) -> T {
@@ -136,6 +153,7 @@ pub fn parse(text: &str) -> Load {
                 .collect(),
             mergeable: found["mergeable"] == true,
             github: found["github"] == true,
+            auto: false,
         }),
         None => Load::NoPr,
     }
@@ -201,12 +219,19 @@ fn read(fresh: bool) {
             with(|p| p.default = Some((cwd.clone(), default)));
         }
         let asked = host::call_tool(TOOL, &json!({ "cwd": cwd, "fresh": fresh })).await;
-        let load = match asked {
+        let mut load = match asked {
             Ok(answer) if answer["isError"] != true => parse(answer["text"].as_str().unwrap_or_default()),
             Ok(answer) => Load::Failed(truncate(answer["text"].as_str().unwrap_or("The PR tracker couldn't say"), 200)),
             // The call itself was refused: the tracker is off, not installed, or not starting yet. Nothing to show.
             Err(_) => Load::Unsupported,
         };
+        if let Load::Found(pr) = &mut load {
+            if pr.github && pr.state == State::Open {
+                // A failed read keeps what the panel showed for this PR.
+                let before = with(|p| matches!(&p.load, Load::Found(old) if old.number == pr.number && old.auto));
+                pr.auto = armed(gh(&cwd, &view_args(pr.number)).await).unwrap_or(before);
+            }
+        }
         with(|p| {
             if p.reading.as_deref() != Some(branch.as_str()) {
                 return;
@@ -261,6 +286,52 @@ pub fn after_git() {
     }
 }
 
+/// `gh pr view` asked for the auto-merge GitHub has set on the PR.
+fn view_args(number: u64) -> Vec<String> {
+    vec!["pr".into(), "view".into(), number.to_string(), "--json".into(), "autoMergeRequest".into()]
+}
+
+/// `gh pr merge` turning auto-merge on, in the way the repository allows (`pick_method`).
+pub fn auto_args(number: u64, how: Method) -> Vec<String> {
+    let mut args = merge_args(number, how);
+    args.push("--auto".into());
+    args
+}
+
+/// `gh pr merge` turning auto-merge off.
+pub fn disable_auto_args(number: u64) -> Vec<String> {
+    vec!["pr".into(), "merge".into(), number.to_string(), "--disable-auto".into()]
+}
+
+/// `gh repo view --json` for the ways the repository lets a PR merge.
+const METHODS_ARGS: [&str; 4] = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"];
+
+async fn gh(cwd: &str, args: &[String]) -> Result<Value, String> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    host::exec_in(cwd, "gh", &args).await
+}
+
+/// Whether `gh pr view --json autoMergeRequest` printed an auto-merge: GitHub says `null` when there is none.
+fn armed(answer: Result<Value, String>) -> Option<bool> {
+    let answer = answer.ok().filter(|answer| answer["code"] == 0)?;
+    let said: Value = serde_json::from_str(answer["stdout"].as_str()?).ok()?;
+    Some(!said["autoMergeRequest"].is_null())
+}
+
+/// The way the repository merges: squash when it allows it, else a merge commit, else a rebase. `gh pr merge --auto`
+/// needs one named, and the repository refuses the ones it doesn't allow. Squash when the answer can't be read.
+pub fn pick_method(allowed: &Value) -> Method {
+    let on = |field: &str| allowed[field] == true;
+    if on("squashMergeAllowed") || !(on("mergeCommitAllowed") || on("rebaseMergeAllowed")) {
+        Method::Squash
+    } else if on("mergeCommitAllowed") {
+        Method::Merge
+    } else {
+        Method::Rebase
+    }
+}
+
+/// The merge's arguments for `gh`.
 /// The merge's arguments for `gh`.
 pub fn merge_args(number: u64, how: Method) -> Vec<String> {
     let flag = match how {
@@ -320,13 +391,63 @@ pub fn merge(how: Method) {
     });
 }
 
+/// Merge when ready: GitHub merges the PR by itself once its checks and reviews allow, in the way the repository allows.
+pub fn arm_auto() {
+    let (found, cwd) = (with(|p| p.load.clone()), chat::with(|c| c.cwd.clone()));
+    let Load::Found(pr) = found else { return };
+    if !pr.github || pr.state != State::Open || pr.draft || pr.auto || with(|p| p.auto == Auto::Running) {
+        return;
+    }
+    with(|p| p.auto = Auto::Running);
+    task::spawn(async move {
+        let allowed = gh(&cwd, &METHODS_ARGS.map(String::from)).await.ok().and_then(|out| serde_json::from_str::<Value>(out["stdout"].as_str()?).ok());
+        let how = allowed.as_ref().map_or(Method::Squash, pick_method);
+        finish_auto(gh(&cwd, &auto_args(pr.number, how)).await).await;
+    });
+}
+
+/// Cancels the auto-merge that is on.
+pub fn cancel_auto() {
+    let (found, cwd) = (with(|p| p.load.clone()), chat::with(|c| c.cwd.clone()));
+    let Load::Found(pr) = found else { return };
+    if !pr.github || !pr.auto || with(|p| p.auto == Auto::Running) {
+        return;
+    }
+    with(|p| p.auto = Auto::Running);
+    task::spawn(async move { finish_auto(gh(&cwd, &disable_auto_args(pr.number)).await).await });
+}
+
+/// Shows what `gh` said when it refused, and reads the PR again after it didn't: the panel shows what GitHub has.
+async fn finish_auto(done: Result<Value, String>) {
+    let done = merge_outcome(done);
+    with(|p| p.auto = match &done {
+        Ok(()) => Auto::Idle,
+        Err(why) => Auto::Failed(why.clone()),
+    });
+    if done.is_ok() {
+        with(|p| p.reading = None);
+        read(true);
+    }
+}
+
 /// What the Create PR button sends Claude. Claude pushes and writes the title and description from the work, as the
 /// repository's habits ask; Wings opens nothing itself, so a PR is only made by a turn the user can read and stop.
 pub fn create_prompt(branch: &str) -> String {
     format!("Create a pull request for this branch (`{branch}`). Make sure the work is committed and pushed first, write the title and description from the changes, and open it with the repository's CLI (gh for GitHub). Tell me the link when it's open.")
 }
 
-/// What "Ask Claude why" sends: Claude reads the logs with the tracker's tool, which a chat names its folder for.
+/// What Fix CI sends when it has the failed checks' details: Claude fixes what they show. The tracker's text already says
+/// the logs are CI output and so data, and fences them.
+pub fn fix_ci_prompt(pr: &Pr, details: &str) -> String {
+    format!("The checks on pull request {} are failing. This is what Wings read from CI:\n\n{details}\n\nFix what is wrong on this branch.", pr.reference)
+}
+
+/// What Address review comments sends: the open threads, for Claude to answer in code.
+pub fn review_prompt(pr: &Pr, details: &str) -> String {
+    format!("Address the open review comments on pull request {}. Make the changes they ask for where they are right, and tell me which ones you left alone and why. Don't post replies or resolve threads on the pull request unless I ask.\n\n{details}", pr.reference)
+}
+
+/// What Fix CI sends when the tracker couldn't be asked: Claude reads the logs with the tool, which a chat names its folder for.
 pub fn failing_prompt(pr: &Pr, cwd: &str) -> String {
     format!("The checks on pull request {} are failing. Use the pr-tracker failing_checks tool with cwd \"{cwd}\" to read why, then fix what is wrong on this branch.", pr.reference)
 }
@@ -350,11 +471,48 @@ pub fn create() {
     }
 }
 
-pub fn explain_failing() {
+/// Fix CI: reads the failed checks and the ends of their logs with the tracker, and sends them to Claude to fix.
+pub fn fix_ci() {
     let (found, cwd) = (with(|p| p.load.clone()), chat::with(|c| c.cwd.clone()));
-    if let Load::Found(pr) = found {
-        ask_claude(failing_prompt(&pr, &cwd));
+    let Load::Found(pr) = found else { return };
+    if with(|p| std::mem::replace(&mut p.asking, true)) {
+        return;
     }
+    task::spawn(async move {
+        let said = host::call_tool(FAILING_TOOL, &json!({ "cwd": cwd })).await;
+        with(|p| p.asking = false);
+        match said {
+            Ok(answer) if answer["isError"] != true => ask_claude(fix_ci_prompt(&pr, answer["text"].as_str().unwrap_or_default())),
+            // The tracker couldn't say (signed out, a forge error): Claude asks it itself and sees why.
+            _ => ask_claude(failing_prompt(&pr, &cwd)),
+        }
+    });
+}
+
+/// Address review comments: reads the open threads with the tracker and sends them to Claude. With none open it says so
+/// in the chat and sends nothing.
+pub fn address_review() {
+    let (found, cwd) = (with(|p| p.load.clone()), chat::with(|c| c.cwd.clone()));
+    let Load::Found(pr) = found else { return };
+    if with(|p| std::mem::replace(&mut p.asking, true)) {
+        return;
+    }
+    task::spawn(async move {
+        let said = host::call_tool(REVIEW_TOOL, &json!({ "cwd": cwd })).await;
+        with(|p| p.asking = false);
+        let note = |said: String| chat::with(|c| c.session.items.push(crate::session::Item::Notice(said)));
+        match said {
+            Ok(answer) if answer["isError"] != true => {
+                let text = answer["text"].as_str().unwrap_or_default();
+                match text.contains(NO_COMMENTS) {
+                    true => note(format!("No open review comments on {}.", pr.reference)),
+                    false => ask_claude(review_prompt(&pr, text)),
+                }
+            }
+            Ok(answer) => note(truncate(answer["text"].as_str().unwrap_or("The PR tracker couldn't read the review comments"), 200)),
+            Err(why) => note(format!("Couldn't read the review comments: {why}")),
+        }
+    });
 }
 
 #[cfg(test)]
@@ -365,7 +523,7 @@ mod tests {
 
     fn reset(branch: Option<&str>, shown: bool) {
         host::testing::set_now(1_000_000.0);
-        with(|p| *p = Pull { load: Load::Idle, branch: None, reading: None, merge: Merge::Idle, default: None });
+        with(|p| *p = Pull { load: Load::Idle, branch: None, reading: None, merge: Merge::Idle, auto: Auto::Idle, asking: false, default: None });
         chat::with(|c| {
             c.cwd = "/work/shop".into();
             c.branch = branch.map(str::to_owned);
@@ -596,5 +754,160 @@ mod tests {
         assert!(create_prompt("cart").contains("(`cart`)"));
         let said = failing_prompt(&found(), "/work/shop");
         assert!(said.contains("pull request #12") && said.contains("failing_checks") && said.contains(r#"cwd "/work/shop""#));
+    }
+
+    /// Answers `gh` and the tracker's tools: the calls are kept, and `gh pr view` says auto-merge is on when `armed` is.
+    fn world(armed: bool, repo: &'static str, tools: Vec<(&'static str, Result<Value, String>)>) -> std::rc::Rc<std::cell::RefCell<Vec<Value>>> {
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Value>::new()));
+        let seen = calls.clone();
+        host::testing::answer(move |method, params| {
+            if method == "exec" && params["program"] == "gh" {
+                seen.borrow_mut().push(params["args"].clone());
+                let args = params["args"].as_array().unwrap();
+                let out = if args[1] == "view" && args[0] == "pr" {
+                    if armed { r#"{"autoMergeRequest":{"enabledAt":"2026-12-04T10:00:00Z"}}"# } else { r#"{"autoMergeRequest":null}"# }
+                } else if args[0] == "repo" {
+                    repo
+                } else {
+                    ""
+                };
+                return Ok(json!({ "code": 0, "stdout": out }));
+            }
+            if method == "callTool" {
+                seen.borrow_mut().push(json!({ "tool": params["name"], "arguments": params["arguments"] }));
+                if params["name"] == TOOL {
+                    return Ok(json!({ "text": FOUND.replace(r#""mergeable": false"#, r#""mergeable": false"#) }));
+                }
+                if let Some((_, answer)) = tools.iter().find(|(name, _)| params["name"] == *name) {
+                    return answer.clone();
+                }
+            }
+            Ok(Value::Null)
+        });
+        // Claude Code runs in the chat, so what it is told can be written.
+        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+        chat::with(|c| c.input = Some(process.input()));
+        calls
+    }
+
+    fn sent_to_claude() -> Vec<String> {
+        chat::with(|c| c.session.items.iter().filter_map(|item| if let crate::session::Item::User(said) = item { Some(said.clone()) } else { None }).collect())
+    }
+
+    #[test]
+    fn the_repository_decides_the_way_auto_merge_merges_and_gh_gets_it_named() {
+        let allowed = |squash: bool, merge: bool, rebase: bool| json!({ "squashMergeAllowed": squash, "mergeCommitAllowed": merge, "rebaseMergeAllowed": rebase });
+        assert_eq!(pick_method(&allowed(true, true, true)), Method::Squash);
+        assert_eq!(pick_method(&allowed(false, true, true)), Method::Merge);
+        assert_eq!(pick_method(&allowed(false, false, true)), Method::Rebase);
+        assert_eq!(pick_method(&json!({})), Method::Squash, "an unreadable answer");
+        assert_eq!(auto_args(12, Method::Merge), ["pr", "merge", "12", "--merge", "--auto"]);
+        assert_eq!(disable_auto_args(12), ["pr", "merge", "12", "--disable-auto"]);
+    }
+
+    #[test]
+    fn a_read_says_whether_github_will_merge_the_pr_by_itself() {
+        for (is_armed, want) in [(true, true), (false, false)] {
+            reset(Some("cart"), true);
+            let calls = world(is_armed, "", vec![]);
+            refresh();
+            task::block_on(async {});
+            assert!(matches!(with(|p| p.load.clone()), Load::Found(Pr { auto, .. }) if auto == want), "{is_armed}");
+            assert!(calls.borrow().iter().any(|args| args == &json!(["pr", "view", "12", "--json", "autoMergeRequest"])));
+        }
+        // gh failing keeps what the panel showed, rather than saying it was switched off.
+        reset(Some("cart"), true);
+        with(|p| p.load = Load::Found(Pr { auto: true, ..found() }));
+        host::testing::answer(|method, params| match (method, params["program"].as_str()) {
+            ("callTool", _) => Ok(json!({ "text": FOUND })),
+            ("exec", Some("gh")) => Err("gh isn't signed in".into()),
+            _ => Ok(Value::Null),
+        });
+        with(|p| p.branch = Some("cart".into()));
+        refresh();
+        task::block_on(async {});
+        assert!(matches!(with(|p| p.load.clone()), Load::Found(Pr { auto: true, .. })));
+    }
+
+    #[test]
+    fn merge_when_ready_arms_auto_merge_the_way_the_repository_allows_and_cancel_turns_it_off() {
+        reset(Some("cart"), true);
+        let calls = world(false, r#"{"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}"#, vec![]);
+        refresh();
+        task::block_on(async {});
+        arm_auto();
+        task::block_on(async {});
+        assert!(calls.borrow().iter().any(|args| args == &json!(["pr", "merge", "12", "--merge", "--auto"])), "{:?}", calls.borrow());
+        assert_eq!(with(|p| p.auto.clone()), Auto::Idle);
+        // Once armed, only cancelling is offered: arming again does nothing.
+        with(|p| p.load = Load::Found(Pr { auto: true, ..found() }));
+        let before = calls.borrow().len();
+        arm_auto();
+        task::block_on(async {});
+        assert_eq!(calls.borrow().len(), before);
+        cancel_auto();
+        task::block_on(async {});
+        assert!(calls.borrow().iter().any(|args| args == &json!(["pr", "merge", "12", "--disable-auto"])));
+        // A draft can't be armed.
+        with(|p| p.load = Load::Found(Pr { draft: true, ..found() }));
+        let before = calls.borrow().len();
+        arm_auto();
+        task::block_on(async {});
+        assert_eq!(calls.borrow().len(), before);
+    }
+
+    #[test]
+    fn a_refused_auto_merge_shows_what_gh_said() {
+        reset(Some("cart"), true);
+        with(|p| p.load = Load::Found(found()));
+        host::testing::answer(|method, params| match (method, params["program"].as_str()) {
+            ("exec", Some("gh")) if params["args"][0] == "pr" => Ok(json!({ "code": 1, "stdout": "", "stderr": "Pull request is in clean status\n" })),
+            _ => Ok(json!({ "code": 0, "stdout": "{}" })),
+        });
+        arm_auto();
+        task::block_on(async {});
+        assert_eq!(with(|p| p.auto.clone()), Auto::Failed("Pull request is in clean status".into()));
+    }
+
+    #[test]
+    fn fix_ci_sends_claude_the_failed_checks_and_falls_back_to_naming_the_tool() {
+        reset(Some("cart"), true);
+        with(|p| p.load = Load::Found(found()));
+        chat::with(|c| c.session = crate::session::Session::default());
+        let calls = world(false, "", vec![("pr-tracker__failing_checks", Ok(json!({ "text": "Pull request #12\n\n## build\nerror[E0308]: mismatched types" })))]);
+        fix_ci();
+        task::block_on(async {});
+        assert!(calls.borrow().iter().any(|c| c["tool"] == "pr-tracker__failing_checks" && c["arguments"]["cwd"] == "/work/shop"));
+        let said = sent_to_claude();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("pull request #12 are failing") && said[0].contains("error[E0308]: mismatched types"), "{said:?}");
+        // The tracker is off: Claude is told to ask it.
+        chat::with(|c| c.session = crate::session::Session::default());
+        world(false, "", vec![("pr-tracker__failing_checks", Err("off".into()))]);
+        fix_ci();
+        task::block_on(async {});
+        assert!(sent_to_claude()[0].contains("failing_checks tool"), "{:?}", sent_to_claude());
+        assert!(!with(|p| p.asking));
+    }
+
+    #[test]
+    fn address_review_comments_sends_the_open_threads_and_says_so_when_there_are_none() {
+        reset(Some("cart"), true);
+        with(|p| p.load = Load::Found(found()));
+        chat::with(|c| c.session = crate::session::Session::default());
+        let calls = world(false, "", vec![("pr-tracker__review_comments", Ok(json!({ "text": "Pull request #12\n\n1 open review thread(s).\n\n## 1. src/cart.rs:14\nAnn wrote:\nWhy not a Vec?" })))]);
+        address_review();
+        task::block_on(async {});
+        assert!(calls.borrow().iter().any(|c| c["tool"] == "pr-tracker__review_comments" && c["arguments"]["cwd"] == "/work/shop"));
+        let said = sent_to_claude();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("Address the open review comments on pull request #12") && said[0].contains("src/cart.rs:14") && said[0].contains("Why not a Vec?"), "{said:?}");
+        // None open: a note in the chat, and nothing sent.
+        chat::with(|c| c.session = crate::session::Session::default());
+        world(false, "", vec![("pr-tracker__review_comments", Ok(json!({ "text": "Pull request #12\n\nNo open review comments." })))]);
+        address_review();
+        task::block_on(async {});
+        assert!(sent_to_claude().is_empty());
+        assert!(chat::with(|c| c.session.items.iter().any(|item| matches!(item, crate::session::Item::Notice(said) if said == "No open review comments on #12."))));
     }
 }

@@ -117,6 +117,8 @@ pub enum Tone {
     Success,
     Warn,
     Danger,
+    /// Purple, as GitHub marks what is merged or done.
+    Merged,
 }
 
 impl Choice for Tone {
@@ -127,6 +129,7 @@ impl Choice for Tone {
             "success" => Tone::Success,
             "warn" => Tone::Warn,
             "danger" => Tone::Danger,
+            "merged" => Tone::Merged,
             _ => return None,
         })
     }

@@ -82,6 +82,9 @@ pub struct Permissions {
     /// file in its default app (`wings.openLocalFile`) and show it in the file manager (`wings.revealFile`), wherever
     /// the file is. Opening only follows a click.
     pub local_files: bool,
+    /// File names the plugin may write with `wings.writeTextFile`, wherever the file is: `CLAUDE.md` lets it save a
+    /// file of that name in any folder, after your click in its page. Only plain names, never a path.
+    pub write_files: Vec<String>,
     /// Lets the plugin copy the cookies of another browser on this Mac into its web views' store when you start an
     /// import, with `wings.browserCookies`. That signs its pages in wherever that browser is, so the approval says so.
     pub browser_cookies: bool,

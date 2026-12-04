@@ -293,13 +293,20 @@ pub struct Setup {
     pub form: Option<RuleForm>,
     /// The folder your user settings are in, which differs from `~/.claude` under another Claude account.
     pub user_dir: Option<String>,
+    /// The instruction file the memory dialog is editing (`instructions.rs`), in place of its lists.
+    pub editor: Option<crate::instructions::Editor>,
+}
+
+/// The reads that fill the memory dialog again, after a file it lists changed.
+pub fn reread_memory() -> String {
+    [request(MEMORY, json!({ "subtype": "get_memory_dialog" })), request(SIZES, json!({ "subtype": "get_context_usage" }))].concat()
 }
 
 impl Setup {
     /// Opens the dialog `which` names, and gives the reads that fill it, which go from the Enter that sent it.
     pub fn open(&mut self, which: Which) -> String {
         self.open = Some(which);
-        (self.pending, self.form) = (None, None);
+        (self.pending, self.form, self.editor) = (None, None, None);
         self.outcome.clear();
         match which {
             Which::Hooks => {
@@ -308,7 +315,7 @@ impl Setup {
             }
             Which::Memory => {
                 (self.memory, self.sizes, self.copied) = (None, Vec::new(), None);
-                [request(MEMORY, json!({ "subtype": "get_memory_dialog" })), request(SIZES, json!({ "subtype": "get_context_usage" }))].concat()
+                reread_memory()
             }
             Which::Permissions => {
                 (self.rules, self.mode, self.behavior) = (None, None, "allow".into());

@@ -1073,3 +1073,172 @@ pub(super) fn sections(cx: &mut VisualTestAppContext, base: &Config, out: &Path)
         save(cx, window, &out.join(format!("sections-settings-{width}.png")));
     }
 }
+
+/// A block page of `rows`, each a title and a muted line, as a plugin's list draws them.
+/// A block's page: a row a line, its status as a dot before the title and a coloured badge after it, the detail under.
+fn board_block(rows: &'static [(&'static str, &'static str, &'static str, &'static str)]) -> String {
+    fake::page("page", move |_| {
+        let mut id = 10;
+        let lines: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|(title, detail, status, tone)| {
+                id += 10;
+                serde_json::json!({ "id": id, "type": "Stack", "props": { "gap": "xs" }, "children": [
+                    { "id": id + 1, "type": "Row", "props": { "gap": "s", "align": "center" }, "children": [
+                        { "id": id + 2, "type": "Dot", "props": { "tone": tone, "label": status } },
+                        { "id": id + 3, "type": "Text", "props": { "truncate": true, "grow": true, "weight": "medium" },
+                          "children": [{ "id": id + 4, "type": "#text", "text": title }] },
+                        { "id": id + 5, "type": "Badge", "props": { "tone": tone, "size": "sm", "variant": "outline" },
+                          "children": [{ "id": id + 6, "type": "#text", "text": status }] } ] },
+                    { "id": id + 7, "type": "Text", "props": { "tone": "muted", "size": "small", "truncate": true },
+                      "children": [{ "id": id + 8, "type": "#text", "text": detail }] } ] })
+            })
+            .collect();
+        serde_json::json!({ "id": 0, "type": "#root", "props": {}, "children": [
+            { "id": 1, "type": "Stack", "props": { "gap": "m", "padding": "m" }, "children": lines } ] })
+    })
+}
+
+/// The Project page as a board: two sections and two plugin blocks across the columns its width holds (one at 640, two
+/// at 1000, three at 1440), a block's Layout menu, the block dragged by its title onto a section's place and resized by
+/// its corner, each partway and let go. Its data is made up, in a made-up data folder.
+pub(super) fn project_board(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    use wings_spaces::project_info::{Op, Place, Store, Who};
+    let data = Data::temp();
+    data.install_script(
+        "work",
+        serde_json::json!({ "name": "Work", "contributes": { "blocks": [
+            { "id": "pulls", "title": "Pull requests", "icon": "git-compare", "page": "dist/pulls.html", "minHeight": 160 },
+            { "id": "issues", "title": "Issues", "icon": "todo", "page": "dist/issues.html", "minHeight": 120 },
+        ] } }),
+        &fake::idle("main"),
+        &[
+            ("pulls", &board_block(&[
+                ("Search: add customer filter", "#412 · 2 checks failed", "Changes requested", "danger"),
+                ("Export columns to CSV", "#409 · yours", "Approved", "success"),
+                ("Retry a failed payment once", "#401 · review asked of you", "Review", "warn"),
+                ("Cache the price list", "#398 · yours", "Merged", "merged"),
+                ("Dark mode for receipts", "#395", "Draft", "muted"),
+            ])),
+            ("issues", &board_block(&[
+                ("ACM-12 Login loops on an expired session", "Bug · Ana", "In progress", "warn"),
+                ("ACM-9 Price list rules for 2027", "Feature", "Todo", "muted"),
+            ])),
+        ],
+        "shot",
+    );
+    let app_data = std::env::temp_dir().join("wings-native-shot-board");
+    let _ = std::fs::remove_dir_all(&app_data);
+    let project = base.project.clone();
+    let id = project.to_string_lossy().into_owned();
+    let store = Store::new(app_data.join("projects"), app_data.join("plugin-storage"));
+    let apply = |op: Op| store.apply(&id, op).expect("write the made-up page");
+    apply(Op::SetFact { key: "Dev server".into(), value: "pnpm dev, port 5173".into(), by: Who::Agent, old_key: None });
+    apply(Op::SetFact { key: "Deploy".into(), value: "Merge to main; the pipeline ships it".into(), by: Who::You, old_key: None });
+    apply(Op::WriteSection {
+        title: "Architecture".into(),
+        body: "- **web**: the shop's pages\n- **api**: orders and payments\n- Shared types live in `packages/types`.".into(),
+        by: Who::You,
+    });
+    apply(Op::AddBlock { plugin_id: "work".into(), block_id: "pulls".into(), at: Place::End });
+    apply(Op::WriteSection {
+        title: "Release steps".into(),
+        body: "1. Bump the version\n2. Write the notes\n3. Tag and push".into(),
+        by: Who::Agent,
+    });
+    let info = apply(Op::AddBlock { plugin_id: "work".into(), block_id: "issues".into(), at: Place::End });
+    let ids: Vec<String> = info.items.iter().map(|item| item.id().to_owned()).collect();
+    apply(Op::SetLayout { id: ids[0].clone(), span: 1, height: None });
+    apply(Op::SetLayout { id: ids[1].clone(), span: 1, height: Some(320) });
+    apply(Op::SetLayout { id: ids[2].clone(), span: 1, height: None });
+    let pulls = ids[1].clone();
+    for width in [1440.0, 1000.0, 640.0] {
+        let mut config = base.clone();
+        config.plugins = Some(data.paths());
+        config.project_info = Some(app_data.clone());
+        let project = project.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(900.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("project-board-{state}-{width}.png"));
+        settle(cx, window, Duration::from_secs(2));
+        handle
+            .update(cx, |workspace, window, cx| workspace.open_project_page(project, window, cx))
+            .unwrap();
+        settle(cx, window, Duration::from_secs(3));
+        save(cx, window, &name("board"));
+        // At 640 the board starts under the fold: scrolled until Architecture and the block are on screen.
+        if width < 800.0 {
+            let at = point(px(width - 120.0), px(500.0));
+            mouse_move(cx, window, at, false);
+            cx.simulate_event(
+                window,
+                gpui::ScrollEvent {
+                    position: at,
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-560.0))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                    source: gpui::ScrollSource::Pointer,
+                },
+            );
+            wait(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("scrolled"));
+        }
+        // The block's Layout menu, from its button, which shows when the block is pointed at.
+        let cell = spot(&format!("board-item-{pulls}"));
+        mouse_move(cx, window, cell, false);
+        wait(cx, window, Duration::from_millis(200));
+        click(cx, window, spot(&format!("layout-{pulls}")));
+        wait(cx, window, Duration::from_millis(300));
+        save(cx, window, &name("layout-menu"));
+        cx.simulate_keystrokes(window, "escape");
+        wait(cx, window, Duration::from_millis(300));
+        // Pull requests dragged by its title onto Architecture's place, partway, then let go.
+        let cell = wings_native::ui::spot_at(&format!("board-item-{pulls}")).expect("the block was drawn");
+        let from = point(cell.origin.x + px(80.0), cell.origin.y + px(16.0));
+        let onto = spot(&format!("board-item-{}", ids[0]));
+        drag(cx, window, from, onto);
+        save(cx, window, &name("moving"));
+        release(cx, window, onto);
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("moved"));
+        // Its corner dragged a column wider and 80 points taller, partway, then let go.
+        mouse_move(cx, window, spot(&format!("board-item-{pulls}")), false);
+        wait(cx, window, Duration::from_millis(200));
+        let corner = spot(&format!("resize-{pulls}"));
+        let to = point(corner.x + px(330.0), corner.y + px(80.0));
+        drag(cx, window, corner, to);
+        save(cx, window, &name("resizing"));
+        release(cx, window, to);
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("resized"));
+        // Put back for the next width.
+        store.apply(&id, Op::MoveTo { id: pulls.clone(), index: 1 }).unwrap();
+        store.apply(&id, Op::SetLayout { id: pulls.clone(), span: 1, height: Some(320) }).unwrap();
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+/// Presses at `from` and moves to `to` in steps, the button held.
+fn drag(cx: &mut VisualTestAppContext, window: AnyWindowHandle, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(
+        window,
+        MouseDownEvent { position: from, button: MouseButton::Left, modifiers: Modifiers::default(), click_count: 1, first_mouse: false },
+    );
+    wait(cx, window, Duration::from_millis(20));
+    for step in 1..=10 {
+        let at = point(from.x + (to.x - from.x) * (step as f32 / 10.0), from.y + (to.y - from.y) * (step as f32 / 10.0));
+        mouse_move(cx, window, at, true);
+        wait(cx, window, Duration::from_millis(20));
+    }
+}
+
+fn release(cx: &mut VisualTestAppContext, window: AnyWindowHandle, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(
+        window,
+        gpui::MouseUpEvent { position: at, button: MouseButton::Left, modifiers: Modifiers::default(), click_count: 1 },
+    );
+}

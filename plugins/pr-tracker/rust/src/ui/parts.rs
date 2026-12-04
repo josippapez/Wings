@@ -70,7 +70,6 @@ pub fn status_badge(label: impl Into<String>, tone: &str) -> Node {
     match tone {
         "neutral" => Node::new("Badge").text(label),
         "warning" => Node::new("Badge").prop("tone", "warn").text(label),
-        "merged" => Node::new("Badge").prop("tone", "info").text(label),
         tone => Node::new("Badge").prop("tone", tone).text(label),
     }
 }

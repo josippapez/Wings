@@ -583,6 +583,8 @@ impl Shared {
             "registerImageFile" => self.off_thread(reply, move |_| local_files::register_image_file(&access, &params)),
             "openLocalFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, false)),
             "revealFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, true)),
+            // Right after your click or key, like opening a file: it changes one.
+            "writeTextFile" => self.off_thread(reply, move |_| write_files::write_text_file(&access, &params)),
             "openLink" => self.off_thread(reply, move |_| open_link(&access, &params)),
             "notify" => {
                 self.off_thread(reply, move |_| this.notify(&access, &params));
@@ -1268,6 +1270,7 @@ mod auto_continue;
 #[cfg(test)]
 mod claude;
 mod local_files;
+mod write_files;
 mod pictures;
 mod pr_tracker;
 mod sections;

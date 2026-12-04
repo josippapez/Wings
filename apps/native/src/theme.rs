@@ -29,6 +29,8 @@ pub struct Colors {
     pub danger: u32,
     pub working: u32,
     pub done: u32,
+    /// A merged pull request's purple, GitHub's `--fgColor-done`.
+    pub merged: u32,
     pub idle: u32,
     pub claude: u32,
 }
@@ -113,6 +115,7 @@ impl Theme {
                 danger: 0xf2786a,
                 working: 0xe9b65f,
                 done: 0x7dd3a7,
+                merged: 0xb392f0,
                 idle: 0x8a857e,
                 claude: 0xd97757,
             },
@@ -130,6 +133,7 @@ impl Theme {
                 danger: 0xff7b72,
                 working: 0xf0c060,
                 done: 0x6fdba0,
+                merged: 0xb69cff,
                 idle: 0x7f8aa3,
                 claude: 0xd97757,
             },
@@ -147,6 +151,7 @@ impl Theme {
                 danger: 0xf27a6e,
                 working: 0xe5b95c,
                 done: 0x7ccf9f,
+                merged: 0xb392f0,
                 idle: 0x888888,
                 claude: 0xd97757,
             },
@@ -164,6 +169,7 @@ impl Theme {
                 danger: 0xee949d,
                 working: 0xebcb8b,
                 done: 0xa3be8c,
+                merged: 0xc4a7e7,
                 idle: 0x8791a3,
                 claude: 0xd08770,
             },
@@ -181,6 +187,7 @@ impl Theme {
                 danger: 0xf2786a,
                 working: 0xe3b75f,
                 done: 0x7fdc9d,
+                merged: 0xb99cf0,
                 idle: 0x82938a,
                 claude: 0xd97757,
             },
@@ -198,6 +205,7 @@ impl Theme {
                 danger: 0xf27d8d,
                 working: 0xf0b866,
                 done: 0x7dd9b0,
+                merged: 0xc3a6ff,
                 idle: 0x8f86a3,
                 claude: 0xe08a6a,
             },
@@ -218,6 +226,7 @@ impl Theme {
                 working: 0xb07600,
                 // The design's --success is #1f9d62, 2.94:1 on the chrome grey.
                 done: 0x1a9460,
+                merged: 0x8250df,
                 idle: 0x85858d,
                 claude: 0xc96442,
             },
@@ -269,6 +278,7 @@ pub fn danger() -> u32 { colors().danger }
 pub fn working() -> u32 { colors().working }
 pub fn blocked() -> u32 { colors().danger }
 pub fn done() -> u32 { colors().done }
+pub fn merged() -> u32 { colors().merged }
 pub fn idle() -> u32 { colors().idle }
 /// The Claude spark's brand orange, as in the desktop's `PaneIcon`.
 pub fn claude() -> u32 { colors().claude }
@@ -332,6 +342,7 @@ pub struct Palette {
     pub info: u32,
     pub danger: u32,
     pub done: u32,
+    pub merged: u32,
     pub working: u32,
     /// The page's ground from one colour to another, at an angle in degrees as in CSS. None lies on `surface`.
     pub ground: Option<(u32, u32, f32)>,
@@ -351,6 +362,7 @@ impl Palette {
             info: colors.info,
             danger: colors.danger,
             done: colors.done,
+            merged: colors.merged,
             working: colors.working,
             ground: None,
         }
@@ -475,6 +487,7 @@ mod tests {
                     ("danger", c.danger, accent),
                     ("working", c.working, accent),
                     ("done", c.done, accent),
+                    ("merged", c.merged, accent),
                     ("idle", c.idle, 3.0),
                 ] {
                     let ratio = contrast(text, ground);

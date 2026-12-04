@@ -267,6 +267,7 @@ pub(super) fn tone_color(tone: Tone) -> u32 {
         Tone::Success => theme::palette().done,
         Tone::Warn => theme::palette().working,
         Tone::Danger => theme::palette().danger,
+        Tone::Merged => theme::palette().merged,
     }
 }
 

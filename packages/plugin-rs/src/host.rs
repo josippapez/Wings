@@ -936,6 +936,15 @@ pub fn reveal_file(path: &str) -> Pending<Result<Value, String>> {
     call("revealFile", json!({ "path": path }))
 }
 
+/// `wings.writeTextFile` (Wings 0.2.173): saves `text` (up to 1 MB) as the file at `path`, its full path, making it when it
+/// isn't there. Needs the file's name in the `writeFiles` permission (`CLAUDE.md`), so a plugin saves only the files it
+/// was approved for, in any folder; a link is written through only to a file with such a name too. Wings does it only
+/// right after your click or key in the page, once per click, and the old file stays if the write fails. On an older
+/// Wings it is an error. The call goes out now.
+pub fn write_text_file(path: &str, text: &str) -> Pending<Result<Value, String>> {
+    call("writeTextFile", json!({ "path": path, "text": text }))
+}
+
 /// `wings.openLink`: opens what the plugins' `contributes.links` make of `text`, as a click on that text in a page would,
 /// like a pull request's address in the pr-tracker's tab. The whole text must be one link. Wings opens it only right after
 /// your click or key in the page, once per click. The call goes out now.

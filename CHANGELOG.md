@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.173 · 2026-12-04
+
+- **The project page is a board**: its sections and blocks sit in up to three columns that follow the window's width. Drag a card by its handle to move it, and make it one, two or three columns wide.
+- **Cards look like GitHub's**: rounded cards with a tinted title bar, and colour on statuses, with merged PRs in purple (PR tracker 0.36.0).
+- **Edit CLAUDE.md from Claude chat** (Claude chat 0.83.0): open the project's or your own memory file in an editor, or have Claude draft it, and save it from there.
+- **/cd and /subtask** (Claude chat 0.83.0): /cd moves the chat to another folder, and /subtask hands a task to a new chat beside this one.
+- **Merge when ready** (Claude chat 0.83.0, PR tracker 0.36.0): the chat's pull request can merge itself once its checks pass, and Fix CI and Address review comments send Claude the failing steps or the open review comments.
+
 ## 0.2.172 · 2026-12-04
 
 - **Your agents no longer ask you before answering each other**: while Wings runs, a message one of your sessions sends another through Wings counts as yours, so the other one replies or takes the task without asking. It still asks before a push, release, delete, sending anything to other people or a settings change.

@@ -484,3 +484,248 @@ fn the_project_page_in_a_narrow_column_cuts_nothing_off_and_keeps_its_page_edge_
     assert!(!window.read(|_, cx| page.read(cx).compact), "a wide column isn't");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A project with two sections, each stored a column wide, in a window `width` points wide with the page open and
+/// drawn for its width: the app, the window, the page, the store, the project's id and the two items' ids.
+fn two_sections_a_column_wide(
+    data: &Data,
+    width: f32,
+) -> (TestApp, TestAppWindow<Workspace>, gpui::Entity<super::ProjectPage>, InfoStore, String, [String; 2]) {
+    let project = data.root.join("board-project");
+    std::fs::create_dir_all(&project).unwrap();
+    let app_data = data.root.join("board-app-data");
+    let info = InfoStore::open(&app_data);
+    let id = project.to_string_lossy().into_owned();
+    for title in ["Architecture", "Release steps"] {
+        info.store
+            .apply(&id, Op::AppendSection { title: title.into(), body: "Some text.".into(), by: Who::You })
+            .unwrap();
+    }
+    let items: Vec<String> = info.store.get(&id).unwrap().items.iter().map(|item| item.id().to_owned()).collect();
+    for item in &items {
+        info.store.apply(&id, Op::SetLayout { id: item.clone(), span: 1, height: None }).unwrap();
+    }
+    let (app, mut window) = open_sized(Some(size(px(width), px(700.0))), |config| {
+        config.plugins = Some(data.paths());
+        config.project = project.clone();
+        config.project_info = Some(app_data.clone());
+    });
+    window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
+    until(&app, &mut window, "the page never loaded", |w, cx| {
+        w.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
+    });
+    // The first frame measures the board's width, the next draws its columns.
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    (app, window, page, info, id, [items[0].clone(), items[1].clone()])
+}
+
+fn cell(id: &str) -> gpui::Bounds<gpui::Pixels> {
+    crate::ui::spot_at(&format!("board-item-{id}")).unwrap_or_else(|| panic!("{id} was never drawn"))
+}
+
+/// The pointer pressed at `from` and moved to `to` in `steps`, the button held, each step drawn.
+fn drag_by(
+    app: &TestApp,
+    window: &mut TestAppWindow<Workspace>,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    steps: usize,
+) {
+    // Pointed at first, as a real pointer is: what is under it is found as it moves.
+    window.simulate_mouse_move(from);
+    window.draw();
+    window.simulate_mouse_down(from, gpui::MouseButton::Left);
+    window.draw();
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        window.simulate_event(gpui::MouseMoveEvent {
+            position: gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t),
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+}
+
+#[test]
+fn items_a_column_wide_sit_side_by_side_on_a_wide_page_and_stack_on_a_narrow_one() {
+    let data = Data::temp();
+    let (app, mut window, page, _info, _id, [a, b]) = two_sections_a_column_wide(&data, 1280.0);
+    assert!(window.read(|_, cx| page.read(cx).cols) >= 2, "a wide page holds more than one column");
+    let (left, right) = (cell(&a), cell(&b));
+    assert_eq!(left.origin.y, right.origin.y, "in one row");
+    assert!(right.origin.x >= left.origin.x + left.size.width, "{left:?} and {right:?} side by side");
+
+    window.simulate_resize(size(px(640.0), px(700.0)));
+    window.update(|_, window, cx| window.bounds_changed(cx));
+    crate::ui::forget_spots();
+    for _ in 0..4 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(window.read(|_, cx| page.read(cx).cols), 1);
+    let (top, under) = (cell(&a), cell(&b));
+    assert!(under.origin.y >= top.origin.y + top.size.height, "{top:?} over {under:?}");
+    assert_eq!(top.size.width, under.size.width, "each the full width");
+}
+
+#[test]
+fn an_item_dragged_by_its_title_onto_another_takes_its_place_and_escape_puts_it_back() {
+    let data = Data::temp();
+    let (app, mut window, page, info, id, [a, b]) = two_sections_a_column_wide(&data, 1280.0);
+    let order = || info.store.get(&id).unwrap().items.iter().map(|item| item.id().to_owned()).collect::<Vec<_>>();
+    let title = |id: &str| {
+        let head = crate::ui::spot_at(&format!("card-head-{id}")).expect("the title bar was drawn");
+        gpui::point(head.origin.x + px(60.0), head.center().y)
+    };
+
+    // Release steps onto Architecture: ringed while it is over it, stored once it is let go.
+    let (from, onto) = (title(&b), cell(&a).center());
+    drag_by(&app, &mut window, from, onto, 10);
+    window.read(|_, cx| {
+        assert_eq!(page.read(cx).move_target(), Some((b.as_str(), 0)));
+        assert_eq!(page.read(cx).moving_item(), Some(b.as_str()));
+    });
+    assert_eq!(order(), [a.clone(), b.clone()], "nothing is stored while it moves");
+    window.simulate_mouse_up(onto, gpui::MouseButton::Left);
+    app.run_until_parked();
+    window.draw();
+    assert_eq!(order(), [b.clone(), a.clone()]);
+    assert!(window.read(|_, cx| page.read(cx).drag.is_none()));
+
+    // Escape in the middle of the next drag leaves the order as it was, and the release after it stores nothing.
+    let (from, onto) = (title(&a), cell(&b).center());
+    drag_by(&app, &mut window, from, onto, 10);
+    assert!(window.read(|_, cx| page.read(cx).move_target().is_some()));
+    window.simulate_keystrokes("escape");
+    app.run_until_parked();
+    window.draw();
+    assert!(window.read(|_, cx| page.read(cx).drag.is_none()), "Escape ends the drag");
+    window.simulate_mouse_up(onto, gpui::MouseButton::Left);
+    app.run_until_parked();
+    window.draw();
+    assert_eq!(order(), [b, a]);
+}
+
+/// A resize drag draws the page, and with it its blocks' pages, only when the size it reaches changes: never for the
+/// pointer's moves within one column and row.
+#[test]
+fn a_resize_drag_draws_the_page_only_when_it_reaches_another_column_or_row() {
+    let data = Data::temp();
+    let (app, mut window, page, info, id, _, block) = with_a_block_a_column_wide(&data);
+    let view = window.read(|_, cx| page.read(cx).block_views.values().next().unwrap().clone());
+    let column = cell(&block).size.width;
+    window.simulate_mouse_move(cell(&block).center());
+    window.draw();
+    let corner = crate::ui::spot_at(&format!("resize-{block}")).expect("the corner was drawn").center();
+
+    // Pressed, and past the threshold: the page draws once, for the drag.
+    drag_by(&app, &mut window, corner, gpui::point(corner.x + px(10.0), corner.y), 1);
+    assert!(window.read(|_, cx| page.read(cx).drag.as_ref().is_some_and(|drag| drag.moving)));
+    let counts = |window: &TestAppWindow<Workspace>| window.read(|_, cx| (page.read(cx).renders, view.read(cx).renders()));
+    let before = counts(&window);
+
+    let move_to = |window: &mut TestAppWindow<Workspace>, at: gpui::Point<gpui::Pixels>| {
+        window.simulate_event(gpui::MouseMoveEvent {
+            position: at,
+            pressed_button: Some(gpui::MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        app.run_until_parked();
+        window.draw();
+    };
+
+    // 30 moves over the block, within its column and row.
+    let (moves, began) = (30, Instant::now());
+    for step in 1..=moves {
+        move_to(&mut window, gpui::point(corner.x + px(10.0 - 3.0 * step as f32), corner.y - px(step as f32 / 3.0)));
+    }
+    let within = began.elapsed();
+    let after = counts(&window);
+    assert_eq!(after, before, "moves within one column and row drew the page (page, block) {before:?} -> {after:?}");
+
+    // 30 more past the block's edge, still within its column and row.
+    for step in 1..=moves {
+        move_to(&mut window, gpui::point(corner.x + px(20.0 + 4.0 * step as f32), corner.y));
+    }
+    let outside = counts(&window);
+    // Once, as the pointer leaves the block and its hover look goes, as any hover does; not a move.
+    assert!(outside.0 - after.0 <= 1, "moves past the edge drew the page {} times", outside.0 - after.0);
+
+    // A column and two rows further: drawn again, and stored once it is let go.
+    let to = gpui::point(corner.x + column + px(super::board::GAP), corner.y + px(80.0));
+    move_to(&mut window, to);
+    let stepped = counts(&window);
+    assert!(stepped.0 > outside.0, "a step to the next column draws the page");
+    assert_eq!(info.store.get(&id).unwrap().span(&block), Some(1), "nothing is stored while it moves");
+    window.simulate_mouse_up(to, gpui::MouseButton::Left);
+    app.run_until_parked();
+    window.draw();
+    let stored = info.store.get(&id).unwrap();
+    let cols = window.read(|_, cx| page.read(cx).cols);
+    assert_eq!(stored.span(&block), if cols == 2 { None } else { Some(2) });
+    assert!(matches!(stored.items.iter().find(|item| item.id() == block), Some(Item::Block { height: Some(200), .. })));
+    println!(
+        "[measure] resize drag: {moves} moves within one column and row drew the page {} and its block {} times \
+         ({:.2} ms a move); {moves} past its edge drew them {} and {} times; one step to the next column drew \
+         them {} and {} times",
+        after.0 - before.0,
+        after.1 - before.1,
+        within.as_secs_f64() * 1000.0 / moves as f64,
+        outside.0 - after.0,
+        outside.1 - after.1,
+        stepped.0 - outside.0,
+        stepped.1 - outside.1,
+    );
+}
+
+/// As `two_sections_a_column_wide`, with a plugin's block a column wide after them: the block's id last.
+#[allow(clippy::type_complexity)]
+fn with_a_block_a_column_wide(
+    data: &Data,
+) -> (TestApp, TestAppWindow<Workspace>, gpui::Entity<super::ProjectPage>, InfoStore, String, [String; 2], String) {
+    data.install_script(
+        "work",
+        json!({ "contributes": { "blocks": [{ "id": "pulls", "title": "Pull requests", "page": "dist/pulls.html", "minHeight": 120 }] } }),
+        &idle("main"),
+        &[("pulls", &notes())],
+        "work-scope",
+    );
+    let (app, mut window, page, info, id, sections) = two_sections_a_column_wide(data, 1280.0);
+    window.update(|_, _, cx| {
+        page.update(cx, |page, cx| page.add_at(Place::End, Added::Block("work".into(), "pulls".into()), cx))
+    });
+    until(&app, &mut window, "the block was never placed", |_, cx| page.read(cx).block_views.len() == 1);
+    let block = info.store.get(&id).unwrap().items.last().unwrap().id().to_owned();
+    window.update(|_, _, cx| page.update(cx, |page, cx| page.set_layout(&block, Some(1), 0, cx)));
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    (app, window, page, info, id, sections, block)
+}
+
+/// A section and a block side by side start level: the block's title bar is inside its card, as the section's is,
+/// not over it.
+#[test]
+fn a_section_and_a_block_in_one_row_have_their_title_bars_level() {
+    let data = Data::temp();
+    let (app, mut window, page, _info, _id, [a, _], block) = with_a_block_a_column_wide(&data);
+    window.update(|_, _, cx| page.update(cx, |page, cx| page.act(Op::MoveTo { id: block.clone(), index: 1 }, cx)));
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    let head = |id: &str| crate::ui::spot_at(&format!("card-head-{id}")).unwrap_or_else(|| panic!("{id} has no title bar"));
+    let (section, block_head) = (head(&a), head(&block));
+    assert_eq!(cell(&a).origin.y, cell(&block).origin.y, "in one row");
+    assert_eq!(section.origin.y, block_head.origin.y, "{section:?} and {block_head:?} start level");
+    assert_eq!(section.size.height, block_head.size.height);
+    assert_eq!(section.origin.y, cell(&a).origin.y + px(1.0), "the title bar is inside the card, under its edge");
+    assert_eq!(block_head.origin.y, cell(&block).origin.y + px(1.0));
+}
