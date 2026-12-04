@@ -505,6 +505,12 @@ impl PageView {
         Some(self.lines.borrow().drawing.iter().find(|line| line.text.starts_with(words))?.layout.bounds())
     }
 
+    /// Where the character at byte `index` of that line was drawn: its top left.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(in crate::page) fn char_position(&self, words: &str, index: usize) -> Option<Point<Pixels>> {
+        self.lines.borrow().drawing.iter().find(|line| line.text.starts_with(words))?.layout.position_for_index(index)
+    }
+
     /// The part of that line the last render drew as selected.
     #[cfg(all(test, feature = "test-support"))]
     pub(in crate::page) fn highlighted(&self, words: &str) -> Option<Range<usize>> {

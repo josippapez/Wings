@@ -4400,6 +4400,82 @@ fn a_plain_click_on_a_clickable_span_still_clicks_and_selects_nothing() {
     assert_eq!(window.read(|view, _| view.selected_text()), None);
 }
 
+/// A trackpad's tap: the press and the release at `at` come together, with no frame drawn between them.
+fn tap(window: &mut View, at: gpui::Point<gpui::Pixels>) {
+    window.simulate_mouse_move(at);
+    // Deferred, so the page isn't held while the events reach it.
+    window.update(|_, window, cx| {
+        window.defer(cx, move |window, cx| {
+            let down = gpui::MouseDownEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false };
+            window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+            let up = gpui::MouseUpEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 };
+            window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+        })
+    });
+}
+
+/// A tap on a clickable span clicks it, as a press and a later release do: a chat's links did nothing when tapped.
+#[test]
+fn a_tap_on_a_clickable_span_clicks_it() {
+    let (app, mut window) = open(selection_page());
+    settle(&app, &mut window, shows("Heard nothing."));
+    tap(&mut window, point(px(10.0), px(8.0)));
+    settle(&app, &mut window, shows("Heard 3:onClick selection=none."));
+}
+
+/// A line with Wings' links in it, an issue key, and a span the page made clickable, over what the page heard.
+fn linked_page() -> String {
+    let mut heard = "nothing".to_owned();
+    fake::page("page", move |event| {
+        if let Some((handler, _)) = event {
+            heard = handler.to_owned();
+        }
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Text", "props": { "links": true }, "children": [
+                { "id": 2, "type": "Text", "props": { "onClick": "2:onClick" }, "children": [text_node(3, "the docs")] },
+                text_node(4, " and ABC-12 after it")] },
+            text(5, 6, format!("Heard {heard}."))] })
+    })
+}
+
+/// In a line that has Wings' links, a tap on one opens it and a tap on the page's own clickable span clicks that.
+#[test]
+fn a_tap_on_a_wings_link_or_a_clickable_span_beside_it_clicks_it() {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let link = wings_plugins::manifest::Link {
+        id: "issue".into(),
+        title: "Issue".into(),
+        pattern: "[A-Z]{1,3}-[0-9]{1,9}".into(),
+        view: "issue".into(),
+        arg: "key".into(),
+        url: false,
+    };
+    let rules = Arc::new(vec![wings_plugins::links::Rule::new("tasks", &link, None).unwrap()]);
+    let heard = opened.clone();
+    app.update(|cx| {
+        cx.set_global(super::links::PageLinks {
+            rules,
+            generation: 1,
+            open: std::rc::Rc::new(move |target: super::links::LinkTarget, _: &mut gpui::Window, _: &mut gpui::App| {
+                heard.lock().unwrap().push(target.text)
+            }),
+        })
+    });
+    let host = hosted(&mut app);
+    let source = linked_page();
+    let mut window = app.open_window(move |_, cx| PageView::in_plugin(&host, &source, cx));
+    settle(&app, &mut window, shows("Heard nothing."));
+    let line = window.read(|view, _| view.line_bounds("the docs")).expect("the line");
+    tap(&mut window, point(line.left() + px(10.0), line.center().y));
+    settle(&app, &mut window, shows("Heard 2:onClick."));
+    // "the docs and " is 13 characters: the key's third letter.
+    let at = window.read(|view, _| view.char_position("the docs", 15)).expect("the key");
+    tap(&mut window, point(at.x + px(2.0), line.center().y));
+    assert_eq!(*opened.lock().unwrap(), ["ABC-12"]);
+}
+
 /// Cmd-C with words selected puts them on the clipboard.
 #[test]
 fn cmd_c_copies_the_selected_words() {

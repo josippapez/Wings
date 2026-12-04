@@ -498,21 +498,22 @@ fn inline_with(id: impl Into<SharedString>, content: &Inline, open: Option<&Open
     let ranges: Vec<Range<usize>> = content.links.iter().map(|(r, _)| r.clone()).collect();
     let urls: Vec<String> = content.links.iter().map(|(_, url)| url.clone()).collect();
     let open = open.cloned();
-    InteractiveText::new(gpui::ElementId::Name(id), styled)
-        .on_click(ranges, move |index, window, cx| {
-            let url = &urls[index];
-            if let Some(open) = &open {
-                return open(url, window, cx);
-            }
-            // Only addresses a browser or mail client should be handed; a note can hold any text.
-            if ["http://", "https://", "mailto:"]
-                .iter()
-                .any(|scheme| url.starts_with(scheme))
-            {
-                cx.open_url(url);
-            }
-        })
-        .into_any_element()
+    let layout = styled.layout().clone();
+    let text = InteractiveText::new(gpui::ElementId::Name(id.clone()), styled);
+    crate::ui::tap_text(gpui::ElementId::Name(format!("{id}-tap").into()), text, layout, ranges, move |index, window, cx| {
+        let url = &urls[index];
+        if let Some(open) = &open {
+            return open(url, window, cx);
+        }
+        // Only addresses a browser or mail client should be handed; a note can hold any text.
+        if ["http://", "https://", "mailto:"]
+            .iter()
+            .any(|scheme| url.starts_with(scheme))
+        {
+            cx.open_url(url);
+        }
+    })
+    .into_any_element()
 }
 
 /// The blocks, one under the other.
@@ -723,5 +724,41 @@ mod tests {
         assert!(
             matches!(&blocks[7], Block::Table { head, rows } if head.len() == 2 && rows.len() == 1)
         );
+    }
+
+    /// A note's link in a window, which a tap on it opens.
+    #[cfg(feature = "test-support")]
+    mod tap {
+        use super::*;
+        use gpui::{MouseButton, PlatformInput, Styled, TestApp, point, px};
+        use std::cell::RefCell;
+
+        struct Note(Opener);
+
+        impl Render for Note {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(render_with("note", &parse("[docs](https://example.com/d) after"), Some(&self.0)))
+            }
+        }
+
+        /// A trackpad's tap sends the press and the release together, with no frame drawn between them: it opens the link.
+        #[test]
+        fn a_tap_on_a_link_opens_it() {
+            let mut app = TestApp::new();
+            let opened = Rc::new(RefCell::new(Vec::new()));
+            let heard = opened.clone();
+            let open: Opener = Rc::new(move |url, _, _| heard.borrow_mut().push(url.to_owned()));
+            let mut window = app.open_window(move |_, _| Note(open));
+            window.draw();
+            let at = point(px(8.0), px(8.0));
+            window.simulate_mouse_move(at);
+            window.update(|_, window, cx| {
+                let down = gpui::MouseDownEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                let up = gpui::MouseUpEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            });
+            assert_eq!(*opened.borrow(), ["https://example.com/d"]);
+        }
     }
 }

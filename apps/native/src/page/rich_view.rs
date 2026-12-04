@@ -175,24 +175,27 @@ impl PageView {
         let pointed = self.pointed_chars.borrow_mut().entry(id).or_default().clone();
         let on = pointed.clone();
         let interactive = InteractiveText::new(ElementId::NamedInteger("page-rich".into(), id), styled)
-            .on_click(ranges, move |index, _, cx| {
-                if let Some(handler) = handlers.get(index) {
-                    let _ = view.update(cx, |view, _| view.act(handler, None));
-                }
-            })
             .on_hover(move |index, _, _, _| on.set(index));
-        if links.is_empty() {
-            return Some(finish(interactive.into_any_element(), cx));
-        }
         // A link's address shows as a tooltip while the pointer rests on it. GPUI builds it from the window, not from
         // the page, so a move over the line draws no more than it did.
-        let addresses: Vec<(Range<usize>, SharedString)> = links.iter().map(|(range, href, _)| (range.clone(), href.clone().into())).collect();
-        let interactive = interactive.tooltip(move |index, window, cx| {
-            let (_, href) = addresses.iter().find(|(range, _)| range.contains(&index))?;
-            Some(crate::ui::tooltip(href.clone(), None)(window, cx))
+        let interactive = if links.is_empty() {
+            interactive
+        } else {
+            let addresses: Vec<(Range<usize>, SharedString)> = links.iter().map(|(range, href, _)| (range.clone(), href.clone().into())).collect();
+            interactive.tooltip(move |index, window, cx| {
+                let (_, href) = addresses.iter().find(|(range, _)| range.contains(&index))?;
+                Some(crate::ui::tooltip(href.clone(), None)(window, cx))
+            })
+        };
+        let clicked = crate::ui::tap_text(ElementId::NamedInteger("page-rich-tap".into(), id), interactive, layout.clone(), ranges, move |index, _, cx| {
+            if let Some(handler) = handlers.get(index) {
+                let _ = view.update(cx, |view, _| view.act(handler, None));
+            }
         });
-        let linked = div()
-                .child(interactive)
+        if links.is_empty() {
+            return Some(finish(clicked.into_any_element(), cx));
+        }
+        let linked = clicked
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
@@ -369,21 +372,22 @@ impl PageView {
             })
             .unzip();
         let view = cx.weak_entity();
-        let linked =
-            InteractiveText::new(ElementId::NamedInteger("page-linked".into(), id), styled)
-                .on_click(ranges, move |index, window, cx| match clicks.get(index) {
-                    Some(Click::Page(handler)) => {
-                        let _ = view.update(cx, |view, _| view.act(handler, None));
+        let text_element = InteractiveText::new(ElementId::NamedInteger("page-linked".into(), id), styled);
+        let linked = crate::ui::tap_text(ElementId::NamedInteger("page-linked-tap".into(), id), text_element, layout.clone(), ranges, move |index, window, cx| {
+            match clicks.get(index) {
+                Some(Click::Page(handler)) => {
+                    let _ = view.update(cx, |view, _| view.act(handler, None));
+                }
+                Some(Click::Link(target)) => {
+                    let open = cx.try_global::<PageLinks>().map(|links| links.open.clone());
+                    if let Some(open) = open {
+                        open(target.clone(), window, cx);
                     }
-                    Some(Click::Link(target)) => {
-                        let open = cx.try_global::<PageLinks>().map(|links| links.open.clone());
-                        if let Some(open) = open {
-                            open(target.clone(), window, cx);
-                        }
-                    }
-                    None => {}
-                })
-                .into_any_element();
+                }
+                None => {}
+            }
+        })
+        .into_any_element();
         let linked = with_chips(linked, layout.clone(), &text, &chips);
         Some(self.selectable(id.into(), text, written(&spans), layout, linked, cx))
     }
