@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.176 · 2026-12-05
+
+- **Signing in works again after macOS goes back to the login window**: when the Mac returned to the login window without restarting, for example after the window system crashed, a chat's Sign in finished in the browser but Claude Code still said "Not logged in". Its terminals kept running in the old login, which can't reach the Keychain. Wings now starts new terminals and chats in a terminal server of the new login, and the old ones keep running until you close them.
+- **Chat and Terminals views, a feature preview**: turn it on in Settings, General, Feature previews. A switch in the title bar (⌘⇧B) changes between Chat, a full-height page with no tab strip, and Terminals, today's tabs. Each view remembers its last tab in each project.
+
 ## 0.2.175 · 2026-12-04
 
 - **The first artifact tab after a restart loads**: the first claude.ai artifact opened for an account after Wings started could stay blank, and Reload didn't help. The same went for the first page of any web view with its own sign-ins.
