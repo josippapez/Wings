@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.179 · 2026-12-05
+
+- **One top row in the Chat view**, in the Chat and Terminals views preview: the Chat view showed Wings' project row and then the chat's own header. The chat's header is now the window's top row, level with the sidebar's buttons, with Open in your editor at its end, and dragging its empty space moves the window. The Project page and Issues keep the project row.
+
 ## 0.2.178 · 2026-12-05
 
 - **Plugin icons above the sidebar's footer, in the Chat and Terminals views preview**: each pinned plugin shows its icon with a dot when something needs a look. Point at it for a card with what it says and an Open button. Plugins opens a list of every plugin, for all projects and for this one, to pin and unpin. With the sidebar hidden, the title bar says how many need you. Dev servers (0.7.0), Issues (0.32.0), Pull requests (0.37.0), HUD (0.11.1), Schedules (0.11.7), Share (0.3.1) and Disk (0.4.7) fill it in.
