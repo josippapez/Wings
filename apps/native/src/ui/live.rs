@@ -87,6 +87,11 @@ pub trait Draw: 'static {
     fn place(&self, slot: gpui::Bounds<Pixels>, _window: &Window) -> gpui::Bounds<Pixels> {
         slot
     }
+    /// Whether it draws past the lists and scrolls its slot sits in, clipped by the window alone: a cue for what the
+    /// pointer is on does, as a hover card does. Everything else stays inside them, as it would in its view.
+    fn escapes(&self) -> bool {
+        false
+    }
 }
 
 /// What a slot's piece last left it to draw, and the text style where it is.
@@ -114,6 +119,14 @@ thread_local! {
 thread_local! {
     /// Where each slot was last laid out, by name, for tests of what follows the pointer.
     static PLACED: RefCell<HashMap<SharedString, gpui::Bounds<Pixels>>> = RefCell::default();
+    /// What clipped each slot when it was last laid out, by name.
+    static MASKED: RefCell<HashMap<SharedString, gpui::Bounds<Pixels>>> = RefCell::default();
+}
+
+/// What clipped the slot `name` when its layer last laid it out, in the window.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn masked(name: &str) -> Option<gpui::Bounds<Pixels>> {
+    MASKED.with_borrow(|masked| masked.get(name).copied())
 }
 
 /// Where the slot `name` was last laid out by its layer, in the window.
@@ -200,14 +213,14 @@ pub fn view_spinner_layer(window: &Window) -> impl IntoElement {
         .child(layer(Kind::Progress, window))
 }
 
-/// What clips what `kind` draws in a slot of a view: the slot's own, which is the lists and scrolls it sits in. A cue
-/// (`Progress`) is for what the pointer is on and escapes them, as a hover card does, so the whole window.
-pub(crate) fn mask_of(kind: Kind, mask: gpui::ContentMask<Pixels>, window: &Window) -> gpui::ContentMask<Pixels> {
-    match kind {
-        Kind::Progress => gpui::ContentMask {
-            bounds: gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), window.viewport_size()),
-        },
-        _ => mask,
+/// What clips a slot of a view: its own clip, which is the lists and scrolls it sits in, or the whole window for what
+/// `escapes` them (`Draw::escapes`). A gauge's bar escaped with the cue and drew over the window's top row once its page
+/// scrolled it out of sight.
+pub(crate) fn mask_of(escapes: bool, mask: gpui::ContentMask<Pixels>, window: &Window) -> gpui::ContentMask<Pixels> {
+    if escapes {
+        gpui::ContentMask { bounds: gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), window.viewport_size()) }
+    } else {
+        mask
     }
 }
 
@@ -233,12 +246,14 @@ fn lay_out(id: WindowId, kind: Kind, window: &mut Window, cx: &mut App) -> (Dura
     let laid = shown
         .into_iter()
         .filter_map(|(name, mut slot)| {
-            // A bar in a piece of the window (the sidebar's indexing line) stays inside it, as the piece slides away.
-            if let Piece::View(_) = slot.piece {
-                slot.mask = mask_of(kind, slot.mask, window);
-            }
             let (draw, style) =
                 DRAWS.with_borrow(|draws| draws.get(&(id, kind, name.clone())).map(|it| (it.draw.clone(), it.style.clone())))?;
+            // A bar in a piece of the window (the sidebar's indexing line) stays inside it, as the piece slides away.
+            if let Piece::View(_) = slot.piece {
+                slot.mask = mask_of(draw.escapes(), slot.mask, window);
+            }
+            #[cfg(all(test, feature = "test-support"))]
+            MASKED.with_borrow_mut(|masked| masked.insert(name.clone(), slot.mask.bounds));
             let mut element = draw.draw(now, &style, window, cx);
             // Words with no room for one line wrapped in the view, which keeps their room, so they wrap here too: on one
             // line they ran past it, over what is beside them.

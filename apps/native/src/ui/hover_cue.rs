@@ -65,6 +65,11 @@ impl live::Draw for Cue {
         bar_at(window.mouse_position(), window.viewport_size().height)
     }
 
+    /// The cue is for what the pointer is on, past the scroll that holds it, as its card is.
+    fn escapes(&self) -> bool {
+        true
+    }
+
     fn draw(&self, now: Duration, _: &TextStyle, _: &Window, cx: &App) -> AnyElement {
         let filled = if cx.reduce_motion() { 0.0 } else { self.filled(now) };
         div()

@@ -288,8 +288,9 @@ fn the_cue_sits_below_the_pointer_and_outside_a_scrolls_clip() {
     assert!(below >= gpui::px(26.0), "the cue is {below:?} below the pointer, behind its arrow");
     // The scroll's own clip would cut the cue off; the progress layer draws it under the window's.
     assert_ne!(slot.mask.bounds.intersect(&slot.bounds), slot.bounds, "the scroll does not clip the slot: {:?}", slot.mask.bounds);
-    let mask = window.update(|_, window, _| live::mask_of(Kind::Progress, slot.mask.clone(), window));
-    assert_eq!(mask.bounds.intersect(&slot.bounds), slot.bounds, "the layer clips the cue: {:?}", mask.bounds);
+    let name = slots[0].0.clone();
+    let mask = live::masked(&name).expect("the layer laid the cue out");
+    assert_eq!(mask.intersect(&slot.bounds), slot.bounds, "the layer clips the cue: {mask:?}");
 }
 
 /// While the card waits, the cue's bar follows the pointer along what the card is for, at the layer's steps, and the
@@ -326,4 +327,25 @@ fn the_cue_follows_the_pointer_without_drawing_its_page() {
     assert_eq!(bar().center().x, gpui::px(70.0), "the cue stayed where the pointer came on");
     assert_eq!(bar().origin.y, gpui::px(14.0 + 28.0), "the cue is under the pointer");
     assert_eq!(window.read(|tab, cx| tab.page.read(cx).renders()) - pages, 0, "the page drew for the cue's move");
+}
+
+/// A gauge its page has scrolled out of sight stays inside the scroll: its bar and number, drawn in the progress layer
+/// with the hover cue, escaped the scroll as the cue does and drew over the window's top row.
+#[test]
+fn a_gauge_scrolled_out_of_sight_is_clipped_by_its_scroll() {
+    let text = |id: u64, words: &str| json!({ "id": id, "type": "Text", "children": [{ "id": id + 100, "type": "#text", "text": words }] });
+    let gauge = json!({ "id": 9, "type": "Gauge", "props": { "label": "Disk", "percent": 91 } });
+    let node = json!({ "id": 11, "type": "Scroll", "props": { "maxHeight": 30 },
+        "children": [text(1, "One"), text(2, "Two"), text(3, "Three"), text(4, "Four"), gauge] });
+    let (app, mut window) = open_tab(node);
+    app.run_until_parked();
+    window.draw();
+    let slots = window.update(|_, window, _| slots::shown(window.window_handle().window_id(), Kind::Progress.layer()));
+    let (name, slot) = slots.iter().find(|(name, _)| name.starts_with("gauge-bar")).expect("the gauge's bar has a slot");
+    let mask = live::masked(name).expect("the layer laid the bar out");
+    assert!(
+        mask.intersect(&slot.bounds).size.height < slot.bounds.size.height,
+        "the bar at {:?} draws outside its scroll, clipped by {mask:?}",
+        slot.bounds
+    );
 }
