@@ -24,7 +24,7 @@ use crate::{
     page::plugin::{
         Env, Notification, OpenPane, OpenView, PanePort, Project, Running, SectionRow,
         ToolCall,
-        ui::{Badge, PaneStatus, SidebarLabel},
+        ui::{Badge, DockStatus, PaneStatus, SidebarLabel},
     },
     ports,
     projects::{Projects, with_setup},
@@ -715,6 +715,14 @@ impl Env for AppEnv {
         });
     }
 
+    fn set_dock_status(&self, plugin: &str, project: Option<&str>, status: Option<DockStatus>) {
+        self.send(UiEvent::DockStatus {
+            plugin: plugin.to_owned(),
+            project: project.map(str::to_owned),
+            status,
+        });
+    }
+
     fn set_link_words(&self, plugin: &str, link: &str, words: Option<HashSet<String>>) {
         let key = (plugin.to_owned(), link.to_owned());
         {
@@ -786,6 +794,8 @@ pub(super) struct PluginUi {
     pub(super) files: HashMap<(String, String), gpui::Entity<super::plugin_ui::FilePage>>,
     /// The label by each sidebar's or view's title bar button, by plugin id and page id.
     pub(super) labels: HashMap<(String, String), SidebarLabel>,
+    /// What each plugin shows in the sidebar's plugin line, and the line's state.
+    pub(super) dock: super::dock::Dock,
     pub(super) popover: super::plugin_ui::HoverPopover,
     /// What `Workspace::plugins_without_native_build` last found, and when for.
     pub(super) needs_update: std::cell::RefCell<NeedsUpdate>,

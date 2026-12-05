@@ -36,6 +36,9 @@ pub async fn load_disks() -> Result<Disks, String> {
     let list: Vec<Disk> = disks?.as_array().map_or_else(Vec::new, |list| list.iter().map(Disk::from_value).collect());
     let loaded = Disks { at: host::now(), rows: disk_rows(&list, &df), df };
     LAST.with(|last| *last.borrow_mut() = Some(loaded.clone()));
+    // The plugin line shows what main has just read; the tab's own reads (another frame) leave it be.
+    #[cfg(feature = "main")]
+    host::set_dock_status(None, &crate::dock::dock_status(&loaded.rows));
     Ok(loaded)
 }
 

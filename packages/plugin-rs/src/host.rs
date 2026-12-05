@@ -835,6 +835,37 @@ pub fn set_sidebar_label(sidebar: &str, label: Option<&str>, rows: &[(&str, &str
     });
 }
 
+thread_local! {
+    static SENT_DOCK: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+/// `wings.setDockStatus`: what the plugin's icon in the sidebar's plugin line shows, or nothing for `null`. A `status`
+/// is `{ value, tone, detail, rows, actions }`: a short `value` beside its name in the Plugins list, a `tone` (`info`,
+/// `success`, `warning` or `danger`; none is quiet) for the dot on its icon, and the card shown when you point at the
+/// icon: a `detail` line, up to 3 `rows` of `{ label, value, tone }` and up to 2 `actions` of `{ id, label, primary }`.
+/// A click on an action reaches `on_action` as `{ source: "dock", projectId, actionId }`. With a `project` it is that
+/// project's status, shown while the project is, and without one it is the plugin's own for every project. A status
+/// that is the one last sent for the same project isn't sent again.
+pub fn set_dock_status(project: Option<&str>, status: &Value) {
+    let key = project.unwrap_or_default().to_owned();
+    let sent = status.to_string();
+    if SENT_DOCK.with(|dock| dock.borrow_mut().insert(key.clone(), sent.clone())).as_ref() == Some(&sent) {
+        return;
+    }
+    let answer = call("setDockStatus", json!({ "projectId": project, "status": status }));
+    crate::task::spawn(async move {
+        // Refused, by an older Wings too: not shown, so the same status is sent again next time.
+        if answer.await.is_err() {
+            SENT_DOCK.with(|dock| {
+                let mut dock = dock.borrow_mut();
+                if dock.get(&key) == Some(&sent) {
+                    dock.remove(&key);
+                }
+            });
+        }
+    });
+}
+
 /// `wings.openView`: shows the plugin's sidebar or view `id`. Nobody waits for it.
 pub fn open_view(id: &str) {
     drop(call("openView", json!({ "id": id, "newTab": false })));

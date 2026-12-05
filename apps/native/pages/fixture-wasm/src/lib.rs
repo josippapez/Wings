@@ -1,6 +1,6 @@
 //! The fixture plugin's main in Rust, which uses each part of the Rust SDK a main has: it counts its starts and its
 //! polls in storage, badges every pane, answers any action, answers `ping` from another frame with `pong`, and has
-//! tools: `greet`, `whoami`, `label` (the sidebar's label), `open` (shows the sidebar), `coded`, whose schema has a
+//! tools: `greet`, `whoami`, `label` (the sidebar's label), `dock` (its status in the plugin line), `open` (shows the sidebar), `coded`, whose schema has a
 //! pattern, `spin`, which never comes back, and `draw`, which draws a
 //! page, as a main can't. The app stops it at those two. Built by the tests that run it (`page::plugin::wasm_tests`).
 
@@ -40,6 +40,10 @@ pub fn start() {
     tools::register("whoami", object(json!({}), &[]), |_, context| async move { Ok(context) });
     tools::register("label", object(json!({ "text": { "type": "string" } }), &[]), |input, _| async move {
         host::set_sidebar_label("side", input["text"].as_str(), &[("Task", "Writing")]);
+        Ok(Value::Null)
+    });
+    tools::register("dock", object(json!({ "value": { "type": "string" } }), &[]), |input, _| async move {
+        host::set_dock_status(None, &json!({ "value": input["value"], "tone": "warning", "detail": "Needs you" }));
         Ok(Value::Null)
     });
     tools::register("open", object(json!({}), &[]), |_, _| async {

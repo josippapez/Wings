@@ -17,6 +17,8 @@ mod approvals;
 mod approve_page;
 mod assigned;
 #[cfg(feature = "main")]
+mod dock;
+#[cfg(feature = "main")]
 mod forge;
 mod list;
 #[cfg(any(feature = "schedules", feature = "approve"))]

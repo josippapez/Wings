@@ -48,6 +48,11 @@ async fn answer(what: &str, payload: Value) -> Result<(), String> {
     }
 }
 
+/// A click on the Open button of the plugin's icon in the sidebar.
+fn is_dock_open(action: &Value) -> bool {
+    action["source"] == "dock" && action["actionId"] == "open"
+}
+
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub fn start() {
     tool_defs::register();
@@ -58,6 +63,12 @@ pub fn start() {
     host::on_panes(|list| {
         PANES.with(|panes| *panes.borrow_mut() = list.to_vec());
         on_section_panes(list);
+    });
+    host::on_action(|action| async move {
+        if is_dock_open(&action) {
+            crate::feed::open_board();
+        }
+        Ok(())
     });
     for what in ["op", "open-session", "open-diff"] {
         messages::answer(what, move |payload| async move { answer(what, payload).await.map(|()| Value::Null) });
@@ -77,6 +88,13 @@ mod tests {
     use crate::{kv::memory, storage::slot_of, writer::CLOCK};
     use serde_json::json;
     use wings_plugin::task::block_on;
+
+    #[test]
+    fn only_the_dock_open_button_opens_the_board() {
+        assert!(is_dock_open(&json!({ "source": "dock", "projectId": "p", "actionId": "open" })));
+        assert!(!is_dock_open(&json!({ "source": "dock", "actionId": "other" })));
+        assert!(!is_dock_open(&json!({ "paneId": "p1", "actionId": "open" })));
+    }
 
     type Sections = std::rc::Rc<RefCell<Vec<(String, String, Value)>>>;
 

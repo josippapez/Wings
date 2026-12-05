@@ -14,7 +14,7 @@ use crate::{
         failing::failing_checks,
         links::{self, Which, refresh_links, session_linked},
         news::start_news,
-        projects::{refresh_projects, set_notify, set_sidebar},
+        projects::{dock_action, refresh_projects, set_notify, set_sidebar},
         pull::pull_request,
         review::review_comments,
         retry,
@@ -79,6 +79,10 @@ fn watch() {
 }
 
 async fn on_action(action: Value) -> Result<(), String> {
+    if action["source"] == "dock" {
+        dock_action(&action);
+        return Ok(());
+    }
     let pane_id = action["paneId"].as_str().unwrap_or_default().to_owned();
     let remote = state::pane(&pane_id).and_then(|pane| remote::known(&pane.cwd));
     match action["actionId"].as_str().unwrap_or_default() {

@@ -153,6 +153,7 @@ impl Workspace {
                 SidebarStyle::Projects => self.agent_list(cx),
                 SidebarStyle::Sessions => None,
             })
+            .children(self.dock_line(cx))
             .child(
                 div()
                     .mx(px(8.0))

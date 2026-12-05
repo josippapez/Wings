@@ -19,7 +19,7 @@ use wings_spaces::{
 
 use super::{
     PluginHost,
-    ui::{Badge, PaneStatus, SidebarLabel},
+    ui::{Badge, DockStatus, PaneStatus, SidebarLabel},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -613,6 +613,9 @@ pub trait Env: Send + Sync + 'static {
     /// The plugin set, or with `None` took away, the label by the title bar button of its sidebar or view `page`, which
     /// the host has checked it has.
     fn set_sidebar_label(&self, _plugin: &str, _page: &str, _label: Option<SidebarLabel>) {}
+    /// The plugin set, or with `None` took away, what its icon in the sidebar's plugin line shows: for `project` (a folder
+    /// the host has checked is one of Wings' projects), or for every project with none.
+    fn set_dock_status(&self, _plugin: &str, _project: Option<&str>, _status: Option<DockStatus>) {}
     /// The plugin narrowed its link `link` to `words`, or with `None` let its pattern alone say again. The host has checked
     /// the plugin declares the link, and the words.
     fn set_link_words(&self, _plugin: &str, _link: &str, _words: Option<std::collections::HashSet<String>>) {}

@@ -4,10 +4,12 @@
 use crate::{
     actions, answers, collector,
     scans::{forget_scan, publish, start_scan, state, stop_scan},
+    disks::load_disks,
+    dock::dock_view,
     state::{ASK, Collected, STATE},
 };
 use serde_json::{Value, json};
-use wings_plugin::{messages, tools};
+use wings_plugin::{host, messages, task::spawn, tools};
 
 fn text(asked: &Value, name: &str) -> String {
     asked[name].as_str().unwrap_or_default().to_owned()
@@ -74,5 +76,13 @@ pub fn start() {
     register_tools();
     messages::publish_on_want(STATE, state);
     messages::answer(ASK, answer);
+    host::on_action(|action| async move {
+        if let Some(view) = dock_view(&action) {
+            host::open_view(view);
+        }
+        Ok(())
+    });
+    // One read of the disks for the plugin line; later reads come with the scans and tools.
+    spawn(async { drop(load_disks().await) });
     publish();
 }

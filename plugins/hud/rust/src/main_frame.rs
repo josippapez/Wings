@@ -9,7 +9,7 @@ use crate::{
     LIMIT_CRITICAL, LIMIT_WARN, SNAPSHOT,
     format::MINUTE,
     session::{Session, ingest, session, start_run},
-    view::{REPORT_WITHIN, limits, pane_status, snapshot, state},
+    view::{REPORT_WITHIN, dock_status, dock_view, limits, pane_status, snapshot, state},
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::HashMap};
@@ -76,6 +76,7 @@ fn changed() {
             task::spawn(async move { drop(host::set_pane_status(&pane, &status).await) });
         }
         tell_sidebar();
+        host::set_dock_status(None, &state(|state| dock_status(state, now)));
     });
 }
 
@@ -229,6 +230,12 @@ pub fn start() {
         changed,
     });
     main(|m| m.follow = Some(follow));
+    host::on_action(|action| async move {
+        if let Some(view) = dock_view(&action) {
+            host::open_view(view);
+        }
+        Ok(())
+    });
     // The sidebar opened: what there is to show, at once.
     messages::on_want(SNAPSHOT, tell_sidebar);
 

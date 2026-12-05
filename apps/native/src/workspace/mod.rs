@@ -15,6 +15,9 @@ mod terminal_background_tests;
 mod diff;
 mod disk_access;
 mod first_launch_plugins;
+mod dock;
+#[cfg(all(test, feature = "test-support"))]
+mod dock_tests;
 mod drag_slot;
 mod editor;
 mod exits;

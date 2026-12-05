@@ -27,7 +27,7 @@ use super::{
     Shared,
     account::AccountRequest,
     env::{Access, ToolCall},
-    ui::{clean_badge, clean_pane_status, clean_sidebar_label},
+    ui::{clean_badge, clean_dock_status, clean_pane_status, clean_sidebar_label},
 };
 use crate::page::runtime::Reply;
 
@@ -542,6 +542,7 @@ impl Shared {
                 self.off_thread(reply, move |_| share_claude_setup(&access, &params));
             }
             "setSidebarLabel" => reply.done(set_sidebar_label(&access, &params)),
+            "setDockStatus" => reply.done(self.set_dock_status(&access, &params)),
             "setLinkWords" => reply.done(set_link_words(&access, &params)),
             "fetch" | "secretSet" | "secretDelete" | "secretHas" | "post" | "sendToAgent"
             | "openSettings" | "emit" => self.forge_call(method, params, reply, access),
@@ -1062,6 +1063,26 @@ fn set_sidebar_label(access: &Access, params: &Value) -> Result<String, String> 
         .env
         .set_sidebar_label(plugin, &page, clean_sidebar_label(params));
     Ok("null".into())
+}
+
+impl Shared {
+    /// `setDockStatus`: what the plugin's icon in the sidebar's plugin line shows, for one of Wings' projects or, with a
+    /// `null` `projectId`, for all of them. A `null` status, or one with no value, detail or rows, takes it away.
+    fn set_dock_status(&self, access: &Access, params: &Value) -> Result<String, String> {
+        let project = match params.get("projectId") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(project)) => {
+                if !self.projects.lock().unwrap().iter().any(|known| known.id == *project) {
+                    return Err(format!("no project {project}"));
+                }
+                Some(project.as_str())
+            }
+            Some(_) => return Err("setDockStatus projectId is a project's id, or null".into()),
+        };
+        let status = params.get("status").and_then(clean_dock_status);
+        access.env.set_dock_status(&access.plugin.manifest.id, project, status);
+        Ok("null".into())
+    }
 }
 
 /// `setLinkWords`: one of the plugin's links finds only these words from now on, like the issue keys there are, or with

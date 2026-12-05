@@ -1349,6 +1349,72 @@ fn a_sidebar_label_is_cleaned_and_only_for_the_plugins_own_pages() {
 }
 
 #[test]
+fn a_dock_status_is_cleaned_and_bounded_null_takes_it_away_and_the_project_has_to_be_known() {
+    use crate::page::plugin::ui::Tone;
+    let rig = Rig::new(json!({}), vec![]);
+    rig.host.publish_projects(vec![Project {
+        id: "/work".into(),
+        path: "/work".into(),
+        name: "Work".into(),
+        parent_id: None,
+        hidden_sections: Vec::new(),
+    }]);
+    let last = |rig: &Rig| match rig.env.seen().pop() {
+        Some(Seen::DockStatus(plugin, project, status)) => (plugin, project, status),
+        other => panic!("{other:?}"),
+    };
+    let long = |n: usize| "é".repeat(n);
+    let rows: Vec<Value> = (0..5)
+        .map(|n| json!({ "label": long(60), "value": long(60), "tone": if n == 0 { "danger" } else { "bogus" } }))
+        .chain([json!({ "label": "", "value": "dropped" })])
+        .collect();
+    let actions: Vec<Value> =
+        (0..4).map(|n| json!({ "id": format!("a{n}").repeat(30), "label": long(40), "primary": n == 0 })).collect();
+    rig.allows(
+        "setDockStatus",
+        json!({ "projectId": "/work", "status": {
+            "value": long(40), "tone": "warning", "detail": long(200), "rows": rows, "actions": actions } }),
+    );
+    let (plugin, project, shown) = last(&rig);
+    assert_eq!((plugin.as_str(), project.as_deref()), ("probe", Some("/work")));
+    let shown = shown.unwrap();
+    assert_eq!(shown.value.unwrap().encode_utf16().count(), 24);
+    assert_eq!(shown.detail.unwrap().encode_utf16().count(), 120);
+    assert_eq!(shown.tone, Some(Tone::Warning));
+    // Three rows at most, one without a label is no row, a tone that isn't one of the four is quiet.
+    assert_eq!(shown.rows.len(), 3);
+    assert_eq!((shown.rows[0].label.encode_utf16().count(), shown.rows[0].value.encode_utf16().count()), (40, 40));
+    assert_eq!((shown.rows[0].tone, shown.rows[1].tone), (Some(Tone::Danger), None));
+    assert_eq!(shown.actions.len(), 2);
+    assert_eq!(shown.actions[0].id.encode_utf16().count(), 40);
+    assert_eq!(shown.actions[0].label.encode_utf16().count(), 24);
+    assert!(shown.actions[0].primary && !shown.actions[1].primary);
+
+    // For every project, with a tone the dock doesn't know it is quiet.
+    rig.allows("setDockStatus", json!({ "projectId": null, "status": { "detail": "d", "tone": "neutral" } }));
+    let (_, project, shown) = last(&rig);
+    assert_eq!((project, shown.unwrap().tone), (None, None));
+    rig.allows("setDockStatus", json!({ "status": { "value": "v" } }));
+    assert_eq!(last(&rig).1, None);
+
+    // `null`, and one with no value, detail or rows, take it away.
+    for clear in [json!(null), json!({}), json!({ "value": "", "detail": 3, "rows": [{ "label": "x" }], "tone": "danger" })] {
+        rig.allows("setDockStatus", json!({ "projectId": "/work", "status": clear }));
+        assert_eq!(last(&rig), ("probe".into(), Some("/work".into()), None), "{clear}");
+    }
+    rig.allows("setDockStatus", json!({ "projectId": "/work" }));
+    assert_eq!(last(&rig).2, None);
+
+    let before = rig.env.seen().len();
+    assert_eq!(rig.refuses("setDockStatus", json!({ "projectId": "/elsewhere", "status": { "value": "v" } })), "no project /elsewhere");
+    assert_eq!(
+        rig.refuses("setDockStatus", json!({ "projectId": 4, "status": { "value": "v" } })),
+        "setDockStatus projectId is a project's id, or null"
+    );
+    assert_eq!(rig.env.seen().len(), before, "a refused status reached the app");
+}
+
+#[test]
 fn past_sessions_are_the_projects_and_need_its_prompts_granted() {
     let rig = Rig::new(json!({ "permissions": { "transcript": ["user", "assistant"] } }), panes());
     *rig.env.projects.lock().unwrap() = vec![tmp()];

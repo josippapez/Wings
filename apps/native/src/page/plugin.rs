@@ -969,6 +969,19 @@ impl PluginHost {
         self.send_action_message(Message::Action, text, Some(pane_id), done);
     }
 
+    /// A button of a plugin's card in the sidebar's plugin line was clicked: the main frame's `onAction` listeners get
+    /// `{ source: "dock", projectId, actionId }` (`projectId` is null for the plugin's status for every project), and
+    /// `done` is called as for `send_action`.
+    pub fn send_dock_action(
+        &self,
+        project_id: Option<&str>,
+        action_id: &str,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) {
+        let text = serde_json::json!({ "source": "dock", "projectId": project_id, "actionId": action_id }).to_string();
+        self.send_action_message(Message::Action, text, None, done);
+    }
+
     /// Sends the main frame `message`, which it answers with `actionDone`, and calls `done` with the answer. A badge
     /// button's `pane` may be closed by the plugin until then.
     fn send_action_message(

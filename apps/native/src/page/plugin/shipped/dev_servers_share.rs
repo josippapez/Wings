@@ -15,7 +15,8 @@ fn dev_servers_badges_the_pane_with_a_listening_port_and_its_button_opens_the_br
         .unwrap();
 
     // main looks as soon as it hears the panes: pane 1 gets a badge, and pane 2, which listens to nothing, none.
-    let seen = rig.env.wait("the badges", |seen| seen.len() >= 2);
+    // Its dock status may come first, so only the badges count.
+    let seen = rig.env.wait("the badges", |seen| seen.iter().filter(|seen| matches!(seen, Seen::Badge(..))).count() >= 2);
     let badge = seen
         .iter()
         .find_map(|seen| match seen {
@@ -125,7 +126,8 @@ fn share_badges_the_pane_of_a_shared_port_and_its_buttons_open_the_link_and_list
     rig.host.start_main(&module("share", "main"), on_event).unwrap();
 
     // Pane 1 runs the shared program and gets the badge. Pane 2 listens to something nobody shared, and gets none.
-    let seen = rig.env.wait("the badges", |seen| seen.len() >= 2);
+    // Its dock status may come first, so only the badges count.
+    let seen = rig.env.wait("the badges", |seen| seen.iter().filter(|seen| matches!(seen, Seen::Badge(..))).count() >= 2);
     let badge = seen
         .iter()
         .find_map(|seen| match seen {

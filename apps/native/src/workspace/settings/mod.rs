@@ -188,6 +188,8 @@ pub(super) struct Prefs {
     pub(super) update_channel: crate::updater::Channel,
     /// Feature preview: the Chat and Terminals views (`views`).
     pub(super) preview_views: bool,
+    /// The plugins pinned in the sidebar's plugin line, in order; `None` until one is pinned or unpinned.
+    pub(super) dock_pins: Option<Vec<String>>,
 }
 
 impl Default for Prefs {
@@ -216,6 +218,7 @@ impl Default for Prefs {
             follow_system: false,
             update_channel: Default::default(),
             preview_views: false,
+            dock_pins: None,
         }
     }
 }
@@ -248,6 +251,7 @@ impl Prefs {
             transparent: settings.transparent == Some(true),
             follow_system: settings.follow_system == Some(true),
             preview_views: settings.preview_views == Some(true),
+            dock_pins: settings.dock_pins.clone(),
             update_channel: if settings.update_channel.as_deref() == Some("preview") {
                 crate::updater::Channel::Preview
             } else {
@@ -259,6 +263,7 @@ impl Prefs {
     /// Puts these into the file's settings, each as `load` reads it back.
     pub(super) fn write(&self, settings: &mut saved::Settings) {
         settings.preview_views = self.preview_views.then_some(true);
+        settings.dock_pins = self.dock_pins.clone();
         settings.quick_terminal = Some(self.quick_terminal);
         settings.editor = self.editor.clone();
         settings.new_tab = Some(self.new_tab.clone());

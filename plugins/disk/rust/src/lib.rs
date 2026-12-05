@@ -20,6 +20,8 @@ mod bytes;
 #[cfg(feature = "main")]
 mod collector;
 mod df;
+#[cfg(feature = "main")]
+mod dock;
 mod disks;
 mod entry;
 mod level;

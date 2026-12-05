@@ -1,0 +1,403 @@
+//! The plugin line: which status shows, the icons and their cards, the Plugins list, the pins, the count in the title bar
+//! with the sidebar hidden, and what each of them draws.
+
+use std::sync::Arc;
+
+use gpui::{MouseButton, TestApp, TestAppWindow};
+use serde_json::{Value, json};
+
+use super::{
+    Active, NotifyWorkspace, Workspace,
+    plugin_tests::{open_plugins, said, settled, text_page, until},
+};
+use crate::{
+    installed::fixture::Data,
+    page::{
+        plugin::{Env, ui::clean_dock_status},
+        runtime::fake::{self, Cx, Hear},
+    },
+    saved,
+};
+
+/// A plugin with a page that opens as a tab, and a main that saves the click on a card's button it hears.
+fn install(data: &Data, id: &str, icon: &str) {
+    data.install_script(
+        id,
+        json!({ "contributes": { "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"], "icon": icon }] } }),
+        &fake::script("main", || {
+            |cx: &mut Cx<'_>, hear: Hear<'_>| {
+                if let Hear::Deliver("action", token, text) = hear {
+                    let click = said(text);
+                    cx.save("clicked", &click);
+                    settled(cx, token, (click["actionId"] == "bad").then(|| "It broke".to_owned()));
+                }
+            }
+        }),
+        &[("board", &text_page("Board"))],
+        &format!("{id}-scope"),
+    );
+}
+
+/// Five plugins, in the order they run: `issues` and `pulls` say something for the project and `disk`, `sched` and
+/// `usage` for all of them in the tests.
+const IDS: [&str; 5] = ["disk", "issues", "pulls", "sched", "usage"];
+
+fn world(change: impl FnOnce(&mut crate::host::Config)) -> (Data, TestApp, TestAppWindow<Workspace>) {
+    let data = Data::temp();
+    for (id, icon) in IDS.into_iter().zip(["server", "kanban", "list", "clock", "gauge"]) {
+        install(&data, id, icon);
+    }
+    let (app, mut window) = open_plugins(&data, &Arc::default(), change);
+    until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
+    window.update(|w, window, cx| w.set_preview_views(true, window, cx));
+    window.draw();
+    (data, app, window)
+}
+
+fn project(window: &TestAppWindow<Workspace>) -> String {
+    window.read(|w, _| w.project_key())
+}
+
+/// What a plugin says, through the call's own `Env` side, cleaned as the call cleans it.
+fn say(window: &mut TestAppWindow<Workspace>, plugin: &str, project: Option<&str>, status: Value) {
+    let status = clean_dock_status(&status);
+    window.read(|w, _| w.plugin_env.set_dock_status(plugin, project, status));
+}
+
+fn settle(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+    app.run_until_parked();
+    window.draw();
+}
+
+/// Waits until the window holds `plugin`'s status for `project` (none for every project).
+fn until_held(app: &TestApp, window: &mut TestAppWindow<Workspace>, plugin: &str, project: Option<&str>, held: bool) {
+    until(app, window, "the status never arrived", |w| w.plugin_ui.dock.get(plugin, project).is_some() == held);
+}
+
+fn status(value: &str, tone: &str) -> Value {
+    json!({ "value": value, "tone": tone, "detail": format!("{value} detail") })
+}
+
+/// Pulls and Issues said something for the project, and Usage, Schedules and Disk for every project.
+fn fill(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+    let here = project(window);
+    say(window, "pulls", Some(&here), status("#412 failing", "danger"));
+    say(window, "issues", Some(&here), status("9 blocked", "warning"));
+    say(window, "usage", None, status("62%", "info"));
+    say(window, "sched", None, status("Next 9:00", ""));
+    say(window, "disk", None, status("8 GB free", "success"));
+    until_held(app, window, "disk", None, true);
+    until_held(app, window, "issues", Some(&here), true);
+    settle(app, window);
+}
+
+fn spot(name: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    crate::ui::spot_at(name)
+}
+
+fn redraw(window: &mut TestAppWindow<Workspace>) {
+    crate::ui::forget_spots();
+    window.update(|_, _, cx| cx.notify_workspace());
+    window.draw();
+}
+
+fn click(window: &mut TestAppWindow<Workspace>, name: &str) {
+    let at = spot(name).unwrap_or_else(|| panic!("{name} isn't on screen")).center();
+    window.simulate_click(at, MouseButton::Left);
+    window.draw();
+}
+
+fn drawn(window: &TestAppWindow<Workspace>) -> (usize, usize, usize) {
+    window.read(|w, cx| {
+        let parts = w.parts.as_ref().expect("the pieces");
+        (parts.main.read(cx).drawn, parts.title_bar.read(cx).drawn, parts.sidebar.read(cx).drawn)
+    })
+}
+
+fn shown_ids(window: &TestAppWindow<Workspace>) -> Vec<(String, bool)> {
+    window.read(|w, _| w.dock_shown().iter().map(|shown| (shown.installed.id.clone(), shown.scoped)).collect())
+}
+
+#[test]
+fn the_cleaned_status_is_the_projects_if_it_sent_one_else_the_plugins_for_every_project() {
+    let (_data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    say(&mut window, "usage", None, status("global", "info"));
+    until_held(&app, &mut window, "usage", None, true);
+    assert_eq!(shown_ids(&window), [("usage".to_owned(), false)]);
+
+    say(&mut window, "usage", Some(&here), status("here", "danger"));
+    until_held(&app, &mut window, "usage", Some(&here), true);
+    assert_eq!(shown_ids(&window), [("usage".to_owned(), true)]);
+    window.read(|w, _| assert_eq!(w.dock_shown()[0].status.value.as_deref(), Some("here")));
+
+    // Taking the project's away shows the one for every project again; a project that isn't on screen changes nothing.
+    say(&mut window, "usage", Some("/elsewhere"), status("else", "info"));
+    say(&mut window, "usage", Some(&here), json!(null));
+    until_held(&app, &mut window, "usage", Some(&here), false);
+    window.read(|w, _| assert_eq!(w.dock_shown()[0].status.value.as_deref(), Some("global")));
+    assert_eq!(shown_ids(&window), [("usage".to_owned(), false)]);
+}
+
+#[test]
+fn a_plugin_that_stops_takes_its_statuses_with_it() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    assert_eq!(shown_ids(&window).len(), 5);
+    window.update(|w, window, cx| w.set_plugin_enabled("usage", false, None, window, cx).unwrap());
+    settle(&app, &mut window);
+    assert_eq!(shown_ids(&window).iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["disk", "issues", "pulls", "sched"]);
+    window.read(|w, _| {
+        assert_eq!(w.plugin_ui.dock.get("usage", None), None);
+        assert_eq!(w.plugin_ui.dock.get("usage", Some(&w.project_key())), None);
+    });
+    // One it says after it stopped isn't kept.
+    say(&mut window, "usage", None, status("late", "info"));
+    settle(&app, &mut window);
+    window.read(|w, _| assert_eq!(w.plugin_ui.dock.get("usage", None), None));
+}
+
+#[test]
+fn until_something_is_pinned_the_line_shows_the_first_four_with_a_status_the_projects_first() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    redraw(&mut window);
+    // Issues and Pulls are for the project, then Disk and Schedules in the order they run; Usage is the fifth.
+    let order: Vec<f32> = ["issues", "pulls", "disk", "sched"].map(|id| spot(&format!("dock-chip:{id}")).unwrap().left().as_f32()).to_vec();
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+    assert_eq!(spot("dock-chip:usage"), None);
+    window.read(|w, _| assert_eq!(w.prefs.dock_pins, None));
+    // The line sits at the foot of the sidebar, above the footer, with Plugins at its left.
+    let toggle = spot("dock-toggle").unwrap();
+    assert!(toggle.left().as_f32() < order[0]);
+    assert!(toggle.bottom() <= spot("open-settings").unwrap().top());
+}
+
+#[test]
+fn a_pin_saves_the_whole_list_and_it_comes_back_after_a_restart() {
+    let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("wings-native-dock-pins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("workspace.json");
+    let data = Data::temp();
+    for id in IDS {
+        install(&data, id, "list");
+    }
+    {
+        let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.state = Some(file.clone()));
+        until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
+        window.update(|w, window, cx| w.set_preview_views(true, window, cx));
+        fill(&app, &mut window);
+        // Open the list and pin Usage, which the line doesn't show yet, and unpin Pulls.
+        click(&mut window, "dock-toggle");
+        redraw(&mut window);
+        click(&mut window, "dock-pin:usage");
+        redraw(&mut window);
+        click(&mut window, "dock-pin:pulls");
+        window.read(|w, _| assert_eq!(w.prefs.dock_pins.as_deref(), Some(&["issues", "disk", "sched", "usage"].map(String::from)[..])));
+        redraw(&mut window);
+        assert!(spot("dock-chip:usage").is_some() && spot("dock-chip:pulls").is_none());
+    }
+    let (settings, _) = saved::read_all(&file).unwrap();
+    assert_eq!(settings.dock_pins.as_deref(), Some(&["issues", "disk", "sched", "usage"].map(String::from)[..]));
+
+    // A Wings opened again keeps them, and a pinned plugin with no status isn't drawn.
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.state = Some(file.clone()));
+    until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
+    window.update(|w, window, cx| w.set_preview_views(true, window, cx));
+    let here = project(&window);
+    say(&mut window, "pulls", Some(&here), status("x", "info"));
+    say(&mut window, "usage", None, status("62%", "info"));
+    until_held(&app, &mut window, "usage", None, true);
+    redraw(&mut window);
+    assert!(spot("dock-chip:usage").is_some());
+    assert!(spot("dock-chip:pulls").is_none(), "pulls is unpinned");
+    assert!(spot("dock-chip:issues").is_none(), "issues is pinned but has nothing to show");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_list_has_the_plugins_for_every_project_and_the_ones_for_this_one_with_a_pin_each() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    assert_eq!(spot("dock-row:usage"), None, "closed");
+    click(&mut window, "dock-toggle");
+    redraw(&mut window);
+    let y = |id: &str| spot(&format!("dock-row:{id}")).unwrap_or_else(|| panic!("{id} isn't listed")).top().as_f32();
+    // All projects first, then This project, each in the order the plugins run.
+    assert!(y("disk") < y("sched") && y("sched") < y("usage") && y("usage") < y("issues") && y("issues") < y("pulls"));
+    assert!(spot("dock-pin:disk").is_some());
+    assert!(spot("dock-pin:pulls").is_some());
+    // Only a plugin with a status is listed.
+    window.update(|w, window, cx| w.set_plugin_enabled("sched", false, None, window, cx).unwrap());
+    redraw(&mut window);
+    assert_eq!(spot("dock-row:sched"), None);
+    // Clicking a row opens the plugin's page.
+    click(&mut window, "dock-row:usage");
+    window.read(|w, _| {
+        let Active::Plugin(tab) = w.shown.active else { panic!("{:?}", w.shown.active) };
+        let tab = w.shown.plugin_tabs.iter().find(|candidate| candidate.id == tab).unwrap();
+        assert_eq!((tab.plugin.as_str(), tab.view.as_str()), ("usage", "board"));
+    });
+    click(&mut window, "dock-toggle");
+    redraw(&mut window);
+    assert_eq!(spot("dock-row:usage"), None, "closed again");
+}
+
+#[test]
+fn a_click_on_an_icon_opens_the_plugins_page_and_the_card_shows_while_you_point_at_it() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    redraw(&mut window);
+    assert_eq!(spot("dock-card:pulls"), None);
+    let name = window.read(|w, _| w.plugins.iter().find(|installed| installed.id == "pulls").unwrap().name.clone());
+    window.update(|w, _, cx| w.dock_hover("pulls".into(), false, true, cx));
+    redraw(&mut window);
+    let card = spot("dock-card:pulls").expect("the card");
+    // Above the line, as wide as it.
+    assert!(card.bottom() <= spot("dock-chip:pulls").unwrap().top());
+    assert!(card.size.width.as_f32() > 200.0, "{card:?}");
+    assert!(name.starts_with("Plugin"));
+    // Leaving it closes it after its delay, not at once.
+    window.update(|w, _, cx| w.dock_hover("pulls".into(), false, false, cx));
+    window.draw();
+    assert!(window.read(|w, _| (w.plugin_ui.dock.card() == Some("pulls"))));
+    app.advance_clock(std::time::Duration::from_millis(200));
+    settle(&app, &mut window);
+    assert!(!window.read(|w, _| (w.plugin_ui.dock.card() == Some("pulls"))));
+
+    click(&mut window, "dock-chip:pulls");
+    window.read(|w, _| {
+        let Active::Plugin(tab) = w.shown.active else { panic!("{:?}", w.shown.active) };
+        assert_eq!(w.shown.plugin_tabs.iter().find(|candidate| candidate.id == tab).unwrap().plugin, "pulls");
+    });
+}
+
+#[test]
+fn a_click_on_a_cards_button_tells_the_plugin_where_it_came_from_and_shows_what_went_wrong() {
+    let (data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    let actions = json!([{ "id": "go", "label": "Go", "primary": true }, { "id": "bad", "label": "Bad" }]);
+    say(&mut window, "pulls", Some(&here), json!({ "value": "1", "detail": "d", "actions": actions }));
+    say(&mut window, "usage", None, json!({ "value": "2", "actions": actions }));
+    until_held(&app, &mut window, "usage", None, true);
+    settle(&app, &mut window);
+
+    window.update(|w, _, cx| w.dock_hover("pulls".into(), false, true, cx));
+    redraw(&mut window);
+    click(&mut window, "dock-action:pulls:go");
+    until(&app, &mut window, "the plugin never heard the click", |_| data.saved("pulls", "pulls-scope", "clicked").is_some());
+    assert_eq!(data.saved("pulls", "pulls-scope", "clicked"), Some(json!({ "source": "dock", "projectId": here, "actionId": "go" })));
+
+    // One for every project has no project id; a button that fails shows its error in the card.
+    window.update(|w, _, cx| w.dock_hover("usage".into(), false, true, cx));
+    redraw(&mut window);
+    click(&mut window, "dock-action:usage:bad");
+    until(&app, &mut window, "the error never showed", |w| w.plugin_ui.dock.error.is_some());
+    assert_eq!(data.saved("usage", "usage-scope", "clicked"), Some(json!({ "source": "dock", "projectId": null, "actionId": "bad" })));
+    assert_eq!(window.read(|w, _| w.plugin_ui.dock.error.as_ref().map(|(_, error)| error.clone())).as_deref(), Some("It broke"));
+}
+
+#[test]
+fn with_the_preview_off_there_is_no_line_no_list_and_no_count() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    redraw(&mut window);
+    assert!(spot("dock-toggle").is_some());
+    window.update(|w, window, cx| w.set_preview_views(false, window, cx));
+    window.update(|w, window, cx| {
+        if w.docked() {
+            w.toggle_docked(cx);
+        }
+        let _ = window;
+    });
+    redraw(&mut window);
+    // Nothing a plugin says now is drawn.
+    let before = drawn(&window);
+    say(&mut window, "pulls", None, status("changed", "danger"));
+    until_held(&app, &mut window, "pulls", None, true);
+    settle(&app, &mut window);
+    assert_eq!(drawn(&window), before);
+    // The tests' windows draw spots by name: none of the line's.
+    for name in ["dock-toggle", "dock-chip:pulls", "dock-alert", "dock-list"] {
+        assert_eq!(spot(name), None, "{name}");
+    }
+    window.read(|w, _| assert!(w.dock_alerts().is_empty()));
+}
+
+#[test]
+fn with_the_sidebar_hidden_the_title_bar_counts_the_plugins_that_need_you() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    redraw(&mut window);
+    assert_eq!(spot("dock-alert"), None, "the sidebar is docked");
+    window.update(|w, _, cx| w.toggle_docked(cx));
+    app.advance_clock(std::time::Duration::from_secs(2));
+    redraw(&mut window);
+    assert!(spot("dock-alert").is_some());
+    // Pulls is danger and Issues warning; Usage is info, Disk success and Schedules quiet.
+    window.read(|w, _| {
+        assert_eq!(
+            w.dock_alerts(),
+            [("Plugin issues".to_owned(), "9 blocked detail".to_owned()), ("Plugin pulls".to_owned(), "#412 failing detail".to_owned())]
+        );
+    });
+    // None that needs you: no count.
+    let here = project(&window);
+    say(&mut window, "pulls", Some(&here), status("ok", "success"));
+    until(&app, &mut window, "pulls never calmed", |w| w.dock_alerts().len() == 1);
+    assert_eq!(super::dock::alert_text(1), "1 needs you");
+    say(&mut window, "issues", Some(&here), status("ok", ""));
+    until(&app, &mut window, "the statuses never calmed", |w| w.dock_alerts().is_empty());
+    redraw(&mut window);
+    assert_eq!(spot("dock-alert"), None);
+}
+
+#[test]
+fn the_same_status_again_draws_nothing_and_a_new_one_draws_the_sidebar_alone() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    let here = project(&window);
+    let same = || status("#412 failing", "danger");
+    say(&mut window, "pulls", Some(&here), same());
+    settle(&app, &mut window);
+    let before = drawn(&window);
+    say(&mut window, "pulls", Some(&here), same());
+    say(&mut window, "usage", None, status("62%", "info"));
+    settle(&app, &mut window);
+    assert_eq!(drawn(&window), before, "(main, title bar, sidebar) drew for a status that was already held");
+
+    // A new value of the same tone: the sidebar draws, the other pieces don't.
+    say(&mut window, "pulls", Some(&here), status("#413 failing", "danger"));
+    until(&app, &mut window, "the status never changed", |w| w.plugin_ui.dock.get("pulls", Some(&w.project_key())).and_then(|s| s.value.as_deref()) == Some("#413 failing"));
+    settle(&app, &mut window);
+    let after = drawn(&window);
+    println!("[measure] (main, title bar, sidebar) renders: held again {before:?}, changed {after:?}");
+    assert_eq!((after.0, after.1), (before.0, before.1));
+    assert_eq!(after.2, before.2 + 1);
+
+    // A status for a project that isn't on screen shows nothing, so draws nothing.
+    say(&mut window, "pulls", Some("/elsewhere"), status("else", "danger"));
+    until_held(&app, &mut window, "pulls", Some("/elsewhere"), true);
+    settle(&app, &mut window);
+    assert_eq!(drawn(&window), after);
+}
+
+#[test]
+fn a_status_that_changes_the_count_of_plugins_that_need_you_draws_the_title_bar_too() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    // The title bar shows the count while the sidebar is hidden.
+    window.update(|w, _, cx| w.toggle_docked(cx));
+    app.advance_clock(std::time::Duration::from_secs(2));
+    settle(&app, &mut window);
+    let here = project(&window);
+    let before = drawn(&window);
+    say(&mut window, "pulls", Some(&here), status("fine", "success"));
+    until(&app, &mut window, "the status never changed", |w| w.dock_alerts().len() == 1);
+    settle(&app, &mut window);
+    let after = drawn(&window);
+    assert_eq!(after.0, before.0, "the main column draws nothing for it");
+    // The hidden sidebar draws nothing at all.
+    assert_eq!((after.1, after.2), (before.1 + 1, before.2));
+}

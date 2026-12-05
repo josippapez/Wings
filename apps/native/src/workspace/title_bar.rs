@@ -222,12 +222,13 @@ impl Workspace {
             .child(nav_button("go-forward", Icon::ArrowRight, "Forward", "]", forward))
             .when(switch && sidebar, |left| left.child(div().flex_1()))
             .when(switch, |left| left.child(self.view_switch(cx)))
+            .children(self.dock_alert())
     }
 
     /// How wide `nav_cluster` is with the sidebar hidden: the traffic lights, three buttons and the switch.
     fn nav_width(&self, window: &Window) -> f32 {
         let (gaps, switch) = if self.prefs.preview_views { (3.0, VIEW_SWITCH) } else { (2.0, 0.0) };
-        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + gaps * 4.0 + switch + 4.0
+        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + gaps * 4.0 + switch + 4.0 + self.dock_alert_width()
     }
 
     /// Chat and Terminals, side by side, the one in front lit.

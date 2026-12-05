@@ -54,9 +54,31 @@ pub fn refresh() -> impl Future<Output = ()> {
     REFRESH.with(|flight| flight.call())
 }
 
-/// Tells the modal what waits for an answer and what is shared.
+/// Tells the modal what waits for an answer and what is shared, and the plugin line in the sidebar what is open.
 pub fn changed() {
     messages::publish(STATE, &state_message());
+    host::set_dock_status(None, &dock_status(&shares::all()));
+}
+
+/// What the plugin line in the sidebar shows: how many links are open, and the first three as port and address.
+pub fn dock_status(list: &[Share]) -> Value {
+    let open = json!([{ "id": "open", "label": "Open", "primary": true }]);
+    if list.is_empty() {
+        return json!({ "value": "None", "detail": "Nothing shared", "actions": open });
+    }
+    let host_of = |url: &str| url.trim_start_matches("https://").trim_end_matches('/').chars().take(40).collect::<String>();
+    json!({
+        "value": format!("{} open", list.len()),
+        "tone": "success",
+        "detail": if list.len() == 1 { "1 link open".to_owned() } else { format!("{} links open", list.len()) },
+        "rows": list.iter().take(3).map(|share| json!({ "label": format!(":{}", share.port), "value": host_of(&share.url) })).collect::<Vec<_>>(),
+        "actions": open,
+    })
+}
+
+/// A click on the plugin line's Open: the Public links view.
+fn dock_view(action: &Value) -> Option<&'static str> {
+    (action["source"] == "dock" && action["actionId"] == "open").then_some(approvals::VIEW)
 }
 
 /// What the modal is told: the asks that wait, the links, and whether OpenTunnel is missing.
@@ -154,6 +176,12 @@ pub async fn look() {
 }
 
 async fn on_action(action: Value) -> Result<(), String> {
+    if action["source"] == "dock" {
+        if let Some(view) = dock_view(&action) {
+            host::open_view(view);
+        }
+        return Ok(());
+    }
     let id = action["actionId"].as_str().unwrap_or_default();
     let (kind, name) = id.split_once(':').unwrap_or((id, ""));
     // A click can come from a badge a few seconds old: only act on a link that is still there.
@@ -239,6 +267,7 @@ pub fn start() {
         }
     });
     host::on_action(on_action);
+    host::set_dock_status(None, &dock_status(&shares::all()));
     // Not paused while Wings is in the background: a link has to come down when its program stops, whoever is looking.
     spawn(async {
         loop {
@@ -253,4 +282,37 @@ pub fn start() {
 /// Whether anything needs looking at: a link, or an Install badge.
 fn busy() -> bool {
     !shares::all().is_empty() || with(|state| state.install_pane.is_some())
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::*;
+
+    fn share(port: u16) -> Share {
+        Share { name: format!("n{port}"), port, url: format!("https://n{port}.x.opentunnel.xyz"), seen: true }
+    }
+
+    #[test]
+    fn with_nothing_shared_it_says_so() {
+        let status = dock_status(&[]);
+        assert_eq!((status["value"].as_str(), status["detail"].as_str()), (Some("None"), Some("Nothing shared")));
+        assert!(status.get("tone").is_none() && status.get("rows").is_none());
+        assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+    }
+
+    #[test]
+    fn open_links_show_their_count_in_green_and_up_to_three_as_port_and_address() {
+        let one = dock_status(&[share(3000)]);
+        assert_eq!((one["value"].as_str(), one["tone"].as_str(), one["detail"].as_str()), (Some("1 open"), Some("success"), Some("1 link open")));
+        assert_eq!(one["rows"], json!([{ "label": ":3000", "value": "n3000.x.opentunnel.xyz" }]));
+        let many = dock_status(&[share(1), share(2), share(3), share(4)]);
+        assert_eq!((many["value"].as_str(), many["detail"].as_str()), (Some("4 open"), Some("4 links open")));
+        assert_eq!(many["rows"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_dock_click_on_open_opens_the_public_links_view_and_a_badge_action_does_not() {
+        assert_eq!(dock_view(&json!({ "source": "dock", "projectId": null, "actionId": "open" })), Some("share"));
+        assert_eq!(dock_view(&json!({ "paneId": "1", "actionId": "open:x" })), None);
+    }
 }

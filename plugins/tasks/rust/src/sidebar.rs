@@ -108,6 +108,47 @@ pub fn rows_of(project_id: &str, issues: &[Issue], running: &HashSet<String>, or
     if rows.is_empty() { Value::Null } else { Value::Array(rows) }
 }
 
+/// An open issue that an open issue blocks.
+fn is_blocked(issues: &[Issue], i: &Issue) -> bool {
+    let open = |s: Status| !matches!(s, Status::Done | Status::Canceled);
+    open(i.status) && i.blocked_by.iter().flatten().any(|key| issues.iter().any(|other| other.key == *key && open(other.status)))
+}
+
+/// What the plugin's icon in the sidebar shows for a project: how many issues are blocked, else how many are in progress,
+/// and up to three rows, blocked ones first. Null when nothing is blocked or in progress.
+pub fn dock_status(issues: &[Issue]) -> Value {
+    let blocked: Vec<&Issue> = issues.iter().filter(|i| is_blocked(issues, i)).collect();
+    let active: Vec<&Issue> = issues.iter().filter(|i| i.status == Status::InProgress).collect();
+    if blocked.is_empty() && active.is_empty() {
+        return Value::Null;
+    }
+    let row = |i: &Issue, value: &str, tone: Option<&str>| {
+        let mut row = json!({ "label": format!("{} {}", i.key, i.title).chars().take(40).collect::<String>(), "value": value });
+        if let Some(tone) = tone {
+            row["tone"] = tone.into();
+        }
+        row
+    };
+    let rows: Vec<Value> = blocked
+        .iter()
+        .map(|i| row(i, "Blocked", Some("warning")))
+        .chain(active.iter().filter(|i| !blocked.iter().any(|b| b.key == i.key)).map(|i| row(i, "In progress", Some("info"))))
+        .take(3)
+        .collect();
+    let mut status = json!({
+        "detail": if blocked.is_empty() { format!("{} in progress", active.len()) } else { format!("{} in progress, {} blocked", active.len(), blocked.len()) },
+        "rows": rows,
+        "actions": [{ "id": "open", "label": "Open", "primary": true }],
+    });
+    if blocked.is_empty() {
+        status["value"] = format!("{} active", active.len()).into();
+    } else {
+        status["value"] = format!("{} blocked", blocked.len()).into();
+        status["tone"] = "warning".into();
+    }
+    status
+}
+
 /// Shows the open ones of `issues` under the project. A failure is dropped: it never fails the change that caused it.
 pub async fn push_section(project_id: String, issues: Vec<Issue>) {
     SHOWN.with(|shown| shown.borrow_mut().insert(project_id.clone(), Rc::new(issues)));
@@ -119,6 +160,7 @@ async fn send(project_id: &str) {
         return;
     };
     let rows = RUNNING.with(|running| rows_of(project_id, &issues, &running.borrow(), &settings::section_order()));
+    host::set_dock_status(Some(project_id), &dock_status(&issues));
     drop(host::set_project_section(project_id, SECTION, &rows).await);
 }
 
@@ -159,4 +201,51 @@ pub fn watch_order() {
             resort();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::IssueType;
+
+    fn issue(n: u32, status: Status, blocked_by: &[u32]) -> Issue {
+        let blocked_by = (!blocked_by.is_empty()).then(|| blocked_by.iter().map(|b| format!("WEB-{b}")).collect());
+        Issue { key: format!("WEB-{n}"), title: format!("t{n}"), description: None, status, kind: IssueType::Task, priority: None, parent: None, related: None, blocked_by, links: None, files: None, sessions: vec![], log: vec![], created_at: 0.0, updated_at: 0.0 }
+    }
+
+    #[test]
+    fn no_issue_in_progress_or_blocked_clears_the_status() {
+        assert_eq!(dock_status(&[]), Value::Null);
+        assert_eq!(dock_status(&[issue(1, Status::Todo, &[]), issue(2, Status::Done, &[])]), Value::Null);
+    }
+
+    #[test]
+    fn in_progress_issues_are_counted_quietly() {
+        let status = dock_status(&[issue(1, Status::InProgress, &[]), issue(2, Status::InProgress, &[]), issue(3, Status::Todo, &[])]);
+        assert_eq!(status["value"], "2 active");
+        assert_eq!(status["tone"], Value::Null);
+        assert_eq!(status["detail"], "2 in progress");
+        assert_eq!(status["rows"][0], json!({ "label": "WEB-1 t1", "value": "In progress", "tone": "info" }));
+        assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+    }
+
+    #[test]
+    fn blocked_issues_lead_and_a_finished_blocker_does_not_block() {
+        let issues = [
+            issue(1, Status::InProgress, &[]),
+            issue(2, Status::Todo, &[1]),
+            issue(3, Status::Todo, &[4]),
+            issue(4, Status::Done, &[]),
+            issue(5, Status::InProgress, &[1]),
+        ];
+        let status = dock_status(&issues);
+        assert_eq!(status["value"], "2 blocked");
+        assert_eq!(status["tone"], "warning");
+        assert_eq!(status["detail"], "2 in progress, 2 blocked");
+        let rows = status["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0], json!({ "label": "WEB-2 t2", "value": "Blocked", "tone": "warning" }));
+        assert_eq!(rows[1]["label"], "WEB-5 t5");
+        assert_eq!(rows[2], json!({ "label": "WEB-1 t1", "value": "In progress", "tone": "info" }));
+    }
 }

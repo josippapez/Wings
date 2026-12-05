@@ -123,6 +123,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 follow_system: false,
                 update_channel: crate::updater::Channel::Stable,
                 preview_views: false,
+                dock_pins: None,
             }
         );
         // What was drawn in is what was saved, not only what the prefs say.

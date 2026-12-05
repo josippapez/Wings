@@ -125,6 +125,7 @@ fn every_pref() -> Prefs {
         follow_system: true,
         update_channel: Channel::Preview,
         preview_views: true,
+        dock_pins: Some(vec!["pr-tracker".into(), "usage".into()]),
     }
 }
 
@@ -157,7 +158,7 @@ fn every_pref_and_look_is_saved_and_read_back() {
         quick_terminal, editor, new_tab, project_opens, agents_run_commands, agents_message, agent_terminals_open,
         notify_sound, sleep, seen_plugins, diff_wrap, diff_tree, diff_split, diff_dock_files, global_hotkey,
         terminal_server, app_data_asked, official_plugins_asked, theme, transparent, follow_system, update_channel,
-        preview_views,
+        preview_views, dock_pins,
     );
     let (every, base) = (every_look("Menlo"), TerminalLook::default());
     all_differ!(

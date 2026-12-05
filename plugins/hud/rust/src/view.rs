@@ -240,6 +240,49 @@ pub fn pane_status(state: &State, s: &Session, now: f64) -> Value {
     json!({ "items": items, "rows": rows, "open": "hud" })
 }
 
+/// What the plugin line in the sidebar shows: the first account's 5-hour limit as its value, with the weekly limit and
+/// the reset time as rows. None until Claude Code has reported a limit, which clears it.
+pub fn dock_status(state: &State, now: f64) -> Value {
+    let all = all_limits(state);
+    let Some(account) = all.first() else {
+        return Value::Null;
+    };
+    let Some(five) = limit(&account["fiveHour"], pace::FIVE_HOUR_MS, now) else {
+        return Value::Null;
+    };
+    let value = format!("{}%", five.percent);
+    let mut status = json!({
+        "value": value,
+        "detail": format!("{value} of the 5-hour limit"),
+        "actions": [{ "id": "open", "label": "Open", "primary": true }],
+    });
+    // Quiet below the plugin's own warning level.
+    let by_percent = tone(five.percent, LIMIT_WARN, LIMIT_CRITICAL);
+    if by_percent != "success" {
+        status["tone"] = by_percent.into();
+    }
+    let mut rows = vec![json!({ "label": "5-hour limit", "value": value, "tone": (by_percent != "success").then_some(by_percent) })];
+    if let Some(week) = limit(&account["sevenDay"], pace::SEVEN_DAY_MS, now) {
+        let by_percent = tone(week.percent, LIMIT_WARN, LIMIT_CRITICAL);
+        rows.push(json!({ "label": "This week", "value": format!("{}%", week.percent), "tone": (by_percent != "success").then_some(by_percent) }));
+    }
+    if let Some(at) = five.resets_at {
+        rows.push(json!({ "label": "Resets at", "value": clock(at * 1000.0) }));
+    }
+    for row in &mut rows {
+        if row["tone"].is_null() {
+            row.as_object_mut().map(|row| row.remove("tone"));
+        }
+    }
+    status["rows"] = rows.into();
+    status
+}
+
+/// What a click on the plugin line's card asks for: the sidebar to open. Badge actions have a pane and are not it.
+pub fn dock_view(action: &Value) -> Option<&'static str> {
+    (action["source"] == "dock" && action["actionId"] == "open").then_some("hud")
+}
+
 /// Without the status line Wings can't get the limits, so the sidebar explains how to turn it on.
 fn statusline(state: &State) -> bool {
     state.reported.as_ref().is_some_and(|reported| !all_limits(state).is_empty() || reported["sessions"].as_object().is_some_and(|sessions| !sessions.is_empty()))
@@ -330,6 +373,47 @@ mod tests {
         // The followed session's pane closed: none, not another's numbers.
         assert_eq!(id(shown(&sessions, Some("gone"), None)), None);
         assert_eq!(shown(&[], Some("a"), None), None);
+    }
+
+    fn reported(five: f64, week: f64) -> State {
+        State {
+            reported: Some(json!({ "rateLimits": [{ "account": null,
+                "fiveHour": { "usedPercentage": five, "resetsAt": 3600.0 },
+                "sevenDay": { "usedPercentage": week, "resetsAt": 86400.0 } }] })),
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn the_dock_clears_when_no_limit_is_known() {
+        assert_eq!(dock_status(&State::default(), 0.0), Value::Null);
+    }
+
+    #[test]
+    fn the_dock_shows_the_five_hour_limit_quietly_below_the_warning_level() {
+        let status = dock_status(&reported(40.0, 48.0), 0.0);
+        assert_eq!(status["value"], "40%");
+        assert_eq!(status["detail"], "40% of the 5-hour limit");
+        assert!(status.get("tone").is_none());
+        assert_eq!(status["rows"][0], json!({ "label": "5-hour limit", "value": "40%" }));
+        assert_eq!(status["rows"][1], json!({ "label": "This week", "value": "48%" }));
+        assert_eq!(status["rows"][2], json!({ "label": "Resets at", "value": "01:00" }));
+        assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+    }
+
+    #[test]
+    fn the_dock_turns_amber_then_red_at_the_limit_thresholds() {
+        assert_eq!(dock_status(&reported(75.0, 10.0), 0.0)["tone"], "warning");
+        let status = dock_status(&reported(91.0, 10.0), 0.0);
+        assert_eq!(status["tone"], "danger");
+        assert_eq!(status["rows"][0]["tone"], "danger");
+    }
+
+    #[test]
+    fn a_dock_click_on_open_opens_the_sidebar_and_a_badge_action_does_not() {
+        assert_eq!(dock_view(&json!({ "source": "dock", "projectId": null, "actionId": "open" })), Some("hud"));
+        assert_eq!(dock_view(&json!({ "paneId": "p1", "actionId": "open" })), None);
+        assert_eq!(dock_view(&json!({ "source": "dock", "actionId": "other" })), None);
     }
 
     #[test]

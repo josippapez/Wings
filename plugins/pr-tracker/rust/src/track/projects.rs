@@ -186,6 +186,90 @@ fn row(item: &ListedPr, cwd: &str) -> Value {
     })
 }
 
+/// One open PR as the icon in the sidebar shows it.
+#[derive(Clone, Debug, PartialEq)]
+struct DockPr {
+    reference: String,
+    title: String,
+    failed: u32,
+    pending: u32,
+    passed: u32,
+    args: Value,
+}
+
+thread_local! {
+    /// project id → what its icon's Open button opens: the "pr" view of the first PR it lists.
+    static DOCK_OPEN: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
+}
+
+/// What the plugin's icon in the sidebar shows for a project, and the PR its Open button opens. Failing PRs come first,
+/// then the ones with checks running. Checks that failed can't be run again from here, so there is no such button.
+fn dock_status(prs: &[DockPr]) -> (Value, Option<Value>) {
+    let rank = |pr: &DockPr| if pr.failed > 0 { 0 } else if pr.pending > 0 { 1 } else { 2 };
+    let mut sorted: Vec<&DockPr> = prs.iter().collect();
+    sorted.sort_by_key(|pr| rank(pr));
+    let Some(first) = sorted.first() else {
+        return (json!({ "value": "None", "detail": "No open pull requests" }), None);
+    };
+    let row = |pr: &DockPr| {
+        let (value, tone) = if pr.failed > 0 {
+            (format!("{} failing", pr.failed), Some("danger"))
+        } else if pr.pending > 0 {
+            ("Running".to_owned(), Some("info"))
+        } else if pr.passed > 0 {
+            ("Passing".to_owned(), Some("success"))
+        } else {
+            ("In review".to_owned(), None)
+        };
+        let mut row = json!({ "label": format!("{} {}", pr.reference, pr.title).chars().take(40).collect::<String>(), "value": value });
+        if let Some(tone) = tone {
+            row["tone"] = tone.into();
+        }
+        row
+    };
+    let open = prs.len();
+    let (value, tone, detail) = if first.failed > 0 {
+        (format!("{} failing", first.reference), Some("danger"), format!("{} has {}", first.reference, plural(first.failed as usize, "failing check")))
+    } else if first.pending > 0 {
+        (format!("{open} open"), Some("info"), format!("{open} open, checks running"))
+    } else if sorted.iter().all(|pr| pr.passed > 0) {
+        ("All green".to_owned(), None, "All checks green".to_owned())
+    } else {
+        (format!("{open} open"), None, format!("{open} open"))
+    };
+    let mut status = json!({
+        "value": value,
+        "detail": detail,
+        "rows": sorted.iter().take(3).map(|pr| row(pr)).collect::<Vec<_>>(),
+        "actions": [{ "id": "open", "label": "Open", "primary": true }],
+    });
+    if let Some(tone) = tone {
+        status["tone"] = tone.into();
+    }
+    (status, Some(first.args.clone()))
+}
+
+/// Sets the icon's status for a project and keeps what its Open button opens. A repo no forge knows has no status.
+fn set_dock(project_id: &str, prs: Option<&[DockPr]>) {
+    let (status, open) = prs.map_or((Value::Null, None), dock_status);
+    DOCK_OPEN.with(|map| match open {
+        Some(args) => map.borrow_mut().insert(project_id.to_owned(), args),
+        None => map.borrow_mut().remove(project_id),
+    });
+    host::set_dock_status(Some(project_id), &status);
+}
+
+/// A click on a button of the plugin's icon in the sidebar. Open shows the "pr" view of the first PR in the project.
+pub fn dock_action(action: &Value) {
+    if action["actionId"] != "open" {
+        return;
+    }
+    let args = DOCK_OPEN.with(|map| map.borrow().get(action["projectId"].as_str().unwrap_or_default()).cloned());
+    if let Some(args) = args {
+        drop(host::open_view_with("pr", "tab", &args));
+    }
+}
+
 fn provider_name(provider: crate::types::Provider) -> String {
     serde_json::to_value(provider).ok().and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default()
 }
@@ -220,6 +304,15 @@ async fn run_project(project: Project, remote: Remote, fresh: bool, sidebar: &'s
     let shown = items.iter().filter(|i| i.mine).chain(items.iter().filter(|i| !i.mine && i.reviewing)).chain(items.iter().filter(|i| !i.mine && !i.reviewing && sidebar == "all"));
     let rows: Vec<Value> = shown.take(MAX_ROWS).map(|item| row(item, &project.path)).collect();
     // The native app has no Project page and refuses sections: that must not skip the mentions below.
+    let dock: Vec<DockPr> = items
+        .iter()
+        .filter(|i| i.mine || i.reviewing || sidebar == "all")
+        .map(|item| {
+            let st = status_of(item);
+            DockPr { reference: link_ref(&item.link), title: item.title.clone(), failed: st.checks.failed, pending: st.checks.pending(), passed: st.checks.passed, args: json!(args_of(&item.link, &item.title, &project.path)) }
+        })
+        .collect();
+    set_dock(&project.id, known.then_some(dock.as_slice()));
     drop(host::set_project_section(&project.id, SECTION, &if rows.is_empty() { Value::Null } else { json!(rows) }).await);
     if known {
         drop(inbox::check_mentions(&project, &remote, &items).await);
@@ -388,6 +481,53 @@ pub async fn pulls_for(path: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
     use wings_plugin::task::block_on;
+
+    fn pr(n: u32, failed: u32, pending: u32, passed: u32) -> DockPr {
+        DockPr { reference: format!("#{n}"), title: format!("Title {n}"), failed, pending, passed, args: json!({ "number": n }) }
+    }
+
+    #[test]
+    fn no_open_pull_request_says_none_quietly() {
+        let (status, open) = dock_status(&[]);
+        assert_eq!(status["value"], "None");
+        assert_eq!(status["tone"], Value::Null);
+        assert_eq!(status["actions"], Value::Null);
+        assert_eq!(open, None);
+    }
+
+    #[test]
+    fn a_failing_pull_request_leads_in_danger_and_opens_its_tab() {
+        let (status, open) = dock_status(&[pr(1, 0, 0, 3), pr(412, 2, 0, 1), pr(3, 0, 1, 0)]);
+        assert_eq!(status["value"], "#412 failing");
+        assert_eq!(status["tone"], "danger");
+        assert_eq!(status["detail"], "#412 has 2 failing checks");
+        assert_eq!(status["rows"][0], json!({ "label": "#412 Title 412", "value": "2 failing", "tone": "danger" }));
+        assert_eq!(status["rows"][1], json!({ "label": "#3 Title 3", "value": "Running", "tone": "info" }));
+        assert_eq!(status["rows"][2], json!({ "label": "#1 Title 1", "value": "Passing", "tone": "success" }));
+        assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+        assert_eq!(open, Some(json!({ "number": 412 })));
+    }
+
+    #[test]
+    fn running_checks_count_the_open_pull_requests_and_green_ones_are_quiet() {
+        let (running, _) = dock_status(&[pr(1, 0, 1, 0), pr(2, 0, 0, 2)]);
+        assert_eq!((running["value"].as_str(), running["tone"].as_str(), running["detail"].as_str()), (Some("2 open"), Some("info"), Some("2 open, checks running")));
+        let (green, _) = dock_status(&[pr(1, 0, 0, 1), pr(2, 0, 0, 2)]);
+        assert_eq!((green["value"].as_str(), green["tone"].as_str(), green["detail"].as_str()), (Some("All green"), None, Some("All checks green")));
+        let (unchecked, _) = dock_status(&[pr(1, 0, 0, 0)]);
+        assert_eq!(unchecked["value"], "1 open");
+        assert_eq!(unchecked["rows"][0]["value"], "In review");
+    }
+
+    #[test]
+    fn at_most_three_rows_and_a_dock_open_click_needs_its_projects_pull_request() {
+        let list: Vec<DockPr> = (1..=5).map(|n| pr(n, 0, 0, 1)).collect();
+        assert_eq!(dock_status(&list).0["rows"].as_array().unwrap().len(), 3);
+        set_dock("a", Some(&[pr(7, 0, 0, 1)]));
+        assert_eq!(DOCK_OPEN.with(|m| m.borrow().get("a").cloned()), Some(json!({ "number": 7 })));
+        set_dock("a", None);
+        assert_eq!(DOCK_OPEN.with(|m| m.borrow().get("a").cloned()), None);
+    }
 
     /// Wings with two GitHub projects, the second with the section off; every `exec` is kept as `program cwd args`.
     fn wings(second_off: bool) -> Rc<RefCell<Vec<String>>> {

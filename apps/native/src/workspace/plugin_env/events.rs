@@ -9,7 +9,7 @@ use super::WindowTask;
 use crate::{
     page::plugin::{
         Notification, OpenPane, OpenView, SectionRow,
-        ui::{Badge, PaneStatus, SidebarLabel},
+        ui::{Badge, DockStatus, PaneStatus, SidebarLabel},
     },
     workspace::{Active, NotifyWorkspace, Workspace, parts::Piece},
 };
@@ -83,6 +83,11 @@ pub(in crate::workspace) enum UiEvent {
         plugin: String,
         page: String,
         label: Option<SidebarLabel>,
+    },
+    DockStatus {
+        plugin: String,
+        project: Option<String>,
+        status: Option<DockStatus>,
     },
     /// A notification for the system to show as the app's own, which only the window's thread can post, and the pane a
     /// click on it goes to.
@@ -238,6 +243,37 @@ impl Workspace {
                 };
                 // The label is on the project bar's button, in the main column.
                 shown_in = Some(&[Piece::Main]);
+            }
+            UiEvent::DockStatus {
+                plugin,
+                project,
+                status,
+            } => {
+                // A plugin that stopped has nothing to show.
+                if !self.plugins.iter().any(|installed| installed.id == plugin) {
+                    return;
+                }
+                let alerts = self.dock_alerts();
+                let has_status = status.is_some();
+                if !self.plugin_ui.dock.set(&plugin, project.as_deref(), status) {
+                    return;
+                }
+                if has_status {
+                    self.dock_track_focus(&plugin, window, cx);
+                }
+                // The line shows the status for the project on screen, and every plugin's for all of them, with the
+                // preview on.
+                if !self.prefs.preview_views
+                    || project.is_some_and(|project| project != self.config.project.to_string_lossy())
+                {
+                    return;
+                }
+                // With the sidebar hidden the title bar counts the plugins that need you.
+                shown_in = Some(if self.docked() || self.dock_alerts() == alerts {
+                    &[Piece::Sidebar]
+                } else {
+                    &[Piece::Sidebar, Piece::TitleBar]
+                });
             }
             UiEvent::SystemNotification { notification, pane } => {
                 if let Some(pane) = pane {

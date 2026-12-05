@@ -164,6 +164,26 @@ fn a_rust_mains_tools_check_their_input_and_say_what_to_fix() {
     );
 }
 
+/// The Rust SDK's `host::set_dock_status`: the status reaches the app cleaned, and the same one isn't sent twice.
+#[test]
+fn a_rust_main_sets_its_dock_status_once() {
+    let rig = Rig::new(json!({}), vec![]);
+    rig.host.start_main(&fixture(), |_| {}).unwrap();
+    let statuses = |seen: &[Seen]| -> Vec<Option<String>> {
+        seen.iter()
+            .filter_map(|seen| match seen {
+                Seen::DockStatus(plugin, None, status) if plugin == "probe" => Some(status.as_ref().and_then(|status| status.value.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(tool(&rig.host, "dock", json!({ "value": "3 open" })), ("Done".into(), false));
+    tool(&rig.host, "dock", json!({ "value": "3 open" }));
+    tool(&rig.host, "dock", json!({ "value": "4 open" }));
+    let seen = rig.env.wait("the second status", |seen| statuses(seen).len() >= 2);
+    assert_eq!(statuses(&seen), [Some("3 open".into()), Some("4 open".into())]);
+}
+
 /// The Rust SDK's `host::set_sidebar_label`: the label and its rows reach the app, the same label isn't sent twice, and
 /// none takes it away.
 #[test]

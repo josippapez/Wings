@@ -114,12 +114,12 @@ pub(super) fn until(
 }
 
 /// What the host told a frame, as JSON.
-fn said(text: &str) -> Value {
+pub(super) fn said(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
 /// Tells the host an action, reply or refresh the frame was told of (`token`) is over, with `error` if it failed.
-fn settled(cx: &mut Cx<'_>, token: u32, error: Option<String>) {
+pub(super) fn settled(cx: &mut Cx<'_>, token: u32, error: Option<String>) {
     cx.call("actionDone", json!({ "token": token, "error": error }));
 }
 
@@ -1418,7 +1418,7 @@ fn plugin_frame_focus_follows_tabs_sidebars_projects_and_window_activation() {
 }
 
 /// A page that shows `text`, in the tree Cyclops' pages draw.
-fn text_page(text: &str) -> String {
+pub(super) fn text_page(text: &str) -> String {
     let text = text.to_owned();
     fake::page("page", move |_| {
         json!({ "id": 0, "type": "#root", "children": [

@@ -14,7 +14,7 @@ use wings_spaces::{claude_accounts::Accounts, spaces::WorktreeSetup};
 use super::{
     Access, Env, PaneEntry, PanePort, PluginHost, Project, Running, ToolCall,
     tests::Root,
-    ui::{Badge, PaneStatus, SidebarLabel},
+    ui::{Badge, DockStatus, PaneStatus, SidebarLabel},
 };
 use crate::{
     page::runtime::{
@@ -66,6 +66,8 @@ pub(super) enum Seen {
     SharedSetup(String, bool),
     /// A plugin's label by a title bar button: plugin, sidebar or view, label.
     SidebarLabel(String, String, Option<SidebarLabel>),
+    /// A plugin's status in the plugin line: plugin, project (none for every project), status.
+    DockStatus(String, Option<String>, Option<DockStatus>),
     /// Wings asked in its own dialog: question, what it says under it.
     Confirm(String, String),
 }
@@ -441,6 +443,10 @@ impl Env for FakeEnv {
 
     fn set_sidebar_label(&self, plugin: &str, page: &str, label: Option<SidebarLabel>) {
         self.record(Seen::SidebarLabel(plugin.into(), page.into(), label));
+    }
+
+    fn set_dock_status(&self, plugin: &str, project: Option<&str>, status: Option<DockStatus>) {
+        self.record(Seen::DockStatus(plugin.into(), project.map(Into::into), status));
     }
 
     fn set_project_section(

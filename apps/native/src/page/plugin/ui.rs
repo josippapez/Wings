@@ -231,6 +231,56 @@ pub fn clean_sidebar_label(params: &Value) -> Option<SidebarLabel> {
     Some(SidebarLabel { text, rows, tone })
 }
 
+/// What a plugin shows of itself in the sidebar's plugin line (`setDockStatus`): a short value for the Plugins list, a
+/// tone for the dot on its icon, and the card shown when you point at the icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DockStatus {
+    /// Beside the plugin's name in the Plugins list.
+    pub value: Option<String>,
+    /// `Info`, `Success`, `Warning` or `Danger`; `None` is quiet.
+    pub tone: Option<Tone>,
+    pub detail: Option<String>,
+    pub rows: Vec<Row>,
+    pub actions: Vec<BadgeAction>,
+}
+
+/// A dock tone: one of the four a status can have, none for the rest.
+fn dock_tone(value: Option<&Value>) -> Option<Tone> {
+    value
+        .and_then(Tone::parse)
+        .filter(|tone| matches!(tone, Tone::Info | Tone::Success | Tone::Warning | Tone::Danger))
+}
+
+/// A `setDockStatus` status: a value (24), a tone, a detail (120), up to 3 rows of a label (40), a value (40) and a tone,
+/// and up to 2 actions of an id (40) and a label (24). `null`, and a status with no value, detail or rows, clear it.
+pub fn clean_dock_status(raw: &Value) -> Option<DockStatus> {
+    let status = raw.as_object()?;
+    let text = |key: &str, max| cut(status.get(key), max).filter(|text| !text.is_empty());
+    let rows: Vec<Row> = items(status.get("rows"), 3)
+        .filter_map(|row| {
+            Some(Row {
+                label: cut(row.get("label"), 40).filter(|text| !text.is_empty())?,
+                value: cut(row.get("value"), 40).filter(|text| !text.is_empty())?,
+                tone: dock_tone(row.get("tone")),
+            })
+        })
+        .collect();
+    let (value, detail) = (text("value", 24), text("detail", 120));
+    if value.is_none() && detail.is_none() && rows.is_empty() {
+        return None;
+    }
+    let actions = items(status.get("actions"), 2)
+        .filter_map(|action| {
+            Some(BadgeAction {
+                id: cut(action.get("id"), 40).filter(|text| !text.is_empty())?,
+                label: cut(action.get("label"), 24).filter(|text| !text.is_empty())?,
+                primary: action.get("primary") == Some(&Value::Bool(true)),
+            })
+        })
+        .collect();
+    Some(DockStatus { value, tone: dock_tone(status.get("tone")), detail, rows, actions })
+}
+
 /// JS truthiness of a JSON value.
 fn is_truthy(value: &Value) -> bool {
     match value {

@@ -7,6 +7,7 @@ use crate::{
     ASK, STATE,
     approvals,
     assigned::{Project, Watch, WatchDraft},
+    dock::{dock_status, dock_view, mark_running, running},
     schedule::{Draft, Run, RunIn, Schedule, When, claim, clean_draft, clean_prompt, describe_when, due_at, on_start, refuse_past},
     store::{read_schedules, read_watches, save_schedules, save_watches},
     tools,
@@ -57,8 +58,16 @@ pub fn write_watches(list: &[Watch]) -> Result<(), String> {
     Ok(())
 }
 
+/// The plugin line in the sidebar. Wings skips a status that is the one last sent.
+fn refresh_dock() {
+    if let Ok(list) = read_schedules() {
+        host::set_dock_status(None, &dock_status(&list, &running(), host::now() as i64));
+    }
+}
+
 /// Tells the pages, and redraws the project sections.
 pub fn changed() {
+    refresh_dock();
     spawn(tell_state());
     spawn(sync_sections());
 }
@@ -131,6 +140,14 @@ pub fn remove_schedule(id: &str) -> Result<(), String> {
 /// the Claude chat that can't open one falls back to a terminal, and says why in the run's `error`, which stays on a run
 /// that started.
 async fn open_agent(s: &Schedule) -> Run {
+    mark_running(&s.title(), true);
+    refresh_dock();
+    let run = start_agent(s).await;
+    mark_running(&s.title(), false);
+    run
+}
+
+async fn start_agent(s: &Schedule) -> Run {
     let at = host::now() as i64;
     let opened = async {
         let projects = Project::list(&host::projects().await?);
@@ -171,6 +188,8 @@ async fn tick() {
     let Ok(list) = read_schedules() else {
         return;
     };
+    // "Next Tomorrow 09:00" is today's after midnight: the timer keeps it current. An unchanged status isn't sent.
+    host::set_dock_status(None, &dock_status(&list, &running(), now));
     let mut found: Vec<Schedule> = Vec::new();
     let next: Vec<Schedule> = list
         .into_iter()
@@ -256,6 +275,12 @@ async fn run_op(ask: &Value) -> Result<(), String> {
 pub fn start() {
     messages::answer(ASK, |ask| async move { run_op(&ask).await.map(|()| Value::Null) });
     messages::on_want(STATE, changed);
+    host::on_action(|action| async move {
+        if let Some(view) = dock_view(&action) {
+            host::open_view(view);
+        }
+        Ok(())
+    });
     host::on_projects(|_| changed());
     tools::register_all();
     // A schedule that came due while Wings was closed counts from now, then the timer starts.
@@ -318,7 +343,14 @@ mod tests {
     }
 
     fn methods(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<String> {
-        calls.borrow().iter().map(|(method, _)| method.clone()).filter(|method| method != "projects").collect()
+        calls.borrow().iter().map(|(method, _)| method.clone()).filter(|method| method != "projects" && method != "setDockStatus").collect()
+    }
+
+    #[test]
+    fn each_tick_sends_the_dock_status_so_a_day_word_never_goes_stale() {
+        let calls = wings(Ok(Value::Null), Ok(Value::Null));
+        block_on(tick());
+        assert!(calls.borrow().iter().any(|(method, _)| method == "setDockStatus"));
     }
 
     #[test]

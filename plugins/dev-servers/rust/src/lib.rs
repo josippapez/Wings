@@ -19,6 +19,10 @@ const MINUTE: f64 = 60_000.0;
 #[derive(Default)]
 struct State {
     panes: Vec<String>,
+    /// Pane id → the id of the project it is in.
+    projects: HashMap<String, String>,
+    /// Project id → the ports its servers listen on, as of the last look, lowest first.
+    open_ports: HashMap<String, Vec<u64>>,
     /// Pane id → the ports its badge has buttons for, as of the last look.
     buttons: HashMap<String, Vec<u64>>,
     last_check: f64,
@@ -89,6 +93,40 @@ fn badge_for(list: &[Value], now: f64) -> Value {
     })
 }
 
+/// What the plugin's icon in the sidebar shows for one project: its lowest port as the value while a server listens,
+/// and one row for each server. `None` clears it when nothing listens. The plugin doesn't see a server exit, so it has
+/// no crashed state.
+fn dock_status(list: &[Value]) -> Option<Value> {
+    let port = |p: &Value| p["port"].as_u64().unwrap_or(0);
+    let first = list.first()?;
+    let name = |p: &Value| p["name"].as_str().unwrap_or("server").to_owned();
+    let rows: Vec<Value> =
+        list.iter().take(3).map(|p| json!({ "label": format!("{} :{}", name(p), port(p)), "value": "Running", "tone": "success" })).collect();
+    let detail = match list.len() {
+        1 => format!("{} on :{}", name(first), port(first)),
+        n => format!("{n} servers, lowest on :{}", port(first)),
+    };
+    Some(json!({
+        "value": format!(":{}", port(first)),
+        "tone": "success",
+        "detail": detail,
+        "rows": rows,
+        "actions": [{ "id": "open", "label": "Open", "primary": true }],
+    }))
+}
+
+/// The address a click on the dock's Open button opens: the lowest port the project had at the last look.
+fn dock_target(action: &Value, open_ports: &HashMap<String, Vec<u64>>) -> Result<String, String> {
+    let project = action["projectId"].as_str().unwrap_or_default();
+    if action["actionId"].as_str() != Some("open") {
+        return Err("Unknown action".into());
+    }
+    match open_ports.get(project).and_then(|ports| ports.first()) {
+        Some(port) => Ok(address(*port)),
+        None => Err("That port isn't open any more.".into()),
+    }
+}
+
 /// Sets the badge of every open pane: the ones that listen get one, the others lose theirs. A badge a pane already
 /// shows isn't sent again, and Wings drops the badges of panes that close, so each look sets them all.
 async fn look() {
@@ -105,10 +143,28 @@ async fn look() {
     for list in by_pane.values_mut() {
         list.sort_by_key(|p| p["port"].as_u64());
     }
-    let panes = with(|s| {
+    let (panes, projects) = with(|s| {
         s.buttons = by_pane.iter().map(|(pane, list)| (pane.clone(), list.iter().take(MAX_ACTION_PORTS).filter_map(|p| p["port"].as_u64()).collect())).collect();
-        s.panes.clone()
+        let mut by_project: HashMap<String, Vec<Value>> = HashMap::new();
+        for (pane, list) in &by_pane {
+            if let Some(project) = s.projects.get(pane) {
+                by_project.entry(project.clone()).or_default().extend(list.iter().cloned());
+            }
+        }
+        for list in by_project.values_mut() {
+            list.sort_by_key(|p| p["port"].as_u64());
+        }
+        // A project whose last pane closed while its server ran had a status: it's cleared with the others.
+        let mut projects: Vec<String> = s.projects.values().chain(s.open_ports.keys()).cloned().collect();
+        s.open_ports = by_project.iter().map(|(project, list)| (project.clone(), list.iter().filter_map(|p| p["port"].as_u64()).collect())).collect();
+        projects.sort();
+        projects.dedup();
+        let projects: Vec<(String, Option<Value>)> = projects.into_iter().map(|id| { let status = by_project.get(&id).and_then(|list| dock_status(list)); (id, status) }).collect();
+        (s.panes.clone(), projects)
     });
+    for (project, status) in &projects {
+        host::set_dock_status(Some(project), status.as_ref().unwrap_or(&Value::Null));
+    }
     task::join_all(
         panes
             .into_iter()
@@ -126,6 +182,10 @@ pub fn start() {
     host::on_panes(|list| {
         let (stale, settling) = with(|s| {
             s.panes = list.iter().filter_map(|pane| pane["paneId"].as_str().map(str::to_owned)).collect();
+            s.projects = list
+                .iter()
+                .filter_map(|pane| Some((pane["paneId"].as_str()?.to_owned(), pane["projectId"].as_str()?.to_owned())))
+                .collect();
             s.settling += 1;
             (host::now() - s.last_check > 1_000.0, s.settling)
         });
@@ -147,6 +207,10 @@ pub fn start() {
         }
     });
     host::on_action(|action| async move {
+        if action["source"].as_str() == Some("dock") {
+            let url = dock_target(&action, &with(|s| s.open_ports.clone()))?;
+            return host::call("openUrl", json!({ "url": url })).await.map(drop);
+        }
         let (pane, id) = (action["paneId"].as_str().unwrap_or_default(), action["actionId"].as_str().unwrap_or_default());
         if id == "refresh" {
             refresh().await;
@@ -163,4 +227,45 @@ pub fn start() {
         }
         host::call("openUrl", json!({ "url": address(port) })).await.map(drop)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(name: &str, port: u64) -> Value {
+        json!({ "name": name, "port": port, "paneId": "p1" })
+    }
+
+    #[test]
+    fn nothing_listening_has_no_status() {
+        assert_eq!(dock_status(&[]), None);
+    }
+
+    #[test]
+    fn one_server_shows_its_port_and_a_row() {
+        let status = dock_status(&[server("vite", 5173)]).unwrap();
+        assert_eq!(status["value"], ":5173");
+        assert_eq!(status["tone"], "success");
+        assert_eq!(status["detail"], "vite on :5173");
+        assert_eq!(status["rows"], json!([{ "label": "vite :5173", "value": "Running", "tone": "success" }]));
+        assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+    }
+
+    #[test]
+    fn several_servers_list_three_rows() {
+        let list: Vec<Value> = (0..5).map(|i| server("node", 3000 + i)).collect();
+        let status = dock_status(&list).unwrap();
+        assert_eq!(status["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(status["detail"], "5 servers, lowest on :3000");
+    }
+
+    #[test]
+    fn the_dock_open_button_opens_the_lowest_port_of_its_project() {
+        let ports = HashMap::from([("a".to_owned(), vec![3000, 5173])]);
+        let click = |project: &str, id: &str| json!({ "source": "dock", "projectId": project, "actionId": id });
+        assert_eq!(dock_target(&click("a", "open"), &ports).unwrap(), "http://localhost:3000/");
+        assert!(dock_target(&click("b", "open"), &ports).is_err());
+        assert!(dock_target(&click("a", "nope"), &ports).is_err());
+    }
 }
