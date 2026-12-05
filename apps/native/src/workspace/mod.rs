@@ -124,9 +124,7 @@ use crate::{
     projects::{ProjectEntry, Projects},
     saved,
     terminal_view::{
-        CONTRASTS, CURSOR_STYLES, CursorShape, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE,
-        INACTIVE_CURSORS, LINE_HEIGHTS, MAX_FONT_SIZE, MIN_FONT_SIZE, OPTION_AS_META, SCROLLBACKS,
-        TerminalFont, TerminalLook, TerminalView, font_size,
+        DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, TerminalFont, TerminalView, font_size,
     },
     text_field::TextField,
     theme,
@@ -707,83 +705,11 @@ impl Workspace {
                     .pinned_buttons
             })
             .unwrap_or_default();
-        let installed = |family: &String| cx.text_system().all_font_names().contains(family);
-        let defaults = TerminalLook::default();
-        // Only the desktop's choices, so a hand-edited file can't ask for a million lines.
-        let offered = |value: Option<f32>, choices: &[f32], default: f32| {
-            value
-                .filter(|value| choices.contains(value))
-                .unwrap_or(default)
-        };
-        cx.set_global(TerminalLook {
-            family: settings
-                .font_family
-                .clone()
-                .filter(installed)
-                .map_or(DEFAULT_FONT_FAMILY.into(), Into::into),
-            shift_return_meta: settings.shift_return_meta.unwrap_or(true),
-            option_as_meta: OPTION_AS_META
-                .iter()
-                .find(|(_, name, _)| settings.option_as_meta.as_deref() == Some(*name))
-                .map_or(defaults.option_as_meta, |(choice, ..)| *choice),
-            cursor: CURSOR_STYLES
-                .iter()
-                .find(|(_, name, _)| settings.cursor_style.as_deref() == Some(*name))
-                .map_or(CursorShape::Block, |(shape, ..)| *shape),
-            cursor_blink: settings.cursor_blink.unwrap_or(defaults.cursor_blink),
-            inactive_cursor: INACTIVE_CURSORS
-                .iter()
-                .find(|(_, name, _)| settings.cursor_inactive_style.as_deref() == Some(*name))
-                .map_or(defaults.inactive_cursor, |(style, ..)| *style),
-            line_height: offered(settings.line_height, &LINE_HEIGHTS, defaults.line_height),
-            min_contrast: offered(
-                settings.minimum_contrast_ratio,
-                &CONTRASTS.map(|(ratio, _)| ratio),
-                defaults.min_contrast,
-            ),
-            scrollback: settings
-                .scrollback
-                .filter(|lines| SCROLLBACKS.contains(lines))
-                .unwrap_or(defaults.scrollback),
-            copy_on_select: settings.copy_on_select.unwrap_or(defaults.copy_on_select),
-            clipboard_write: settings.clipboard_write.unwrap_or(defaults.clipboard_write),
-            images: settings.images.unwrap_or(defaults.images),
-            background: settings.terminal_background.as_deref().and_then(crate::terminal_view::parse_hex),
-        });
+        cx.set_global(settings::load_look(&settings, |family| {
+            cx.text_system().all_font_names().iter().any(|name| name == family)
+        }));
         this.tools.read = settings.tools_read.clone();
-        let prefs = settings::Prefs::default();
-        this.prefs = settings::Prefs {
-            quick_terminal: settings.quick_terminal.unwrap_or(prefs.quick_terminal),
-            editor: settings.editor.clone(),
-            new_tab: settings.new_tab.clone().unwrap_or(prefs.new_tab),
-            project_opens: settings.new_project_opens.clone().unwrap_or(prefs.project_opens),
-            // Off unless turned on, as the desktop's `saved.agentsRunCommands === true`.
-            agents_run_commands: settings.agents_run_commands == Some(true),
-            agents_message: settings.agents_message == Some(true),
-            agent_terminals_open: agent_terminals::Opens::parse(
-                settings.agent_terminals_open.as_deref(),
-            ),
-            notify_sound: sound::SoundSettings::from_saved(settings.notify_sound.as_ref()),
-            sleep: sleep::SleepSettings::from_saved(settings.sleep.as_ref()),
-            seen_plugins: settings.seen_plugins,
-            diff_wrap: settings.diff_wrap == Some(true),
-            diff_tree: settings.diff_tree == Some(true),
-            diff_split: settings.diff_split == Some(true),
-            diff_dock_files: settings.diff_dock_files != Some(false),
-            global_hotkey: settings.global_hotkey.clone().unwrap_or_default(),
-            terminal_server: settings.terminal_server,
-            app_data_asked: settings.app_data_asked == Some(true),
-            official_plugins_asked: settings.official_plugins_asked == Some(true),
-            theme: theme::Theme::from_key(settings.theme.as_deref()),
-            transparent: settings.transparent == Some(true),
-            follow_system: settings.follow_system == Some(true),
-            preview_views: settings.preview_views == Some(true),
-            update_channel: if settings.update_channel.as_deref() == Some("preview") {
-                crate::updater::Channel::Preview
-            } else {
-                crate::updater::Channel::Stable
-            },
-        };
+        this.prefs = settings::Prefs::load(&settings);
         this.view = views::View::from_key(settings.view.as_deref());
         this.paint_theme(true, cx);
         // macOS changing between light and dark, with "Follow the system" on.

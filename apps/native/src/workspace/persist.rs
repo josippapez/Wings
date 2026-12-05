@@ -5,12 +5,10 @@ use gpui::{App, Context, Window};
 use crate::{
     layout::{Dir, Layout},
     saved::{self, SavedDir, SavedLayout, SavedProject, SavedTab},
-    terminal_view::{
-        CURSOR_STYLES, DEFAULT_FONT_FAMILY, INACTIVE_CURSORS, OPTION_AS_META, font_size, look,
-    },
+    terminal_view::{font_size, look},
 };
 
-use super::{Active, TerminalTab, Workspace};
+use super::{Active, TerminalTab, Workspace, settings::write_look};
 
 /// What a project restored at launch behind the shown one (`restore_hidden`) still restores when it's first shown: the
 /// panes the terminal server wasn't running, each under the id its tab holds for it, and the project's pages.
@@ -318,65 +316,22 @@ impl Workspace {
             terminals_tab,
         };
         let look = look(cx);
-        let settings = saved::Settings {
+        let mut settings = saved::Settings {
             font_size: Some(font_size(cx)),
             zoom: Some(crate::ui::zoom::level()).filter(|zoom| *zoom != 1.0),
             sidebar_text: Some(super::sidebar::text_size(cx)),
             sidebar_open: Some(self.sidebar),
-            preview_views: self.prefs.preview_views.then_some(true),
             view: (self.view() == super::views::View::Chat).then(|| "chat".into()),
-            font_family: (look.family != DEFAULT_FONT_FAMILY).then(|| look.family.to_string()),
-            shift_return_meta: Some(look.shift_return_meta),
-            option_as_meta: OPTION_AS_META
-                .iter()
-                .find(|(choice, ..)| *choice == look.option_as_meta)
-                .map(|(_, name, _)| name.to_string()),
-            cursor_style: CURSOR_STYLES
-                .iter()
-                .find(|(shape, ..)| *shape == look.cursor)
-                .map(|(_, name, _)| name.to_string()),
-            cursor_blink: Some(look.cursor_blink),
-            cursor_inactive_style: INACTIVE_CURSORS
-                .iter()
-                .find(|(style, ..)| *style == look.inactive_cursor)
-                .map(|(_, name, _)| name.to_string()),
-            line_height: Some(look.line_height),
-            minimum_contrast_ratio: Some(look.min_contrast),
-            terminal_background: look.background.map(crate::terminal_view::hex),
-            scrollback: Some(look.scrollback),
-            copy_on_select: Some(look.copy_on_select),
-            clipboard_write: Some(look.clipboard_write),
-            images: Some(look.images),
-            quick_terminal: Some(self.prefs.quick_terminal),
-            editor: self.prefs.editor.clone(),
-            new_tab: Some(self.prefs.new_tab.clone()),
-            new_project_opens: Some(self.prefs.project_opens.clone()),
-            agents_run_commands: Some(self.prefs.agents_run_commands),
-            agents_message: Some(self.prefs.agents_message),
-            agent_terminals_open: Some(self.prefs.agent_terminals_open.name().into()),
-            notify_sound: Some(self.prefs.notify_sound.to_saved()),
-            sleep: Some(self.prefs.sleep.to_saved()),
-            seen_plugins: self.prefs.seen_plugins.clone(),
-            diff_wrap: Some(self.prefs.diff_wrap),
-            diff_tree: Some(self.prefs.diff_tree),
-            diff_split: Some(self.prefs.diff_split),
-            diff_dock_files: Some(self.prefs.diff_dock_files),
             diff_width: Some(self.plugin_ui.diff_dock.width),
             pinned_buttons: Some(self.plugin_ui.pinned.clone()),
             desktop_order: Some(true),
-            global_hotkey: Some(self.prefs.global_hotkey.clone()),
-            terminal_server: self.prefs.terminal_server,
-            app_data_asked: self.prefs.app_data_asked.then_some(true),
-            official_plugins_asked: self.prefs.official_plugins_asked.then_some(true),
-            theme: Some(self.prefs.theme.key().into()),
-            transparent: Some(self.prefs.transparent),
-            follow_system: self.prefs.follow_system.then_some(true),
-            update_channel: (self.prefs.update_channel == crate::updater::Channel::Preview).then(|| "preview".into()),
             tools_read: self.tools.read.clone(),
             right_width: Some(self.plugin_ui.right_size.width),
             window_bounds: self.window_bounds.clone(),
             ..self.side.saved()
         };
+        self.prefs.write(&mut settings);
+        write_look(&look, &mut settings);
         if let Err(error) = saved::save(path, &self.project_key(), project, settings) {
             eprintln!("Couldn't save the workspace to {}: {error}", path.display());
         }
