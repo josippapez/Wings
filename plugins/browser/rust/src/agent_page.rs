@@ -50,6 +50,8 @@ struct Agent {
     /// In a window of its own, which the page learns from the args it was opened with.
     popped: bool,
     project: String,
+    /// The tab (`tab-12`) of the agent this page was opened for, docked beside its chat: empty for any other page.
+    opened_for: String,
     /// What was last sent to main, so a change that doesn't matter to it isn't sent.
     sent: Option<Value>,
     /// The scripts and pictures the views are asked for, by token (one count for all the tabs), and the tab each is of.
@@ -101,6 +103,7 @@ pub fn start(args: Option<&Value>) {
         agent.id = id_for(args.and_then(|args| args["url"].as_str()).unwrap_or_default());
         agent.popped = args.is_some_and(|args| args["window"] == true);
         agent.project = args.and_then(|args| args["project"].as_str()).unwrap_or_default().to_owned();
+        agent.opened_for = args.and_then(|args| args["for"].as_str()).unwrap_or_default().to_owned();
     });
     let name = cmd_name(&agent(|agent| agent.id.clone()));
     messages::answer(&name, |op| async move { run(op).await });
@@ -163,7 +166,14 @@ fn status() -> Value {
     }
     now["groups"] = with(|page| page.tabs.groups.iter().map(|group| json!(group.key)).collect::<Vec<_>>()).into();
     now["focused"] = json!(host::focused());
+    now["for"] = json!(agent(|agent| agent.opened_for.clone()));
     now
+}
+
+/// Whether this page was opened for an agent and is drawn beside its chat, which brings its own frame: no pop-out, and no
+/// strip of tabs while its agent has the one.
+pub fn opened_for() -> bool {
+    agent(|agent| !agent.opened_for.is_empty())
 }
 
 /// Tells main about this page, when it differs from the last time or when `force`d (main asked, or is new).

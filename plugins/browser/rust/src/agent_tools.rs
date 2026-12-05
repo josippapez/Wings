@@ -39,6 +39,8 @@ const NO_TAB: &str = "You have no Browser tab yet. Call browser__open with an ad
 struct Caller {
     key: String,
     name: String,
+    /// The pane or tab the call comes from (`tab-12`), empty for the CLI.
+    pane: String,
 }
 
 impl Caller {
@@ -60,7 +62,7 @@ impl Caller {
             None if !pane.is_empty() => format!("Agent {pane}"),
             None => "Agent".to_owned(),
         };
-        Self { key, name }
+        Self { key, name, pane }
     }
 
     fn json(&self) -> Value {
@@ -97,6 +99,8 @@ struct Info {
     dialog: Option<(String, String)>,
     /// When this page last had the focus: the page of a project that has it most recently is the one a tool uses.
     focused_at: f64,
+    /// The tab (`tab-12`) of the agent this page was opened for, drawn beside its chat: no other caller's page, empty for any other.
+    opened_for: String,
     /// The size last set by a tool, since the person can drag a window to another.
     size: Option<(f64, f64)>,
 }
@@ -136,6 +140,7 @@ fn hear(page: &Value) {
             waiting: waiting_of(page),
         dialog: dialog_of(page),
             focused_at,
+            opened_for: text(page, "for"),
             size: old.and_then(|old| old.size),
         });
     });
@@ -289,6 +294,7 @@ fn info_of(answer: &Value) -> Info {
         waiting: waiting_of(answer),
         dialog: dialog_of(answer),
         focused_at: 0.0,
+        opened_for: text(answer, "for"),
         size: get(&text(answer, "id")).and_then(|page| page.size),
     }
 }
@@ -539,8 +545,9 @@ async fn ask(id: &str, op: Value, ms: u32) -> Result<Value, String> {
 }
 
 /// The page of the project that had the focus last and is still there, from its own answer. A page that doesn't answer is dropped.
-async fn live_page(project: &str) -> Option<Info> {
-    for page in candidates(project) {
+async fn live_page(project: &str, caller: &Caller) -> Option<Info> {
+    // A page opened for an agent is that agent's, drawn in its chat: no other caller's page is the one a tool falls back to.
+    for page in candidates(project).into_iter().filter(|page| page.opened_for.is_empty() || page.opened_for == caller.pane) {
         match ask(&page.id, json!({ "op": "status" }), PING_MS).await {
             Ok(status) => {
                 hear(&status);
@@ -568,7 +575,7 @@ async fn route(project: &str, caller: &Caller) -> Option<Info> {
             }
         }
     }
-    live_page(project).await
+    live_page(project, caller).await
 }
 
 /// The first page that wasn't in `known`, once it has told main about itself.
@@ -616,7 +623,21 @@ async fn open_new(project: &str, url: Option<&str>, size: Option<(f64, f64)>, wi
         // Else the page takes the project on screen for its own, and an agent of another lost it at once.
         args["project"] = json!(project);
     }
-    let answer = if window { host::open_window("browser", &args, size).await? } else { host::open_view_with("browser", "tab", &args).await? };
+    // An agent that takes tabs in its page (a chat) gets the page beside it, which that chat draws. When Wings refuses, as it does
+    // for an agent that doesn't, the page opens as it always did.
+    let for_caller = !window && caller.pane.starts_with("tab-") && !caller.key.is_empty();
+    let docked = if for_caller {
+        let mut docked = args.clone();
+        docked["for"] = json!(caller.pane);
+        host::open_view_for("browser", &docked, &caller.pane).await.ok()
+    } else {
+        None
+    };
+    let answer = match docked {
+        Some(answer) => answer,
+        None if window => host::open_window("browser", &args, size).await?,
+        None => host::open_view_with("browser", "tab", &args).await?,
+    };
     let page = new_page(&known, OPEN_MS).await.ok_or("The Browser page didn't open. Is the Browser plugin on?")?;
     set_size(&page.id, window.then(|| size_answered(&answer).or(size)).flatten());
     Ok(get(&page.id).unwrap_or(page))
@@ -1272,7 +1293,7 @@ mod tests {
         // `gone` has no answerer, so its ask waits out the ping.
         let out = Rc::new(RefCell::new(None));
         let slot = out.clone();
-        wings_plugin::task::spawn(async move { *slot.borrow_mut() = Some(live_page("/p").await) });
+        wings_plugin::task::spawn(async move { *slot.borrow_mut() = Some(live_page("/p", &Caller::default()).await) });
         testing::settle();
         assert!(out.borrow().is_none(), "still waiting on the page that doesn't answer");
         testing::fire_timers();
@@ -1288,12 +1309,12 @@ mod tests {
     #[test]
     fn a_caller_is_keyed_by_its_session_else_its_pane_else_none_and_named_by_its_session() {
         let key = |context: Value| Caller::of(&context);
-        assert_eq!(key(agent("ses-1", "Fix login bug")), Caller { key: "ses-1".into(), name: "Fix login bug".into() });
-        assert_eq!(key(json!({ "paneId": 7, "session": null })), Caller { key: "pane:7".into(), name: "Agent 7".into() }, "named apart by its pane");
-        assert_eq!(key(json!({ "paneId": "tab-3", "session": { "id": null, "name": "" } })), Caller { key: "pane:tab-3".into(), name: "Agent tab-3".into() });
-        assert_eq!(key(json!({ "project": { "id": "/p" } })), Caller { key: String::new(), name: "Agent".into() }, "the CLI has no group");
+        assert_eq!(key(agent("ses-1", "Fix login bug")), Caller { key: "ses-1".into(), name: "Fix login bug".into(), pane: "4".into() });
+        assert_eq!(key(json!({ "paneId": 7, "session": null })), Caller { key: "pane:7".into(), name: "Agent 7".into(), pane: "7".into() }, "named apart by its pane");
+        assert_eq!(key(json!({ "paneId": "tab-3", "session": { "id": null, "name": "" } })), Caller { key: "pane:tab-3".into(), name: "Agent tab-3".into(), pane: "tab-3".into() });
+        assert_eq!(key(json!({ "project": { "id": "/p" } })), Caller { key: String::new(), name: "Agent".into(), pane: String::new() }, "the CLI has no group");
         assert_eq!(Caller::of(&json!({})).nothing(), NO_PAGE);
-        assert_eq!(Caller { key: "k".into(), name: "n".into() }.nothing(), NO_TAB);
+        assert_eq!(Caller { key: "k".into(), name: "n".into(), pane: String::new() }.nothing(), NO_TAB);
     }
 
     #[test]
@@ -1347,6 +1368,93 @@ mod tests {
         });
         call_opening("open", json!({ "url": "https://x.com/" }), json!({ "project": { "id": "/p" } })).unwrap();
         assert_eq!(opened.borrow()[0]["args"], json!({ "url": "https://x.com/", "window": false }));
+    }
+
+    fn chat(pane: &str) -> Value {
+        json!({ "project": { "id": "/p" }, "session": { "id": "ses-a", "name": "Fix login bug", "kind": "claude" }, "paneId": pane })
+    }
+
+    #[test]
+    fn open_from_a_caller_that_takes_tabs_asks_for_a_page_for_it() {
+        fresh();
+        messages::on(ANNOUNCE, hear);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let kept = opened.clone();
+        testing::answer(move |method, params| {
+            if method == "openView" {
+                kept.borrow_mut().push(params.clone());
+                messages::tell(ANNOUNCE, &json!({ "id": "docked", "project": "/p", "tab": "t1", "group": "Fix login bug", "groups": ["ses-a"], "for": "tab-12", "url": "https://x.com/", "focused": true }));
+            }
+            Ok(json!({ "tabId": "tab-13" }))
+        });
+        let said = call_opening("open", json!({ "url": "https://x.com/" }), chat("tab-12")).unwrap();
+        let params = opened.borrow()[0].clone();
+        assert_eq!(params["for"], "tab-12");
+        assert_eq!(params["id"], "browser");
+        assert_eq!(params["args"]["for"], "tab-12");
+        assert_eq!(params["args"]["group"], json!({ "key": "ses-a", "name": "Fix login bug" }));
+        assert_eq!(opened.borrow().len(), 1);
+        assert!(said.as_str().unwrap().contains("page docked"), "{said}");
+        // A plain pane (a terminal) isn't a tab that takes tabs, so it never asks.
+        fresh();
+        opened.borrow_mut().clear();
+        let kept = opened.clone();
+        testing::answer(move |method, params| {
+            if method == "openView" {
+                kept.borrow_mut().push(params.clone());
+                messages::tell(ANNOUNCE, &json!({ "id": "plain", "project": "/p", "tab": "t1", "groups": ["ses-a"], "url": "https://x.com/", "focused": true }));
+            }
+            Ok(Value::Null)
+        });
+        call_opening("open", json!({ "url": "https://x.com/" }), chat("7")).unwrap();
+        assert!(opened.borrow().iter().all(|params| params.get("for").is_none()));
+    }
+
+    #[test]
+    fn a_refused_for_falls_back_to_the_shared_page() {
+        fresh();
+        messages::on(ANNOUNCE, hear);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let kept = opened.clone();
+        testing::answer(move |method, params| {
+            if method != "openView" {
+                return Ok(Value::Null);
+            }
+            kept.borrow_mut().push(params.clone());
+            if params.get("for").is_some() {
+                return Err("tab-12 doesn't take tabs".into());
+            }
+            messages::tell(ANNOUNCE, &json!({ "id": "shared", "project": "/p", "tab": "t1", "group": "Fix login bug", "groups": ["ses-a"], "url": "https://x.com/", "focused": true }));
+            Ok(Value::Null)
+        });
+        let said = call_opening("open", json!({ "url": "https://x.com/" }), chat("tab-12")).unwrap();
+        assert_eq!(opened.borrow().len(), 2, "asked for one, then opened it as it always did");
+        assert!(opened.borrow()[1].get("for").is_none() && opened.borrow()[1]["args"].get("for").is_none());
+        assert_eq!(opened.borrow()[1]["as"], "tab");
+        assert!(said.as_str().unwrap().contains("page shared"), "{said}");
+    }
+
+    #[test]
+    fn a_page_opened_for_one_agent_is_no_other_callers_live_page() {
+        fresh();
+        // The page says which agent it was opened for in each status answer, as the real one does.
+        messages::answer(&cmd_name("mine"), |_| async { Ok(json!({ "id": "mine", "project": "/p", "for": "tab-12", "focused": false })) });
+        fake_page("shared", false, |_| Ok(Value::Null));
+        // The page opened for tab-12 had the focus last once, and still isn't the one another agent or the CLI falls back to.
+        testing::set_now(host::now() + 1.0);
+        hear(&json!({ "id": "mine", "project": "/p", "for": "tab-12", "focused": true }));
+        let pick = |caller: Caller| {
+            let out = Rc::new(RefCell::new(None));
+            let slot = out.clone();
+            wings_plugin::task::spawn(async move { *slot.borrow_mut() = Some(live_page("/p", &caller).await) });
+            testing::settle();
+            let page = out.borrow().clone().flatten().map(|page| page.id);
+            page
+        };
+        let of = |pane: &str| Caller { key: format!("pane:{pane}"), name: "A".into(), pane: pane.into() };
+        assert_eq!(pick(of("tab-12")).as_deref(), Some("mine"));
+        assert_eq!(pick(of("tab-99")).as_deref(), Some("shared"));
+        assert_eq!(pick(Caller::default()).as_deref(), Some("shared"));
     }
 
     #[test]

@@ -1006,17 +1006,19 @@ fn view() -> Vec<Node> {
             .maybe(tab.store.then(|| button("Add to Wings", "secondary", page.busy, stage_store).size("sm")))
             .children(state.extensions.iter().map(extension_button))
             .maybe(downloads_button(&page))
-            .child(if agent_page::popped() {
-                icon_button("Put back in a tab", &icons::MINIMIZE_2, agent_page::pop_button_action)
-            } else {
-                icon_button("Pop out into a window", &icons::EXTERNAL_LINK, agent_page::pop_button_action)
-            })
+            .maybe((!agent_page::opened_for()).then(|| {
+                if agent_page::popped() {
+                    icon_button("Put back in a tab", &icons::MINIMIZE_2, agent_page::pop_button_action)
+                } else {
+                    icon_button("Pop out into a window", &icons::EXTERNAL_LINK, agent_page::pop_button_action)
+                }
+            }))
             .maybe((state.zoom != 100 && state.zoom != 0 && !tab.blank).then(|| Node::new("Button").key("zoom").prop("variant", "ghost").prop("size", "sm").prop("label", format!("{}%", state.zoom)).prop("title", "Reset zoom").on("onClick", |_| zoom("reset")).text(format!("{}%", state.zoom))))
             .maybe(site_menu(tab))
             .child(icon_button("Browser settings", &icons::SETTINGS, || drop(host::open_settings())));
         let problem = if tab.staged.is_none() { page.problem.as_deref() } else { None };
         let top = [
-            Some(tab_strip(&page)),
+            (!(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
             Some(Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions))),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
             state.auth.as_deref().map(|site| inset("auth", notice("info", format!("{site} asks for a name and a password: answer in the sheet over this window.")))),
@@ -1690,6 +1692,20 @@ mod tests {
         assert!(!drawn.contains("Add to Wings"));
         with(|page| page.tabs.active_mut().store = true);
         assert!(wings_plugin::ui::export(view()).0.to_string().contains("Add to Wings"));
+    }
+
+    #[test]
+    fn a_page_opened_for_an_agent_has_no_pop_out_and_no_strip_while_it_has_the_one_tab() {
+        only(Some("https://a.com/"));
+        let drawn = wings_plugin::ui::export(view()).0.to_string();
+        assert!(drawn.contains("Pop out into a window") && drawn.contains("\"TabStrip\""), "{drawn}");
+        agent_page::start(Some(&json!({ "url": "https://a.com/", "for": "tab-12" })));
+        let drawn = wings_plugin::ui::export(view()).0.to_string();
+        assert!(!drawn.contains("Pop out into a window") && !drawn.contains("Put back in a tab") && !drawn.contains("\"TabStrip\""), "{drawn}");
+        with(|page| {
+            page.tabs.open(Some(("ses-a", "Fix login bug")), Some("https://b.com/"));
+        });
+        assert!(wings_plugin::ui::export(view()).0.to_string().contains("\"TabStrip\""), "a second tab brings the strip back");
     }
 
     /// The person's tab t1 at a.com, an agent's group "Fix login bug" with a tab at b.com, another agent's "Write docs" with one
