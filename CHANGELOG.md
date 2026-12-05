@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.177 · 2026-12-05
+
+- **Files Claude sends open inside Wings**: a Markdown file a chat sends, like a report, opened in its default app, which was Xcode on many Macs. Markdown now shows rendered in the right panel beside the chat, and text files show as text, each with Open in default app and Show in Finder. HTML, PDF, pictures and other files still open in their default app.
+- **Project rows in the Chat and Terminals views preview**: a plugin's row shows its value at its end, coloured only for a warning or a failure. Point at a row to hide it in this project, and Show hidden brings it back. In the Terminals view each project lists its terminals, with what their agent is doing.
+- **Removing your last project no longer leaves its page behind**: with the views preview on, the next project you added could open on the removed project's Issues or Project page.
+
 ## 0.2.176 · 2026-12-05
 
 - **Signing in works again after macOS goes back to the login window**: when the Mac returned to the login window without restarting, for example after the window system crashed, a chat's Sign in finished in the browser but Claude Code still said "Not logged in". Its terminals kept running in the old login, which can't reach the Keychain. Wings now starts new terminals and chats in a terminal server of the new login, and the old ones keep running until you close them.
