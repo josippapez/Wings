@@ -52,6 +52,13 @@ pub(in crate::workspace) enum UiEvent {
         agents: Vec<String>,
         reply: crate::page::runtime::Reply,
     },
+    /// A page's `showTab`: one of the tabs it opened for its agent comes to the front.
+    ShowTab {
+        plugin: String,
+        frame: u64,
+        tab: u64,
+        reply: crate::page::runtime::Reply,
+    },
     CloseView {
         plugin: String,
         view: String,
@@ -194,6 +201,7 @@ impl Workspace {
             }
             UiEvent::OpenHistory { agents, reply } => self.open_history_resuming(agents, reply, window, cx),
             UiEvent::OpenView { plan, reply } => self.open_view_for_plugin(plan, reply, window, cx),
+            UiEvent::ShowTab { plugin, frame, tab, reply } => self.show_opened_tab(&plugin, frame, tab, reply, window, cx),
             UiEvent::CloseView { plugin, view } => {
                 self.close_plugin_view(&plugin, &view, window, cx)
             }
@@ -345,6 +353,8 @@ impl Workspace {
             } else {
                 Err("The view has no native sidebar page".into())
             });
+        } else if let Some(caller) = plan.for_caller.clone().filter(|_| plan.place == "tab") {
+            self.open_view_for_caller(plan, &caller, reply, window, cx);
         } else if plan.place == "tab" {
             // In that project's tabs without showing it: the project on screen and its tab and keys stay.
             if let Some(project) = plan.project.clone() {

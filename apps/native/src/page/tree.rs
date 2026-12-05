@@ -203,6 +203,7 @@ pub enum Node {
     HoverCard(HoverCard),
     PopupMenu(PopupMenu),
     Terminal(Terminal),
+    OpenedTab(OpenedTab),
     WebView(WebView),
     Code(Code),
     Actions(Actions),
@@ -390,6 +391,17 @@ pub struct Terminal {
     pub pane: String,
     pub height: f32,
     /// Takes the height its container leaves (the whole column of a docked split, shared with the others in it), not `height`.
+    pub fill: bool,
+}
+
+/// An `OpenedTab`: a tab the page opened for its agent (`tabs` it hears), by its id, drawn live where the node is: the tab's own page, in a
+/// layer of the window, so what it does never draws this page again. `height` points tall, or the room its container
+/// leaves with `fill`. The app draws only a tab it handed to this page, and a line for any other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedTab {
+    pub id: u64,
+    pub tab: String,
+    pub height: f32,
     pub fill: bool,
 }
 
@@ -1997,6 +2009,7 @@ impl Node {
             Node::Dialog(n) => Some(n.id),
             Node::Sheet(n) => Some(n.id),
             Node::Terminal(n) => Some(n.id),
+            Node::OpenedTab(n) => Some(n.id),
             Node::WebView(n) => Some(n.id),
             Node::Code(n) => Some(n.id),
             Node::Diagram(n) => Some(n.id),
@@ -2042,6 +2055,7 @@ impl Node {
             | Node::Sunburst(_)
             | Node::PromptRail(_)
             | Node::Terminal(_)
+            | Node::OpenedTab(_)
             | Node::WebView(_)
             | Node::Code(_) => vec![],
             Node::Scroll(n) => vec![&n.children],
@@ -2104,6 +2118,7 @@ impl Node {
             | Node::Sunburst(_)
             | Node::PromptRail(_)
             | Node::Terminal(_)
+            | Node::OpenedTab(_)
             | Node::WebView(_)
             | Node::Code(_) => vec![],
             Node::Scroll(n) => vec![&mut n.children],
@@ -2222,6 +2237,7 @@ impl Walk {
                 | "Dialog"
                 | "Sheet"
                 | "Terminal"
+                | "OpenedTab"
                 | "WebView"
                 | "Code"
                 | "ListRow"
@@ -2345,6 +2361,12 @@ impl Walk {
                 id,
                 pane: str_prop(&props, "pane").filter(|pane| pane.len() <= 20).unwrap_or_default().to_owned(),
                 height: number(&props, "height").unwrap_or(220.0).clamp(80.0, 800.0) as f32,
+                fill: on("fill"),
+            }),
+            "OpenedTab" => Node::OpenedTab(OpenedTab {
+                id,
+                tab: str_prop(&props, "tab").filter(|tab| tab.len() <= 20).unwrap_or_default().to_owned(),
+                height: number(&props, "height").unwrap_or(220.0).clamp(80.0, 2000.0) as f32,
                 fill: on("fill"),
             }),
             "WebView" => {

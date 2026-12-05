@@ -36,6 +36,8 @@ pub(super) enum Seen {
     OpenView(super::OpenView),
     /// The Past sessions sheet opened, resuming in the page for these agents.
     OpenHistory(Vec<String>),
+    /// A tab the page of this plugin and frame opened was asked to show: its id.
+    ShowTab(String, u64, u64),
     FocusPane(String),
     ClosePane(String),
     CloseView(String, String),
@@ -203,6 +205,10 @@ impl Env for FakeEnv {
     fn open_history(&self, agents: Vec<String>, reply: crate::page::runtime::Reply) {
         self.record(Seen::OpenHistory(agents));
         reply.ok(json!({ "resume": "s1", "cwd": "/proj" }).to_string());
+    }
+    fn show_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
+        self.record(Seen::ShowTab(plugin.into(), frame, tab));
+        reply.ok("null".into());
     }
     fn focus_pane(&self, pane: &str, reply: crate::page::runtime::Reply) {
         self.record(Seen::FocusPane(pane.into()));

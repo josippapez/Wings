@@ -212,6 +212,14 @@ fn element_ids(stack: &tree::Stack) -> Vec<Option<u64>> {
 /// The layer of the window that draws the terminals a tab's agent opened, each at the place its page's `Terminal` leaves.
 pub const TERMINALS: &str = "page-terminals";
 
+/// The layer of the window that draws the tabs a tab's page opened for its agent, each at the place its page's `OpenedTab` leaves.
+pub const TABS: &str = "page-tabs";
+
+/// The name of an opened tab's place in `TABS`.
+pub fn tab_slot(tab: usize) -> SharedString {
+    format!("page-tab-{tab}").into()
+}
+
 /// The name of a terminal's place in `TERMINALS`.
 pub fn terminal_slot(pane: usize) -> SharedString {
     format!("page-terminal-{pane}").into()
@@ -379,6 +387,10 @@ pub struct PageView {
     terminals: Vec<usize>,
     /// The list of them the page was last told, which a page that starts again is told again.
     terminals_told: Option<String>,
+    /// The tabs the page opened for its agent, by tab id: the only ones its `OpenedTab` nodes draw.
+    tabs: Vec<usize>,
+    /// The list of them the page was last told, which a page that starts again is told again.
+    tabs_told: Option<String>,
     /// The page's spinners, working dots and shimmers move in the window's layer for them (`ui::view_spinner_layer`) in
     /// this render: a step of them then draws the layer, not the whole page. Only while a piece of the window puts the page on screen and draws
     /// that layer (`ui::place_view`), and nothing of the page's own is over them.
@@ -515,7 +527,7 @@ impl Render for PageView {
         // output or a spinner's step doesn't make it do.
         let (body, hovers) = if placed {
             ui::drawing_piece(ui::Piece::View(cx.entity_id()), id, || tree_nodes(self, cx))
-        } else if self.terminals.is_empty() {
+        } else if self.terminals.is_empty() && self.tabs.is_empty() {
             tree_nodes(self, cx)
         } else {
             ui::drawing_piece(TERMINALS, id, || tree_nodes(self, cx))

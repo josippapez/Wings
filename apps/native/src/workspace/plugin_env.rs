@@ -414,6 +414,21 @@ impl Env for AppEnv {
         }
     }
 
+    fn show_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
+        if self
+            .events
+            .try_send(UiEvent::ShowTab {
+                plugin: plugin.to_owned(),
+                frame,
+                tab,
+                reply: reply.clone(),
+            })
+            .is_err()
+        {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
     fn open_view(&self, plan: OpenView, reply: crate::page::runtime::Reply) {
         if self
             .events
@@ -827,9 +842,7 @@ impl AppEnv {
 impl Workspace {
     pub(super) fn sync_plugin_visibility(&self, cx: &gpui::App) {
         for tab in &self.shown.plugin_tabs {
-            tab.page
-                .read(cx)
-                .set_visible(self.shown.active == Active::Plugin(tab.id));
+            tab.page.read(cx).set_visible(self.plugin_tab_visible(tab, cx));
         }
         for parked in self.parked.values() {
             for tab in &parked.tabs.plugin_tabs {
@@ -927,7 +940,7 @@ impl Workspace {
     }
 
     /// Back to `shown` when working in another project had to show it, as one not entered yet has to be.
-    fn show_project_again(&mut self, shown: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub(super) fn show_project_again(&mut self, shown: PathBuf, window: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.config.project != shown {
             self.switch_project(shown, window, cx);
         }

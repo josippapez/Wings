@@ -43,6 +43,9 @@ mod main_column;
 #[cfg(all(test, feature = "test-support"))]
 mod manage_tests;
 mod nav;
+mod opened_tabs;
+#[cfg(all(test, feature = "test-support"))]
+mod opened_tabs_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod narrow_tests;
 #[cfg(all(test, feature = "test-support"))]
@@ -989,6 +992,8 @@ impl Render for Workspace {
                             .into_iter()
                             .collect(),
                     ).into_any_element()))
+                    // The tabs a chat opened for its agent, where its page draws them: before its terminals, which may lie over them.
+                    .child(ui::slot_layer(crate::page::TABS, self.opened_tabs_layer(window, cx)))
                     // The terminals a chat's agent opened, where its session sidebar shows them: after the sidebar, so
                     // they draw over its card and find the places it left in this draw.
                     .child(ui::slot_layer(

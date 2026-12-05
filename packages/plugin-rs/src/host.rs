@@ -305,6 +305,13 @@ pub fn on_terminals(listener: impl Fn(&[Value]) + 'static) {
     on("terminals", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }
 
+/// The tabs this tab's page opened for its agent (`open_view_for`), each `{ tab, plugin, view, title, icon }` with `tab` the
+/// tab's id as a string, now and on every change, for a page whose plugin declares `tabs` in `contributes.ui`. An
+/// `ui::tab_view` with a `tab` from it draws that tab's own page where the node is. Needs a Wings with `tabs`.
+pub fn on_tabs(listener: impl Fn(&[Value]) + 'static) {
+    on("tabs", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
+}
+
 /// `wings.setLinkWords`: the link `id` of the plugin's `contributes.links` finds only `words` from now on, like the issue
 /// keys there are, or with `None` whatever its pattern matches. Needs Wings 0.2.40.
 pub async fn set_link_words(id: &str, words: Option<&[String]>) -> Result<(), String> {
@@ -437,6 +444,13 @@ pub fn past_sessions_in(project_id: &str, query: &str, limit: u32) -> Pending<Re
 /// closes: `{ resume, cwd }` with the session you resumed here, or null. Needs a page shown as a tab and Wings 0.2.54.
 pub fn open_history_here() -> Pending<Result<Value, String>> {
     call("openHistory", json!({ "resumeIn": "this tab" }))
+}
+
+/// `wings.showTab`: brings the tab `tab`, one of the ids `on_tabs` told this page of, to the front, as the tab of its own page rather
+/// than drawn in this one (an `ui::tab_view` of it goes). Needs a page shown as a tab whose plugin declares `tabs` in
+/// `contributes.ui`; Wings refuses a tab this page's tab didn't open. Needs a Wings with `showTab`.
+pub fn show_tab(tab: &str) -> Pending<Result<Value, String>> {
+    call("showTab", json!({ "tab": tab }))
 }
 
 /// `wings.openPane` running `command` with `args` in the folder `cwd`, in a new terminal tab that takes the place of this
@@ -899,6 +913,15 @@ pub fn open_tab_beside(id: &str, args: &Value) -> Pending<Result<Value, String>>
 /// folder does.
 pub fn open_new_tab_beside(id: &str, args: &Value) -> Pending<Result<Value, String>> {
     call("openView", json!({ "id": id, "as": "tab", "args": args, "newTab": true, "after": "self" }))
+}
+
+/// `open_view_with` as a new tab of this plugin's own view for the agent `caller`, the `context.paneId` of the tool call this
+/// plugin is answering (a tab of a page that takes tabs, as `tab-12`): the tab opens right after the caller's tab with it as its
+/// opener, and its page draws it (`on_tabs`, `ui::tab_view`). In the Chat view it stays out of sight; in the Terminals view it
+/// shows. Resolves to `{ tabId }`. Rejects, so the caller can open the view as it always did, when this plugin isn't answering
+/// that caller's tool call now, when the caller isn't a tab, or when its plugin doesn't declare `tabs` in `contributes.ui`.
+pub fn open_view_for(id: &str, args: &Value, caller: &str) -> Pending<Result<Value, String>> {
+    call("openView", json!({ "id": id, "as": "tab", "args": args, "newTab": true, "for": caller }))
 }
 
 /// `wings.openView` for the view `view` of another of Wings' own plugins, as a new tab with `args` for the view to read with
@@ -1464,6 +1487,25 @@ mod tests {
                 ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": null } })),
             ]
         );
+    }
+
+    #[test]
+    fn a_view_opened_for_a_caller_asks_for_a_new_tab_for_it_and_the_tabs_are_heard() {
+        let calls = record(&[]);
+        drop(open_view_for("web", &json!({ "group": "a" }), "tab-12"));
+        assert_eq!(calls.borrow()[0], ("openView".to_owned(), json!({ "id": "web", "as": "tab", "args": { "group": "a" }, "newTab": true, "for": "tab-12" })));
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let log = heard.clone();
+        on_tabs(move |tabs| log.borrow_mut().push(tabs.len()));
+        deliver("tabs", 0, r#"[{"tab":"5","plugin":"browser","view":"web","title":"Web","icon":"globe"}]"#.into());
+        assert_eq!(*heard.borrow(), [1]);
+    }
+
+    #[test]
+    fn a_tab_is_shown_by_its_id() {
+        let calls = record(&[]);
+        drop(show_tab("13"));
+        assert_eq!(calls.borrow()[0], ("showTab".to_owned(), json!({ "tab": "13" })));
     }
 
     #[test]

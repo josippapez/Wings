@@ -88,6 +88,9 @@ pub struct OpenView {
     /// For a sidebar a tab's page opens: the tab's project, whose own sidebar it opens in, shown or not. A chat in a project
     /// not on screen opened a mod's pane in the sidebar of the project that was.
     pub tab_project: Option<PathBuf>,
+    /// The pane or tab of the agent a tool call came from, when the tab is for that agent (`openView`'s `for`): it opens right
+    /// after that agent's tab, with it as its opener, and its page draws it.
+    pub for_caller: Option<String>,
 }
 
 /// One plugin's call of another's tool, as the app is asked to run it. The caller's permission is checked.
@@ -399,6 +402,11 @@ pub trait Env: Send + Sync + 'static {
     }
     fn open_view(&self, _plan: OpenView, reply: crate::page::runtime::Reply) {
         reply.err("Opening views isn't available".into());
+    }
+    /// Brings the tab `tab` to the front, when it is one the tab of the page `frame` of `plugin` opened for its agent (`openView`'s
+    /// `for`); anything else is refused.
+    fn show_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
+        reply.err("Showing tabs isn't available".into());
     }
     fn focus_pane(&self, _pane: &str, reply: crate::page::runtime::Reply) {
         reply.err("Focusing panes isn't available".into());

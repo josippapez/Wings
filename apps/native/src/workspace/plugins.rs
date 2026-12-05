@@ -261,6 +261,7 @@ impl Workspace {
             window,
             cx,
         );
+        self.sync_page_tabs(cx);
     }
 
     /// The plugins that are on and approved but don't run here, which the desktop runs: they have no native build. As

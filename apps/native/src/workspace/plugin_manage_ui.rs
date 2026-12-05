@@ -31,6 +31,7 @@ fn ui_name(kind: &str) -> String {
         "badges" => "Pane badges".into(),
         "diff" => "Diff viewer".into(),
         "terminals" => "The terminals its agent opens, in its page".into(),
+        "tabs" => "The tabs its agent opens, in its page".into(),
         other => other.into(),
     }
 }

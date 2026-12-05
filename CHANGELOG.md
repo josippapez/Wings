@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.183 · 2026-12-05
+
+- **Claude's browser beside the chat**: when a chat's Claude opens a web page, the page opens as a tab of its own right after the chat. In the Chat view it stays out of sight for the chat to show beside it; in the Terminals view you go to it, as before.
+- **Claude chat 0.86.0**: a side pane comes in by itself once per chat when Claude makes a plan, starts a helper or has a call blocked, with a card for each: blocked calls first, with Allow and retry, then the checklist, then the newest. A card opens into its full view, and Live goes back. It stays closed once you close it, and never comes in when the window is too narrow. Claude's browser gets a Browser button in the top row and a card in the conversation, and docks live in the side pane; Open in Browser shows it full size. A blocked call's notice in the conversation wraps instead of running past the edge.
+- **Browser 0.11.0**: a chat's Claude gets a page of its own beside its chat, without the tab strip or the pop-out.
+
 ## 0.2.182 · 2026-12-05
 
 - **Pick light or dark yourself**: a button beside Settings at the bottom of the sidebar switches between Light, Dark and following the system, and Dark brings back the dark theme you chose. The same three are in the command palette.

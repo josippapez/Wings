@@ -1137,6 +1137,19 @@ fn parses_a_terminal_and_a_text_that_asks_for_links() {
 }
 
 #[test]
+fn parses_an_opened_tab_by_its_tab_with_a_height_and_a_fill() {
+    let parsed = tree(json!([
+        {"id":1,"type":"OpenedTab","props":{"tab":"12","height":5000}},
+        {"id":2,"type":"OpenedTab","props":{"tab":"x".repeat(21)}},
+        {"id":3,"type":"OpenedTab","props":{"tab":"3","fill":true}}
+    ]))
+    .unwrap();
+    assert_eq!(parsed.children[0], Node::OpenedTab(OpenedTab { id: 1, tab: "12".into(), height: 2000.0, fill: false }));
+    assert_eq!(parsed.children[1], Node::OpenedTab(OpenedTab { id: 2, tab: String::new(), height: 220.0, fill: false }));
+    assert_eq!(parsed.children[2], Node::OpenedTab(OpenedTab { id: 3, tab: "3".into(), height: 220.0, fill: true }));
+}
+
+#[test]
 fn a_sheet_has_a_title_a_description_a_header_and_a_body_and_hears_its_close() {
     let parsed = tree(json!([{"id":1,"type":"Sheet","props":{"onClose":"1:onClose"},"children":[
         slot("title", json!([{"id":3,"type":"#text","text":"Past sessions"}])),

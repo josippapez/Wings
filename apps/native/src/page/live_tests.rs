@@ -349,3 +349,89 @@ fn a_gauge_scrolled_out_of_sight_is_clipped_by_its_scroll() {
         slot.bounds
     );
 }
+
+/// A chat page that leaves a place for tab 7, and that tab's page in the window's layer for opened tabs at the place, as the
+/// workspace draws them, with the layers for what moves over both.
+struct Docked {
+    chat: Entity<PageView>,
+    tab: Entity<PageView>,
+    layers: [Entity<live::Layer>; 5],
+}
+
+impl Render for Docked {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let id = window.window_handle().window_id();
+        slots::start_draw(id);
+        place_view(self.chat.entity_id(), id);
+        place_view(self.tab.entity_id(), id);
+        div()
+            .relative()
+            .size_full()
+            .child(self.chat.clone().cached(StyleRefinement::default().size_full()))
+            .child(crate::ui::slot_layer(
+                super::TABS,
+                vec![(super::tab_slot(7), self.tab.clone().cached(StyleRefinement::default().size_full()).into_any_element())],
+            ))
+            .children(self.layers.clone())
+    }
+}
+
+/// What happens in an opened tab drawn in its opener's page (a spinner turning, a change of its own, which a key typed or a
+/// load that ends is) draws that tab and never the page it is drawn in.
+#[test]
+fn a_step_in_a_docked_tab_draws_the_page_it_is_docked_in_0_times() {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let root = Root::new();
+    let host = Arc::new(PluginHost::new(root.config("fixture")));
+    app.update(|cx| cx.set_global(Hosted { _host: host.clone(), _root: root }));
+    let text = |text: &'static str| json!({ "id": 8, "type": "Text", "children": [{ "id": 9, "type": "#text", "text": text }] });
+    let chat = fake::page("chat", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            text("Chat 99"), { "id": 1, "type": "OpenedTab", "props": { "tab": "7", "fill": true } }] })
+    });
+    let tab = fake::page("tab", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 3, "type": "Spinner", "props": { "label": "Loading" } }, text("Docked 99")] })
+    });
+    let mut window = app.open_window(move |_, cx| Docked {
+        chat: cx.new(|cx| PageView::in_plugin(&host, &chat, cx).in_card()),
+        tab: cx.new(|cx| PageView::in_plugin(&host, &tab, cx).in_card()),
+        layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| live::Layer::new(kind))),
+    });
+    window.update(|docked, window, cx| {
+        window.activate_window();
+        docked.chat.update(cx, |chat, cx| chat.set_tabs(vec![7], r#"[{"tab":"7"}]"#.into(), cx));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !window.read(|docked, cx| docked.chat.read(cx).text().contains("Chat 99") && docked.tab.read(cx).text().contains("Docked 99")) {
+        assert!(Instant::now() < deadline, "the pages never drew their trees");
+        app.run_until_parked();
+        window.draw();
+        thread::sleep(Duration::from_millis(5));
+    }
+    app.advance_clock(crate::ui::motion::RISE * 2);
+    app.run_until_parked();
+    window.update(|_, window, cx| window.simulate_next_frame(cx));
+    app.run_until_parked();
+    window.draw();
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    assert_eq!(slots::shown(id, super::TABS).len(), 1, "the chat leaves a place for the tab");
+    assert_eq!(slots::shown(id, Kind::ViewSpinners.layer()).len(), 1, "the docked tab's spinner moves in the layer for spinners");
+    let renders = |window: &TestAppWindow<Docked>| window.read(|docked, cx| (docked.chat.read(cx).renders(), docked.tab.read(cx).renders()));
+    let (chat, tab) = renders(&window);
+    for _ in 0..30 {
+        app.advance_clock(SPIN_STEP);
+        app.run_until_parked();
+    }
+    // The tab's own changes draw it, not the chat.
+    for _ in 0..3 {
+        window.update(|docked, _, cx| docked.tab.update(cx, |_, cx| cx.notify()));
+        app.run_until_parked();
+        window.draw();
+    }
+    let (chat_after, tab_after) = renders(&window);
+    eprintln!("[measure] a docked tab, 1 s of its spinner and 3 changes of its own: the chat rendered {} times, the tab {}", chat_after - chat, tab_after - tab);
+    assert_eq!(chat_after - chat, 0, "a step in the docked tab drew the page it is docked in");
+    assert!(tab_after - tab >= 1, "its own changes drew the tab");
+}

@@ -147,6 +147,9 @@ struct Actions {
 struct Tools {
     last: u32,
     waiting: HashMap<u32, Reply>,
+    /// The pane or tab each waiting call from Claude Code came from, which an `openView` `for` may name while the plugin
+    /// answers it (`Shared::answering`).
+    callers: HashMap<u32, String>,
 }
 
 /// What all of a plugin's frames share.
@@ -244,7 +247,11 @@ impl Shared {
     /// The plugin's main answered a tool call: the caller's promise resolves with `{ text, isError, images }`, with the
     /// web view snapshot at `image` as an image Claude sees, when it is one of the plugin's (`web::snapshot::attach`).
     fn settle_tool(&self, token: u32, text: &str, is_error: bool, image: Option<&str>) {
-        let waiting = self.tools.lock().unwrap().waiting.remove(&token);
+        let waiting = {
+            let mut tools = self.tools.lock().unwrap();
+            tools.callers.remove(&token);
+            tools.waiting.remove(&token)
+        };
         if let Some(reply) = waiting {
             let config = &self.config;
             let web = crate::web::Profile::of(&config.id, &config.scope, &config.root).dir;
@@ -257,9 +264,18 @@ impl Shared {
         }
     }
 
+    /// Whether the plugin is answering a tool call from `caller` (a pane or tab as Wings' MCP tools name it) now.
+    fn answering(&self, caller: &str) -> bool {
+        self.tools.lock().unwrap().callers.values().any(|waiting| waiting == caller)
+    }
+
     /// Answers every tool call still waiting as failed, as the desktop does for a plugin that is turned off.
     fn fail_tools(&self, why: &str) {
-        let waiting = std::mem::take(&mut self.tools.lock().unwrap().waiting);
+        let waiting = {
+            let mut tools = self.tools.lock().unwrap();
+            tools.callers.clear();
+            std::mem::take(&mut tools.waiting)
+        };
         for reply in waiting.into_values() {
             reply.ok(serde_json::json!({ "text": why, "isError": true }).to_string());
         }
@@ -556,7 +572,7 @@ impl Link for FrameLink {
         if process::CALLS.contains(&method) {
             return self.shared.process_call(self.place(), method, params, reply);
         }
-        if matches!(method, "openPane" | "openHistory") {
+        if matches!(method, "openPane" | "openHistory" | "showTab") {
             let tab = self.state.as_ref().filter(|state| state.is_tab()).map(|_| self.id);
             return self.shared.tab_call(method, params, tab, reply);
         }
@@ -1031,7 +1047,7 @@ impl PluginHost {
         reply: Reply,
     ) {
         let call = serde_json::json!({ "name": name, "arguments": input, "project": project });
-        self.send_tool(call, reply);
+        self.send_tool(call, None, reply);
     }
 
     /// Claude Code calls this plugin's tool `name` (`hook` false), or one of its hooks answered with `onHook` (`hook`
@@ -1049,10 +1065,11 @@ impl PluginHost {
             "name": name, "arguments": input, "hook": hook,
             "paneId": caller.pane_id, "project": caller.project, "session": caller.session,
         });
-        self.send_tool(call, reply);
+        self.send_tool(call, caller.pane_id.clone().filter(|_| !hook), reply);
     }
 
-    fn send_tool(&self, call: serde_json::Value, reply: Reply) {
+    /// `caller` is who the call comes from when the plugin may act for them while it answers (`Shared::answering`).
+    fn send_tool(&self, call: serde_json::Value, caller: Option<String>, reply: Reply) {
         let main = self
             .shared
             .frames
@@ -1072,10 +1089,17 @@ impl PluginHost {
             tools.last += 1;
             let token = tools.last;
             tools.waiting.insert(token, reply);
+            if let Some(caller) = caller {
+                tools.callers.insert(token, caller);
+            }
             token
         };
         if main.send(Message::Tool, token, call.to_string()) != Delivery::Queued {
-            let waiting = self.shared.tools.lock().unwrap().waiting.remove(&token);
+            let waiting = {
+                let mut tools = self.shared.tools.lock().unwrap();
+                tools.callers.remove(&token);
+                tools.waiting.remove(&token)
+            };
             if let Some(reply) = waiting {
                 reply.err("The plugin didn't respond".into());
             }

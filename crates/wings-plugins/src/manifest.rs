@@ -358,8 +358,10 @@ fn empty_schema() -> Value {
     serde_json::json!({ "type": "object" })
 }
 
-/// `terminals`: the terminals the agent of the plugin's tab opens show in that tab's page, not over the tab.
-pub(crate) const UI_KINDS: [&str; 6] = ["agents", "badges", "diff", "rail", "status", "terminals"];
+/// `terminals`: the terminals the agent of the plugin's tab opens show in that tab's page, not over the tab. `tabs`: the
+/// views its tools open for the agent (`openView`'s `for`) are tabs of their own, which the page hears of and draws in
+/// itself with a `Tab` node.
+pub(crate) const UI_KINDS: [&str; 7] = ["agents", "badges", "diff", "rail", "status", "tabs", "terminals"];
 /// The hooks a plugin can answer. `PreToolUse` only ever sees Bash commands. `UserPromptSubmit` runs on each message to
 /// the agent. `Journal` isn't a Claude Code event: it is what `wings journal` sends when an agent's change journal
 /// reports a finished turn.

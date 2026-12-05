@@ -284,6 +284,7 @@ impl Shared {
         };
         let called = match method {
             "openPane" => self.open_pane(&access, &params, tab, reply.clone()),
+            "showTab" => show_tab(&access, &params, tab, reply.clone()),
             _ => open_history(&access, &params, tab, reply.clone()),
         };
         reply_if_error(reply, called);
@@ -370,6 +371,21 @@ impl Shared {
                 Some(std::path::PathBuf::from(&found.path))
             }
         };
+        // A tab for the agent that is calling: the plugin acts for that caller only while it answers that caller's tool call, as
+        // `closePane` acts only as the answer to a click. Refused, not ignored, so a plugin that can't open it falls back.
+        let for_caller = match params.get("for") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(caller)) if !caller.is_empty() && caller.len() <= 64 => {
+                if place != "tab" || other.is_some() || after.is_some() || project.is_some() {
+                    return Err("openView for only works with as: \"tab\" on the plugin's own view, and not after or projectId".into());
+                }
+                if !self.answering(caller) {
+                    return Err(format!("{} may open a tab for {caller} only while it answers a tool call from it", self.config.id));
+                }
+                Some(caller.clone())
+            }
+            _ => return Err("openView for is the pane or tab id of the caller".into()),
+        };
         let tab_project = tab_project.filter(|_| place == "sidebar");
         access.env.open_view(
             super::OpenView {
@@ -382,6 +398,7 @@ impl Shared {
                 project,
                 after,
                 tab_project,
+                for_caller,
             },
             reply,
         );
@@ -1118,6 +1135,21 @@ fn reply_if_error(reply: Reply, result: Result<(), String>) {
 
 /// `openHistory`: the Past sessions sheet, whose Resume continues a session in the tab of the page that asks, for the
 /// agents the plugin's views resume. `reply` waits for the sheet: `{ resume, cwd }`, or null.
+/// `showTab`: brings the tab `tab`, one of the tabs this page opened for its agent (`tabs`), to the front. The app refuses one this
+/// page's tab didn't open.
+fn show_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
+    let frame = tab.ok_or("showTab works only from a page shown as a tab")?;
+    if !access.plugin.manifest.contributes.ui.iter().any(|ui| ui == "tabs") {
+        return Err(format!("{} doesn't declare tabs in contributes.ui", access.plugin.manifest.id));
+    }
+    let shown = match params.get("tab") {
+        Some(Value::String(shown)) => shown.parse::<u64>().map_err(|_| "showTab tab is a tab id from tabs".to_owned())?,
+        _ => return Err("showTab tab is a tab id from tabs".into()),
+    };
+    access.env.show_tab(&access.plugin.manifest.id, frame, shown, reply);
+    Ok(())
+}
+
 fn open_history(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
     if params.get("resumeIn").and_then(Value::as_str) != Some("this tab") {
         return Err("openHistory resumeIn is \"this tab\"".into());
@@ -1290,6 +1322,8 @@ fn open_url(access: &Access, params: &Value) -> Result<String, String> {
 mod auto_continue;
 #[cfg(test)]
 mod claude;
+#[cfg(test)]
+mod opened_tabs;
 mod local_files;
 pub(crate) use local_files::{MAX_SHOWN_BYTES, runs_when_opened};
 mod write_files;

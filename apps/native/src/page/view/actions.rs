@@ -16,6 +16,39 @@ impl PageView {
         cx.notify();
     }
 
+    /// The tabs this page opened for its agent, by tab id, which its `OpenedTab` nodes may draw, and the JSON list the page
+    /// hears them as (`tabs`). Nothing is sent when it is what the page heard last.
+    pub fn set_tabs(&mut self, tabs: Vec<usize>, json: String, cx: &mut Context<Self>) {
+        if self.tabs_told.as_deref() == Some(json.as_str()) {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(Message::Tabs, 0, json.clone());
+        }
+        self.tabs = tabs;
+        self.tabs_told = Some(json);
+        cx.notify();
+    }
+
+    /// The tabs of `set_tabs` whose `OpenedTab` node the page draws now: each is on screen in this page, so it is the page's to
+    /// draw and nothing else's.
+    pub fn docked_tabs(&self) -> Vec<usize> {
+        let Some(tree) = &self.tree else { return Vec::new() };
+        fn walk(nodes: &[Node], into: &mut Vec<String>) {
+            for node in nodes {
+                if let Node::OpenedTab(tab) = node {
+                    into.push(tab.tab.clone());
+                }
+                for part in node.parts() {
+                    walk(part, into);
+                }
+            }
+        }
+        let mut named = Vec::new();
+        walk(&tree.children, &mut named);
+        self.tabs.iter().copied().filter(|tab| named.iter().any(|name| *name == tab.to_string())).collect()
+    }
+
     /// Whether the page draws a dialog or sheet of its own over what is in it.
     pub(super) fn covered(&self) -> bool {
         self.tree.as_ref().is_some_and(|tree| dialog_in(&tree.children).is_some() || sheet_in(&tree.children))
@@ -24,14 +57,19 @@ impl PageView {
     /// Whether that, or a floating card, is over terminals of the page, so it draws after the window's layer of them (`over_terminals`): what
     /// the window draws over the page has to draw later still.
     pub fn covers_terminals(&self) -> bool {
-        !self.terminals.is_empty()
+        self.layered()
             && (self.covered() || self.tree.as_ref().is_some_and(|tree| float_in(&tree.children)))
+    }
+
+    /// Whether the window draws terminals or tabs of the page in a layer over it.
+    fn layered(&self) -> bool {
+        !self.terminals.is_empty() || !self.tabs.is_empty()
     }
 
     /// The page's dialog, sheet or floating card `element`: in a page with terminals, which the window draws in a layer over the page, it
     /// draws after that layer.
     pub(super) fn over_terminals(&self, element: AnyElement) -> AnyElement {
-        match self.terminals.is_empty() {
+        match !self.layered() {
             true => element,
             false => gpui::deferred(element).into_any_element(),
         }
@@ -72,6 +110,25 @@ impl PageView {
             false => div().w_full().flex_none().h(px(terminal.height)),
         };
         place.child(ui::slot(TERMINALS, terminal_slot(pane), None)).into_any_element()
+    }
+
+    /// Where an `OpenedTab` shows: the workspace draws the tab's own page over this place, in the `TABS` layer, so what it
+    /// does (a load, a spinner, typing) never draws this page again. One the page didn't open draws a line saying so.
+    pub(super) fn opened_tab(&self, node: &tree::OpenedTab) -> AnyElement {
+        let Some(tab) = node.tab.parse().ok().filter(|tab| self.tabs.contains(tab)) else {
+            return div()
+                .relative()
+                .children(ui::spot(|| format!("opened-tab-line:{}", node.tab)))
+                .text_size(px(12.0))
+                .text_color(rgb(theme::palette().muted_foreground))
+                .child("Only a tab this page opened shows here.")
+                .into_any_element();
+        };
+        let place = match node.fill {
+            true => div().w_full().flex_1().min_h_0(),
+            false => div().w_full().flex_none().h(px(node.height)),
+        };
+        place.child(ui::slot(TABS, tab_slot(tab), None)).into_any_element()
     }
 
     /// Where a `WebView` shows: the system's web engine draws the page over this place (`crate::web`), so nothing the web

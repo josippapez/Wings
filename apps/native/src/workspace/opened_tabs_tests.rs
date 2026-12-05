@@ -1,0 +1,319 @@
+//! The tabs a tab's agent opened for itself (`openView`'s `for`): where they open and whether they show, what the opener's
+//! page hears of them, and the `OpenedTab` node that draws one inside the opener's page.
+
+use std::sync::Arc;
+
+use gpui::{TestApp, TestAppWindow};
+use serde_json::{Value, json};
+
+use super::{
+    Active, Workspace,
+    plugin_tests::{open_plugins, said, until},
+    views::View,
+    views_tests::{preview_on, set_view},
+};
+use crate::{
+    installed::fixture::Data,
+    page::{
+        plugin::OpenView,
+        runtime::{
+            Reply,
+            fake::{self, Cx, Hear, idle},
+        },
+    },
+    web::testing::record_engines,
+};
+
+/// A chat page: it saves each list of tabs it is told of under `tabs`, with how many times it heard, and draws an `OpenedTab`
+/// for each, one more for the tab its args say to `show`, and a `Dialog` over them when its args ask for one.
+fn chat_page() -> String {
+    fake::script("chat", || {
+        let (mut tabs, mut heard) = (Vec::<Value>::new(), 0);
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            match hear {
+                Hear::Start => {}
+                Hear::Deliver("tabs", _, text) => {
+                    tabs = said(text).as_array().unwrap().clone();
+                    heard += 1;
+                    cx.save("tabs", &json!({ "n": heard, "list": tabs }));
+                }
+                _ => return,
+            }
+            let args: Value = cx.link().view_args().and_then(|args| serde_json::from_str(&args).ok()).unwrap_or_default();
+            let mut names: Vec<Value> = tabs.iter().map(|tab| tab["tab"].clone()).collect();
+            names.extend(args.get("show").cloned());
+            let mut nodes: Vec<Value> = names
+                .iter()
+                .enumerate()
+                .map(|(at, tab)| json!({ "id": at + 1, "type": "OpenedTab", "props": { "tab": tab, "fill": true }, "children": [] }))
+                .collect();
+            if args["dialog"] == true && !tabs.is_empty() {
+                nodes.push(json!({ "id": 90, "type": "Dialog", "props": { "title": "Usage" }, "children": [] }));
+            }
+            cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": nodes }));
+        }
+    })
+}
+
+/// A page that is a web view filling it, as Browser's.
+fn web_page() -> String {
+    fake::page("web", |_| {
+        json!({ "id": 0, "type": "#root", "props": {}, "children": [
+            { "id": 1, "type": "WebView", "props": { "name": "main", "url": "https://example.com/", "fill": true }, "children": [] }] })
+    })
+}
+
+/// `chatty`, which takes tabs, `quiet`, which doesn't, and `browser`, whose pages are web views.
+fn install(data: &Data) {
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["tabs"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "chatty-scope");
+    data.install_script("quiet", json!({ "contributes": { "ui": ["agents"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "quiet-scope");
+    let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "icon": "globe", "opens": ["tab"], "multiple": true }]);
+    data.install_script("browser", json!({ "permissions": { "webView": true }, "contributes": { "views": views } }), &idle("main"), &[("web", &web_page())], "browser-scope");
+}
+
+fn plan() -> OpenView {
+    OpenView {
+        plugin: "browser".into(),
+        id: "web".into(),
+        place: "tab".into(),
+        args: None,
+        size: None,
+        new_tab: true,
+        project: None,
+        after: None,
+        tab_project: None,
+        for_caller: Some("tab".into()),
+    }
+}
+
+/// What Wings answered `openView` for the tab `caller`: the new tab's id as a caller, or the refusal.
+fn open_for(window: &mut TestAppWindow<Workspace>, caller: &str) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    window.update(|w, window, cx| w.open_view_for_caller(plan(), caller, reply, window, cx));
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+fn ids(window: &TestAppWindow<Workspace>) -> Vec<usize> {
+    window.read(|w, _| w.shown.plugin_tabs.iter().map(|tab| tab.id).collect())
+}
+
+/// The window with `chatty` open in the view `view`, and another tab of `browser` after it: the chat's id and the other tab's.
+fn open_chat(view: View) -> (Data, TestApp, TestAppWindow<Workspace>, usize, usize) {
+    let data = Data::temp();
+    install(&data);
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    if view == View::Chat {
+        preview_on(&mut window);
+        set_view(&mut window, View::Chat);
+    }
+    let (chat, other) = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
+        let chat = w.shown.plugin_tabs.last().unwrap().id;
+        let other = w.new_plugin_tab("browser", "web", None, cx).unwrap();
+        w.show(Active::Plugin(chat), window, cx);
+        (chat, other)
+    });
+    (data, app, window, chat, other)
+}
+
+#[test]
+fn an_agents_view_opened_for_a_chat_goes_after_it_unshown() {
+    let (_data, _app, mut window, chat, other) = open_chat(View::Chat);
+    let opened = open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).map(|tab| tab.id)).expect("a tab with the chat as its opener");
+    assert_eq!(opened, json!({ "tabId": format!("tab-{new}") }).to_string());
+    assert_eq!(ids(&window), [chat, new, other], "right after the chat, not at the end");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "the chat stays in front");
+}
+
+#[test]
+fn in_terminals_view_it_goes_after_the_chat_and_shows() {
+    let (_data, _app, mut window, chat, other) = open_chat(View::Terminals);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).map(|tab| tab.id)).expect("a tab with the chat as its opener");
+    assert_eq!(ids(&window), [chat, new, other]);
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(new), "it jumps to its tab");
+}
+
+#[test]
+fn for_is_refused_when_the_caller_does_not_take_tabs() {
+    let data = Data::temp();
+    install(&data);
+    let (_app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let quiet = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("quiet", "chat", None, window, cx));
+        w.shown.plugin_tabs.last().unwrap().id
+    });
+    let before = ids(&window);
+    let refused = open_for(&mut window, &format!("tab-{quiet}")).expect_err("a chat that takes no tabs");
+    assert!(refused.contains("doesn't take tabs"), "{refused}");
+    assert!(open_for(&mut window, "tab-9999").expect_err("no such tab").contains("It was closed"));
+    assert!(open_for(&mut window, "3").is_err(), "a terminal pane is not a tab");
+    assert_eq!(ids(&window), before, "nothing was opened");
+}
+
+#[test]
+fn a_page_that_takes_tabs_hears_the_tabs_it_opened_once_per_change() {
+    let (data, app, mut window, chat, _) = open_chat(View::Terminals);
+    let heard = |data: &Data| data.saved("chatty", "chatty-scope", "tabs");
+    window.update(|w, _, cx| w.sync_page_tabs(cx));
+    until(&app, &mut window, "the chat never heard of its tabs", |_| heard(&data).is_some());
+    assert_eq!(heard(&data).unwrap()["list"], json!([]));
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    until(&app, &mut window, "the chat never heard of the tab opened for it", |_| heard(&data).is_some_and(|heard| heard["list"].as_array().is_some_and(|list| list.len() == 1)));
+    let told = heard(&data).unwrap();
+    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe" }));
+    // Whatever else makes the window sync its pages, the chat hears nothing again until the list changes.
+    for _ in 0..3 {
+        window.update(|w, window, cx| {
+            w.sync_page_terminals(cx);
+            w.show(Active::Plugin(chat), window, cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(heard(&data).unwrap()["n"], told["n"], "the same list is not sent again");
+    window.update(|w, window, cx| {
+        let index = w.shown.plugin_tabs.iter().position(|tab| tab.id == new).unwrap();
+        w.close_plugin_tab(index, window, cx);
+        w.show(Active::Plugin(chat), window, cx);
+    });
+    until(&app, &mut window, "the chat never heard its tab closed", |_| heard(&data).is_some_and(|heard| heard["list"] == json!([])));
+    assert_eq!(heard(&data).unwrap()["n"], json!(told["n"].as_u64().unwrap() + 1));
+}
+
+#[test]
+fn a_tab_node_for_a_tab_it_did_not_open_draws_a_line() {
+    let (_data, app, mut window, chat, _) = open_chat(View::Chat);
+    let first = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 2 })), window, cx));
+        w.shown.plugin_tabs.last().unwrap().id
+    });
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened for the first chat");
+    let tab = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    // The second chat names a tab the first one opened, and one that doesn't exist.
+    window.update(|w, window, cx| {
+        let index = w.shown.plugin_tabs.iter().position(|t| t.id == first).unwrap();
+        w.close_plugin_tab(index, window, cx);
+        assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "show": tab.to_string() })), window, cx));
+    });
+    assert!(matches!(window.read(|w, _| w.shown.active), Active::Plugin(second) if second != chat), "the second chat is in front");
+    until(&app, &mut window, "the line never drew", |_| crate::ui::spot_at(&format!("opened-tab-line:{tab}")).is_some());
+    let places = window.update(|_, window, _| crate::ui::slots::shown(window.window_handle().window_id(), crate::page::TABS).len());
+    assert_eq!(places, 0, "it leaves no place for the other chat's tab");
+}
+
+#[test]
+fn a_tab_node_leaves_the_place_its_page_and_web_view_draw_in() {
+    let (data, app, mut window, chat, other) = open_chat(View::Chat);
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    let (did, _, engine) = record_engines(id);
+    engine.set(true);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    let places = || crate::ui::slots::shown(id, crate::page::TABS).into_iter().map(|(name, slot)| (name, slot.bounds)).collect::<Vec<_>>();
+    until(&app, &mut window, "the tab never got a place in the chat", |_| places().len() == 1 && data.saved("chatty", "chatty-scope", "tabs").is_some());
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    let (name, place) = places().remove(0);
+    assert_eq!(name.as_ref(), crate::page::tab_slot(new).as_ref());
+    assert!(f32::from(place.size.width) > 300.0 && f32::from(place.size.height) > 200.0, "it fills the chat's room: {place:?}");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "the chat is the front tab, so the opened tab is drawn only in it");
+    // Its page is on screen though it isn't the front tab, and its web view shows at the place the chat left.
+    assert!(window.read(|w, cx| w.plugin_tab_visible(w.shown.plugin_tabs.iter().find(|tab| tab.id == new).unwrap(), cx)));
+    assert!(!window.read(|w, cx| w.plugin_tab_visible(w.shown.plugin_tabs.iter().find(|tab| tab.id == other).unwrap(), cx)), "an unrelated tab isn't");
+    let shown = did.borrow().iter().rev().find_map(|did| match did {
+        crate::web::testing::Did::Placed(at) => Some(*at),
+        _ => None,
+    });
+    let shown = shown.flatten().expect("the web view is shown");
+    assert!(place.intersect(&shown) == shown, "the web view is inside the chat's place {place:?}: {:?}", did.borrow());
+    // Another tab in front: the docked page is not drawn, so its web view is put away.
+    window.update(|w, window, cx| w.show(Active::Plugin(other), window, cx));
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(places().is_empty());
+    assert!(matches!(did.borrow().iter().rev().find(|did| matches!(did, crate::web::testing::Did::Placed(_))), Some(crate::web::testing::Did::Placed(None))));
+}
+
+/// A dialog of the chat's own over its docked web view dims it and cuts the dialog's panel out where its engine can show
+/// through, and hides it where it can't.
+#[test]
+fn a_chats_dialog_over_a_docked_web_view_dims_or_hides_it() {
+    for chromium in [true, false] {
+        let data = Data::temp();
+        install(&data);
+        let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+        let id = window.update(|_, window, _| window.window_handle().window_id());
+        let (did, _, engine) = record_engines(id);
+        engine.set(chromium);
+        preview_on(&mut window);
+        set_view(&mut window, View::Chat);
+        let chat = window.update(|w, window, cx| {
+            assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "dialog": true })), window, cx));
+            w.shown.plugin_tabs.last().unwrap().id
+        });
+        open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+        let heard = |data: &Data| data.saved("chatty", "chatty-scope", "tabs").is_some();
+        until(&app, &mut window, "the chat never heard of its tab", |_| heard(&data));
+        for _ in 0..20 {
+            app.run_until_parked();
+            window.draw();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let did = did.borrow();
+        let over = did.iter().rev().find_map(|did| match did {
+            crate::web::testing::Did::Over(over) => Some(over.clone()),
+            _ => None,
+        });
+        let shown = did.iter().rev().find_map(|did| match did {
+            crate::web::testing::Did::Placed(at) => Some(at.is_some()),
+            _ => None,
+        });
+        if chromium {
+            let over = over.expect("told what lies over it");
+            assert!(over.dimmed && over.holes.len() == 1, "dimmed, with the dialog's panel cut out: {over:?}");
+            assert_eq!(shown, Some(true), "{did:?}");
+        } else {
+            assert_ne!(shown, Some(true), "never shown over the dialog: {did:?}");
+        }
+    }
+}
+
+/// What Wings answered the chat `chat`'s `showTab` for `tab`.
+fn show(window: &mut TestAppWindow<Workspace>, chat: usize, tab: &str) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    let tab = tab.parse().unwrap_or(u64::MAX);
+    window.update(|w, window, cx| {
+        let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
+        w.show_opened_tab("chatty", frame, tab, reply, window, cx)
+    });
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+#[test]
+fn show_tab_shows_a_tab_this_page_opened() {
+    let (_data, _app, mut window, chat, _) = open_chat(View::Chat);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "docked first");
+    show(&mut window, chat, &new.to_string()).expect("shown");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(new), "it is the front tab now");
+    assert!(!window.read(|w, cx| w.tab_docked(w.shown.plugin_tabs.iter().find(|tab| tab.id == new).unwrap(), cx)), "so it is no longer docked");
+}
+
+#[test]
+fn show_tab_refuses_a_tab_it_did_not_open() {
+    let (_data, _app, mut window, chat, other) = open_chat(View::Chat);
+    let refused = show(&mut window, chat, &other.to_string()).expect_err("a tab the chat did not open");
+    assert!(refused.contains("isn't one this page opened"), "{refused}");
+    assert!(show(&mut window, chat, "9999").is_err(), "no such tab");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "nothing was shown");
+}

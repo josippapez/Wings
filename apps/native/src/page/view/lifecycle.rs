@@ -59,6 +59,9 @@ impl PageView {
         if let (Some(runtime), Some(told)) = (&runtime, &self.terminals_told) {
             runtime.inbox().send(Message::Terminals, 0, told.clone());
         }
+        if let (Some(runtime), Some(told)) = (&runtime, &self.tabs_told) {
+            runtime.inbox().send(Message::Tabs, 0, told.clone());
+        }
         self.stopped = runtime.is_none();
         (self.runtime, self.error, self._events) = (runtime, error, events);
         self.started = Instant::now();
@@ -456,6 +459,8 @@ impl PageView {
             former_inputs: RefCell::default(),
             terminals: Vec::new(),
             terminals_told: None,
+            tabs: Vec::new(),
+            tabs_told: None,
             spin_in_layer: Cell::new(false),
             hovered_card: None,
             hover_group: RefCell::default(),

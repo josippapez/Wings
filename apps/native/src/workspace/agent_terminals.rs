@@ -978,7 +978,7 @@ impl Workspace {
         self.all_plugin_tabs()
             .filter_map(|(project, tab)| {
                 let installed = self.plugins.iter().find(|installed| installed.id == tab.plugin)?;
-                if !installed.plugin.manifest.contributes.ui.iter().any(|ui| ui == "terminals") {
+                if !installed.plugin.manifest.contributes.ui.iter().any(|ui| ui == "terminals" || ui == "tabs") {
                     return None;
                 }
                 let pids = installed.host.pids(&tab.state);
@@ -1091,6 +1091,7 @@ impl Workspace {
             };
             page.update(cx, |page, cx| page.set_terminals(panes, json, cx));
         }
+        self.sync_page_tabs(cx);
     }
 
     /// Ends a terminal a plugin tab's agent opened in its page: whether `pane` was one.

@@ -29,6 +29,12 @@ pub fn terminal(pane: &str, height: u32) -> Node {
     Node::new("Terminal").prop("pane", pane).prop("height", height)
 }
 
+/// The tab `tab` (an id from `host::on_tabs`) drawn live where the node is: its own page, at the room the node leaves (`fill`) or
+/// `height` points high (80 to 2000). A tab the page wasn't told of draws a line saying so. Needs `tabs` in `contributes.ui`.
+pub fn tab_view(tab: &str) -> Node {
+    Node::new("OpenedTab").prop("tab", tab)
+}
+
 /// A thin bar of `percent` (0 to 100) with `label` for a screen reader, in the colour of `tone`
 /// (`muted`, `info`, `success`, `warn` or `danger`) when it has one.
 pub fn meter(label: &str, percent: f64, tone: Option<&str>) -> Node {
@@ -924,6 +930,7 @@ mod tests {
         assert_eq!(props(skeleton(120, 14.0)), json!(["Skeleton", { "width": 120, "height": 14.0 }]));
         assert_eq!(props(skeleton("60%", 14.0)), json!(["Skeleton", { "width": "60%", "height": 14.0 }]));
         assert_eq!(props(terminal("7", 220)), json!(["Terminal", { "pane": "7", "height": 220 }]));
+        assert_eq!(props(tab_view("12").prop("fill", true)), json!(["OpenedTab", { "tab": "12", "fill": true }]));
         assert_eq!(props(meter("2 of 5 done", 40.0, None)), json!(["Meter", { "label": "2 of 5 done", "percent": 40.0 }]));
         assert_eq!(props(meter("Full", 100.0, Some("danger"))), json!(["Meter", { "label": "Full", "percent": 100.0, "tone": "danger" }]));
         assert_eq!(props(bar("bottom", [])), json!(["Bar", { "edge": "bottom" }]));
