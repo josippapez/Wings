@@ -1,4 +1,4 @@
-//! The card at the end of a turn that changed files ("Edited 2 files +46 −2", each file, Undo and View changes), the dialog
+//! The card at the end of a turn that changed files (one row: "Changed 2 files +46 −2", Undo and Review), the dialog
 //! Undo asks first with, and Claude's replies with file references as links (`file_links.rs`). The numbers and the patch
 //! are in `edits.rs`.
 
@@ -10,7 +10,7 @@ use wings_plugin::{
     format::plural,
     markdown::{Block, markdown, parse_blocks, parse_inline, Span},
     task,
-    ui::{self, Node, card, dialog as panel, list_button, muted, notice, row, stack, text},
+    ui::{self, Node, card, dialog as panel, muted, notice, row, stack, text},
 };
 
 use crate::{
@@ -22,49 +22,34 @@ use crate::{
 };
 
 const WIDTH: u32 = 520;
-/// The most files the card and the dialog list by name.
+/// The most files the dialog lists by name.
 const FILES_SHOWN: usize = 8;
 
-/// The card for a turn: its files, and what to do with them. `from` is the position of your message that began the turn
-/// and `end` where it ends.
+/// The card for a turn: one row, "Changed 2 files +18 −6", with Undo and Review at its right. The files themselves are in the
+/// Changes pane that Review opens. `from` is the position of your message that began the turn and `end` where it ends.
 pub fn card_of(c: &Chat, from: usize, end: usize, turn: &Turn) -> Node {
     let uuid = c.session.prompts.iter().find(|prompt| prompt.at == from).map(|prompt| prompt.uuid.clone());
     let undone = uuid.as_deref().is_some_and(|uuid| c.session.edits.is_undone(uuid));
-    let head = row()
-        .prop("gap", "s")
-        .prop("align", "baseline")
-        .child(text(format!("Edited {}", plural(turn.files.len(), "file"))).prop("size", "small").prop("weight", "medium").prop("grow", true))
-        .child(counts(turn.added, turn.removed));
-    let files = turn.files.iter().take(FILES_SHOWN).map(|file| {
-        let shown = relative(&c.cwd, &file.path);
-        let (dir, name) = shown.rsplit_once('/').map_or(("", shown), |(dir, name)| (dir, name));
-        let name_line = row()
-            .prop("gap", "none")
-            .prop("align", "baseline")
-            .prop("grow", true)
-            .maybe((!dir.is_empty()).then(|| muted(format!("{dir}/")).prop("size", "small").prop("truncate", true)))
-            .child(text(name).prop("size", "small").prop("weight", "medium").prop("truncate", true).prop("shrink", "last"));
-        let line = row().prop("grow", true).prop("gap", "s").prop("align", "baseline").child(name_line).child(counts(file.added, file.removed));
-        let shown = shown.to_owned();
-        list_button([line], move || crate::pane::open_changes(Some(&shown))).key(file.path.as_str()).prop("title", file.path.as_str())
-    });
-    let more = (turn.files.len() > FILES_SHOWN).then(|| crate::view::inset(muted(format!("{} more", plural(turn.files.len() - FILES_SHOWN, "file"))).prop("size", "small")));
     let waits = fork_view::busy(c).is_some();
     let undo = match (&uuid, undone) {
         (_, true) => Some(muted("Undone").prop("size", "small")),
         (Some(uuid), false) => {
             let uuid = uuid.clone();
-            Some(ui::button("Undo", "outline", false, move || ask_undo(&uuid, from, end)).prop("size", "sm").prop("disabled", waits))
+            let face = row().prop("gap", "xs").prop("align", "center").child(ui::icon(24, 2.0, &crate::pane::UNDO).prop("size", 14)).child(text("Undo"));
+            Some(ui::button("", "ghost", false, move || ask_undo(&uuid, from, end)).prop("size", "sm").prop("label", "Undo").prop("disabled", waits).child(face))
         }
         (None, false) => None,
     };
-    let actions = row()
+    let line = row()
         .prop("gap", "s")
-        .prop("wrap", true)
         .prop("align", "center")
+        .child(ui::icon(24, 2.0, &crate::pane::DIFF).prop("size", 16).prop("tone", "muted"))
+        .child(text(format!("Changed {}", plural(turn.files.len(), "file"))).prop("weight", "strong"))
+        .child(counts(turn.added, turn.removed))
+        .child(stack().prop("grow", true))
         .maybe(undo)
-        .child(ui::button("Review", "outline", false, || crate::pane::open_changes(None)).prop("size", "sm"));
-    card().child(stack().prop("gap", "s").child(crate::view::inset(head)).child(stack().prop("gap", "xs").children(files).maybe(more)).child(actions)).key(format!("edits-{from}"))
+        .child(ui::button("Review", "secondary", false, || crate::pane::open_changes(None)).prop("size", "sm"));
+    card().child(line).key(format!("edits-{from}"))
 }
 
 pub(crate) fn counts(added: usize, removed: usize) -> Node {

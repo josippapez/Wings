@@ -184,11 +184,8 @@ pub struct Chat {
     pub usage_open: bool,
     /// Your choice for every chat of how wide the conversation's column is (`prefs::chat_width`): `view::Width`.
     pub chat_width: String,
-    /// Your choice for every chat of drawing the Mentioned and Subagents sections in a panel left of the conversation
-    /// (`prefs::mentions_place`) where the tab has room for it.
-    pub mentions_left: bool,
-    /// Whether the tab has room for that left panel, as the page's outer split says: None until it has measured.
-    pub left_wide: Option<bool>,
+    /// Whether the header's ring shows the usage numbers beside it (`prefs::usage_in_ring`).
+    pub usage_in_ring: bool,
     /// The background agent a message is being written to, by its id, and the message.
     pub message_to: Option<(String, String)>,
     /// The viewers this chat opened for a review of what Claude changed, by id: their comments are this chat's.
@@ -318,8 +315,7 @@ thread_local! {
         pane_narrow: None,
         usage_open: false,
         chat_width: "reading".to_owned(),
-        mentions_left: false,
-        left_wide: None,
+        usage_in_ring: false,
         message_to: None,
         reviewing: Vec::new(),
         counting: false,
@@ -449,10 +445,10 @@ pub fn start() {
         c.login_hidden = prefs::login_hidden().get();
         c.side_in_wings = prefs::in_sidebar(&prefs::session_panel().get());
         c.chat_width = prefs::chat_width().get();
-        c.mentions_left = prefs::mentions_place().get() == "left";
+        c.usage_in_ring = prefs::usage_in_ring().get();
     });
+    prefs::usage_in_ring().on_change(|on| with(|c| c.usage_in_ring = *on));
     prefs::chat_width().on_change(|width| with(|c| c.chat_width = width.clone()));
-    prefs::mentions_place().on_change(|place| with(|c| c.mentions_left = place == "left"));
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
     prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));
     prefs::side_rail().on_change(|rail| with(|c| c.side_rail = *rail));
@@ -2115,8 +2111,8 @@ pub(crate) fn session_panel_moved(place: &str) {
     }
 }
 
-/// The page's split says whether the tab is narrower than `view::SIDE_BELOW`, so the side panel covers the conversation,
-/// and whether it has room to set the conversation in beside the panel (`inset`, only while it asked).
+/// The page's outer split says whether the page is narrower than `view::HEAD_FULL`, so the header and the composer's buttons
+/// keep to icons, and whether it has room to set the conversation in beside the panel (`inset`, only while it asked).
 pub fn set_narrow(narrow: bool, inset: bool) {
     with(|c| {
         c.narrow = Some(narrow);
@@ -2124,10 +2120,6 @@ pub fn set_narrow(narrow: bool, inset: bool) {
     });
 }
 
-/// The outer split says whether the tab is too narrow for the left panel (`view::left_below`).
-pub fn set_left_narrow(narrow: bool) {
-    with(|c| c.left_wide = Some(!narrow));
-}
 
 /// The docked column's edge was let go at `width` points: the tab keeps it for its next start.
 pub fn set_dock_width(width: u32) {

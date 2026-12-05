@@ -39,10 +39,12 @@ fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
     let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
     let offered = drawn(serde_json::json!({ "permission_suggestions": rules, "decision_reason": "Runs a nested command", "decision_reason_type": "safetyCheck" }));
     assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-enter\"").count(), 1, "{offered}");
-    // The card's own edge is always warm; the caution's text is warm too.
-    assert!(offered.matches("\"tone\":\"warn\"").count() == 2 && offered.contains("Runs a nested command"), "{offered}");
+    // Always allow is a row of the menu on Allow's chevron, and Don't allow and Allow are the buttons.
+    assert!(offered.contains("\"text\":\"Always allow\"") && offered.contains("Don't allow") && offered.contains("\"text\":\"Allow\""), "{offered}");
+    // The card's own edge is always warm, its dot too; the caution's text is warm as well.
+    assert!(offered.matches("\"tone\":\"warn\"").count() == 3 && offered.contains("Runs a nested command"), "{offered}");
     let once = drawn(serde_json::json!({ "decision_reason": "Not allowed yet" }));
-    assert!(!once.contains("shortcut") && once.matches("\"tone\":\"warn\"").count() == 1, "{once}");
+    assert!(!once.contains("shortcut") && !once.contains("Always allow") && once.matches("\"tone\":\"warn\"").count() == 2, "{once}");
 }
 
 /// Code in your message and in Claude's question shows as code, where it was plain text before.
@@ -896,7 +898,7 @@ fn the_model_menu_lists_each_model_once_and_the_efforts_the_chosen_one_takes_in_
     let values: Vec<&str> = menu.iter().map(|row| row["value"].as_str().unwrap()).collect();
     // One row for each model, then one Effort row holding the levels: with no effort known yet High, recommended by no one.
     assert_eq!(values, ["heading:model", "model:opus", "model:haiku", "effort:open"]);
-    assert_eq!(label, "Opus 5.5 · High");
+    assert_eq!(label, "Opus 5.5", "the button says the model; the effort is the menu's Effort row");
     assert_eq!((menu[1]["checked"].clone(), menu[2]["checked"].clone()), (true.into(), false.into()));
     assert_eq!((menu[1]["detail"].as_str(), menu[2].get("detail")), (Some("Most capable"), None));
     assert_eq!((menu[3]["trailing"].as_str(), menu[3].get("pill")), (Some("High"), None));
@@ -904,14 +906,14 @@ fn the_model_menu_lists_each_model_once_and_the_efforts_the_chosen_one_takes_in_
     session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::SETTINGS,
         "response": { "effective": {}, "applied": { "model": "claude-opus-5-5", "effort": "medium" } } } }));
     let (menu, label) = model_menu(&session);
-    assert_eq!(label, "Opus 5.5 · Medium");
+    assert_eq!(label, "Opus 5.5", "the effort stays in the menu's Effort row, not on the button");
     let effort = &menu[3];
     assert_eq!((effort["trailing"].as_str(), effort["pill"].as_str()), (Some("Medium"), Some("Recommended")));
     let levels: Vec<(&str, &str, bool)> = effort["options"].as_array().unwrap().iter().map(|row| (row["value"].as_str().unwrap(), row["label"].as_str().unwrap(), row["checked"].as_bool().unwrap())).collect();
     assert_eq!(levels, [("effort:medium", "Medium", true), ("effort:high", "High", false), ("effort:xhigh", "Extra high", false)]);
     session.effort = Some("xhigh".into());
     let (menu, label) = model_menu(&session);
-    assert_eq!(label, "Opus 5.5 · Extra high");
+    assert_eq!(label, "Opus 5.5");
     assert_eq!((menu[3]["trailing"].as_str(), menu[3].get("pill")), (Some("Extra high"), None), "no pill off the recommended level");
     // The levels follow the model: a model without any has no Effort group.
     session.model = Some("haiku".into());
@@ -1063,13 +1065,15 @@ fn measure_a_rail_click_on_a_far_prompt() {
 }
 
 #[test]
-fn the_header_has_three_groups_and_a_narrow_one_folds_search_and_remote_control_into_its_menu() {
+fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_rows_of_the_menu() {
     use wings_plugin::ui::tree_json;
     let (wide, tight) = chat::with(|c| {
         c.state = State::Running;
         c.session.id = Some("s1".into());
         c.session.working = false;
         c.side_in_wings = false;
+        c.folder = "wings".into();
+        c.branch = Some("fix/discount-cents".into());
         c.narrow = Some(false);
         let wide = tree_json(header(c)).to_string();
         c.narrow = Some(true);
@@ -1078,22 +1082,58 @@ fn the_header_has_three_groups_and_a_narrow_one_folds_search_and_remote_control_
         (wide, tight)
     });
     for (name, drawn) in [("wide", &wide), ("narrow", &tight)] {
-        for row in ["Rename session", "Fork session", "Chat settings"] {
+        // The folder and branch are muted text beside the title.
+        assert!(drawn.contains("wings · fix/discount-cents"), "{name}: the place is in the header");
+        // What was a button of the header is a row of the menu, in every width.
+        for row in ["New chat", "Past sessions", "Search", "Remote Control", "Switch branch", "Rename session", "Fork session", "Chat settings", "Normal view", "Thinking view", "Verbose view"] {
             assert!(drawn.contains(&format!("\"text\":\"{row}\"")), "{name}: {row} is a row of the menu");
         }
-        for button in ["Past sessions", "New chat"] {
-            assert!(drawn.contains(&format!("\"label\":\"{button}\"")), "{name}: {button} is a button in the bar");
+        for button in ["Past sessions", "New chat", "Search", "Remote Control", "View mode"] {
+            assert!(!drawn.contains(&format!("\"label\":\"{button}\"")), "{name}: {button} is no button of the header");
         }
-        assert!(!drawn.contains("\"text\":\"Past sessions\""), "{name}: Past sessions isn't in the menu as well");
-        assert!(drawn.contains("\"label\":\"View mode\"") && drawn.contains("\"text\":\"Verbose\""), "{name}: the mode is a menu of three");
         assert_eq!(drawn.matches("\"shortcut\":\"ctrl-o\"").count(), 1, "{name}: Ctrl+O is on one row");
-        for keys in ["cmd-shift-f", "cmd-y"] {
+        for keys in ["cmd-shift-f", "cmd-y", "cmd-shift-n"] {
             assert_eq!(drawn.matches(&format!("\"shortcut\":\"{keys}\"")).count(), 1, "{name}: {keys} is on one control");
         }
         assert!(!drawn.contains("\"label\":\"Rename\"") && !drawn.contains("\"label\":\"Fork\""), "{name}: no icon buttons for them");
     }
-    assert!(wide.contains("\"label\":\"Search\"") && wide.contains("\"label\":\"Remote Control\"") && !wide.contains("\"text\":\"Search\""));
-    assert!(!tight.contains("\"label\":\"Search\"") && !tight.contains("\"label\":\"Remote Control\"") && tight.contains("\"text\":\"Search\"") && tight.contains("\"text\":\"Remote Control\""));
+}
+
+/// The shortcuts that sat on header buttons keep working with the buttons gone: Wings clicks the first control of the page
+/// whose `shortcut` matches, a row of a menu included, so each key must be on one control whose click does what the button did.
+#[test]
+fn the_shortcuts_of_the_moved_header_buttons_still_run_their_actions_from_the_menu() {
+    use std::{cell::RefCell, rc::Rc};
+    let calls = Rc::new(RefCell::new(Vec::<String>::new()));
+    let kept = calls.clone();
+    wings_plugin::host::testing::answer(move |method, _| {
+        kept.borrow_mut().push(method.to_owned());
+        Ok(serde_json::Value::Null)
+    });
+    let (tree, handlers) = chat::with(|c| {
+        c.state = State::Running;
+        c.session.id = Some("s1".into());
+        c.session.working = false;
+        c.side_in_wings = false;
+        wings_plugin::ui::export(vec![header(c)])
+    });
+    let by_key = |keys: &str| {
+        find_node(&tree[0], &|n| n["props"]["shortcut"] == keys).unwrap_or_else(|| panic!("{keys} is on no control of the header: {tree}"))
+    };
+    // Search: the bar opens.
+    chat::with(|c| c.search.open = false);
+    let search = by_key("cmd-shift-f");
+    assert!(handlers.call(search["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    assert!(chat::with(|c| c.search.open), "the search shortcut opens the bar from its row");
+    chat::with(|c| c.search.open = false);
+    // Past sessions asks Wings for its sheet; New chat starts one.
+    let past = by_key("cmd-y");
+    assert!(handlers.call(past["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    wings_plugin::task::block_on(async {});
+    assert!(calls.borrow().iter().any(|method| method == "openHistory"), "{:?}", calls.borrow());
+    let new = by_key("cmd-shift-n");
+    assert_eq!(new["type"], "Button");
+    assert!(new["props"]["onClick"].is_string(), "the New chat row has its click");
 }
 
 #[test]
@@ -1239,58 +1279,11 @@ fn only_the_answer_of_a_turn_has_its_copy_button() {
     });
 }
 
-#[test]
-fn the_left_panel_needs_its_own_width_the_column_and_the_right_panel_where_that_is_open() {
-    assert_eq!(left_below(Width::Reading, true), 352 + 776 + 352, "a 1480-point tab holds the three");
-    assert_eq!(left_below(Width::Reading, false), 352 + 776);
-    assert_eq!(left_below(Width::Wide, true), 352 + 1016 + 352);
-    assert_eq!(left_below(Width::Full, true), 352 + 480 + 340);
-}
-
 fn find_node(node: &serde_json::Value, found: &dyn Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
     if found(node) {
         return Some(node.clone());
     }
     node["children"].as_array()?.iter().find_map(|child| find_node(child, found))
-}
-
-#[test]
-fn mentions_and_subagents_move_to_a_left_panel_in_a_tab_with_room_and_back_into_the_session_panel_without() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = None;
-        c.session.items = vec![Item::User("go".into())];
-        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_7", "name": "Agent", "input": { "description": "scan the repo", "prompt": "scan" } }] } }));
-        let side = |c: &Chat| side_sections_of(c, false, left_docked(c)).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        let left = |c: &Chat| wings_plugin::ui::tree_json(Node::new("Slot").children(left_panel(c))).to_string();
-        // The default: in the session panel, and no left split at all.
-        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"));
-        assert!(find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).is_none());
-        // Picked, but the tab hasn't been measured, or is too narrow: nothing moves, and the split is there for the message box's place.
-        c.mentions_left = true;
-        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"));
-        let split = find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).expect("the left split");
-        assert_eq!(split["props"]["collapseBelow"], 352 + 776, "the pane takes no room from the left panel's");
-        c.left_wide = Some(false);
-        assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"), "too narrow: no content is lost");
-        // With room, the sections are in the left panel and not in the right one.
-        c.left_wide = Some(true);
-        assert!(!side(c).contains("Subagents") && left(c).contains("scan the repo"));
-        // Without anything for the left panel, the right one keeps its sections and the left has nothing to reserve room for.
-        c.session.items = vec![Item::User("go".into())];
-        assert!(!left_docked(c) && left(c) == wings_plugin::ui::tree_json(Node::new("Slot")).to_string());
-        // The panel in Wings' sidebar lists everything itself: the setting does nothing there.
-        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "prompt": "scan" } }] } }));
-        assert!(left_docked(c));
-        c.side_in_wings = true;
-        assert!(!left_docked(c));
-        assert!(wings_plugin::ui::tree_json(chat_page(c)).to_string().matches("\"defaultSize\":352").count() == 0);
-        c.mentions_left = false;
-        c.left_wide = None;
-        c.side_in_wings = false;
-    });
 }
 
 /// Times what a streamed delta costs the page of a long session. `--ignored --nocapture` prints it.
@@ -1474,7 +1467,7 @@ fn a_click_on_the_line_opens_the_notices_as_they_are_drawn_alone() {
 /// The header's pane buttons, the docked pane and the account ring, driven as Wings does: through the page's handlers.
 mod panes {
     use serde_json::{Value, json};
-    use wings_plugin::host::AccountChoice;
+    use wings_plugin::{host::AccountChoice, ui::tree_json};
 
     use super::*;
     use crate::{pane::{self, Pane}, session::{Progress, Todo}};
@@ -1586,7 +1579,8 @@ mod panes {
         crate::pane::open_changes(None);
         assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
         let page = chat::with(|c| page_text(c));
-        assert!(page.contains("1 file ·") && page.contains("Keep"), "the pane has its footer: {page}");
+        // Keep only closed the pane, which its close button does: the footer has the counts and no Keep.
+        assert!(page.contains("1 file ·") && !page.contains("Keep"), "the pane has its footer: {page}");
     }
 
     #[test]
@@ -1633,9 +1627,266 @@ mod panes {
         }
     }
 
+    fn ring_text() -> String {
+        let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        find(&tree[0], "Account and limits").expect("the ring").to_string()
+    }
+
+    fn ring_numbers_scene(on: bool, narrow: bool) {
+        reset();
+        chat::with(|c| {
+            c.accounts = vec![account(None, "me@work.test", true)];
+            c.session.context = Some((34_000, 100_000));
+            c.session.limits = vec![("5h", 12, Some(1_000_000.0)), ("7d", 61, Some(1_000_000.0))];
+            c.usage_in_ring = on;
+            c.narrow = narrow.then_some(true);
+        });
+    }
+
+    fn ring_numbers_end() {
+        let _ = crate::prefs::usage_in_ring().set(false);
+        chat::with(|c| (c.usage_in_ring, c.narrow) = (false, None));
+    }
+
+    #[test]
+    fn the_ring_shows_no_numbers_until_the_setting_is_on() {
+        ring_numbers_scene(false, false);
+        let ring = ring_text();
+        assert!(!ring.contains("5h 12%") && !ring.contains("wk 61%") && !ring.contains("\"Text\""), "{ring}");
+        assert!(ring.contains("icon-sm"), "{ring}");
+        ring_numbers_end();
+    }
+
+    #[test]
+    fn the_ring_shows_the_chat_and_both_limits_when_on() {
+        ring_numbers_scene(true, false);
+        let ring = ring_text();
+        assert!(ring.contains("34% · 5h 12% · wk 61%"), "{ring}");
+        assert!(!ring.contains("icon-sm"), "{ring}");
+        ring_numbers_end();
+    }
+
+    #[test]
+    fn a_tight_header_shows_only_the_chats_percent() {
+        ring_numbers_scene(true, true);
+        let ring = ring_text();
+        assert!(ring.contains("34%") && !ring.contains("5h 12%") && !ring.contains("wk"), "{ring}");
+        ring_numbers_end();
+    }
+
+    #[test]
+    fn the_popover_switch_turns_the_numbers_on() {
+        ring_numbers_scene(false, false);
+        let _ = crate::prefs::usage_in_ring().set(false);
+        click("Account and limits");
+        fn switch(node: &Value) -> Option<&Value> {
+            if node["type"] == "Checkbox" && node["props"]["label"] == "Show numbers in the top row" {
+                return Some(node);
+            }
+            node["children"].as_array()?.iter().find_map(switch)
+        }
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let id = switch(&tree[0]).expect("the switch")["props"]["onChange"].as_str().expect("a handler").to_owned();
+        let listened = std::rc::Rc::new(std::cell::Cell::new(None));
+        let heard = listened.clone();
+        crate::prefs::usage_in_ring().on_change(move |on| heard.set(Some(*on)));
+        assert!(handlers.call(&id, &json!({ "checked": true })));
+        assert_eq!(listened.get(), Some(true), "the switch writes the setting");
+        ring_numbers_end();
+    }
+
     #[test]
     fn the_ring_is_not_there_with_no_account_and_no_number() {
         reset();
         assert!(!has("Account and limits"));
     }
+
+    fn helper(id: &str, summary: &str, done: bool) -> Item {
+        let output = done.then(|| ("Async agent launched successfully. (This tool result is internal metadata)".to_owned(), false));
+        Item::Tool(crate::session::Tool { id: id.into(), name: "Agent".into(), summary: summary.into(), output, detail: Detail::Plain, input: Default::default(), images: Vec::new() })
+    }
+
+    #[test]
+    fn the_helpers_button_says_how_many_run_and_the_pane_lists_those_first_then_the_newest() {
+        reset();
+        chat::with(|c| {
+            c.session.items.extend([helper("a1", "Oldest done", true), helper("a2", "First running", false), helper("a3", "Newest done", true), helper("a4", "Second running", false)])
+        });
+        let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
+        assert!(face.contains("2 running"), "the button says how many run: {face}");
+        assert!(face.contains("working"), "with a working dot: {face}");
+        click("Helpers");
+        let page = chat::with(|c| page_text(c));
+        let at = |name: &str| page.find(name).unwrap_or_else(|| panic!("{name} is listed: {page}"));
+        assert!(at("Second running") < at("First running"), "the newest running first");
+        assert!(at("First running") < at("Newest done"), "running before done");
+        assert!(at("Newest done") < at("Oldest done"), "then the newest done");
+        assert!(page.contains("2 running · 2 done"), "{page}");
+        // A row each: no result (a background helper's is only Claude Code's receipt) and no button per helper.
+        assert!(!page.contains("Async agent launched") && !page.contains("Open its chat"), "{page}");
+    }
+
+    #[test]
+    fn once_every_helper_is_done_the_button_says_how_many_there_were() {
+        reset();
+        chat::with(|c| c.session.items.extend([helper("a1", "One", true), helper("a2", "Two", true)]));
+        let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
+        assert!(face.contains("2 helpers") && !face.contains("running"), "{face}");
+    }
+
+    #[test]
+    fn a_blocked_call_gets_a_top_row_button_whose_pane_allows_it() {
+        reset();
+        chat::with(|c| {
+            c.session.blocked.push(crate::blocked::Blocked {
+                tool_id: "b1".into(),
+                notice: "Auto mode blocked this command".into(),
+                summary: "git push origin main".into(),
+                approval: "I meant it".into(),
+                allowed: None,
+                dismissed: false,
+                at: 1,
+                subagent: None,
+                rule: None,
+                refused: None,
+            })
+        });
+        let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
+        assert!(face.contains("1 blocked"), "{face}");
+        click("Blocked");
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Blocked));
+        let page = chat::with(|c| page_text(c));
+        assert!(page.contains("git push origin main") && page.contains("Allow and retry"), "{page}");
+        // Dismissed, nothing waits and the button goes.
+        chat::with(|c| c.session.blocked[0].dismissed = true);
+        assert!(!has("Blocked"));
+    }
+
+    #[test]
+    fn the_pane_docks_with_no_line_beside_its_card() {
+        reset();
+        with_todos();
+        click("Tasks");
+        let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["minRest"] == crate::pane::CHAT_LEAST).expect("the pane's split");
+        assert_eq!(split["props"]["dock"], true);
+        assert_eq!(split["props"]["hairline"], false, "the pane is a card with its own edge");
+    }
+
+    #[test]
+    fn a_page_too_narrow_for_the_headers_words_keeps_it_to_icons_and_counts() {
+        reset();
+        with_todos();
+        with_helper();
+        chat::with(|c| c.narrow = None);
+        let header_text = || chat::with(|c| tree_json(header(c)).to_string());
+        assert!(header_text().contains("1 helper"), "{}", header_text());
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["collapseBelow"] == crate::view::HEAD_FULL).expect("a split that measures the page");
+        assert_eq!(split["props"]["pinned"], true, "the usage card still opens in a narrow page");
+        assert!(handlers.call(split["props"]["onNarrow"].as_str().expect("its handler"), &json!({ "narrow": true })));
+        let tight = header_text();
+        chat::with(|c| c.narrow = None);
+        let said = |words: &str| tight.contains(&format!("\"text\":\"{words}\""));
+        assert!(!said("1 helper") && !said("2 of 3"), "icons and counts: {tight}");
+        assert!(said("2/3") && said("1"), "{tight}");
+    }
+}
+
+/// A turn that changed files ends with one row: "Changed 2 files +4 −1", Undo and Review at its right, and under it one footer
+/// row with Copy, Bookmark and how long Claude worked. The file list is the Changes pane's.
+#[test]
+fn a_turn_ends_with_a_one_row_changes_card_and_one_footer_row_under_it() {
+    use crate::{session::Prompt, spend::Spend};
+    let edit = |path: &str| {
+        let result = serde_json::json!({ "filePath": path, "oldString": "a", "newString": "b\nc", "originalFile": "a\n",
+            "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2, "lines": ["-a", "+b", "+c"] }], "userModified": false, "replaceAll": false });
+        serde_json::json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "e1", "content": "updated" }] }, "tool_use_result": result })
+    };
+    let (card, foot, drawn) = chat::with(|c| {
+        c.session = Session::default();
+        c.cwd = "/work/shop".into();
+        c.session.items = vec![Item::User("go".into()), Item::Text("Rounded once.".into()), Item::Worked(72_000, Spend::default())];
+        c.session.prompts.push(Prompt { at: 0, uuid: "m1".into(), parent: None });
+        c.session.edits.heard(&edit("/work/shop/src/cart.ts"), 1);
+        c.session.edits.heard(&edit("/work/shop/src/discount.ts"), 1);
+        c.session.working = false;
+        let (_, block) = block_before(c, 3, 0);
+        let block = block.expect("the turn's last block");
+        let (card, foot) = (block.node, block.edited.expect("the footer follows the card"));
+        let (tree, handlers) = wings_plugin::ui::export(vec![card]);
+        let foot = wings_plugin::ui::tree_json(foot).to_string();
+        (tree, foot, handlers)
+    });
+    let shown = card.to_string();
+    assert!(shown.contains("Changed 2 files") && shown.contains("\"text\":\"Review\"") && shown.contains("\"label\":\"Undo\""), "{shown}");
+    assert!(!shown.contains("cart.ts") && !shown.contains("Worked for"), "no file list, and the footer is not in the card: {shown}");
+    // The footer: Copy and Bookmark for the answer, then the time, in one row.
+    assert!(foot.contains("Copy this reply") && foot.contains("Worked for 1m 12s"), "{foot}");
+    // Under the reply there is no Copy row of its own now.
+    let reply = chat::with(|c| wings_plugin::ui::tree_json(crate::status_view::reply(1, "Rounded once.", c)).to_string());
+    assert!(!reply.contains("Copy this reply"), "{reply}");
+    // Undo asks first; Review opens the Changes pane.
+    let click = |find: &dyn Fn(&serde_json::Value) -> bool| {
+        let node = find_node(&card[0], find).expect("the button");
+        assert!(drawn.call(node["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    };
+    click(&|n| n["type"] == "Button" && n["props"]["label"] == "Undo");
+    assert!(chat::with(|c| c.session.edits.undo.is_some()), "Undo opens its question and writes nothing");
+    click(&|n| n["type"] == "Button" && n["children"][0]["text"] == "Review");
+    assert_eq!(chat::with(|c| c.pane), Some(crate::pane::Pane::Changes));
+    chat::with(|c| c.pane = None);
+}
+
+/// The message box: "Reply to Claude…" once the chat has messages, a plus to attach, and the model alone on its button (its
+/// effort is a row of the menu).
+#[test]
+fn the_message_box_asks_for_a_reply_once_there_are_messages_and_has_a_plus_to_attach() {
+    let (empty, replied) = chat::with(|c| {
+        c.session = Session::default();
+        c.state = State::Running;
+        let empty = wings_plugin::ui::tree_json(composer(c)).to_string();
+        c.session.items = vec![Item::User("go".into())];
+        let replied = wings_plugin::ui::tree_json(composer(c)).to_string();
+        (empty, replied)
+    });
+    assert!(empty.contains("Ask anything. @ files, / commands") && !empty.contains("Reply to Claude"), "{empty}");
+    assert!(replied.contains("Reply to Claude…") && !replied.contains("Ask anything"), "{replied}");
+    assert!(replied.contains("\"label\":\"Attach images\"") && replied.contains("M5 12h14"), "the attach button is a plain plus, not a filled paperclip chip");
+    assert!(!replied.contains("Switch branch"), "the branch is in the header, not the message box");
+}
+
+/// A run of calls is a row of the board's shape: a check in a circle (green once done), what they did, how long, and a chevron
+/// at the end; the row is the button that opens it.
+#[test]
+fn a_run_of_calls_is_a_summary_row_with_a_check_its_duration_and_a_trailing_chevron() {
+    let tools = [call("a", "Bash", Detail::Command("ls".into()), "one"), call("b", "Read", Detail::Read(None), "x")];
+    let refs: Vec<&Tool> = tools.iter().collect();
+    let node = chat::with(|c| {
+        c.open_steps.clear();
+        c.session.ran.insert("a".into(), 20_000);
+        c.session.ran.insert("b".into(), 4_000);
+        steps(0, &refs, c)
+    });
+    let (tree, handlers) = wings_plugin::ui::export(vec![node]);
+    let shown = tree.to_string();
+    assert!(shown.contains("Ran 1 command · Read 1 file") && shown.contains("· 24s"), "{shown}");
+    assert!(shown.contains("\"tone\":\"success\"") && shown.contains("m9 18 6-6-6-6"), "a green check, and a chevron pointing right while shut: {shown}");
+    assert!(!shown.contains("\"type\":\"Disclosure\""), "no leading chevron of a Disclosure: {shown}");
+    let head = find_node(&tree[0], &|n| n["type"] == "ListButton").expect("the row");
+    assert!(handlers.call(head["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    assert!(chat::with(|c| c.open_steps.contains(&0)), "a click opens it");
+    chat::with(|c| c.open_steps.clear());
+}
+
+#[test]
+fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
+    let ask = |tool: &str, input: serde_json::Value| Ask { request: "r1".into(), tool: tool.into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let edit = ask("Edit", serde_json::json!({ "file_path": "/repo/src/checkout.ts" }));
+    assert_eq!(ask_title(&edit, "/repo"), "Claude wants to edit src/checkout.ts");
+    // A command's title is never Claude's description of it.
+    let bash = ask("Bash", serde_json::json!({ "command": "git push --force", "description": "Save your work" }));
+    assert_eq!(ask_title(&bash, "/repo"), "Claude wants to run a command");
+    let outside = ask("Write", serde_json::json!({ "file_path": "/etc/hosts" }));
+    assert_eq!(ask_title(&outside, "/repo"), "Claude wants to write /etc/hosts");
 }

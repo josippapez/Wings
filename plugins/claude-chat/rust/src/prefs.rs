@@ -292,17 +292,10 @@ pub fn chat_width() -> Setting<String> {
     Setting::new(CHAT_WIDTH, "reading".to_owned(), chat_width_of, |width| json!(width))
 }
 
-/// Where the session panel's Mentioned and Subagents sections are drawn, in every chat: in the panel on the right with the
-/// rest, or in a panel left of the conversation while the tab has room for both (`view::left_docked`).
-pub const MENTIONS_PLACE: &str = "mentions-place";
-pub const MENTIONS_PLACES: [(&str, &str); 2] = [("panel", "In the session panel"), ("left", "Left of the chat")];
 
-fn mentions_place_of(stored: &Value) -> Option<String> {
-    stored.as_str().filter(|place| MENTIONS_PLACES.iter().any(|(value, _)| value == place)).map(str::to_owned)
-}
-
-pub fn mentions_place() -> Setting<String> {
-    Setting::new(MENTIONS_PLACE, "panel".to_owned(), mentions_place_of, |place| json!(place))
+/// The header's ring shows the usage numbers beside it: this chat's context and the 5-hour and weekly limits.
+pub fn usage_in_ring() -> Setting<bool> {
+    Setting::boolean("usage-in-ring", false)
 }
 
 fn background_of(stored: &Value) -> Option<String> {
@@ -503,13 +496,10 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_is_as_wide_as_for_reading_and_mentions_stay_in_the_panel_unless_you_picked_otherwise() {
+    fn the_chat_is_as_wide_as_for_reading_unless_you_picked_otherwise() {
         assert_eq!(chat_width().get(), "reading");
         assert_eq!(chat_width_of(&json!("full")).as_deref(), Some("full"));
         assert_eq!(chat_width_of(&json!("huge")), None);
-        assert_eq!(mentions_place().get(), "panel");
-        assert_eq!(mentions_place_of(&json!("left")).as_deref(), Some("left"));
-        assert_eq!(mentions_place_of(&json!("right")), None);
     }
 
     #[test]

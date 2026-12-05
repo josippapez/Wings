@@ -398,9 +398,9 @@ fn appearance() -> Node {
                         chips("Chat width", &prefs::CHAT_WIDTHS, &prefs::chat_width().get(), |width| drop(prefs::chat_width().set(width.to_owned()))),
                     ),
                     setting(
-                        "Mentions and subagents",
-                        "Where a chat lists the issues and pull requests it mentions and its subagents. Left of the chat shows them in a panel beside the conversation while the tab is wide enough for it, the conversation and the session panel; in a narrower tab, or with the session panel in Wings' sidebar, they stay in the session panel.",
-                        chips("Mentions and subagents", &prefs::MENTIONS_PLACES, &prefs::mentions_place().get(), |place| drop(prefs::mentions_place().set(place.to_owned()))),
+                        "Usage in the top row",
+                        "Show this chat's context use and the 5-hour and weekly limits as numbers beside the account ring.",
+                        chips("Usage in the top row", &[("off", "Off"), ("on", "On")], if prefs::usage_in_ring().get() { "on" } else { "off" }, |shown| drop(prefs::usage_in_ring().set(shown == "on"))),
                     ),
                     setting(
                         "Diff layout",

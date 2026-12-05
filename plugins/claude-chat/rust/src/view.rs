@@ -31,11 +31,9 @@ pub(crate) const SEND: &str = "M7 12V2M2.5 6.5 7 2l4.5 4.5";
 const DOWN: &str = "M7 2v10M2.5 7.5 7 12l4.5-4.5";
 const STOP: &str = "M3.5 3.5h7v7h-7z";
 const CLOSE: &str = "M3.5 3.5l7 7M10.5 3.5l-7 7";
-/// A paperclip, in the same box.
-const ATTACH: &str = "M12.5 6.45 7.15 11.8a3.5 3.5 0 0 1-4.95-4.95l5-5a2.33 2.33 0 0 1 3.3 3.3l-5 5a1.17 1.17 0 0 1-1.65-1.65l4.95-4.95";
 
 /// The conversation's column, as wide as a page meant for reading.
-pub(crate) const COLUMN: u32 = 760;
+pub(crate) const COLUMN: u32 = 700;
 /// The column of the Wide choice, and the width the Full choice asks for: more than any tab holds, so the column is as wide as
 /// the room the panels leave (the app keeps its margins and the panel clear). The prompt rail has no room beside it then.
 const WIDE_COLUMN: u32 = 1000;
@@ -115,15 +113,6 @@ pub(crate) fn layout(width: Width, left: bool, rail: bool) -> Layout {
     }
 }
 
-/// How wide the tab is at least for the left panel to show: its own width, the room the column wants, and the right panel's
-/// where that is open beside the column.
-pub(crate) fn left_below(width: Width, right_open: bool) -> u32 {
-    let room = match width {
-        Width::Full => FULL_LEAST + if right_open { SIDE } else { 0 },
-        _ => width.column() + 16 + if right_open { LEFT } else { 0 },
-    };
-    LEFT + room
-}
 /// The most nodes the conversation sends. The app draws a page of at most 5,000, and a long session's whole history
 /// made more: the page was refused and stayed on Loading. The toolbar and the message box take the rest.
 pub(crate) const BUDGET: usize = 3_500;
@@ -141,7 +130,7 @@ const SUBAGENTS_LISTED: usize = 60;
 /// How many nodes the conversation may make: `BUDGET`, less what the rest of the page (the header, the message box and the side
 /// panel, whose lists grow with the session) and the reply being written take from the page's 5,000.
 fn budget(c: &Chat) -> usize {
-    let side: usize = if side_shown(c) { side(c).iter().map(Node::count).sum() } else { 0 } + left_panel(c).iter().map(Node::count).sum::<usize>();
+    let side: usize = if side_shown(c) { side(c).iter().map(Node::count).sum() } else { 0 };
     let outside = header(c).count() + composer(c).count() + side + BUDGET / 4;
     PAGE_NODES.saturating_sub(outside).clamp(BUDGET_LEAST, BUDGET)
 }
@@ -213,6 +202,8 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .prop("defaultSize", size)
         .prop("side", "end")
         .prop("dock", true)
+        // The pane is a card with its own edge: a line beside it read as a second border.
+        .prop("hairline", false)
         // Closed, the pane is judged by its usual width, so a widened one doesn't make a roomy page's header keep to icons.
         .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open { size } else { crate::pane::NARROW })
         // The edge is dragged by the app, which tells the page once, when it is let go.
@@ -243,9 +234,6 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         docked
     };
     let main = vec![crate::ring::floating(c, docked)];
-    // The Mentioned and Subagents sections in a panel left of all of it, while the tab has room. The split is there whenever the
-    // setting asks for it, with an empty start where there is no room, so the message box keeps its place in the tree.
-    let main = if c.mentions_left && !c.side_in_wings { vec![left_split(c, main)] } else { main };
     // No page toolbar: the tab and the project's header over it already name the place, so the card starts with a
     // header as a terminal pane's does. The dialogs, which the app draws over the whole page, and the past
     // sessions, which open over it all as Wings' own sheet, come after.
@@ -307,53 +295,13 @@ fn in_bar(c: &Chat, nodes: impl IntoIterator<Item = Node>) -> Node {
     Node::new("Bar").prop("edge", "none").child(stack().prop("maxWidth", column_of(c)).children(nodes))
 }
 
-/// Whether the Mentioned and Subagents sections are drawn in a panel left of the conversation: you picked that place, the panel
-/// is in the chat (Wings' sidebar, which can't tell the tab's width, lists them itself), the tab has room for the panel
-/// beside the column (and the right panel, where that is open: `left_below`), and the session has either to show. Otherwise
-/// they stay in the session panel.
-pub(crate) fn left_docked(c: &Chat) -> bool {
-    c.mentions_left && !c.side_in_wings && c.left_wide == Some(true) && has_left_content(c)
-}
-
-fn has_left_content(c: &Chat) -> bool {
-    !c.refs.shown().is_empty() || c.session.items.iter().any(|item| matches!(item, Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent")))
-}
-
-/// The left panel's card: the sections `side_sections` leaves out when it is drawn.
-fn left_panel(c: &Chat) -> Vec<Node> {
-    if !left_docked(c) {
-        return Vec::new();
-    }
-    let sections: Vec<Node> = crate::refs_view::section(c).into_iter().chain(subagents(c)).filter(|section| section.count() > 1).collect();
-    if sections.is_empty() {
-        return Vec::new();
-    }
-    let body = stack().prop("gap", "m").children(sections);
-    vec![Node::new("Bar").prop("edge", "none").child(card().prop("variant", "raised").prop("scroll", true).child(body)).key("left-panel")]
-}
-
-/// The split round the page's main part that holds the left panel in its start and the rest in its end. The app draws the start
-/// only while the split is as wide as `left_below` and the start holds something.
-fn left_split(c: &Chat, main: Vec<Node>) -> Node {
-    let right_open = false;
-    Node::new("Split")
-        .prop("defaultSize", LEFT)
-        .prop("gap", "l")
-        // The right panel has no edge beside the conversation; so the left one has none (a Wings after 0.2.156; an older one draws the line).
-        .prop("hairline", false)
-        .prop("collapseBelow", left_below(Width::of(&c.chat_width), right_open))
-        .on("onNarrow", |payload| chat::set_left_narrow(payload["narrow"].as_bool().unwrap_or(true)))
-        .child(Node::new("Slot").prop("name", "start").children(left_panel(c)))
-        .child(Node::new("Slot").prop("name", "end").children(main))
-}
-
 /// The collapsed panel's pill, in the flow above the conversation, in a tab narrow enough for the panel to float over it: at
 /// the top right of the column it sat on the first message and cut its text.
 fn pill_in_flow(c: &Chat) -> Option<Node> {
     if c.side_in_wings || !side_shown(c) || !side_railed(c) || c.narrow != Some(true) {
         return None;
     }
-    rail(c, side_sections_of(c, true, left_docked(c)).is_empty()).map(|pill| in_bar(c, [row().prop("justify", "end").child(pill)]).key("side-pill"))
+    rail(c, side_sections(c, true).is_empty()).map(|pill| in_bar(c, [row().prop("justify", "end").child(pill)]).key("side-pill"))
 }
 
 /// What is alive in the session panel: a terminal Claude opened, a background task and a subagent that run.
@@ -385,16 +333,20 @@ fn side_button(c: &Chat) -> Option<Node> {
     })
 }
 
-/// Whether the header keeps to icons, with no version and no account name: in a narrow tab, and with the panel in Wings'
-/// sidebar, where the page has no split to say how wide its tab is, and a 1000-point tab cut the title and folder to "…".
+/// How wide the page is at least for the header's words: the title, the changes, the checklist and the helpers spelled out,
+/// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it keeps to icons and counts.
+pub(crate) const HEAD_FULL: u32 = 900;
+
+/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `HEAD_FULL`, and with the
+/// panel in Wings' sidebar, where the page has no split to say how wide its tab is, and a 1000-point tab cut the title and
+/// folder to "…".
 fn header_tight(c: &Chat) -> bool {
     c.narrow == Some(true) || c.side_in_wings || c.pane_narrow == Some(true)
 }
 
 fn header(c: &Chat) -> Node {
     let name = chat::name(c).unwrap_or_else(|| "Claude chat".into());
-    // The folder and branch are in the title's hover only: the project's bar over the tab, the sidebar and the panel
-    // already show them, and a fourth copy took the title's room.
+    // The folder and branch, muted beside the title and in its hover.
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
     let title = row()
@@ -404,29 +356,31 @@ fn header(c: &Chat) -> Node {
         // The app's status dot before the title, as a terminal pane's header has it.
         .child(Node::new("Dot").prop("state", c.agent.as_ref().map_or("idle", |agent| agent.0.as_str())))
         .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", hover.as_str()))
+        // The folder and branch in muted text beside the title, as the board has them.
+        .maybe(place.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
         .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")));
+    // The board's header: the status dot, the title with its place beside it, then the strip of panes, the account ring and the
+    // "…" menu. The version, the view mode, search, Past sessions and New chat are rows of that menu (their shortcuts stay on the
+    // rows); Remote Control shows only while it is on or turning on, as its state matters.
     let tight = header_tight(c);
-    // Three groups, a hairline between them: how Claude works (the mode), this session (search, Remote Control, the panel),
-    // and the page (past sessions, a new chat, and a menu of what is rarely needed). Narrow, search and Remote Control fold into the menu too,
-    // so the session's name keeps its room.
+    // A line between the strip and the ring and one before the menu, each only with something on both sides: with no ring
+    // two lines stood side by side.
+    let (strip, ring) = (crate::pane::strip(c, tight), crate::ring::trigger(c, tight));
+    let (between, before_menu) = (strip.is_some() && ring.is_some(), strip.is_some() || ring.is_some());
     let actions = row()
         .prop("gap", "xs")
         .prop("align", "center")
-        .maybe(crate::claude_version::pill(tight))
+        // Only a Claude Code update shows here; the version itself is a row of the menu.
+        .maybe(crate::claude_version::pill(true))
         .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
-        .child(crate::view_mode::mode_menu(c))
-        .child(hairline())
-        .maybe((!tight).then(|| crate::search::header_button(c)))
-        .maybe(remote_button(c, tight))
+        .maybe(remote_button(c))
         .maybe(side_button(c))
         // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
-        .maybe(crate::pane::strip(c, tight))
-        .maybe(crate::pane::strip(c, tight).map(|_| hairline()))
-        .maybe(crate::ring::trigger(c))
-        .child(hairline())
-        .child(icon_button("Past sessions", &HISTORY, chat::open_past).shortcut("cmd-y"))
-        .child(icon_button("New chat", &icons::PLUS, chat::new_chat).tooltip(if chat::in_use(c) { "New chat in a new tab, this one keeps running" } else { "New chat" }).shortcut("cmd-shift-n"))
-        .child(more_menu(c, tight));
+        .maybe(strip)
+        .maybe(between.then(hairline))
+        .maybe(ring)
+        .maybe(before_menu.then(hairline))
+        .child(more_menu(c));
     Node::new("Bar").prop("variant", "slim").child(row().prop("gap", "m").prop("align", "center").child(title).child(actions))
 }
 
@@ -447,20 +401,27 @@ pub(crate) fn menu_item(label: &str, on_click: impl Fn() + 'static) -> Node {
     Node::new("Button").key(label).on("onClick", move |_| on_click()).text(label)
 }
 
-/// The header's "…" menu: what the session and the page rarely need. In a narrow tab it also holds search and Remote Control,
-/// the buttons that would take the title's room.
-fn more_menu(c: &Chat, tight: bool) -> Node {
-    let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More").prop("title", "More: rename, fork and settings").child(icon(24, 2.0, &ELLIPSIS).prop("size", 16));
+/// The header's "…" menu: what the session and the page need now and then. The Claude Code version, the view mode, search, Past
+/// sessions and New chat were buttons of the header; their shortcuts are on these rows, and a tab in the Terminals view, whose
+/// header is the only place for them, reaches them here. Remote Control is a row while it is off.
+fn more_menu(c: &Chat) -> Node {
+    let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More").prop("title", "More: past sessions, view, rename, fork and settings").child(icon(24, 2.0, &ELLIPSIS).prop("size", 16));
+    let new_chat_title = if chat::in_use(c) { "New chat in a new tab, this one keeps running" } else { "New chat" };
     let items: Vec<Node> = [
-        tight.then(|| crate::search::menu_item(c)),
-        tight.then(|| remote_item(c)).flatten(),
+        Some(menu_item("New chat", chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
+        Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
+        Some(crate::search::menu_item(c)),
+        remote_item(c),
         session_item(c),
         crate::titles_view::menu_item(c),
         crate::fork_view::menu_item(c),
         crate::auto_continue::menu_item(c),
+        crate::branch::menu_item(c),
     ]
     .into_iter()
     .flatten()
+    .chain(crate::view_mode::mode_items(c))
+    .chain(crate::claude_version::menu_item())
     .chain([menu_item("Chat settings", chat::open_settings)])
     .collect();
     wings_plugin::ui::menu(trigger, items, true)
@@ -667,6 +628,11 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
     let node = node.map(|node| crate::mods_view::placed_after(c, start, end, node));
     // A turn that changed files ends with a card of them, after its last item.
     let edited = c.session.turn_ending_at(end).map(|(from, turn)| crate::edits_view::card_of(c, from, end, &turn));
+    // The footer row ("Worked for") goes under the changes card, so the two swap places in the block.
+    let (node, edited) = match (node, edited) {
+        (Some(footer), Some(card)) if matches!(items[start], Item::Worked(..)) => (Some(card), Some(footer)),
+        (node, edited) => (node, edited),
+    };
     (start, node.map(|node| Block { start, end, node, edited }))
 }
 
@@ -956,10 +922,12 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
             // The cost shows when an API key pays per token; on a subscription it is only in the hover.
             let (said, hover) = crate::spend::worked(&took(*ms), spend, c.session.meter.per_token);
             let line = muted(said).prop("size", "small");
-            match hover {
+            let line = match hover {
                 Some(hover) => line.prop("title", hover),
                 None => line,
-            }
+            };
+            // Copy, Bookmark and the time are one footer row at the foot of the turn.
+            if own { crate::status_view::turn_footer(at, line, c) } else { line }
         }
         Item::Note(title, body) => note(at, title, body, crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&format!("note-{at}")))),
         Item::Finished(done) => finished(at, done, c),
@@ -1031,10 +999,33 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
     };
     // A mod may draw the count line in place of the chat's.
     let fold = match crate::mods_view::group(c, first, tools) {
-        Some(drawn) => Node::new("Disclosure").child(Node::new("Slot").prop("name", "summary").child(drawn)).child(Node::new("Slot").prop("name", "body").child(rows)),
-        None => disclosure(said, rows),
+        Some(drawn) => Node::new("Disclosure")
+            .child(Node::new("Slot").prop("name", "summary").child(drawn))
+            .child(Node::new("Slot").prop("name", "body").child(rows))
+            .prop("open", open)
+            .on("onOpenChange", move |_| chat::toggle_steps(first)),
+        None => {
+            // The board's summary row: a check in a circle (green once it is done), what the calls did, how long they took, and a
+            // chevron at the end. The row is what opens and shuts the calls under it.
+            let running = tools.iter().any(|tool| c.session.runs(tool));
+            let ran: u64 = tools.iter().filter_map(|tool| c.session.ran_for(&tool.id)).sum::<u64>() + thought_ms;
+            let mark = if running {
+                spinner()
+            } else {
+                icon(24, 2.0, &crate::pane::TASKS).prop("size", 16).prop("tone", if failed > 0 || cut > 0 { "danger" } else { "success" })
+            };
+            let head = row()
+                .prop("gap", "s")
+                .prop("align", "center")
+                .prop("grow", true)
+                .child(lead(mark))
+                .child(text(said.as_str()).prop("tone", "muted").prop("truncate", true))
+                .maybe((!running && ran >= 1000).then(|| muted(format!("· {}", took(ran))).prop("size", "small")))
+                .child(icon(24, 2.0, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 14).prop("tone", "muted"));
+            let head = list_button([head], move || chat::toggle_steps(first)).prop("title", if open { "Hide the steps" } else { "Show the steps" });
+            stack().prop("gap", "xs").child(head).child(rows)
+        }
     };
-    let fold = fold.prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
     // Opened, the run's calls are one raised card.
     let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
     // A shut run shows the pictures its reads gave back under its line when File reads is on, in call order: opened, each
@@ -1430,22 +1421,56 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
         body.push(text("This is too long to show here in full, so it can't be allowed here. Open the session in the terminal to read it.").prop("tone", "warn"));
     }
     body.push(feedback_field(&ask.request, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
-    let edit = crate::session::edit_key(&ask.tool).map(|_| {
-        let request = ask.request.clone();
-        let on = editing.is_some();
-        button(if on { "Cancel edit" } else { "Edit" }, "outline", false, move || chat::edit_proposal(&request, !on)).key("edit")
-    });
-    let always = (!ask.suggestions.is_empty()).then(|| button("Always allow", "secondary", false, move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS));
-    confirm(
-        format!("Allow {}?", ask.tool),
-        body,
-        [button("Deny", "outline", false, move || chat::deny(&deny)), button("Allow once", "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short)]
-            .into_iter()
-            .chain(edit)
-            .chain(always),
-    )
+    // The board's card: an amber dot and the title, the body, then "Don't allow" and "Allow" at the right, with what else a
+    // person can pick (Always allow, Edit) in a menu on the chevron beside Allow.
+    let more: Vec<Node> = [
+        (!ask.suggestions.is_empty()).then(|| menu_item("Always allow", move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS)),
+        crate::session::edit_key(&ask.tool).map(|_| {
+            let request = ask.request.clone();
+            let on = editing.is_some();
+            menu_item(if on { "Cancel edit" } else { "Edit" }, move || chat::edit_proposal(&request, !on))
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let allow = button("Allow", "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short).key("allow");
+    let allow: Vec<Node> = if more.is_empty() {
+        vec![allow]
+    } else {
+        let chevron = Node::new("Button").prop("variant", "default").prop("size", "icon-sm").prop("label", "More ways to answer").prop("title", "More ways to answer").child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 14));
+        vec![allow, wings_plugin::ui::menu(chevron, more, true).key("allow-more")]
+    };
+    let actions = row()
+        .prop("gap", "xs")
+        .prop("align", "center")
+        .prop("justify", "end")
+        .prop("grow", true)
+        .child(button("Don't allow", "ghost", false, move || chat::deny(&deny)).key("deny"))
+        .children(allow);
+    let title = row().prop("gap", "s").prop("align", "center").child(Node::new("Dot").prop("tone", "warn")).child(text(ask_title(ask, &c.cwd)).prop("weight", "strong"));
     // A permission prompt's edge is the warning colour.
-    .prop("tone", "warn")
+    Node::new("Confirm")
+        .prop("tone", "warn")
+        .child(Node::new("Slot").prop("name", "title").child(title))
+        .child(Node::new("Slot").prop("name", "body").children(body))
+        .child(Node::new("Slot").prop("name", "actions").child(actions))
+}
+
+/// A permission card's title in plain words, from the tool and its input. Never from Claude's description of a command,
+/// which could say something else than the command does.
+fn ask_title(ask: &Ask, cwd: &str) -> String {
+    let file = |key: &str| ask.input[key].as_str().map(|path| crate::edits::relative(cwd, path).to_owned());
+    let on_file = |verb: &str, key: &str| file(key).map_or_else(|| format!("Claude wants to {verb} a file"), |path| format!("Claude wants to {verb} {path}"));
+    match ask.tool.as_str() {
+        "Bash" => "Claude wants to run a command".into(),
+        "Edit" | "MultiEdit" => on_file("edit", "file_path"),
+        "NotebookEdit" => on_file("edit", "notebook_path"),
+        "Write" => on_file("write", "file_path"),
+        "WebFetch" => "Claude wants to open a web page".into(),
+        "WebSearch" => "Claude wants to search the web".into(),
+        tool => format!("Allow {tool}?"),
+    }
 }
 
 /// Lucide's `circle` and `square` outlines (the same 18-point size in a 24-point box), with the dot a picked round mark
@@ -1601,7 +1626,7 @@ fn composer(c: &Chat) -> Node {
     let suggested = chat::suggested(c);
     let field = Node::new("Textarea")
         .prop("label", "Message")
-        .prop("placeholder", suggested.unwrap_or("Ask anything. @ files, / commands"))
+        .prop("placeholder", suggested.unwrap_or(if c.session.items.is_empty() { "Ask anything. @ files, / commands" } else { "Reply to Claude…" }))
         .prop("takesTab", suggested.is_some() || chat::takes_tab(c))
         // Older Wings ignore this and highlight the first command, so Enter inserts it.
         .prop("autoHighlight", chat::mid_matches(c).is_none_or(|(_, found)| found.is_empty()))
@@ -1659,14 +1684,14 @@ fn composer(c: &Chat) -> Node {
             .child(stack().prop("width", 6))
             .key("tab")
     });
-    // As big and as round as the send button, so the row's ends match.
-    let attach = button("", "secondary", false, chat::attach)
+    // A plus, as the board has it: a ghost icon button that attaches images.
+    let attach = button("", "ghost", false, chat::attach)
         .prop("size", "icon-sm")
         .prop("round", true)
         .prop("label", "Attach images")
         .prop("title", "Attach images")
         .prop("disabled", !open)
-        .child(icon(14, 1.5, &[ATTACH]));
+        .child(icon(24, 2.0, &icons::PLUS).prop("size", 16));
     let controls = row()
         .prop("gap", "xs")
         .prop("align", "center")
@@ -1871,7 +1896,7 @@ fn side(c: &Chat) -> Vec<Node> {
 
 /// `side` as the panel's cards and the usage capsule under them, which float apart where the panel sits above the conversation.
 fn side_parts(c: &Chat) -> (Vec<Node>, Option<Node>) {
-    let sections = side_sections_of(c, true, left_docked(c));
+    let sections = side_sections(c, true);
     if side_railed(c) {
         return (rail(c, sections.is_empty()).into_iter().collect(), None);
     }
@@ -1898,12 +1923,6 @@ fn side_parts(c: &Chat) -> (Vec<Node>, Option<Node>) {
 /// conversation names, the panes plugins opened, and the session's subagents, each of which opens in the sidebar. Those with
 /// nothing to say are left out.
 pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
-    side_sections_of(c, place, false)
-}
-
-/// `side_sections`, without the Mentioned and Subagents sections where `without_left` says a panel left of the conversation
-/// draws them.
-fn side_sections_of(c: &Chat, place: bool, without_left: bool) -> Vec<Node> {
     let small = |said: String| text(said).prop("size", "small");
     let mut sections: Vec<Node> = Vec::new();
     let mut head = stack().prop("gap", "xs");
@@ -1941,33 +1960,26 @@ fn side_sections_of(c: &Chat, place: bool, without_left: bool) -> Vec<Node> {
     sections.extend(crate::tasks_view::section(c));
     sections.extend(crate::scheduled_view::section(c));
     sections.extend(crate::fork_view::folders(c));
-    if !without_left {
-        sections.extend(crate::refs_view::section(c));
-    }
+    sections.extend(crate::refs_view::section(c));
     sections.extend(crate::mods_view::panes(c));
-    if !without_left {
-        sections.extend(subagents(c));
-    }
+    sections.extend(subagents(c));
     // A stack with nothing in it takes room: leave out the sections that have nothing.
     sections.into_iter().filter(|section| section.count() > 1).collect()
 }
 
-/// What the Session pane holds, the rest of what the side panel's card did besides the changes (the Changes pane) and the
-/// subagents (the Helpers pane): the pull requests and issues the conversation names, blocked commands, bookmarks, the plan,
+/// What the Session pane holds, the rest of what the side panel's card did besides the changes (the Changes pane), the
+/// subagents (the Helpers pane) and blocked calls (the Blocked pane): the pull requests and issues the conversation names, bookmarks, the plan,
 /// background and scheduled tasks, the folders you added, mentioned files, and the panes plugins opened. Those with nothing
 /// to say are left out.
 pub(crate) fn session_sections(c: &Chat) -> Vec<Node> {
     let mut sections: Vec<Node> = Vec::new();
     sections.extend(crate::pull_view::section(c));
-    sections.extend(crate::blocked::section(c));
     sections.extend(crate::bookmarks::section(c));
     sections.extend(crate::plan_doc_view::section(c));
     sections.extend(crate::tasks_view::section(c));
     sections.extend(crate::scheduled_view::section(c));
     sections.extend(crate::fork_view::folders(c));
-    if !left_docked(c) {
-        sections.extend(crate::refs_view::section(c));
-    }
+    sections.extend(crate::refs_view::section(c));
     sections.extend(crate::mods_view::panes(c));
     sections.into_iter().filter(|section| section.count() > 1).collect()
 }
@@ -2135,7 +2147,7 @@ pub(crate) fn subagent_runs(tool: &Tool, c: &Chat) -> bool {
     background_of(tool, c).map_or(c.session.runs(tool), |task| task.ended.is_none())
 }
 
-fn subagent_row(tool: &Tool, c: &Chat) -> Node {
+pub(crate) fn subagent_row(tool: &Tool, c: &Chat) -> Node {
     let sub = c.session.subagents.get(&tool.id);
     let background = background_of(tool, c);
     let running = subagent_runs(tool, c);
@@ -2341,7 +2353,6 @@ pub(crate) fn pickers(c: &Chat) -> Vec<Node> {
         let options: Vec<(String, String)> = MODES.iter().map(|(value, name)| (value.to_string(), name.to_string())).collect();
         pickers.push(select("Permission mode", &options, mode, chat::pick_mode).prop("variant", "ghost"));
     }
-    pickers.extend(crate::branch::button_node(c));
     pickers.extend(crate::pull_view::create_button(c));
     pickers.extend(crate::worktree::button_node(c));
     pickers
@@ -2399,11 +2410,11 @@ const PHONE: [&str; 2] = ["M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-
 /// The header's Remote Control, once Claude Code runs: a quiet button that turns it on, and while it is on a lit one with a
 /// menu to open the chat on claude.ai, copy its link or turn it off, as Claude Code's own indicator does. In the header, not
 /// the message box, whose row ran out of room with it there.
-fn remote_button(c: &Chat, tight: bool) -> Option<Node> {
+fn remote_button(c: &Chat) -> Option<Node> {
     use crate::remote::Remote;
     c.session.id.as_ref()?;
-    // Narrow, off it is a row of the "…" menu; on, or turning on, it shows, as it says the chat is on claude.ai.
-    if tight && c.session.remote == Remote::Off {
+    // Off it is a row of the "…" menu; on, or turning on, it shows, as it says the chat is on claude.ai.
+    if c.session.remote == Remote::Off {
         return None;
     }
     let glyph = || icon(24, 2.0, &PHONE).prop("size", 16);
@@ -2435,8 +2446,6 @@ fn remote_button(c: &Chat, tight: bool) -> Option<Node> {
 }
 
 /// Lucide's `ellipsis`, on the header's "…" menu.
-/// Lucide's `history`, on the Past sessions button.
-const HISTORY: [&str; 3] = ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"];
 
 const ELLIPSIS: [&str; 3] = ["M11 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0", "M18 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0", "M4 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0"];
 
@@ -2531,11 +2540,8 @@ fn model_menu(session: &Session) -> (Vec<serde_json::Value>, String) {
     if session.options.ultracode_available {
         rows.push(json!({ "value": ULTRACODE, "label": "Ultracode", "detail": ULTRACODE_DETAIL, "toggle": session.options.ultracode }));
     }
-    let label = match (current, shown) {
-        (Some(model), Some(effort)) => format!("{} · {}", model.name, effort_name(&effort)),
-        (Some(model), None) => model.name.clone(),
-        _ => String::new(),
-    };
+    // The button says the model only; its effort is the Effort row of the menu.
+    let label = current.map_or_else(String::new, |model| model.name.clone());
     (rows, label)
 }
 

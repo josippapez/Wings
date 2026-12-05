@@ -1,4 +1,4 @@
-//! The branch button in the message box: the branch the chat's folder is on, and a list to find another and switch to it
+//! Switching branch, from a row of the header's "…" menu: the branch the chat's folder is on, and a list to find another and switch to it
 //! with `git switch`. It is off while Claude works on a turn, and a switch git refuses (changes in the way) shows git's
 //! own words in the conversation: nothing is forced or stashed.
 
@@ -13,8 +13,6 @@ use wings_plugin::{
 
 use crate::{chat, session::Item};
 
-/// Lucide's `git-branch`, in a 24-point box.
-const BRANCH: [&str; 4] = ["M6 3v12", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M18 9a9 9 0 0 1-9 9"];
 const CLOSE: &str = "M3.5 3.5l7 7M10.5 3.5l-7 7";
 
 /// The branches the list shows at once: a repo can have hundreds, and typing narrows them.
@@ -150,21 +148,11 @@ pub fn pick(name: &str) {
     });
 }
 
-/// The button for the message box's row: the branch the chat is on. Only where the folder is on a branch. A narrow tab
-/// keeps the icon, and the title says the rest.
-pub fn button_node(c: &chat::Chat) -> Option<Node> {
+/// The "…" menu's row for switching branch, which the message box no longer has a button for (the header shows the branch).
+/// Only where the folder is on a branch and Claude is not in a turn.
+pub fn menu_item(c: &chat::Chat) -> Option<Node> {
     let name = c.branch.as_deref()?;
-    let working = c.session.working;
-    let open = with(|s| s.open) && !working;
-    let title = if working { "Claude is working on a turn: switch branch when it is done".to_owned() } else { format!("Branch {name}. Switch branch") };
-    let glyph = icon(24, 2.0, &BRANCH).prop("size", 14);
-    let variant = if open { "secondary" } else { "ghost" };
-    let node = if c.narrow == Some(true) {
-        button("", variant, false, toggle).prop("size", "icon-sm").prop("round", true).child(glyph)
-    } else {
-        button("", variant, false, toggle).prop("size", "sm").child(glyph).child(text(truncate(name, 24)).prop("truncate", true))
-    };
-    Some(node.prop("label", "Switch branch").prop("title", title.as_str()).prop("disabled", working).key("branch"))
+    (!c.session.working).then(|| crate::view::menu_item("Switch branch", toggle).prop("title", format!("Branch {name}. Switch branch").as_str()))
 }
 
 /// The list over the message box while it is open: a search field and the branches that match, which a click switches to.
@@ -322,27 +310,21 @@ mod tests {
     }
 
     #[test]
-    fn while_claude_works_the_button_is_off_with_a_title_that_says_why_and_a_pick_does_nothing() {
+    fn while_claude_works_there_is_no_switch_row_and_a_pick_does_nothing() {
         let calls = git(json!({ "code": 0, "stdout": "", "stderr": "" }));
         ready(true);
-        let node = chat::with(|c| button_node(c)).unwrap();
-        let drawn = wings_plugin::ui::tree_json(node).to_string();
-        assert!(drawn.contains("\"disabled\":true") && drawn.contains("Claude is working on a turn"), "{drawn}");
+        assert!(chat::with(|c| menu_item(c)).is_none(), "no row while a turn runs");
         toggle();
         pick("feature/pay");
         task::block_on(async {});
         assert!(calls.borrow().is_empty());
         assert!(chat::with(|c| panel(c)).is_none());
-        // Idle, it is on, and names the branch; narrow, only the icon is left.
+        // Idle, the row is there, names the branch in its tooltip and opens the list.
         ready(false);
-        let wide = wings_plugin::ui::tree_json(chat::with(|c| button_node(c)).unwrap()).to_string();
-        assert!(!wide.contains("\"disabled\":true") && wide.contains("\"main\"") && wide.contains("Branch main. Switch branch"), "{wide}");
-        chat::with(|c| c.narrow = Some(true));
-        let narrow = wings_plugin::ui::tree_json(chat::with(|c| button_node(c)).unwrap()).to_string();
-        assert!(!narrow.contains("\"main\"") && narrow.contains("Branch main. Switch branch"), "{narrow}");
-        chat::with(|c| c.narrow = None);
-        // Not on a branch (no repo, or a detached head): no button.
+        let row = wings_plugin::ui::tree_json(chat::with(|c| menu_item(c)).unwrap()).to_string();
+        assert!(row.contains("Switch branch") && row.contains("Branch main. Switch branch"), "{row}");
+        // Not on a branch (no repo, or a detached head): no row.
         chat::with(|c| c.branch = None);
-        assert!(chat::with(|c| button_node(c)).is_none());
+        assert!(chat::with(|c| menu_item(c)).is_none());
     }
 }

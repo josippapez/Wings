@@ -267,11 +267,34 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
     let done = c.session.done_at(at).map(|done| muted(done_words(done as i64, host::now() as i64)).prop("size", "small").prop("select", false).prop("showOnHover", true));
     // Copy and bookmark sit under the turn's answer only: under every progress note they made the notes look as finished
     // as the answer.
-    let buttons = answers_turn(at, c).then(|| {
+    let buttons = (answers_turn(at, c) && !worked_after(at, c)).then(|| {
         row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c))
     });
     let foot = row().prop("gap", "s").prop("align", "center").maybe(buttons).maybe(done);
     stack().prop("gap", "xs").prop("hoverGroup", true).child(stack().prop("gap", "m").children(nodes)).child(foot)
+}
+
+/// Whether the turn that Claude's reply at `at` is in has a "Worked for" line after it: Copy and Bookmark are in that line's
+/// footer row then, under the turn's changes card, and not under the reply.
+fn worked_after(at: usize, c: &Chat) -> bool {
+    for item in c.session.items.get(at + 1..).unwrap_or_default() {
+        match item {
+            Item::Worked(..) => return true,
+            Item::User(_) | Item::UserImages(..) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The footer row that ends a turn, under its changes card when it has one: Copy and Bookmark for the turn's answer, then
+/// `worked` ("Worked for 1m 12s"). `at` is where the "Worked for" item is.
+pub fn turn_footer(at: usize, worked: Node, c: &Chat) -> Node {
+    let reply = c.session.items[..at].iter().enumerate().rev().take_while(|(_, item)| !matches!(item, Item::User(_) | Item::UserImages(..))).find_map(|(n, item)| matches!(item, Item::Text(_)).then_some(n));
+    let buttons = reply.map(|reply| {
+        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{reply}"), "Copy this reply", c, move || copy_reply(reply))).maybe(crate::bookmarks::toggle_button(reply, c))
+    });
+    row().prop("gap", "s").prop("align", "center").maybe(buttons).child(worked)
 }
 
 /// Whether Claude's reply at `at` is its turn's answer: no other reply of Claude's follows it before your next message, and

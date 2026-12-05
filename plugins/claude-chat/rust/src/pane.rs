@@ -6,8 +6,8 @@
 //! The strip is one function on its own, so it can sit in the header or over the message box.
 
 use wings_plugin::{
-    format::{plural, truncate},
-    ui::{self, Node, badge, button, card, chips, icon, icon_button, icons, muted, row, select, stack, text},
+    format::plural,
+    ui::{Node, button, card, icon, icon_button, icons, muted, row, stack, text},
 };
 
 use crate::{
@@ -20,17 +20,35 @@ use crate::{
     view,
 };
 
+/// `hunks` cut to their first `left` lines, and how many lines were left out.
+fn cap_lines(hunks: Vec<Vec<diff_preview::Line>>, mut left: usize) -> (Vec<Vec<diff_preview::Line>>, usize) {
+    let total: usize = hunks.iter().map(Vec::len).sum();
+    let mut kept = Vec::new();
+    for mut hunk in hunks {
+        if left == 0 {
+            break;
+        }
+        hunk.truncate(left);
+        left -= hunk.len();
+        kept.push(hunk);
+    }
+    let drawn: usize = kept.iter().map(Vec::len).sum();
+    (kept, total - drawn)
+}
+
 /// What the docked pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
-    /// What Claude changed in this session: a file at a time, the diff, Undo all and Keep.
+    /// What Claude changed in this session: every file's diff stacked, each folding under its header, and Undo all.
     Changes,
     /// Claude's checklist.
     Tasks,
-    /// The subagents Claude started: a card each, with its result.
+    /// The subagents Claude started, a row each: those that run first, then the newest.
     Helpers,
-    /// The rest of what the side panel's card held: pull requests, blocked commands, background tasks, folders, mentions,
-    /// the panes plugins opened.
+    /// The calls auto mode blocked lately, each with the button that allows it and retries.
+    Blocked,
+    /// The rest of what the side panel's card held: pull requests, background tasks, folders, mentions, the panes plugins
+    /// opened.
     Session,
 }
 
@@ -42,19 +60,24 @@ pub const CHAT_LEAST: u32 = 360;
 /// The widest and narrowest the pane's dragged edge can set it.
 pub const MAX: u32 = 1000;
 pub const MIN: u32 = 280;
-/// The most files the Changes pane lists as tabs before it picks from a menu.
-const TABS_UP_TO: usize = 3;
+/// The Changes pane stacks every changed file's diff. Up to this many files all start open; past it only the first few do
+/// (and the one the pane was opened on), and the rest start folded under their header.
+const FILES_OPEN_ALL: usize = 4;
+const FILES_OPEN_FIRST: usize = 2;
+/// The most diff lines the pane draws over all its files, so a huge change stays inside the page's node budget; the rest is
+/// in the diff viewer.
+const LINES_DRAWN: usize = 600;
 /// The most checklist lines the Tasks pane draws, and helpers the Helpers pane lists.
 const TODOS_LISTED: usize = 60;
 const HELPERS_LISTED: usize = 40;
-/// How much of a helper's result its card shows.
-const RESULT_CHARS: usize = 360;
 
-/// Lucide's `diff`, `list-checks`' check in a circle, `maximize-2` and `undo-2`.
-const DIFF: [&str; 3] = ["M12 3v14", "M5 10h14", "M5 21h14"];
-const TASKS: [&str; 2] = ["M21.801 10A10 10 0 1 1 17 3.335", "m9 11 3 3L22 4"];
+/// A page with a plus (the board's changes icon), `list-checks`' check in a circle, `maximize-2` and `undo-2`.
+pub(crate) const DIFF: [&str; 4] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z", "M14 2v4a2 2 0 0 0 2 2h4", "M9 14h6", "M12 11v6"];
+/// A shield with a mark in it, on the Blocked button.
+const SHIELD: [&str; 3] = ["M12 3l7 3v5c0 4.5-3 8-7 10c-4-2-7-5.5-7-10V6z", "M12 8v4", "M12 16h.01"];
+pub(crate) const TASKS: [&str; 2] = ["M21.801 10A10 10 0 1 1 17 3.335", "m9 11 3 3L22 4"];
 const MAXIMIZE: [&str; 4] = ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"];
-const UNDO: [&str; 2] = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"];
+pub(crate) const UNDO: [&str; 2] = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"];
 
 /// The pane that is open and has something to show: one whose content went (an undone chat, a cleared list) isn't drawn.
 pub fn open(c: &Chat) -> Option<Pane> {
@@ -67,6 +90,7 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
         Pane::Changes => chat::changes(c).is_some(),
         Pane::Tasks => !c.session.todos.is_empty(),
         Pane::Helpers => !helpers(c).is_empty(),
+        Pane::Blocked => !crate::blocked::rows(c).is_empty(),
         Pane::Session => !view::session_sections(c).is_empty(),
     }
 }
@@ -105,7 +129,7 @@ pub fn toggle(pane: Pane) {
     });
 }
 
-/// The pane's close button, and Keep.
+/// The pane's close button.
 pub fn close() {
     chat::with(|c| c.pane = None);
 }
@@ -125,8 +149,8 @@ pub fn set_narrow(narrow: bool) {
     chat::with(|c| c.pane_narrow = Some(narrow));
 }
 
-/// Opens the Changes pane, on `file` (as it is under the folder) when it is one of the changed files: the changes card's
-/// Review button and its file rows.
+/// Opens the Changes pane, on `file` (as it is under the folder) when it is one of the changed files, which then starts open
+/// even among many folded ones: the changes card's Review button and its file rows.
 pub fn open_changes(file: Option<&str>) {
     chat::check_edited_files();
     chat::with(|c| {
@@ -159,14 +183,36 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     if !todos.is_empty() {
         let done = todos.iter().filter(|todo| todo.progress == Progress::Done).count();
         let said = if tight { format!("{done}/{}", todos.len()) } else { format!("{done} of {}", todos.len()) };
-        let face = vec![icon(24, 2.0, &TASKS).prop("size", 14), text(said).prop("size", "small").prop("weight", "medium")];
+        let all_done = done == todos.len();
+        let check = icon(24, 2.0, &TASKS).prop("size", 14);
+        let face = vec![if all_done { check.prop("tone", "success") } else { check }, text(said).prop("size", "small").prop("weight", "medium")];
         buttons.push(pane_button(c, Pane::Tasks, "pane-tasks", "Tasks", &format!("The checklist: {done} of {} done", todos.len()), face));
     }
     let listed = helpers(c);
     if !listed.is_empty() {
-        let said = if tight { listed.len().to_string() } else { plural(listed.len(), "helper") };
-        let face = vec![Node::new("Dot").prop("tone", "success"), text(said).prop("size", "small").prop("weight", "medium")];
-        buttons.push(pane_button(c, Pane::Helpers, "pane-helpers", "Helpers", &format!("{} Claude started", plural(listed.len(), "helper")), face));
+        // While any runs it says how many, with a working dot; once all are done, how many there were.
+        let running = listed.iter().filter(|tool| view::subagent_runs(tool, c)).count();
+        let said = match (running, tight) {
+            (0, true) => listed.len().to_string(),
+            (0, false) => plural(listed.len(), "helper"),
+            (running, true) => running.to_string(),
+            (running, false) => format!("{running} running"),
+        };
+        let dot = if running > 0 { Node::new("Dot").prop("state", "working") } else { Node::new("Dot").prop("tone", "success") };
+        let face = vec![dot, text(said).prop("size", "small").prop("weight", "medium")];
+        let title = match running {
+            0 => format!("{} Claude started", plural(listed.len(), "helper")),
+            running => format!("{} Claude started, {running} running", plural(listed.len(), "helper")),
+        };
+        buttons.push(pane_button(c, Pane::Helpers, "pane-helpers", "Helpers", &title, face));
+    }
+    // What auto mode blocked, while any waits for you: it was only in the Session pane, behind the More menu.
+    let blocked = crate::blocked::waiting(c);
+    if blocked > 0 {
+        let said = if tight { blocked.to_string() } else { format!("{blocked} blocked") };
+        let face = vec![icon(24, 2.0, &SHIELD).prop("size", 14).prop("tone", "warn"), text(said).prop("size", "small").prop("weight", "medium")];
+        let title = format!("Auto mode blocked {}: allow and retry, or dismiss", plural(blocked, "call"));
+        buttons.push(pane_button(c, Pane::Blocked, "pane-blocked", "Blocked", &title, face));
     }
     (!buttons.is_empty()).then(|| row().prop("gap", "xs").prop("align", "center").children(buttons).key("pane-strip"))
 }
@@ -189,6 +235,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         Pane::Changes => changes_body(c),
         Pane::Tasks => tasks_body(c),
         Pane::Helpers => helpers_body(c),
+        Pane::Blocked => ("Blocked", "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
         Pane::Session => session_body(c),
     };
     let widen_button = (!replaces_chat(c)).then(|| {
@@ -197,23 +244,20 @@ pub fn panel(c: &Chat) -> Option<Node> {
             .tooltip(if wide { "Narrower" } else { "Wider, for a long diff" })
             .key("pane-widen")
     });
-    // The diff viewer takes comments to send Claude, which the pane doesn't.
-    let viewer = (pane == Pane::Changes).then(|| icon_button("Open in the diff viewer", &icons::EXTERNAL_LINK, chat::review_changes).tooltip("Open in the diff viewer, where you can comment").key("pane-viewer"));
-    let head = Node::new("Bar")
-        .prop("edge", "bottom")
+    // The board's header: the title at the left, then the muted subtitle beside the actions at the right. The diff viewer,
+    // which takes comments to send Claude, is a button on the Changes pane's path row.
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
         .key("pane-head")
-        .child(
-            row()
-                .prop("gap", "s")
-                .prop("align", "center")
-                .child(text(title).prop("weight", "strong"))
-                .child(muted(subtitle).prop("size", "small").prop("truncate", true).prop("grow", true))
-                .maybe(viewer)
-                .maybe(widen_button)
-                .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close")),
-        );
-    let body = Node::new("Scroll").key("pane-body").child(Node::new("Bar").prop("edge", "none").child(stack().prop("gap", "m").children(body)));
-    Some(stack().prop("fill", true).prop("gap", "none").key("pane").child(head).child(body).maybe(footer))
+        .child(text(title).prop("weight", "strong").prop("grow", true))
+        .child(muted(subtitle).prop("size", "small").prop("truncate", true))
+        .maybe(widen_button)
+        .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close"));
+    let body = stack().prop("gap", "m").key("pane-body").children(body);
+    // An inset card, raised off the page, as the board draws it, in the column the dock leaves.
+    let card = card().prop("variant", "raised").prop("scroll", true).child(stack().prop("gap", "m").child(head).child(body).maybe(footer));
+    Some(Node::new("Bar").prop("edge", "none").key("pane").child(card))
 }
 
 /// What each pane holds: its title, its muted subtitle, its body and its footer.
@@ -224,33 +268,64 @@ fn changes_body(c: &Chat) -> Parts {
     let Some((turn, _)) = chat::changes(c) else {
         return ("Changes", subtitle, Vec::new(), None);
     };
-    let at = c.pane_file.min(turn.files.len().saturating_sub(1));
-    let counts_label = |file: &crate::edits::Changed| {
-        let name = relative(&c.cwd, &file.path).rsplit('/').next().unwrap_or_default();
-        if file.deleted { format!("{name} deleted −{}", file.removed) } else { format!("{name} +{} −{}", file.added, file.removed) }
-    };
-    let options: Vec<(String, String)> = turn.files.iter().enumerate().map(|(n, file)| (n.to_string(), counts_label(file))).collect();
-    let picked = at.to_string();
-    // A few files are a segmented track; more are a menu, as the track would run past the pane.
-    let chooser = if turn.files.len() <= TABS_UP_TO {
-        let pairs: Vec<(&str, &str)> = options.iter().map(|(value, label)| (value.as_str(), label.as_str())).collect();
-        chips("Changed file", &pairs, &picked, |value| chat::with(|c| c.pane_file = value.parse().unwrap_or(0))).segmented()
-    } else {
-        select("Changed file", &options, &picked, |value| chat::with(|c| c.pane_file = value.parse().unwrap_or(0)))
-    };
-    let file = &turn.files[at];
-    let shown = relative(&c.cwd, &file.path);
-    let hunks = c.session.edits.file_patch(&file.path, &c.cwd).map(|patch| diff_preview::parse_patch(&patch)).unwrap_or_default();
-    let diff = if hunks.is_empty() {
-        muted("Claude's later edits put this file back as it was, so nothing is left to show.").prop("size", "small")
-    } else {
-        diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &hunks, Look { split: false, toggle: false })
-    };
-    let body = vec![
-        chooser.key("pane-files"),
-        text(shown).prop("mono", true).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("title", file.path.as_str()).key("pane-path"),
-        diff.key("pane-diff"),
-    ];
+    // Every file's diff is stacked, so you scroll through them all. Each file folds under its header: a few files start open,
+    // many start folded but for the first ones and the file the pane was opened on (`open_changes`).
+    let focus = c.pane_file.min(turn.files.len().saturating_sub(1));
+    let start_open = |n: usize| turn.files.len() <= FILES_OPEN_ALL || n < FILES_OPEN_FIRST || n == focus;
+    let mut left = LINES_DRAWN;
+    let mut body: Vec<Node> = Vec::new();
+    for (n, file) in turn.files.iter().enumerate() {
+        let key = format!("pane-file-{}", file.path);
+        // The fold's state is kept as a flip from how the file starts, so it needs no list of files.
+        let open = start_open(n) != code_view::is_open(&key);
+        let shown = relative(&c.cwd, &file.path);
+        let (folder, name) = shown.rsplit_once('/').map_or(("", shown), |(folder, name)| (folder, name));
+        let mut face = row()
+            .prop("gap", "s")
+            .prop("align", "center")
+            .child(icon(24, 2.0, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 14).prop("tone", "muted"))
+            .child(text(name).prop("mono", true).prop("size", "small").prop("weight", "medium").prop("truncate", true));
+        if !folder.is_empty() {
+            face = face.child(text(folder).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true));
+        }
+        if file.deleted {
+            face = face.child(muted("deleted").prop("size", "small"));
+        }
+        face = face.child(edits_view::counts(file.added, file.removed));
+        let toggle_key = key.clone();
+        let head = row()
+            .prop("gap", "xs")
+            .prop("align", "center")
+            .child(
+                button("", "ghost", false, move || code_view::toggle(&toggle_key))
+                    .prop("size", "sm")
+                    .prop("grow", true)
+                    .prop("label", format!("{} {shown}", if open { "Fold" } else { "Unfold" }))
+                    .prop("title", file.path.as_str())
+                    .child(face),
+            )
+            // The diff viewer takes comments to send Claude, which the pane doesn't.
+            .child(icon_button("Open in the diff viewer", &icons::EXTERNAL_LINK, chat::review_changes).tooltip("Open in the diff viewer, where you can comment").key(format!("pane-viewer-{}", file.path)))
+            .key(format!("pane-head-{}", file.path));
+        let mut section = stack().prop("gap", "xs").key(format!("pane-file-{}", file.path)).child(head);
+        if open {
+            let hunks = c.session.edits.file_patch(&file.path, &c.cwd).map(|patch| diff_preview::parse_patch(&patch)).unwrap_or_default();
+            let total: usize = hunks.iter().map(Vec::len).sum();
+            if hunks.is_empty() {
+                section = section.child(muted("Claude's later edits put this file back as it was, so nothing is left to show.").prop("size", "small"));
+            } else if left == 0 {
+                section = section.child(muted(format!("{}, open in the diff viewer", plural(total, "line"))).prop("size", "small"));
+            } else {
+                let (kept, hidden) = cap_lines(hunks, left);
+                left -= total - hidden;
+                section = section.child(diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &kept, Look { split: false, toggle: false }));
+                if hidden > 0 {
+                    section = section.child(muted(format!("{} more, open in the diff viewer", plural(hidden, "line"))).prop("size", "small"));
+                }
+            }
+        }
+        body.push(section);
+    }
     // Undo all puts back every file the session changed, with the dialog Undo on the changes card asks first with.
     let first = c.session.edits.first_at().and_then(|first| c.session.prompts.iter().rev().find(|prompt| prompt.at < first));
     let undone = first.is_some_and(|prompt| c.session.edits.is_undone(&prompt.uuid));
@@ -259,19 +334,17 @@ fn changes_body(c: &Chat) -> Parts {
         (Some(prompt), false) => {
             let (uuid, from) = (prompt.uuid.clone(), prompt.at);
             let waits = crate::fork_view::busy(c).is_some();
-            Some(button("Undo all", "ghost", false, move || chat::with(|c| c.session.edits.ask_undo_all(&uuid, from))).prop("size", "sm").prop("disabled", waits).child(icon(24, 2.0, &UNDO).prop("size", 14)).key("pane-undo"))
+            let face = row().prop("gap", "xs").prop("align", "center").child(icon(24, 2.0, &UNDO).prop("size", 14)).child(text("Undo all"));
+            Some(button("", "ghost", false, move || chat::with(|c| c.session.edits.ask_undo_all(&uuid, from))).prop("size", "sm").prop("label", "Undo all").prop("disabled", waits).child(face).key("pane-undo"))
         }
         (None, false) => None,
     };
-    let footer = Node::new("Bar").prop("edge", "top").key("pane-foot").child(
-        row()
+    let footer = row()
             .prop("gap", "s")
             .prop("align", "center")
+            .key("pane-foot")
             .child(row().prop("gap", "s").prop("align", "baseline").prop("grow", true).child(muted(format!("{} ·", plural(turn.files.len(), "file"))).prop("size", "small")).child(edits_view::counts(turn.added, turn.removed)))
-            .maybe(undo)
-            // Nothing in the chat marks changes as reviewed, so Keep only puts the pane away.
-            .child(button("Keep", "outline", false, close).prop("size", "sm").key("pane-keep")),
-    );
+            .maybe(undo);
     ("Changes", subtitle, body, Some(footer))
 }
 
@@ -283,54 +356,36 @@ fn tasks_body(c: &Chat) -> Parts {
     let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.progress != Progress::Done).collect() } else { todos.iter().collect() };
     let rows: Vec<Node> = shown.iter().take(TODOS_LISTED).map(|todo| view::todo_line(todo, working)).collect();
     let more = (shown.len() > TODOS_LISTED).then(|| muted(format!("{} more", plural(shown.len() - TODOS_LISTED, "item"))).prop("size", "small"));
-    let list = card().prop("variant", "raised").child(stack().prop("gap", "s").children(rows).maybe(more)).key("pane-todos");
+    // Plain rows: the pane is already the raised card, and a second one inside it drew a second border.
+    let list = stack().prop("gap", "s").children(rows).maybe(more).key("pane-todos");
     ("Tasks", format!("{done} of {} done", todos.len()), vec![list], None)
 }
 
-fn helpers_body(c: &Chat) -> Parts {
-    let listed = helpers(c);
-    let running = listed.iter().filter(|tool| view::subagent_runs(tool, c)).count();
-    let done = listed.len() - running;
-    let subtitle = if running > 0 { format!("{running} running") } else { format!("{done} done") };
-    let hidden = listed.len().saturating_sub(HELPERS_LISTED);
-    let earlier = (hidden > 0).then(|| muted(format!("{} earlier, not listed", plural(hidden, "helper"))).prop("size", "small").key("earlier"));
-    let cards = earlier.into_iter().chain(listed.iter().skip(hidden).map(|tool| helper_card(tool, c)));
-    ("Helpers", subtitle, cards.collect(), None)
+/// The helpers in the order the pane lists them: those that run, then those that are done, each newest first.
+fn helpers_in_order(c: &Chat) -> Vec<&Tool> {
+    let mut listed = helpers(c);
+    listed.reverse();
+    // Stable, so each group keeps the newest first.
+    listed.sort_by_key(|tool| !view::subagent_runs(tool, c));
+    listed
 }
 
-/// A helper: its name and how it stands, what it did, the start of its result and the button that opens its own chat.
-fn helper_card(tool: &Tool, c: &Chat) -> Node {
-    let running = view::subagent_runs(tool, c);
-    let failed = matches!(tool.output, Some((_, true)));
-    let mark = match (running, failed) {
-        (true, _) => ui::spinner(),
-        (false, true) => text("✗").prop("tone", "danger"),
-        (false, false) => text("✓").prop("tone", "success"),
+/// Each helper is a row: how it stands, its name, its kind, model, calls and time, and a click opens its own chat. A row
+/// each, so a long session's helpers fit: a card each, with its result and a button, took the whole pane for four.
+fn helpers_body(c: &Chat) -> Parts {
+    let listed = helpers_in_order(c);
+    let running = listed.iter().filter(|tool| view::subagent_runs(tool, c)).count();
+    let done = listed.len() - running;
+    let subtitle = match (running, done) {
+        (0, done) => format!("{done} done"),
+        (running, 0) => format!("{running} running"),
+        (running, done) => format!("{running} running · {done} done"),
     };
-    let name = if tool.summary.is_empty() { "Helper" } else { tool.summary.as_str() };
-    let seen = c.session.meter.agents.get(&tool.id);
-    let kind = seen.and_then(|seen| seen.kind.as_deref()).or_else(|| tool.input.fields.iter().find(|(field, _)| field == "subagent_type").map(|(_, kind)| kind.as_str()));
-    let calls = seen.filter(|seen| seen.tool_uses > 0).map(|seen| plural(seen.tool_uses as usize, "tool call"));
-    let facts = [kind.map(str::to_owned), calls].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let result = tool.output.as_ref().map(|(said, _)| said.trim()).filter(|said| !said.is_empty() && !running);
-    let id = tool.id.clone();
-    let open = crate::subagent_relay::can_open(c, &tool.id).then(|| button("Open its chat", "outline", false, move || crate::tasks_view::open_subagent(&id)).prop("size", "sm").key("open"));
-    let head = row()
-        .prop("gap", "s")
-        .prop("align", "center")
-        .child(view::lead(mark))
-        .child(text(name).prop("weight", "medium").prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", name))
-        .maybe((running).then(|| badge("Working", Some("info"))));
-    card()
-        .key(tool.id.as_str())
-        .child(
-            stack()
-                .prop("gap", "s")
-                .child(head)
-                .maybe((!facts.is_empty()).then(|| muted(facts).prop("size", "small")))
-                .maybe(result.map(|said| text(truncate(said, RESULT_CHARS)).prop("size", "small").prop("clamp", true)))
-                .maybe(open),
-        )
+    let hidden = listed.len().saturating_sub(HELPERS_LISTED);
+    let earlier = (hidden > 0).then(|| muted(format!("{} earlier, not listed", plural(hidden, "helper"))).prop("size", "small").key("earlier"));
+    let rows = listed.iter().take(HELPERS_LISTED).map(|tool| view::subagent_row(tool, c));
+    let list = stack().prop("gap", "xs").children(rows).maybe(earlier).key("pane-helpers");
+    ("Helpers", subtitle, vec![list], None)
 }
 
 fn session_body(c: &Chat) -> Parts {
@@ -340,4 +395,75 @@ fn session_body(c: &Chat) -> Parts {
         (false, None) => c.folder.clone(),
     };
     ("Session", place, view::session_sections(c), None)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::session::Session;
+
+    /// `count` files `/shop/src/f0.rs`..., each with `lines` added lines.
+    fn with_files(count: usize, lines: usize) {
+        chat::with(|c| {
+            c.cwd = "/shop".into();
+            c.session = Session::default();
+            c.pane = Some(Pane::Changes);
+            c.pane_file = 0;
+            for n in 0..count {
+                let patch: Vec<String> = (0..lines).map(|line| format!("+line {line} of file {n}")).collect();
+                let result = json!({ "tool_use_result": { "filePath": format!("/shop/src/f{n}.rs"), "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": lines, "lines": patch }] } });
+                c.session.edits.heard(&result, 1);
+            }
+        });
+    }
+
+    fn drawn() -> String {
+        chat::with(|c| changes_body(c).2.into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>())
+    }
+
+    #[test]
+    fn every_changed_file_is_drawn_at_once_with_its_diff_and_no_chooser() {
+        with_files(3, 2);
+        let page = drawn();
+        for n in 0..3 {
+            assert!(page.contains(&format!("f{n}.rs")) && page.contains(&format!("line 1 of file {n}")), "file {n} is drawn: {page}");
+        }
+        assert!(!page.contains("Changed file"), "no chooser: {page}");
+    }
+
+    #[test]
+    fn folding_a_file_hides_its_diff_and_unfolding_brings_it_back() {
+        with_files(2, 2);
+        let key = "pane-file-/shop/src/f1.rs";
+        code_view::toggle(key);
+        let page = drawn();
+        assert!(page.contains("line 1 of file 0") && !page.contains("line 1 of file 1"), "{page}");
+        assert!(page.contains("f1.rs"), "the header stays: {page}");
+        code_view::toggle(key);
+        assert!(drawn().contains("line 1 of file 1"));
+    }
+
+    #[test]
+    fn many_files_start_folded_but_the_first_and_the_one_the_pane_opened_on() {
+        with_files(7, 2);
+        chat::with(|c| c.pane_file = 5);
+        let page = drawn();
+        for (n, open) in [(0, true), (1, true), (2, false), (4, false), (5, true), (6, false)] {
+            assert_eq!(page.contains(&format!("line 1 of file {n}")), open, "file {n}");
+        }
+        assert!(page.contains("f6.rs"), "folded files still have a header");
+    }
+
+    #[test]
+    fn a_huge_change_draws_no_more_than_the_line_cap_and_points_to_the_diff_viewer() {
+        with_files(3, LINES_DRAWN);
+        let page = drawn();
+        assert!(page.contains("line 0 of file 0") && !page.contains("line 0 of file 1"), "the first file takes the cap");
+        assert!(page.contains(&format!("{} lines, open in the diff viewer", LINES_DRAWN)), "{page}");
+        with_files(1, LINES_DRAWN + 50);
+        let page = drawn();
+        assert!(page.contains("50 lines more, open in the diff viewer") && !page.contains(&format!("line {} of file 0", LINES_DRAWN)), "{page}");
+    }
 }

@@ -244,12 +244,26 @@ pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
 #[cfg(feature = "chat")]
 /// The side panel's Recently blocked, newest first, while there is any to list (`listed`).
 pub fn section(c: &Chat) -> Option<Node> {
-    let listed = listed(&c.session, host::now() as u64);
-    if listed.is_empty() {
+    let rows = rows(c);
+    if rows.is_empty() {
         return None;
     }
-    let count = listed.len();
-    let rows = listed.into_iter().rev().map(|(at, blocked)| {
+    let count = rows.len();
+    // "Recently blocked" over a row that said "Allowed" read as a contradiction: the title says who blocked it.
+    Some(crate::view::fold(c, "blocked", format!("Blocked by auto mode · {count}"), rows))
+}
+
+#[cfg(feature = "chat")]
+/// How many listed blocks wait for you: not allowed yet.
+pub fn waiting(c: &Chat) -> usize {
+    listed(&c.session, host::now() as u64).iter().filter(|(_, blocked)| blocked.allowed.is_none()).count()
+}
+
+#[cfg(feature = "chat")]
+/// A row for each block listed, the newest first: what was blocked, whose call it was, and the buttons that allow it or take
+/// it off the list.
+pub fn rows(c: &Chat) -> Vec<Node> {
+    listed(&c.session, host::now() as u64).into_iter().rev().map(|(at, blocked)| {
         let said = text(blocked.summary.clone()).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", format!("{}\n{}", blocked.summary, blocked.notice));
         // A subagent's block says whose it is, on a line under.
         let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
@@ -257,9 +271,7 @@ pub fn section(c: &Chat) -> Option<Node> {
         let two = blocked.rule.is_some() && blocked.allowed.is_none();
         let head = row().prop("gap", "s").prop("align", "center").child(said).maybe((!two).then(|| action(at, blocked))).maybe(blocked.allowed.is_none().then(|| dismiss(at)));
         crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(by).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
-    });
-    // "Recently blocked" over a row that said "Allowed" read as a contradiction: the title says who blocked it.
-    Some(crate::view::fold(c, "blocked", format!("Blocked by auto mode · {count}"), rows))
+    }).collect()
 }
 
 #[cfg(test)]

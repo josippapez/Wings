@@ -259,6 +259,20 @@ pub fn pill(narrow: bool) -> Option<Node> {
     }
 }
 
+/// The "…" menu's row for the installed version: a row that only says it, with whether it is current in its tooltip. `None` while
+/// the version is unread.
+#[cfg(feature = "chat")]
+pub fn menu_item() -> Option<wings_plugin::ui::Node> {
+    let state = with(|state| state.clone());
+    let version = state.current.as_deref()?;
+    let title = match standing(Some(version), state.latest.as_deref()) {
+        Standing::Available(newest) => format!("{newest} is out. It updates from the button in the header"),
+        Standing::UpToDate => "Up to date".to_owned(),
+        Standing::Unknown => "The newest version could not be read".to_owned(),
+    };
+    Some(wings_plugin::ui::Node::new("Button").key("claude-version").prop("disabled", true).prop("title", title.as_str()).text(format!("Claude Code {version}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1044,6 +1044,19 @@ esac"##,
         lines.splice(at..at, more);
         lines
     };
+    // Seven changed files, for the Changes pane that stacks every diff: the first two open, the rest folded.
+    let edited_many = {
+        let mut lines = edited.clone();
+        let end = lines.len() - 2;
+        for (n, name) in ["checkout.ts", "orders.ts", "tax.ts", "shipping.ts", "stock.ts"].iter().enumerate() {
+            let path = format!("/work/shop/src/{name}");
+            let content = format!("export function {}() {{\n  return {n};\n}}\n\nexport const rate = 0.{n};", name.trim_end_matches(".ts"));
+            let id = format!("m{n}");
+            lines.insert(end + n * 2, tool(&id, "Write", json!({ "file_path": path, "content": "" })));
+            lines.insert(end + n * 2 + 1, edit_done(&id, json!({ "type": "create", "filePath": path, "content": content, "structuredPatch": [], "originalFile": null, "userModified": false })));
+        }
+        lines
+    };
     let edited_undo = edited.clone();
     // A note outside the project too, which the side panel counts apart from the project's changes.
     let edited_elsewhere = {
@@ -1430,7 +1443,9 @@ esac"##,
         ("handback-note", handback_note, None, None, "SECURITY WARNING"),
         ("handback-folded", handback, None, None, "Report from Audit the discount code"),
         ("allowed", allowed, None, Some("press:Allow and retry"), "You allowed this command"),
-        ("blocked", refused, None, None, "1 blocked"),
+        ("blocked", refused.clone(), None, None, "Create Public Surface"),
+        // The Blocked button pressed: the pane with the call auto mode blocked, and Allow and retry.
+        ("pane-blocked", refused, None, Some("press:Blocked"), "by auto mode"),
         // The pointer on the first of two replies, which shows when it was done: where it is at 1000 points, and at 640.
         ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
         ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
@@ -1488,17 +1503,14 @@ esac"##,
         ("long-lists", long_lists, None, None, "Subagents"),
         // Chat width Wide and Full, and Mentions and subagents left of the chat (with Wide too): drawn at 1,500, 1,000 and 640.
         ("chat-wide", layout_session.clone(), None, None, "Subagents"),
-        ("chat-full", layout_session.clone(), None, None, "Subagents"),
-        ("left-panel", layout_session.clone(), None, None, "Subagents"),
-        ("left-panel-wide", layout_session.clone(), None, None, "Subagents"),
-        ("left-panel-full", layout_session, None, None, "Subagents"),
+        ("chat-full", layout_session, None, None, "Subagents"),
         // The pointer on a pull request's row shows its card.
         ("mentioned-card", mentioned.clone(), None, Some("hover:-220,450"), "Mentioned"),
         // Part way through the wait before the card opens: the cue fills by the pointer, and no card yet.
         ("mentioned-cue", mentioned, None, Some("hovercue:-220,450;wait:1500"), "Mentioned"),
         ("long-draft", opened(vec![init.clone()]), None, Some(long_draft.as_str()), "What should Claude do?"),
         ("long-older", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, Some(older.as_str()), "Step 41: run the checkout suite"),
-        ("conversation", conversation, None, None, "Allow Edit?"),
+        ("conversation", conversation, None, None, "Claude wants to edit"),
         ("streaming", streaming, None, None, "token bucket"),
         ("thinking", thinking, None, None, "Thinking"),
         ("new", opened(vec![init.clone()]), None, None, "What should Claude do?"),
@@ -1507,11 +1519,15 @@ esac"##,
         // The header's three pane buttons and the account ring, with the panes closed, then each open (and Changes widened), and
         // the ring's popover with the accounts and the three limits.
         ("pane-closed", panes_session.clone(), None, None, "Review"),
-        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Keep"),
-        ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Keep"),
+        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Undo all"),
+        ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Undo all"),
+        ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
-        ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Open its chat"),
+        ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
+        // The ring with the usage numbers beside it, and its popover with the switch.
+        ("ring-numbers", panes_session.clone(), None, None, "Review"),
+        ("ring-numbers-open", panes_session.clone(), None, Some("press:Account and limits"), "Show numbers in the top row"),
         // Remote Control on: the lit button in the top bar, and its menu open.
         ("remote", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, None, "What should Claude do?"),
         ("remote-menu", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, Some("menu:Remote Control"), "Turn off Remote Control"),
@@ -1563,7 +1579,7 @@ esac"##,
         ("trust-declined", opened(vec![init.clone()]), None, Some("press:Don't trust;wait:1000"), "Review trust"),
         ("trust-review", opened(vec![init.clone()]), None, Some("press:Don't trust;wait:1000;press:Review trust"), "again on this session"),
         // A new chat before Claude Code has said the context and the plan's limits: their rows wait with empty bars.
-        ("usage-loading", unanswered, None, None, "Allow Edit?"),
+        ("usage-loading", unanswered, None, None, "Claude wants to edit"),
         // Search over the conversation: the bar under the header, its count, and the run of calls opened at the match. The
         // header's button is pressed by its label, and the typing goes to the field it focuses.
         ("search", work.clone(), None, Some("press:Search;type:pnpm test"), "1 of 1"),
@@ -1599,8 +1615,8 @@ esac"##,
         ("queue-huge-open", working.clone(), None, Some(&huge_queue_open), "Claude reads them"),
         // A plugin's own command typed while Claude works is held until the turn ends: it says so, next to a message that Claude reads at its next step.
         ("queue-plugin-command", plugin_command, None, Some("type:/toolbox:lint src/discount.ts;keys:enter;type:and add a changelog line;keys:enter"), "Runs when Claude finishes"),
-        ("ask-bash", ask_bash.clone(), None, None, "Allow Bash?"),
-        ("ask-caution", ask_caution, None, None, "Allow Bash?"),
+        ("ask-bash", ask_bash.clone(), None, None, "Claude wants to run a command"),
+        ("ask-caution", ask_caution, None, None, "Claude wants to run a command"),
         // Edit on a permission card turns the proposed command, or an edit's new text, into a field to change before allowing.
         ("ask-bash-edit", ask_bash.clone(), None, Some("press:Edit"), "Cancel edit"),
         ("ask-edit-edit", ask_edit.clone(), None, Some("press:Edit"), "Cancel edit"),
@@ -1725,6 +1741,8 @@ esac"##,
         // The page's own dialog over a terminal beside the chat, which stays under it.
         ("terminal-dialog", built.clone(), None, Some("press:Rename session"), "Generate a name"),
         ("terminal-wide", built.clone(), None, None, "beside the chat"),
+        // The ring's popover over a terminal beside the chat: the card draws over the terminal.
+        ("terminal-usage", built.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // The call that opened a terminal has an Open that shows it, here among others that name it: a read, and a message.
         ("terminal-open", opened(vec![
             init.clone(),
@@ -1871,6 +1889,7 @@ esac"##,
     };
     let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, false);
     let host = host_over("fixture-storage-claude-chat", &[]);
+    let ring_numbers = host_over("fixture-storage-claude-chat-ring-numbers", &[("usage-in-ring", json!(true))]);
     // The `hash-issues` scene's host is one of Wings' own plugins, which may call Issues' tools (made up in `FixtureEnv`).
     let hash_host = host_as("fixture-storage-claude-chat-issues", &[], true);
     // Detailed output on: every run of calls open, with each command's output.
@@ -1916,9 +1935,6 @@ esac"##,
     // The session panel in Wings' sidebar, as the Settings page moves it there.
     let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
-    let left_host = host_over("fixture-storage-claude-chat-left", &[("mentions-place", json!("left"))]);
-    let left_wide_host = host_over("fixture-storage-claude-chat-left-wide", &[("mentions-place", json!("left")), ("chat-width", json!("wide"))]);
-    let left_full_host = host_over("fixture-storage-claude-chat-left-full", &[("mentions-place", json!("left")), ("chat-width", json!("full"))]);
     let side_host = host_over("fixture-storage-claude-chat-sidebar", &[("session-panel", json!("sidebar"))]);
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
@@ -1978,11 +1994,9 @@ esac"##,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
             "panel-rail" => &railed,
+            "ring-numbers" | "ring-numbers-open" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
-            "left-panel" => &left_host,
-            "left-panel-wide" => &left_wide_host,
-            "left-panel-full" => &left_full_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -2162,9 +2176,9 @@ esac"##,
         // 1,280 just under it.
         let widths: &[f32] = if name == "terminal-open" {
             &[1000.0, 640.0]
-        } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "folder", "long-message", "subagents", "subagent"].contains(&name) {
+        } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "terminal-usage", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
-        } else if ["chat-wide", "chat-full", "left-panel", "left-panel-wide", "left-panel-full"].contains(&name) {
+        } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
         } else if name == "pane-changes-wide" {
             // The widen button is there only where the pane and the conversation both fit, so 640 has none to press.
@@ -2180,7 +2194,7 @@ esac"##,
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
             // page starts is found under the scene's own shell.
-            let shot_terminal = matches!(name, "terminal" | "terminal-wide" | "terminal-dialog").then(|| {
+            let shot_terminal = matches!(name, "terminal" | "terminal-wide" | "terminal-dialog" | "terminal-usage").then(|| {
                 // A finished build, in lines that fit the card's columns, so nothing wraps mid-word and the card's Idle badge is true.
                 let printed = b"$ make all\r\n  Compiling shop v0.4.0\r\n  Compiling checkout v0.4.0\r\n  Compiling cart v0.4.0\r\n   Finished build in 2.4s\r\n".to_vec();
                 // SAFETY: nothing else reads the environment while the shell starts.

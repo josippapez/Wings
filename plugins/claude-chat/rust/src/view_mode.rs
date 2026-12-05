@@ -68,32 +68,20 @@ pub fn set(mode: Mode) {
     drop(prefs::thinking().set(thinking));
 }
 
-/// Lucide's `eye`, on the mode menu's button.
 #[cfg(feature = "chat")]
-const EYE: [&str; 2] = ["M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"];
-
-#[cfg(feature = "chat")]
-/// The header's mode menu: the mode in use with a chevron, and the three to pick. Ctrl+O still goes on to the next, as the
-/// shortcut of that mode's row.
-pub fn mode_menu(c: &Chat) -> Node {
-    use wings_plugin::ui::{icon, icons, menu, text};
+/// The rows of the "…" menu that pick the view mode: the three modes, the one in use marked. Ctrl+O still goes on to the next,
+/// as the shortcut of that mode's row.
+pub fn mode_items(c: &Chat) -> Vec<Node> {
     let mode = Mode::of(c.detailed, c.show_thinking);
-    let title = format!("View mode: {}, {}. Ctrl+O goes on to {}", mode.name(), mode.shows(), mode.next().name());
-    let trigger = Node::new("Button")
-        .prop("variant", "ghost")
-        .prop("size", "sm")
-        .prop("label", "View mode")
-        .prop("title", title.as_str())
-        // The eye says it changes what you see, not how Claude writes: beside the message box's output style ("Concise"),
-        // a bare "Verbose" read as the other end of that same choice.
-        .child(icon(24, 2.0, &EYE).prop("size", 14))
-        .child(text(mode.name()))
-        .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12));
-    let rows = [Mode::Normal, Mode::Thinking, Mode::Verbose].map(|row| {
-        let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", row.shows()).on("onClick", move |_| set(row)).text(row.name());
-        if row == mode.next() { item.shortcut("ctrl-o") } else { item }
-    });
-    menu(trigger, rows, false)
+    // The words say it changes what you see, not how Claude writes: beside the message box's output style ("Concise"), a bare
+    // "Verbose" read as the other end of that same choice.
+    [Mode::Normal, Mode::Thinking, Mode::Verbose]
+        .map(|row| {
+            let title = format!("{}. Ctrl+O goes on to {}", row.shows(), mode.next().name());
+            let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", title.as_str()).on("onClick", move |_| set(row)).text(format!("{} view", row.name()));
+            if row == mode.next() { item.shortcut("ctrl-o") } else { item }
+        })
+        .into()
 }
 
 #[cfg(test)]

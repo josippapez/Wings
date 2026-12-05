@@ -49,7 +49,7 @@ pub fn close() {
 }
 
 /// The ring, as a header button lit while its popover is open. None until there is an account or a number to show.
-pub fn trigger(c: &Chat) -> Option<Node> {
+pub fn trigger(c: &Chat, tight: bool) -> Option<Node> {
     if !has_content(c) {
         return None;
     }
@@ -67,16 +67,30 @@ pub fn trigger(c: &Chat) -> Option<Node> {
         (Some(p), None) => format!("This chat has used {p}% of what Claude can keep in mind. Your account and limits"),
         (None, _) => "Your account and limits".to_owned(),
     };
+    let numbers = c.usage_in_ring.then(|| numbers(c, tight)).filter(|said| !said.is_empty());
     Some(
         Node::new("Button")
             .prop("variant", if c.usage_open { "secondary" } else { "ghost" })
-            .prop("size", "icon-sm")
+            .prop("size", if numbers.is_some() { "sm" } else { "icon-sm" })
             .prop("label", "Account and limits")
             .prop("title", title)
             .on("onClick", |_| toggle())
             .child(face(percent.unwrap_or(0) as f64, tone))
+            .maybe(numbers.map(|said| text(said).prop("size", "small").prop("weight", "medium")))
             .key("ring"),
     )
+}
+
+/// The numbers beside the ring: this chat's context, then the 5-hour and weekly limits, as far as they are known. A tight
+/// header keeps to the chat's percent.
+fn numbers(c: &Chat, tight: bool) -> String {
+    let mut parts: Vec<String> = context(c).map(|p| format!("{p}%")).into_iter().collect();
+    if !tight {
+        for (label, used, _) in &c.session.limits {
+            parts.push(format!("{} {used}%", if *label == "5h" { "5h" } else { "wk" }));
+        }
+    }
+    parts.join(" · ")
 }
 
 /// A 26-point drawing: the account's mark (an asterisk) on a faint well, with a ring round it, `percent` of it drawn over a
@@ -113,7 +127,16 @@ fn face(percent: f64, tone: &str) -> Node {
 /// `main` with the popover floating over its right side while it is open.
 pub fn floating(c: &Chat, main: Node) -> Node {
     let open = c.usage_open && has_content(c);
-    let split = Node::new("Split").prop("defaultSize", FRAME).prop("side", "end").prop("float", true);
+    // It spans the page, so it also tells the chat when the page is too narrow for the header's words (`view::HEAD_FULL`):
+    // the header then keeps to icons and counts, where its buttons squeezed and drew over each other. Pinned, so the card
+    // still opens in a narrow page.
+    let split = Node::new("Split")
+        .prop("defaultSize", FRAME)
+        .prop("side", "end")
+        .prop("float", true)
+        .prop("pinned", true)
+        .prop("collapseBelow", crate::view::HEAD_FULL)
+        .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), false));
     // A press outside and Escape close it, so the handler is only there while it is open: it covers the page.
     let split = if open { split.on("onClose", |_| close()) } else { split };
     split.child(Node::new("Slot").prop("name", "start").child(main)).child(Node::new("Slot").prop("name", "end").children(open.then(|| popover(c))))
@@ -159,6 +182,18 @@ fn popover(c: &Chat) -> Node {
         .prop("gap", "s")
         .maybe((!accounts.is_empty()).then(|| stack().prop("gap", "xs").children(accounts)))
         .child(if divided { Node::new("Bar").prop("edge", "top").child(limits) } else { limits })
+        .child(
+            row()
+                .prop("gap", "s")
+                .prop("align", "center")
+                .child(text("Show numbers in the top row").prop("size", "small").prop("grow", true))
+                .child(
+                    wings_plugin::ui::checkbox("", c.usage_in_ring, |on| drop(crate::prefs::usage_in_ring().set(on)))
+                        .prop("switch", true)
+                        .aria_label("Show numbers in the top row")
+                        .key("ring-numbers"),
+                ),
+        )
         .child(row().prop("justify", "end").child(more));
     card().prop("variant", "raised").child(body).key("ring-popover")
 }

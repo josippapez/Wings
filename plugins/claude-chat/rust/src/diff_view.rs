@@ -107,7 +107,7 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
             parts.push(muted("⋯").prop("size", "small").key(format!("gap-{h}")));
         }
         for (g, group) in diff_preview::groups(take).iter().enumerate() {
-            parts.push(group_node(group, language, width, look.split).key(format!("h{h}-g{g}")));
+            parts.push(group_node(group, language, width, look.split, all).key(format!("h{h}-g{g}")));
         }
     }
     let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
@@ -116,7 +116,9 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
         let split = look.split;
         row().prop("justify", "end").child(button(if split { "One column" } else { "Side by side" }, "ghost", false, move || drop(prefs::diff_split().set(!split))).prop("size", "sm"))
     });
-    card().child(stack().prop("gap", "none").maybe(switch).children(parts).maybe(more).maybe(fold))
+    // The pane's diff (`all`) sits sunk in a darker block, with one number a line; an ask's is a card with both.
+    let block = card().child(stack().prop("gap", "none").maybe(switch).children(parts).maybe(more).maybe(fold));
+    if all { block.prop("variant", "well") } else { block }
 }
 
 /// One block of lines as a band in the tone of what it holds: red for removed, green for added, none for the rest.
@@ -128,9 +130,9 @@ fn band(lines: &[&Line], numbers: Numbers, width: usize, pad: usize, language: &
     }
 }
 
-fn group_node(group: &Group, language: &str, width: usize, split: bool) -> Node {
+fn group_node(group: &Group, language: &str, width: usize, split: bool, single: bool) -> Node {
     // One column: a run of unchanged lines, or the removed run and then the added one, each with both numbers.
-    let one = |lines: &[&Line], tone: Option<&str>| band(lines, Numbers::Both, width, 0, language, tone);
+    let one = |lines: &[&Line], tone: Option<&str>| band(lines, if single { Numbers::Single } else { Numbers::Both }, width, 0, language, tone);
     // Two columns of the same width, side by side.
     let two = |left: Node, right: Node| row().prop("gap", "xs").prop("align", "start").child(stack().prop("grow", true).child(left)).child(stack().prop("grow", true).child(right));
     match (group, split) {

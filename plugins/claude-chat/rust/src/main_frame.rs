@@ -42,9 +42,11 @@ fn chat_row(session: &Value, cwd: &str, running: &HashSet<String>, now: f64) -> 
         Some(branch) => format!("{when} · {branch}"),
         None => when,
     };
-    let mut row = json!({ "id": id, "label": label, "detail": detail, "open": { "view": "chat", "args": { "resume": id, "cwd": cwd } } });
+    // Claude's mark before the label, and while it runs the spinner at the row's end; a Wings without them keeps the badge.
+    let mut row = json!({ "id": id, "label": label, "detail": detail, "mark": "claude", "open": { "view": "chat", "args": { "resume": id, "cwd": cwd } } });
     if running.contains(id) {
         row["badge"] = json!({ "text": "running", "tone": "info" });
+        row["status"] = json!("working");
     }
     Some(row)
 }
@@ -199,7 +201,10 @@ mod tests {
         let panes = [json!({ "session": { "kind": "claude", "sessionId": "s1" } }), json!({ "session": { "kind": "opencode", "sessionId": "s2" } })];
         let live = running(&panes);
         assert_eq!(chat_row(&named, "/repo", &live, now).unwrap()["badge"]["text"], "running");
+        assert_eq!(chat_row(&named, "/repo", &live, now).unwrap()["status"], "working");
+        assert_eq!(chat_row(&named, "/repo", &none, now).unwrap()["mark"], "claude");
         assert_eq!(chat_row(&long, "/repo", &live, now).unwrap()["badge"], Value::Null);
+        assert_eq!(chat_row(&long, "/repo", &live, now).unwrap()["status"], Value::Null);
         assert_eq!(chat_row(&json!({ "title": "no id" }), "/repo", &none, now), None);
     }
 }

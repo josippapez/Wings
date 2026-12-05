@@ -237,6 +237,8 @@ pub enum Numbers {
     Old,
     /// Where it is: the right side of two.
     New,
+    /// One number a line: where it was for a removed line, else where it is. The pane's diff, as the board draws it.
+    Single,
 }
 
 /// The digits of the biggest line number in `hunks`, 0 when no line has one.
@@ -261,6 +263,7 @@ pub fn block_text(lines: &[&Line], numbers: Numbers, width: usize, pad: usize) -
                 (_, Numbers::Both) => format!("{} {} ", number(line.old), number(line.new)),
                 (_, Numbers::Old) => format!("{} ", number(line.old)),
                 (_, Numbers::New) => format!("{} ", number(line.new)),
+                (_, Numbers::Single) => format!("{} ", number(if line.kind == Kind::Removed { line.old } else { line.new })),
             };
             let mark = match line.kind {
                 Kind::Context => " ",
@@ -363,6 +366,18 @@ mod tests {
 
     fn marks(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|line| format!("{}{}", match line.kind { Kind::Context => ' ', Kind::Removed => '-', Kind::Added => '+' }, line.text)).collect()
+    }
+
+    #[test]
+    fn the_panes_diff_has_one_number_a_line_the_old_one_for_a_removed_line() {
+        let input = json!({ "file_path": "/a/b.rs", "old_string": "line 5", "new_string": "five\nand a half" });
+        let preview = build("Edit", &input, Some(&file(10))).unwrap();
+        let lines: Vec<&Line> = preview.hunks[0].iter().collect();
+        let text = block_text(&lines, Numbers::Single, 2, 0);
+        let rows: Vec<&str> = text.lines().collect();
+        assert_eq!(rows[3], " 5 − line 5", "a removed line is numbered where it was");
+        assert_eq!(rows[4], " 5 + five", "an added one where it is");
+        assert_eq!(rows[0], " 2   line 2");
     }
 
     #[test]
