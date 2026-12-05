@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.180 · 2026-12-05
+
+- **Breadcrumbs in the Chat view**, in the Chat and Terminals views preview: a tab a chat opened, like an artifact, shows project › chat › artifact in the top row, and a click on a step goes back to it. A subagent's chat shows its parent chat before its own title.
+- **The open plugin is lit, and ⌘W closes it**: in the Chat view, the plugin icon above the sidebar's footer lights while its page is open, and ⌘W closes that page. Other shortcuts reach the page too.
+- **Open in your editor, with a menu**: the Chat view's top row says Open in VS Code (or your editor), with your other editors in its menu. In a narrow window it's one icon that opens the same menu.
+- **An Experimental tab in Settings**: the Chat and Terminals views switch moved there from General.
+- **A focused field stays readable**: it keeps its fill and gets a clear ring, where it turned blue and dimmed its placeholder.
+- **The Artifacts pill lights as a whole** when you point at it, and so does the Plan pill when it lists several plans.
+
 ## 0.2.179 · 2026-12-05
 
 - **One top row in the Chat view**, in the Chat and Terminals views preview: the Chat view showed Wings' project row and then the chat's own header. The chat's header is now the window's top row, level with the sidebar's buttons, with Open in your editor at its end, and dragging its empty space moves the window. The Project page and Issues keep the project row.
