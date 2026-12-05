@@ -83,6 +83,7 @@ fn matches(item: &Item, needle: &str) -> bool {
                     Detail::Write { head, .. } => head.iter().any(|line| has(line)),
                     Detail::Findings(found) => found.items.iter().any(|found| has(&found.file) || has(&found.summary) || has(&found.scenario)),
                     Detail::Shared(shared) => has(&shared.caption) || shared.files.iter().any(|file| has(file)),
+                    Detail::Browsed(url) => has(url),
                     Detail::Plain | Detail::Read(_) | Detail::Search => false,
                 }
         }

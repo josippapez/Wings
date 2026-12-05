@@ -29,6 +29,8 @@ mod bookmarks;
 #[cfg(feature = "chat")]
 mod branch;
 #[cfg(feature = "chat")]
+mod browsing;
+#[cfg(feature = "chat")]
 mod chat;
 #[cfg(feature = "chat")]
 mod help_view;
@@ -181,6 +183,8 @@ mod usage;
 mod usage_view;
 #[cfg(feature = "chat")]
 mod view;
+#[cfg(feature = "chat")]
+mod live_stack;
 #[cfg(feature = "chat")]
 mod pane;
 #[cfg(feature = "chat")]

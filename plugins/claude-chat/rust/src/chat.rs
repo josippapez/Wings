@@ -180,6 +180,12 @@ pub struct Chat {
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
     /// measured. Then the pane takes the page's place.
     pub pane_narrow: Option<bool>,
+    /// Whether the Live pane has come in by itself in this chat (`live_stack::arrive`): once, and never again after.
+    pub live_came: bool,
+    /// The tabs other plugins opened for this chat, as Wings lists them (`browsing::heard`).
+    pub opened: Vec<crate::browsing::Opened>,
+    /// The things the Live stack holds, in the order they first appeared in this chat's live output.
+    pub live_order: Vec<crate::pane::Pane>,
     /// Whether the account and limits popover under the header's ring is open (`ring.rs`).
     pub usage_open: bool,
     /// Your choice for every chat of how wide the conversation's column is (`prefs::chat_width`): `view::Width`.
@@ -313,6 +319,9 @@ thread_local! {
         pane_width: None,
         pane_file: 0,
         pane_narrow: None,
+        live_came: false,
+        opened: Vec::new(),
+        live_order: Vec::new(),
         usage_open: false,
         chat_width: "reading".to_owned(),
         usage_in_ring: false,
@@ -471,6 +480,7 @@ pub fn start() {
     wings_plugin::poll::while_focused(crate::spend::CACHE_TICK_MS, false, || {});
     crate::terminals::start();
     host::on_terminals(|listed| with(|c| c.terminals = listed.iter().filter_map(Terminal::of).collect()));
+    host::on_tabs(crate::browsing::heard);
     host::on_agent_message(take_agent_message);
     messages::on(crate::review::EVENT, review_comment);
     messages::on(crate::review::VIEWER_EVENT, viewer_comment);
@@ -680,6 +690,7 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
     c.run += 1;
     composer::forget();
     c.session = Session::default();
+    (c.live_came, c.live_order) = (false, Vec::new());
     c.session.start_mode = prefs::start_mode();
     c.state = State::Starting;
     c.shown = PAGE;
@@ -909,7 +920,9 @@ pub(crate) fn hear(run: u32, line: &Value) {
         let limit_before = c.session.limit.kept(&c.session.limits);
         c.session.now = host::now() as u64;
         let edited = c.session.edits.files().len();
+        let stacked = crate::live_stack::things(c);
         c.session.hear(line);
+        crate::live_stack::arrive(c, &stacked);
         // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
         let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
             let inside = crate::edits::relative(&c.cwd, path);

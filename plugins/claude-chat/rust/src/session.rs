@@ -184,7 +184,13 @@ pub enum Detail {
     Findings(crate::findings::Findings),
     /// What `SendUserFile` shares (`shared_files.rs`), shown as its own block.
     Shared(crate::shared_files::Shared),
+    /// Claude's browser opened or went to this address (empty for a call that gave none, as a reload): shown as its own line, or as
+    /// the card that docks its tab (`browsing.rs`).
+    Browsed(String),
 }
+
+/// The calls of Browser's tools that load a page, by the name Claude Code gives them.
+pub const BROWSE_TOOLS: [&str; 2] = ["mcp__wings__browser__open", "mcp__wings__browser__navigate"];
 
 /// The lines an Edit or MultiEdit changes, as `(added, text)`, cut at `DIFF_KEPT`.
 #[derive(Debug, Default, PartialEq)]
@@ -1521,6 +1527,7 @@ fn detail(tool: &str, input: &Value) -> Detail {
             })
         }
         "Grep" | "Glob" => Detail::Search,
+        name if BROWSE_TOOLS.contains(&name) => Detail::Browsed(input["url"].as_str().unwrap_or_default().to_owned()),
         crate::findings::TOOL => Detail::Findings(crate::findings::Findings::parse(input)),
         crate::shared_files::TOOL => {
             let shared = crate::shared_files::Shared::parse(input);

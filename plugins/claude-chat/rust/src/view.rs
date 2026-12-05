@@ -202,8 +202,9 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .prop("defaultSize", size)
         .prop("side", "end")
         .prop("dock", true)
-        // The pane is a card with its own edge: a line beside it read as a second border.
-        .prop("hairline", false)
+        // The pane is a card with its own edge: a line beside it read as a second border. Claude's browser has no card (it fills the
+        // pane), so a line sets it off from the conversation.
+        .prop("hairline", matches!(crate::pane::open(c), Some(crate::pane::Pane::Tab(_))))
         // Closed, the pane is judged by its usual width, so a widened one doesn't make a roomy page's header keep to icons.
         .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open { size } else { crate::pane::NARROW })
         // The edge is dragged by the app, which tells the page once, when it is let go.
@@ -764,7 +765,7 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// An item that folds into the line of the tool calls around it: a call, or a question you answered about one.
 pub(crate) fn folds(item: &Item) -> bool {
-    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_))) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
+    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_))) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
@@ -935,6 +936,7 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::Tool(tool) => match &tool.detail {
             Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
             Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
+            Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
             _ => return None,
         },
         Item::Ask(_) => return None,

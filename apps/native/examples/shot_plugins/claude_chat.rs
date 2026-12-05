@@ -1044,6 +1044,48 @@ esac"##,
         lines.splice(at..at, more);
         lines
     };
+    // The Live pane mid-run: a call auto mode blocked that waits, a checklist at 2 of 4, one helper at work and one done, and
+    // the two files Claude changed. `live_done` has everything finished, for the folded cards.
+    let live_run = |tasks_done: usize, helper_running: bool| {
+        let mut lines = edited.clone();
+        let at = lines.len() - 2;
+        let status = |n: usize| if n < tasks_done { "completed" } else if n == tasks_done { "in_progress" } else { "pending" };
+        let mut more = vec![
+            tool("lw0", "TodoWrite", json!({ "todos": [
+                { "content": "Find where totals lose a cent", "status": status(0), "activeForm": "Finding it" },
+                { "content": "Check the cart in its browser", "status": status(1), "activeForm": "Checking the cart" },
+                { "content": "Round once, after the discount", "status": status(2), "activeForm": "Rounding once" },
+                { "content": "Add a test for the order that was off", "status": status(3), "activeForm": "Adding the test" },
+            ] })),
+            output("lw0", "Todos have been modified successfully.", false),
+            tool("ls1", "Agent", json!({ "description": "Survey the cart module", "subagent_type": "Explore", "prompt": "Read the cart." })),
+            within("ls1", haiku(json!([{ "type": "text", "text": "Line prices are rounded before the discount." }]))),
+            output("ls1", "Line prices are rounded before the discount\n\nTotals are summed from rounded line prices in two places.", false),
+            tool("ls2", "Agent", json!({ "description": "Find every place totals round", "subagent_type": "Explore", "prompt": "Search roundCents." })),
+        ];
+        if helper_running {
+            more.push(within("ls2", haiku(json!([{ "type": "text", "text": "Searching for roundCents" }]))));
+        } else {
+            more.push(output("ls2", "3 places, all in src/cart", false));
+        }
+        more.push(tool("lb1", "Bash", json!({ "command": "rm -rf node_modules/.vite", "description": "Clear the cache" })));
+        more.push(output("lb1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive]. A helper tried it. It deletes files Claude didn't make.", true));
+        more.push(json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "lb1", "decision_reason_type": "classifier", "decision_reason": "A helper tried it. It deletes files Claude didn't make, so Claude carried on without it." }));
+        lines.splice(at..at, more);
+        lines
+    };
+    // Claude's browser: the chat's session with a call that loaded a page (the tab itself is listed by the scene, `browser-*`).
+    let browsing = {
+        let mut lines = panes_session.clone();
+        let at = lines.len() - 2;
+        lines.splice(at..at, [
+            tool("bw1", "mcp__wings__browser__open", json!({ "url": "https://staging.acme.dev/cart" })),
+            output("bw1", "Browser tab t1 in your group \"claude\" (page 3): https://staging.acme.dev/cart \"Cart · Acme\"", false),
+        ]);
+        lines
+    };
+    let live_mid = live_run(2, true);
+    let live_done = live_run(4, false);
     // Seven changed files, for the Changes pane that stacks every diff: the first two open, the rest folded.
     let edited_many = {
         let mut lines = edited.clone();
@@ -1524,6 +1566,20 @@ esac"##,
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
+        // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
+        // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
+        // and widened as a narrow page's pane (640 points) is.
+        ("pane-live", live_mid.clone(), None, Some("press:Tasks;press:Live"), "needs you"),
+        ("pane-live-wide", live_mid, None, Some("press:Tasks;press:Live;wait:500;press:Make the pane wider"), "needs you"),
+        ("pane-live-done", live_done, None, Some("press:Tasks;press:Live;press:Allow and retry"), "allowed"),
+        // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
+        // tab in the pane, the top row's Browser button, widened (1,280), and the Live stack's card. The web page itself is
+        // blank offscreen, so these check the chrome around it.
+        ("browser-card", browsing.clone(), None, None, "Looked at Cart"),
+        ("browser-pane", browsing.clone(), None, Some("press:Show"), "Open in Browser"),
+        ("browser-button", browsing.clone(), None, Some("press:Browser"), "Open in Browser"),
+        ("browser-wide", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane wider"), "Open in Browser"),
+        ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
@@ -2180,6 +2236,19 @@ esac"##,
             &[1600.0, 1280.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
+        } else if ["browser-wide", "browser-pane"].contains(&name) {
+            // Docked beside the chat, so the card says Showing: 1,000 points has room for both, and 640 has the pane in its place.
+            if name == "browser-pane" { &[1000.0] } else { &[1280.0] }
+        } else if name == "browser-button" {
+            &[1280.0, 1000.0, 640.0]
+        } else if name == "browser-live" {
+            // Back to the stack is the "‹ Live" button, which a narrow page has none of.
+            &[1280.0, 1000.0]
+        } else if name == "pane-live-wide" {
+            // Reached through the back button, which a narrow page has none of: the pane at 640 points, as a narrow page gives it.
+            &[1280.0]
+        } else if ["pane-live", "pane-live-done"].contains(&name) {
+            &[1280.0, 1000.0]
         } else if name == "pane-changes-wide" {
             // The widen button is there only where the pane and the conversation both fit, so 640 has none to press.
             &[1280.0, 1000.0]
@@ -2229,6 +2298,16 @@ esac"##,
             if name == "mentioned-cue" {
                 // The cue of a hover card draws in the window's layer for it, which the workspace draws over the page.
                 handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();
+            }
+            if name.starts_with("browser-") {
+                // What the workspace does: it tells the chat which tab its agent had Browser open for it, and draws that tab's page
+                // where the chat's `OpenedTab` is (blank here: a web view draws nothing offscreen).
+                handle
+                    .update(&mut cx, |view, _, cx| {
+                        let listed = json!([{ "tab": "13", "plugin": "browser", "view": "web", "title": "Browser", "icon": "globe" }]).to_string();
+                        view.set_tabs(vec![13], listed, cx);
+                    })
+                    .unwrap();
             }
             if let Some(terminal) = shot_terminal {
                 // What the workspace does over the page: it hands the tab the terminal its agent opened, and draws it there,

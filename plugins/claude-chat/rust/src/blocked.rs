@@ -234,7 +234,8 @@ pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
         return muted(format!("{said} · Allowed")).prop("size", "small");
     }
     let blocked = &c.session.blocked[at];
-    let line = row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(line).child(action(at, blocked));
+    // Under the words, which take the column's width and wrap there: beside them a long notice ran past the edge.
+    let line = stack().prop("gap", "xs").child(line).child(row().prop("gap", "s").prop("align", "center").child(action(at, blocked)));
     match refusal(blocked) {
         Some(why) => stack().prop("gap", "xs").child(line).child(why),
         None => line,
@@ -254,9 +255,33 @@ pub fn section(c: &Chat) -> Option<Node> {
 }
 
 #[cfg(feature = "chat")]
+/// Whether any block is listed (`rows` has a row): a plain check, which builds none, so the stack can ask on every line.
+pub fn any(c: &Chat) -> bool {
+    !listed(&c.session, host::now() as u64).is_empty()
+}
+
+#[cfg(feature = "chat")]
 /// How many listed blocks wait for you: not allowed yet.
 pub fn waiting(c: &Chat) -> usize {
     listed(&c.session, host::now() as u64).iter().filter(|(_, blocked)| blocked.allowed.is_none()).count()
+}
+
+#[cfg(feature = "chat")]
+/// The Live stack's card for the blocks that wait: the call in a box, why auto mode blocked it, and Dismiss, Always allow
+/// (an MCP tool's only) and Allow and retry. A block already allowed or dismissed is not drawn: its card is only its header.
+pub fn live_rows(c: &Chat) -> Vec<Node> {
+    listed(&c.session, host::now() as u64).into_iter().rev().filter(|(_, blocked)| blocked.allowed.is_none()).map(|(at, blocked)| {
+        let said = blocked.summary.strip_prefix("Bash ").unwrap_or(&blocked.summary);
+        let call = crate::view::inset(text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone()));
+        let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
+        let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
+        let always = blocked.rule.as_ref().map(|rule| {
+            button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
+        });
+        let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
+        let acts = row().prop("gap", "s").prop("align", "center").child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
+        stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(refusal(blocked)).child(acts).key(format!("live-blocked-{at}"))
+    }).collect()
 }
 
 #[cfg(feature = "chat")]
