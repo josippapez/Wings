@@ -162,7 +162,15 @@ impl Workspace {
             // The plugin's sidebars show the terminals of its tab in front.
             self.sync_page_terminals(cx);
         }
-        match active {
+        self.focus_shown(window, cx);
+        self.sync_project_page(cx);
+        self.save(cx);
+        cx.notify_workspace();
+    }
+
+    /// Gives the keys to what is on screen: the active tab, or the sidebar terminal filling the pane area over it.
+    pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shown.active {
             Active::Terminal(id) => {
                 let focused = self
                     .shown
@@ -186,13 +194,9 @@ impl Workspace {
             Active::Project => self.project_page_focus.focus(window, cx),
             Active::Issues => self.issues.focus_handle(cx).focus(window, cx),
         }
-        // A sidebar terminal filling the pane area is what's on screen, so the keys go back to it.
         if let Some(page) = self.loose_page().and_then(|key| self.loose_terminal(key)) {
             page.view().focus_handle(cx).focus(window, cx);
         }
-        self.sync_project_page(cx);
-        self.save(cx);
-        cx.notify_workspace();
     }
 
     /// Paints the active tab's panes, unless a sidebar terminal fills the pane area over them, as the desktop's

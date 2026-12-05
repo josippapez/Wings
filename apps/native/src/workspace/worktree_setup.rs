@@ -317,11 +317,13 @@ mod tests {
             config.project = alpha.clone();
             config.projects = Some(list.clone());
         });
-        let before = window.update(|_, window, cx| {
-            let before = cx.focus_handle().tab_stop(true);
+        // The new tab button: drawn, and not where the keyboard goes back to by itself.
+        let before = window.update(|w, window, cx| {
+            let before = w.new_focus.clone();
             window.focus(&before, cx);
             before
         });
+        window.draw();
         window.update(|w, window, cx| w.open_worktree_setup(alpha.clone(), window, cx));
         window.draw();
         for _ in 0..6 {

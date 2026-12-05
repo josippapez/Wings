@@ -225,7 +225,8 @@ fn a_key_from_the_pages_web_page_reaches_it_wherever_wings_keyboard_was() {
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until_shows(&app, &mut window, "Heard .");
-    window.update(|_, window, cx| window.blur(cx));
+    // Wings' keyboard elsewhere, on the new tab button.
+    window.update(|w, window, cx| window.focus(&w.new_focus, cx));
     window.draw();
     window.simulate_keystroke("cmd-l");
     stays(&app, &mut window, "Heard .");

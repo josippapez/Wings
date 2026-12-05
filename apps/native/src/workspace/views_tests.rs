@@ -919,3 +919,60 @@ fn pointing_at_a_row_draws_the_sidebar_once_at_most_and_nothing_else() {
         assert!(after.2 - before.2 <= 1, "the sidebar drew {} times for a hover", after.2 - before.2);
     }
 }
+
+/// Cmd-K in Chat on the page `window` shows, with the window active.
+fn palette_opens(window: &mut TestAppWindow<Workspace>) -> bool {
+    super::tests::press(window, "k");
+    window.draw();
+    window.read(|w, _| w.palette.is_some())
+}
+
+/// Focus left on a terminal, which Chat doesn't draw, goes back to the page, so the window's shortcuts still work.
+#[test]
+fn in_chat_the_shortcuts_work_with_focus_left_on_a_terminal_it_doesnt_draw() {
+    let (_app, mut window) = open_with_demo(&demo(), None);
+    window.update(|_, window, _| window.activate_window());
+    preview_on(&mut window);
+    open_fixture_page(&mut window);
+    set_view(&mut window, View::Chat);
+    window.update(|w, window, cx| {
+        let pane = w.panes.get(&w.shown.terminals[0].focused).expect("the terminal's pane");
+        match &pane.view {
+            Ok(view) => gpui::Focusable::focus_handle(view.read(cx), cx).focus(window, cx),
+            Err(_) => pane.focus.focus(window, cx),
+        }
+    });
+    window.draw();
+    assert!(palette_opens(&mut window), "Cmd-K didn't open the palette");
+}
+
+/// A click that takes the keyboard from everything, as a plugin's icon in the dock does, leaves the shortcuts working.
+#[test]
+fn in_chat_the_shortcuts_work_after_focus_is_cleared() {
+    let (_app, mut window) = open_with_demo(&demo(), None);
+    window.update(|_, window, _| window.activate_window());
+    preview_on(&mut window);
+    open_fixture_page(&mut window);
+    set_view(&mut window, View::Chat);
+    window.update(|_, window, cx| window.blur(cx));
+    window.draw();
+    assert!(palette_opens(&mut window), "Cmd-K didn't open the palette");
+}
+
+/// The Project page's focus is its tab in the strip, which Chat doesn't draw: the page holds it there instead.
+#[test]
+fn in_chat_the_shortcuts_work_on_the_project_page() {
+    let (_app, mut window) = open_config(|config| {
+        config.project_info = Some(std::env::temp_dir().join(format!("wings-native-views-keys-{}", std::process::id())));
+    });
+    window.update(|_, window, _| window.activate_window());
+    window.draw();
+    preview_on(&mut window);
+    blank(&mut window);
+    redraw(&mut window);
+    let button = spot("chat-blank-open").expect("the empty state's button");
+    window.simulate_click(button.center(), MouseButton::Left);
+    window.draw();
+    assert_eq!((view(&window), active(&window)), (View::Chat, Active::Project));
+    assert!(palette_opens(&mut window), "Cmd-K didn't open the palette");
+}

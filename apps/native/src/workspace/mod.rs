@@ -357,6 +357,7 @@ pub struct Workspace {
     _plugin_events: Task<()>,
     _activation: Subscription,
     _visibility: Subscription,
+    _focus_lost: Subscription,
     _quit: Subscription,
     /// Hands the keys a plugin page takes for itself to it before Wings' own actions (`page_claims`).
     _page_claims: Subscription,
@@ -557,6 +558,9 @@ impl Workspace {
                     });
                 }
             }),
+            // With nothing focused, a key reaches none of the window's shortcuts: focus left on what is no longer drawn,
+            // like a terminal in the Chat view, or cleared by a click, goes back to what is on screen.
+            _focus_lost: cx.on_focus_lost(window, |this, window, cx| this.focus_shown(window, cx)),
             _activation: cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
                 // Reduce motion turned on or off in System Settings takes effect when you come back.

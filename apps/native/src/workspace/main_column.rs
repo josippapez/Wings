@@ -126,6 +126,12 @@ impl Workspace {
                     }
                     None => div().into_any_element(),
                 },
+                // As a plugin page's, its focus is its button in the strip, which Chat doesn't draw.
+                Active::Project if self.view() == views::View::Chat => div()
+                    .size_full()
+                    .track_focus(&self.project_page_focus)
+                    .children(self.shown.project_page.clone().map(page_card))
+                    .into_any_element(),
                 Active::Project => match &self.shown.project_page {
                     Some(page) => page_card(page.clone()),
                     None => div().into_any_element(),
