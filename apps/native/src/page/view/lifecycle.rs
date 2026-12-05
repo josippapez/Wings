@@ -345,7 +345,9 @@ impl PageView {
                                 view.arrived = Some(cx.background_executor().now());
                                 view.arrival_key = key;
                             }
+                            let had_head = view.has_head();
                             view.tree = Some(tree);
+                            view.head_after(had_head, cx);
                             view.trees += 1;
                             view.error = None;
                         }
@@ -415,6 +417,9 @@ impl PageView {
             popover: false,
             in_card: false,
             in_dialog: false,
+            head_place: None,
+            #[cfg(feature = "test-support")]
+            head_presses: Cell::new(0),
             shell_scroll: gpui::ScrollHandle::new(),
             combobox_scroll: gpui::ScrollHandle::new(),
             follow_scrolls: RefCell::default(),

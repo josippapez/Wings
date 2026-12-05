@@ -90,12 +90,14 @@ impl Workspace {
     pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, width) = (self.docked(), self.side.width);
         let chat = self.view() == View::Chat;
+        // Over a page's head the bar is the nav cluster alone (`chat_head`).
+        let headed = self.chat_head(cx);
         let (offset, max) = (self.tab_scroll.offset(), self.tab_scroll.max_offset());
         div()
             .id("title-bar")
             // As wide as the window, not as its tabs: wider, the tabs pushed the + button off the window instead of
             // scrolling.
-            .w_full()
+            .when(!headed, |bar| bar.w_full())
             .h(px(TITLE_BAR_HEIGHT))
             .flex_none()
             .flex()
@@ -113,7 +115,7 @@ impl Workspace {
                 move |left, share, _| left.w_auto().min_w(px((width + 12.0) * share)),
             ))
             // In Chat the project bar, where the strip and its buttons are in Terminals.
-            .when(chat, |bar| {
+            .when(chat && !headed, |bar| {
                 let left = if sidebar { width + 12.0 } else { self.nav_width(window) };
                 bar.child(
                     div()
@@ -226,7 +228,7 @@ impl Workspace {
     }
 
     /// How wide `nav_cluster` is with the sidebar hidden: the traffic lights, three buttons and the switch.
-    fn nav_width(&self, window: &Window) -> f32 {
+    pub(super) fn nav_width(&self, window: &Window) -> f32 {
         let (gaps, switch) = if self.prefs.preview_views { (3.0, VIEW_SWITCH) } else { (2.0, 0.0) };
         ui::zoom::traffic_lights(window) + 3.0 * 28.0 + gaps * 4.0 + switch + 4.0 + self.dock_alert_width()
     }

@@ -113,30 +113,260 @@ fn with_the_preview_off_there_is_no_switch_and_a_saved_chat_view_is_not_taken() 
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn chat_draws_the_project_bar_in_the_title_bar_in_place_of_the_tab_strip_and_the_page_fills_the_height() {
-    let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |_| {});
+/// A page of one `flush` `Page`: with `headed`, a slim `Bar` first (a button "First" and a title), then the body, which
+/// counts the clicks on "First" and has a button on the shortcut cmd-shift-p that gives the page its head or takes it
+/// away.
+fn head_page(headed: bool) -> String {
+    let (mut clicked, mut headed) = (0, headed);
+    crate::page::runtime::fake::page("page", move |event| {
+        match event {
+            Some(("4:onClick", _)) => clicked += 1,
+            Some(("9:onClick", _)) => headed = !headed,
+            _ => {}
+        }
+        let mut body = Vec::new();
+        if headed {
+            body.push(json!({ "id": 2, "type": "Bar", "props": { "variant": "slim", "edge": "bottom" }, "children": [
+                { "id": 3, "type": "Row", "props": { "gap": "m", "align": "center" }, "children": [
+                    { "id": 4, "type": "Button", "props": { "onClick": "4:onClick", "label": "First" },
+                        "children": [{ "id": 5, "type": "#text", "text": "First" }] },
+                    { "id": 6, "type": "Text", "children": [{ "id": 7, "type": "#text", "text": "Title" }] }] }] }));
+        }
+        body.push(json!({ "id": 8, "type": "Text", "children": [{ "id": 11, "type": "#text", "text": format!("Clicked {clicked}") }] }));
+        body.push(json!({ "id": 9, "type": "Button", "props": { "onClick": "9:onClick", "shortcut": "cmd-shift-p", "label": "Head" },
+            "children": [{ "id": 12, "type": "#text", "text": "Head" }] }));
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "props": { "flush": true }, "children": [
+            { "id": 10, "type": "Slot", "props": { "name": "body" }, "children": body }] }] })
+    })
+}
+
+fn page_shows(window: &TestAppWindow<Workspace>, text: &str) -> bool {
+    window.read(|w, cx| w.shown.plugin_tabs.first().is_some_and(|tab| tab.page.read(cx).text().contains(text)))
+}
+
+/// Runs the window until the page, which runs on its own thread, shows `text`.
+fn until_shows(app: &TestApp, window: &mut TestAppWindow<Workspace>, text: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !page_shows(window, text) {
+        assert!(std::time::Instant::now() < deadline, "the page never showed {text:?}");
+        app.run_until_parked();
+        window.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// The Chat view with that page open and drawn, and one editor found.
+fn open_head(headed: bool) -> (Data, TestApp, TestAppWindow<Workspace>) {
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    let sidebars = json!([{ "id": "side", "title": "Side", "page": "dist/side.html" }]);
+    let contributes = json!({ "contributes": { "views": views, "sidebars": sidebars } });
+    let pages = [("chat", head_page(headed)), ("side", head_page(false))];
+    let pages: Vec<(&str, &str)> = pages.iter().map(|(name, page)| (*name, page.as_str())).collect();
+    data.install_script("chatty", contributes, &crate::page::runtime::fake::idle("main"), &pages, "chatty-scope");
+    let (app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| {
+        config.plugins = Some(data.paths());
+        config.editors = Some(vec![wings_editors::EditorView { id: "code".into(), name: "VS Code".into() }]);
+    });
+    window.draw();
     preview_on(&mut window);
+    window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
+    set_view(&mut window, View::Chat);
+    until_shows(&app, &mut window, "Clicked 0");
+    // The tab has the keyboard, as it does once it opens.
+    window.update(|w, window, cx| w.shown.plugin_tabs[0].focus.focus(window, cx));
+    // The page has risen into place.
+    app.advance_clock(std::time::Duration::from_secs(2));
     redraw(&mut window);
-    // Terminals, as before: the strip in the title bar, the project bar under it.
+    (data, app, window)
+}
+
+/// The page's button on cmd-shift-p, which gives it its head or takes it away.
+fn press_head_button(window: &TestAppWindow<Workspace>) {
+    let key = gpui::Keystroke::parse("cmd-shift-p").unwrap();
+    assert!(window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).press_shortcut(&key)));
+}
+
+fn head_presses(window: &TestAppWindow<Workspace>) -> usize {
+    window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).head_presses())
+}
+
+fn page_renders(window: &TestAppWindow<Workspace>) -> usize {
+    window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).renders())
+}
+
+#[test]
+fn the_right_panel_rises_beside_the_head_with_its_first_header_level_with_it() {
+    let (_data, app, mut window) = open_head(true);
+    window.update(|w, _, cx| assert!(w.open_sidebar_from_plugin("chatty", "side", cx)));
+    app.advance_clock(std::time::Duration::from_secs(2));
+    redraw(&mut window);
+    let header = spot("right-header").expect("the right panel's header");
+    assert!(header.top() == px(0.0) && header.bottom() <= px(TITLE_BAR_HEIGHT), "the right panel's header {header:?} isn't level with the head");
+    // Over a page without a head it stays under the title row, level with the project bar.
+    window.update(|w, window, cx| w.show_blank(window, cx));
+    redraw(&mut window);
+    assert_eq!(spot("right-header").expect("the right panel's header").top(), px(TITLE_BAR_HEIGHT));
+}
+
+#[test]
+fn chat_with_a_page_head_has_one_top_row_with_the_head_at_the_windows_top_and_open_in_at_its_end() {
+    let (_data, app, mut window) = open_head(true);
+    // The Terminals view, as before: the strip in the title bar, the project bar under it.
+    set_view(&mut window, View::Terminals);
+    redraw(&mut window);
     assert!(spot("view-switch:Chat").is_some() && spot("view-switch:Terminals").is_some());
     assert!(spot("tab-strip").is_some());
     assert!(spot("project-bar").unwrap().top() >= px(TITLE_BAR_HEIGHT));
-
+    assert!(spot("page-head").is_none(), "the head is lifted in Terminals");
+    // Where the sidebar's first row is in Chat with a page that has no head.
     set_view(&mut window, View::Chat);
+    window.update(|w, window, cx| w.show_blank(window, cx));
     redraw(&mut window);
+    let first_row = spot("sidebar-filter").expect("the sidebar's first row").top();
+    assert!(first_row >= px(TITLE_BAR_HEIGHT));
+    window.update(|w, window, cx| w.show(Plugin(w.shown.plugin_tabs[0].id), window, cx));
+    until_shows(&app, &mut window, "Clicked 0");
+    app.advance_clock(std::time::Duration::from_secs(2));
+    redraw(&mut window);
+
     assert!(spot("tab-strip").is_none(), "the tab strip is drawn in Chat");
-    let bar = spot("project-bar").expect("the project bar");
-    assert_eq!((bar.top(), bar.bottom()), (px(0.0), px(TITLE_BAR_HEIGHT)), "the project bar isn't the title bar's row");
-    assert_eq!(spot("page-card").unwrap().top(), px(TITLE_BAR_HEIGHT), "the page doesn't start under the title bar");
-    // The switch stays at the sidebar's right edge, left of the project bar.
+    assert!(spot("project-bar").is_none(), "Chat draws the project bar over a page with a head");
+    let side = window.read(|w, _| w.side.width);
+    let card = spot("page-card").expect("the page card");
+    assert_eq!(card.top(), px(0.0), "the page doesn't start at the window's top");
+    assert!(card.left() >= px(side), "the page runs under the sidebar");
+    let head = spot("page-head").expect("the head");
+    assert_eq!((head.top(), head.size.height), (px(0.0), px(TITLE_BAR_HEIGHT)), "the head isn't the nav row's height");
+    assert_eq!(head.left(), card.left());
+    // The nav row keeps to the sidebar's column, and the sidebar's rows stay where they were.
     let switch = spot("view-switch:Terminals").unwrap();
-    assert!(switch.right() <= bar.left() + px(12.0), "the switch overlaps the project bar");
+    assert!(switch.right() <= card.left() + px(12.0), "the switch overlaps the head");
+    assert_eq!(spot("sidebar-filter").unwrap().top(), first_row, "the sidebar's rows moved");
+    // Open in <editor> is at the head's end, in its row.
+    let open_in = spot("open-in-editor").expect("Open in <editor>");
+    assert!(open_in.top() >= head.top() && open_in.bottom() <= head.bottom(), "{open_in:?} isn't in the head's row {head:?}");
+    assert!(head.right() - open_in.right() <= px(8.0) && open_in.right() <= head.right(), "{open_in:?} isn't at the end of {head:?}");
+    let content = spot("page-head-content").expect("the head's content");
+    assert!(content.right() <= open_in.left(), "the head's content runs under Open in");
+    assert!(content.left() >= head.left());
 
     set_view(&mut window, View::Terminals);
     redraw(&mut window);
     assert!(spot("tab-strip").is_some());
+    assert!(spot("project-bar").is_some());
     assert!(spot("page-card").unwrap().top() >= px(2.0 * TITLE_BAR_HEIGHT));
+}
+
+#[test]
+fn with_the_sidebar_hidden_the_head_keeps_clear_of_the_floating_nav_cluster() {
+    let (_data, app, mut window) = open_head(true);
+    window.update(|w, _, cx| w.toggle_docked(cx));
+    app.advance_clock(std::time::Duration::from_secs(2));
+    redraw(&mut window);
+    redraw(&mut window);
+    assert!(!window.read(|w, _| w.docked()));
+    let head = spot("page-head").expect("the head");
+    assert_eq!((head.left(), head.top(), head.size.height), (px(0.0), px(0.0), px(TITLE_BAR_HEIGHT)));
+    // The nav cluster ends with the switch (and 4 points of padding): the head's content starts after it.
+    let switch = spot("view-switch:Terminals").expect("the switch");
+    let content = spot("page-head-content").expect("the head's content");
+    assert!(content.left() >= switch.right() + px(4.0), "the head's content {content:?} starts under the nav cluster ({switch:?})");
+    assert!(spot("project-bar").is_none());
+    // The sidebar docked again: the head starts at its edge, with the plain inset.
+    window.update(|w, _, cx| w.toggle_docked(cx));
+    app.advance_clock(std::time::Duration::from_secs(2));
+    redraw(&mut window);
+    redraw(&mut window);
+    let content = spot("page-head-content").unwrap();
+    assert_eq!(content.left(), spot("page-head").unwrap().left() + px(14.0));
+}
+
+#[test]
+fn chat_over_a_page_without_a_head_keeps_the_project_bar_in_the_title_row() {
+    let (_data, _app, window) = open_head(false);
+    assert!(!window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).has_head()));
+    let bar = spot("project-bar").expect("the project bar");
+    assert_eq!((bar.top(), bar.bottom()), (px(0.0), px(TITLE_BAR_HEIGHT)));
+    assert_eq!(spot("page-card").unwrap().top(), px(TITLE_BAR_HEIGHT));
+    assert!(spot("page-head").is_none());
+    assert!(spot("open-in-control").is_some_and(|button| button.bottom() <= px(TITLE_BAR_HEIGHT)));
+}
+
+#[test]
+fn a_page_that_gains_or_loses_its_head_while_shown_takes_or_gives_back_the_top_row() {
+    let (_data, app, mut window) = open_head(false);
+    assert!(spot("project-bar").is_some());
+    press_head_button(&window);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).has_head()) {
+        assert!(std::time::Instant::now() < deadline, "the page never gained its head");
+        app.run_until_parked();
+        window.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    redraw(&mut window);
+    redraw(&mut window);
+    assert!(spot("project-bar").is_none(), "the project bar stayed over a page with a head");
+    assert_eq!(spot("page-card").unwrap().top(), px(0.0));
+    assert_eq!(spot("page-head").unwrap().top(), px(0.0));
+    press_head_button(&window);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).has_head()) {
+        assert!(std::time::Instant::now() < deadline, "the page never lost its head");
+        app.run_until_parked();
+        window.draw();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    redraw(&mut window);
+    assert!(spot("project-bar").is_some(), "the project bar didn't come back");
+    assert_eq!(spot("page-card").unwrap().top(), px(TITLE_BAR_HEIGHT));
+}
+
+#[test]
+fn a_press_on_the_heads_empty_space_moves_the_window_and_a_press_on_its_button_is_a_click() {
+    let (_data, app, mut window) = open_head(true);
+    let head = spot("page-head").unwrap();
+    let content = spot("page-head-content").unwrap();
+    // The test platform doesn't record `start_window_move`, so the page counts the presses its head took.
+    assert_eq!(head_presses(&window), 0);
+    let empty = gpui::point(content.right() - px(40.0), head.center().y);
+    window.simulate_mouse_down(empty, MouseButton::Left);
+    window.simulate_mouse_up(empty, MouseButton::Left);
+    assert_eq!(head_presses(&window), 1, "the empty space doesn't move the window");
+    let button = gpui::point(content.left() + px(20.0), head.center().y);
+    window.simulate_click(button, MouseButton::Left);
+    until_shows(&app, &mut window, "Clicked 1");
+    assert_eq!(head_presses(&window), 1, "a press on the button also moved the window");
+}
+
+/// How many times the page draws for a switch from Terminals to Chat.
+fn draws_for_the_switch(headed: bool) -> usize {
+    let (_data, _app, mut window) = open_head(headed);
+    set_view(&mut window, View::Terminals);
+    redraw(&mut window);
+    let before = page_renders(&window);
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    page_renders(&window) - before
+}
+
+#[test]
+fn telling_a_page_its_head_place_costs_one_draw_at_most_and_an_unchanged_place_none() {
+    // The switch draws a page twice already, with a head or not; its place is one more at most.
+    let (with, without) = (draws_for_the_switch(true), draws_for_the_switch(false));
+    assert!(with <= without + 1, "the page drew {with} times for the switch, {without} with no head");
+
+    let (_data, _app, mut window) = open_head(true);
+    let before = page_renders(&window);
+    window.update(|w, window, cx| w.sync_chat_head(window, cx));
+    window.update(|w, _, cx| w.shown.plugin_tabs[0].page.update(cx, |page, cx| page.set_head_place(page.head_place(), cx)));
+    window.draw();
+    assert_eq!(page_renders(&window), before, "the page drew again though its place was the same");
+    // A new place draws it.
+    window.update(|w, _, cx| w.shown.plugin_tabs[0].page.update(cx, |page, cx| page.set_head_place(None, cx)));
+    window.draw();
+    assert!(page_renders(&window) > before, "the page didn't draw for a new place");
 }
 
 #[test]

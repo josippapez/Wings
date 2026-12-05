@@ -1,4 +1,5 @@
-//! The Chat and Terminals views: the switch in the title bar, Chat's project bar in its row, and Chat's empty state.
+//! The Chat and Terminals views: the switch in the title bar, Chat's project bar in its row (or a page's own head there),
+//! and Chat's empty state.
 use super::*;
 
 /// `-- <out-dir> views-<scene>[-light]`: `rows` (the project rows' badge values, hovering a row, a hidden row and its "Show N hidden", in Terminals and Chat, see `rows`), `dock` (the plugin line with the card of a plugin for the project; in Light, a dev server's), `dock-drawer` (its Plugins list open), `hidden-alert` (the sidebar hidden, two plugins need you), `terminals`, `chat`, `chat-hidden-sidebar`, `chat-empty` or `settings` (Settings, General, with the Feature previews card), at 1000 and 640 points.
@@ -10,8 +11,25 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
     if scene.starts_with("dock") || scene == "hidden-alert" {
         return dock(cx, base, out, scene);
     }
+    // Chat over a chat-like page, whose slim header is its head: one top row, with Open in <editor> at its end.
+    let headed = matches!(scene, "chat" | "chat-hidden-sidebar");
+    let data = Data::temp();
+    if headed {
+        data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
+        data.install_script(
+            "chatty",
+            serde_json::json!({ "contributes": { "views": [{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"] }] } }),
+            &fake::idle("main"),
+            &[("chat", &head_chat_page())],
+            "shot",
+        );
+    }
     for width in [1000.0, 640.0] {
-        let config = base.clone();
+        let mut config = base.clone();
+        if headed {
+            config.plugins = Some(data.paths());
+            config.editors = Some(vec![wings_editors::EditorView { id: "code".into(), name: "VS Code".into() }]);
+        }
         let height = if scene == "settings" { 1000.0 } else { 640.0 };
         let handle = cx
             .open_offscreen_window(size(px(width), px(height)), move |window, cx| {
@@ -25,6 +43,7 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
             .update(cx, |w, window, cx| match name.as_str() {
                 "chat-empty" => w.shot_chat_blank(window, cx),
                 "settings" => w.shot_view(false, None, false, window, cx),
+                name if headed => w.shot_view(true, Some(("chatty", "chat")), name.ends_with("hidden-sidebar"), window, cx),
                 name => w.shot_view(name.starts_with("chat"), Some(("demo", "fixture")), name.ends_with("hidden-sidebar"), window, cx),
             })
             .unwrap();
@@ -36,6 +55,27 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
         save(cx, window, &out.join(format!("views-{scene}{light}-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
+}
+
+/// A page that starts with a slim `Bar` as the chat's header does: a status dot and a long title, then icon buttons. Under it a few lines and a message box.
+fn head_chat_page() -> String {
+    let text = |id: u64, words: &str| serde_json::json!({ "id": id, "type": "Text", "children": [{ "id": id + 1000, "type": "#text", "text": words }] });
+    let button = |id: u64, label: &str, glyph: &str| serde_json::json!({ "id": id, "type": "Button", "props": { "variant": "ghost", "size": "icon-sm", "label": label },
+        "children": [{ "id": id + 1000, "type": "Icon", "props": { "name": glyph, "size": 16 } }] });
+    fake::page("page", move |_| {
+        let title = serde_json::json!({ "id": 3, "type": "Row", "props": { "gap": "m", "align": "center", "grow": true }, "children": [
+            { "id": 4, "type": "Dot", "props": { "state": "idle" } },
+            { "id": 5, "type": "Text", "props": { "weight": "strong", "truncate": true }, "children": [{ "id": 1005, "type": "#text", "text": "Make the Chat view's top row one row, with the page's own header level with the sidebar's nav row" }] }] });
+        let actions = serde_json::json!({ "id": 6, "type": "Row", "props": { "gap": "xs", "align": "center" }, "children": [
+            button(7, "Mode", "chevron-down"), button(8, "Search", "check"), button(9, "Past sessions", "copy"), button(10, "New chat", "claude"), button(11, "More", "trash")] });
+        let head = serde_json::json!({ "id": 2, "type": "Bar", "props": { "variant": "slim", "edge": "bottom" }, "children": [
+            { "id": 12, "type": "Row", "props": { "gap": "m", "align": "center" }, "children": [title, actions] }] });
+        let body = vec![head, text(20, "You: put the page's header in the title row."), text(21, "Claude: done, the header is the window's top row."),
+            serde_json::json!({ "id": 22, "type": "Stack", "props": { "grow": true }, "children": [] }),
+            serde_json::json!({ "id": 23, "type": "TextInput", "props": { "label": "Message", "value": "" } })];
+        serde_json::json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "props": { "flush": true }, "children": [
+            { "id": 30, "type": "Slot", "props": { "name": "body" }, "children": body }] }] })
+    })
 }
 
 /// `-- <out-dir> views-rows[-light]`: the sidebar's project rows with the preview on. Terminals view with its terminal

@@ -52,6 +52,7 @@ mod bench_view;
 mod actions;
 mod button;
 mod dialog;
+mod head;
 mod helpers;
 mod layout;
 mod lifecycle;
@@ -62,6 +63,7 @@ mod split;
 mod table;
 mod text;
 use helpers::*;
+pub use head::{HEAD_HEIGHT, HeadChanged, HeadPlace};
 pub(super) use helpers::{baseline_drops, char_width, level_color, three_lines};
 #[cfg(all(test, feature = "test-support"))]
 pub(super) use helpers::chars_asked;
@@ -314,6 +316,11 @@ pub struct PageView {
     /// Whether the page is a section of the Settings dialog (`in_dialog`): padded as its built-in sections are, and
     /// round at the dialog's bottom right, which its square ground would otherwise show past.
     in_dialog: bool,
+    /// Where the page's head is when the window lifts it into its title row (`head`).
+    head_place: Option<HeadPlace>,
+    /// How many presses the head's own space took, for tests.
+    #[cfg(feature = "test-support")]
+    head_presses: Cell<usize>,
     /// Where the page's shell is scrolled, so a field that takes the keyboard can be brought into view.
     shell_scroll: gpui::ScrollHandle,
     /// Where the open combobox's list is scrolled, so the option the arrow keys reach is brought into view.

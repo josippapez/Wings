@@ -127,6 +127,8 @@ impl Workspace {
             }
         };
         let dock = self.diff_dock(window.viewport_size().width, cx);
+        // In the page's head, which is in the window's top row (`chat_head`), Wings draws Open in <editor> at its end.
+        let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(cx) } else { None };
         div()
             .size_full()
             .flex()
@@ -155,6 +157,7 @@ impl Workspace {
                                     .child(body),
                                 cx,
                             ))
+                            .children(open_in)
                             // The terminals floating over the tab draw at this slot in the window's quick layer, over
                             // the panes' terminals (`render`).
                             .child(

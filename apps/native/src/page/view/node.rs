@@ -32,7 +32,10 @@ impl PageView {
                     .when(!page.flush, |body| {
                         body.gap(px(10.0)).p(px(14.0)).overflow_y_scroll()
                     });
-                let nodes = page.body.iter().map(|node| match node {
+                // The first node is the head, which the window may lift into its title row (`head`).
+                let place = self.head_place.filter(|_| self.has_head());
+                let nodes = page.body.iter().enumerate().map(|(at, node)| match node {
+                    Node::Bar(bar) if at == 0 && place.is_some() => self.head_bar(bar, place.unwrap_or_default(), cx),
                     Node::Board(board) if page.flush => self.board(board, true, cx),
                     node => self.node(node, cx),
                 });

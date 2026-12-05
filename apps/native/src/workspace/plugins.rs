@@ -140,6 +140,8 @@ impl Workspace {
             page.title.clone(),
         );
         let page = cx.new(|cx| PageView::in_plugin_with_state(&host, &source, args, state, cx).in_card());
+        // The window's top row follows a page that gains or loses its header (`chat_head`).
+        cx.subscribe(&page, |this, page, _: &crate::page::HeadChanged, cx| this.head_changed(&page, cx)).detach();
         Some((page, title))
     }
 

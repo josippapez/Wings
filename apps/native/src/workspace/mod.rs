@@ -19,6 +19,7 @@ mod dock;
 #[cfg(all(test, feature = "test-support"))]
 mod dock_tests;
 mod drag_slot;
+mod chat_head;
 mod editor;
 mod exits;
 mod toasts;
@@ -787,6 +788,7 @@ impl Workspace {
     /// The state the draw reads, brought up to date before anything is drawn.
     fn sync_before_draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_plugins(cx);
+        self.sync_chat_head(window, cx);
         self.exits.popovers.render();
         // Whatever showed another project or tab, it arrives here as the place on screen, as the desktop's history.
         let place = self.place();
@@ -862,22 +864,28 @@ impl Render for Workspace {
         // Each kept as last drawn until it, or the workspace, changes: a terminal's output redraws the main column, and a
         // spinner step only the layer that turns the spinners, not the whole window. Drawn in place until the pieces
         // exist, right after the first draw.
+        // A Chat page with a head has the window's top row: the main column runs up under the title row and the title bar
+        // is only the nav cluster, over it (`chat_head`).
+        let headed = self.chat_head(cx);
         let (title_bar, main) = match &self.parts {
             Some(parts) => (
                 parts
                     .title_bar
                     .clone()
-                    .cached(
-                        StyleRefinement::default()
-                            .w_full()
-                            .h(px(title_bar::TITLE_BAR_HEIGHT))
-                            .flex_none(),
-                    )
+                    .cached(if headed {
+                        StyleRefinement::default().absolute().top_0().left_0().h(px(title_bar::TITLE_BAR_HEIGHT))
+                    } else {
+                        StyleRefinement::default().w_full().h(px(title_bar::TITLE_BAR_HEIGHT)).flex_none()
+                    })
                     .into_any_element(),
                 parts
                     .main
                     .clone()
-                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .cached(if headed {
+                        StyleRefinement::default().flex_1().min_w_0().mt(px(-title_bar::TITLE_BAR_HEIGHT))
+                    } else {
+                        StyleRefinement::default().flex_1().min_w_0().h_full()
+                    })
                     .into_any_element(),
             ),
             None => (
@@ -885,16 +893,31 @@ impl Render for Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
+                    .when(headed, |main| main.mt(px(-title_bar::TITLE_BAR_HEIGHT)))
+                    .when(!headed, |main| main.h_full())
                     .child(self.main_part(window, cx))
                     .into_any_element(),
             ),
+        };
+        // The title bar leaves its place in the column to a spacer, and is drawn over the main column after it.
+        let (title_bar, floating_title) = if headed {
+            (div().w_full().h(px(title_bar::TITLE_BAR_HEIGHT)).flex_none().into_any_element(), Some(title_bar))
+        } else {
+            (title_bar, None)
         };
         let sidebar = self.sidebar_panel(cx);
         if sidebar.is_none() {
             ui::forget_piece(window.window_handle().window_id(), "sidebar");
         }
         let right = self.right_panel(window.viewport_size().width, window.window_handle().window_id(), cx);
+        // Up beside the head too, its first header level with it, as it is with the project bar in Terminals.
+        let right = right.map(|panel| {
+            if headed {
+                div().flex_none().flex().mt(px(-title_bar::TITLE_BAR_HEIGHT)).child(panel).into_any_element()
+            } else {
+                panel
+            }
+        });
         let notices = self.notices_layer(window, cx);
         let (under, over) = self.layers(window, cx);
         // The dialog or sheet of a page with terminals draws after their layer (`PageView::over_terminals`): what the window
@@ -968,6 +991,7 @@ impl Render for Workspace {
                     .children(self.sidebar_diff(window.viewport_size().width, cx).map(|diff| lift(ui::cover(diff).into_any_element())))
                     .children(self.sidebar_peek(cx).into_iter().map(|peek| lift(ui::cover(peek).into_any_element()))),
             )
+            .children(floating_title)
             // The sidebar's spinners, which turn here so the sidebar keeps its last drawing (see `parts`).
             .children(self.parts.as_ref().map(|parts| parts.spinners.clone()))
             .children(self.readout_layer(cx).into_iter().map(lift))
