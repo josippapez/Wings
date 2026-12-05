@@ -192,7 +192,7 @@ pub fn checks_text((passed, failed, running, queued): (u64, u64, u64, u64)) -> S
 
 /// Whether the panel shows, in the chat or in Wings' sidebar, with this section open: what is not seen is not read.
 fn visible(c: &chat::Chat) -> bool {
-    let shown = if c.side_in_wings { crate::session_side::shown() } else { c.side_open };
+    let shown = if c.side_in_wings { crate::session_side::shown() } else { c.pane == Some(crate::pane::Pane::Session) };
     shown && !c.panel_closed.iter().any(|shut| shut == "pull")
 }
 
@@ -644,7 +644,7 @@ mod tests {
         tick();
         task::block_on(async {});
         chat::with(|c| {
-            c.side_open = true;
+            c.pane = Some(crate::pane::Pane::Session);
             c.panel_closed = vec!["pull".into()];
         });
         tick();

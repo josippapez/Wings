@@ -46,7 +46,7 @@ pub fn card_of(c: &Chat, from: usize, end: usize, turn: &Turn) -> Node {
             .child(text(name).prop("size", "small").prop("weight", "medium").prop("truncate", true).prop("shrink", "last"));
         let line = row().prop("grow", true).prop("gap", "s").prop("align", "baseline").child(name_line).child(counts(file.added, file.removed));
         let shown = shown.to_owned();
-        list_button([line], move || view_changes(from, end, Some(&shown))).key(file.path.as_str()).prop("title", file.path.as_str())
+        list_button([line], move || crate::pane::open_changes(Some(&shown))).key(file.path.as_str()).prop("title", file.path.as_str())
     });
     let more = (turn.files.len() > FILES_SHOWN).then(|| crate::view::inset(muted(format!("{} more", plural(turn.files.len() - FILES_SHOWN, "file"))).prop("size", "small")));
     let waits = fork_view::busy(c).is_some();
@@ -63,11 +63,11 @@ pub fn card_of(c: &Chat, from: usize, end: usize, turn: &Turn) -> Node {
         .prop("wrap", true)
         .prop("align", "center")
         .maybe(undo)
-        .child(ui::button("View changes", "outline", false, move || view_changes(from, end, None)).prop("size", "sm"));
+        .child(ui::button("Review", "outline", false, || crate::pane::open_changes(None)).prop("size", "sm"));
     card().child(stack().prop("gap", "s").child(crate::view::inset(head)).child(stack().prop("gap", "xs").children(files).maybe(more)).child(actions)).key(format!("edits-{from}"))
 }
 
-fn counts(added: usize, removed: usize) -> Node {
+pub(crate) fn counts(added: usize, removed: usize) -> Node {
     row()
         .prop("gap", "xs")
         .prop("align", "baseline")
@@ -130,17 +130,6 @@ fn confirm_undo() {
 /// Tells you in the conversation why something didn't open.
 pub(crate) fn say(why: String) {
     chat::with(|c| c.session.items.push(Item::Error(why)));
-}
-
-/// Opens the turn's changes in the diff viewer, from the card's View changes, or from a file's row, at that file.
-fn view_changes(from: usize, end: usize, file: Option<&str>) {
-    let (patch, cwd, folder) = chat::with(|c| (c.session.edits.patch(from, end, &c.cwd), c.cwd.clone(), c.folder.clone()));
-    let mut shown = json!({ "title": "Changes in this turn", "subtitle": folder, "cwd": cwd, "patch": patch });
-    // The viewer lists every file of the turn and scrolls to this one, as a file's row on the card asks.
-    if let Some(file) = file {
-        shown["focus"] = json!({ "path": file, "side": "new" });
-    }
-    open(shown);
 }
 
 /// Opens a file a reply names in your editor, at its line. Where that fails (no editor, or an older Wings), a file the

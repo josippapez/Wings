@@ -82,8 +82,17 @@ pub fn ask_body(ask: &crate::session::Ask, preview: &Preview, look: Look) -> Vec
 /// `hunks` as a card: unchanged lines plain, removed lines in a red band and added ones in a green one, in the file's
 /// language. The first lines show, and a row opens the rest. A choice of one column or two sits above them.
 pub fn view(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look) -> Node {
+    view_in(key, language, hunks, more, look, false)
+}
+
+/// `view` with every line shown and no fold, for a pane that is the diff's stage.
+pub fn full(key: &str, language: &str, hunks: &[Vec<Line>], look: Look) -> Node {
+    view_in(key, language, hunks, 0, look, true)
+}
+
+fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool) -> Node {
     let total: usize = hunks.iter().map(Vec::len).sum();
-    let open = code_view::is_open(key);
+    let open = all || code_view::is_open(key);
     let shown = if open { total } else { total.min(code_view::FOLD_LINES) };
     let width = diff_preview::number_width(hunks);
     let mut left = shown;
@@ -101,7 +110,7 @@ pub fn view(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: L
             parts.push(group_node(group, language, width, look.split).key(format!("h{h}-g{g}")));
         }
     }
-    let fold = (total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
+    let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
     let more = (more > 0 && (open || total <= code_view::FOLD_LINES)).then(|| muted(format!("{} more", plural(more, "line"))));
     let switch = look.toggle.then(|| {
         let split = look.split;

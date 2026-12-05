@@ -173,7 +173,7 @@ mod tests {
             let pull::Load::Found(pr) = pull::parse(&text) else { panic!() };
             crate::chat::with(|c| {
                 c.branch = Some("cart".into());
-                c.side_open = true;
+                c.pane = Some(crate::pane::Pane::Session);
             });
             pull::with(|p| {
                 p.branch = Some("cart".into());

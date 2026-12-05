@@ -26,6 +26,8 @@ pub struct Edited {
     /// The call's hunks, each against the file as the call found it.
     hunks: Vec<Hunk>,
     created: bool,
+    /// The file as the call found it, when the result carried it: what a later delete shows as taken out.
+    original: Option<String>,
 }
 
 /// One hunk of a call: where it starts in the file the call found, as the index of its first line there, and its lines,
@@ -42,6 +44,8 @@ pub struct Changed {
     pub path: String,
     pub added: usize,
     pub removed: usize,
+    /// The file was there before Claude touched it and is gone now.
+    pub deleted: bool,
 }
 
 /// What a turn changed.
@@ -72,6 +76,8 @@ pub struct Edits {
     /// The messages whose turns' files were put back, by uuid.
     undone: HashSet<String>,
     pub undo: Option<Undo>,
+    /// Files the session changed that a check found missing on disk, as the last check left them.
+    gone: HashSet<String>,
 }
 
 impl Edits {
@@ -110,12 +116,45 @@ impl Edits {
 
     /// The files changed by the calls whose results came after position `from` up to `to`: one turn.
     pub fn turn(&self, from: usize, to: usize) -> Turn {
-        tally(self.within(from, to))
+        self.finish(tally(self.within(from, to).filter(|edit| !self.made_then_lost(&edit.path))))
     }
 
     /// Everything the session changed, over all its turns.
     pub fn total(&self) -> Turn {
-        tally(self.list.iter())
+        self.finish(tally(self.list.iter().filter(|edit| !self.made_then_lost(&edit.path))))
+    }
+
+    /// Whether Claude made `path` in this session and it is gone now: it was never a change to keep, so it drops out.
+    fn made_then_lost(&self, path: &str) -> bool {
+        self.gone.contains(path) && self.list.iter().find(|edit| edit.path == path).is_some_and(|edit| edit.created)
+    }
+
+    /// What the files the session changed that were there before and are gone now show: all their old lines taken out.
+    fn finish(&self, mut turn: Turn) -> Turn {
+        for file in &mut turn.files {
+            let first = self.list.iter().find(|edit| edit.path == file.path);
+            if self.gone.contains(&file.path)
+                && let Some(old) = first.and_then(|edit| edit.original.as_deref())
+            {
+                (file.deleted, file.added, file.removed) = (true, 0, old.lines().count());
+            }
+        }
+        turn.added = turn.files.iter().map(|file| file.added).sum();
+        turn.removed = turn.files.iter().map(|file| file.removed).sum();
+        turn
+    }
+
+    /// The paths a check of what is on disk is worth making: every file the session changed.
+    pub fn to_check(&self) -> Vec<String> {
+        self.paths.clone()
+    }
+
+    /// What a check found of `path`: gone from disk, or there. Whether anything changed.
+    pub fn set_gone(&mut self, path: &str, gone: bool) -> bool {
+        match gone {
+            true => self.gone.insert(path.to_owned()),
+            false => self.gone.remove(path),
+        }
     }
 
     fn within(&self, from: usize, to: usize) -> impl Iterator<Item = &Edited> {
@@ -131,20 +170,31 @@ impl Edits {
         self.list.is_empty()
     }
 
+    /// Where the conversation stood when the session's first edit came: the turn Undo all goes back to the start of.
+    pub fn first_at(&self) -> Option<usize> {
+        self.list.first().map(|edit| edit.at)
+    }
+
+    /// The step before Undo all's dialog: it puts back every file the session changed, as the turn of `uuid`, the message
+    /// before its first edit, and every later turn, would. Nothing opens when the session changed no files.
+    pub fn ask_undo_all(&mut self, uuid: &str, from: usize) {
+        self.ask_undo(uuid, from, usize::MAX);
+    }
+
     /// The turn's changes as a patch, each path as it is under `cwd`.
     pub fn patch(&self, from: usize, to: usize, cwd: &str) -> String {
-        render(&self.within(from, to).collect::<Vec<_>>(), cwd)
+        render(&self.within(from, to).collect::<Vec<_>>(), cwd, &self.gone)
     }
 
     /// Everything the session changed, as one patch, each path as it is under `cwd`.
     pub fn all_patch(&self, cwd: &str) -> String {
-        render(&self.list.iter().collect::<Vec<_>>(), cwd)
+        render(&self.list.iter().collect::<Vec<_>>(), cwd, &self.gone)
     }
 
     /// Everything the session changed in one file, as a patch. None when it changed nothing there.
     pub fn file_patch(&self, path: &str, cwd: &str) -> Option<String> {
         let edits: Vec<&Edited> = self.list.iter().filter(|edit| edit.path == path).collect();
-        (!edits.is_empty()).then(|| render(&edits, cwd))
+        (!edits.is_empty()).then(|| render(&edits, cwd, &self.gone)).filter(|patch| !patch.is_empty())
     }
 
     pub fn is_undone(&self, uuid: &str) -> bool {
@@ -213,7 +263,7 @@ fn tally<'a>(edits: impl Iterator<Item = &'a Edited>) -> Turn {
         turn.removed += edit.removed;
         match turn.files.iter_mut().find(|file| file.path == edit.path) {
             Some(file) => (file.added, file.removed) = (file.added + edit.added, file.removed + edit.removed),
-            None => turn.files.push(Changed { path: edit.path.clone(), added: edit.added, removed: edit.removed }),
+            None => turn.files.push(Changed { path: edit.path.clone(), added: edit.added, removed: edit.removed, deleted: false }),
         }
     }
     turn
@@ -248,7 +298,7 @@ fn parse(result: &Value, at: usize) -> Option<Edited> {
             let content = result["content"].as_str().unwrap_or_default();
             let count = content.lines().count();
             let lines = content.lines().take(PATCH_LINES).map(|line| format!("+{line}")).collect();
-            return Some(Edited { at, path: path.to_owned(), added: count, removed: 0, hunks: vec![Hunk { at: 0, lines }], created: true });
+            return Some(Edited { at, path: path.to_owned(), added: count, removed: 0, hunks: vec![Hunk { at: 0, lines }], created: true, original: None });
         }
         let (mut list, mut kept, mut added, mut removed) = (Vec::new(), 0, 0, 0);
         for hunk in hunks {
@@ -264,13 +314,13 @@ fn parse(result: &Value, at: usize) -> Option<Edited> {
             let first = if old == 0 { start } else { start.saturating_sub(1) };
             list.push(Hunk { at: first, lines: lines.iter().map(|line| (*line).to_owned()).collect() });
         }
-        return Some(Edited { at, path: path.to_owned(), added, removed, hunks: list, created: false });
+        return Some(Edited { at, path: path.to_owned(), added, removed, hunks: list, created: false, original: result["originalFile"].as_str().map(str::to_owned) });
     }
     let path = result["notebook_path"].as_str()?;
     let (old, new) = (result["old_source"].as_str().unwrap_or_default(), result["new_source"].as_str().unwrap_or_default());
     let (old_lines, new_lines) = (old.lines().count(), new.lines().count());
     let lines = old.lines().map(|line| format!("-{line}")).chain(new.lines().map(|line| format!("+{line}"))).take(PATCH_LINES).collect();
-    Some(Edited { at, path: path.to_owned(), added: new_lines, removed: old_lines, hunks: vec![Hunk { at: 0, lines }], created: false })
+    Some(Edited { at, path: path.to_owned(), added: new_lines, removed: old_lines, hunks: vec![Hunk { at: 0, lines }], created: false, original: None })
 }
 
 /// A line of what a file's calls did to it, against the file before the first of them.
@@ -413,7 +463,7 @@ fn hunks_text(ops: &[Op]) -> String {
 }
 
 /// Git-style patch text for `edits`, a file's calls together in the order they ran.
-fn render(edits: &[&Edited], cwd: &str) -> String {
+fn render(edits: &[&Edited], cwd: &str, gone: &HashSet<String>) -> String {
     let mut paths: Vec<&str> = Vec::new();
     for edit in edits {
         if !paths.contains(&edit.path.as_str()) {
@@ -426,6 +476,18 @@ fn render(edits: &[&Edited], cwd: &str) -> String {
         let calls: Vec<&&Edited> = edits.iter().filter(|edit| edit.path == path).collect();
         // Each call's hunks are against the file as that call found it: put one after another they ran out of order or
         // over each other, which the diff viewer refused. Together they are one change from the file before the first.
+        if gone.contains(path) {
+            // Made in this session and gone since: nothing to show. There before and gone since: the whole old file taken out.
+            if calls[0].created {
+                continue;
+            }
+            if let Some(old) = calls[0].original.as_deref() {
+                let lines: Vec<&str> = old.lines().take(PATCH_LINES).collect();
+                let body: String = lines.iter().map(|line| format!("-{line}\n")).collect();
+                out.push_str(&format!("diff --git a/{shown} b/{shown}\ndeleted file mode 100644\n--- a/{shown}\n+++ /dev/null\n@@ -1,{} +0,0 @@\n{body}", lines.len()));
+                continue;
+            }
+        }
         let mut ops = Vec::new();
         calls.iter().for_each(|edit| apply(&mut ops, &edit.hunks));
         let hunks = hunks_text(&ops);
@@ -470,7 +532,7 @@ mod tests {
         let turn = edits.turn(1, 6);
         assert_eq!(
             turn.files,
-            [Changed { path: "/work/shop/src/cart.ts".into(), added: 3, removed: 2 }, Changed { path: "/work/shop/src/new.ts".into(), added: 2, removed: 0 }]
+            [Changed { path: "/work/shop/src/cart.ts".into(), added: 3, removed: 2, deleted: false }, Changed { path: "/work/shop/src/new.ts".into(), added: 2, removed: 0, deleted: false }]
         );
         assert_eq!((turn.added, turn.removed), (5, 2));
     }
@@ -580,7 +642,7 @@ mod tests {
         let result = json!({ "tool_use_result": { "new_source": "print(2)", "old_source": "print(1)", "edit_mode": "replace", "cell_id": "c1", "notebook_path": "/work/shop/n.ipynb" }, "message": { "content": [] } });
         let mut edits = Edits::default();
         edits.heard(&result, 2);
-        assert_eq!(edits.turn(0, 2).files, [Changed { path: "/work/shop/n.ipynb".into(), added: 1, removed: 1 }]);
+        assert_eq!(edits.turn(0, 2).files, [Changed { path: "/work/shop/n.ipynb".into(), added: 1, removed: 1, deleted: false }]);
     }
 
     #[test]
@@ -692,5 +754,41 @@ mod tests {
         session.edits.ask_undo(&uuid, 0, next);
         let sent = session.edits.confirm_undo().unwrap();
         assert!(sent.contains("\"user_message_id\":\"m1\"") && sent.contains("rewind_files"));
+    }
+
+    /// A call's result for `path` that found `before` and left `after`, as the stream prints an Edit.
+    fn changed(path: &str, before: &str, after: &str) -> Value {
+        json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "e1", "content": "updated" }] },
+            "tool_use_result": { "filePath": path, "originalFile": before, "structuredPatch": [{ "oldStart": 1, "oldLines": before.lines().count(), "newStart": 1, "newLines": after.lines().count(),
+                "lines": before.lines().map(|line| format!("-{line}")).chain(after.lines().map(|line| format!("+{line}"))).collect::<Vec<_>>() }] } })
+    }
+
+    #[test]
+    fn a_file_claude_made_that_is_gone_drops_out_of_the_list_the_totals_and_the_patch() {
+        let mut edits = Edits::default();
+        edits.heard(&edited("/work/shop/src/cart.ts", false), 3);
+        edits.heard(&written(), 5);
+        assert_eq!(edits.total().files.len(), 2);
+        assert!(edits.set_gone("/work/shop/src/new.ts", true));
+        let total = edits.total();
+        assert_eq!(total.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["/work/shop/src/cart.ts"]);
+        assert_eq!((total.added, total.removed), (3, 2));
+        assert!(!edits.all_patch(CWD).contains("new.ts"));
+        assert!(edits.file_patch("/work/shop/src/new.ts", CWD).is_none());
+        // It comes back if it is on disk again.
+        assert!(edits.set_gone("/work/shop/src/new.ts", false));
+        assert_eq!(edits.total().files.len(), 2);
+    }
+
+    #[test]
+    fn a_file_that_was_there_before_and_is_gone_shows_as_deleted_with_all_its_old_lines_taken_out() {
+        let mut edits = Edits::default();
+        edits.heard(&changed("/work/shop/notes.md", "one\ntwo\nthree\n", "one\nTWO\nthree\n"), 2);
+        edits.set_gone("/work/shop/notes.md", true);
+        let total = edits.total();
+        assert_eq!(total.files, [Changed { path: "/work/shop/notes.md".into(), added: 0, removed: 3, deleted: true }]);
+        assert_eq!((total.added, total.removed), (0, 3));
+        let patch = edits.all_patch(CWD);
+        assert!(patch.contains("deleted file mode 100644") && patch.contains("+++ /dev/null") && patch.contains("@@ -1,3 +0,0 @@\n-one\n-two\n-three\n"), "{patch}");
     }
 }

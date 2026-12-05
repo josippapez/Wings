@@ -300,6 +300,48 @@ pub fn patch(shown: &str, preview: &Preview) -> String {
     out
 }
 
+/// The hunks of a git patch for one file (as `edits.rs` writes it), with the line numbers each hunk's header gives: the lines
+/// before the first `@@` and a "\ No newline" note are not lines of the file.
+pub fn parse_patch(patch: &str) -> Vec<Vec<Line>> {
+    let mut hunks: Vec<Vec<Line>> = Vec::new();
+    let (mut old, mut new) = (0usize, 0usize);
+    for line in patch.lines() {
+        if let Some(header) = line.strip_prefix("@@ -") {
+            let number = |side: &str| -> (usize, usize) {
+                let side = side.trim_start_matches(['-', '+']);
+                let (at, count) = side.split_once(',').unwrap_or((side, "1"));
+                (at.parse().unwrap_or(0), count.parse().unwrap_or(1))
+            };
+            let mut parts = header.split_whitespace();
+            let (from, to) = (number(parts.next().unwrap_or("")), number(parts.next().unwrap_or("")));
+            // A side with no lines names the line before the hunk.
+            (old, new) = (if from.1 == 0 { from.0 + 1 } else { from.0 }, if to.1 == 0 { to.0 + 1 } else { to.0 });
+            hunks.push(Vec::new());
+            continue;
+        }
+        let Some(hunk) = hunks.last_mut() else { continue };
+        let (kind, text) = match line.chars().next() {
+            Some('+') => (Kind::Added, &line[1..]),
+            Some('-') => (Kind::Removed, &line[1..]),
+            Some(' ') => (Kind::Context, &line[1..]),
+            _ => continue,
+        };
+        let (old_at, new_at) = match kind {
+            Kind::Added => (None, Some(new)),
+            Kind::Removed => (Some(old), None),
+            Kind::Context => (Some(old), Some(new)),
+        };
+        if kind != Kind::Added {
+            old += 1;
+        }
+        if kind != Kind::Removed {
+            new += 1;
+        }
+        hunk.push(Line { kind, old: old_at, new: new_at, text: text.to_owned() });
+    }
+    hunks
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -457,5 +499,16 @@ mod tests {
         let content: String = (1..=KEPT + 5).map(|at| format!("l{at}\n")).collect();
         let preview = build("Write", &json!({ "content": content }), None).unwrap();
         assert_eq!((preview.hunks[0].len(), preview.more, preview.added), (KEPT, 5, KEPT + 5));
+    }
+
+    #[test]
+    fn a_patch_of_one_file_is_read_back_into_numbered_hunks() {
+        let text = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -4,3 +4,3 @@\n keep\n-old\n+new\n tail\n@@ -20,0 +21,1 @@\n+added\n";
+        let hunks = parse_patch(text);
+        assert_eq!(hunks.len(), 2);
+        assert_eq!((hunks[0][0].old, hunks[0][0].new), (Some(4), Some(4)));
+        assert_eq!((hunks[0][1].kind, hunks[0][1].old, hunks[0][1].new), (Kind::Removed, Some(5), None));
+        assert_eq!((hunks[0][2].kind, hunks[0][2].old, hunks[0][2].new, hunks[0][2].text.as_str()), (Kind::Added, None, Some(5), "new"));
+        assert_eq!((hunks[1][0].old, hunks[1][0].new), (None, Some(21)));
     }
 }

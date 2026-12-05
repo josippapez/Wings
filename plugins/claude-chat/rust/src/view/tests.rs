@@ -368,56 +368,6 @@ fn with_the_panel_in_the_sidebar_the_header_keeps_to_icons_as_in_a_narrow_tab() 
     });
 }
 
-#[test]
-fn the_side_panel_shows_by_default_at_any_width_and_the_button_turns_it_off_and_on() {
-    for narrow in [None, Some(false), Some(true)] {
-        chat::with(|c| {
-            c.side_open = true;
-            c.narrow = narrow;
-            assert!(side_shown(c), "{narrow:?}");
-            assert!(side_button(c).is_some(), "the button is there at any width");
-        });
-    }
-    chat::set_narrow(false, false);
-    chat::toggle_side();
-    assert!(!chat::with(|c| side_shown(c)));
-    chat::toggle_side();
-    assert!(chat::with(|c| side_shown(c)));
-}
-
-#[test]
-fn the_toggle_flips_the_panel_and_a_chat_starts_with_it_on_and_in_the_chat() {
-    // The choice is a setting every chat follows (`prefs::side_panel`, which Wings stores); outside Wings nothing is
-    // stored, so here only this chat's panel flips.
-    assert!(prefs::side_panel().get());
-    assert!(!chat::with(|c| c.side_in_wings), "the panel is in the chat unless you moved it");
-    chat::with(|c| c.side_open = true);
-    chat::toggle_side();
-    assert!(!chat::with(|c| c.side_open));
-    chat::toggle_side();
-    assert!(chat::with(|c| c.side_open));
-    assert!(!crate::session_side::shown(), "the button never opens the sidebar while the panel is in the chat");
-}
-
-#[test]
-fn only_the_button_puts_the_panel_away_even_over_a_narrow_tab() {
-    chat::set_narrow(true, false);
-    chat::with(|c| c.side_open = true);
-    chat::escape();
-    assert!(chat::with(|c| c.side_open), "Escape leaves it");
-    assert!(chat::with(|c| side_shown(c)));
-    chat::toggle_side();
-    assert!(!chat::with(|c| side_shown(c)));
-    chat::toggle_side();
-    assert!(chat::with(|c| side_shown(c)));
-}
-
-#[test]
-fn the_panel_is_wide_enough_to_leave_the_conversation_column_clear() {
-    // Centered in the tab, the column and its margins have (tab - 776) / 2 either side.
-    assert!((layout(Width::Reading, false, false).side_below - COLUMN - 16) / 2 >= SIDE + 12);
-}
-
 fn page_text(c: &Chat) -> String {
     wings_plugin::ui::tree_json(chat_page(c)).to_string()
 }
@@ -523,120 +473,10 @@ fn the_worked_line_under_a_turn_has_tokens_and_cost_only_for_an_api_key_and_the_
         c.session.meter.requested_at(1_000_000 - 2 * 60_000, &serde_json::json!({}));
         c.session.context = Some((80, 100));
         let side = page_text(c);
-        assert!(side.contains("Cache warm · 3m left"), "the Context pill's tooltip: {side}");
+        assert!(side.contains("Cache warm · 3m left"), "the ring's tooltip: {side}");
         wings_plugin::host::testing::set_now(1_000_000.0 + 4.0 * 60_000.0);
         let side = page_text(c);
         assert!(side.contains("Cache expired"), "{side}");
-    });
-}
-
-/// In a narrow tab with room, the open panel sets the conversation and the message box in beside it: they went under
-/// it. Collapsed to its rail, or with no room, it floats over as before, with the box under the split.
-#[test]
-fn an_open_panel_in_a_narrow_tab_with_room_sets_the_conversation_in_beside_it() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = Some(false);
-        c.narrow = Some(true);
-        let page = |c: &Chat| wings_plugin::ui::tree_json(chat_page(c));
-        let split = |page: &serde_json::Value| -> serde_json::Value {
-            fn find(node: &serde_json::Value) -> Option<serde_json::Value> {
-                if node["type"] == "Split" && node["props"]["dock"].is_null() {
-                    return Some(node.clone());
-                }
-                node["children"].as_array()?.iter().find_map(find)
-            }
-            find(page).expect("the split")
-        };
-        let composer_in_start = |split: &serde_json::Value| split["children"][0].to_string().contains("Ask anything");
-        c.inset = false;
-        let no_room = split(&page(c));
-        assert_eq!(no_room["props"]["insetBelow"], layout(Width::Reading, false, false).inset_below);
-        assert_eq!(no_room["props"]["insetColumn"], layout(Width::Reading, false, false).inset_column.unwrap(), "moved only as far as the column needs");
-        assert!(!composer_in_start(&no_room), "with no room the box sits under the split");
-        c.inset = true;
-        assert!(composer_in_start(&split(&page(c))), "set in, the box moves with the conversation");
-        c.side_rail = Some(true);
-        assert!(split(&page(c))["props"].get("insetBelow").is_none(), "the rail floats over");
-        c.narrow = Some(false);
-        c.side_rail = None;
-        assert!(split(&page(c))["props"].get("insetBelow").is_none(), "a wide tab has room already");
-    });
-}
-
-/// Where the open panel sits above the conversation in a small window, its usage pills float over the conversation's top,
-/// which scrolls under them as it does under the panel beside it, and the first message starts under them. In the flow,
-/// under the card, they took a strip of their own that nothing scrolled under.
-#[test]
-fn the_usage_pills_of_a_panel_above_the_conversation_float_over_its_top() {
-    fn find(node: &serde_json::Value, test: &dyn Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
-        if test(&node["props"]) {
-            return Some(node.clone());
-        }
-        node["children"].as_array()?.iter().find_map(|child| find(child, test))
-    }
-    chat::with(|c| {
-        c.state = State::Running;
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = Some(false);
-        c.narrow = Some(true);
-        c.inset = false;
-        c.session.edits.heard_counts(3, 2);
-        c.session.context = Some((20, 100));
-        c.session.live = "Reading the cart.".into();
-        let page = wings_plugin::ui::tree_json(chat_page(c));
-        let floating = find(&page, &|props| props["floatTop"] == true).expect("the pills float").to_string();
-        assert!(floating.contains("Context") && floating.contains("20%"), "{floating}");
-        assert!(find(&page, &|props| props["pt"] == PILLS_ROOM).is_some(), "the conversation keeps their room at its top");
-        // Beside the conversation, in a wide tab, they stay under the panel's card and the conversation keeps no room.
-        c.narrow = Some(false);
-        let page = wings_plugin::ui::tree_json(chat_page(c));
-        assert!(find(&page, &|props| props["floatTop"] == true).is_none());
-        assert!(find(&page, &|props| props["pt"] == PILLS_ROOM).is_none());
-    });
-}
-
-/// Where the session panel floats over the conversation (a narrow tab), neither its pill nor the open panel is in the split's
-/// floating pane: they sit above the conversation in the flow, so they never cover a message, a card or the empty state's controls.
-#[test]
-fn the_pill_and_the_open_panel_that_would_cover_the_conversation_sit_above_it() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.narrow = Some(true);
-        c.inset = false;
-        c.session.edits.heard_counts(3, 2);
-        let split = |c: &Chat| -> serde_json::Value {
-            fn find(node: &serde_json::Value) -> Option<serde_json::Value> {
-                if node["type"] == "Split" && node["props"]["dock"].is_null() {
-                    return Some(node.clone());
-                }
-                node["children"].as_array()?.iter().find_map(find)
-            }
-            find(&wings_plugin::ui::tree_json(chat_page(c))).expect("the split")
-        };
-        // Slot 0 is the conversation, slot 1 the floating pane.
-        let start_of = |split: &serde_json::Value| split["children"][0].to_string();
-        let end_of = |split: &serde_json::Value| split["children"][1]["children"].as_array().map_or(0, Vec::len);
-        c.side_rail = Some(true);
-        let (start, end) = (start_of(&split(c)), end_of(&split(c)));
-        assert!(start.contains("Expand the side panel"), "the pill is above the conversation: {start}");
-        assert_eq!(end, 0, "nothing floats over the conversation");
-        c.side_rail = Some(false);
-        let (start, end) = (start_of(&split(c)), end_of(&split(c)));
-        assert!(start.contains("Collapse the side panel"), "the open panel is above the conversation: {start}");
-        assert_eq!(end, 0, "nothing floats over the conversation");
-        // With room beside the conversation, or in a wide tab, the panel floats beside the column as before.
-        c.inset = true;
-        assert!(end_of(&split(c)) > 0);
-        c.inset = false;
-        c.narrow = Some(false);
-        assert!(end_of(&split(c)) > 0);
-        assert!(!start_of(&split(c)).contains("Collapse the side panel"));
     });
 }
 
@@ -683,142 +523,6 @@ fn the_background_hint_reads_at_one_size_with_both_actions_drawn_as_buttons() {
 }
 
 #[test]
-fn in_the_chat_the_panel_floats_over_the_conversation_with_the_place_and_the_terminals_dock_apart() {
-    chat::with(|c| {
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.folder = "shop".into();
-        c.branch = Some("main".into());
-        c.session.edits.heard_counts(12, 3);
-        c.session.context = Some((41_000, 200_000));
-        c.terminals = vec![terminal("1")];
-        let page = page_text(c);
-        assert!(page.contains("\"Split\"") && page.contains("collapseBelow"), "{page}");
-        assert!(page.contains("shop · main") && page.contains("Open Changes") && page.contains("Context"));
-        assert!(page.contains("raised"), "the card");
-        // Put away, the panel leaves the page, and the conversation stays in the split. The terminal is not the panel's.
-        c.side_open = false;
-        let page = page_text(c);
-        assert!(page.contains("\"Split\"") && !page.contains("Open Changes") && page.contains("\"Terminal\""));
-    });
-}
-
-#[test]
-fn the_panels_own_button_collapses_it_to_a_pill_and_the_pill_opens_it_again_and_the_choice_is_kept() {
-    wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
-    chat::with(|c| {
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = Some(false);
-        c.narrow = Some(false);
-        c.folder = "shop".into();
-        c.branch = Some("main".into());
-        c.session.edits.heard_counts(12, 3);
-        c.session.context = Some((41_000, 200_000));
-        c.terminals = vec![terminal("1")];
-        let open = page_text(c);
-        assert!(open.contains("Collapse the side panel") && open.contains("Open Changes"), "{open}");
-        assert!(!open.contains("Expand the side panel"));
-    });
-    chat::set_side_rail(true);
-    chat::with(|c| {
-        let rail = page_text(c);
-        assert!(rail.contains("Expand the side panel") && !rail.contains("Open Changes"), "{rail}");
-        assert!(rail.contains("shop · main") && rail.contains("+12") && rail.contains("−3"), "the pill says the place and the changes: {rail}");
-        assert!(rail.contains("1 running"), "what runs shows on the pill");
-        assert!(rail.contains("\"Split\"") && !rail.contains("\"defaultSize\":340"), "the pane shrinks to the pill: {rail}");
-        assert!(rail_width(c) < SIDE && rail_width(c) >= 120);
-    });
-    // Outside Wings nothing is stored (as with `side_panel`), so this chat holds the choice the setting keeps.
-    assert_eq!(chat::with(|c| c.side_rail), Some(true));
-    chat::set_side_rail(false);
-    assert_eq!(chat::with(|c| c.side_rail), Some(false));
-    let open = chat::with(|c| page_text(c));
-    assert!(open.contains("Open Changes") && open.contains("\"defaultSize\":340"), "{open}");
-}
-
-#[test]
-fn a_narrow_tab_starts_with_the_pill_until_you_choose_and_a_wide_one_with_the_panel() {
-    wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
-    chat::with(|c| {
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = None;
-        c.session.edits.heard_counts(12, 3);
-        c.narrow = Some(true);
-        assert!(side_railed(c), "over the conversation it starts out of the way");
-        assert!(!page_text(c).contains("Open Changes"));
-        c.narrow = Some(false);
-        assert!(!side_railed(c));
-        assert!(page_text(c).contains("Open Changes"));
-        c.narrow = Some(true);
-    });
-    // Opened over a narrow tab by hand, it stays open there: your choice outranks the width.
-    chat::set_side_rail(false);
-    assert!(chat::with(|c| !side_railed(c) && page_text(c).contains("Open Changes")));
-    chat::with(|c| c.side_rail = None);
-}
-
-/// Over a narrow tab the panel floated over the message box once it was taller than the conversation above it: the
-/// box sits under the split there, so the panel ends above it. In a wide tab the box stays in the split, and the panel
-/// beside the column reaches down beside it, as before. Before the width is known the box is where a narrow tab has it.
-#[test]
-fn over_a_narrow_tab_the_panel_ends_above_the_message_box() {
-    wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
-    fn split_of(tree: &serde_json::Value) -> Option<&serde_json::Value> {
-        if tree["type"] == "Split" && tree["props"]["dock"].is_null() {
-            return Some(tree);
-        }
-        tree["children"].as_array()?.iter().find_map(split_of)
-    }
-    chat::with(|c| {
-        c.side_in_wings = false;
-        c.side_open = true;
-        for (narrow, in_split) in [(Some(true), false), (Some(false), true), (None, false)] {
-            c.narrow = narrow;
-            let page = wings_plugin::ui::tree_json(chat_page(c));
-            let split = split_of(&page).expect("the split").to_string();
-            assert!(page.to_string().contains(r#""label":"Message""#));
-            assert_eq!(split.contains(r#""label":"Message""#), in_split, "narrow {narrow:?}");
-        }
-    });
-}
-
-/// Context, the limits and the cache are three pills outside the session panel's card: under it while the panel is open
-/// in the chat, and under the message box where it is collapsed, put away or Wings' sidebar.
-#[test]
-fn the_pills_float_under_the_panel_card_and_fall_back_to_under_the_message_box() {
-    chat::with(|c| {
-        c.session.context = Some((41_000, 200_000));
-        let panel = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(!panel.contains("Usage") && !panel.contains("Context") && !panel.contains("\"Gauge\""), "the card has none: {panel}");
-        let json = |nodes: Vec<Node>| nodes.into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<Vec<_>>();
-        let under_box = |c: &Chat| wings_plugin::ui::tree_json(composer(c)).to_string().contains("Context 20%");
-        c.side_in_wings = false;
-        c.side_open = true;
-        c.side_rail = Some(false);
-        c.folder = "shop".into();
-        c.branch = Some("main".into());
-        c.session.edits.heard_counts(12, 3);
-        let open = json(side(c));
-        assert_eq!(open.len(), 2, "the card, then the pills: {open:?}");
-        assert!(open[0].contains("Open Changes") && !open[0].contains("Context 20%"), "outside the card");
-        assert!(open[1].contains("Context 20%") && !open[1].contains("Open Changes"), "{}", open[1]);
-        assert!(!under_box(c), "not under the box as well");
-        // Collapsed to its rail, or put away, or Wings' sidebar: under the message box.
-        c.side_rail = Some(true);
-        assert!(!json(side(c)).concat().contains("Context 20%") && under_box(c));
-        c.side_rail = Some(false);
-        c.side_open = false;
-        assert!(under_box(c));
-        c.side_open = true;
-        c.side_in_wings = true;
-        assert!(under_box(c));
-        c.side_in_wings = false;
-    });
-}
-
-#[test]
 fn a_click_on_a_section_heading_keeps_its_state_for_every_chat() {
     wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
     chat::with(|c| c.panel_closed.clear());
@@ -839,39 +543,12 @@ fn in_wings_sidebar_the_conversation_has_the_whole_tab_and_the_session_is_left_t
         c.session.context = Some((41_000, 200_000));
         c.terminals = vec![terminal("1")];
         let page = page_text(c);
-        assert!(!page.contains("\"Split\""), "no panel floats over the conversation");
         assert!(!page.contains("\"Terminal\"") && !page.contains("Open Changes"), "the session's rows are the sidebar's");
         // The sidebar's sections are drawn from the same chat, with the place left to its header.
         c.folder = "shop".into();
         let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
         assert!(side.contains("Open Changes") && !side.contains("shop"));
     });
-}
-
-#[test]
-fn the_session_panel_moves_with_the_setting_in_an_open_chat() {
-    wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
-    chat::with(|c| {
-        c.session.edits.heard_counts(12, 3);
-        assert!(page_text(c).contains("\"Split\""));
-    });
-    chat::session_panel_moved("sidebar");
-    assert!(!chat::with(|c| page_text(c)).contains("\"Split\""));
-    chat::session_panel_moved("chat");
-    assert!(chat::with(|c| page_text(c)).contains("\"Split\""));
-}
-
-#[test]
-fn the_header_button_shows_a_count_when_something_runs_and_the_panel_is_away() {
-    chat::with(|c| c.side_open = false);
-    let quiet = chat::with(|c| (live_in_side(c), side_button(c).unwrap().count()));
-    chat::with(|c| c.terminals = vec![terminal("1"), terminal("2")]);
-    let busy = chat::with(|c| (live_in_side(c), side_button(c).unwrap().count()));
-    assert_eq!((quiet.0, busy.0), (0, 2));
-    assert!(busy.1 > quiet.1, "the count is a node of its own");
-    // With the panel showing, what runs in it is in front of you: no count.
-    chat::with(|c| c.side_open = true);
-    assert_eq!(chat::with(|c| side_button(c).unwrap().count()), quiet.1);
 }
 
 #[test]
@@ -1178,30 +855,6 @@ fn a_duration_is_told_in_seconds_minutes_and_hours() {
 }
 
 #[test]
-fn the_header_names_the_account_the_chat_runs_under_and_checks_it_in_its_menu() {
-    use wings_plugin::ui::tree_json;
-    chat::with(|c| {
-        let choice = |name: Option<&str>, email: Option<&str>, current: bool| wings_plugin::host::AccountChoice { name: name.map(str::to_owned), email: email.map(str::to_owned), signed_in: true, current };
-        c.accounts = vec![choice(None, Some("me@home.example"), false), choice(Some("work"), None, true)];
-        let menu = tree_json(account_menu(c).expect("a button with two accounts"));
-        let rows: Vec<(String, serde_json::Value)> =
-            menu["children"].as_array().unwrap()[1..].iter().map(|item| (item["children"][0]["text"].as_str().unwrap().to_owned(), item["props"]["pressed"].clone())).collect();
-        assert_eq!(rows, [("me@home.example".to_owned(), serde_json::json!(false)), ("work".to_owned(), serde_json::json!(true))]);
-        // A button of its own in the header, not a row of the "…" menu.
-        let drawn = tree_json(header(c)).to_string();
-        assert!(drawn.contains("Claude account: work") && !drawn.contains("Account: "));
-        // Two signed in with one email each say their name too.
-        c.accounts = vec![choice(None, Some("me@home.example"), false), choice(Some("personal"), Some("me@home.example"), true)];
-        let drawn = tree_json(account_menu(c).unwrap()).to_string();
-        assert!(drawn.contains("me@home.example · default") && drawn.contains("me@home.example · personal"));
-        // One account, nothing to pick.
-        c.accounts.truncate(1);
-        assert!(account_menu(c).is_none());
-        c.accounts.clear();
-    });
-}
-
-#[test]
 fn the_older_models_claude_code_marks_overflow_fold_into_a_more_models_row() {
     let model = |value: &str, overflow: bool| crate::session::Model {
         value: value.into(),
@@ -1428,7 +1081,7 @@ fn the_header_has_three_groups_and_a_narrow_one_folds_search_and_remote_control_
         for row in ["Rename session", "Fork session", "Chat settings"] {
             assert!(drawn.contains(&format!("\"text\":\"{row}\"")), "{name}: {row} is a row of the menu");
         }
-        for button in ["Past sessions", "New chat", "Side panel"] {
+        for button in ["Past sessions", "New chat"] {
             assert!(drawn.contains(&format!("\"label\":\"{button}\"")), "{name}: {button} is a button in the bar");
         }
         assert!(!drawn.contains("\"text\":\"Past sessions\""), "{name}: Past sessions isn't in the menu as well");
@@ -1586,112 +1239,6 @@ fn only_the_answer_of_a_turn_has_its_copy_button() {
     });
 }
 
-/// The usage pills show at once with a dash while Claude Code is still to say the numbers, and the numbers replace them.
-#[test]
-fn the_usage_pills_wait_with_a_dash_until_claude_code_says_the_numbers() {
-    chat::with(|c| {
-        let side = |c: &Chat| page_text(c);
-        assert!(!side(c).contains("Context —"), "nothing waits before Claude runs");
-        c.input = Some(wings_plugin::host::spawn("claude", &[], "/work", "", |_| {}).input());
-        let waiting = side(c);
-        assert!(waiting.contains("Context —") && waiting.contains("5-hour —") && waiting.contains("Week —"), "{waiting}");
-        c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "usage", "response": { "rate_limits": { "five_hour": { "utilization": 72.0 } } } } }));
-        c.session.hear(&serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "context", "response": { "totalTokens": 67, "maxTokens": 100 } } }));
-        let answered = side(c);
-        assert!(!answered.contains("—"), "{answered}");
-        assert!(answered.contains("5-hour 72%") && answered.contains("Context 67%"), "{answered}");
-    });
-}
-
-/// Context, the 5-hour limit and the week are three small pills in one row: label and percent, amber and red at the
-/// bars' levels, with the resets and the cache clock in their tooltips.
-#[test]
-fn the_usage_section_is_three_pills_coloured_by_level_with_resets_in_the_tooltips() {
-    chat::with(|c| {
-        c.panel_closed.clear();
-        c.session.context = Some((80, 100));
-        let day = 24.0 * 3_600_000.0;
-        c.session.limits = vec![("5h", 57, Some(1_000_000.0 + 3_600_000.0)), ("week", 96, Some(1_000_000.0 + 3.0 * day))];
-        wings_plugin::host::testing::set_now(1_000_000.0);
-        c.session.meter.requested_at(1_000_000 - 2 * 60_000, &serde_json::json!({}));
-        let json = vec![wings_plugin::ui::tree_json(chat_page(c))];
-        let side = json.iter().map(|v| v.to_string()).collect::<String>();
-        assert!(!side.contains("\"Gauge\""), "no bars: {side}");
-        // A segment is a button whose tooltip says it all; its ring and its percent carry the tone.
-        fn segments(v: &serde_json::Value, out: &mut Vec<String>) {
-            if v["type"] == "Button" && v["props"]["title"].as_str().is_some_and(|t| t.starts_with("Context is") || t.starts_with("The 5-hour") || t.starts_with("The weekly")) {
-                out.push(v.to_string());
-            }
-            v["children"].as_array().into_iter().flatten().for_each(|child| segments(child, out));
-        }
-        let mut all = Vec::new();
-        json.iter().for_each(|v| segments(v, &mut all));
-        assert_eq!(all.len(), 3, "{side}");
-        assert_eq!(side.matches("\"variant\":\"pill\"").count(), 3, "each its own pill: {side}");
-        let context = &all[0];
-        assert!(context.contains("Context 80%") && context.contains("\"tone\":\"warn\"") && context.contains("Cache warm · 3m left") && context.contains("onClick"), "{context}");
-        let five = &all[1];
-        assert!(five.contains("5-hour 57%") && five.contains("\"tone\":\"success\"") && !five.contains("warn") && five.contains("· 1h 0m") && five.contains("resets "), "{five}");
-        let week = &all[2];
-        assert!(week.contains("Week 96%") && week.contains("\"tone\":\"danger\"") && week.contains("weekly limit is 96% used") && week.contains("· "), "{week}");
-    });
-}
-
-/// A limit used faster than an even pace shows it: a tick on the pill's ring where the pace would be, an arrow once it is
-/// above that line, amber when the rate ends the window close to the limit and red when it runs out first, with the time
-/// to the limit in the tooltip. On pace, only the tick shows.
-#[test]
-fn a_limit_pill_marks_the_even_pace_and_turns_amber_or_red_by_where_its_rate_ends() {
-    let hour = 3_600_000.0;
-    let five = |used: u64| {
-        chat::with(|c| {
-            c.panel_closed.clear();
-            c.session.context = None;
-            // 2.5 hours of the 5-hour window have passed.
-            c.session.limits = vec![("5h", used, Some(1_000_000_000.0 + 2.5 * hour))];
-            wings_plugin::host::testing::set_now(1_000_000_000.0);
-            fn find(v: &serde_json::Value, out: &mut Vec<String>) {
-                if v["type"] == "Button" && v["props"]["title"].as_str().is_some_and(|t| t.starts_with("The 5-hour")) {
-                    out.push(v.to_string());
-                }
-                v["children"].as_array().into_iter().flatten().for_each(|child| find(child, out));
-            }
-            let mut all = Vec::new();
-            find(&wings_plugin::ui::tree_json(chat_page(c)), &mut all);
-            assert_eq!(all.len(), 1, "{all:?}");
-            all.remove(0)
-        })
-    };
-    // 30% at half the window ends at 60%: on track, the tick at 50% (a line from the ring's centre side out), no arrow.
-    let calm = five(30);
-    assert!(calm.contains("\"line\"") && calm.contains("\"tone\":\"success\"") && !calm.contains('↑') && calm.contains("On track: about 60% used by the reset"), "{calm}");
-    // 46% ends at 92%: close, though still under the line, so no arrow.
-    let close = five(46);
-    assert!(close.contains("\"tone\":\"warn\"") && !close.contains('↑') && close.contains("Close: at this rate about 92%"), "{close}");
-    // 60% is below the usual amber and red levels, yet at this rate the limit is hit 50 minutes before the reset.
-    let out = five(60);
-    assert!(out.contains("\"tone\":\"danger\"") && out.contains("5-hour 60% ↑") && out.contains("hit the limit about 50m before it resets"), "{out}");
-}
-
-#[test]
-fn the_column_is_as_wide_as_the_setting_says_and_the_panels_are_told_what_room_it_needs() {
-    assert_eq!([Width::of("reading").column(), Width::of("wide").column(), Width::of("junk").column()], [760, 1000, 760]);
-    assert!(Width::of("full").column() > 3_000, "Full asks for more than any tab holds");
-    // Reading and Wide float the panel over a centred column only where both sides have room, as today.
-    let reading = layout(Width::Reading, false, false);
-    assert_eq!((reading.side_below, reading.inset_column, reading.always_in), (1480, Some(776), false));
-    assert_eq!(layout(Width::Wide, false, false).side_below, 1000 + 16 + 704);
-    // Full sets the conversation in beside the open panel wherever there is room for both.
-    let full = layout(Width::Full, false, false);
-    assert!(full.always_in && full.side_below == full.inset_below);
-    // The right panel beside the left needs one side's room only.
-    assert_eq!(layout(Width::Reading, true, true).side_below, 776 + 352);
-    // Beside the left panel, the conversation is set in by the right panel's whole width, so the column is centred between the
-    // two: set in only as far as a column needed, it sat off to the right in a wide tab.
-    assert_eq!(layout(Width::Reading, true, true).inset_column, None);
-    assert_eq!(layout(Width::Wide, true, false).inset_column, None);
-}
-
 #[test]
 fn the_left_panel_needs_its_own_width_the_column_and_the_right_panel_where_that_is_open() {
     assert_eq!(left_below(Width::Reading, true), 352 + 776 + 352, "a 1480-point tab holds the three");
@@ -1725,7 +1272,7 @@ fn mentions_and_subagents_move_to_a_left_panel_in_a_tab_with_room_and_back_into_
         c.mentions_left = true;
         assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"));
         let split = find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).expect("the left split");
-        assert_eq!(split["props"]["collapseBelow"], 1480);
+        assert_eq!(split["props"]["collapseBelow"], 352 + 776, "the pane takes no room from the left panel's");
         c.left_wide = Some(false);
         assert!(side(c).contains("Subagents") && !left(c).contains("Subagents"), "too narrow: no content is lost");
         // With room, the sections are in the left panel and not in the right one.
@@ -1743,29 +1290,6 @@ fn mentions_and_subagents_move_to_a_left_panel_in_a_tab_with_room_and_back_into_
         c.mentions_left = false;
         c.left_wide = None;
         c.side_in_wings = false;
-    });
-}
-
-#[test]
-fn the_left_split_waits_for_the_right_panel_only_while_it_is_open_and_the_columns_width_follows_the_setting() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.side_in_wings = false;
-        c.mentions_left = true;
-        c.side_open = true;
-        c.side_rail = Some(false);
-        let below = |c: &Chat| find_node(&wings_plugin::ui::tree_json(chat_page(c)), &|n| n["type"] == "Split" && n["props"]["defaultSize"] == 352).expect("split")["props"]["collapseBelow"].clone();
-        assert_eq!(below(c), 1480);
-        c.side_open = false;
-        assert_eq!(below(c), 352 + 776, "put away, the right panel takes no room");
-        c.side_open = true;
-        c.side_rail = Some(true);
-        assert_eq!(below(c), 352 + 776, "collapsed to its pill, neither");
-        c.chat_width = "wide".into();
-        assert!(wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("\"maxWidth\":1000"));
-        c.chat_width = "reading".into();
-        c.mentions_left = false;
-        c.side_rail = None;
     });
 }
 
@@ -1944,5 +1468,174 @@ fn a_click_on_the_line_opens_the_notices_as_they_are_drawn_alone() {
     let opened = chat::with(|c| wings_plugin::ui::tree_json(quiet_run(0, 2, c))).to_string();
     for said in ["Command “Build 1” finished", "Command “Build 2” finished", "2 background tasks finished"] {
         assert!(opened.contains(said), "{said} in {opened}");
+    }
+}
+
+/// The header's pane buttons, the docked pane and the account ring, driven as Wings does: through the page's handlers.
+mod panes {
+    use serde_json::{Value, json};
+    use wings_plugin::host::AccountChoice;
+
+    use super::*;
+    use crate::{pane::{self, Pane}, session::{Progress, Todo}};
+
+    fn find<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
+        if node["type"] == "Button" && node["props"]["label"] == label {
+            return Some(node);
+        }
+        node["children"].as_array()?.iter().find_map(|child| find(child, label))
+    }
+
+    fn has(label: &str) -> bool {
+        let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        find(&tree[0], label).is_some()
+    }
+
+    fn click(label: &str) {
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let button = find(&tree[0], label).unwrap_or_else(|| panic!("no {label} button"));
+        let id = button["props"]["onClick"].as_str().expect("a click handler");
+        assert!(handlers.call(id, &json!({})));
+    }
+
+    fn variant(label: &str) -> String {
+        let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        find(&tree[0], label).expect("the button")["props"]["variant"].as_str().unwrap_or_default().to_owned()
+    }
+
+    fn account(name: Option<&str>, email: &str, current: bool) -> AccountChoice {
+        AccountChoice { name: name.map(str::to_owned), email: Some(email.to_owned()), signed_in: true, current }
+    }
+
+    fn reset() {
+        chat::with(|c| {
+            (c.pane, c.pane_width, c.pane_file, c.pane_narrow, c.usage_open) = (None, None, 0, None, false);
+            c.accounts.clear();
+            c.side_in_wings = false;
+            c.cwd = "/shop".into();
+            c.session = Session::default();
+        });
+    }
+
+    fn with_changes() {
+        chat::with(|c| c.session.edits.heard_counts(18, 6));
+    }
+
+    fn with_todos() {
+        let todo = |id: &str, progress| Todo { id: id.into(), text: format!("Step {id}"), active: format!("Doing step {id}"), progress };
+        chat::with(|c| c.session.todos = vec![todo("1", Progress::Done), todo("2", Progress::Done), todo("3", Progress::Pending)]);
+    }
+
+    fn with_helper() {
+        let agent = Item::Tool(crate::session::Tool { id: "a1".into(), name: "Agent".into(), summary: "Survey the callers".into(), output: Some(("Found 3 callers".into(), false)), detail: Detail::Plain, input: Default::default(), images: Vec::new() });
+        chat::with(|c| c.session.items.push(agent));
+    }
+
+    #[test]
+    fn each_header_button_shows_only_with_something_to_open_and_is_lit_while_its_pane_is_open() {
+        reset();
+        for label in ["Changes", "Tasks", "Helpers"] {
+            assert!(!has(label), "{label} has nothing yet");
+        }
+        with_changes();
+        with_todos();
+        with_helper();
+        for label in ["Changes", "Tasks", "Helpers"] {
+            assert!(has(label), "{label} has something");
+            assert_eq!(variant(label), "ghost");
+        }
+        click("Tasks");
+        assert_eq!(variant("Tasks"), "secondary", "lit while its pane is open");
+        assert_eq!(variant("Changes"), "ghost");
+        click("Tasks");
+        assert_eq!(chat::with(|c| c.pane), None, "a second click shuts it");
+        assert_eq!(variant("Tasks"), "ghost");
+    }
+
+    #[test]
+    fn one_pane_is_open_at_a_time() {
+        reset();
+        with_changes();
+        with_todos();
+        with_helper();
+        click("Changes");
+        click("Helpers");
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Helpers));
+        assert_eq!(variant("Changes"), "ghost");
+        assert_eq!(variant("Helpers"), "secondary");
+    }
+
+    #[test]
+    fn the_widen_button_toggles_400_and_640() {
+        reset();
+        with_todos();
+        click("Tasks");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 400);
+        click("Make the pane wider");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 640);
+        click("Make the pane narrower");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 400);
+    }
+
+    #[test]
+    fn the_changes_cards_review_opens_the_changes_pane() {
+        reset();
+        with_changes();
+        chat::with(|c| c.session.items = vec![Item::User("Fix it".into()), Item::Text("Done.".into())]);
+        assert!(chat::with(|c| c.pane).is_none());
+        crate::pane::open_changes(None);
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
+        let page = chat::with(|c| page_text(c));
+        assert!(page.contains("1 file ·") && page.contains("Keep"), "the pane has its footer: {page}");
+    }
+
+    #[test]
+    fn a_pane_whose_content_went_is_not_drawn() {
+        reset();
+        with_todos();
+        click("Tasks");
+        chat::with(|c| c.session.todos.clear());
+        assert!(chat::with(|c| pane::open(c)).is_none());
+        assert!(!has("Tasks"));
+    }
+
+    #[test]
+    fn a_page_too_narrow_for_both_shows_the_pane_in_place_of_the_chat_and_its_close_brings_the_chat_back() {
+        reset();
+        with_todos();
+        chat::with(|c| c.session.items = vec![Item::User("Fix the build".into()), Item::Text("A long reply".into())]);
+        click("Tasks");
+        pane::set_narrow(false);
+        assert!(chat::with(|c| page_text(c)).contains("A long reply"));
+        pane::set_narrow(true);
+        assert!(chat::with(|c| pane::replaces_chat(c)));
+        assert!(!has("Make the pane wider"), "no widening when the pane has the whole page");
+        click("Close");
+        assert!(!chat::with(|c| pane::replaces_chat(c)));
+        assert!(chat::with(|c| page_text(c)).contains("A long reply"));
+    }
+
+    #[test]
+    fn the_ring_opens_a_popover_with_the_accounts_and_the_three_limits() {
+        reset();
+        chat::with(|c| {
+            c.accounts = vec![account(None, "me@work.test", true), account(Some("home"), "me@home.test", false)];
+            c.session.context = Some((34_000, 100_000));
+            c.session.limits = vec![("5h", 12, Some(1_000_000.0)), ("7d", 61, Some(1_000_000.0))];
+        });
+        assert!(has("Account and limits"));
+        assert!(!chat::with(|c| page_text(c)).contains("This week"), "closed until clicked");
+        click("Account and limits");
+        assert_eq!(variant("Account and limits"), "secondary");
+        let page = chat::with(|c| page_text(c));
+        for want in ["me@work.test", "me@home.test", "This chat", "How much Claude can keep in mind", "Next 5 hours", "This week"] {
+            assert!(page.contains(want), "the popover says {want}: {page}");
+        }
+    }
+
+    #[test]
+    fn the_ring_is_not_there_with_no_account_and_no_number() {
+        reset();
+        assert!(!has("Account and limits"));
     }
 }

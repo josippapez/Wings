@@ -181,6 +181,10 @@ mod usage;
 mod usage_view;
 #[cfg(feature = "chat")]
 mod view;
+#[cfg(feature = "chat")]
+mod pane;
+#[cfg(feature = "chat")]
+mod ring;
 // The Settings page sets the view mode too.
 mod view_mode;
 #[cfg(feature = "chat")]

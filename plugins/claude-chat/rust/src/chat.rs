@@ -171,6 +171,17 @@ pub struct Chat {
     /// Where the session panel is, as you set for every chat (`prefs::session_panel`): in Wings' sidebar, else over the
     /// chat's right side.
     pub side_in_wings: bool,
+    /// The pane docked beside the conversation, if one is open (`pane.rs`): one at a time.
+    pub pane: Option<crate::pane::Pane>,
+    /// How wide the pane is, as the widen button or its dragged edge last set it (`pane::width_of`).
+    pub pane_width: Option<u32>,
+    /// The file the Changes pane shows, by its place among the session's changed files.
+    pub pane_file: usize,
+    /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
+    /// measured. Then the pane takes the page's place.
+    pub pane_narrow: Option<bool>,
+    /// Whether the account and limits popover under the header's ring is open (`ring.rs`).
+    pub usage_open: bool,
     /// Your choice for every chat of how wide the conversation's column is (`prefs::chat_width`): `view::Width`.
     pub chat_width: String,
     /// Your choice for every chat of drawing the Mentioned and Subagents sections in a panel left of the conversation
@@ -301,6 +312,11 @@ thread_local! {
         side_open: true,
         side_rail: None,
         side_in_wings: false,
+        pane: None,
+        pane_width: None,
+        pane_file: 0,
+        pane_narrow: None,
+        usage_open: false,
         chat_width: "reading".to_owned(),
         mentions_left: false,
         left_wide: None,
@@ -454,6 +470,7 @@ pub fn start() {
     crate::claude_version::start();
     wings_plugin::poll::while_focused(crate::refs_view::ISSUES_EVERY_MS, false, crate::refs_view::refresh_issues);
     wings_plugin::poll::while_focused(crate::pull::EVERY_MS, false, crate::pull::tick);
+    wings_plugin::poll::while_focused(EDITED_FILES_EVERY_MS, false, check_edited_files);
     // The cache clock in the session panel counts down: a tick only has the page drawn again, and only while Wings is in front.
     wings_plugin::poll::while_focused(crate::spend::CACHE_TICK_MS, false, || {});
     crate::terminals::start();
@@ -752,6 +769,34 @@ pub(crate) fn save_tab() {
 
 /// What Wings answers a page that isn't a tab when it saves its tab's state.
 const NOT_A_TAB: &str = "State can only be saved by a page shown as a tab or block";
+
+/// How often the files the session changed are looked for on disk while Wings is in front.
+const EDITED_FILES_EVERY_MS: u32 = 15_000;
+
+/// Most files looked for at once: a session that changed more than this still checks them, a batch at a time.
+const CHECKED_AT_ONCE: usize = 40;
+
+/// Looks for each file the session changed on disk, since the list is made of Claude's own Write and Edit calls and never
+/// hears of a file a shell `rm` took away: a file Claude made that is gone drops out, one that was there before shows as
+/// deleted. `test -e` runs in the chat's folder, which Wings lets it name any path from.
+pub(crate) fn check_edited_files() {
+    let (cwd, paths) = with(|c| (c.cwd.clone(), c.session.edits.to_check()));
+    if cwd.is_empty() || paths.is_empty() {
+        return;
+    }
+    task::spawn(async move {
+        for path in paths.into_iter().take(CHECKED_AT_ONCE) {
+            // Exit 1 is "not there"; a refused or failed run says nothing, so the last answer stands.
+            let Ok(out) = host::exec_in(&cwd, "test", &["-e", path.as_str()]).await else { continue };
+            let gone = match out["code"].as_i64() {
+                Some(0) => false,
+                Some(1) => true,
+                _ => continue,
+            };
+            with(|c| c.session.edits.set_gone(&path, gone));
+        }
+    });
+}
 
 /// Lists the project's files for @-mentions: git's own list, so ignored files stay out. Done here, not by Claude Code's
 /// file suggestions, because Wings lets the page write to Claude Code only on a click or a key.
@@ -1965,6 +2010,7 @@ fn in_folder(c: &Chat, path: &str) -> bool {
 
 /// The side panel's "Review changes": everything Claude changed in this session in the diff viewer, which takes comments.
 pub fn review_changes() {
+    check_edited_files();
     crate::session_side::covered();
     let (patch, cwd, folder) = with(|c| (c.session.edits.all_patch(&c.cwd), c.cwd.clone(), c.folder.clone()));
     if patch.is_empty() {
@@ -2179,7 +2225,12 @@ pub fn show_side() {
         }
         return;
     }
-    with(|c| c.side_open = true);
+    // In the chat the session panel's rest is the docked Session pane.
+    with(|c| {
+        c.side_open = true;
+        c.pane = Some(crate::pane::Pane::Session);
+        c.usage_open = false;
+    });
     drop(prefs::side_panel().set(true));
     set_side_rail(false);
 }

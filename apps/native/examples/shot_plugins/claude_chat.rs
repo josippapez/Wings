@@ -1025,6 +1025,25 @@ esac"##,
     let finished_panel_folded = finished.clone();
     let (finished_panel_rail, finished_panel_rail_default) = (finished.clone(), finished.clone());
     let (worked_again, worked_forking, rewound_again) = (worked.clone(), worked.clone(), rewound.clone());
+    // The docked panes: a session with changed files, a checklist and a helper at work, so the header shows all three
+    // buttons and the account ring. The panes' scenes press the button, or the ring, and wait for what it opens.
+    let panes_session = {
+        let mut lines = edited.clone();
+        let at = lines.len() - 2;
+        let more = vec![
+            tool("pw0", "TodoWrite", json!({ "todos": [
+                { "content": "Add the discount to the cart", "status": "completed", "activeForm": "Adding the discount" },
+                { "content": "Put it in its own file", "status": "completed", "activeForm": "Moving it" },
+                { "content": "Write a test for the rounding", "status": "in_progress", "activeForm": "Writing the test" },
+            ] })),
+            output("pw0", "Todos have been modified successfully.", false),
+            tool("ps1", "Task", json!({ "description": "Check the rounding in the cart", "subagent_type": "Explore", "prompt": "Does the cart round?" })),
+            within("ps1", haiku(json!([{ "type": "text", "text": "The cart rounds once, at the end." }]))),
+            output("ps1", "The cart rounds once, at the end, to whole cents.", false),
+        ];
+        lines.splice(at..at, more);
+        lines
+    };
     let edited_undo = edited.clone();
     // A note outside the project too, which the side panel counts apart from the project's changes.
     let edited_elsewhere = {
@@ -1485,6 +1504,14 @@ esac"##,
         ("new", opened(vec![init.clone()]), None, None, "What should Claude do?"),
         // The header's account button, open: the accounts with the one in use checked.
         ("accounts", opened(vec![init.clone()]), None, Some("menu:Claude account"), "What should Claude do?"),
+        // The header's three pane buttons and the account ring, with the panes closed, then each open (and Changes widened), and
+        // the ring's popover with the accounts and the three limits.
+        ("pane-closed", panes_session.clone(), None, None, "Review"),
+        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Keep"),
+        ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Keep"),
+        ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
+        ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Open its chat"),
+        ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // Remote Control on: the lit button in the top bar, and its menu open.
         ("remote", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, None, "What should Claude do?"),
         ("remote-menu", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, Some("menu:Remote Control"), "Turn off Remote Control"),
@@ -2139,6 +2166,9 @@ esac"##,
             &[1600.0, 1280.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full", "left-panel", "left-panel-wide", "left-panel-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
+        } else if name == "pane-changes-wide" {
+            // The widen button is there only where the pane and the conversation both fit, so 640 has none to press.
+            &[1280.0, 1000.0]
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
             &[1000.0]
