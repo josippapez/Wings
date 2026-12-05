@@ -121,6 +121,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 theme: crate::theme::Theme::Nord,
                 transparent: false,
                 follow_system: false,
+                last_dark: crate::theme::Theme::Nord,
                 update_channel: crate::updater::Channel::Stable,
                 preview_views: false,
                 dock_pins: None,

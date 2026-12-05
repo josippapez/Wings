@@ -72,7 +72,8 @@ impl PageView {
             return self.floating_split(split, container, cx);
         }
         if split.fixed_end && split.dock {
-            // A column docked beside `start`: flush, full height, a hairline between, and what it holds shares its height.
+            // A column docked beside `start`: flush, full height, a hairline between (unless `hairline: false`), and what it
+            // holds shares its height.
             // With `onResize` its inner edge is dragged: the width is the app's while it moves (`split_size`).
             let column = div()
                 .id(ElementId::NamedInteger("page-split-dock".into(), id))
@@ -83,8 +84,10 @@ impl PageView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .border_l_1()
-                .border_color(rgba(ui::HAIRLINE))
+                // A page whose column holds a card of its own (`hairline: false`) has no line between: beside the card's edge it
+                // read as a second border. Dragged, the edge still lights its own line.
+                .when(split.hairline, |column| column.border_l_1().border_color(rgba(ui::HAIRLINE)))
+                .children(ui::spot(move || format!("page-split-dock-{id}")))
                 .children(self.nodes(&split.end, cx))
                 .when(resizable, |column| column.child(self.split_edge(split, cx)));
             return container
@@ -210,12 +213,17 @@ impl PageView {
             let focus = self.sheet_focus.borrow_mut().entry(id).or_insert_with(|| cx.focus_handle()).clone();
             self.sheets_drawn.borrow_mut().push((id, focus.clone()));
             let on_press = close.clone();
-            container = container.child(
-                div().absolute().top_0().left_0().size_full().on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |view, _, _, _| view.act(&on_press, None)),
-                ),
-            );
+            // Over the page's terminals too, which the window draws in a layer over the page: a press on one is a press
+            // outside the pane.
+            container = container.child(self.over_terminals(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |view, _, _, _| view.act(&on_press, None)))
+                    .into_any_element(),
+            ));
             let page = cx.entity();
             pane = pane.track_focus(&focus).capture_escape(move |_, window, cx| {
                 page.update(cx, |view, _| {
@@ -244,7 +252,8 @@ impl PageView {
             .children(ui::spot(move || format!("page-split-float-under-{id}")))
             .child(ui::bounds_into(over))
             .children(self.nodes(&backed, cx));
-        container.child(pane.child(under).children(self.nodes(&alone, cx))).into_any_element()
+        // Over the page's terminals (`over_terminals`), as a sheet is: their layer draws over everything in the page.
+        container.child(self.over_terminals(pane.child(under).children(self.nodes(&alone, cx)).into_any_element())).into_any_element()
     }
 }
 

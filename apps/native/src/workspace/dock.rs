@@ -377,7 +377,9 @@ impl Workspace {
             .px(px(8.0))
             .rounded(px(8.0))
             .cursor_pointer()
-            .text_size(px(12.0))
+            // In the Chat view it reads as the nav rows do.
+            .text_size(px(if self.view() == super::views::View::Chat { 13.0 } else { 12.0 }))
+            .when(self.view() == super::views::View::Chat, |toggle| toggle.font_weight(gpui::FontWeight::MEDIUM))
             .text_color(rgb(theme::muted_foreground()))
             .hover(|style| ui::material::hovered(style).text_color(rgb(theme::foreground())))
             .focus_visible(|style| style.border_1().border_color(rgb(theme::foreground())))

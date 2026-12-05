@@ -15,7 +15,7 @@ use super::{
 const OPEN_IN_GAP: f32 = 4.0;
 /// How far "Open in" is from the head's end, as a slim bar's last button is.
 const OPEN_IN_INSET: f32 = 4.0;
-/// Below this width of the main column, "Open in" is one icon that opens the editors' menu, so the chat's title keeps
+/// Below this width of the main column (less what floats over its start), "Open in" is one icon that opens the editors' menu, so the chat's title keeps
 /// its room.
 const FULL_OPEN_IN_FROM: f32 = 560.0;
 
@@ -46,7 +46,9 @@ impl Workspace {
     /// "Open in <editor>" with its words and the other editors' chevron where the main column has room, else the one
     /// icon that opens their menu.
     fn head_editor_form(&self, window: &Window) -> EditorForm {
-        if self.main_width(window.viewport_size().width) >= FULL_OPEN_IN_FROM { EditorForm::Full } else { EditorForm::Merged }
+        // With the sidebar hidden the nav cluster (and a "2 need you" beside it) floats over the head's start.
+        let covered = if self.docked() { 0.0 } else { self.nav_width(window) };
+        if self.main_width(window.viewport_size().width) - covered >= FULL_OPEN_IN_FROM { EditorForm::Full } else { EditorForm::Merged }
     }
 
     /// How wide "Open in <editor>" is at the head's end. Nothing without an editor.

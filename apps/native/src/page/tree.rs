@@ -1407,6 +1407,7 @@ pub struct Split {
     /// column clear of the pane, and not at all where it already is, in place of the pane's whole width.
     pub inset_column: Option<f32>,
     /// Without `side: "end"`: no hairline on the start pane's inner edge (`hairline: false`), for a pane of cards that sit on the page.
+    /// With `dock`: no hairline between `start` and the docked column, for a column that holds a card with its own edge.
     pub hairline: bool,
     /// The space each side of the divider, so cards in the two panes don't touch it. `none` by default: a list or a rail
     /// runs up to the divider.

@@ -591,6 +591,43 @@ fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
 }
 
 #[test]
+fn in_chat_new_chat_comes_before_search_and_command_n_opens_a_chat_tab() {
+    let data = chat_plugin();
+    let (_app, mut window) = open_with_demo(&data, None);
+    preview_on(&mut window);
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    let (new_chat, search) = (spot("nav-new-chat").expect("New chat"), spot("nav-search").expect("Search"));
+    assert!(new_chat.bottom() <= search.top(), "{new_chat:?} {search:?}");
+    window.simulate_keystrokes("cmd-n");
+    window.draw();
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")), "cmd-n opened no chat");
+    // In Terminals the key does nothing.
+    let tabs = window.read(|w, _| w.shown.plugin_tabs.len());
+    set_view(&mut window, View::Terminals);
+    window.simulate_keystrokes("cmd-n");
+    window.draw();
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs.len()), tabs);
+}
+
+#[test]
+fn in_chat_a_section_that_is_not_the_chats_is_a_line_with_its_count_that_opens_its_page() {
+    let rows = Rows::new();
+    let (_app, mut window) = rows.open(true);
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    assert!(spot("section-toggle:badged:pulls").is_some());
+    assert!(spot("section-row:pulls-one").is_none(), "its rows are listed");
+    super::plugin_tests::click_spot(&mut window, "section-toggle:badged:pulls");
+    window.draw();
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "badged" && tab.view == "board")), "its page didn't open");
+    // In Terminals the same line folds and unfolds its rows.
+    set_view(&mut window, View::Terminals);
+    redraw(&mut window);
+    assert!(spot("section-row:pulls-one").is_some(), "the first row is listed in Terminals");
+}
+
+#[test]
 fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
     let (_app, mut window) = open_config(|config| {
         config.project_info = Some(std::env::temp_dir().join(format!("wings-native-views-info-{}", std::process::id())));
@@ -892,8 +929,9 @@ fn the_chat_view_lists_no_terminals_and_the_preview_off_draws_none_of_the_rows()
     for id in 0..8 {
         assert!(spot(&format!("terminal-row:{id}")).is_none(), "terminal {id} is listed in Chat");
     }
-    // The plugin rows stay, with their badges.
-    assert!(spot("section-badge:pulls-one").is_some());
+    // The plugin's lists stay as lines with their counts, under the project you are in only.
+    assert!(spot("section-toggle:badged:pulls").is_some());
+    assert!(spot("section-badge:pulls-one").is_none() && spot("section-badge:pulls-two").is_none(), "Chat lists rows of a section it summarises");
     window.update(|w, window, cx| w.set_preview_views(false, window, cx));
     redraw(&mut window);
     for id in 0..8 {
@@ -975,4 +1013,47 @@ fn in_chat_the_shortcuts_work_on_the_project_page() {
     window.draw();
     assert_eq!((view(&window), active(&window)), (View::Chat, Active::Project));
     assert!(palette_opens(&mut window), "Cmd-K didn't open the palette");
+}
+
+/// The theme button beside Settings, in both views: Light keeps the dark theme chosen, Dark goes back to it, "Follow the
+/// system" turns following on, the choice and the remembered dark theme are saved, and the palette has the three.
+#[test]
+fn the_theme_switch_is_in_both_views_and_keeps_the_dark_theme() {
+    use crate::theme::Theme;
+    let dir = scratch("theme-switch");
+    let file = dir.join("workspace.json");
+    {
+        let (_app, mut window) = open_with(Some(file.clone()));
+        preview_on(&mut window);
+        for view in [View::Terminals, View::Chat] {
+            set_view(&mut window, view);
+            redraw(&mut window);
+            assert!(spot("theme-switch").is_some(), "no theme button in {view:?}");
+        }
+        window.update(|w, _, cx| w.set_appearance(Theme::Nord, false, cx));
+        redraw(&mut window);
+        let pick = |window: &mut TestAppWindow<Workspace>, choice: &str| {
+            window.simulate_click(spot("theme-switch").unwrap().center(), MouseButton::Left);
+            window.draw();
+            window.simulate_click(spot(&format!("theme-mode:{choice}")).unwrap_or_else(|| panic!("no {choice}")).center(), MouseButton::Left);
+            window.draw();
+        };
+        pick(&mut window, "Light");
+        window.read(|w, _| assert_eq!((w.prefs.theme, w.prefs.follow_system, w.prefs.last_dark), (Theme::Light, false, Theme::Nord)));
+        assert_eq!(crate::theme::current(), Theme::Light);
+        pick(&mut window, "Dark");
+        window.read(|w, _| assert_eq!((w.prefs.theme, w.prefs.follow_system), (Theme::Nord, false)));
+        pick(&mut window, "Follow the system");
+        window.read(|w, _| assert_eq!((w.prefs.theme, w.prefs.follow_system), (Theme::Nord, true)));
+        let titles = window.read(|w, _| w.palette_commands().into_iter().map(|command| command.0).collect::<Vec<_>>());
+        assert!(["Theme: Light", "Theme: Dark", "Theme: Follow the system"].iter().all(|title| titles.contains(title)));
+        window.update(|w, _, cx| w.set_theme_mode(crate::workspace::settings::ThemeMode::Light, cx));
+    }
+    let saved = saved::load_settings(&file);
+    assert_eq!((saved.theme.as_deref(), saved.last_dark_theme.as_deref(), saved.follow_system), (Some("light"), Some("nord"), None));
+    let (_app, mut window) = open_with(Some(file));
+    window.update(|w, _, cx| w.set_theme_mode(crate::workspace::settings::ThemeMode::Dark, cx));
+    window.read(|w, _| assert_eq!(w.prefs.theme, Theme::Nord, "the dark theme was forgotten across a relaunch"));
+    crate::theme::set(Default::default(), false);
+    std::fs::remove_dir_all(dir).unwrap();
 }

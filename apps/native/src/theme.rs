@@ -104,7 +104,8 @@ impl Theme {
             Theme::Wings => Colors {
                 background: 0x0f0e12,
                 glass: 0x1a171c,
-                solid: 0x15131a,
+                // The design's --chrome, the sidebar's ground: a step lighter than --win, which is `surface`.
+                solid: 0x1a171c,
                 surface: 0x17151b,
                 dialog: 0x201d23,
                 popover: 0x201d23,
@@ -460,6 +461,17 @@ mod tests {
         assert_eq!(glass(), Theme::Forest.colors().glass << 8 | 0x94);
         set(Theme::Forest, false);
         assert_eq!(glass(), Theme::Forest.colors().solid << 8 | 0xff);
+        set(Theme::Wings, true);
+    }
+
+    /// The design boards' grounds: the sidebar (`--chrome`) is a step lighter than the window and the chat (`--win`), in
+    /// Wings, and in Light it is the greyer of the two.
+    #[test]
+    fn the_sidebar_and_main_grounds_are_the_boards() {
+        set(Theme::Wings, false);
+        assert_eq!((Theme::Wings.colors().solid, Theme::Wings.colors().surface), (0x1a171c, 0x17151b));
+        assert_eq!(glass(), 0x1a171cff);
+        assert_eq!((Theme::Light.colors().solid, Theme::Light.colors().surface), (0xececef, 0xf7f7f8));
         set(Theme::Wings, true);
     }
 

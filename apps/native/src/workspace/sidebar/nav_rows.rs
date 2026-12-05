@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::TogglePalette,
+    actions::{NewChat, TogglePalette},
     icons::{Icon, icon},
     theme,
     ui::{self, ButtonSize},
@@ -127,30 +127,25 @@ impl Workspace {
             .gap(px(NAV_GAP))
             .px(px(8.0))
             .pb(px(8.0))
-            .child(
-                nav_row("nav-search", Icon::Search, "Search", Look::Plain)
-                    .children(shortcut_label(&TogglePalette, cx).map(|hint| row_hint(hint, Scale::of(cx))))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
-            )
-            .child(if self.view() == View::Chat && self.has_chat() {
-                nav_row("nav-new-chat", Icon::MessageSquare, "New chat", Look::Plain)
+            .children((self.view() == View::Chat && self.has_chat()).then(|| {
+                nav_row("nav-new-chat", Icon::SquarePen, "New chat", Look::Plain)
                     .children(crate::ui::spot(|| "nav-new-chat".into()))
-                    .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
+                    .children(shortcut_label(&NewChat, cx).map(|hint| row_hint(hint, Scale::of(cx))))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.new_chat(window, cx);
                     }))
-            } else {
-                nav_row(
-                    "nav-terminal",
-                    Icon::SquareTerminal,
-                    "Terminal",
-                    Look::Plain,
-                )
-                .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.open_loose(Place::Full, window, cx)),
-                )
-            })
+            }))
+            .child(
+                nav_row("nav-search", Icon::Search, "Search", Look::Plain)
+                    .children(crate::ui::spot(|| "nav-search".into()))
+                    .children(shortcut_label(&TogglePalette, cx).map(|hint| row_hint(hint, Scale::of(cx))))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+            )
+            .children((!(self.view() == View::Chat && self.has_chat())).then(|| {
+                nav_row("nav-terminal", Icon::SquareTerminal, "Terminal", Look::Plain)
+                    .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_loose(Place::Full, window, cx)))
+            }))
             .child(self.inbox_row(cx))
             .child(
                 nav_row(

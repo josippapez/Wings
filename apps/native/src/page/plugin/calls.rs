@@ -1296,7 +1296,7 @@ mod write_files;
 mod pictures;
 mod pr_tracker;
 mod sections;
-pub use sections::{SectionIcon, SectionRow};
+pub use sections::{SectionIcon, SectionMark, SectionRow, SectionStatus};
 #[cfg(test)]
 mod disk_usage;
 #[cfg(all(test, unix))]

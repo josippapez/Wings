@@ -87,8 +87,14 @@ impl GroupBy {
 
 /// The open menu of the heading's button, with where its button is so a press on it toggles rather than reopens.
 pub(super) struct Menu {
-    focus: FocusHandle,
-    keys: MenuKeys,
+    pub(super) focus: FocusHandle,
+    pub(super) keys: MenuKeys,
+}
+
+impl Menu {
+    pub(super) fn new(focus: FocusHandle) -> Self {
+        Self { focus, keys: MenuKeys::default() }
+    }
 }
 
 #[derive(Default)]

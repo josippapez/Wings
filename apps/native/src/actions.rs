@@ -34,8 +34,12 @@ actions!(
         Paste,
         ToggleSidebar,
         ToggleView,
+        NewChat,
         SidebarProjects,
         SidebarSessions,
+        ThemeLight,
+        ThemeDark,
+        ThemeSystem,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
@@ -121,6 +125,8 @@ pub fn bind(cx: &mut App) {
         key("cmd-b", "ctrl-shift-b", ToggleSidebar),
         // The Chat and Terminals views, beside the sidebar's key.
         key("cmd-shift-b", "ctrl-shift-alt-b", ToggleView),
+        // A new chat, from the Chat view's first row.
+        key("cmd-n", "ctrl-shift-n", NewChat),
         // Plain Ctrl elsewhere, as in the desktop app: no shell uses Ctrl-comma.
         key("cmd-,", "ctrl-,", OpenSettings),
         key("cmd-\\", "ctrl-shift-\\", ToggleSidebar),

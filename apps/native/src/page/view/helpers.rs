@@ -15,6 +15,13 @@ pub(super) fn sheet_in(nodes: &[Node]) -> bool {
         .any(|node| matches!(node, Node::Sheet(_)) || node.parts().into_iter().any(sheet_in))
 }
 
+/// Whether the page shows a floating split with a card in it, wherever in its tree.
+pub(super) fn float_in(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .any(|node| matches!(node, Node::Split(split) if split.float && split.fixed_end && !split.end.is_empty()) || node.parts().into_iter().any(float_in))
+}
+
 /// What tells one page from another in a tree: the ids of its top-level nodes, which a plugin keeps from one build of the
 /// page to the next and gives another when it shows another page, leaving out what lies over the page (a dialog, a sheet).
 pub(super) fn arrival_key(nodes: &[Node]) -> Vec<u64> {

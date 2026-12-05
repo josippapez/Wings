@@ -13,6 +13,7 @@ mod nav_rows;
 mod recent;
 mod sessions;
 mod style;
+mod theme_menu;
 pub(super) use style::{GroupBy, SidebarStyle};
 pub(super) use sessions::{CardParts, card};
 pub(super) use nav_rows::{Look, NAV_GAP, NAV_ROW, nav_row, nav_row_tipped, row_hint};
@@ -64,6 +65,9 @@ pub(super) struct State {
     pub(super) recent: recent::Recent,
     style_menu: Option<style::Menu>,
     style_trigger: style::Trigger,
+    /// The footer's theme button: its open menu, and where the button is.
+    theme_menu: Option<style::Menu>,
+    theme_trigger: style::Trigger,
     /// The plugin sections turned off under each project, as `plugin:section`, by folder.
     sections_off: BTreeMap<String, BTreeSet<String>>,
     /// The plugin sections hidden under every project, as `plugin:section`.
@@ -137,6 +141,8 @@ impl Default for State {
             recent: Default::default(),
             style_menu: None,
             style_trigger: style::Trigger::default(),
+            theme_menu: None,
+            theme_trigger: style::Trigger::default(),
             sections_off: BTreeMap::new(),
             sections_hidden: BTreeSet::new(),
             last_active: BTreeMap::new(),

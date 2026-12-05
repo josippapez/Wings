@@ -19,7 +19,7 @@ use gpui::{
 use crate::{
     agents,
     icons::{Icon, icon},
-    page::plugin::{SectionIcon, SectionRow, ui::Tone},
+    page::plugin::{SectionIcon, SectionMark, SectionRow, SectionStatus, ui::Tone},
     theme, ui,
 };
 use wings_agents::detect::AgentState;
@@ -264,7 +264,8 @@ impl Workspace {
                     if let Some(ListItem::Sections(..)) = slots.peek()
                         && let Some(ListItem::Sections(project, groups)) = slots.next()
                     {
-                        rows.push(self.project_sections(project, groups, cx));
+                        // Held off the card's right edge, as the rows are off its left, so a lit row doesn't touch it.
+                        rows.push(div().pr(px(8.0)).child(self.project_sections(project, groups, cx)).into_any_element());
                     }
                     // A raised card under the project's rows. While it slides from
                     // the project shown before (`sidebar::highlight`), a view under the sidebar draws it.
@@ -305,7 +306,9 @@ impl Workspace {
             let last = !order
                 .get(at + 1)
                 .is_some_and(|&next| self.projects[next].child);
-            if let (true, Some(project)) = (last, project) {
+            // The Chat view lists chats, issues and pull requests under the project you are in only.
+            let elsewhere = self.prefs.preview_views && self.view() == super::views::View::Chat && !self.current_project_group(index);
+            if let (true, Some(project), false) = (last, project, elsewhere) {
                 let groups = self.section_groups(project);
                 // With the views preview on, a project with terminals listed or rows hidden has its list to draw even
                 // with no plugin section to show.
@@ -318,6 +321,15 @@ impl Workspace {
     }
 
     fn section_groups(&self, project: &Path) -> Vec<Group> {
+        let mut groups = self.plugin_section_groups(project);
+        // The Chat view lists the chats first, then the counts.
+        if self.prefs.preview_views && self.view() == super::views::View::Chat {
+            groups.sort_by_key(|group| group.key != section_key("claude-chat", "chats"));
+        }
+        groups
+    }
+
+    fn plugin_section_groups(&self, project: &Path) -> Vec<Group> {
         self.plugins
             .iter()
             .flat_map(|installed| {
@@ -586,10 +598,15 @@ impl Workspace {
     ) -> AnyElement {
         let scale = Scale::of(cx);
         let at = (project.to_path_buf(), group.key.clone());
-        let open = self.sections.opened.contains(&at);
+        // In the Chat view the chats are listed, and every other section is a line with its count, opening its page.
+        let chat_view = self.prefs.preview_views && self.view() == super::views::View::Chat;
+        let summary = chat_view && group.key != section_key("claude-chat", "chats") && group.all.is_some();
+        let open = self.sections.opened.contains(&at) || (chat_view && !summary);
         let all = self.sections.expanded.contains(&at);
         let nested = nest(&group.rows);
-        let shown = if !open {
+        let shown = if summary {
+            0
+        } else if !open {
             nested.len().min(1)
         } else if all {
             nested.len()
@@ -606,7 +623,12 @@ impl Workspace {
         );
         let toggle = {
             let at = at.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let (plugin, target, view) = (group.plugin.clone(), project.to_path_buf(), group.all.clone().filter(|_| summary));
+            cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if let Some(view) = &view {
+                    let new_tab = event.modifiers().secondary(cx);
+                    return this.open_section_view(target.clone(), &plugin, view, None, new_tab, window, cx);
+                }
                 if !this.sections.opened.remove(&at) {
                     this.sections.opened.insert(at.clone());
                 }
@@ -654,14 +676,14 @@ impl Workspace {
                         let key = group.key.clone();
                         move || format!("section-toggle:{key}")
                     }))
-                    .child(div().truncate().child(group.title.clone()))
+                    .child(div().truncate().when(chat_view, |title| title.font_weight(FontWeight::SEMIBOLD)).when(summary, |title| title.flex_1()).child(group.title.clone()))
                     .child(div().flex_none().text_color(rgb(theme::muted_foreground())).opacity(0.7).child(count.to_string()))
-                    .child(chevron),
+                    .when(!chat_view, |header| header.child(chevron)),
             )
-            .when(!group.sorts.is_empty(), |header| {
+            .when(!group.sorts.is_empty() && !summary, |header| {
                 header.child(self.sort_button(project, &group, &id, cx))
             })
-            .when_some(group.all.clone(), |header, view| {
+            .when_some(group.all.clone().filter(|_| !summary), |header, view| {
                 let (plugin, target, lower) = (
                     group.plugin.clone(),
                     project.to_path_buf(),
@@ -824,9 +846,12 @@ impl Workspace {
         let tone = row.badge.as_ref().map_or(Tone::Neutral, |(_, tone)| *tone);
         let color = palette(tone).text;
         let filled = matches!(tone, Tone::Success | Tone::Danger | Tone::Merged);
-        let mark = match row.icon {
-            Some(row_icon) => icon(glyph(row_icon), 14.0, color).into_any_element(),
-            None => div()
+        let mark = match (row.mark, row.icon) {
+            // Whose chat it is: Claude's spark in its own colour, the other in the muted text.
+            (Some(SectionMark::Claude), _) => div().w(px(14.0)).flex_none().flex().justify_center().child(icon(Icon::Claude, 12.0, theme::claude())).into_any_element(),
+            (Some(SectionMark::OpenCode), _) => div().w(px(14.0)).flex_none().flex().justify_center().child(icon(Icon::Opencode, 11.0, theme::muted_foreground())).into_any_element(),
+            (None, Some(row_icon)) => icon(glyph(row_icon), 14.0, color).into_any_element(),
+            (None, None) => div()
                 .size(px(6.0))
                 .flex_none()
                 .rounded_full()
@@ -851,6 +876,7 @@ impl Workspace {
         let line = SharedString::from(format!("{id}-row-{}", row.id));
         let hover = SharedString::from(format!("{line}-hover"));
         let guide = ROW_PAD + (depth as f32) * INDENT;
+        let here = self.row_is_open(project, group, row);
         div()
             .relative()
             .children((0..depth).map(|level| {
@@ -879,7 +905,8 @@ impl Workspace {
                     .when(depth > 0, |row| row.pl(px(guide)))
                     .rounded(px(6.0))
                     .cursor_pointer()
-                    .hover(|style| crate::ui::material::hovered(style))
+                    .when(here, ui::material::row_here)
+                    .when(!here, |line| line.hover(|style| crate::ui::material::hovered(style)))
                     .focusable()
                     .focus_visible(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -921,6 +948,18 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Whether `row` is the page on screen: the active tab is the plugin's view opened with the row's args.
+    fn row_is_open(&self, project: &Path, group: &Group, row: &SectionRow) -> bool {
+        if !self.prefs.preview_views || self.config.project != project {
+            return false;
+        }
+        let Active::Plugin(id) = self.shown.active else { return false };
+        self.shown
+            .plugin_tabs
+            .iter()
+            .any(|tab| tab.id == id && tab.plugin == group.plugin && tab.view == row.view && tab.args == row.args)
+    }
+
     /// The end of a row in the views preview: its badge text, and in place of it while pointed at a button that hides the
     /// row's section under this project. The text never wraps, and the label before it gives way first.
     fn row_end(
@@ -939,6 +978,18 @@ impl Workspace {
             None => reference.map(|text| (text, theme::muted_foreground())),
         };
         let hideable = hideable(&group.key);
+        if let Some(status) = row.status {
+            return div()
+                .flex_none()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(match status {
+                    SectionStatus::Working => ui::status_dot_slot(AgentState::Working, format!("section-row-{}", row.id)),
+                    SectionStatus::Waiting => div().size(px(7.0)).rounded_full().bg(rgb(palette(Tone::Warning).text)).into_any_element(),
+                })
+                .into_any_element();
+        }
         let name = row.id.clone();
         let mut end = div().relative().flex_none().h_full().flex().items_center().justify_end();
         if hideable {
@@ -1040,6 +1091,8 @@ mod tests {
             detail: None,
             badge: None,
             icon: None,
+            mark: None,
+            status: None,
             parent: parent.map(Into::into),
             view: "board".into(),
             args: None,

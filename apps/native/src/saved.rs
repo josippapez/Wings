@@ -423,6 +423,10 @@ pub struct Settings {
     /// Settings, Appearance, "Follow the system": macOS light shows the Light theme, dark the chosen one. Absent is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_system: Option<bool>,
+    /// The dark theme last chosen, by `theme::Theme::key`, which the quick theme switcher's Dark goes back to while
+    /// Light is shown. Absent is the chosen theme, or Wings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_dark_theme: Option<String>,
     /// "Updates": `preview` also offers the newest preview release. Absent is stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_channel: Option<String>,

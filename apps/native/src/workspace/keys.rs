@@ -13,14 +13,14 @@ use crate::{
         MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
         ResetFontSize, ShowNotifications, SidebarProjects, SidebarSessions, SplitDown, SplitRight,
         ToggleFullScreen, TogglePalette, ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar,
-        ToggleView, Zoom, ZoomPane,
+        NewChat, ThemeDark, ThemeLight, ThemeSystem, ToggleView, Zoom, ZoomPane,
     },
     layout::{Dir, Toward},
     page::PageView,
     terminal_view::{DEFAULT_FONT_SIZE, font_size},
 };
 
-use super::{Active, NotifyWorkspace, Workspace, sidebar};
+use super::{Active, NotifyWorkspace, Workspace, settings::ThemeMode, sidebar};
 
 impl Workspace {
     /// Binds the window's actions on its root, in the order they are tried.
@@ -116,7 +116,15 @@ impl Workspace {
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
             .on_action(cx.listener(|this, _: &ToggleView, window, cx| this.toggle_view(window, cx)))
+            .on_action(cx.listener(|this, _: &NewChat, window, cx| {
+                if this.view() == super::views::View::Chat {
+                    this.new_chat(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
+            .on_action(cx.listener(|this, _: &ThemeLight, _, cx| this.set_theme_mode(ThemeMode::Light, cx)))
+            .on_action(cx.listener(|this, _: &ThemeDark, _, cx| this.set_theme_mode(ThemeMode::Dark, cx)))
+            .on_action(cx.listener(|this, _: &ThemeSystem, _, cx| this.set_theme_mode(ThemeMode::System, cx)))
             .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
             .on_action(
                 cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),

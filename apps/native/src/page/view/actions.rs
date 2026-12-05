@@ -21,13 +21,14 @@ impl PageView {
         self.tree.as_ref().is_some_and(|tree| dialog_in(&tree.children).is_some() || sheet_in(&tree.children))
     }
 
-    /// Whether that is over terminals of the page, so it draws after the window's layer of them (`over_terminals`): what
+    /// Whether that, or a floating card, is over terminals of the page, so it draws after the window's layer of them (`over_terminals`): what
     /// the window draws over the page has to draw later still.
     pub fn covers_terminals(&self) -> bool {
-        !self.terminals.is_empty() && self.covered()
+        !self.terminals.is_empty()
+            && (self.covered() || self.tree.as_ref().is_some_and(|tree| float_in(&tree.children)))
     }
 
-    /// The page's dialog or sheet `element`: in a page with terminals, which the window draws in a layer over the page, it
+    /// The page's dialog, sheet or floating card `element`: in a page with terminals, which the window draws in a layer over the page, it
     /// draws after that layer.
     pub(super) fn over_terminals(&self, element: AnyElement) -> AnyElement {
         match self.terminals.is_empty() {

@@ -28,6 +28,7 @@ use crate::workspace::{
     drag_slot::Slot,
     project::sidebar_foreground,
     project_sections::ListItem,
+    views::View,
 };
 
 use super::{
@@ -160,7 +161,14 @@ impl Workspace {
                     .mt(px(4.0))
                     .mb(px(8.0))
                     .children(self.update_row(cx))
-                    .child(self.settings_row(cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(div().flex_1().min_w_0().child(self.settings_row(cx)))
+                            .child(self.theme_button(cx)),
+                    ),
             )
             .children(self.drag_listeners(cx))
     }
@@ -352,8 +360,10 @@ impl Workspace {
             .children(ui::spot(|| format!("sort:{}", sort.label())))
             .into_any_element()
         });
+        let chat = self.view() == View::Chat;
         // The desktop's `h-8 pr-2 pl-4`, above the list rather than in it, so it stays put while the list scrolls.
         div()
+            .group("projects-header")
             .h(px(32.0))
             .flex_none()
             .flex()
@@ -361,15 +371,21 @@ impl Workspace {
             .justify_between()
             .pl(px(16.0))
             .pr(px(8.0))
-            .text_size(Scale::of(cx).px(12.0))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(Scale::of(cx).px(if chat { 11.0 } else { 12.0 }))
+            .font_weight(if chat { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(rgb(theme::muted_foreground()))
             .child("Projects")
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(self.style_button(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            // The Chat view's header is "Projects" and a plus: how the list is shown comes up where the pointer is.
+                            .when(chat, |tools| tools.opacity(0.0).group_hover("projects-header", |style| style.opacity(1.0)))
+                            .child(self.style_button(cx))
                     .child(
                         div().relative()
                             .child(ui::icon_button("filter-projects", Icon::SlidersHorizontal, "Filter projects", ButtonSize::Xs)
@@ -430,6 +446,7 @@ impl Workspace {
                                         })
                                     }),
                             ),
+                    )
                     )
                     .child(
                         ui::icon_button("add-project", Icon::Plus, "Add project", ButtonSize::Xs)

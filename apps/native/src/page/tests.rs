@@ -3682,6 +3682,35 @@ fn a_split_measures_its_width_and_folds_its_side_pane_when_narrow() {
     }
 }
 
+/// A page with a column docked beside it, 200 wide, with `hairline` as given.
+fn docked_column(hairline: Option<bool>) -> String {
+    let mut props = json!({ "defaultSize": 200, "side": "end", "dock": true });
+    if let Some(hairline) = hairline {
+        props["hairline"] = json!(hairline);
+    }
+    fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split", "props": props.clone(), "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, "Main".into())] },
+            { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": [text(7, 8, "Side".into())] }] }] })
+    })
+}
+
+/// A docked column has a hairline on its inner edge, which takes its first point; with `hairline: false` it has none, for
+/// the chat's pane, a card whose own edge stood beside the line as a second border.
+#[test]
+fn a_docked_column_has_a_hairline_between_unless_the_page_turns_it_off() {
+    for (hairline, line) in [(None, 1.0), (Some(false), 0.0)] {
+        crate::ui::forget_spots();
+        let (app, mut window) = open(docked_column(hairline));
+        settle(&app, &mut window, shows("Side"));
+        window.draw();
+        let column = crate::ui::spot_at("page-split-dock-1").expect("the column is drawn");
+        let page = window.update(|_, window, _| window.viewport_size());
+        let start = f32::from(page.width) - 200.0;
+        assert!((f32::from(column.origin.x) - (start + line)).abs() < 0.5, "hairline {hairline:?}: {column:?} in {page:?}");
+    }
+}
+
 /// A chat's docked column: the split with `dock` and `onResize`, 420 wide until the page hears another, which it keeps and
 /// gives back as `defaultSize`, counting what it heard.
 fn resizable_dock() -> String {

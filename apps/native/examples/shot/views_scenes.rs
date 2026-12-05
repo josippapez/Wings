@@ -19,13 +19,7 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
     let data = Data::temp();
     if headed {
         data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
-        data.install_script(
-            "chatty",
-            serde_json::json!({ "contributes": { "views": [{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"] }] } }),
-            &fake::idle("main"),
-            &[("chat", &head_chat_page())],
-            "shot",
-        );
+        board_plugins(&data);
     }
     for width in [1000.0, 640.0] {
         let mut config = base.clone();
@@ -49,7 +43,11 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
             .update(cx, |w, window, cx| match name.as_str() {
                 "chat-empty" => w.shot_chat_blank(window, cx),
                 "settings" => w.shot_view(false, None, false, window, cx),
-                name if headed => w.shot_view(true, Some(("chatty", "chat")), name.ends_with("hidden-sidebar"), window, cx),
+                name if headed => {
+                    w.shot_view(true, Some(("claude-chat", "chat")), name.ends_with("hidden-sidebar"), window, cx);
+                    // The chat of the sidebar's first row, which that row marks as the one open.
+                    w.open_plugin_view("claude-chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
+                }
                 name => w.shot_view(name.starts_with("chat"), Some(("demo", "fixture")), name.ends_with("hidden-sidebar"), window, cx),
             })
             .unwrap();
@@ -66,12 +64,76 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
             settle(cx, window, Duration::from_millis(400));
             save(cx, window, &out.join(format!("views-{scene}-editors{light}-{width}.png")));
         }
+        // The footer's theme button with its menu open, in Terminals (`theme`) and in Chat (`chat-theme`).
+        if scene.ends_with("theme") {
+            click(cx, window, spot("theme-switch"));
+            settle(cx, window, Duration::from_millis(400));
+            save(cx, window, &out.join(format!("views-{scene}-menu{light}-{width}.png")));
+        }
         if scene == "settings" {
             click(cx, window, spot("settings-nav:Experimental"));
             settle(cx, window, Duration::from_millis(600));
             save(cx, window, &out.join(format!("views-{scene}-experimental{light}-{width}.png")));
         }
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+/// The plugins the Chat view's board shows: the chat plugin with four chats under the project (a Claude one that waits
+/// for you and is open, an OpenCode one at work, two with their age), and Issues and Pull requests with their counts and
+/// a mark in the footer's plugin line.
+fn board_plugins(data: &Data) {
+    let rows = |count: usize, args: bool| -> serde_json::Value {
+        (0..count).map(|n| serde_json::json!({ "id": format!("r{n}"), "label": format!("Row {n}"), "open": { "view": "board", "args": if args { serde_json::json!({ "n": n }) } else { serde_json::Value::Null } } })).collect()
+    };
+    let chats = serde_json::json!([
+        { "id": "s1", "label": "Round the discount in cents", "mark": "claude", "status": "waiting", "open": { "view": "chat", "args": { "resume": "s1" } } },
+        { "id": "s2", "label": "Sort the export columns", "mark": "opencode", "status": "working", "open": { "view": "chat", "args": { "resume": "s2" } } },
+        { "id": "s3", "label": "Release notes for 0.2.179", "mark": "claude", "badge": { "text": "2h" }, "open": { "view": "chat", "args": { "resume": "s3" } } },
+        { "id": "s4", "label": "Explain the page cache", "mark": "opencode", "badge": { "text": "1d" }, "open": { "view": "chat", "args": { "resume": "s4" } } },
+    ]);
+    let main = |sections: Vec<(&'static str, serde_json::Value)>, status: serde_json::Value| {
+        fake::script("main", move || {
+            let (sections, status) = (sections.clone(), status.clone());
+            move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+                let Hear::Deliver("projects", _, text) = hear else { return };
+                let projects: serde_json::Value = serde_json::from_str(text).unwrap();
+                if !status.is_null() {
+                    cx.call("setDockStatus", serde_json::json!({ "projectId": null, "status": status }));
+                }
+                for project in projects.as_array().into_iter().flatten() {
+                    for (section, rows) in &sections {
+                        cx.call("setProjectSection", serde_json::json!({ "projectId": project["id"], "sectionId": section, "rows": rows }));
+                    }
+                }
+            }
+        })
+    };
+    data.install_script(
+        "claude-chat",
+        serde_json::json!({ "contributes": {
+            "views": [{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
+            "projectSections": [{ "id": "chats", "title": "Chats", "all": "chat" }],
+        } }),
+        &main(vec![("chats", chats)], serde_json::Value::Null),
+        &[("chat", &head_chat_page())],
+        "shot",
+    );
+    let go = serde_json::json!([{ "id": "open", "label": "Open", "primary": true }]);
+    for (id, name, icon, count, status) in [
+        ("issues", "Issues", "kanban", 25, serde_json::json!({ "value": "2 in review", "tone": "warning", "detail": "2 in review", "actions": go })),
+        ("pulls", "Pull requests", "git-branch", 2, serde_json::json!({ "value": "Checks pass", "tone": "success", "detail": "Checks pass", "actions": go })),
+    ] {
+        data.install_script(
+            id,
+            serde_json::json!({ "name": name, "contributes": {
+                "views": [{ "id": "board", "title": name, "page": "dist/board.html", "opens": ["tab"], "icon": icon }],
+                "projectSections": [{ "id": id, "title": name, "all": "board" }],
+            } }),
+            &main(vec![(id, rows(count, false))], status),
+            &[("board", &fake::idle("page"))],
+            "shot",
+        );
     }
 }
 

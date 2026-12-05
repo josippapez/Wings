@@ -356,6 +356,8 @@ fn a_project_section_changing_draws_the_sidebar_and_not_the_main_column() {
             detail: None,
             badge: None,
             icon: None,
+            mark: None,
+            status: None,
             parent: None,
             view: "board".into(),
             args: None,
@@ -5045,6 +5047,80 @@ fn a_pages_terminal_stays_under_the_pages_own_dialog_which_takes_the_clicks_over
         }
         assert_eq!(data.saved("chatty", "chatty-scope", "closed"), Some(json!(1)), "{kind}: under Settings");
     }
+}
+
+/// A chat page that shows each terminal Wings tells it of in the start of a floating split, and a card in its end once its
+/// button is pressed, which counts how often it was asked to close.
+fn terminals_beside_float() -> String {
+    fake::script("page", move || {
+        let (mut panes, mut open, mut closed) = (Vec::new(), false, 0);
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            match hear {
+                Hear::Deliver("terminals", _, text) => panes = said(text).as_array().unwrap().clone(),
+                Hear::Event("90:click", _) => open = true,
+                Hear::Event("91:close", _) => {
+                    closed += 1;
+                    cx.save("closed", &json!(closed));
+                }
+                _ => return,
+            }
+            let mut start: Vec<Value> = panes
+                .iter()
+                .enumerate()
+                .map(|(at, pane)| json!({ "id": at + 1, "type": "Terminal", "props": { "pane": pane["paneId"], "fill": true }, "children": [] }))
+                .collect();
+            start.push(json!({ "id": 90, "type": "Button", "props": { "onClick": "90:click" }, "children": [{ "id": 92, "type": "#text", "text": "Usage" }] }));
+            let end = if open { json!([{ "id": 93, "type": "#text", "text": "Usage card" }]) } else { json!([]) };
+            let props = json!({ "defaultSize": 200, "side": "end", "float": true, "onClose": "91:close" });
+            cx.render(&json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 50, "type": "Split", "props": props, "children": [
+                { "id": 51, "type": "Slot", "props": { "name": "start" }, "children": start },
+                { "id": 52, "type": "Slot", "props": { "name": "end" }, "children": end }] }] }));
+        }
+    })
+}
+
+/// The card a page floats over its own terminals (the usage popover) hid under them, as the window draws them in a layer
+/// over the page. It draws over them, takes the clicks over its own place, and a press on the terminal elsewhere closes it.
+#[test]
+fn a_pages_floating_card_draws_over_its_terminals() {
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents", "terminals"], "views": views } }), &fake::idle("main"),
+        &[("chat", &terminals_beside_float())], "chatty-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let chat = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+    });
+    window.update(|w, window, cx| w.sample_page_terminal(chat, "make all", window, cx));
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    let places = || crate::ui::slots::shown(id, crate::page::TERMINALS).into_iter().map(|(_, slot)| slot.bounds).collect::<Vec<_>>();
+    until(&app, &mut window, "the terminal never showed", |_| places().len() == 1);
+    let page = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.clone());
+    assert!(window.update(|_, _, cx| page.read(cx).press("Usage", 0)));
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(5));
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(window.read(|_, cx| page.read(cx).covers_terminals()), "the card never opened");
+    let place = places()[0];
+    // The terminal's left, where the card (200 wide, on the right) isn't: a press outside the card closes it.
+    let outside = point(place.left() + px(30.0), place.top() + px(100.0));
+    // Under the card: the card takes it, which closes nothing.
+    let inside = point(place.right() - px(60.0), place.top() + px(24.0));
+    let pane = window.read(|w, _| w.page_terminals_of(chat)[0]);
+    window.simulate_click(inside, MouseButton::Left);
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(5));
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(data.saved("chatty", "chatty-scope", "closed"), None, "a click on the card closed it");
+    let on_terminal = window.update(|w, window, cx| gpui::Focusable::focus_handle(w.terminal(pane).unwrap().read(cx), cx).contains_focused(window, cx));
+    assert!(!on_terminal, "a click on the card reached the terminal under it");
+    window.simulate_click(outside, MouseButton::Left);
+    until(&app, &mut window, "the press outside never closed it", |_| data.saved("chatty", "chatty-scope", "closed") == Some(json!(1)));
 }
 
 /// A page that saves the terminals Wings tells it of, under `key`.

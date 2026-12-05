@@ -190,12 +190,34 @@ pub(super) struct Prefs {
     pub(super) transparent: bool,
     /// "Follow the system": macOS in light mode shows Light, in dark mode `theme`.
     pub(super) follow_system: bool,
+    /// The dark theme last chosen, which the quick theme switcher's Dark returns to after Light.
+    pub(super) last_dark: theme::Theme,
     /// "Updates": the releases a check offers.
     pub(super) update_channel: crate::updater::Channel,
     /// Feature preview: the Chat and Terminals views (`views`).
     pub(super) preview_views: bool,
     /// The plugins pinned in the sidebar's plugin line, in order; `None` until one is pinned or unpinned.
     pub(super) dock_pins: Option<Vec<String>>,
+}
+
+/// What the sidebar's theme button and the palette choose between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    System,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::Light => "Light",
+            ThemeMode::Dark => "Dark",
+            ThemeMode::System => "Follow the system",
+        }
+    }
 }
 
 impl Default for Prefs {
@@ -222,6 +244,7 @@ impl Default for Prefs {
             theme: theme::Theme::Wings,
             transparent: false,
             follow_system: false,
+            last_dark: theme::Theme::Wings,
             update_channel: Default::default(),
             preview_views: false,
             dock_pins: None,
@@ -256,6 +279,15 @@ impl Prefs {
             theme: theme::Theme::from_key(settings.theme.as_deref()),
             transparent: settings.transparent == Some(true),
             follow_system: settings.follow_system == Some(true),
+            last_dark: {
+                let chosen = theme::Theme::from_key(settings.theme.as_deref());
+                let last = theme::Theme::from_key(settings.last_dark_theme.as_deref());
+                match (settings.last_dark_theme.is_some(), chosen.is_light()) {
+                    (true, _) => last,
+                    (false, false) => chosen,
+                    (false, true) => theme::Theme::Wings,
+                }
+            },
             preview_views: settings.preview_views == Some(true),
             dock_pins: settings.dock_pins.clone(),
             update_channel: if settings.update_channel.as_deref() == Some("preview") {
@@ -291,6 +323,7 @@ impl Prefs {
         settings.theme = Some(self.theme.key().into());
         settings.transparent = Some(self.transparent);
         settings.follow_system = self.follow_system.then_some(true);
+        settings.last_dark_theme = Some(self.last_dark.key().into());
         settings.update_channel =
             (self.update_channel == crate::updater::Channel::Preview).then(|| "preview".into());
     }
@@ -696,7 +729,43 @@ impl Workspace {
     /// Paints in `theme` from now on, with the sidebar and title bar see-through or solid, and saves it. Every window
     /// draws again once, cached pieces included (`refresh_windows`); nothing draws again per frame for it.
     pub fn set_appearance(&mut self, theme: theme::Theme, transparent: bool, cx: &mut Context<Self>) {
-        self.set_prefs(|prefs| (prefs.theme, prefs.transparent) = (theme, transparent), cx);
+        self.set_prefs(
+            |prefs| {
+                (prefs.theme, prefs.transparent) = (theme, transparent);
+                if !theme.is_light() {
+                    prefs.last_dark = theme;
+                }
+            },
+            cx,
+        );
+        self.paint_theme(true, cx);
+        self.theme_changed(cx);
+    }
+
+    /// The quick switcher's choice now: following the system, else Light or a dark theme.
+    pub fn theme_mode(&self) -> ThemeMode {
+        match (self.prefs.follow_system, self.prefs.theme.is_light()) {
+            (true, _) => ThemeMode::System,
+            (false, true) => ThemeMode::Light,
+            (false, false) => ThemeMode::Dark,
+        }
+    }
+
+    /// Light, Dark (the dark theme last chosen) or "Follow the system", saved. Light keeps that dark theme.
+    pub fn set_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+        self.set_prefs(
+            |prefs| match mode {
+                ThemeMode::Light => (prefs.follow_system, prefs.theme) = (false, theme::Theme::Light),
+                ThemeMode::Dark => (prefs.follow_system, prefs.theme) = (false, prefs.last_dark),
+                ThemeMode::System => {
+                    prefs.follow_system = true;
+                    if prefs.theme.is_light() {
+                        prefs.theme = prefs.last_dark;
+                    }
+                }
+            },
+            cx,
+        );
         self.paint_theme(true, cx);
         self.theme_changed(cx);
     }

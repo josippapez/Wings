@@ -20,6 +20,7 @@ use crate::{
         OpenProjectInEditor, OpenSettings, PaletteFirst, PaletteLast, PaletteNext, PalettePrevious,
         PreviousTab, ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleQuickTerminal,
         TogglePerformanceReadout, ToggleSidebar, ToggleView, ZoomPane, ZoomIn, ZoomOut, ActualSize, SidebarProjects, SidebarSessions,
+        ThemeDark, ThemeLight, ThemeSystem,
     },
     agents::{self, AgentState},
     icons::{Icon, icon},
@@ -325,6 +326,9 @@ impl Workspace {
             ("Toggle Sidebar", "View", Rc::new(ToggleSidebar), true),
             ("Sidebar: Sessions", "View", Rc::new(SidebarSessions), true),
             ("Sidebar: Projects", "View", Rc::new(SidebarProjects), true),
+            ("Theme: Light", "View", Rc::new(ThemeLight), true),
+            ("Theme: Dark", "View", Rc::new(ThemeDark), true),
+            ("Theme: Follow the system", "View", Rc::new(ThemeSystem), true),
             ("Find in Pane", "View", Rc::new(Find), terminal),
             ("Past Sessions", "View", Rc::new(OpenHistory), true),
             (

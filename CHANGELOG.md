@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.182 · 2026-12-05
+
+- **Pick light or dark yourself**: a button beside Settings at the bottom of the sidebar switches between Light, Dark and following the system, and Dark brings back the dark theme you chose. The same three are in the command palette.
+- **The sidebar matches the design**: in the Wings theme with transparency off, the sidebar and the top row are a shade lighter than the page.
+- **New chat first in the Chat view**: the sidebar's first row is New chat, also on ⌘N, and chats in the sidebar show Claude's mark, with a spinner while one works.
+- **The usage card opens over a chat's terminals**: it was hidden under a running terminal docked beside the chat.
+- **Claude chat 0.85.0**: Changes shows every changed file's diff at once, each one folding, in place of a file picker, and Keep is gone. Calls auto mode blocked get a "blocked" button in the top row, with a pane to allow and retry each. Helpers says how many are running and lists those first, then the newest, a line each. In a narrow chat the top row keeps to icons and counts instead of overflowing. You can show your usage numbers beside the ring, from its card or Settings. The left panel is gone, and the side pane has no line beside it.
+
 ## 0.2.181 · 2026-12-05
 
 - **Shortcuts work again in the Chat view**: after a click on the Dock icon, a click outside a menu, or coming back from the Terminals view, ⌘K and the other window shortcuts did nothing until you clicked into the page. The window now gives the keys back to what is on screen.

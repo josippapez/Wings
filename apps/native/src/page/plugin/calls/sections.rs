@@ -43,6 +43,40 @@ impl SectionIcon {
     }
 }
 
+/// Whose chat a row is, drawn as a mark before its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionMark {
+    Claude,
+    OpenCode,
+}
+
+impl SectionMark {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "claude" => Some(Self::Claude),
+            "opencode" => Some(Self::OpenCode),
+            _ => None,
+        }
+    }
+}
+
+/// What a row is doing, drawn at its end in place of its badge: a pause for you, or work going on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionStatus {
+    Waiting,
+    Working,
+}
+
+impl SectionStatus {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "waiting" => Some(Self::Waiting),
+            "working" => Some(Self::Working),
+            _ => None,
+        }
+    }
+}
+
 /// One line of a plugin's section under a project. A click opens `view`, one of the plugin's views that open as a tab,
 /// in that project.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +86,8 @@ pub struct SectionRow {
     pub detail: Option<String>,
     pub badge: Option<(String, Tone)>,
     pub icon: Option<SectionIcon>,
+    pub mark: Option<SectionMark>,
+    pub status: Option<SectionStatus>,
     /// The id of another row of the section that this one sits under, indented.
     pub parent: Option<String>,
     pub view: String,
@@ -142,6 +178,8 @@ pub fn clean_rows(raw: Option<&Value>, tab_views: &[String]) -> Result<Vec<Secti
                 .get("icon")
                 .and_then(Value::as_str)
                 .and_then(SectionIcon::parse),
+            mark: row.get("mark").and_then(Value::as_str).and_then(SectionMark::parse),
+            status: row.get("status").and_then(Value::as_str).and_then(SectionStatus::parse),
             parent: parent.map(str::to_owned),
             view: view.to_owned(),
             args: args.cloned(),
@@ -265,6 +303,19 @@ mod tests {
         assert_eq!(rows[1].parent.as_deref(), Some("a"));
         assert_eq!(rows[1].args, None);
         assert_eq!(rows[2].parent, None);
+    }
+
+    #[test]
+    fn a_row_keeps_its_mark_and_status_and_drops_one_it_does_not_know() {
+        let rows = json!([
+            { "id": "a", "label": "A", "mark": "claude", "status": "waiting", "open": { "view": "board" } },
+            { "id": "b", "label": "B", "mark": "opencode", "status": "working", "open": { "view": "board" } },
+            { "id": "c", "label": "C", "mark": "gemini", "status": "asleep", "open": { "view": "board" } },
+        ]);
+        let rows = clean_rows(Some(&rows), &views()).unwrap();
+        assert_eq!((rows[0].mark, rows[0].status), (Some(SectionMark::Claude), Some(SectionStatus::Waiting)));
+        assert_eq!((rows[1].mark, rows[1].status), (Some(SectionMark::OpenCode), Some(SectionStatus::Working)));
+        assert_eq!((rows[2].mark, rows[2].status), (None, None));
     }
 
     #[test]
