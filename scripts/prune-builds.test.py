@@ -40,6 +40,19 @@ class PruneBuilds(unittest.TestCase):
         paths.append(self.put(self.deps, f"{crate}-{hash}.d", hours_ago, f"{self.deps}/{crate}-{hash}.d: {source}\n"))
         return paths
 
+    def unit(self, package, hash, hours_ago, files, dep_info="{}", source="src/lib.rs"):
+        """A unit of cargo 1.100's layout, `build/<package>/<hash>/`: `files` in its `out`, named from
+        `{crate}-{hash}` where the crate is the package's, and its dep-info `dep_info` naming `source`."""
+        crate = package.replace("-", "_")
+        out = os.path.join(self.target, "debug", "build", package, hash, "out")
+        os.makedirs(out)
+        os.makedirs(os.path.join(self.target, "debug", "build", package, hash, "fingerprint"))
+        paths = [self.put(out, name.format(f"{crate}-{hash}"), hours_ago) for name in files]
+        if dep_info is not None:
+            name = dep_info.format(f"{crate}-{hash}")
+            paths.append(self.put(out, f"{name}.d", hours_ago, f"{out}/{name}.d: {source}\n"))
+        return os.path.dirname(out), paths
+
     def run_prune(self):
         return prune_builds.prune(self.target, self.root, self.now)
 
@@ -110,6 +123,47 @@ class PruneBuilds(unittest.TestCase):
         os.utime(binary, (self.now + HOUR,) * 2)
         self.run_prune()
         self.assertFalse(os.path.exists(unlinked))
+        self.assertTrue(os.path.exists(linked))
+
+    def test_an_old_unit_in_cargos_new_layout_goes_and_its_newest_stays(self):
+        old, _ = self.unit("wings-native", "a" * 16, 10, ["lib{}.rlib", "lib{}.rmeta", "{}.x.rcgu.o"])
+        newest, _ = self.unit("wings-native", "b" * 16, 9, ["lib{}.rlib", "lib{}.rmeta"])
+        recent, _ = self.unit("wings-native", "c" * 16, 2, ["lib{}.rlib"])
+        tests, _ = self.unit("wings-native", "d" * 16, 20, ["{}"])
+        old_example, _ = self.unit("wings-native", "e" * 16, 30, ["shot"], dep_info="shot")
+        example, _ = self.unit("wings-native", "f" * 16, 1, ["shot"], dep_info="shot")
+        self.run_prune()
+        self.assertFalse(os.path.exists(old))
+        self.assertFalse(os.path.exists(old_example))
+        # The newest rmeta and the only test binary, however old, and anything recent.
+        self.assertTrue(all(map(os.path.exists, [newest, recent, tests, example])))
+
+    def test_a_build_scripts_run_and_a_dependencys_units_stay_in_the_new_layout(self):
+        run, _ = self.unit("ghostty-sys", "1" * 16, 30, ["bindings.rs"], dep_info=None)
+        source = os.path.expanduser("~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-pre-0.3.15/src/gpui.rs")
+        dependency, _ = self.unit("gpui-pre", "2" * 16, 30, ["lib{}.rlib"], source=source)
+        self.unit("gpui-pre", "3" * 16, 1, ["lib{}.rlib"], source=source)
+        self.run_prune()
+        self.assertTrue(os.path.exists(run))
+        self.assertTrue(os.path.exists(dependency))
+
+    def test_an_object_made_before_its_binarys_or_rlibs_last_build_goes_in_the_new_layout(self):
+        # Each binary or rlib was made an hour after its object.
+        _, (binary, unlinked, _) = self.unit("wings-native", "4" * 16, 0, ["{}", "{}.a.rcgu.o"])
+        os.utime(binary, (self.now + HOUR,) * 2)
+        _, (rlib, stale, _) = self.unit("wings-native", "5" * 16, 0, ["lib{}.rlib", "{}.c.rcgu.o"])
+        os.utime(rlib, (self.now + HOUR,) * 2)
+        _, (shot, shot_stale, _) = self.unit("wings-native", "6" * 16, 0, ["shot", "shot.d1.rcgu.o"], dep_info="shot")
+        os.utime(shot, (self.now + HOUR,) * 2)
+        prune_builds.prune(self.target, self.root, self.now, busy=True)
+        self.assertTrue(all(map(os.path.exists, [unlinked, stale, shot_stale])), "another build may still link them")
+        self.run_prune()
+        self.assertFalse(any(map(os.path.exists, [unlinked, stale, shot_stale])))
+        self.assertTrue(all(map(os.path.exists, [binary, rlib, shot])))
+
+    def test_a_recent_object_of_its_unit_stays_in_the_new_layout(self):
+        _, (_, linked, _) = self.unit("wings-native", "7" * 16, 0, ["{}", "{}.a.rcgu.o"])
+        self.run_prune()
         self.assertTrue(os.path.exists(linked))
 
 

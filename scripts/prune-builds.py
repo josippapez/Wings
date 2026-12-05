@@ -8,6 +8,9 @@
 - Object files a debug binary no longer links. macOS debug builds keep each binary's objects beside it for its debug
   info, and every incremental build writes new ones without removing the old: 23 GB of them filled the disk in a day.
 
+Cargo 1.100 builds each unit in `<profile>/build/<package>/<hash>/`, its output in `out/`, where `deps/` was: the same
+rules hold there, an old unit going as a whole folder. A unit without dep-info is a build script's run, which stays.
+
 With `--busy`, another build runs: it may be about to link an object file its binary's last link didn't use, so those
 stay. An old build is still removed: one untouched for six hours that isn't its crate's newest is only in use when a
 build of that variant starts after six hours without one, and then a rerun builds it again.
@@ -25,6 +28,7 @@ STALE = 6 * 60 * 60
 MARGIN = 5 * 60
 OUTPUT = re.compile(r"(lib)?(\w+)-([0-9a-f]{16})(\..*)?")
 KINDS = {"": "binary", ".rlib": "rlib", ".rmeta": "rmeta", ".dylib": "dylib"}
+UNIT = re.compile(r"[0-9a-f]{16}")
 
 
 def size(path):
@@ -124,6 +128,74 @@ def unlinked_objects(folder):
             pass
 
 
+def units(build):
+    """The units of cargo 1.100's layout in `build`, as (package, unit folder, its `out`)."""
+    for package in os.listdir(build):
+        folder = os.path.join(build, package)
+        if not os.path.isdir(folder):
+            continue
+        for unit in os.listdir(folder):
+            out = os.path.join(folder, unit, "out")
+            if UNIT.fullmatch(unit) and os.path.isdir(out):
+                yield package, os.path.join(folder, unit), out
+
+
+def outputs(out):
+    """What a unit's `out` holds that a later build uses, as (name, kind): `wings_native-<hash>` and `shot` are binaries,
+    `libwings_native-<hash>.rlib` an rlib of wings_native."""
+    found = set()
+    for name in os.listdir(out):
+        stem, ext = os.path.splitext(name)
+        if ext in (".rlib", ".rmeta", ".dylib"):
+            found.add((re.sub(r"^lib|-[0-9a-f]{16}$", "", stem), KINDS[ext]))
+        elif not ext and os.path.isfile(os.path.join(out, name)):
+            found.add((re.sub(r"-[0-9a-f]{16}$", "", name), "binary"))
+    return found
+
+
+def old_units(build, root, now):
+    """The unit folders of this repo's packages in `build` nothing will use again: those untouched for six hours that
+    aren't the newest of any output of theirs."""
+    seen = []
+    newest = {}
+    for package, unit, out in units(build):
+        dep_info = next((name[:-2] for name in os.listdir(out) if name.endswith(".d")), None)
+        mtimes = [os.lstat(os.path.join(out, name)).st_mtime for name in os.listdir(out)]
+        if dep_info is None or not mtimes:
+            continue
+        made = max(mtimes)
+        kinds = outputs(out)
+        seen.append((unit, made, own(out, dep_info, root)))
+        for kind in kinds:
+            mark = (package, kind)
+            if mark not in newest or made > newest[mark][1]:
+                newest[mark] = (unit, made)
+    kept = {unit for unit, _ in newest.values()}
+    return [unit for unit, made, ours in seen if ours and unit not in kept and now - made > STALE]
+
+
+def unlinked_unit_objects(build):
+    """The object files no binary or rlib of their unit was made from at its last build."""
+    for _, _, out in units(build):
+        files = os.listdir(out)
+        made = {}
+        for name in files:
+            stem, ext = os.path.splitext(name)
+            if ext == ".rlib" or (not ext and os.path.isfile(os.path.join(out, name))):
+                made[re.sub(r"^lib", "", stem) if ext else name] = os.stat(os.path.join(out, name)).st_mtime
+        for name in files:
+            stem = name.split(".", 1)[0]
+            if not name.endswith(".o") or stem not in made:
+                continue
+            path = os.path.join(out, name)
+            try:
+                # As in `unlinked_objects`: a build that reuses an object links it in again, which sets its change time.
+                if os.lstat(path).st_ctime < made[stem] - MARGIN:
+                    yield path
+            except FileNotFoundError:
+                pass
+
+
 def prune(target, root, now, busy=False):
     """Removes what `target` (a cargo target folder) holds that nothing uses, and says how many bytes that freed."""
     freed = 0
@@ -140,6 +212,14 @@ def prune(target, root, now, busy=False):
                     freed += sum(remove(path) for path in list(unlinked_objects(folder)))
             except FileNotFoundError:
                 continue
+        build = os.path.join(target, profile, "build")
+        if os.path.isdir(build):
+            try:
+                freed += sum(remove(unit) for unit in old_units(build, root, now))
+                if profile == "debug" and not busy:
+                    freed += sum(remove(path) for path in list(unlinked_unit_objects(build)))
+            except FileNotFoundError:
+                pass
         caches = os.path.join(target, profile, "incremental")
         if os.path.isdir(caches):
             try:
