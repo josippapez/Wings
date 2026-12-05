@@ -30,7 +30,9 @@ mod history;
 mod hotkey_tests;
 mod inbox;
 mod journal;
+mod keys;
 mod links;
+mod main_column;
 #[cfg(all(test, feature = "test-support"))]
 mod manage_tests;
 mod nav;
@@ -101,31 +103,21 @@ mod worktree_setup;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    MouseUpEvent, NavigationDirection, Pixels, ScrollHandle, SharedString, StyleRefinement,
-    Subscription, Task, Window, canvas, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle, SharedString,
+    StyleRefinement, Subscription, Task, Window, deferred, div, prelude::*, px, rgb, rgba,
 };
 
-use crate::ui::behaviors::{EscapeExt, Reveal, RevealExt};
+use crate::ui::behaviors::{Reveal, RevealExt};
 use crate::{
-    actions::{
-        ActivateTab, ClosePane, CloseTab, CloseWindow, DecreaseFontSize, FocusDown, FocusLeft,
-        FocusRight, FocusUp, GoBack, GoForward, IncreaseFontSize, Minimize, MoveTabLeft,
-        MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
-        ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleFullScreen, TogglePalette,
-        ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar, ToggleView, Zoom, ZoomPane, SidebarProjects, SidebarSessions,
-    },
     agents::{Agent, PaneInfo},
     host::Config,
     installed::{self, Installed},
-    layout::{Dir, Layout, Toward},
+    layout::{Dir, Layout},
     page::{PageView, plugin::Env},
     plugin_view::{IssuesEvent, IssuesView},
     projects::{ProjectEntry, Projects},
     saved,
-    terminal_view::{
-        DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, TerminalFont, TerminalView, font_size,
-    },
+    terminal_view::{MAX_FONT_SIZE, MIN_FONT_SIZE, TerminalFont, TerminalView},
     text_field::TextField,
     theme,
 };
@@ -361,31 +353,6 @@ pub struct Workspace {
     _quit: Subscription,
     /// Hands the keys a plugin page takes for itself to it before Wings' own actions (`page_claims`).
     _page_claims: Subscription,
-}
-
-/// How far inside the main column a tab's content holds off its edges: none, it runs flat edge to edge.
-const CARD_INSET: f32 = 0.0;
-
-/// A tab's body, a page or the panes: flat on the canvas under the project bar, edge to edge. The project bar's own line
-/// is its top edge.
-fn page_card(page: impl IntoElement) -> AnyElement {
-    page_card_over(page, None)
-}
-
-/// `page_card`, with the slot of the backdrop the page asks for (`ui::backdrop_slot`) under the page in place of the
-/// ground.
-fn page_card_over(page: impl IntoElement, backdrop: Option<AnyElement>) -> AnyElement {
-    div()
-        .relative()
-        .children(ui::spot(|| "page-card".into()))
-        .size_full()
-        .min_w_0()
-        .min_h_0()
-        .overflow_hidden()
-        .when(backdrop.is_none(), |card| card.bg(rgb(theme::surface())))
-        .children(backdrop)
-        .child(page)
-        .into_any_element()
 }
 
 fn shortcut_label(key: &str, extra: bool) -> String {
@@ -741,269 +708,11 @@ impl Workspace {
         this
     }
 
-    /// The page of the plugin tab whose tab itself has the keyboard, as it does once the tab opens. The page isn't on
-    /// the keyboard's way then, so its shortcuts and font keys come here; with the keyboard in the page it takes them.
-    fn page_on_tab(&self, window: &Window) -> Option<Entity<PageView>> {
-        let Active::Plugin(id) = self.shown.active else {
-            return None;
-        };
-        let tab = self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?;
-        tab.focus.is_focused(window).then(|| tab.page.clone())
-    }
-
-    /// Gives the key to the page of the plugin tab in front when it takes that key for itself (`Page::claims`) and has the
-    /// keyboard, in its fields or on its tab: before Wings' own actions, so a Browser's Cmd-T opens a browser tab and not
-    /// a terminal. Says whether the page took it.
-    fn page_claims(&self, keystroke: &gpui::Keystroke, window: &Window, cx: &gpui::App) -> bool {
-        // A key from the page's own web page is the page's to take even when Wings' focus was left elsewhere, as on a
-        // browser tab since closed.
-        let from_page = crate::web::take_key_from();
-        let Active::Plugin(id) = self.shown.active else {
-            return false;
-        };
-        let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == id) else {
-            return false;
-        };
-        let page = tab.page.read(cx);
-        (page.has_keyboard(window, cx) || from_page == Some(tab.page.entity_id())) && page.claim_shortcut(keystroke)
-    }
-
-    fn page_scales_text(&self, step: &str, window: &Window, cx: &gpui::App) -> bool {
-        self.page_on_tab(window).is_some_and(|page| page.read(cx).scale_text(step))
-    }
-
     /// Every terminal picks the new size up on its next frame and refits its shell.
     fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
         cx.set_global(TerminalFont(size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)));
         self.save(cx);
         cx.refresh_windows();
-    }
-}
-
-impl Workspace {
-    /// The title bar with the tabs, drawn as a piece of its own (`parts`).
-    fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The Chat view has no strip: the project bar takes its place.
-        if self.view() == views::View::Chat {
-            return self.title_bar(Vec::new(), window, cx);
-        }
-        let highlight = self.tab_highlight(window, cx);
-        // With the Issues plugin's own board, that is the Issues tab, among the plugin pages.
-        let strip = self.shown.strip(!self.has_tasks_board());
-        let mut named: Vec<(Active, SharedString)> = strip.iter().map(|&tab| (tab, self.strip_label(tab, cx))).collect();
-        if self.welcome {
-            named.clear();
-        }
-        self.track_tabs(named, cx);
-        let mut tabs: Vec<(Active, AnyElement)> = strip
-            .into_iter()
-            .filter_map(|active| {
-                let (state, focus) = match active {
-                    Active::Terminal(id) => {
-                        (self.tab_state(id), &self.shown.terminals.iter().find(|tab| tab.id == id)?.focus)
-                    }
-                    Active::Plugin(id) => (None, &self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?.focus),
-                    Active::Project => (None, &self.project_page_focus),
-                    Active::Issues => (None, &self.issues_focus),
-                };
-                let shown = self.tab(active, self.strip_label(active, cx), state, focus, cx);
-                Some((active, self.tab_in(active, shown, cx)))
-            })
-            .collect();
-        if self.welcome {
-            tabs.clear();
-        }
-        let mut tabs = self.tab_strip(tabs);
-        for (at, ghost) in self.tab_ghosts(cx) {
-            tabs.insert(at.min(tabs.len()), ghost);
-        }
-        // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
-        tabs.extend(highlight);
-        self.title_bar(tabs, window, cx)
-    }
-
-    /// What the strip calls a tab of the shown project.
-    fn strip_label(&self, tab: Active, cx: &App) -> SharedString {
-        match tab {
-            Active::Terminal(id) => self.label(id, cx),
-            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|t| t.id == id).map_or_else(SharedString::default, |t| t.label()),
-            Active::Project => "Project page".into(),
-            Active::Issues => "Issues".into(),
-        }
-    }
-
-    /// The project bar and the active tab's content under it, drawn as a piece of its own (`parts`).
-    fn main_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let viewport = window.viewport_size().width;
-        let main_width = self.main_width(viewport);
-        // The panes' share: the main column less the diff docked beside the tab.
-        let docked = match self.diff_shown() {
-            Some(diff::Shown::Docked) => self.diff_width(viewport),
-            _ => 0.0,
-        };
-        let tab_width = (main_width - docked - 2.0 * CARD_INSET).max(0.0);
-        let body: AnyElement = if self.welcome {
-            self.welcome(cx)
-        } else if self.chat_blank() {
-            self.chat_blank_state(cx)
-        } else {
-            match self.shown.active {
-                Active::Terminal(id) => match self.shown.terminals.iter().find(|tab| tab.id == id) {
-                    Some(tab) => {
-                        let entity = cx.entity();
-                        let measure = canvas(
-                            move |bounds, _, cx| {
-                                entity.update(cx, |this, _| this.area = Some(bounds))
-                            },
-                            {
-                                let entity = cx.entity();
-                                move |_, _, window, _| {
-                                    ui::window_drag(
-                                        window,
-                                        &entity,
-                                        |this, event, _, cx| {
-                                            if event.dragging() {
-                                                this.drag_to(event.position, cx)
-                                            }
-                                        },
-                                        |this, _, cx| {
-                                            if this.drag.take().is_some() {
-                                                this.save(cx);
-                                            }
-                                        },
-                                    );
-                                }
-                            },
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full();
-                        let layout = match tab.zoomed {
-                            Some(pane) => self.pane_card(pane, true, true, tab_width, gpui::Corners::all(pane_card::ROUND), cx),
-                            None => self.layout_element(
-                                tab.id,
-                                &tab.layout,
-                                &mut Vec::new(),
-                                tab.focused,
-                                &self.floating_in(&tab.layout),
-                                tab_width,
-                                gpui::Corners::all(pane_card::ROUND),
-                                cx,
-                            ),
-                        };
-                        // The panes share their lines, in one card as a page tab's.
-                        page_card(div().relative().size_full().child(layout).child(measure))
-                    }
-                    None => div().into_any_element(),
-                },
-                Active::Plugin(id) => match self.shown.plugin_tabs.iter().find(|tab| tab.id == id) {
-                    // Kept as last drawn until the page changes, so a busy terminal doesn't rebuild it every frame. Over the
-                    // backdrop the page asks for once the window has the layer that draws it (`parts`), at the card's
-                    // radius less its border.
-                    Some(tab) => {
-                        let backdrop = tab.page.read(cx).backdrop().filter(|_| self.parts.is_some());
-                        // On screen unless a terminal fills the area in its place: its spinners turn in the window's
-                        // layer for them then (`render`), and a step of them no longer draws the whole page again.
-                        if self.loose_page().is_none() {
-                            ui::place_view(tab.page.entity_id(), window.window_handle().window_id());
-                        }
-                        page_card_over(
-                            tab.page
-                                .clone()
-                                .cached(StyleRefinement::default().size_full()),
-                            backdrop.map(|(kind, palette)| {
-                                ui::backdrop_slot(format!("tab-{}", tab.id), kind, palette, 0.0).into_any_element()
-                            }),
-                        )
-                    }
-                    None => div().into_any_element(),
-                },
-                Active::Project => match &self.shown.project_page {
-                    Some(page) => page_card(page.clone()),
-                    None => div().into_any_element(),
-                },
-                Active::Issues => page_card(self.issues.clone()),
-            }
-        };
-        let dock = self.diff_dock(window.viewport_size().width, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            // In Chat the title bar carries it, so the page runs the full height.
-            .when(!self.welcome && self.view() == views::View::Terminals, |column| {
-                column.child(self.project_bar(main_width, false, cx))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            // The terminal filling the area stands in for the tab, so the tab is out of sight, not just
-                            // under it: laid out at its size, but not painted or clickable.
-                            .child(self.fade_in(
-                                div()
-                                    .size_full()
-                                    .when(self.loose_page().is_some(), |tab| tab.invisible())
-                                    .child(body),
-                                cx,
-                            ))
-                            // The terminals floating over the tab draw at this slot in the window's quick layer, over
-                            // the panes' terminals (`render`).
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full()
-                                    .child(ui::slot(QUICK, QUICK, None)),
-                            ),
-                    )
-                    // Beside the tab, as the desktop's `diff` panel in the same group as its tabs.
-                    .children(dock),
-            )
-            .into_any_element()
-    }
-
-    /// The terminals of the tab on screen, each at the slot its pane's card leaves in the main column
-    /// (`pane_card::TERMINALS`). Each is drawn again only when it changes, which no longer draws the main column again.
-    /// None while a terminal fills the area in place of the tab, as the tab isn't painted then.
-    fn tab_terminals(&self, cx: &gpui::App) -> Vec<(SharedString, AnyElement)> {
-        let Active::Terminal(id) = self.shown.active else {
-            return Vec::new();
-        };
-        let Some(tab) = self.shown.terminals.iter().find(|tab| tab.id == id) else {
-            return Vec::new();
-        };
-        if self.welcome || self.loose_page().is_some() {
-            return Vec::new();
-        }
-        self.card_panes(tab)
-            .into_iter()
-            .filter_map(|pane| {
-                let view = self.panes.get(&pane)?.view.as_ref().ok()?;
-                // Named after its pane, as the card around it is: drawn in its own layer, the terminal is no longer
-                // inside the card's group, and a screen reader would lose which pane it is.
-                let terminal = div()
-                    .id(("terminal-pane", pane))
-                    .size_full()
-                    .role(gpui::Role::Group)
-                    .aria_label(self.pane_title(pane, cx))
-                    .child(match self.rising_terminal(pane, cx) {
-                        Some(rise) => rise.cached(StyleRefinement::default().size_full()).into_any_element(),
-                        None => view.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
-                    })
-                    .into_any_element();
-                Some((pane_card::terminal_slot(pane), terminal))
-            })
-            .collect()
     }
 }
 
@@ -1071,9 +780,9 @@ impl NotifyWorkspace for Context<'_, Workspace> {
     }
 }
 
-impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        ui::readout::render("workspace");
+impl Workspace {
+    /// The state the draw reads, brought up to date before anything is drawn.
+    fn sync_before_draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_plugins(cx);
         self.exits.popovers.render();
         // Whatever showed another project or tab, it arrives here as the place on screen, as the desktop's history.
@@ -1083,22 +792,10 @@ impl Render for Workspace {
         self.sync_aside(window.viewport_size().width);
         self.sync_diff_room(window.viewport_size().width, cx);
         self.sync_diff_width(window.viewport_size().width, cx);
-        if self.diff_shown() == Some(diff::Shown::Full)
-            && let Some((viewer, _)) = &self.plugin_ui.diff
-        {
-            // No spinner layers in this draw: the spinners turning over the window's drawing go too. A draw of the
-            // window still, for the overlays' places (`ui::cover`).
-            ui::start_draw(window.window_handle().window_id());
-            return div()
-                .size_full()
-                .child(viewer.clone())
-                .child(ui::spinner_sync(window))
-                .child(crate::web::sync(window))
-                .into_any_element();
-        }
-        // Before anything in this draw puts a page on screen (`ui::place_view`): the main column's tab page and the right
-        // panel's pages turn their spinners in the window's layer for them only when placed in this draw.
-        ui::start_draw(window.window_handle().window_id());
+    }
+
+    /// What the tabs learn from the window before the pieces are drawn: which pane has focus, and the strip's room.
+    fn sync_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A click in a terminal focuses it directly, so the tab learns which pane has focus here.
         if let Active::Terminal(id) = self.shown.active
             && let Some(index) = self.shown.terminals.iter().position(|tab| tab.id == id)
@@ -1135,6 +832,30 @@ impl Render for Workspace {
             }
             self.tab_layout = Some(tab_layout);
         }
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::readout::render("workspace");
+        self.sync_before_draw(window, cx);
+        if self.diff_shown() == Some(diff::Shown::Full)
+            && let Some((viewer, _)) = &self.plugin_ui.diff
+        {
+            // No spinner layers in this draw: the spinners turning over the window's drawing go too. A draw of the
+            // window still, for the overlays' places (`ui::cover`).
+            ui::start_draw(window.window_handle().window_id());
+            return div()
+                .size_full()
+                .child(viewer.clone())
+                .child(ui::spinner_sync(window))
+                .child(crate::web::sync(window))
+                .into_any_element();
+        }
+        // Before anything in this draw puts a page on screen (`ui::place_view`): the main column's tab page and the right
+        // panel's pages turn their spinners in the window's layer for them only when placed in this draw.
+        ui::start_draw(window.window_handle().window_id());
+        self.sync_tabs(window, cx);
         // Each kept as last drawn until it, or the workspace, changes: a terminal's output redraws the main column, and a
         // spinner step only the layer that turns the spinners, not the whole window. Drawn in place until the pieces
         // exist, right after the first draw.
@@ -1180,164 +901,15 @@ impl Render for Workspace {
             _ => false,
         };
         let lift = move |element: AnyElement| if lifts { deferred(element).into_any_element() } else { element };
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
-            .on_action(
-                cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &crate::actions::CheckForUpdates, window, cx| {
-                    this.check_updates(true, window, cx)
-                }),
-            )
             .text_color(rgb(theme::foreground()))
             .font_family(crate::fonts::SANS)
-            .text_size(px(13.0))
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_terminal(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(false, cx)))
-            .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(true, cx)))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(true, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &PreviousTab, window, cx| this.cycle(false, window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, ActivateTab(index): &ActivateTab, window, cx| {
-                    if let Some(tab) = this.view_tabs(this.view()).get(*index) {
-                        this.show(*tab, window, cx);
-                    }
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &SplitRight, window, cx| this.split(Dir::Row, window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &SplitDown, window, cx| this.split(Dir::Column, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ZoomPane, window, cx| {
-                if let Some(pane) = this.focused_pane() {
-                    this.toggle_zoom(pane, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
-                // The terminal on screen in place of the tab, or a floating one being typed in, closes before the tab
-                // does, as the desktop's `closeFocused`.
-                if let Some(key) = this.loose_page().or_else(|| this.focused_loose(window, cx)) {
-                    this.close_quick(key, window, cx);
-                } else if let Some(pane) = this
-                    .focused_pane()
-                    .or_else(|| this.focused_page_terminal(window, cx))
-                {
-                    this.close_pane(pane, window, cx);
-                } else {
-                    // A page tab (a plugin's, the project page, Issues) is a tab of one pane.
-                    this.close_active_tab(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
-                this.focus_toward(Toward::Left, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
-                this.focus_toward(Toward::Right, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusUp, window, cx| {
-                this.focus_toward(Toward::Up, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
-                this.focus_toward(Toward::Down, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &IncreaseFontSize, window, cx| {
-                if !this.page_scales_text("bigger", window, cx) {
-                    this.set_font_size(font_size(cx) + 1.0, cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &DecreaseFontSize, window, cx| {
-                if !this.page_scales_text("smaller", window, cx) {
-                    this.set_font_size(font_size(cx) - 1.0, cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ResetFontSize, window, cx| {
-                if !this.page_scales_text("reset", window, cx) {
-                    this.set_font_size(DEFAULT_FONT_SIZE, cx)
-                }
-            }))
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.page_on_tab(window).is_some_and(|page| page.read(cx).press_shortcut(&event.keystroke)) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .on_action(|_: &CloseWindow, _, cx| cx.quit())
-            .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_action(|_: &Zoom, window, _| window.zoom_window())
-            .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
-            .on_action(cx.listener(|this, _: &ToggleView, window, cx| this.toggle_view(window, cx)))
-            .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
-            .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
-            .on_action(
-                cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &OpenHistory, window, cx| this.open_history(window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ToggleQuickTerminal, window, cx| {
-                if this.prefs.quick_terminal {
-                    this.toggle_quick(window, cx);
-                } else {
-                    // Turned off, the key goes on to the terminal, as in the desktop app.
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &OpenProjectInEditor, _, cx| {
-                if let Some(editor) = this.default_editor().map(|editor| editor.id.clone()) {
-                    this.open_in_editor(&editor, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ShowNotifications, _, cx| this.open_inbox(cx)))
-            .on_action(cx.listener(|this, _: &TogglePerformanceReadout, _, cx| this.toggle_readout(cx)))
-            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.navigate(true, window, cx)))
-            .on_action(
-                cx.listener(|this, _: &GoForward, window, cx| this.navigate(false, window, cx)),
-            )
-            // The mouse's back and forward buttons, before a terminal can take them, as in the desktop app.
-            .capture_any_mouse_down(|event: &MouseDownEvent, _, cx| {
-                if matches!(event.button, MouseButton::Navigate(_)) {
-                    cx.stop_propagation();
-                }
-            })
-            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                if let MouseButton::Navigate(direction) = event.button {
-                    cx.stop_propagation();
-                    this.navigate(direction == NavigationDirection::Back, window, cx);
-                }
-            }))
-            // Escape closes a menu or the Inbox before the terminal under it gets the key.
-            .when(
-                self.menu.is_some() || self.inbox.open.is_some() || self.new_tab_menu,
-                |root| {
-                    let workspace = cx.entity();
-                    root.capture_escape(move |_, _, cx| {
-                        workspace.update(cx, |this, cx| {
-                            this.close_menu(cx);
-                            this.close_inbox(cx);
-                            this.new_tab_menu = false;
-                            cx.notify_workspace();
-                        });
-                        true
-                    })
-                    .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                        if this.menu_key(event, window, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                },
-            )
+            .text_size(px(13.0));
+        self.bind_actions(root, cx)
             // The glass everything lies on, with a hole where a tab's backdrop shows in the layer under the window.
             .child(ui::window_glass(rgba(theme::glass())))
             .child(title_bar)

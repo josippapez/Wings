@@ -3,7 +3,7 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, SharedString, Window, div, prelude::*,
+    AnyElement, App, Context, Div, MouseButton, MouseDownEvent, Role, SharedString, Window, div, prelude::*,
     px,
 };
 
@@ -14,7 +14,7 @@ use crate::{
     ui::{self, ButtonSize, motion, shortcut_icon_button},
 };
 
-use super::{Workspace, shortcut_label, views::View};
+use super::{Active, Workspace, shortcut_label, views::View};
 
 /// The Chat and Terminals switch's width: two 22 point segments, their gap and the track's padding.
 const VIEW_SWITCH: f32 = 2.0 * 22.0 + 2.0 + 6.0;
@@ -36,6 +36,57 @@ struct NewPage {
 }
 
 impl Workspace {
+    /// The title bar with the tabs, drawn as a piece of its own (`parts`).
+    pub(super) fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The Chat view has no strip: the project bar takes its place.
+        if self.view() == View::Chat {
+            return self.title_bar(Vec::new(), window, cx);
+        }
+        let highlight = self.tab_highlight(window, cx);
+        // With the Issues plugin's own board, that is the Issues tab, among the plugin pages.
+        let strip = self.shown.strip(!self.has_tasks_board());
+        let mut named: Vec<(Active, SharedString)> = strip.iter().map(|&tab| (tab, self.strip_label(tab, cx))).collect();
+        if self.welcome {
+            named.clear();
+        }
+        self.track_tabs(named, cx);
+        let mut tabs: Vec<(Active, AnyElement)> = strip
+            .into_iter()
+            .filter_map(|active| {
+                let (state, focus) = match active {
+                    Active::Terminal(id) => {
+                        (self.tab_state(id), &self.shown.terminals.iter().find(|tab| tab.id == id)?.focus)
+                    }
+                    Active::Plugin(id) => (None, &self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?.focus),
+                    Active::Project => (None, &self.project_page_focus),
+                    Active::Issues => (None, &self.issues_focus),
+                };
+                let shown = self.tab(active, self.strip_label(active, cx), state, focus, cx);
+                Some((active, self.tab_in(active, shown, cx)))
+            })
+            .collect();
+        if self.welcome {
+            tabs.clear();
+        }
+        let mut tabs = self.tab_strip(tabs);
+        for (at, ghost) in self.tab_ghosts(cx) {
+            tabs.insert(at.min(tabs.len()), ghost);
+        }
+        // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
+        tabs.extend(highlight);
+        self.title_bar(tabs, window, cx)
+    }
+
+    /// What the strip calls a tab of the shown project.
+    fn strip_label(&self, tab: Active, cx: &App) -> SharedString {
+        match tab {
+            Active::Terminal(id) => self.label(id, cx),
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|t| t.id == id).map_or_else(SharedString::default, |t| t.label()),
+            Active::Project => "Project page".into(),
+            Active::Issues => "Issues".into(),
+        }
+    }
+
     pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, width) = (self.docked(), self.side.width);
         let chat = self.view() == View::Chat;

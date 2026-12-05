@@ -7,6 +7,7 @@ use crate::{
         fixture::{Approval::Current, Data},
     },
     layout::SEAM,
+    terminal_view::font_size,
 };
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, TestApp, TestAppWindow, point, px,
