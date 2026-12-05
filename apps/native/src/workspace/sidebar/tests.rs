@@ -1340,8 +1340,11 @@ fn group_by_status_project_and_date_group_the_cards_and_leave_out_empty_groups()
     let (_app, mut window, folders, dir) = sessions_open();
     let now = super::now_ms();
     let day = 24 * 60 * 60 * 1000;
+    // Noon yesterday, local time: 25 hours back is two days ago in the first hour after midnight.
+    let yesterday = chrono::Local::now().date_naive().pred_opt().and_then(|date| date.and_hms_opt(12, 0, 0));
+    let yesterday = yesterday.and_then(|noon| noon.and_local_timezone(chrono::Local).single()).unwrap().timestamp_millis() as u64;
     // Oldest first: three days ago (blocked), yesterday (working), now (idle).
-    let [a, b, c] = three_agents(&mut window, &folders, [AgentState::Blocked, AgentState::Working, AgentState::Idle], [now - 3 * day, now - day - 3_600_000, now - 1000]);
+    let [a, b, c] = three_agents(&mut window, &folders, [AgentState::Blocked, AgentState::Working, AgentState::Idle], [now - 3 * day, yesterday, now - 1000]);
     let group = |window: &mut TestAppWindow<Workspace>, group: GroupBy| {
         crate::ui::forget_spots();
         window.update(|w, _, cx| w.set_group_by(group, cx));
@@ -1359,7 +1362,7 @@ fn group_by_status_project_and_date_group_the_cards_and_leave_out_empty_groups()
     crate::ui::forget_spots();
     apply(&mut window, vec![
         made(a, &folders[0], AgentState::Blocked, "Fix checkout", now - 3 * day),
-        made(b, &folders[1], AgentState::Idle, "Review API", now - day - 3_600_000),
+        made(b, &folders[1], AgentState::Idle, "Review API", yesterday),
         made(c, &folders[0], AgentState::Idle, "Write docs", now - 1000),
     ]);
     assert!(crate::ui::spot_at("sessions-group:Working").is_none() && crate::ui::spot_at("sessions-group:Ready").is_some());
