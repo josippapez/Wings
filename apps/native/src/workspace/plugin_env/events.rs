@@ -1,0 +1,399 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
+
+use gpui::Context;
+
+use super::WindowTask;
+use crate::{
+    page::plugin::{
+        Notification, OpenPane, OpenView, SectionRow,
+        ui::{Badge, PaneStatus, SidebarLabel},
+    },
+    workspace::{Active, NotifyWorkspace, Workspace, parts::Piece},
+};
+
+/// What a plugin asked of the window, for the window to do.
+pub(in crate::workspace) enum UiEvent {
+    SaveTabState,
+    /// Something to do on the window's thread for a call from Claude Code (`claude`), which waits for it.
+    Run(WindowTask),
+    /// `Run` that doesn't draw the window afterwards, for the `performance` tool, which must not make frames itself.
+    RunQuietly(WindowTask),
+    FocusPane {
+        pane: String,
+        reply: crate::page::runtime::Reply,
+    },
+    ClosePane {
+        pane: String,
+        reply: crate::page::runtime::Reply,
+    },
+    OpenDiff(crate::diff::View),
+    UpdateDiff {
+        plugin: String,
+        id: String,
+        update: crate::diff::Update,
+    },
+    CloseDiff {
+        plugin: String,
+        id: String,
+    },
+    OpenPane {
+        plan: OpenPane,
+        reply: crate::page::runtime::Reply,
+    },
+    OpenView {
+        plan: OpenView,
+        reply: crate::page::runtime::Reply,
+    },
+    /// A page's `openHistory`: the Past sessions sheet, resuming sessions of `agents` in the page.
+    OpenHistory {
+        agents: Vec<String>,
+        reply: crate::page::runtime::Reply,
+    },
+    CloseView {
+        plugin: String,
+        view: String,
+    },
+    /// Paste a message into the prompt of the agent in a pane.
+    SendToAgent {
+        pane: String,
+        text: String,
+        reply: crate::page::runtime::Reply,
+    },
+    /// Show a plugin's settings page.
+    OpenSettings {
+        plugin: String,
+    },
+    /// The project list changed, as a plugin made a worktree.
+    Projects,
+    Git(Vec<String>),
+    Badge {
+        plugin: String,
+        pane: String,
+        badge: Option<Badge>,
+    },
+    Status {
+        plugin: String,
+        pane: String,
+        status: Option<PaneStatus>,
+    },
+    SidebarLabel {
+        plugin: String,
+        page: String,
+        label: Option<SidebarLabel>,
+    },
+    /// A notification for the system to show as the app's own, which only the window's thread can post, and the pane a
+    /// click on it goes to.
+    SystemNotification {
+        notification: gpui::SystemNotification,
+        pane: Option<String>,
+    },
+    /// A notification the system couldn't show, for the window to show itself.
+    Notice {
+        title: String,
+        body: String,
+    },
+    /// A plugin's notification, for the inbox.
+    Notified(Notification),
+    /// A page's `copyText`.
+    Copy(String),
+    /// A page's `openFile`, checked to be a file in one of your projects.
+    OpenFile {
+        file: PathBuf,
+        line: Option<u32>,
+    },
+    /// A page's `openLink`: what the plugins' links make of the text.
+    OpenLink(String),
+    ProjectSection {
+        plugin: String,
+        project: String,
+        section: String,
+        rows: Option<Vec<SectionRow>>,
+    },
+    SectionSort {
+        plugin: String,
+        section: String,
+        sort: String,
+    },
+}
+
+impl Workspace {
+    /// What the window is doing for plugins, on its own thread.
+    pub(in crate::workspace) fn apply_plugin_event(
+        &mut self,
+        event: UiEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Each event draws the whole window again, sidebar, title bar and main column, unless it names the pieces that
+        // show what it changed, so one that changes nothing on screen returns before that: plugins send the same badge,
+        // status or section rows again on every poll.
+        let mut shown_in: Option<&[Piece]> = None;
+        match event {
+            UiEvent::SaveTabState => return self.save(cx),
+            UiEvent::Run(task) => task(self, window, cx),
+            UiEvent::RunQuietly(task) => return task(self, window, cx),
+            UiEvent::FocusPane { pane, reply } => {
+                let Some(id) = self.plugin_pane(&pane) else {
+                    return reply.err(format!("no pane {pane}"));
+                };
+                let project = self.parked.iter().find_map(|(path, parked)| {
+                    parked
+                        .terminals
+                        .iter()
+                        .any(|tab| tab.layout.panes().contains(&id))
+                        .then(|| path.clone())
+                });
+                if let Some(project) = project {
+                    self.switch_project(project, window, cx);
+                }
+                let Some(tab) = self
+                    .terminals
+                    .iter()
+                    .find(|tab| tab.layout.panes().contains(&id))
+                else {
+                    return reply.err(format!("no pane {pane}"));
+                };
+                // The desktop shows the pane's tab too.
+                self.active = Active::Terminal(tab.id);
+                self.focus_pane(id, window, cx);
+                reply.ok("null".into());
+            }
+            UiEvent::ClosePane { pane, reply } => {
+                reply.done(self.close_named_pane(&pane, window, cx).map(|()| "null".into()))
+            }
+            UiEvent::OpenDiff(view) => self.open_diff_view(view, window, cx),
+            UiEvent::OpenFile { file, line } => self.open_file_in_editor(file, line, cx),
+            UiEvent::OpenLink(text) => self.open_link_text(&text, window, cx),
+            UiEvent::UpdateDiff { plugin, id, update } => {
+                if let Some((viewer, _)) = &self.plugin_ui.diff {
+                    let current = &viewer.read(cx).view;
+                    if current.plugin_id == plugin && current.id == id {
+                        viewer.update(cx, |viewer, cx| viewer.update(update, cx));
+                    }
+                }
+            }
+            UiEvent::CloseDiff { plugin, id } => {
+                if self.plugin_ui.diff.as_ref().is_some_and(|(viewer, _)| {
+                    let view = &viewer.read(cx).view;
+                    view.plugin_id == plugin && view.id == id
+                }) {
+                    self.close_diff_view(window, cx);
+                }
+            }
+            UiEvent::Projects => self.projects_changed(cx),
+            UiEvent::Git(ids) => {
+                for installed in &self.plugins {
+                    installed.host.publish_git(&ids);
+                }
+                return;
+            }
+            UiEvent::OpenPane { plan, reply } => {
+                self.open_plugin_pane(plan, reply, window, cx);
+            }
+            UiEvent::OpenHistory { agents, reply } => self.open_history_resuming(agents, reply, window, cx),
+            UiEvent::OpenView { plan, reply } => self.open_view_for_plugin(plan, reply, window, cx),
+            UiEvent::CloseView { plugin, view } => {
+                self.close_plugin_view(&plugin, &view, window, cx)
+            }
+            UiEvent::SendToAgent { pane, text, reply } => {
+                self.send_to_agent(&pane, &text, reply, cx)
+            }
+            UiEvent::OpenSettings { plugin } => self.open_plugin_settings(&plugin, window, cx),
+            UiEvent::Badge {
+                plugin,
+                pane,
+                badge,
+            } => {
+                let Some(pane) = self.plugin_pane(&pane) else {
+                    return;
+                };
+                if !set(&mut self.plugin_ui.badges, pane, plugin, badge) {
+                    return;
+                }
+                // Pane cards are in the main column.
+                shown_in = Some(&[Piece::Main]);
+            }
+            UiEvent::Status {
+                plugin,
+                pane,
+                status,
+            } => {
+                let Some(pane) = self.plugin_pane(&pane) else {
+                    return;
+                };
+                if !set(&mut self.plugin_ui.statuses, pane, plugin, status) {
+                    return;
+                }
+                shown_in = Some(&[Piece::Main]);
+            }
+            UiEvent::SidebarLabel {
+                plugin,
+                page,
+                label,
+            } => {
+                let key = (plugin, page);
+                if self.plugin_ui.labels.get(&key) == label.as_ref() {
+                    return;
+                }
+                match label {
+                    Some(label) => self.plugin_ui.labels.insert(key, label),
+                    None => self.plugin_ui.labels.remove(&key),
+                };
+                // The label is on the project bar's button, in the main column.
+                shown_in = Some(&[Piece::Main]);
+            }
+            UiEvent::SystemNotification { notification, pane } => {
+                if let Some(pane) = pane {
+                    let tag = notification.tag.clone();
+                    self.plugin_ui.notified_panes.insert(tag, pane);
+                }
+                cx.show_system_notification(notification)
+            }
+            UiEvent::Notice { title, body } => self.show_notice(title, body, cx),
+            UiEvent::Notified(notification) => self.inbox_plugin(notification),
+            UiEvent::Copy(text) => return cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+            UiEvent::ProjectSection {
+                plugin,
+                project,
+                section,
+                rows,
+            } => {
+                let key = crate::workspace::project_sections::section_key(&plugin, &section);
+                if !self.sections.set(std::path::Path::new(&project), &key, rows) {
+                    return;
+                }
+                shown_in = Some(&[Piece::Sidebar]);
+            }
+            UiEvent::SectionSort {
+                plugin,
+                section,
+                sort,
+            } => {
+                let key = crate::workspace::project_sections::section_key(&plugin, &section);
+                if !self.sections.set_sort(&key, &sort) {
+                    return;
+                }
+                shown_in = Some(&[Piece::Sidebar]);
+            }
+        }
+        match shown_in {
+            Some(pieces) => self.notify_pieces(pieces, cx),
+            None => cx.notify_workspace(),
+        }
+    }
+
+    /// Draws only `pieces` again, or the whole window while they don't exist yet.
+    pub(in crate::workspace) fn notify_pieces(&self, pieces: &[Piece], cx: &mut Context<Self>) {
+        match &self.parts {
+            Some(parts) => parts.notify(pieces, cx),
+            None => cx.notify_workspace(),
+        }
+    }
+
+    /// A plugin's `openView`: places the view in the sidebar, a tab, a window or a dialog, and answers `reply`.
+    fn open_view_for_plugin(
+        &mut self,
+        plan: OpenView,
+        reply: crate::page::runtime::Reply,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A tab's page in a project not on screen opens its own project's sidebar, which shows when you go there.
+        if plan.place == "sidebar"
+            && let Some(parked) = plan.tab_project.as_ref().filter(|project| **project != self.config.project).and_then(|project| self.parked.get_mut(project))
+        {
+            parked.right.get_or_insert_with(Default::default).add((plan.plugin.clone(), plan.id.clone()));
+            return reply.done(Ok("null".into()));
+        }
+        if plan.place == "sidebar" {
+            let shown = self.open_sidebar_from_plugin(&plan.plugin, &plan.id, cx);
+            reply.done(if shown {
+                Ok("null".into())
+            } else {
+                Err("The view has no native sidebar page".into())
+            });
+        } else if plan.place == "tab" {
+            // In that project's tabs without showing it: the project on screen and its tab and keys stay.
+            if let Some(project) = plan.project.clone() {
+                if !self.projects.iter().any(|open| open.path == project) {
+                    return reply.err("The tab's project is no longer open".into());
+                }
+                let shown = self.config.project.clone();
+                let opened = self.in_project(project, window, cx, |this, _, cx| {
+                    this.new_plugin_tab(&plan.plugin, &plan.id, plan.args, cx)
+                });
+                self.show_project_again(shown, window, cx);
+                self.sync_plugins(cx);
+                return reply.done(opened.map(opened_tab).ok_or_else(|| "The view has no native tab page".into()));
+            }
+            let before: Vec<usize> = self.plugin_tabs.iter().map(|tab| tab.id).collect();
+            let opened = if plan.new_tab {
+                self.new_plugin_tab(&plan.plugin, &plan.id, plan.args, cx).inspect(|id| {
+                    self.show(Active::Plugin(*id), window, cx);
+                })
+            } else {
+                self.open_plugin_view(&plan.plugin, &plan.id, plan.args, window, cx)
+                    .then_some(self.active)
+                    .and_then(|active| match active {
+                        Active::Plugin(id) => Some(id),
+                        _ => None,
+                    })
+            };
+            if let Some(frame) = plan.after.filter(|_| opened.is_some()) {
+                self.place_after(&plan.plugin, frame, &before, cx);
+            }
+            reply.done(opened.map(opened_tab).ok_or_else(|| "The view has no native tab page".into()));
+        } else if plan.place == "window" {
+            // A size asked for is answered with the size the window got, which the screen may have cut.
+            reply.done(self.open_plugin_window(&plan.plugin, &plan.id, plan.args.as_ref(), plan.size, cx).map(|got| {
+                got.map_or("null".into(), |(width, height)| serde_json::json!({ "width": width, "height": height }).to_string())
+            }));
+        } else if plan.place == "modal" {
+            reply.done(
+                self.open_plugin_modal(&plan.plugin, &plan.id, window, cx)
+                    .map(|_| "null".into()),
+            );
+        } else {
+            reply.err(format!("Native views don't open as {} yet", plan.place));
+        }
+    }
+}
+
+/// Sets, or with `None` takes away, what `plugin` shows on `pane`.
+/// Whether it changed what the pane shows.
+fn set<T: PartialEq>(
+    all: &mut HashMap<usize, BTreeMap<String, T>>,
+    pane: usize,
+    plugin: String,
+    value: Option<T>,
+) -> bool {
+    match value {
+        Some(value) => {
+            let shown = all.entry(pane).or_default();
+            if shown.get(&plugin) == Some(&value) {
+                return false;
+            }
+            shown.insert(plugin, value);
+            true
+        }
+        None => {
+            let Some(shown) = all.get_mut(&pane) else {
+                return false;
+            };
+            let removed = shown.remove(&plugin).is_some();
+            if shown.is_empty() {
+                all.remove(&pane);
+            }
+            removed
+        }
+    }
+}
+
+/// What `openView` answers for a tab it opened or showed: its id as `list_sessions` and `send_to_agent` name it, so an
+/// agent that had a plugin open a chat can message it straight away.
+fn opened_tab(id: usize) -> String {
+    serde_json::json!({ "tabId": format!("tab-{id}") }).to_string()
+}
