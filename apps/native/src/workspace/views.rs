@@ -266,4 +266,53 @@ impl Workspace {
         self.shown.issues_open = false;
         self.set_view(View::Chat, None, window, cx);
     }
+
+    /// Terminals listed under the project with an agent's state: a shell, Claude Code needing you and a working agent.
+    pub fn shot_terminal_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while self.shown.terminals.len() < 3 {
+            self.new_terminal(window, cx);
+        }
+        let first = self.shown.terminals[0].id;
+        for (tab, name) in self.shown.terminals.iter().zip(["zsh", "Claude Code", "Release notes"]) {
+            if let Some(entry) = self.panes.get_mut(&tab.focused) {
+                entry.name = Some(name.into());
+            }
+        }
+        self.show(Active::Terminal(first), window, cx);
+    }
+
+    /// The agents of those terminals, put in after the window has settled: the detection takes them out again.
+    pub fn shot_terminal_agents(&mut self, cx: &mut Context<Self>) {
+        use crate::agents::{Agent, AgentKind, AgentState};
+        let project = self.config.project.to_string_lossy().into_owned();
+        let panes: Vec<usize> = self.shown.terminals.iter().map(|tab| tab.focused).collect();
+        for (&pane, (name, state)) in
+            panes.iter().zip([("zsh", None), ("Claude Code", Some(AgentState::Blocked)), ("Release notes", Some(AgentState::Working))])
+        {
+            if let Some(state) = state {
+                self.agents.insert(
+                    pane,
+                    Agent {
+                        pane_id: pane.to_string(),
+                        space_id: project.clone(),
+                        pid: 1,
+                        kind: AgentKind::Claude,
+                        session_id: None,
+                        name: Some(name.into()),
+                        state,
+                        waiting_for: None,
+                        args: Vec::new(),
+                        launcher: None,
+                        started_at: 0,
+                        state_since: None,
+                        direct: true,
+                        summary: None,
+                        weak_name: false,
+                        claude_dir: None,
+                    },
+                );
+            }
+        }
+        cx.notify_workspace();
+    }
 }

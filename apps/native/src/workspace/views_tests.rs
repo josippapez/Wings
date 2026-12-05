@@ -389,3 +389,260 @@ fn the_welcome_forgets_what_each_view_last_showed() {
     window.update(|w, _, cx| w.show_welcome(cx));
     assert_eq!(window.read(|w, _| w.saved_tabs()), (None, None));
 }
+
+// The project rows of the preview: badge text, hiding a row for one project, and the terminals the Terminals view lists.
+
+/// A plugin that lists one badged row in each of three sections under every project, named after the project so each
+/// project's rows have spots of their own, and skips what a project has off, as a real one does.
+fn badged() -> String {
+    use crate::page::runtime::fake::{self, Cx, Hear};
+    fake::script("main", || {
+        |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            let Hear::Deliver("projects", _, text) = hear else { return };
+            let projects: serde_json::Value = serde_json::from_str(text).unwrap();
+            for project in projects.as_array().unwrap() {
+                let name = project["name"].as_str().unwrap();
+                for (section, badge, tone) in [("pulls", "#412 failing", "danger"), ("issues", "9 blocked", "warning"), ("dev", ":5173", "success")] {
+                    let off = project["hiddenSections"].as_array().is_some_and(|off| off.contains(&json!(format!("badged:{section}"))));
+                    if off {
+                        continue;
+                    }
+                    let rows = json!([{ "id": format!("{section}-{name}"), "label": "Row", "badge": { "text": badge, "tone": tone }, "open": { "view": "board" } }]);
+                    cx.call("setProjectSection", json!({ "projectId": project["id"], "sectionId": section, "rows": rows }));
+                }
+            }
+        }
+    })
+}
+
+/// Two projects, `one` the shown one, and a plugin that lists badged rows under both, in a window whose state is saved.
+struct Rows {
+    data: Data,
+    one: std::path::PathBuf,
+    two: std::path::PathBuf,
+}
+
+impl Rows {
+    fn new() -> Self {
+        let data = Data::temp();
+        let (one, two) = (data.root.join("one"), data.root.join("two"));
+        let spaces: Vec<_> = [&one, &two]
+            .iter()
+            .map(|folder| {
+                std::fs::create_dir_all(folder).unwrap();
+                json!({ "id": folder, "name": folder.file_name().unwrap().to_string_lossy(), "path": folder })
+            })
+            .collect();
+        std::fs::write(data.root.join("spaces.json"), serde_json::to_vec(&spaces).unwrap()).unwrap();
+        data.install_script(
+            "badged",
+            json!({ "contributes": {
+                "views": [{ "id": "board", "title": "Board", "page": "dist/board.html", "opens": ["tab"] }],
+                "projectSections": [
+                    { "id": "pulls", "title": "Pull requests", "all": "board" },
+                    { "id": "issues", "title": "Issues", "all": "board" },
+                    { "id": "dev", "title": "Dev server", "all": "board" },
+                ],
+            } }),
+            &badged(),
+            &[("board", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "props": {}, "children": [] })))],
+            "badged-scope",
+        );
+        Self { data, one, two }
+    }
+
+    /// The window, with the preview on when `preview`.
+    fn open(&self, preview: bool) -> (TestApp, TestAppWindow<Workspace>) {
+        let (one, root) = (self.one.clone(), self.data.root.clone());
+        let (app, mut window) = super::plugin_tests::open_plugins(&self.data, &Default::default(), move |config| {
+            config.project = one;
+            config.projects = Some(root.join("spaces.json"));
+            config.state = Some(root.join("workspace.json"));
+        });
+        // The file remembers the preview from the window before.
+        window.update(|w, window, cx| w.set_preview_views(preview, window, cx));
+        window.draw();
+        let (one, two) = (self.one.clone(), self.two.clone());
+        super::plugin_tests::until(&app, &mut window, "the rows never drew", move |w| {
+            let has = |folder: &std::path::Path| w.sections.rows(folder, "badged:issues").is_some();
+            has(&one) && has(&two)
+        });
+        redraw(&mut window);
+        (app, window)
+    }
+}
+
+/// The preview's badge text is muted but for the warning and the danger tones, which take the theme's colours.
+#[test]
+fn a_rows_badge_text_is_coloured_only_for_warning_and_danger() {
+    use super::{plugin_ui::palette, project_sections::badge_color};
+    use crate::{page::plugin::ui::Tone, theme};
+    assert_eq!(badge_color(Tone::Warning), palette(Tone::Warning).text);
+    assert_eq!(badge_color(Tone::Danger), palette(Tone::Danger).text);
+    for tone in [Tone::Neutral, Tone::Info, Tone::Success, Tone::Merged] {
+        assert_eq!(badge_color(tone), theme::muted_foreground(), "{tone:?}");
+    }
+    assert_ne!(badge_color(Tone::Warning), theme::muted_foreground());
+    assert_ne!(badge_color(Tone::Danger), badge_color(Tone::Warning));
+}
+
+#[test]
+fn with_the_preview_on_a_row_draws_its_badge_text_and_a_hide_button_and_off_it_does_neither() {
+    let rows = Rows::new();
+    {
+        let (_app, window) = rows.open(true);
+        for name in ["pulls-one", "issues-one", "dev-one"] {
+            assert!(spot(&format!("section-badge:{name}")).is_some(), "{name} has no badge text");
+            assert!(spot(&format!("section-hide:{name}")).is_some(), "{name} has no hide button");
+        }
+        // The text sits at the row's end, after the label, and the button over it.
+        let (badge, row) = (spot("section-badge:pulls-one").unwrap(), spot("section-row:pulls-one").unwrap());
+        assert!(badge.right() <= row.right() && badge.left() > row.center().x, "{badge:?} in {row:?}");
+        let hide = spot("section-hide:pulls-one").unwrap();
+        assert!(hide.right() <= row.right() && hide.intersects(&badge), "{hide:?} over {badge:?}");
+        drop(window);
+    }
+    let (_app, window) = rows.open(false);
+    for name in ["pulls-one", "issues-one", "dev-one"] {
+        assert!(spot(&format!("section-row:{name}")).is_some(), "{name} is gone");
+        assert!(spot(&format!("section-badge:{name}")).is_none(), "{name} draws a badge");
+        assert!(spot(&format!("section-hide:{name}")).is_none(), "{name} draws a hide button");
+    }
+    // Rows a project has off give no "Show hidden" row without the preview either.
+    let one = rows.one.clone();
+    let mut window = window;
+    window.update(|w, _, cx| w.set_section_off(&one, "badged:pulls", true, cx));
+    redraw(&mut window);
+    assert!(spot("sections-restore").is_none());
+}
+
+#[test]
+fn hiding_a_row_hides_it_in_that_project_only_and_it_stays_hidden_after_a_restart() {
+    let rows = Rows::new();
+    let hidden = |window: &TestAppWindow<Workspace>, folder: &std::path::Path| {
+        window.read(|w, _| w.own_hidden_sections(folder))
+    };
+    {
+        let (app, mut window) = rows.open(true);
+        assert!(spot("sections-restore").is_none(), "nothing is hidden yet");
+        super::plugin_tests::click_spot(&mut window, "section-hide:pulls-one");
+        super::plugin_tests::until(&app, &mut window, "the row never went", |w| w.sections.rows(&rows.one, "badged:pulls").is_none());
+        redraw(&mut window);
+        assert!(spot("section-row:pulls-one").is_none(), "the hidden row is drawn");
+        assert!(spot("section-row:pulls-two").is_some(), "the other project lost its row");
+        assert!(spot("section-row:issues-one").is_some(), "another row of the project went too");
+        assert_eq!(hidden(&window, &rows.one), ["badged:pulls"]);
+        assert!(hidden(&window, &rows.two).is_empty());
+    }
+    // The file keeps it for that project alone.
+    let (app, mut window) = rows.open(true);
+    assert_eq!(hidden(&window, &rows.one), ["badged:pulls"]);
+    assert!(hidden(&window, &rows.two).is_empty());
+    assert!(spot("section-row:pulls-one").is_none() && spot("section-row:pulls-two").is_some());
+    assert!(spot("sections-restore").is_some(), "the hidden row has no \"Show hidden\"");
+
+    // "Show N hidden" counts and brings them all back.
+    super::plugin_tests::click_spot(&mut window, "section-hide:dev-one");
+    super::plugin_tests::until(&app, &mut window, "the second row never went", |w| w.sections.rows(&rows.one, "badged:dev").is_none());
+    redraw(&mut window);
+    assert_eq!(hidden(&window, &rows.one), ["badged:pulls", "badged:dev"]);
+    assert_eq!(window.read(|w, _| w.own_hidden_sections(&rows.one).len()), 2);
+    super::plugin_tests::click_spot(&mut window, "sections-restore");
+    super::plugin_tests::until(&app, &mut window, "the rows never came back", |w| {
+        w.sections.rows(&rows.one, "badged:pulls").is_some() && w.sections.rows(&rows.one, "badged:dev").is_some()
+    });
+    redraw(&mut window);
+    assert!(hidden(&window, &rows.one).is_empty());
+    assert!(spot("sections-restore").is_none());
+    assert!(spot("section-row:pulls-one").is_some() && spot("section-row:dev-one").is_some());
+}
+
+#[test]
+fn the_restore_row_says_how_many_are_hidden() {
+    let rows = Rows::new();
+    let (app, mut window) = rows.open(true);
+    let one = rows.one.clone();
+    window.update(|w, _, cx| {
+        w.set_section_off(&one, "badged:pulls", true, cx);
+        w.set_section_off(&one, "badged:issues", true, cx);
+    });
+    super::plugin_tests::until(&app, &mut window, "the rows never went", |w| w.sections.rows(&rows.one, "badged:issues").is_none());
+    redraw(&mut window);
+    let text = window.read(|w, _| w.own_hidden_sections(&rows.one).len());
+    assert_eq!(text, 2);
+    assert!(spot("sections-restore").is_some());
+}
+
+/// A second terminal in each project, so each lists more than one.
+fn two_projects_with_terminals(rows: &Rows) -> (TestApp, TestAppWindow<Workspace>) {
+    let (app, mut window) = rows.open(true);
+    let two = rows.two.clone();
+    window.update(|w, window, cx| w.new_terminal(window, cx));
+    window.update(|w, window, cx| w.switch_project(two, window, cx));
+    window.draw();
+    window.update(|w, window, cx| w.new_terminal(window, cx));
+    redraw(&mut window);
+    (app, window)
+}
+
+#[test]
+fn the_terminals_view_lists_the_terminal_tabs_of_the_shown_and_the_parked_project_and_a_click_shows_one() {
+    let rows = Rows::new();
+    let (_app, mut window) = two_projects_with_terminals(&rows);
+    assert_eq!(view(&window), View::Terminals);
+    let (shown, parked): (Vec<usize>, Vec<usize>) = window.read(|w, _| {
+        let of = |folder: &std::path::Path| w.all_terminal_tabs().filter(|(path, _)| *path == folder).map(|(_, tab)| tab.id).collect::<Vec<_>>();
+        (of(&rows.two), of(&rows.one))
+    });
+    assert!(shown.len() >= 1 && parked.len() >= 2, "{shown:?} {parked:?}");
+    assert_eq!(window.read(|w, _| w.config.project.clone()), rows.two);
+    for id in shown.iter().chain(&parked) {
+        assert!(spot(&format!("terminal-row:{id}")).is_some(), "terminal {id} isn't listed");
+    }
+    // They come before the plugin rows of their project.
+    let (terminal, section) = (spot(&format!("terminal-row:{}", parked[0])).unwrap(), spot("section-row:pulls-one").unwrap());
+    assert!(terminal.bottom() <= section.top(), "{terminal:?} {section:?}");
+    // A click on a parked project's terminal shows that project and the tab.
+    super::plugin_tests::click_spot(&mut window, &format!("terminal-row:{}", parked[1]));
+    window.draw();
+    assert_eq!(window.read(|w, _| w.config.project.clone()), rows.one);
+    assert_eq!(active(&window), Terminal(parked[1]));
+}
+
+#[test]
+fn the_chat_view_lists_no_terminals_and_the_preview_off_draws_none_of_the_rows() {
+    let rows = Rows::new();
+    let (_app, mut window) = two_projects_with_terminals(&rows);
+    assert!(spot("terminal-row:0").is_some());
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    for id in 0..8 {
+        assert!(spot(&format!("terminal-row:{id}")).is_none(), "terminal {id} is listed in Chat");
+    }
+    // The plugin rows stay, with their badges.
+    assert!(spot("section-badge:pulls-one").is_some());
+    window.update(|w, window, cx| w.set_preview_views(false, window, cx));
+    redraw(&mut window);
+    for id in 0..8 {
+        assert!(spot(&format!("terminal-row:{id}")).is_none(), "terminal {id} is listed with the preview off");
+    }
+    assert!(spot("section-badge:pulls-one").is_none() && spot("section-hide:pulls-one").is_none());
+}
+
+/// Pointing at a row only paints: the sidebar is drawn once at most, the main column and the title bar not at all.
+#[test]
+fn pointing_at_a_row_draws_the_sidebar_once_at_most_and_nothing_else() {
+    let rows = Rows::new();
+    let (_app, mut window) = rows.open(true);
+    window.draw();
+    let row = spot("section-row:issues-one").unwrap();
+    let away = spot("section-row:pulls-one").unwrap();
+    for at in [row.center(), away.center(), row.center()] {
+        let before = drawn(&window);
+        window.simulate_mouse_move(at);
+        window.draw();
+        let after = drawn(&window);
+        assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0), "the main column or the title bar drew for a hover");
+        assert!(after.2 - before.2 <= 1, "the sidebar drew {} times for a hover", after.2 - before.2);
+    }
+}

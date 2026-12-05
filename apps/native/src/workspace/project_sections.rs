@@ -17,10 +17,12 @@ use gpui::{
 };
 
 use crate::{
+    agents,
     icons::{Icon, icon},
     page::plugin::{SectionIcon, SectionRow, ui::Tone},
     theme, ui,
 };
+use wings_agents::detect::AgentState;
 
 use super::{Active, Workspace, plugin_ui::palette, sidebar::Scale};
 
@@ -211,6 +213,26 @@ pub(super) enum ListItem<'a> {
     Sections(&'a Path, Vec<Group>),
 }
 
+/// A terminal tab as the Terminals view lists it under its project.
+pub(super) struct TerminalRow {
+    id: usize,
+    label: SharedString,
+    state: Option<AgentState>,
+}
+
+/// The colour of a row's badge text in the views preview: warning and danger have theirs, the rest is muted.
+pub(super) fn badge_color(tone: Tone) -> u32 {
+    match tone {
+        Tone::Warning | Tone::Danger => palette(tone).text,
+        _ => theme::muted_foreground(),
+    }
+}
+
+/// Chats are what Chat lists, not a row to hide.
+fn hideable(key: &str) -> bool {
+    key != section_key("claude-chat", "chats")
+}
+
 /// A section as the sidebar draws it.
 pub(super) struct Group {
     key: String,
@@ -285,7 +307,9 @@ impl Workspace {
                 .is_some_and(|&next| self.projects[next].child);
             if let (true, Some(project)) = (last, project) {
                 let groups = self.section_groups(project);
-                if !groups.is_empty() {
+                // With the views preview on, a project with terminals listed or rows hidden has its list to draw even
+                // with no plugin section to show.
+                if !groups.is_empty() || self.has_view_rows(project) {
                     slots.push(ListItem::Sections(project, groups));
                 }
             }
@@ -402,11 +426,155 @@ impl Workspace {
             .pb(px(4.0))
             .pl(px(20.0))
             .children(
+                self.terminal_rows(project, cx)
+                    .into_iter()
+                    .map(|row| self.terminal_row(project, row, cx)),
+            )
+            .children(
                 groups
                     .into_iter()
                     .map(|group| self.section_group(project, group, &hover, cx)),
             )
+            .children(self.restore_row(project, cx))
             .into_any_element()
+    }
+
+    /// The Terminals view of the views preview lists each project's terminal tabs.
+    fn lists_terminals(&self) -> bool {
+        self.prefs.preview_views && self.view() == super::views::View::Terminals
+    }
+
+    /// The sections `project` has turned off for itself and nothing else hid, by key.
+    pub(super) fn own_hidden_sections(&self, project: &Path) -> Vec<String> {
+        if !self.prefs.preview_views {
+            return Vec::new();
+        }
+        self.section_choices(project)
+            .into_iter()
+            .filter(|(_, _, on)| !on)
+            .map(|(key, _, _)| key)
+            .collect()
+    }
+
+    /// Whether the views preview has a row to draw under `project` besides its plugin sections.
+    fn has_view_rows(&self, project: &Path) -> bool {
+        (self.lists_terminals()
+            && self.all_tabs().any(|(path, tabs)| path == project && !tabs.terminals.is_empty()))
+            || !self.own_hidden_sections(project).is_empty()
+    }
+
+    /// What a tab shows of its agents: the one in its focused pane, else whichever needs you most.
+    fn terminal_state(&self, tab: &super::TerminalTab) -> Option<AgentState> {
+        self.agents.get(&tab.focused).map(|agent| agent.state).or_else(|| {
+            agents::roll_up(
+                tab.layout.panes().iter().filter_map(|pane| self.agents.get(pane).map(|agent| agent.state)),
+            )
+        })
+    }
+
+    /// The terminal tabs of `project`, shown or parked, as the Terminals view lists them.
+    pub(super) fn terminal_rows(&self, project: &Path, cx: &mut Context<Self>) -> Vec<TerminalRow> {
+        if !self.lists_terminals() {
+            return Vec::new();
+        }
+        self.all_tabs()
+            .filter(|(path, _)| *path == project)
+            .flat_map(|(_, tabs)| tabs.terminals.iter())
+            .map(|tab| TerminalRow {
+                id: tab.id,
+                label: self.pane_title(tab.focused, cx),
+                state: self.terminal_state(tab),
+            })
+            .collect()
+    }
+
+    fn terminal_row(&self, project: &Path, row: TerminalRow, cx: &mut Context<Self>) -> AnyElement {
+        let scale = Scale::of(cx);
+        let selected = self.config.project == project && self.shown.active == Active::Terminal(row.id);
+        let (text, tone) = match row.state {
+            Some(AgentState::Blocked) => (Some(agents::state_label(AgentState::Blocked)), Tone::Warning),
+            Some(state @ (AgentState::Working | AgentState::Done)) => (Some(agents::state_label(state)), Tone::Neutral),
+            _ => (None, Tone::Neutral),
+        };
+        let (target, id) = (project.to_path_buf(), row.id);
+        div()
+            .id(SharedString::from(format!("terminal-row-{}-{}", project.display(), id)))
+            .children(ui::spot(move || format!("terminal-row:{id}")))
+            .role(Role::Button)
+            .aria_label(match text {
+                Some(text) => format!("{}, {text}", row.label),
+                None => row.label.to_string(),
+            })
+            .aria_selected(selected)
+            .h(scale.px(28.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(ROW_PAD))
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .when(selected, ui::material::row_selected)
+            .hover(|style| crate::ui::material::hovered(style))
+            .focusable()
+            .focus_visible(|style| crate::ui::material::hovered(style))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this.config.project != target {
+                    this.switch_project(target.clone(), window, cx);
+                }
+                this.show(Active::Terminal(id), window, cx);
+            }))
+            .child(icon(Icon::Terminal, 14.0, theme::muted_foreground()))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(scale.px(12.5))
+                    .text_color(rgb(theme::foreground()))
+                    .child(row.label),
+            )
+            .children(text.map(|text| {
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_size(scale.px(11.5))
+                    .text_color(rgb(badge_color(tone)))
+                    .child(text)
+            }))
+            .into_any_element()
+    }
+
+    /// "Show N hidden": the sections the project turned off, back on.
+    fn restore_row(&self, project: &Path, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hidden = self.own_hidden_sections(project);
+        if hidden.is_empty() {
+            return None;
+        }
+        let scale = Scale::of(cx);
+        let target = project.to_path_buf();
+        Some(
+            div()
+                .id(SharedString::from(format!("sections-restore-{}", project.display())))
+                .children(ui::spot(|| "sections-restore".into()))
+                .role(Role::Button)
+                .h(scale.px(26.0))
+                .flex()
+                .items_center()
+                .px(px(ROW_PAD))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .text_size(scale.px(12.0))
+                .text_color(rgb(theme::muted_foreground()))
+                .hover(|style| crate::ui::material::hovered(style).text_color(rgb(theme::foreground())))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    for key in this.own_hidden_sections(&target) {
+                        this.set_section_off(&target, &key, false, cx);
+                    }
+                }))
+                .child(format!("Show {} hidden", hidden.len()))
+                .into_any_element(),
+        )
     }
 
     fn section_group(
@@ -671,6 +839,8 @@ impl Workspace {
             .detail
             .as_deref()
             .and_then(|detail| reference(detail).0.map(str::to_owned));
+        let preview = self.prefs.preview_views;
+        let reference_text = reference.clone();
         let (target, plugin, view, args) = (
             project.to_path_buf(),
             group.plugin.clone(),
@@ -734,20 +904,79 @@ impl Workspace {
                             .text_color(rgb(theme::foreground()))
                             .child(title(&row.label).to_owned()),
                     )
-                    .when_some(reference, |line, reference| {
-                        line.child(
+                    .when(!preview, |line| {
+                        line.children(reference.map(|reference| {
                             div()
                                 .flex_none()
                                 .opacity(0.0)
-                                .group_hover(hover, |style| style.opacity(1.0))
+                                .group_hover(hover.clone(), |style| style.opacity(1.0))
                                 .text_size(scale.px(10.0))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(rgb(theme::muted_foreground()))
-                                .child(reference),
-                        )
-                    }),
+                                .child(reference)
+                        }))
+                    })
+                    .when(preview, |line| line.child(self.row_end(project, group, index, &hover, reference_text, cx))),
             )
             .into_any_element()
+    }
+
+    /// The end of a row in the views preview: its badge text, and in place of it while pointed at a button that hides the
+    /// row's section under this project. The text never wraps, and the label before it gives way first.
+    fn row_end(
+        &self,
+        project: &Path,
+        group: &Group,
+        index: usize,
+        hover: &SharedString,
+        reference: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = Scale::of(cx);
+        let row = &group.rows[index];
+        let value = match &row.badge {
+            Some((text, tone)) => Some((text.clone(), badge_color(*tone))),
+            None => reference.map(|text| (text, theme::muted_foreground())),
+        };
+        let hideable = hideable(&group.key);
+        let name = row.id.clone();
+        let mut end = div().relative().flex_none().h_full().flex().items_center().justify_end();
+        if hideable {
+            end = end.min_w(scale.px(22.0));
+        }
+        let covered = value.is_some() && hideable;
+        end.children(value.map(|(text, color)| {
+            div()
+                .whitespace_nowrap()
+                .text_size(scale.px(11.5))
+                .text_color(rgb(color))
+                .children(ui::spot({
+                    let name = name.clone();
+                    move || format!("section-badge:{name}")
+                }))
+                .when(covered, |value| value.group_hover(hover.clone(), |style| style.opacity(0.0)))
+                .child(text)
+        }))
+        .children(hideable.then(|| {
+            let (target, key) = (project.to_path_buf(), group.key.clone());
+            let id = SharedString::from(format!("section-hide-{}-{}-{name}", project.display(), group.key));
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .opacity(0.0)
+                .group_hover(hover.clone(), |style| style.opacity(1.0))
+                .children(ui::spot(move || format!("section-hide:{name}")))
+                .child(
+                    ui::icon_button(id, Icon::EyeOff, format!("Hide {} in this project", group.title), ui::ButtonSize::Xs).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.set_section_off(&target, &key, true, cx)),
+                    ),
+                )
+        }))
+        .into_any_element()
     }
 
     /// Opens the view a row names as a tab of `project`, showing that project first. `new_tab` opens another tab even
