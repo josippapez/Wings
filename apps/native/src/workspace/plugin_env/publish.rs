@@ -82,19 +82,9 @@ impl Workspace {
     /// Every pane of every project, shown or not, with its project's folder, by pane id. Not one still waiting for its
     /// project to be shown to start (`start_waiting`), which has no terminal yet.
     pub(in crate::workspace) fn pane_projects(&self) -> Vec<(usize, &std::path::Path)> {
-        let shown = self.terminals.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.terminals.iter().map(move |tab| (path, tab)));
-        let mut panes: Vec<_> = shown
-            .chain(parked)
-            .flat_map(|(path, tab)| {
-                tab.layout
-                    .panes()
-                    .into_iter()
-                    .map(move |pane| (pane, path.as_path()))
-            })
+        let mut panes: Vec<_> = self
+            .all_terminal_tabs()
+            .flat_map(|(path, tab)| tab.layout.panes().into_iter().map(move |pane| (pane, path)))
             .chain(self.page_terminal_projects())
             .filter(|(pane, _)| self.panes.contains_key(pane))
             .collect();
@@ -104,10 +94,10 @@ impl Workspace {
 
     /// The pane that has focus: the focused one of the tab on screen.
     fn focused_pane_of_tab(&self) -> Option<usize> {
-        let Active::Terminal(id) = self.active else {
+        let Active::Terminal(id) = self.shown.active else {
             return None;
         };
-        self.terminals
+        self.shown.terminals
             .iter()
             .find(|tab| tab.id == id)
             .map(|tab| tab.focused)
@@ -116,10 +106,10 @@ impl Workspace {
     /// Where the tab on screen works when it is a plugin page opened in a folder (`cwd` in its args), as a Claude chat
     /// tab: no pane is focused then, so plugins that follow the focused pane follow this.
     pub(in crate::workspace) fn page_tab_folder(&self) -> Option<&str> {
-        let Active::Plugin(id) = self.active else {
+        let Active::Plugin(id) = self.shown.active else {
             return None;
         };
-        let tab = self.plugin_tabs.iter().find(|tab| tab.id == id)?;
+        let tab = self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?;
         tab.args.as_ref()?.get("cwd")?.as_str().filter(|cwd| !cwd.is_empty())
     }
 

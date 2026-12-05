@@ -35,7 +35,7 @@ pub(super) enum Ended {
 impl Workspace {
     /// A terminal tab's panes in reading order, and the one with focus.
     pub fn panes(&self, tab: usize) -> Option<(Vec<usize>, usize)> {
-        let tab = self.terminals.iter().find(|t| t.id == tab)?;
+        let tab = self.shown.terminals.iter().find(|t| t.id == tab)?;
         Some((tab.layout.panes(), tab.focused))
     }
 
@@ -270,7 +270,7 @@ impl Workspace {
             let workspace = cx.entity();
             cx.defer(move |cx| {
                 cx.with_window(workspace.entity_id(), |window, cx| {
-                    workspace.update(cx, |this, cx| this.show(this.active, window, cx))
+                    workspace.update(cx, |this, cx| this.show(this.shown.active, window, cx))
                 });
             });
         }
@@ -471,17 +471,17 @@ impl Workspace {
 
     /// Opens a shell beside the focused pane: to the right for a row, below for a column.
     pub fn split(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
-        let Active::Terminal(tab) = self.active else {
+        let Active::Terminal(tab) = self.shown.active else {
             return;
         };
         let pane = self.open_pane(None, None, cx);
-        if let Some(tab) = self.terminals.iter_mut().find(|t| t.id == tab) {
+        if let Some(tab) = self.shown.terminals.iter_mut().find(|t| t.id == tab) {
             tab.layout.split(tab.focused, dir, pane);
             tab.focused = pane;
             tab.zoomed = None;
         }
         self.begin_pane_enter(&[(pane, 0.0)], cx);
-        self.show(self.active, window, cx);
+        self.show(self.shown.active, window, cx);
     }
 
     /// Ends the pane's shell. The pane before it takes focus, and the tab closes with its last pane.
@@ -490,6 +490,7 @@ impl Workspace {
             return;
         }
         let Some(index) = self
+            .shown
             .terminals
             .iter()
             .position(|tab| tab.layout.panes().contains(&pane))
@@ -500,12 +501,12 @@ impl Workspace {
         let older = self.on_older_server(pane, cx);
         self.panes.remove(&pane);
         self.end_pane_enter(pane);
-        let tab = &mut self.terminals[index];
+        let tab = &mut self.shown.terminals[index];
         if tab.take_out(pane) {
-            if self.active == Active::Terminal(tab.id) {
+            if self.shown.active == Active::Terminal(tab.id) {
                 let rest = self.others_resized(pane);
                 self.begin_pane_enter(&rest, cx);
-                self.show(self.active, window, cx);
+                self.show(self.shown.active, window, cx);
             }
         } else {
             self.close_tab(index, window, cx);
@@ -527,6 +528,7 @@ impl Workspace {
             return;
         };
         let Some(index) = parked
+            .tabs
             .terminals
             .iter()
             .position(|tab| tab.layout.panes().contains(&pane))
@@ -534,17 +536,11 @@ impl Workspace {
             return;
         };
         self.panes.remove(&pane);
-        if !parked.terminals[index].take_out(pane) {
-            let closed = parked.terminals.remove(index);
-            if parked.active == Active::Terminal(closed.id) {
-                let strip: Vec<Active> = parked
-                    .terminals
-                    .iter()
-                    .map(|tab| Active::Terminal(tab.id))
-                    .chain(parked.plugin_tabs.iter().map(|tab| Active::Plugin(tab.id)))
-                    .chain(parked.project_page.is_some().then_some(Active::Project))
-                    .collect();
-                parked.active = strip
+        if !parked.tabs.terminals[index].take_out(pane) {
+            let closed = parked.tabs.terminals.remove(index);
+            if parked.tabs.active == Active::Terminal(closed.id) {
+                let strip = parked.tabs.strip(false);
+                parked.tabs.active = strip
                     .get(index)
                     .or_else(|| index.checked_sub(1).and_then(|left| strip.get(left)))
                     .copied()
@@ -562,6 +558,7 @@ impl Workspace {
     pub(super) fn focus_pane(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut unzoomed = false;
         if let Some(tab) = self
+            .shown
             .terminals
             .iter_mut()
             .find(|tab| tab.layout.panes().contains(&pane))
@@ -575,13 +572,14 @@ impl Workspace {
         if unzoomed {
             self.begin_unzoom_enter(pane, cx);
         }
-        self.show(self.active, window, cx);
+        self.show(self.shown.active, window, cx);
     }
 
     /// Fills the tab with the pane, or brings the others back if it already does.
     pub fn toggle_zoom(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mut zoomed = false;
         if let Some(tab) = self
+            .shown
             .terminals
             .iter_mut()
             .find(|tab| tab.layout.panes().contains(&pane))
@@ -596,7 +594,7 @@ impl Workspace {
         } else {
             self.begin_unzoom_enter(pane, cx);
         }
-        self.show(self.active, window, cx);
+        self.show(self.shown.active, window, cx);
     }
 
     pub(super) fn focus_toward(
@@ -605,7 +603,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Active::Terminal(tab) = self.active else {
+        let Active::Terminal(tab) = self.shown.active else {
             return;
         };
         let area = self
@@ -613,6 +611,7 @@ impl Workspace {
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(1000.0), px(600.0))));
         // A zoomed pane has no neighbours on screen, as in the desktop app.
         let next = self
+            .shown
             .terminals
             .iter()
             .find(|t| t.id == tab && t.zoomed.is_none())
@@ -626,7 +625,7 @@ impl Workspace {
     }
 
     pub(super) fn focused_pane(&self) -> Option<usize> {
-        match self.active {
+        match self.shown.active {
             Active::Terminal(tab) => self.panes(tab).map(|(_, focused)| focused),
             Active::Plugin(_) | Active::Project | Active::Issues => None,
         }
@@ -636,7 +635,7 @@ impl Workspace {
         let Some(area) = self.area else {
             return;
         };
-        let split = self.terminals.iter().find(|t| t.id == tab).and_then(|t| {
+        let split = self.shown.terminals.iter().find(|t| t.id == tab).and_then(|t| {
             t.layout
                 .place(area, &self.floating_in(&t.layout))
                 .splits
@@ -664,7 +663,7 @@ impl Workspace {
             Dir::Row => (position.x - b.left()) / b.size.width,
             Dir::Column => (position.y - b.top()) / b.size.height,
         };
-        if let Some(tab) = self.terminals.iter_mut().find(|t| t.id == drag.tab) {
+        if let Some(tab) = self.shown.terminals.iter_mut().find(|t| t.id == drag.tab) {
             tab.layout.set_ratio(&drag.path, ratio);
             cx.notify_workspace();
         }

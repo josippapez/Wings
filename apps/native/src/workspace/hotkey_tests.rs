@@ -112,7 +112,7 @@ fn a_recorded_shortcut_replaces_the_old_one_and_comes_back_next_launch() {
 #[test]
 fn recording_takes_the_apps_own_chords_escape_cancels_and_backspace_puts_the_default_back() {
     let (_app, mut window, _, _) = open_held(None);
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.update(|w, window, cx| {
         w.open_settings(window, cx);
         w.record_global_hotkey(cx);
@@ -120,7 +120,7 @@ fn recording_takes_the_apps_own_chords_escape_cancels_and_backspace_puts_the_def
     // Cmd-T opens a tab, except while it is being recorded.
     press(&mut window, "t");
     window.read(|w, _| {
-        assert_eq!(w.terminals.len(), tabs);
+        assert_eq!(w.shown.terminals.len(), tabs);
         assert!(w.prefs.global_hotkey.accelerator.ends_with("+KeyT"));
     });
     window.update(|w, _, cx| w.record_global_hotkey(cx));

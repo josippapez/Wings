@@ -12,8 +12,8 @@ impl Workspace {
     /// Moves a tab `plugin` just opened, the last of the plugin tabs and not one of `before`, to right after the tab whose
     /// page runs in `frame`. A tab that was open already stays where it is.
     pub(super) fn place_after(&mut self, plugin: &str, frame: u64, before: &[usize], cx: &mut Context<Self>) {
-        let new = self.plugin_tabs.last().filter(|tab| !before.contains(&tab.id)).map(|tab| tab.id);
-        let opener = self.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame));
+        let new = self.shown.plugin_tabs.last().filter(|tab| !before.contains(&tab.id)).map(|tab| tab.id);
+        let opener = self.shown.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame));
         if let (Some(new), Some(opener)) = (new, opener) {
             self.move_tab_to(Active::Plugin(new), opener + 1, cx);
         }
@@ -21,18 +21,11 @@ impl Workspace {
 
     /// Shows the tab that holds `state`, in its project, as a click on it would.
     pub(super) fn show_tab_of(&mut self, state: &FrameState, window: &mut Window, cx: &mut Context<Self>) {
-        let here = self.plugin_tabs.iter().find(|tab| tab.state.same(state)).map(|tab| tab.id);
-        let parked = || {
-            self.parked.iter().find_map(|(path, parked)| parked.plugin_tabs.iter().find(|tab| tab.state.same(state)).map(|tab| (path.clone(), tab.id)))
-        };
-        let id = match here {
-            Some(id) => id,
-            None => {
-                let Some((project, id)) = parked() else { return };
-                self.switch_project(project, window, cx);
-                id
-            }
-        };
+        let found = self.all_plugin_tabs().find(|(_, tab)| tab.state.same(state)).map(|(path, tab)| (path.to_path_buf(), tab.id));
+        let Some((project, id)) = found else { return };
+        if project != self.config.project {
+            self.switch_project(project, window, cx);
+        }
         self.show(Active::Plugin(id), window, cx);
         cx.notify_workspace();
     }
@@ -83,11 +76,11 @@ mod tests {
             assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
             assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 2 })), window, cx));
         });
-        until(&app, &mut window, "the first tab's page didn't open a tab", |w| w.plugin_tabs.len() == 3);
-        let order = |w: &Workspace| -> Vec<Value> { w.plugin_tabs.iter().map(|tab| tab.args.as_ref().map_or(Value::Null, |args| args["n"].clone())).collect() };
+        until(&app, &mut window, "the first tab's page didn't open a tab", |w| w.shown.plugin_tabs.len() == 3);
+        let order = |w: &Workspace| -> Vec<Value> { w.shown.plugin_tabs.iter().map(|tab| tab.args.as_ref().map_or(Value::Null, |args| args["n"].clone())).collect() };
         // Next to the tab that asked, not at the end of the strip.
         assert_eq!(window.read(|w, _| order(w)), [json!(1), json!(3), json!(2)]);
-        until(&app, &mut window, "the third tab's page didn't bring the first tab to the front", |w| w.active == Active::Plugin(w.plugin_tabs[0].id));
+        until(&app, &mut window, "the third tab's page didn't bring the first tab to the front", |w| w.shown.active == Active::Plugin(w.shown.plugin_tabs[0].id));
     }
 
     /// A chat page that hands its session to a terminal as it starts, in its second tab only.
@@ -110,16 +103,16 @@ mod tests {
         let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
         data.install_script("chatty", json!({ "permissions": { "panes": [] }, "contributes": { "views": views } }), &fake::idle("main"), &[("chat", &handing_over())], "chatty-scope");
         let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.project = project.clone());
-        let terminals = window.read(|w, _| w.terminals.len());
+        let terminals = window.read(|w, _| w.shown.terminals.len());
         window.update(|w, window, cx| {
             assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
             assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 2 })), window, cx));
         });
-        until(&app, &mut window, "the page's tab didn't give way to a terminal", |w| w.plugin_tabs.len() == 1);
+        until(&app, &mut window, "the page's tab didn't give way to a terminal", |w| w.shown.plugin_tabs.len() == 1);
         window.read(|w, _| {
-            assert_eq!(w.plugin_tabs[0].args, Some(json!({ "n": 1 })));
-            assert_eq!(w.terminals.len(), terminals + 1);
-            assert_eq!(w.active, Active::Terminal(w.terminals.last().unwrap().id));
+            assert_eq!(w.shown.plugin_tabs[0].args, Some(json!({ "n": 1 })));
+            assert_eq!(w.shown.terminals.len(), terminals + 1);
+            assert_eq!(w.shown.active, Active::Terminal(w.shown.terminals.last().unwrap().id));
         });
     }
 
@@ -163,11 +156,11 @@ mod tests {
         let (dir, shown, other, (app, mut window)) = two_projects(&data, "openView", &fake::idle("page"), |other| {
             json!({ "id": "chat", "as": "tab", "args": { "n": 1 }, "newTab": true, "projectId": other })
         });
-        let (active, terminals) = window.read(|w, _| (w.active, w.terminals.len()));
-        until(&app, &mut window, "the tab never opened", |w| w.parked.get(other.as_path()).is_some_and(|parked| parked.plugin_tabs.len() == 1));
+        let (active, terminals) = window.read(|w, _| (w.shown.active, w.shown.terminals.len()));
+        until(&app, &mut window, "the tab never opened", |w| w.parked.get(other.as_path()).is_some_and(|parked| parked.tabs.plugin_tabs.len() == 1));
         window.read(|w, _| {
             assert_eq!(w.project(), shown);
-            assert_eq!((w.active, w.terminals.len(), w.plugin_tabs.len()), (active, terminals, 0));
+            assert_eq!((w.shown.active, w.shown.terminals.len(), w.shown.plugin_tabs.len()), (active, terminals, 0));
         });
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -241,12 +234,40 @@ mod tests {
         let (dir, shown, other, (app, mut window)) = two_projects(&data, "openPane", &fake::idle("page"), |other| {
             json!({ "command": null, "args": [], "cwd": other, "placement": "tab", "background": true })
         });
-        let (active, terminals) = window.read(|w, _| (w.active, w.terminals.len()));
-        until(&app, &mut window, "the terminal never opened", |w| w.parked.get(other.as_path()).is_some_and(|parked| !parked.terminals.is_empty()));
+        let (active, terminals) = window.read(|w, _| (w.shown.active, w.shown.terminals.len()));
+        until(&app, &mut window, "the terminal never opened", |w| w.parked.get(other.as_path()).is_some_and(|parked| !parked.tabs.terminals.is_empty()));
         window.read(|w, _| {
             assert_eq!(w.project(), shown);
-            assert_eq!((w.active, w.terminals.len()), (active, terminals));
+            assert_eq!((w.shown.active, w.shown.terminals.len()), (active, terminals));
         });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Turning a plugin off while its page is the front tab of a project that isn't on screen: coming back shows that
+    /// project's first terminal.
+    #[test]
+    fn turning_a_plugin_off_gives_a_hidden_project_whose_front_tab_it_was_its_first_terminal() {
+        let data = Data::temp();
+        let (dir, shown, other, (app, mut window)) = two_projects(&data, "openView", &fake::idle("page"), |other| {
+            json!({ "id": "chat", "as": "tab", "args": { "n": 1 }, "newTab": true, "projectId": other })
+        });
+        until(&app, &mut window, "the tab never opened", |w| w.parked.get(other.as_path()).is_some_and(|parked| parked.tabs.plugin_tabs.len() == 1));
+        // Enter the project, make the page its front tab, and leave it with a terminal behind.
+        window.update(|w, window, cx| w.switch_project(other.clone(), window, cx));
+        let first = window.update(|w, window, cx| {
+            if w.shown.terminals.is_empty() {
+                w.new_terminal(window, cx);
+            }
+            let page = w.shown.plugin_tabs[0].id;
+            w.show(Active::Plugin(page), window, cx);
+            w.shown.terminals[0].id
+        });
+        window.update(|w, window, cx| w.switch_project(shown.clone(), window, cx));
+        window.read(|w, _| assert!(w.parked.get(other.as_path()).is_some_and(|parked| matches!(parked.tabs.active, Active::Plugin(_)))));
+        window.update(|w, window, cx| w.set_plugin_enabled("chatty", false, None, window, cx).unwrap());
+        window.read(|w, _| assert!(w.parked.get(other.as_path()).is_some_and(|parked| parked.tabs.plugin_tabs.is_empty())));
+        window.update(|w, window, cx| w.switch_project(other.clone(), window, cx));
+        window.read(|w, _| assert_eq!(w.shown.active, Active::Terminal(first)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

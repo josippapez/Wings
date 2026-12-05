@@ -142,8 +142,8 @@ fn terminal_opens_a_page_in_the_home_folder_listed_under_the_nav() {
 fn going_to_a_pane_of_the_active_tab_puts_the_one_off_terminal_away() {
     let (_app, mut window) = open();
     let (project, pane) = window.read(|w, _| {
-        let Active::Terminal(id) = w.active else { panic!("a terminal tab is shown") };
-        (w.config.project.clone(), w.terminals.iter().find(|tab| tab.id == id).unwrap().focused)
+        let Active::Terminal(id) = w.shown.active else { panic!("a terminal tab is shown") };
+        (w.config.project.clone(), w.shown.terminals.iter().find(|tab| tab.id == id).unwrap().focused)
     });
     click(&mut window, nav_row(1));
     assert_eq!(loose(&window), [(0, Place::Full)]);
@@ -157,7 +157,7 @@ fn going_to_a_pane_of_the_active_tab_puts_the_one_off_terminal_away() {
 #[test]
 fn clicking_a_notification_goes_to_the_pane_it_came_from() {
     let (_app, mut window) = open();
-    let (first_tab, first_pane) = window.read(|w, _| (w.terminals[0].id, w.terminals[0].focused));
+    let (first_tab, first_pane) = window.read(|w, _| (w.shown.terminals[0].id, w.shown.terminals[0].focused));
     press(&mut window, "t");
     let notify = |window: &mut TestAppWindow<Workspace>, tag: &str, pane: Option<String>| {
         let notification = gpui::SystemNotification {
@@ -177,7 +177,7 @@ fn clicking_a_notification_goes_to_the_pane_it_came_from() {
     notify(&mut window, "first", Some(first_pane.to_string()));
     notify(&mut window, "none", None);
     notify(&mut window, "closed", Some("999999".into()));
-    let shown = |window: &TestAppWindow<Workspace>| window.read(|w, _| w.active);
+    let shown = |window: &TestAppWindow<Workspace>| window.read(|w, _| w.shown.active);
     let second = shown(&window);
     assert_ne!(second, Active::Terminal(first_tab));
 
@@ -371,7 +371,7 @@ fn the_tabs_panes_stop_painting_under_a_terminal_page_and_keep_their_shells_and_
     // Going back to the tab, as clicking it does, paints it again: the same shell at the same size.
     window.update(|w, window, cx| {
         w.leave_loose(cx);
-        w.show(w.active, window, cx);
+        w.show(w.shown.active, window, cx);
     });
     assert!(
         loose(&window)

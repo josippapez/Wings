@@ -62,23 +62,23 @@ impl Workspace {
 
     /// The Chat view has no tab to show: the window shows what to open first.
     pub(super) fn chat_blank(&self) -> bool {
-        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.active)
+        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.shown.active)
     }
 
     fn slot(&self, view: View) -> Option<Active> {
         match view {
-            View::Chat => self.chat_tab,
-            View::Terminals => self.terminals_tab,
+            View::Chat => self.shown.chat_tab,
+            View::Terminals => self.shown.terminals_tab,
         }
     }
 
     /// The tab on screen is the one its view last showed.
     pub(super) fn remember_tab(&mut self) {
         let view = self.view();
-        if self.view_tabs(view).contains(&self.active) {
+        if self.view_tabs(view).contains(&self.shown.active) {
             match view {
-                View::Chat => self.chat_tab = Some(self.active),
-                View::Terminals => self.terminals_tab = Some(self.active),
+                View::Chat => self.shown.chat_tab = Some(self.shown.active),
+                View::Terminals => self.shown.terminals_tab = Some(self.shown.active),
             }
         }
     }
@@ -102,7 +102,7 @@ impl Workspace {
         match (tab, view) {
             (Some(tab), _) => self.show(tab, window, cx),
             (None, View::Chat) => self.show_blank(window, cx),
-            (None, View::Terminals) if self.issues_open => self.show(Active::Issues, window, cx),
+            (None, View::Terminals) if self.shown.issues_open => self.show(Active::Issues, window, cx),
             (None, View::Terminals) => self.new_terminal(window, cx),
         }
     }
@@ -133,7 +133,7 @@ impl Workspace {
     /// Chat with no page open: no tab is on screen. Issues, not open then, stands for it, as with the welcome.
     pub(super) fn show_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.begin_fade(cx);
-        self.active = Active::Issues;
+        self.shown.active = Active::Issues;
         self.leave_loose(cx);
         self.sync_plugin_visibility(cx);
         self.sync_pane_visibility(cx);
@@ -210,9 +210,10 @@ impl Workspace {
 
     /// `tab` as the file keeps it, by its place among the project's tabs.
     pub(super) fn tab_ref(&self, tab: Option<Active>) -> Option<SavedTabRef> {
-        Some(match tab? {
-            Active::Terminal(id) => SavedTabRef::Terminal(self.terminals.iter().position(|t| t.id == id)?),
-            Active::Plugin(id) => SavedTabRef::Plugin(self.plugin_tabs.iter().position(|t| t.id == id)?),
+        let tab = tab?;
+        Some(match tab {
+            Active::Terminal(_) => SavedTabRef::Terminal(self.shown.index_of(tab)?),
+            Active::Plugin(_) => SavedTabRef::Plugin(self.shown.index_of(tab)?),
             Active::Project => SavedTabRef::Project,
             Active::Issues => SavedTabRef::Issues,
         })
@@ -221,7 +222,7 @@ impl Workspace {
     /// The tab a saved place stands for once the project's tabs are open. `pages` is the id each saved plugin page got.
     pub(super) fn tab_from_ref(&self, saved: Option<SavedTabRef>, pages: &[Option<usize>]) -> Option<Active> {
         Some(match saved? {
-            SavedTabRef::Terminal(at) => Active::Terminal(self.terminals.get(at)?.id),
+            SavedTabRef::Terminal(at) => Active::Terminal(self.shown.terminals.get(at)?.id),
             SavedTabRef::Plugin(at) => Active::Plugin((*pages.get(at)?)?),
             SavedTabRef::Project => Active::Project,
             SavedTabRef::Issues => Active::Issues,
@@ -231,8 +232,8 @@ impl Workspace {
     /// The tabs for the file: what each view last showed. The view in front shows the tab on screen.
     pub(super) fn saved_tabs(&self) -> (Option<SavedTabRef>, Option<SavedTabRef>) {
         let shown = |view: View| {
-            if self.view() == view && self.view_tabs(view).contains(&self.active) {
-                Some(self.active)
+            if self.view() == view && self.view_tabs(view).contains(&self.shown.active) {
+                Some(self.shown.active)
             } else {
                 self.slot(view)
             }
@@ -262,7 +263,7 @@ impl Workspace {
     /// Chat with every page closed.
     pub fn shot_chat_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_preview_views(true, window, cx);
-        self.issues_open = false;
+        self.shown.issues_open = false;
         self.set_view(View::Chat, None, window, cx);
     }
 }

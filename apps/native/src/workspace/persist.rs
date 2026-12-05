@@ -4,7 +4,7 @@ use gpui::{App, Context, Window};
 
 use crate::{
     layout::{Dir, Layout},
-    saved::{self, SavedDir, SavedLayout, SavedPluginTab, SavedProject, SavedTab},
+    saved::{self, SavedDir, SavedLayout, SavedProject, SavedTab},
     terminal_view::{
         CURSOR_STYLES, DEFAULT_FONT_FAMILY, INACTIVE_CURSORS, OPTION_AS_META, font_size, look,
     },
@@ -72,7 +72,7 @@ impl Workspace {
     ) {
         for tab in &project.tabs {
             let tab = self.restore_tab(tab, None, cx);
-            self.terminals.push(tab);
+            self.shown.terminals.push(tab);
         }
         self.restore_pages(&project, None, window, cx);
     }
@@ -148,14 +148,14 @@ impl Workspace {
         };
         let terminal = project
             .active
-            .and_then(|index| self.terminals.get(index))
+            .and_then(|index| self.shown.terminals.get(index))
             .map(|tab| Active::Terminal(tab.id));
         let plugin = project
             .active_plugin
             .and_then(|index| restored.get(index).copied().flatten())
             .map(Active::Plugin);
-        self.chat_tab = self.tab_from_ref(project.chat_tab, &restored);
-        self.terminals_tab = self.tab_from_ref(project.terminals_tab, &restored);
+        self.shown.chat_tab = self.tab_from_ref(project.chat_tab, &restored);
+        self.shown.terminals_tab = self.tab_from_ref(project.terminals_tab, &restored);
         self.show_view_tab(terminal.or(plugin), window, cx);
     }
 
@@ -283,6 +283,7 @@ impl Workspace {
         let (chat_tab, terminals_tab) = self.saved_tabs();
         let project = SavedProject {
             tabs: self
+                .shown
                 .terminals
                 .iter()
                 .map(|tab| {
@@ -296,25 +297,22 @@ impl Workspace {
                 })
                 .collect(),
             active: self
+                .shown
                 .terminals
                 .iter()
-                .position(|tab| self.active == Active::Terminal(tab.id)),
+                .position(|tab| self.shown.active == Active::Terminal(tab.id)),
             plugin_tabs: self
+                .shown
                 .plugin_tabs
                 .iter()
-                .map(|tab| SavedPluginTab {
-                    plugin: tab.plugin.clone(),
-                    view: tab.view.clone(),
-                    args: tab.args.clone(),
-                    state: Some(tab.state.value()).filter(|value| !value.is_null()),
-                    key: Some(tab.state.key()),
-                })
+                .map(|tab| tab.saved())
                 .collect(),
             active_plugin: self
+                .shown
                 .plugin_tabs
                 .iter()
-                .position(|tab| self.active == Active::Plugin(tab.id)),
-            issues_closed: !self.issues_open,
+                .position(|tab| self.shown.active == Active::Plugin(tab.id)),
+            issues_closed: !self.shown.issues_open,
             right: Some(self.right.to_saved()),
             chat_tab,
             terminals_tab,

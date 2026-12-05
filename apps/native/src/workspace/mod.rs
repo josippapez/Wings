@@ -69,6 +69,7 @@ mod plugins;
 mod project;
 mod project_page;
 mod project_sections;
+mod project_tabs;
 mod quick;
 mod rank;
 mod right_edge;
@@ -100,7 +101,7 @@ mod worktree_setup;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use gpui::{
-    AnyElement, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent,
     MouseUpEvent, NavigationDirection, Pixels, ScrollHandle, SharedString, StyleRefinement,
     Subscription, Task, Window, canvas, deferred, div, prelude::*, px, rgb, rgba,
 };
@@ -192,16 +193,9 @@ impl TerminalTab {
 
 /// What a project that isn't shown keeps: its tabs, with their shells and plugin pages still running.
 struct Parked {
-    terminals: Vec<TerminalTab>,
-    plugin_tabs: Vec<plugins::PluginTab>,
-    project_page: Option<Entity<project_page::ProjectPage>>,
-    issues_open: bool,
-    active: Active,
+    tabs: project_tabs::ProjectTabs,
     /// The right sidebar's pages, when the project kept any, for when it comes back.
     right: Option<right_stack::Stack>,
-    /// The tab each view last showed in it (`views`).
-    chat_tab: Option<Active>,
-    terminals_tab: Option<Active>,
     /// Restored at launch without being shown (`restore_hidden`): what it restores when it's first shown.
     waiting: Option<persist::Waiting>,
 }
@@ -225,9 +219,8 @@ pub enum Active {
 }
 
 pub struct Workspace {
-    terminals: Vec<TerminalTab>,
-    /// The plugin pages open in the shown project, after the terminals in the tab strip.
-    plugin_tabs: Vec<plugins::PluginTab>,
+    /// The shown project's tabs, the front one and the tab each view last showed in it.
+    shown: project_tabs::ProjectTabs,
     /// The desktop's plugins that have a native build, each with its main running.
     plugins: Vec<Installed>,
     /// What the plugins ask of the window, and what it tells them.
@@ -238,10 +231,6 @@ pub struct Workspace {
     sections: project_sections::Sections,
     /// Where the project pages are kept, if the desktop's data folder is known.
     project_info: Option<project_page::InfoStore>,
-    /// The shown project's page, once opened: a tab after the plugin pages that stays until it is closed.
-    project_page: Option<Entity<project_page::ProjectPage>>,
-    /// The Issues tab is in the strip. Closing it hides it; opening Issues again brings it back.
-    issues_open: bool,
     project_page_focus: FocusHandle,
     /// The badge whose card is open.
     badge_card: Option<plugin_ui::BadgeCard>,
@@ -272,11 +261,8 @@ pub struct Workspace {
     tab_drags: tab_drag::TabDrags,
     /// The inputs that change the tab strip's available width.
     tab_layout: Option<(Pixels, bool, Option<f32>, bool, usize)>,
-    active: Active,
-    /// The Chat or Terminals view the window is in (`views`), and the tab each last showed in the shown project.
+    /// The Chat or Terminals view the window is in (`views`).
     view: views::View,
-    chat_tab: Option<Active>,
-    terminals_tab: Option<Active>,
     config: Config,
     window_bounds: Option<saved::SavedWindowBounds>,
     /// Where the active tab's panes go, measured every frame.
@@ -483,8 +469,15 @@ impl Workspace {
             summaries::start(ai.clone(), sessions.clone());
         }
         let mut this = Self {
-            terminals: Vec::new(),
-            plugin_tabs: Vec::new(),
+            shown: project_tabs::ProjectTabs {
+                terminals: Vec::new(),
+                plugin_tabs: Vec::new(),
+                project_page: None,
+                issues_open: true,
+                active: Active::Issues,
+                chat_tab: None,
+                terminals_tab: None,
+            },
             plugins: Vec::new(),
             plugin_env,
             plugin_ui: Default::default(),
@@ -493,7 +486,6 @@ impl Workspace {
                 .project_info
                 .as_deref()
                 .map(project_page::InfoStore::open),
-            project_page: None,
             project_page_focus: cx.focus_handle().tab_stop(true),
             badge_card: None,
             transcript_plugins: Vec::new(),
@@ -513,11 +505,7 @@ impl Workspace {
             tab_drags: Default::default(),
             tab_layout: None,
             aside: false,
-            active: Active::Issues,
             view: Default::default(),
-            chat_tab: None,
-            terminals_tab: None,
-            issues_open: true,
             config,
             window_bounds: None,
             area: None,
@@ -830,10 +818,10 @@ impl Workspace {
     /// The page of the plugin tab whose tab itself has the keyboard, as it does once the tab opens. The page isn't on
     /// the keyboard's way then, so its shortcuts and font keys come here; with the keyboard in the page it takes them.
     fn page_on_tab(&self, window: &Window) -> Option<Entity<PageView>> {
-        let Active::Plugin(id) = self.active else {
+        let Active::Plugin(id) = self.shown.active else {
             return None;
         };
-        let tab = self.plugin_tabs.iter().find(|tab| tab.id == id)?;
+        let tab = self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?;
         tab.focus.is_focused(window).then(|| tab.page.clone())
     }
 
@@ -844,10 +832,10 @@ impl Workspace {
         // A key from the page's own web page is the page's to take even when Wings' focus was left elsewhere, as on a
         // browser tab since closed.
         let from_page = crate::web::take_key_from();
-        let Active::Plugin(id) = self.active else {
+        let Active::Plugin(id) = self.shown.active else {
             return false;
         };
-        let Some(tab) = self.plugin_tabs.iter().find(|tab| tab.id == id) else {
+        let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == id) else {
             return false;
         };
         let page = tab.page.read(cx);
@@ -874,45 +862,28 @@ impl Workspace {
             return self.title_bar(Vec::new(), window, cx);
         }
         let highlight = self.tab_highlight(window, cx);
-        let mut named: Vec<(Active, SharedString)> = self
-            .terminals
-            .iter()
-            .map(|tab| (Active::Terminal(tab.id), self.label(tab.id, cx)))
-            .chain(self.plugin_tabs.iter().map(|tab| (Active::Plugin(tab.id), tab.label())))
-            .collect();
-        if self.project_page.is_some() {
-            named.push((Active::Project, "Project page".into()));
-        }
-        if self.issues_open && !self.has_tasks_board() {
-            named.push((Active::Issues, "Issues".into()));
-        }
+        // With the Issues plugin's own board, that is the Issues tab, among the plugin pages.
+        let strip = self.shown.strip(!self.has_tasks_board());
+        let mut named: Vec<(Active, SharedString)> = strip.iter().map(|&tab| (tab, self.strip_label(tab, cx))).collect();
         if self.welcome {
             named.clear();
         }
         self.track_tabs(named, cx);
-        let mut tabs: Vec<(Active, AnyElement)> = self
-            .terminals
-            .iter()
-            .map(|tab| {
-                let active = Active::Terminal(tab.id);
-                let shown = self.tab(active, self.label(tab.id, cx), self.tab_state(tab.id), &tab.focus, cx);
-                (active, self.tab_in(active, shown, cx))
+        let mut tabs: Vec<(Active, AnyElement)> = strip
+            .into_iter()
+            .filter_map(|active| {
+                let (state, focus) = match active {
+                    Active::Terminal(id) => {
+                        (self.tab_state(id), &self.shown.terminals.iter().find(|tab| tab.id == id)?.focus)
+                    }
+                    Active::Plugin(id) => (None, &self.shown.plugin_tabs.iter().find(|tab| tab.id == id)?.focus),
+                    Active::Project => (None, &self.project_page_focus),
+                    Active::Issues => (None, &self.issues_focus),
+                };
+                let shown = self.tab(active, self.strip_label(active, cx), state, focus, cx);
+                Some((active, self.tab_in(active, shown, cx)))
             })
             .collect();
-        tabs.extend(self.plugin_tabs.iter().map(|tab| {
-            let active = Active::Plugin(tab.id);
-            let shown = self.tab(active, tab.label(), None, &tab.focus, cx);
-            (active, self.tab_in(active, shown, cx))
-        }));
-        if self.project_page.is_some() {
-            let shown = self.tab(Active::Project, "Project page".into(), None, &self.project_page_focus, cx);
-            tabs.push((Active::Project, self.tab_in(Active::Project, shown, cx)));
-        }
-        // With the Issues plugin's own board, that is the Issues tab, among the plugin pages.
-        if self.issues_open && !self.has_tasks_board() {
-            let shown = self.tab(Active::Issues, "Issues".into(), None, &self.issues_focus, cx);
-            tabs.push((Active::Issues, self.tab_in(Active::Issues, shown, cx)));
-        }
         if self.welcome {
             tabs.clear();
         }
@@ -923,6 +894,16 @@ impl Workspace {
         // After the tabs, so their indexes in the strip stay what `tab_scroll` reveals by.
         tabs.extend(highlight);
         self.title_bar(tabs, window, cx)
+    }
+
+    /// What the strip calls a tab of the shown project.
+    fn strip_label(&self, tab: Active, cx: &App) -> SharedString {
+        match tab {
+            Active::Terminal(id) => self.label(id, cx),
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|t| t.id == id).map_or_else(SharedString::default, |t| t.label()),
+            Active::Project => "Project page".into(),
+            Active::Issues => "Issues".into(),
+        }
     }
 
     /// The project bar and the active tab's content under it, drawn as a piece of its own (`parts`).
@@ -940,8 +921,8 @@ impl Workspace {
         } else if self.chat_blank() {
             self.chat_blank_state(cx)
         } else {
-            match self.active {
-                Active::Terminal(id) => match self.terminals.iter().find(|tab| tab.id == id) {
+            match self.shown.active {
+                Active::Terminal(id) => match self.shown.terminals.iter().find(|tab| tab.id == id) {
                     Some(tab) => {
                         let entity = cx.entity();
                         let measure = canvas(
@@ -990,7 +971,7 @@ impl Workspace {
                     }
                     None => div().into_any_element(),
                 },
-                Active::Plugin(id) => match self.plugin_tabs.iter().find(|tab| tab.id == id) {
+                Active::Plugin(id) => match self.shown.plugin_tabs.iter().find(|tab| tab.id == id) {
                     // Kept as last drawn until the page changes, so a busy terminal doesn't rebuild it every frame. Over the
                     // backdrop the page asks for once the window has the layer that draws it (`parts`), at the card's
                     // radius less its border.
@@ -1012,7 +993,7 @@ impl Workspace {
                     }
                     None => div().into_any_element(),
                 },
-                Active::Project => match &self.project_page {
+                Active::Project => match &self.shown.project_page {
                     Some(page) => page_card(page.clone()),
                     None => div().into_any_element(),
                 },
@@ -1069,10 +1050,10 @@ impl Workspace {
     /// (`pane_card::TERMINALS`). Each is drawn again only when it changes, which no longer draws the main column again.
     /// None while a terminal fills the area in place of the tab, as the tab isn't painted then.
     fn tab_terminals(&self, cx: &gpui::App) -> Vec<(SharedString, AnyElement)> {
-        let Active::Terminal(id) = self.active else {
+        let Active::Terminal(id) = self.shown.active else {
             return Vec::new();
         };
-        let Some(tab) = self.terminals.iter().find(|tab| tab.id == id) else {
+        let Some(tab) = self.shown.terminals.iter().find(|tab| tab.id == id) else {
             return Vec::new();
         };
         if self.welcome || self.loose_page().is_some() {
@@ -1193,10 +1174,10 @@ impl Render for Workspace {
         // panel's pages turn their spinners in the window's layer for them only when placed in this draw.
         ui::start_draw(window.window_handle().window_id());
         // A click in a terminal focuses it directly, so the tab learns which pane has focus here.
-        if let Active::Terminal(id) = self.active
-            && let Some(index) = self.terminals.iter().position(|tab| tab.id == id)
+        if let Active::Terminal(id) = self.shown.active
+            && let Some(index) = self.shown.terminals.iter().position(|tab| tab.id == id)
         {
-            let clicked = self.terminals[index]
+            let clicked = self.shown.terminals[index]
                 .layout
                 .panes()
                 .into_iter()
@@ -1207,7 +1188,7 @@ impl Render for Workspace {
                     })
                 });
             if let Some(pane) = clicked {
-                self.terminals[index].focused = pane;
+                self.shown.terminals[index].focused = pane;
             }
         }
         let tab_layout = (
@@ -1222,7 +1203,7 @@ impl Render for Workspace {
         );
         if self.tab_layout != Some(tab_layout) {
             if self.view() == views::View::Terminals
-                && let Some(index) = self.tabs().iter().position(|tab| *tab == self.active)
+                && let Some(index) = self.tabs().iter().position(|tab| *tab == self.shown.active)
             {
                 self.tab_scroll.reveal(index, Reveal::Nearest);
             }
@@ -1268,8 +1249,8 @@ impl Render for Workspace {
         let (under, over) = self.layers(window, cx);
         // The dialog or sheet of a page with terminals draws after their layer (`PageView::over_terminals`): what the window
         // draws over the page then draws after that, in the same order.
-        let lifts = match self.active {
-            Active::Plugin(id) => self.plugin_tabs.iter().any(|tab| tab.id == id && tab.page.read(cx).covers_terminals()),
+        let lifts = match self.shown.active {
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().any(|tab| tab.id == id && tab.page.read(cx).covers_terminals()),
             _ => false,
         };
         let lift = move |element: AnyElement| if lifts { deferred(element).into_any_element() } else { element };

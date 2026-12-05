@@ -160,11 +160,11 @@ fn a_plugins_section_lists_under_the_project_and_the_project_page_opens_over_the
         );
     });
     until(&app, &mut window, "the page never loaded", |w, cx| {
-        w.project_page
+        w.shown.project_page
             .as_ref()
             .is_some_and(|page| page.read(cx).data.is_some())
     });
-    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    let page = window.read(|w, _| w.shown.project_page.clone().unwrap());
     let stored = window.read(|_, cx| page.read(cx).data.clone().unwrap());
     assert_eq!(stored.facts[0].key, "Dev server");
     assert!(matches!(&stored.items[0], Item::Section { title, .. } if title == "Architecture"));
@@ -282,9 +282,9 @@ fn a_plugins_section_lists_under_the_project_and_the_project_page_opens_over_the
         )
     });
     window.read(|w, _| {
-        assert_eq!(w.plugin_tabs.len(), 1);
-        assert_eq!(w.plugin_tabs[0].args, Some(json!({ "id": "r1" })));
-        assert_eq!(w.active(), Active::Plugin(w.plugin_tabs[0].id));
+        assert_eq!(w.shown.plugin_tabs.len(), 1);
+        assert_eq!(w.shown.plugin_tabs[0].args, Some(json!({ "id": "r1" })));
+        assert_eq!(w.active(), Active::Plugin(w.shown.plugin_tabs[0].id));
     });
 
     // Closing the page's tab shows a neighbour and stops the page.
@@ -293,7 +293,7 @@ fn a_plugins_section_lists_under_the_project_and_the_project_page_opens_over_the
         w.close_project_page(window, cx)
     });
     window.read(|w, _| {
-        assert!(w.project_page.is_none());
+        assert!(w.shown.project_page.is_none());
         assert!(!w.tabs().contains(&Active::Project));
     });
 }
@@ -355,11 +355,11 @@ fn a_plugins_block_keeps_the_state_it_saved_with_the_project_page() {
     });
     window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
     until(&app, &mut window, "the page never loaded", |w, cx| {
-        w.project_page
+        w.shown.project_page
             .as_ref()
             .is_some_and(|page| page.read(cx).data.is_some())
     });
-    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    let page = window.read(|w, _| w.shown.project_page.clone().unwrap());
     window.update(|_, _, cx| {
         page.update(cx, |page, cx| {
             page.add_at(Place::End, Added::Block("keeper".into(), "kept".into()), cx)
@@ -384,7 +384,7 @@ fn a_plugins_block_keeps_the_state_it_saved_with_the_project_page() {
         &mut window,
         "the reopened block never read its state",
         |w, cx| {
-            w.project_page.as_ref().is_some_and(|page| {
+            w.shown.project_page.as_ref().is_some_and(|page| {
                 page.read(cx)
                     .block_views
                     .values()
@@ -415,11 +415,11 @@ fn a_plugins_block_shows_the_icon_its_manifest_names_over_it_and_in_the_add_menu
     });
     window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
     until(&app, &mut window, "the page never loaded", |w, cx| {
-        w.project_page
+        w.shown.project_page
             .as_ref()
             .is_some_and(|page| page.read(cx).data.is_some())
     });
-    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    let page = window.read(|w, _| w.shown.project_page.clone().unwrap());
     let glyph = || crate::ui::spot_at("plugin-glyph:kanban");
     // Offered in the Add menu of the empty page.
     window.update(|_, _, cx| {
@@ -468,7 +468,7 @@ fn the_project_page_in_a_narrow_column_cuts_nothing_off_and_keeps_its_page_edge_
         window.draw();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let page = window.read(|w, _| w.project_page.clone().expect("the page opened"));
+    let page = window.read(|w, _| w.shown.project_page.clone().expect("the page opened"));
     assert!(window.read(|_, cx| page.read(cx).data.is_some()), "the page loaded");
     assert!(window.read(|_, cx| page.read(cx).compact), "a column this narrow is compact");
     let cuts = crate::workspace::narrow_tests::cut_off(&mut app, &mut window);
@@ -512,14 +512,14 @@ fn two_sections_a_column_wide(
     });
     window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
     until(&app, &mut window, "the page never loaded", |w, cx| {
-        w.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
+        w.shown.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
     });
     // The first frame measures the board's width, the next draws its columns.
     for _ in 0..3 {
         app.run_until_parked();
         window.draw();
     }
-    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    let page = window.read(|w, _| w.shown.project_page.clone().unwrap());
     (app, window, page, info, id, [items[0].clone(), items[1].clone()])
 }
 
@@ -762,9 +762,9 @@ fn the_wheel_over_a_block_taller_than_its_card_scrolls_the_block_not_the_project
     });
     window.update(|w, window, cx| w.open_project_page(project.clone(), window, cx));
     until(&app, &mut window, "the page never loaded", |w, cx| {
-        w.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
+        w.shown.project_page.as_ref().is_some_and(|page| page.read(cx).data.is_some())
     });
-    let page = window.read(|w, _| w.project_page.clone().unwrap());
+    let page = window.read(|w, _| w.shown.project_page.clone().unwrap());
     window.update(|_, _, cx| {
         page.update(cx, |page, cx| page.add_at(Place::End, Added::Block("longer".into(), "long".into()), cx))
     });

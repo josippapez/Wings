@@ -48,17 +48,17 @@ fn open_keyed(data: &Data, scales: bool) -> (TestApp, TestAppWindow<Workspace>) 
     let (app, mut window) = open_plugins(data, &Arc::default(), |_| {});
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until_shows(&app, &mut window, "Clicked 0");
-    let on_tab = window.update(|w, window, _| w.plugin_tabs[0].focus.is_focused(window));
+    let on_tab = window.update(|w, window, _| w.shown.plugin_tabs[0].focus.is_focused(window));
     assert!(on_tab, "the tab has the keyboard once it opens");
     (app, window)
 }
 
 fn page_text(window: &TestAppWindow<Workspace>) -> String {
-    window.read(|w, cx| w.plugin_tabs[0].page.read(cx).text())
+    window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).text())
 }
 
 fn field(window: &TestAppWindow<Workspace>) -> gpui::FocusHandle {
-    window.read(|w, cx| w.plugin_tabs[0].page.read(cx).input_focus("Message", cx)).expect("the field")
+    window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).input_focus("Message", cx)).expect("the field")
 }
 
 /// Runs the window until the page shows `text`. The page runs on its own thread, so this waits in real time.
@@ -100,7 +100,7 @@ fn a_buttons_shortcut_clicks_it_only_while_its_tab_has_the_keyboard() {
     until_shows(&app, &mut window, "Clicked 2");
     // With a terminal in front, the key isn't the page's.
     window.update(|w, window, cx| {
-        let terminal = w.terminals[0].id;
+        let terminal = w.shown.terminals[0].id;
         w.show(Active::Terminal(terminal), window, cx);
     });
     window.draw();
@@ -131,7 +131,7 @@ fn the_font_keys_size_a_pages_own_text_while_it_has_the_keyboard_and_the_termina
     assert_eq!(window.read(|_, cx| font_size(cx)), 13.0, "the terminals' font changed");
     // A terminal in front sizes the terminals.
     window.update(|w, window, cx| {
-        let terminal = w.terminals[0].id;
+        let terminal = w.shown.terminals[0].id;
         w.show(Active::Terminal(terminal), window, cx);
     });
     window.draw();
@@ -198,21 +198,21 @@ fn a_page_takes_the_keys_it_names_before_wings_acts_on_them_while_it_has_the_key
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until_shows(&app, &mut window, "Heard .");
-    let tabs_before = window.read(|w, _| w.terminals.len());
+    let tabs_before = window.read(|w, _| w.shown.terminals.len());
     window.simulate_keystroke("cmd-t");
     until_shows(&app, &mut window, "Heard cmd-t.");
     window.simulate_keystroke("cmd-l");
     until_shows(&app, &mut window, "Heard cmd-t cmd-l.");
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs_before, "Cmd-T opened no terminal tab");
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs_before, "Cmd-T opened no terminal tab");
     // With a terminal in front the page isn't asked, and Wings opens its tab as before.
     window.update(|w, window, cx| {
-        let terminal = w.terminals[0].id;
+        let terminal = w.shown.terminals[0].id;
         w.show(Active::Terminal(terminal), window, cx);
     });
     window.draw();
     window.simulate_keystroke("cmd-t");
     stays(&app, &mut window, "Heard cmd-t cmd-l.");
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs_before + 1, "Wings opened its own tab");
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs_before + 1, "Wings opened its own tab");
 }
 
 /// A key pressed in the page's own web page is the page's even when Wings' keyboard is elsewhere, as after the browser tab
@@ -229,7 +229,7 @@ fn a_key_from_the_pages_web_page_reaches_it_wherever_wings_keyboard_was() {
     window.draw();
     window.simulate_keystroke("cmd-l");
     stays(&app, &mut window, "Heard .");
-    let page = window.read(|w, _| w.plugin_tabs[0].page.entity_id());
+    let page = window.read(|w, _| w.shown.plugin_tabs[0].page.entity_id());
     crate::web::key_from(page);
     window.simulate_keystroke("cmd-l");
     until_shows(&app, &mut window, "Heard cmd-l.");

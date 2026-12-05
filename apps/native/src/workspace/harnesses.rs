@@ -347,16 +347,16 @@ mod tests {
     #[test]
     fn install_and_sign_in_open_a_tab_in_the_project_on_screen() {
         let (_app, mut window) = super::super::tests::open_with(None);
-        let tabs = window.read(|w, _| w.terminals.len());
+        let tabs = window.read(|w, _| w.shown.terminals.len());
         window.update(|w, window, cx| {
             w.open_settings(window, cx);
             w.run_in_tab("codex login\r".into(), window, cx);
         });
         window.read(|w, _| {
             assert!(w.settings.is_none());
-            assert_eq!(w.terminals.len(), tabs + 1);
-            let new = w.terminals.last().unwrap();
-            assert_eq!(w.active, super::super::Active::Terminal(new.id));
+            assert_eq!(w.shown.terminals.len(), tabs + 1);
+            let new = w.shown.terminals.last().unwrap();
+            assert_eq!(w.shown.active, super::super::Active::Terminal(new.id));
         });
     }
 }

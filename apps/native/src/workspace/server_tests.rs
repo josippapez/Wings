@@ -600,11 +600,11 @@ fn a_project_restored_behind_the_shown_one_shows_its_tabs_once_and_starts_only_i
     window.update(|w, window, cx| {
         w.switch_project(projects.beta.clone(), window, cx);
         w.new_terminal(window, cx);
-        let first = w.terminals[0].id;
+        let first = w.shown.terminals[0].id;
         w.show(crate::workspace::Active::Terminal(first), window, cx);
     });
     let (kept, ended) = window.read(|w, cx| {
-        let pane = |tab: usize| w.terminals[tab].focused;
+        let pane = |tab: usize| w.shown.terminals[tab].focused;
         (
             w.terminal(pane(0)).unwrap().read(cx).process_id(),
             w.panes[&pane(1)].history.clone(),
@@ -657,9 +657,9 @@ fn a_project_restored_behind_the_shown_one_shows_its_tabs_once_and_starts_only_i
     );
     let (waiting, adopted) = window.read(|w, cx| {
         let parked = &w.parked[&projects.beta];
-        assert_eq!(parked.terminals.len(), 3, "its two tabs and the orphan's");
+        assert_eq!(parked.tabs.terminals.len(), 3, "its two tabs and the orphan's");
         let shell = |tab: usize| {
-            w.terminal(parked.terminals[tab].focused)
+            w.terminal(parked.tabs.terminals[tab].focused)
                 .map(|view| view.read(cx).process_id())
         };
         assert_eq!(
@@ -669,17 +669,17 @@ fn a_project_restored_behind_the_shown_one_shows_its_tabs_once_and_starts_only_i
         );
         assert_eq!(shell(1), None, "the ended pane waits to be shown");
         assert_eq!(shell(2), Some(orphan_shell));
-        (parked.terminals[1].focused, parked.terminals[2].id)
+        (parked.tabs.terminals[1].focused, parked.tabs.terminals[2].id)
     });
 
     // Shown, it has the same three tabs, and only the ended pane gets a new shell.
     window.update(|w, window, cx| w.switch_project(projects.beta.clone(), window, cx));
     let started = window.read(|w, cx| {
         assert!(!w.parked.contains_key(&projects.beta));
-        assert_eq!(w.terminals.len(), 3);
-        assert_eq!(w.terminals[1].focused, waiting, "under the id its tab held");
+        assert_eq!(w.shown.terminals.len(), 3);
+        assert_eq!(w.shown.terminals[1].focused, waiting, "under the id its tab held");
         assert_eq!(
-            w.active,
+            w.shown.active,
             Active::Terminal(adopted),
             "the orphan's tab, as entering shows it"
         );
@@ -693,7 +693,7 @@ fn a_project_restored_behind_the_shown_one_shows_its_tabs_once_and_starts_only_i
         w.switch_project(projects.alpha.clone(), window, cx);
         w.switch_project(projects.beta.clone(), window, cx);
     });
-    window.read(|w, _| assert_eq!(w.terminals.len(), 3));
+    window.read(|w, _| assert_eq!(w.shown.terminals.len(), 3));
     assert_eq!(projects.beta_shells(), running);
     drop((window, app));
     projects.end();
@@ -1474,7 +1474,7 @@ fn an_agent_asleep_at_quit_stays_asleep_until_its_tab_is_shown() {
         config.terminal_server = None;
     });
     let (pane, first) = window.read(|w, cx| {
-        let tab = &w.terminals[0];
+        let tab = &w.shown.terminals[0];
         let pane = tab.focused;
         assert_eq!(
             w.terminal(pane).unwrap().read(cx).written(),

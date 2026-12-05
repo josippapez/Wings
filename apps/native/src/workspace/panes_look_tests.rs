@@ -17,7 +17,7 @@ fn two_panes_share_one_line_with_no_gutter() {
     window.update(|w, window, cx| w.split(Dir::Row, window, cx));
     window.draw();
     let area = window.read(|w, _| w.area.expect("the pane area is measured"));
-    let focused = window.read(|w, _| w.terminals[0].focused);
+    let focused = window.read(|w, _| w.shown.terminals[0].focused);
     let rule = ui::spot_at(&format!("pane-header:{focused}")).expect("the new pane's header");
     let other = if focused == 0 { 1 } else { 0 };
     // The new pane is the second: it runs flush to the area's edge, and the first ends one line before it.
@@ -35,7 +35,7 @@ fn the_panes_and_a_tab_page_fill_the_same_flat_area() {
     let around = ui::spot_at("page-card").expect("the card around the panes");
     ui::forget_spots();
     window.update(|w, window, cx| {
-        w.issues_open = true;
+        w.shown.issues_open = true;
         w.show(super::Active::Issues, window, cx);
     });
     window.draw();
@@ -57,7 +57,7 @@ fn no_pane_is_round_at_the_areas_corner() {
     assert_eq!(round(&window, 0), (0.0, 0.0), "the only pane");
     window.update(|w, window, cx| w.split(Dir::Row, window, cx));
     window.draw();
-    let right = window.read(|w, _| w.terminals[0].focused);
+    let right = window.read(|w, _| w.shown.terminals[0].focused);
     assert_eq!((round(&window, 0), round(&window, right)), ((0.0, 0.0), (0.0, 0.0)));
     window.update(|w, window, cx| w.toggle_zoom(right, window, cx));
     window.draw();

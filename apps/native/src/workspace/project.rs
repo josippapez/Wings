@@ -10,7 +10,7 @@ use crate::{
     saved, theme,
 };
 
-use super::{Parked, Workspace, editor::EditorForm};
+use super::{Parked, Workspace, editor::EditorForm, project_tabs::ProjectTabs};
 
 /// The desktop's `--sidebar-foreground`.
 pub(super) fn sidebar_foreground() -> u32 {
@@ -134,7 +134,7 @@ impl Workspace {
             .state
             .as_deref()
             .and_then(|path| saved::load(path, &self.project_key()));
-        self.issues_open = !restored
+        self.shown.issues_open = !restored
             .as_ref()
             .is_some_and(|project| project.issues_closed);
         if let Some(right) = restored.as_ref().and_then(|project| project.right.as_deref()) {
@@ -169,9 +169,10 @@ impl Workspace {
 
     /// The Issues plugin's board, as the Issues tab, when Issues is open and the board isn't yet.
     pub(super) fn open_tasks_board(&mut self, cx: &mut Context<Self>) {
-        if self.issues_open
+        if self.shown.issues_open
             && self.has_tasks_board()
             && !self
+                .shown
                 .plugin_tabs
                 .iter()
                 .any(|tab| tab.plugin == "tasks" && tab.view == "board")
@@ -234,9 +235,9 @@ impl Workspace {
                 project.plugin_tabs.iter().any(|tab| tab.key.as_ref().is_some_and(|key| tabs.contains(key)))
             });
             let (plugin_tabs, pages) = if keeps_jobs {
-                let shown = std::mem::take(&mut self.plugin_tabs);
+                let shown = std::mem::take(&mut self.shown.plugin_tabs);
                 let pages = self.restore_plugin_tabs(&project.plugin_tabs, &path, cx);
-                (std::mem::replace(&mut self.plugin_tabs, shown), Some(pages))
+                (std::mem::replace(&mut self.shown.plugin_tabs, shown), Some(pages))
             } else {
                 (Vec::new(), None)
             };
@@ -246,15 +247,17 @@ impl Workspace {
             self.parked.insert(
                 path,
                 Parked {
-                    terminals,
-                    plugin_tabs,
-                    project_page: None,
-                    issues_open: !project.issues_closed,
-                    // Decided when it's first shown, once its pages are open.
-                    active: super::Active::Issues,
+                    tabs: ProjectTabs {
+                        terminals,
+                        plugin_tabs,
+                        project_page: None,
+                        issues_open: !project.issues_closed,
+                        // Decided when it's first shown, once its pages are open.
+                        active: super::Active::Issues,
+                        chat_tab: None,
+                        terminals_tab: None,
+                    },
                     right,
-                    chat_tab: None,
-                    terminals_tab: None,
                     waiting: Some(super::persist::Waiting {
                         panes,
                         project,
@@ -297,7 +300,7 @@ impl Workspace {
             let pane = self.open_pane(None, Some(history), cx);
             let tab = self.pane_tab(pane, cx);
             let id = tab.id;
-            self.terminals.push(tab);
+            self.shown.terminals.push(tab);
             self.show(super::Active::Terminal(id), window, cx);
         }
     }
@@ -336,18 +339,16 @@ impl Workspace {
         self.config.project = path.clone();
         match self.parked.remove(&path) {
             Some(parked) => {
-                self.terminals = parked.terminals;
-                self.plugin_tabs = parked.plugin_tabs;
-                self.project_page = parked.project_page;
-                self.issues_open = parked.issues_open;
-                self.chat_tab = parked.chat_tab;
-                self.terminals_tab = parked.terminals_tab;
+                // The tab on screen when it was parked stays the front one until `show_view_tab` decides.
+                let (active, front) = (self.shown.active, parked.tabs.active);
+                self.shown = parked.tabs;
+                self.shown.active = active;
                 if let Some(right) = parked.right {
                     self.apply_right(right, cx);
                 }
                 match parked.waiting {
                     Some(waiting) => self.start_waiting(waiting, window, cx),
-                    None => self.show_view_tab(Some(parked.active), window, cx),
+                    None => self.show_view_tab(Some(front), window, cx),
                 }
             }
             None => self.enter_project(window, cx),
@@ -360,14 +361,8 @@ impl Workspace {
     fn park_shown(&mut self) {
         self.remember_tab();
         let current = Parked {
-            terminals: std::mem::take(&mut self.terminals),
-            plugin_tabs: std::mem::take(&mut self.plugin_tabs),
-            project_page: self.project_page.take(),
-            issues_open: self.issues_open,
-            active: self.active,
+            tabs: self.shown.take_tabs(),
             right: Some(self.right.clone()),
-            chat_tab: self.chat_tab.take(),
-            terminals_tab: self.terminals_tab.take(),
             waiting: None,
         };
         self.parked.insert(self.config.project.clone(), current);
@@ -422,13 +417,7 @@ impl Workspace {
     fn unpark(&mut self, path: PathBuf) {
         self.park_shown();
         let parked = self.parked.remove(&path).expect("a parked project");
-        self.terminals = parked.terminals;
-        self.plugin_tabs = parked.plugin_tabs;
-        self.project_page = parked.project_page;
-        self.issues_open = parked.issues_open;
-        self.chat_tab = parked.chat_tab;
-        self.terminals_tab = parked.terminals_tab;
-        self.active = parked.active;
+        self.shown = parked.tabs;
         self.config.project = path;
     }
 

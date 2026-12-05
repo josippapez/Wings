@@ -71,7 +71,7 @@ fn a_tabs_web_page_shows_at_its_place_hides_with_the_tab_and_ends_with_it() {
     let (did, tells) = record(id);
     let tab = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("browser", "web", None, window, cx));
-        w.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().id
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().id
     });
     until(&app, &mut window, "the web page was never made", |_| !did.borrow().is_empty());
     settle(&app, &mut window);
@@ -99,14 +99,14 @@ fn a_tabs_web_page_shows_at_its_place_hides_with_the_tab_and_ends_with_it() {
     // Another tab in front: the web page hides, as it would draw over that tab.
     press(&mut window, "t");
     settle(&app, &mut window);
-    assert!(matches!(window.read(|w, _| w.active), Active::Terminal(_)));
+    assert!(matches!(window.read(|w, _| w.shown.active), Active::Terminal(_)));
     assert_eq!(last_place(&did.borrow()), Some(false), "hidden behind another tab");
     window.update(|w, window, cx| w.show(Active::Plugin(tab), window, cx));
     settle(&app, &mut window);
     assert_eq!(last_place(&did.borrow()), Some(true), "back with its tab");
 
     window.update(|w, window, cx| {
-        let index = w.plugin_tabs.iter().position(|t| t.id == tab).unwrap();
+        let index = w.shown.plugin_tabs.iter().position(|t| t.id == tab).unwrap();
         w.close_plugin_tab(index, window, cx);
     });
     settle(&app, &mut window);
@@ -146,7 +146,7 @@ fn a_page_whose_profile_switches_engines_is_made_again_by_the_other_where_it_was
 fn open_web(app: &TestApp, window: &mut TestAppWindow<Workspace>, plugin: &str) {
     window.update(|w, window, cx| assert!(w.open_plugin_view(plugin, "web", None, window, cx)));
     let sent = |window: &mut TestAppWindow<Workspace>| {
-        window.read(|w, cx| w.plugin_tabs.iter().any(|tab| tab.plugin == plugin && tab.page.read(cx).trees_sent() > 0))
+        window.read(|w, cx| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == plugin && tab.page.read(cx).trees_sent() > 0))
     };
     for _ in 0..100 {
         if sent(window) {
@@ -367,7 +367,7 @@ fn an_extensions_button_is_clicked_only_right_after_your_click_and_once_for_it()
     let clicked = |did: &[Did]| did.iter().filter_map(|did| if let Did::Went(go, token) = did { Some((go.clone(), *token)) } else { None }).collect::<Vec<_>>();
     assert!(clicked(&did.borrow()).is_empty(), "nothing clicked without you: {:?}", did.borrow());
 
-    window.update(|w, _, cx| assert!(w.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().page.read(cx).press("Bitwarden", 0)));
+    window.update(|w, _, cx| assert!(w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().page.read(cx).press("Bitwarden", 0)));
     until(&app, &mut window, "your click never reached the extension", |_| !clicked(&did.borrow()).is_empty());
     assert_eq!(clicked(&did.borrow()), [(WebGo::Extension("e1".into()), 2)]);
 
@@ -689,7 +689,7 @@ fn a_window_a_page_opens_is_the_view_its_engine_made_which_the_page_takes_with_w
     let (did, tells) = record(id);
     let tab = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("browser", "web", None, window, cx));
-        w.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().id
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "browser").unwrap().id
     });
     until(&app, &mut window, "the web page was never made", |_| !did.borrow().is_empty());
     settle(&app, &mut window);
@@ -740,7 +740,7 @@ fn a_window_a_page_opens_is_the_view_its_engine_made_which_the_page_takes_with_w
     let ended = |did: &[Did]| did.iter().filter(|did| **did == Did::Ended).count();
     assert_eq!(ended(&did.borrow()), 1, "only the closed window's view ended: {:?}", did.borrow());
     window.update(|w, window, cx| {
-        let index = w.plugin_tabs.iter().position(|t| t.id == tab).unwrap();
+        let index = w.shown.plugin_tabs.iter().position(|t| t.id == tab).unwrap();
         w.close_plugin_tab(index, window, cx);
     });
     settle(&app, &mut window);

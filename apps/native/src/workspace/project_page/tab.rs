@@ -29,8 +29,8 @@ impl Workspace {
             );
             return;
         };
-        if self.project_page.is_none() {
-            self.project_page = Some(self.new_project_page(info, cx));
+        if self.shown.project_page.is_none() {
+            self.shown.project_page = Some(self.new_project_page(info, cx));
         }
         self.show(Active::Project, window, cx);
     }
@@ -56,18 +56,15 @@ impl Workspace {
     /// projects not on screen close, so none keeps a stopped plugin's blocks running.
     pub(in crate::workspace) fn reload_project_pages(&mut self, cx: &mut Context<Self>) {
         for parked in self.parked.values_mut() {
-            parked.project_page = None;
-            if parked.active == Active::Project {
-                parked.active = parked
-                    .terminals
-                    .first()
-                    .map_or(Active::Issues, |tab| Active::Terminal(tab.id));
+            parked.tabs.project_page = None;
+            if parked.tabs.active == Active::Project {
+                parked.tabs.active = parked.tabs.first_terminal_or_issues();
             }
         }
-        if self.project_page.is_some()
+        if self.shown.project_page.is_some()
             && let Some(info) = self.project_info.clone()
         {
-            self.project_page = Some(self.new_project_page(info, cx));
+            self.shown.project_page = Some(self.new_project_page(info, cx));
         }
     }
 
@@ -77,20 +74,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project_page.take().is_some() {
-            let position = self.terminals.len() + self.plugin_tabs.len();
+        if self.shown.project_page.take().is_some() {
+            let position = self.shown.terminals.len() + self.shown.plugin_tabs.len();
             self.after_closing(Active::Project, position, window, cx);
         }
     }
 
     /// Tells the page whether it is on screen, so only a shown page looks for changes.
     pub(in crate::workspace) fn sync_project_page(&mut self, cx: &mut Context<Self>) {
-        let shown = self.active == Active::Project;
-        if let Some(page) = &self.project_page {
+        let shown = self.shown.active == Active::Project;
+        if let Some(page) = &self.shown.project_page {
             page.update(cx, |page, cx| page.set_visible(shown, cx));
         }
         for parked in self.parked.values() {
-            if let Some(page) = &parked.project_page {
+            if let Some(page) = &parked.tabs.project_page {
                 page.update(cx, |page, cx| page.set_visible(false, cx));
             }
         }

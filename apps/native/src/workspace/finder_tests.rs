@@ -293,11 +293,11 @@ fn a_recent_session_is_found_in_the_palette_and_enter_resumes_it_in_a_new_tab() 
         titles(&window).first().map(String::as_str),
         Some("Fix the login redirect")
     );
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.simulate_keystroke("enter");
     app.run_until_parked();
     assert!(window.read(|w, _| w.palette.is_none()));
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs + 1, "a new tab");
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs + 1, "a new tab");
     assert_eq!(state(&window).1, Active::Terminal(tabs));
     echoes(&app, &window, &format!("claude --resume {LOGIN}"));
     echoes(&app, &window, "no such file or directory");
@@ -473,11 +473,11 @@ fn picking_a_session_opens_it_in_a_new_tab_where_it_started_and_resume_here_type
     let (app, mut window) = open_over(&project, &claude);
 
     // Resume starts a tab of its own, with the folder to go to first; a fork starts a copy.
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.update(|w, window, cx| w.open_history(window, cx));
     window.update(|w, window, cx| w.start_session(&session(LOGIN, &gone), true, window, cx));
     assert!(window.read(|w, _| w.sheet.is_none()));
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs + 1);
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs + 1);
     echoes(
         &app,
         &window,
@@ -665,9 +665,9 @@ fn a_transcript_that_cant_be_copied_stops_the_resume_and_says_why() {
     // The default account's `projects` is a file, so nothing can be copied into it.
     std::fs::remove_dir_all(default.join("projects")).unwrap();
     std::fs::write(default.join("projects"), "").unwrap();
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.update(|w, window, cx| w.start_session(&login, true, window, cx));
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs, "no tab opened");
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs, "no tab opened");
     let notice = window.read(|w, _| {
         w.plugin_ui
             .notices
@@ -861,7 +861,7 @@ fn a_work_account_session_resumes_in_the_view_with_the_args_the_badge_gives() {
     window.update(|w, window, cx| w.resume_in_view(&login, "chatty", "chat", window, cx));
     window.read(|w, _| {
         assert!(w.sheet.is_none(), "the sheet closed");
-        let tab = w.plugin_tabs.last().expect("a tab opened");
+        let tab = w.shown.plugin_tabs.last().expect("a tab opened");
         assert_eq!((tab.plugin.as_str(), tab.view.as_str()), ("chatty", "chat"));
         assert_eq!(tab.args, Some(serde_json::json!({ "resume": LOGIN, "cwd": gone, "program": "claude" })));
     });
@@ -1097,10 +1097,10 @@ fn the_sessions_sidebar_lists_past_sessions_newest_first_and_resumes_the_clicked
     let y = |id: &str| crate::ui::spot_at(&format!("recent-session:{id}")).unwrap_or_else(|| panic!("{id} wasn't listed")).origin.y;
     assert!(y(new) < y(mid) && y(mid) < y(old), "newest first");
     assert!(crate::ui::spot_at(&format!("recent-session:{live}")).is_none(), "the running session is left out");
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     let at = crate::ui::spot_at(&format!("recent-session:{mid}")).unwrap().center();
     window.simulate_click(at, gpui::MouseButton::Left);
     app.run_until_parked();
-    assert_eq!(window.read(|w, _| w.terminals.len()), tabs + 1, "a new tab");
+    assert_eq!(window.read(|w, _| w.shown.terminals.len()), tabs + 1, "a new tab");
     echoes(&app, &window, &format!("claude --resume {mid}"));
 }

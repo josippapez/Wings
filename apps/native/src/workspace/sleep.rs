@@ -100,9 +100,10 @@ fn plan(
 impl Workspace {
     /// The terminal panes on screen: the shown tab's, unless a page covers them.
     pub(super) fn shown_terminal_panes(&self) -> Vec<usize> {
-        match self.active {
+        match self.shown.active {
             _ if self.loose_page().is_some() => Vec::new(),
             Active::Terminal(id) => self
+                .shown
                 .terminals
                 .iter()
                 .find(|tab| tab.id == id)

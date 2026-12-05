@@ -35,6 +35,17 @@ impl PluginTab {
     pub(super) fn label(&self) -> SharedString {
         self.state.title().map_or_else(|| self.title.clone(), SharedString::from)
     }
+
+    /// The tab as the file keeps it.
+    pub(super) fn saved(&self) -> SavedPluginTab {
+        SavedPluginTab {
+            plugin: self.plugin.clone(),
+            view: self.view.clone(),
+            args: self.args.clone(),
+            state: Some(self.state.value()).filter(|value| !value.is_null()),
+            key: Some(self.state.key()),
+        }
+    }
 }
 
 impl Workspace {
@@ -70,7 +81,7 @@ impl Workspace {
         };
         let same_view = |tab: &&PluginTab| tab.plugin == plugin && tab.view == view;
         let with_these_args = if multiple && args.is_some() {
-            self.plugin_tabs
+            self.shown.plugin_tabs
                 .iter()
                 .find(|tab| same_view(tab) && tab.args == args)
                 .map(|tab| tab.id)
@@ -80,7 +91,7 @@ impl Workspace {
         let open = if multiple {
             None
         } else {
-            self.plugin_tabs.iter().find(same_view)
+            self.shown.plugin_tabs.iter().find(same_view)
         };
         let id = match (with_these_args, open) {
             (Some(id), _) => Some(id),
@@ -90,7 +101,7 @@ impl Workspace {
                 let state = self.plugin_env.tab_state(None).in_project(self.config.project.clone());
                 self.plugin_page(plugin, view, args.as_ref(), state.clone(), cx)
                     .and_then(|(page, _)| {
-                        let tab = self.plugin_tabs.iter_mut().find(|tab| tab.id == id)?;
+                        let tab = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == id)?;
                         tab.page = page;
                         tab.args = args;
                         tab.state = state;
@@ -103,7 +114,7 @@ impl Workspace {
             return false;
         };
         if Self::is_tasks_board(plugin, view) {
-            self.issues_open = true;
+            self.shown.issues_open = true;
         }
         self.show(Active::Plugin(id), window, cx);
         true
@@ -160,7 +171,7 @@ impl Workspace {
         page.update(cx, |page, _| page.set_host_focus(focus.clone()));
         let id = self.next_tab;
         self.next_tab += 1;
-        self.plugin_tabs.push(PluginTab {
+        self.shown.plugin_tabs.push(PluginTab {
             id,
             plugin: plugin.into(),
             view: view.into(),
@@ -183,6 +194,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         while let Some(index) = self
+            .shown
             .plugin_tabs
             .iter()
             .position(|tab| tab.plugin == plugin && tab.view == view)
@@ -232,14 +244,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // The terminals its agent opened go on running, as tabs of their own.
-        self.release_page_terminals(self.plugin_tabs[index].id, cx);
-        let tab = self.plugin_tabs.remove(index);
+        self.release_page_terminals(self.shown.plugin_tabs[index].id, cx);
+        let tab = self.shown.plugin_tabs.remove(index);
         if Self::is_tasks_board(&tab.plugin, &tab.view) {
-            self.issues_open = false;
+            self.shown.issues_open = false;
         }
         self.after_closing(
             Active::Plugin(tab.id),
-            self.terminals.len() + index,
+            self.shown.terminals.len() + index,
             window,
             cx,
         );

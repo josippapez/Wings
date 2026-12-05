@@ -83,7 +83,7 @@ impl Workspace {
     pub(super) fn place(&self) -> Option<Place> {
         (!self.welcome).then(|| Place {
             project: self.config.project.clone(),
-            tab: self.active,
+            tab: self.shown.active,
         })
     }
 
@@ -96,14 +96,7 @@ impl Workspace {
         if place.project == self.config.project {
             return self.tabs().contains(&place.tab);
         }
-        self.parked
-            .get(&place.project)
-            .is_some_and(|parked| match place.tab {
-                Active::Terminal(id) => parked.terminals.iter().any(|tab| tab.id == id),
-                Active::Plugin(id) => parked.plugin_tabs.iter().any(|tab| tab.id == id),
-                Active::Project => parked.project_page.is_some(),
-                Active::Issues => parked.issues_open,
-            })
+        self.parked.get(&place.project).is_some_and(|parked| parked.tabs.has(place.tab))
     }
 
     pub(super) fn can_navigate(&self, back: bool) -> bool {

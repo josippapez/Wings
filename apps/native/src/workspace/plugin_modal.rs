@@ -107,7 +107,7 @@ impl Workspace {
             let restored = modal.recovery.restore_within(&modal.focus, window, cx);
             self.leave("plugin-modal", modal, ui::motion::POPUP_IN, cx);
             if !restored {
-                self.show(self.active, window, cx);
+                self.show(self.shown.active, window, cx);
             }
         }
     }

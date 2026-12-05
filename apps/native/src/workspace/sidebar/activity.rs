@@ -144,7 +144,7 @@ impl Workspace {
             if let Some(key) = self.loose_page() {
                 self.see_agent(AgentKey::Loose(key));
             } else {
-                match self.active {
+                match self.shown.active {
                     Active::Plugin(tab) => self.see_agent(AgentKey::Tab(tab)),
                     Active::Terminal(_) => {
                         if let Some(pane) = self.focused_pane() {
@@ -198,9 +198,9 @@ mod tests {
         })))], WINGS_VERSION);
         let (app, mut window) = open_config(|config| config.plugins = Some(data.paths()));
         let (tab, state, terminal) = window.update(|w, window, cx| {
-            let terminal = w.active;
+            let terminal = w.shown.active;
             assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
-            let tab = w.plugin_tabs.last().unwrap();
+            let tab = w.shown.plugin_tabs.last().unwrap();
             let (id, state) = (tab.id, tab.state.clone());
             w.show(terminal, window, cx);
             (id, state, terminal)

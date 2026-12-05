@@ -141,16 +141,16 @@ fn update_types_the_command_in_a_new_tab_and_checks_again_when_it_ends() {
     let (app, mut window, mac) = open_with_mac();
     checked(&app, &mut window);
     assert_eq!(mac.passes.load(Ordering::SeqCst), 1);
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.update(|w, window, cx| {
         w.open_settings(window, cx);
         w.update_tool("brew upgrade gh".into(), window, cx);
     });
     let pane = window.read(|w, cx| {
         assert!(w.settings.is_none());
-        assert_eq!(w.terminals.len(), tabs + 1);
-        let tab = w.terminals.last().unwrap();
-        assert_eq!(w.active, crate::workspace::Active::Terminal(tab.id));
+        assert_eq!(w.shown.terminals.len(), tabs + 1);
+        let tab = w.shown.terminals.last().unwrap();
+        assert_eq!(w.shown.active, crate::workspace::Active::Terminal(tab.id));
         assert_eq!(w.terminal(tab.focused).unwrap().read(cx).written(), ["brew upgrade gh && exit\r"]);
         tab.focused
     });
@@ -180,7 +180,7 @@ fn update_runs_in_its_row_with_settings_open_and_shows_the_new_version() {
     let (app, mut window, mac) = open_with_mac();
     checked(&app, &mut window);
     open_tools(&mut window);
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     let held = mac.gate.lock().unwrap();
     // Checked in the one call that starts it: the window's calls wait for background work, which the gate holds.
     window.update(|w, _, cx| {
@@ -189,7 +189,7 @@ fn update_runs_in_its_row_with_settings_open_and_shows_the_new_version() {
         assert!(w.tools.is_updating());
         assert!(matches!(w.tools.runs.get("gh"), Some(Run::Going(_))));
         assert!(w.settings.is_some());
-        assert_eq!(w.terminals.len(), tabs);
+        assert_eq!(w.shown.terminals.len(), tabs);
         assert_eq!(w.tools_cards(cx)[0].len(), 1 + w.tools.list.as_ref().unwrap().len());
         // Another update waits for it: the buttons are off, and a click would start nothing.
         w.start_update("claude".into(), cx);
@@ -244,13 +244,13 @@ fn a_failed_update_shows_what_it_printed_and_offers_the_terminal() {
         assert!(w.settings.is_some());
     });
     assert_eq!(mac.passes.load(Ordering::SeqCst), 1);
-    let tabs = window.read(|w, _| w.terminals.len());
+    let tabs = window.read(|w, _| w.shown.terminals.len());
     window.update(|w, window, cx| w.run_in_terminal("gh", window, cx));
     window.read(|w, cx| {
         assert!(w.settings.is_none());
         assert!(w.tools.runs.is_empty());
-        assert_eq!(w.terminals.len(), tabs + 1);
-        let tab = w.terminals.last().unwrap();
+        assert_eq!(w.shown.terminals.len(), tabs + 1);
+        let tab = w.shown.terminals.last().unwrap();
         assert_eq!(w.terminal(tab.focused).unwrap().read(cx).written(), ["brew upgrade gh && exit\r"]);
     });
 }

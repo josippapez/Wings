@@ -196,7 +196,7 @@ impl Workspace {
             self.sync_pane_visibility(cx);
             view.focus_handle(cx).focus(window, cx);
         } else {
-            self.show(self.active, window, cx);
+            self.show(self.shown.active, window, cx);
         }
         cx.notify_workspace();
     }
@@ -246,7 +246,7 @@ impl Workspace {
             || quick.view.focus_handle(cx).contains_focused(window, cx)
             || quick.row.contains_focused(window, cx);
         if had_keys {
-            self.show(self.active, window, cx);
+            self.show(self.shown.active, window, cx);
         } else {
             self.sync_pane_visibility(cx);
             cx.notify_workspace();

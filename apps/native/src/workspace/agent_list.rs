@@ -247,14 +247,9 @@ impl Workspace {
 
     /// The tabs whose page runs an agent and says so, like Claude chat's, in every project: its project, tab and agent.
     pub(super) fn tab_agents(&self) -> Vec<(PathBuf, usize, TabAgent)> {
-        let shown = self.plugin_tabs.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.plugin_tabs.iter().map(move |tab| (path, tab)));
-        let mut tabs: Vec<(PathBuf, usize, TabAgent)> = shown
-            .chain(parked)
-            .filter_map(|(project, tab)| Some((project.clone(), tab.id, tab.state.agent()?)))
+        let mut tabs: Vec<(PathBuf, usize, TabAgent)> = self
+            .all_plugin_tabs()
+            .filter_map(|(project, tab)| Some((project.to_path_buf(), tab.id, tab.state.agent()?)))
             .collect();
         // Shown project first, then the parked ones in a map's order, would move a row to the top when its project
         // is switched to. Tab ids are never reused, so they keep each row where it was.
@@ -294,7 +289,7 @@ impl Workspace {
         let scale = Scale::of(cx);
         let card = shape == Shape::Card;
         let project = self.tab_agent_project(&path);
-        let shown = self.active == Active::Plugin(tab) && self.config.project == path;
+        let shown = self.shown.active == Active::Plugin(tab) && self.config.project == path;
         let blocked = state == AgentState::Blocked;
         let unread = self.agent_unread(AgentKey::Tab(tab), state);
         let model = self.known_agent_model(agent.session_id.as_deref());
@@ -352,6 +347,7 @@ impl Workspace {
         self.switch_project(project.clone(), window, cx);
         self.reveal_project(&project);
         if let Some(tab) = self
+            .shown
             .terminals
             .iter()
             .find(|tab| tab.layout.panes().contains(&pane))
@@ -375,11 +371,6 @@ impl Workspace {
     /// ones whose project you haven't opened yet, ones being resumed or that couldn't be, and ones waiting for their
     /// drive. So the Agents list keeps a session from before a restart until it's back, as the desktop's did.
     pub(super) fn pending_agents(&self, now: std::time::Instant) -> Vec<PendingAgent> {
-        let shown = self.terminals.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.terminals.iter().map(move |tab| (path, tab)));
         let restored: std::collections::HashMap<usize, &super::persist::WaitingPane> = self
             .parked
             .values()
@@ -387,7 +378,7 @@ impl Workspace {
             .flat_map(|waiting| waiting.panes.iter().map(|pane| (pane.id, pane)))
             .collect();
         let mut rows = Vec::new();
-        for (project, tab) in shown.chain(parked) {
+        for (project, tab) in self.all_terminal_tabs() {
             for pane in tab.layout.panes() {
                 if self.agents.contains_key(&pane) {
                     continue;
@@ -422,7 +413,7 @@ impl Workspace {
                 };
                 rows.push(PendingAgent {
                     pane,
-                    project: project.clone(),
+                    project: project.to_path_buf(),
                     name: name
                         .clone()
                         .or_else(|| session.name.clone().map(Into::into))

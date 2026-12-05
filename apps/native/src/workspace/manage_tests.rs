@@ -715,7 +715,7 @@ fn a_plugin_that_waits_for_approval_after_an_update_gets_its_tabs_back_once_appr
     });
     let tabs = |window: &TestAppWindow<Workspace>| {
         window.read(|w, _| {
-            w.plugin_tabs
+            w.shown.plugin_tabs
                 .iter()
                 .map(|tab| (tab.view.clone(), tab.args.clone(), tab.state.key()))
                 .collect::<Vec<_>>()
@@ -731,7 +731,7 @@ fn a_plugin_that_waits_for_approval_after_an_update_gets_its_tabs_back_once_appr
     assert!(tabs(&window).is_empty());
 
     approve(&mut window, "demo");
-    until(&app, &mut window, "the tabs never came back", |w| w.plugin_tabs.len() == 2);
+    until(&app, &mut window, "the tabs never came back", |w| w.shown.plugin_tabs.len() == 2);
     assert_eq!(tabs(&window), before);
 
     // Turned off by the user, nothing is kept to bring back.
@@ -871,7 +871,7 @@ fn turning_a_plugin_off_or_removing_it_stops_its_main_and_closes_its_tabs() {
             .unwrap()
     });
     assert!(!runs(&window, "demo"));
-    assert!(window.read(|w, _| w.plugin_tabs.is_empty()));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.is_empty()));
     assert!(
         host.upgrade().is_none(),
         "the stopped plugin's host is still alive"
@@ -995,14 +995,14 @@ fn an_update_reloads_a_tab_in_place_and_its_new_page_takes_over_the_program_the_
     let args = json!({ "session": "s1" });
     window.update(|w, window, cx| assert!(w.open_plugin_view("demo", "chat", Some(args.clone()), window, cx)));
     until(&app, &mut window, "the old page never heard its program", |w| kept(&data, w, "old") == Some(json!("hello")));
-    let (tab, state) = window.read(|w, _| (w.plugin_tabs[0].id, w.plugin_tabs[0].state.clone()));
+    let (tab, state) = window.read(|w, _| (w.shown.plugin_tabs[0].id, w.shown.plugin_tabs[0].state.clone()));
     let pids = window.read(|w, _| w.plugins[0].host.pids(&state));
     assert_eq!(pids.len(), 1);
 
     let view = install(&mut window, chat_package("1.1.0", &new), github(), Some("demo")).unwrap();
     assert!(view.enabled && view.approved);
     // The tab stays, with its args, and shows the new page.
-    let tabs = window.read(|w, _| w.plugin_tabs.iter().map(|tab| (tab.id, tab.args.clone())).collect::<Vec<_>>());
+    let tabs = window.read(|w, _| w.shown.plugin_tabs.iter().map(|tab| (tab.id, tab.args.clone())).collect::<Vec<_>>());
     assert_eq!(tabs, [(tab, Some(args.clone()))]);
     until(&app, &mut window, "the new page never loaded", |w| kept(&data, w, "new-args") == Some(args.clone()));
     until(&app, &mut window, "the new page never found the program", |w| kept(&data, w, "new-left").is_some());
@@ -1012,7 +1012,7 @@ fn an_update_reloads_a_tab_in_place_and_its_new_page_takes_over_the_program_the_
     assert_eq!(window.read(|w, _| w.plugins[0].host.pids(&state)), pids);
     // Your click lets the new page write to it; it hears the answer, and not the line the old page had.
     let start = std::time::Instant::now();
-    while !window.update(|w, _, cx| w.plugin_tabs[0].page.read(cx).press("Again", 0)) {
+    while !window.update(|w, _, cx| w.shown.plugin_tabs[0].page.read(cx).press("Again", 0)) {
         assert!(start.elapsed() < Duration::from_secs(15), "the new page never drew its button");
         app.run_until_parked();
         window.draw();
@@ -1023,7 +1023,7 @@ fn an_update_reloads_a_tab_in_place_and_its_new_page_takes_over_the_program_the_
     window.update(|w, window, cx| {
         w.set_plugin_enabled("demo", false, None, window, cx).unwrap();
     });
-    assert!(window.read(|w, _| w.plugin_tabs.is_empty()));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.is_empty()));
     #[cfg(unix)]
     {
         let start = std::time::Instant::now();

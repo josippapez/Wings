@@ -259,7 +259,7 @@ impl Workspace {
     }
 
     fn tab_of(&self, pane: usize) -> Option<&TerminalTab> {
-        self.terminals
+        self.shown.terminals
             .iter()
             .find(|tab| tab.layout.panes().contains(&pane))
     }
@@ -275,6 +275,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         let index = self
+            .shown
             .terminals
             .iter()
             .position(|t| t.id == tab)
@@ -286,7 +287,7 @@ impl Workspace {
         // beside the last, so the agent's pane doesn't shrink with each command.
         let opens = self.prefs.agent_terminals_open;
         let beside = self
-            .opened_in(owner, &self.terminals[index].layout)
+            .opened_in(owner, &self.shown.terminals[index].layout)
             .last()
             .copied();
         if beside.is_none() && opens != Opens::Below {
@@ -296,7 +297,7 @@ impl Workspace {
                 self.agent_terminals.floated.remove(&owner);
             }
         }
-        let tab = &mut self.terminals[index];
+        let tab = &mut self.shown.terminals[index];
         match beside {
             Some(last) => tab.layout.split(last, Dir::Row, pane),
             None => {
@@ -404,16 +405,7 @@ impl Workspace {
             self.sync_page_terminals(cx);
         }
         if let Some(owner) = owner {
-            let parked = self
-                .parked
-                .values_mut()
-                .flat_map(|p| p.terminals.iter_mut());
-            if let Some(tab) = self
-                .terminals
-                .iter_mut()
-                .chain(parked)
-                .find(|tab| tab.zoomed == Some(owner))
-            {
+            if let Some(tab) = self.all_terminal_tabs_mut().find(|tab| tab.zoomed == Some(owner)) {
                 tab.zoomed = None;
             }
             self.sync_pane_visibility(cx);
@@ -432,6 +424,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(index) = self
+            .shown
             .terminals
             .iter()
             .position(|tab| tab.layout.panes().contains(&owner))
@@ -448,14 +441,14 @@ impl Workspace {
             View::Right => Some(Dir::Row),
             View::Float | View::Split => None,
         };
-        let split = self.terminals[index]
+        let split = self.shown.terminals[index]
             .layout
             .agent_split(owner, &|pane| self.opened_by(pane).is_some());
         if let (Some(dir), Some((path, _))) = (dir, split) {
-            self.terminals[index].layout.set_agent_dir(&path, dir);
+            self.shown.terminals[index].layout.set_agent_dir(&path, dir);
             self.save(cx);
         }
-        self.show(self.active, window, cx);
+        self.show(self.shown.active, window, cx);
         cx.notify_workspace();
     }
 
@@ -671,10 +664,10 @@ impl Workspace {
 
     /// The panels floating over the agents' panes in the tab on screen, each at the slot its agent's card leaves.
     pub(super) fn float_layer(&self, cx: &mut Context<Self>) -> Vec<(SharedString, AnyElement)> {
-        let Active::Terminal(id) = self.active else {
+        let Active::Terminal(id) = self.shown.active else {
             return Vec::new();
         };
-        let Some(tab) = self.terminals.iter().find(|tab| tab.id == id) else {
+        let Some(tab) = self.shown.terminals.iter().find(|tab| tab.id == id) else {
             return Vec::new();
         };
         if self.welcome || self.loose_page().is_some() {
@@ -970,7 +963,7 @@ impl Workspace {
     /// Whether the agent of the plugin tab `tab`, in the project on screen, has its terminals in the tab's page: its plugin
     /// declares `terminals` in `contributes.ui`.
     pub(super) fn shows_terminals(&self, tab: usize) -> bool {
-        let Some(tab) = self.plugin_tabs.iter().find(|t| t.id == tab) else {
+        let Some(tab) = self.shown.plugin_tabs.iter().find(|t| t.id == tab) else {
             return false;
         };
         self.plugins.iter().any(|installed| {
@@ -982,13 +975,7 @@ impl Workspace {
     /// The plugin tabs whose agent has its terminals in their page, as Wings' MCP tools see a pane (`page_caller`), each in
     /// its project and with the programs its page runs: a call from its agent comes from one of them.
     pub(super) fn page_callers(&self) -> Vec<(PaneRow, Vec<u32>)> {
-        let shown = self.plugin_tabs.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.plugin_tabs.iter().map(move |tab| (path, tab)));
-        shown
-            .chain(parked)
+        self.all_plugin_tabs()
             .filter_map(|(project, tab)| {
                 let installed = self.plugins.iter().find(|installed| installed.id == tab.plugin)?;
                 if !installed.plugin.manifest.contributes.ui.iter().any(|ui| ui == "terminals") {
@@ -998,7 +985,7 @@ impl Workspace {
                 let row = PaneRow {
                     id: page_caller(tab.id),
                     space_id: project.to_string_lossy().into_owned(),
-                    cwd: project.clone(),
+                    cwd: project.to_path_buf(),
                     command: None,
                     title: tab.label().to_string(),
                 };
@@ -1080,15 +1067,15 @@ impl Workspace {
                 .collect();
             (panes, serde_json::Value::Array(list).to_string())
         };
-        for tab in &self.plugin_tabs {
+        for tab in &self.shown.plugin_tabs {
             if !self.shows_terminals(tab.id) {
                 continue;
             }
             let (panes, json) = listed(tab.id);
             tab.page.update(cx, |page, cx| page.set_terminals(panes, json, cx));
         }
-        let front = match self.active {
-            Active::Plugin(id) => self.plugin_tabs.iter().find(|tab| tab.id == id && self.shows_terminals(id)),
+        let front = match self.shown.active {
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|tab| tab.id == id && self.shows_terminals(id)),
             _ => None,
         };
         for ((plugin, _), page) in &self.sidebar_pages {
@@ -1143,8 +1130,8 @@ impl Workspace {
             focus: cx.focus_handle().tab_stop(true),
         };
         match self.parked.get_mut(&at.project) {
-            Some(parked) if at.project != self.config.project => parked.terminals.push(tab),
-            _ => self.terminals.push(tab),
+            Some(parked) if at.project != self.config.project => parked.tabs.terminals.push(tab),
+            _ => self.shown.terminals.push(tab),
         }
         Some(id)
     }
@@ -1167,7 +1154,7 @@ impl Workspace {
     /// The page terminal of the plugin tab on screen that has the keyboard, which Close Pane closes before the tab.
     pub(super) fn focused_page_terminal(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
         use gpui::Focusable as _;
-        let Active::Plugin(tab) = self.active else {
+        let Active::Plugin(tab) = self.shown.active else {
             return None;
         };
         self.page_terminals_of(tab).into_iter().find(|pane| {
@@ -1179,7 +1166,7 @@ impl Workspace {
     /// The terminals of the plugin tab on screen, each at the place its page leaves for it (`page::TERMINALS`), with a
     /// header naming what it runs and whether it still does, and buttons that open it as a tab and close it.
     pub(super) fn page_terminals_layer(&self, cx: &mut Context<Self>) -> Vec<(SharedString, AnyElement)> {
-        let Active::Plugin(tab) = self.active else {
+        let Active::Plugin(tab) = self.shown.active else {
             return Vec::new();
         };
         if self.welcome || self.loose_page().is_some() {
@@ -1239,7 +1226,7 @@ impl Workspace {
     /// The plugin tabs of the project on screen, for the screenshots.
     #[cfg(feature = "test-support")]
     pub fn plugin_tab_ids(&self) -> Vec<usize> {
-        self.plugin_tabs.iter().map(|tab| tab.id).collect()
+        self.shown.plugin_tabs.iter().map(|tab| tab.id).collect()
     }
 }
 

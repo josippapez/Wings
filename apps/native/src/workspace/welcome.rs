@@ -16,16 +16,16 @@ use super::{Workspace, palette::shortcut_label};
 impl Workspace {
     /// The last project is gone: its tabs close, shells and all, and the window shows what to do first.
     pub(super) fn show_welcome(&mut self, cx: &mut Context<Self>) {
-        for tab in std::mem::take(&mut self.terminals) {
+        for tab in std::mem::take(&mut self.shown.terminals) {
             for pane in tab.layout.panes() {
                 self.panes.remove(&pane);
             }
         }
-        self.plugin_tabs.clear();
-        self.project_page = None;
-        self.issues_open = false;
+        self.shown.plugin_tabs.clear();
+        self.shown.project_page = None;
+        self.shown.issues_open = false;
         self.welcome = true;
-        self.active = super::Active::Issues;
+        self.shown.active = super::Active::Issues;
         self.sync_plugin_visibility(cx);
         cx.notify_workspace();
     }

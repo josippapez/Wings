@@ -31,23 +31,17 @@ pub(crate) fn raised<E: Styled>(tab: E) -> E {
 
 impl Workspace {
     pub fn active(&self) -> Active {
-        self.active
+        self.shown.active
     }
 
     /// The tabs in strip order: each terminal tab's id, each plugin page's, the project page if it is open, then Issues.
     pub fn tabs(&self) -> Vec<Active> {
-        self.terminals
-            .iter()
-            .map(|tab| Active::Terminal(tab.id))
-            .chain(self.plugin_tabs.iter().map(|tab| Active::Plugin(tab.id)))
-            .chain(self.project_page.is_some().then_some(Active::Project))
-            .chain((self.issues_open && !self.has_tasks_board()).then_some(Active::Issues))
-            .collect()
+        self.shown.strip(!self.has_tasks_board())
     }
 
     /// A tab is named after its focused pane.
     pub fn label(&self, tab: usize, cx: &App) -> SharedString {
-        self.terminals
+        self.shown.terminals
             .iter()
             .find(|t| t.id == tab)
             .map_or_else(|| "Terminal".into(), |t| self.pane_title(t.focused, cx))
@@ -74,7 +68,7 @@ impl Workspace {
         let pane = self.open_pane(None, None, cx);
         let id = self.next_tab;
         self.next_tab += 1;
-        self.terminals.push(TerminalTab {
+        self.shown.terminals.push(TerminalTab {
             id,
             layout: Layout::Pane(pane),
             focused: pane,
@@ -85,7 +79,7 @@ impl Workspace {
     }
 
     pub(super) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.terminals.remove(index);
+        let tab = self.shown.terminals.remove(index);
         for pane in tab.layout.panes() {
             self.panes.remove(&pane);
         }
@@ -101,7 +95,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active == closed {
+        if self.shown.active == closed {
             let chat = self.view() == View::Chat;
             let strip: Vec<Active> = self
                 .view_tabs(self.view())
@@ -109,14 +103,14 @@ impl Workspace {
                 .filter(|tab| *tab != Active::Issues)
                 .collect();
             // Chat's strip leaves the terminals out, which come first.
-            let position = if chat { position.saturating_sub(self.terminals.len()) } else { position };
+            let position = if chat { position.saturating_sub(self.shown.terminals.len()) } else { position };
             let next = strip
                 .get(position)
                 .or_else(|| position.checked_sub(1).and_then(|left| strip.get(left)))
                 .copied();
             match next {
                 Some(next) => self.show(next, window, cx),
-                None if self.issues_open => self.show(Active::Issues, window, cx),
+                None if self.shown.issues_open => self.show(Active::Issues, window, cx),
                 None if chat => self.show_blank(window, cx),
                 None => self.new_terminal(window, cx),
             }
@@ -134,7 +128,7 @@ impl Workspace {
         if matches!(active, Active::Terminal(_)) && self.view() == View::Chat {
             return self.set_view(View::Terminals, Some(active), window, cx);
         }
-        let moved = self.active != active;
+        let moved = self.shown.active != active;
         if moved {
             // No strip is drawn in Chat, so no tab for a highlight to slide to.
             if self.view() == View::Chat {
@@ -143,7 +137,7 @@ impl Workspace {
                 self.begin_tab_motion(cx);
             }
         }
-        self.active = active;
+        self.shown.active = active;
         match active {
             Active::Plugin(tab) => self.see_agent(super::sidebar::AgentKey::Tab(tab)),
             Active::Terminal(_) => {
@@ -153,7 +147,7 @@ impl Workspace {
             }
             _ => {}
         }
-        self.issues_open |= active == Active::Issues;
+        self.shown.issues_open |= active == Active::Issues;
         if moved {
             self.leave_loose(cx);
         }
@@ -171,6 +165,7 @@ impl Workspace {
         match active {
             Active::Terminal(id) => {
                 let focused = self
+                    .shown
                     .terminals
                     .iter()
                     .find(|tab| tab.id == id)
@@ -184,7 +179,7 @@ impl Workspace {
             }
             // The page has no focus of its own to land on, so the tab does, and the shortcuts keep working.
             Active::Plugin(id) => {
-                if let Some(tab) = self.plugin_tabs.iter().find(|tab| tab.id == id) {
+                if let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == id) {
                     tab.focus.focus(window, cx);
                 }
             }
@@ -221,7 +216,7 @@ impl Workspace {
         if tabs.is_empty() {
             return;
         }
-        let current = tabs.iter().position(|tab| *tab == self.active).unwrap_or(0);
+        let current = tabs.iter().position(|tab| *tab == self.shown.active).unwrap_or(0);
         let next = if forward {
             (current + 1) % tabs.len()
         } else {
@@ -233,32 +228,21 @@ impl Workspace {
     /// Swaps the active tab with its neighbour of the same kind: terminals among terminals, plugin pages among plugin
     /// pages. Issues stays at the end.
     pub(super) fn move_active_tab(&mut self, right: bool, cx: &mut Context<Self>) {
-        self.move_tab(self.active, right, cx);
+        self.move_tab(self.shown.active, right, cx);
     }
 
     /// Where `tab` sits among its own kind, and whether it can move left and right.
     pub(super) fn tab_moves(&self, tab: Active) -> (bool, bool) {
-        let (index, len) = match tab {
-            Active::Terminal(id) => (
-                self.terminals.iter().position(|t| t.id == id),
-                self.terminals.len(),
-            ),
-            Active::Plugin(id) => (
-                self.plugin_tabs.iter().position(|t| t.id == id),
-                self.plugin_tabs.len(),
-            ),
-            Active::Project | Active::Issues => (None, 0),
+        let len = match tab {
+            Active::Terminal(_) => self.shown.terminals.len(),
+            Active::Plugin(_) => self.shown.plugin_tabs.len(),
+            Active::Project | Active::Issues => 0,
         };
-        index.map_or((false, false), |index| (index > 0, index + 1 < len))
+        self.shown.index_of(tab).map_or((false, false), |index| (index > 0, index + 1 < len))
     }
 
     pub(super) fn move_tab(&mut self, tab: Active, right: bool, cx: &mut Context<Self>) {
-        let index = match tab {
-            Active::Terminal(id) => self.terminals.iter().position(|tab| tab.id == id),
-            Active::Plugin(id) => self.plugin_tabs.iter().position(|tab| tab.id == id),
-            Active::Project | Active::Issues => None,
-        };
-        let Some(index) = index else {
+        let Some(index) = self.shown.index_of(tab) else {
             return;
         };
         let other = if right {
@@ -281,15 +265,10 @@ impl Workspace {
                 _ => false,
             }
         }
+        let from = self.shown.index_of(tab);
         let moved = match tab {
-            Active::Terminal(id) => {
-                let from = self.terminals.iter().position(|tab| tab.id == id);
-                place(&mut self.terminals, from, index)
-            }
-            Active::Plugin(id) => {
-                let from = self.plugin_tabs.iter().position(|tab| tab.id == id);
-                place(&mut self.plugin_tabs, from, index)
-            }
+            Active::Terminal(_) => place(&mut self.shown.terminals, from, index),
+            Active::Plugin(_) => place(&mut self.shown.plugin_tabs, from, index),
             Active::Project | Active::Issues => false,
         };
         if moved {
@@ -302,7 +281,7 @@ impl Workspace {
         if self.chat_blank() {
             return;
         }
-        self.close_tab_of(self.active, window, cx);
+        self.close_tab_of(self.shown.active, window, cx);
     }
 
     pub(super) fn close_tab_of(
@@ -313,13 +292,13 @@ impl Workspace {
     ) {
         match tab {
             Active::Terminal(id) => {
-                if let Some(index) = self.terminals.iter().position(|tab| tab.id == id) {
+                if let Some(index) = self.shown.terminals.iter().position(|tab| tab.id == id) {
                     self.close_tab(index, window, cx);
                     cx.notify_workspace();
                 }
             }
             Active::Plugin(id) => {
-                if let Some(index) = self.plugin_tabs.iter().position(|tab| tab.id == id) {
+                if let Some(index) = self.shown.plugin_tabs.iter().position(|tab| tab.id == id) {
                     self.close_plugin_tab(index, window, cx);
                     cx.notify_workspace();
                 }
@@ -337,7 +316,7 @@ impl Workspace {
 
     fn close_issues(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let position = self.tabs().len() - 1;
-        self.issues_open = false;
+        self.shown.issues_open = false;
         self.after_closing(Active::Issues, position, window, cx);
     }
 
@@ -350,7 +329,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         // While a sidebar terminal fills the pane area, no tab is the one shown, as in the desktop app.
-        let selected = self.active == active && self.loose_page().is_none();
+        let selected = self.shown.active == active && self.loose_page().is_none();
         let id = match active {
             Active::Terminal(id) => SharedString::from(format!("terminal-tab-{id}")),
             Active::Plugin(id) => SharedString::from(format!("plugin-tab-{id}")),
@@ -377,6 +356,7 @@ impl Workspace {
         };
         let splits = match active {
             Active::Terminal(id) => self
+                .shown
                 .terminals
                 .iter()
                 .find(|tab| tab.id == id)
@@ -504,7 +484,7 @@ impl Workspace {
 
     /// A plugin page's tab icon: the one its view names in the manifest, as the desktop's `PluginGlyph`.
     fn plugin_tab_glyph(&self, tab: usize) -> AnyElement {
-        let page = self.plugin_tabs.iter().find(|page| page.id == tab);
+        let page = self.shown.plugin_tabs.iter().find(|page| page.id == tab);
         let installed = page.and_then(|page| self.plugins.iter().find(|p| p.id == page.plugin));
         let name = installed
             .zip(page)

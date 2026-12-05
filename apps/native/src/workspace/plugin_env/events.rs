@@ -139,17 +139,11 @@ impl Workspace {
                 let Some(id) = self.plugin_pane(&pane) else {
                     return reply.err(format!("no pane {pane}"));
                 };
-                let project = self.parked.iter().find_map(|(path, parked)| {
-                    parked
-                        .terminals
-                        .iter()
-                        .any(|tab| tab.layout.panes().contains(&id))
-                        .then(|| path.clone())
-                });
-                if let Some(project) = project {
+                if let Some(project) = self.hidden_project_of_pane(id) {
                     self.switch_project(project, window, cx);
                 }
                 let Some(tab) = self
+                    .shown
                     .terminals
                     .iter()
                     .find(|tab| tab.layout.panes().contains(&id))
@@ -157,7 +151,7 @@ impl Workspace {
                     return reply.err(format!("no pane {pane}"));
                 };
                 // The desktop shows the pane's tab too.
-                self.active = Active::Terminal(tab.id);
+                self.shown.active = Active::Terminal(tab.id);
                 self.focus_pane(id, window, cx);
                 reply.ok("null".into());
             }
@@ -329,14 +323,14 @@ impl Workspace {
                 self.sync_plugins(cx);
                 return reply.done(opened.map(opened_tab).ok_or_else(|| "The view has no native tab page".into()));
             }
-            let before: Vec<usize> = self.plugin_tabs.iter().map(|tab| tab.id).collect();
+            let before: Vec<usize> = self.shown.plugin_tabs.iter().map(|tab| tab.id).collect();
             let opened = if plan.new_tab {
                 self.new_plugin_tab(&plan.plugin, &plan.id, plan.args, cx).inspect(|id| {
                     self.show(Active::Plugin(*id), window, cx);
                 })
             } else {
                 self.open_plugin_view(&plan.plugin, &plan.id, plan.args, window, cx)
-                    .then_some(self.active)
+                    .then_some(self.shown.active)
                     .and_then(|active| match active {
                         Active::Plugin(id) => Some(id),
                         _ => None,

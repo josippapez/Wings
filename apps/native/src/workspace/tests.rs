@@ -472,7 +472,7 @@ fn double_clicking_a_title_renames_the_pane_and_the_tab() {
 }
 
 fn zoomed(window: &TestAppWindow<Workspace>) -> Option<usize> {
-    window.read(|workspace, _| workspace.terminals[0].zoomed)
+    window.read(|workspace, _| workspace.shown.terminals[0].zoomed)
 }
 
 fn zoom(window: &mut TestAppWindow<Workspace>) {
@@ -516,7 +516,7 @@ fn dragging_a_divider_resizes_the_split_within_its_limits() {
     let y = area.top() + area.size.height / 2.0;
     let x = |fraction: f32| area.left() + area.size.width * fraction;
     let ratio = |window: &TestAppWindow<Workspace>| {
-        window.read(|workspace, _| match &workspace.terminals[0].layout {
+        window.read(|workspace, _| match &workspace.shown.terminals[0].layout {
             Layout::Split { ratio, .. } => *ratio,
             Layout::Pane(_) => panic!("a split"),
         })
@@ -606,7 +606,7 @@ fn tabs_splits_and_focus_come_back_after_a_relaunch() {
     assert_eq!(panes(&window), (vec![0, 1], 0));
     window.read(|workspace, _| {
         assert!(matches!(
-            workspace.terminals[0].layout,
+            workspace.shown.terminals[0].layout,
             Layout::Split { dir: Dir::Row, .. }
         ));
         assert_eq!(workspace.panes(1), Some((vec![2], 2)));
@@ -880,7 +880,7 @@ fn dragging_a_tab_past_others_moves_it_there_and_saves_the_order_once_it_is_let_
     // The tab split in two, which is how it is known after a relaunch.
     let split_at = |window: &TestAppWindow<Workspace>| {
         window.read(|w, _| {
-            w.terminals
+            w.shown.terminals
                 .iter()
                 .position(|tab| tab.layout.panes().len() == 2)
         })
@@ -1300,7 +1300,7 @@ fn install_demo(data: &Data, enabled: bool) {
 
 fn page_text(window: &TestAppWindow<Workspace>) -> String {
     window.read(|w, cx| {
-        w.plugin_tabs
+        w.shown.plugin_tabs
             .first()
             .map(|tab| tab.page.read(cx).text())
             .unwrap_or_default()
@@ -1346,7 +1346,7 @@ fn a_plugin_page_opens_as_a_tab_works_with_its_main_and_stops_when_its_tab_close
         (vec![Terminal(0), Plugin(1), Issues], Plugin(1))
     );
     assert_eq!(
-        window.read(|w, _| w.plugin_tabs[0].title.to_string()),
+        window.read(|w, _| w.shown.plugin_tabs[0].title.to_string()),
         "Fixture"
     );
     wait_for_page(&app, &mut window, "Count: 0");
@@ -1366,7 +1366,7 @@ fn a_plugin_page_opens_as_a_tab_works_with_its_main_and_stops_when_its_tab_close
     // The same page again shows its tab, and the tab strip cycles through it.
     window.draw();
     open_fixture_page(&mut window);
-    assert_eq!(window.read(|w, _| w.plugin_tabs.len()), 1);
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs.len()), 1);
     press(&mut window, "]");
     assert_eq!(state(&window).1, Issues);
     press(&mut window, "[");
@@ -1505,9 +1505,9 @@ fn moving_a_pane_to_another_tab_puts_it_beside_that_tabs_focused_pane() {
         (vec![Terminal(0), Terminal(1), Issues], Terminal(1))
     );
     window.read(|w, _| {
-        assert_eq!(w.terminals[0].layout.panes(), [0]);
+        assert_eq!(w.shown.terminals[0].layout.panes(), [0]);
         assert_eq!(
-            (w.terminals[1].layout.panes(), w.terminals[1].focused),
+            (w.shown.terminals[1].layout.panes(), w.shown.terminals[1].focused),
             (vec![2, 1], 1)
         );
     });
@@ -2048,7 +2048,7 @@ fn written(window: &TestAppWindow<Workspace>, pane: usize) -> Vec<String> {
 fn an_idle_agent_out_of_sight_sleeps_after_the_set_time_and_wakes_when_shown() {
     use crate::agents::Scan;
     let (app, mut window) = open();
-    let first = window.read(|w, _| w.terminals[0].id);
+    let first = window.read(|w, _| w.shown.terminals[0].id);
     // A second tab on screen, so the first tab's agent is out of sight.
     press(&mut window, "t");
     window.update(|w, _, cx| {
@@ -2141,7 +2141,7 @@ fn a_tab_running_a_program_shows_a_green_dot() {
         cwd: None,
         busy: true,
     };
-    let (first, second) = window.read(|w, _| (w.terminals[0].id, w.terminals[1].id));
+    let (first, second) = window.read(|w, _| (w.shown.terminals[0].id, w.shown.terminals[1].id));
     window.update(|w, _, cx| {
         w.apply(
             Scan {

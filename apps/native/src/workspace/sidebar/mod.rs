@@ -460,10 +460,10 @@ impl Workspace {
     /// Tabs the project has open, shells included.
     fn open_tabs(&self, project: &Path) -> usize {
         if project == self.config.project {
-            self.terminals.len() + self.plugin_tabs.len()
+            self.shown.terminals.len() + self.shown.plugin_tabs.len()
         } else {
             self.parked.get(project).map_or(0, |parked| {
-                parked.terminals.len() + parked.plugin_tabs.len()
+                parked.tabs.terminals.len() + parked.tabs.plugin_tabs.len()
             })
         }
     }
@@ -506,7 +506,7 @@ impl Workspace {
                 None => self.show_welcome(cx),
             }
         }
-        let closed = self.parked.remove(&project).map(|parked| parked.terminals);
+        let closed = self.parked.remove(&project).map(|parked| parked.tabs.terminals);
         for tab in closed.into_iter().flatten() {
             for pane in tab.layout.panes() {
                 self.panes.remove(&pane);

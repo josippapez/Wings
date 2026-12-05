@@ -199,6 +199,7 @@ impl Workspace {
                 let terminal = ui::slot(TERMINALS, terminal_slot(pane), None);
                 // The terminals the agent in it opened that float over it draw in a layer over its terminal.
                 let floating = self
+                    .shown
                     .terminals
                     .iter()
                     .find(|tab| tab.layout.panes().contains(&pane))

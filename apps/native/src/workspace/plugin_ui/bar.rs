@@ -140,8 +140,8 @@ impl Workspace {
             Kind::Window => Kind::Window,
         };
         let shown = matches!(opens, Kind::Tab)
-            && matches!(self.active, crate::workspace::Active::Plugin(tab)
-                if self.plugin_tabs.iter().any(|t| t.id == tab && t.plugin == plugin && t.view == id));
+            && matches!(self.shown.active, crate::workspace::Active::Plugin(tab)
+                if self.shown.plugin_tabs.iter().any(|t| t.id == tab && t.plugin == plugin && t.view == id));
         ui::untipped_ghost_button(
             SharedString::from(format!("plugin-view-{plugin}-{id}")),
             button.title.clone(),
@@ -599,7 +599,7 @@ mod bar_tests {
             );
             w.open_bar_view("disk", "map", &Kind::Tab, window, cx);
             assert!(
-                w.plugin_tabs
+                w.shown.plugin_tabs
                     .iter()
                     .any(|tab| tab.plugin == "disk" && tab.view == "map")
             );

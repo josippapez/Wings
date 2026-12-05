@@ -27,7 +27,7 @@ fn open_from(window: &mut TestAppWindow<Workspace>, caller: usize, command: &str
 }
 
 fn layout(window: &TestAppWindow<Workspace>) -> Layout {
-    window.read(|w, _| w.terminals[0].layout.clone())
+    window.read(|w, _| w.shown.terminals[0].layout.clone())
 }
 
 fn split(dir: Dir, ratio: f32, a: Layout, b: Layout) -> Layout {
@@ -42,14 +42,14 @@ fn split(dir: Dir, ratio: f32, a: Layout, b: Layout) -> Layout {
 /// The panes drawn as cards, those that paint, and whether the agent in pane 0 has its terminals floating.
 fn shown(window: &TestAppWindow<Workspace>) -> (Vec<usize>, Vec<usize>, bool) {
     window.read(|w, cx| {
-        let painting = w.terminals[0]
+        let painting = w.shown.terminals[0]
             .layout
             .panes()
             .into_iter()
             .filter(|pane| w.terminal(*pane).unwrap().read(cx).is_visible())
             .collect();
         (
-            w.card_panes(&w.terminals[0]),
+            w.card_panes(&w.shown.terminals[0]),
             painting,
             w.agent_terminals.floats(0),
         )
@@ -137,21 +137,21 @@ fn an_agents_terminal_opens_without_taking_you_from_what_you_look_at() {
                     .as_ref()
                     .is_ok_and(|view| view.focus_handle(cx).is_focused(window))
             });
-            (w.config.project.clone(), w.active, keys.map(|(id, _)| *id))
+            (w.config.project.clone(), w.shown.active, keys.map(|(id, _)| *id))
         })
     };
 
     // The agent in alpha's first tab, you in its second.
-    let agent = window.read(|w, _| w.terminals[0].focused);
+    let agent = window.read(|w, _| w.shown.terminals[0].focused);
     super::tests::press(&mut window, "t");
     let before = on_screen(&mut window);
     assert_ne!(
         before.1,
-        Active::Terminal(window.read(|w, _| w.terminals[0].id))
+        Active::Terminal(window.read(|w, _| w.shown.terminals[0].id))
     );
     let split = open_in(&mut window, Some(agent));
     assert_eq!(on_screen(&mut window), before);
-    assert!(window.read(|w, _| w.terminals[0].layout.panes().contains(&split)));
+    assert!(window.read(|w, _| w.shown.terminals[0].layout.panes().contains(&split)));
 
     // You in beta, alpha out of sight.
     window.update(|w, window, cx| w.switch_project(beta.clone(), window, cx));
@@ -161,14 +161,15 @@ fn an_agents_terminal_opens_without_taking_you_from_what_you_look_at() {
     assert_eq!(on_screen(&mut window), before);
     window.read(|w, _| {
         let alpha = &w.parked[&alpha];
-        assert!(alpha.terminals[0].layout.panes().contains(&split));
+        assert!(alpha.tabs.terminals[0].layout.panes().contains(&split));
         assert!(
             alpha
+                .tabs
                 .terminals
                 .iter()
                 .any(|t| t.layout.panes() == vec![tab])
         );
-        assert!(!w.terminals.iter().any(|t| t.layout.panes().contains(&tab)));
+        assert!(!w.shown.terminals.iter().any(|t| t.layout.panes().contains(&tab)));
     });
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -193,14 +194,14 @@ fn an_agents_terminal_in_a_project_not_entered_yet_leaves_you_where_you_are() {
         config.project = alpha.clone();
         config.projects = Some(dir.join("spaces.json"));
     });
-    let agent = window.read(|w, _| w.terminals[0].focused);
+    let agent = window.read(|w, _| w.shown.terminals[0].focused);
     window.update(|w, window, cx| w.focus_pane(agent, window, cx));
     let on_screen = |window: &mut TestAppWindow<Workspace>| {
         window.update(|w, window, cx| {
             let keys = w.panes.iter().find(|(_, pane)| {
                 pane.view.as_ref().is_ok_and(|view| view.focus_handle(cx).is_focused(window))
             });
-            (w.config.project.clone(), w.active, keys.map(|(id, _)| *id))
+            (w.config.project.clone(), w.shown.active, keys.map(|(id, _)| *id))
         })
     };
     let before = on_screen(&mut window);
@@ -219,7 +220,7 @@ fn an_agents_terminal_in_a_project_not_entered_yet_leaves_you_where_you_are() {
     assert_eq!(on_screen(&mut window), before);
     window.read(|w, _| {
         let gamma = &w.parked[&gamma];
-        assert!(gamma.terminals.iter().any(|tab| tab.layout.panes() == vec![pane]));
+        assert!(gamma.tabs.terminals.iter().any(|tab| tab.layout.panes() == vec![pane]));
     });
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -228,14 +229,14 @@ fn an_agents_terminal_in_a_project_not_entered_yet_leaves_you_where_you_are() {
 #[test]
 fn an_agents_split_beside_the_pane_you_type_in_leaves_the_keys_there() {
     let (_app, mut window) = open_sized(Some(size(px(1280.0), px(900.0))), |_| {});
-    let agent = window.read(|w, _| w.terminals[0].focused);
+    let agent = window.read(|w, _| w.shown.terminals[0].focused);
     window.update(|w, window, cx| w.focus_pane(agent, window, cx));
     let keys = |window: &mut TestAppWindow<Workspace>| {
         window.update(|w, window, cx| {
             let held = w.panes.iter().find(|(_, pane)| {
                 pane.view.as_ref().is_ok_and(|view| view.focus_handle(cx).is_focused(window))
             });
-            (w.active, held.map(|(id, _)| *id), w.terminals[0].focused)
+            (w.shown.active, held.map(|(id, _)| *id), w.shown.terminals[0].focused)
         })
     };
     let before = keys(&mut window);
@@ -251,7 +252,7 @@ fn an_agents_split_beside_the_pane_you_type_in_leaves_the_keys_there() {
         w.claude_open_pane(plan, window, cx).unwrap().pane_id.parse::<usize>().unwrap()
     });
     window.draw();
-    assert!(window.read(|w, _| w.terminals[0].layout.panes().contains(&split)));
+    assert!(window.read(|w, _| w.shown.terminals[0].layout.panes().contains(&split)));
     assert_eq!(keys(&mut window), before);
 }
 
@@ -293,15 +294,15 @@ fn an_agents_terminal_in_a_project_out_of_sight_closes_there() {
                     .as_ref()
                     .is_ok_and(|view| view.focus_handle(cx).is_focused(window))
             });
-            (w.config.project.clone(), w.active, keys.map(|(id, _)| *id))
+            (w.config.project.clone(), w.shown.active, keys.map(|(id, _)| *id))
         })
     };
     let tab_of = |window: &TestAppWindow<Workspace>, pane: usize| {
-        window.read(|w, _| w.terminals.iter().find(|t| t.layout.panes() == vec![pane]).unwrap().id)
+        window.read(|w, _| w.shown.terminals.iter().find(|t| t.layout.panes() == vec![pane]).unwrap().id)
     };
 
     // In alpha: a split beside the agent and two tabs, the first of them in front.
-    let agent = window.read(|w, _| w.terminals[0].focused);
+    let agent = window.read(|w, _| w.shown.terminals[0].focused);
     let split = open_in(&mut window, Some(agent));
     let (first, second) = (open_in(&mut window, None), open_in(&mut window, None));
     let (first_tab, second_tab) = (tab_of(&window, first), tab_of(&window, second));
@@ -319,12 +320,12 @@ fn an_agents_terminal_in_a_project_out_of_sight_closes_there() {
     window.read(|w, _| {
         assert!(!w.panes.contains_key(&split) && !w.panes.contains_key(&first));
         let alpha = &w.parked[&alpha];
-        assert_eq!(alpha.terminals[0].layout.panes(), vec![agent]);
-        assert!(!alpha.terminals.iter().any(|t| t.id == first_tab));
-        assert_eq!(alpha.active, Active::Terminal(second_tab));
+        assert_eq!(alpha.tabs.terminals[0].layout.panes(), vec![agent]);
+        assert!(!alpha.tabs.terminals.iter().any(|t| t.id == first_tab));
+        assert_eq!(alpha.tabs.active, Active::Terminal(second_tab));
     });
     window.update(|w, window, cx| w.switch_project(alpha.clone(), window, cx));
-    assert_eq!(window.read(|w, _| w.active), Active::Terminal(second_tab));
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Terminal(second_tab));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -396,10 +397,10 @@ fn hide_move_float_and_dock_change_the_layout_as_the_desktops_buttons_do() {
     // Hide: the agent's pane fills the tab, the terminal keeps its shell out of sight, and the agent's button shows it.
     let shell = window.read(|w, cx| w.terminal(1).unwrap().read(cx).process_id());
     click_spot(&mut window, "agent-hide:1");
-    assert_eq!(window.read(|w, _| w.terminals[0].zoomed), Some(0));
+    assert_eq!(window.read(|w, _| w.shown.terminals[0].zoomed), Some(0));
     assert_eq!(shown(&window), (vec![0], vec![0], false));
     click_spot(&mut window, "agent-terminals:0");
-    assert_eq!(window.read(|w, _| w.terminals[0].zoomed), None);
+    assert_eq!(window.read(|w, _| w.shown.terminals[0].zoomed), None);
     assert_eq!(shown(&window), (vec![0, 1], vec![0, 1], false));
     assert_eq!(
         window.read(|w, cx| w.terminal(1).unwrap().read(cx).process_id()),
@@ -563,7 +564,7 @@ fn the_floating_panels_menu_picks_the_terminal_it_shows() {
     let menu =
         |window: &TestAppWindow<Workspace>| window.read(|w, _| w.agent_terminals.menu_open(0));
     let shown =
-        |window: &TestAppWindow<Workspace>| window.read(|w, _| w.shown_panes(&w.terminals[0]));
+        |window: &TestAppWindow<Workspace>| window.read(|w, _| w.shown_panes(&w.shown.terminals[0]));
     // The newest shows.
     assert_eq!(shown(&window), vec![0, 2]);
     click_spot(&mut window, "float-picker:0");

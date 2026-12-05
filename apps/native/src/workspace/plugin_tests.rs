@@ -254,7 +254,7 @@ fn opening_a_tab_answers_its_id() {
     let host = window.read(|w, _| w.plugins[0].host.clone());
     host.send_action("0", "open", |_| {});
     until(&app, &mut window, "the main heard no answer", |_| data.saved("chatty", "chatty-scope", "opened").is_some());
-    let tab = window.read(|w, _| format!("tab-{}", w.plugin_tabs[0].id));
+    let tab = window.read(|w, _| format!("tab-{}", w.shown.plugin_tabs[0].id));
     assert_eq!(data.saved("chatty", "chatty-scope", "opened"), Some(json!({ "tabId": tab })));
 }
 
@@ -283,7 +283,7 @@ fn a_tab_whose_page_runs_an_agent_shows_with_the_agents_in_the_sidebar() {
     assert!(window.update(|w, _, cx| w.agent_list(cx).is_some()), "the Agents list shows");
     // Its row goes with its tab.
     window.update(|w, window, cx| {
-        let tab = w.plugin_tabs.iter().position(|tab| tab.plugin == "chatty").unwrap();
+        let tab = w.shown.plugin_tabs.iter().position(|tab| tab.plugin == "chatty").unwrap();
         w.close_plugin_tab(tab, window, cx);
     });
     assert!(window.read(|w, _| w.tab_agents().is_empty()));
@@ -306,7 +306,7 @@ fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_ma
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until(&app, &mut window, "the page never said what its agent does", |w| {
-        w.plugin_tabs.iter().any(|tab| tab.state.agent().is_some())
+        w.shown.plugin_tabs.iter().any(|tab| tab.state.agent().is_some())
     });
     app.run_until_parked();
     window.draw();
@@ -318,7 +318,7 @@ fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_ma
         session_id: None,
         account: None,
     };
-    let state = window.read(|w, _| w.plugin_tabs[0].state.clone());
+    let state = window.read(|w, _| w.shown.plugin_tabs[0].state.clone());
     let before = drawn(&window);
     state.set_agent(Some(agent("Reading the tests"))).unwrap();
     app.run_until_parked();
@@ -333,7 +333,7 @@ fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_ma
     let titled = drawn(&window);
     assert_eq!(titled.0, after.0, "a new title drew the main column again");
     assert!(titled.1 > after.1, "the tab strip didn't draw");
-    assert_eq!(window.read(|w, _| w.plugin_tabs[0].label().to_string()), "Renamed");
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs[0].label().to_string()), "Renamed");
 }
 
 #[test]
@@ -396,12 +396,12 @@ fn a_tabs_page_closes_its_own_tab_and_no_other() {
         assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
         assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 2 })), window, cx));
     });
-    until(&app, &mut window, "the page didn't close its tab", |w| w.plugin_tabs.len() == 1);
+    until(&app, &mut window, "the page didn't close its tab", |w| w.shown.plugin_tabs.len() == 1);
     // The other tab of the same view stays.
     for _ in 0..20 {
         app.run_until_parked();
     }
-    assert_eq!(window.read(|w, _| w.plugin_tabs.len()), 1);
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs.len()), 1);
 }
 
 /// A page that names its own tab as it starts, over two lines, in the second tab of it to start only.
@@ -430,12 +430,12 @@ fn a_tabs_page_names_its_own_tab_and_no_other() {
     });
     // On one line, in place of the view's title.
     until(&app, &mut window, "the page didn't name its tab", |w| {
-        w.plugin_tabs.iter().any(|tab| tab.label().to_string() == "Fix the checkout")
+        w.shown.plugin_tabs.iter().any(|tab| tab.label().to_string() == "Fix the checkout")
     });
     for _ in 0..20 {
         app.run_until_parked();
     }
-    let labels: Vec<String> = window.read(|w, _| w.plugin_tabs.iter().map(|tab| tab.label().to_string()).collect());
+    let labels: Vec<String> = window.read(|w, _| w.shown.plugin_tabs.iter().map(|tab| tab.label().to_string()).collect());
     assert_eq!(labels.iter().filter(|label| *label == "Chat").count(), 1, "the other tab keeps its view's title: {labels:?}");
 }
 
@@ -924,7 +924,7 @@ fn a_diff_docks_beside_the_tab_it_opened_from_and_shows_only_on_that_tab() {
     // On another tab it's out of sight but kept, and it's back with its tab.
     press(&mut window, "t");
     window.draw();
-    let second = window.read(|w, _| w.terminals[1].layout.panes()[0]);
+    let second = window.read(|w, _| w.shown.terminals[1].layout.panes()[0]);
     assert_eq!(terminal_right(&window, second), full);
     assert!(window.read(|w, _| w.plugin_ui.diff.is_some()));
     window.update(|w, window, cx| w.show(first, window, cx));
@@ -2179,7 +2179,7 @@ fn a_plugin_opens_a_real_pane_and_hears_the_workspace_projects() {
     });
     window.read(|w, cx| {
         assert_eq!(w.panes.len(), 2);
-        assert_eq!(w.terminals[0].focused, pane);
+        assert_eq!(w.shown.terminals[0].focused, pane);
         assert_eq!(w.plugin_ui.badges[&pane]["opener"].label, "Opened");
         assert_eq!(w.terminal(pane).unwrap().read(cx).cwd(), Some(cwd));
     });
@@ -2428,7 +2428,7 @@ fn plugins_hear_the_folder_of_a_page_tab_on_screen() {
     let project = window.read(|w, _| w.config.project.clone());
     assert_eq!(last().unwrap()["path"], json!(project), "still the project on screen");
     window.update(|w, window, cx| {
-        let terminal = w.terminals[0].id;
+        let terminal = w.shown.terminals[0].id;
         w.show(Active::Terminal(terminal), window, cx);
     });
     until(&app, &mut window, "the folder stayed after a terminal came back", |_| last().is_some_and(|project| project["folder"].is_null()));
@@ -4001,11 +4001,11 @@ fn a_tab_opened_with_args_reads_them_and_takes_new_ones_by_starting_over() {
             });
         };
     let tabs = |window: &mut TestAppWindow<Workspace>, view: &str| {
-        window.read(|w, _| w.plugin_tabs.iter().filter(|tab| tab.view == view).count())
+        window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.view == view).count())
     };
     let frame = |window: &mut TestAppWindow<Workspace>| {
         window.read(|w, _| {
-            w.plugin_tabs
+            w.shown.plugin_tabs
                 .iter()
                 .find(|tab| tab.view == "one")
                 .map(|tab| tab.page.entity_id())
@@ -4340,7 +4340,7 @@ fn another_session_lists_a_chat_tabs_agent_and_messages_it() {
     let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.socket = Some(socket.clone()));
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until(&app, &mut window, "the chat never said what its agent does", |w| !w.tab_agents().is_empty());
-    let tab = window.read(|w, _| format!("tab-{}", w.plugin_tabs[0].id));
+    let tab = window.read(|w, _| format!("tab-{}", w.shown.plugin_tabs[0].id));
     let call = |window: &mut TestAppWindow<Workspace>, name: &str, arguments: Value| -> Value {
         let answer = ask_socket(&app, window, &socket, json!({ "id": 1, "op": "call", "name": name, "arguments": arguments }));
         assert_eq!(answer["result"]["isError"], false, "{answer}");
@@ -4388,7 +4388,7 @@ fn an_agent_that_ended_its_turn_with_a_question_takes_a_message_and_one_with_a_p
             w.set_prefs(|prefs| prefs.agents_message = true, cx);
         });
         until(&app, &mut window, "the chat never said what its agent does", |w| !w.tab_agents().is_empty());
-        let tab = window.read(|w, _| format!("tab-{}", w.plugin_tabs[0].id));
+        let tab = window.read(|w, _| format!("tab-{}", w.shown.plugin_tabs[0].id));
         let mut call = |name: &str, arguments: Value| ask_socket(&app, &mut window, &socket, json!({ "id": 1, "op": "call", "name": name, "arguments": arguments }));
         let listed = call("list_sessions", json!({}));
         let listed: Value = serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -4441,7 +4441,7 @@ fn a_fill_tab_page_reaches_its_cards_edges_and_one_that_does_not_fill_keeps_its_
             app.run_until_parked();
             window.draw();
             let page = window.read(|w, cx| {
-                w.plugin_tabs
+                w.shown.plugin_tabs
                     .iter()
                     .find(|tab| tab.view == view)
                     .map(|tab| tab.page.read(cx).text())
@@ -4789,7 +4789,7 @@ fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
     let (chatty, quiet) = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
         assert!(w.open_plugin_view("quiet", "chat", None, window, cx));
-        let tab = |plugin: &str| w.plugin_tabs.iter().find(|tab| tab.plugin == plugin).unwrap().id;
+        let tab = |plugin: &str| w.shown.plugin_tabs.iter().find(|tab| tab.plugin == plugin).unwrap().id;
         (tab("chatty"), tab("quiet"))
     });
     let open_from = |window: &mut TestAppWindow<Workspace>, tab: usize| {
@@ -4804,7 +4804,7 @@ fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
             w.claude_open_pane(plan, window, cx).unwrap().pane_id.parse::<usize>().unwrap()
         })
     };
-    let in_a_tab = |w: &Workspace, pane: usize| w.terminals.iter().any(|tab| tab.layout.panes().contains(&pane));
+    let in_a_tab = |w: &Workspace, pane: usize| w.shown.terminals.iter().any(|tab| tab.layout.panes().contains(&pane));
     let terminal = open_from(&mut window, chatty);
     window.read(|w, _| {
         assert_eq!(w.page_terminals_of(chatty), [terminal]);
@@ -4820,7 +4820,7 @@ fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
     assert_eq!(data.saved("quiet", "quiet-scope", "terminals"), None, "a page that doesn't show terminals hears of none");
     // The chat closes: its terminal runs on, in a tab of its own.
     window.update(|w, window, cx| {
-        let index = w.plugin_tabs.iter().position(|tab| tab.id == chatty).unwrap();
+        let index = w.shown.plugin_tabs.iter().position(|tab| tab.id == chatty).unwrap();
         w.close_plugin_tab(index, window, cx);
     });
     window.read(|w, _| assert!(w.panes.contains_key(&terminal) && in_a_tab(w, terminal)));
@@ -4846,7 +4846,7 @@ fn terminals_shown_page() -> String {
 
 /// What the user looks at and types into: the project, the tab and the element with the keys.
 fn looking_at(window: &mut TestAppWindow<Workspace>) -> (PathBuf, Active, Option<gpui::FocusHandle>) {
-    window.update(|w, window, cx| (w.config.project.clone(), w.active, window.focused(cx)))
+    window.update(|w, window, cx| (w.config.project.clone(), w.shown.active, window.focused(cx)))
 }
 
 /// Claude in a chat tab calls `open_pane`, and the user stays where they are: in another tab, in another project, or in
@@ -4875,7 +4875,7 @@ fn a_chat_tabs_agent_opens_a_terminal_without_taking_you_from_what_you_look_at()
     };
     let chat = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
-        w.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
     });
     let open_from = |app: &TestApp, window: &mut TestAppWindow<Workspace>, new_tab: bool| {
         window.update(|w, window, cx| {
@@ -4977,13 +4977,13 @@ fn a_pages_terminal_stays_under_the_pages_own_dialog_which_takes_the_clicks_over
         let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
         let chat = window.update(|w, window, cx| {
             assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
-            w.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+            w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
         });
         window.update(|w, window, cx| w.sample_page_terminal(chat, "make all", window, cx));
         let id = window.update(|_, window, _| window.window_handle().window_id());
         let places = || crate::ui::slots::shown(id, crate::page::TERMINALS).into_iter().map(|(_, slot)| slot.bounds).collect::<Vec<_>>();
         until(&app, &mut window, "the terminal never showed", |_| places().len() == 1);
-        let page = window.read(|w, _| w.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.clone());
+        let page = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.clone());
         assert!(window.update(|_, _, cx| page.read(cx).press("Usage", 0)));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !window.read(|_, cx| page.read(cx).covers_terminals()) {
@@ -5056,7 +5056,7 @@ fn a_plugins_sidebar_hears_the_terminals_of_its_tab_in_front() {
     let chat = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
         assert!(w.open_sidebar_from_plugin("chatty", "side", cx));
-        w.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
     });
     let terminal = window.update(|w, window, cx| {
         let plan = wings_connect::panes::OpenPlan {
@@ -5107,7 +5107,7 @@ fn links_are_those_of_the_plugins_that_run_and_a_click_opens_what_the_plugin_say
     let target = |link: &str, text: &str| crate::page::links::LinkTarget { plugin: "tracker".into(), link: link.into(), text: text.into() };
     window.update(|w, window, cx| w.open_link(&target("issue", "ABC-12"), window, cx));
     window.read(|w, _| {
-        let tab = w.plugin_tabs.iter().find(|tab| tab.plugin == "tracker" && tab.view == "issue").expect("the issue opened");
+        let tab = w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "tracker" && tab.view == "issue").expect("the issue opened");
         assert_eq!(tab.args, Some(json!({ "key": "ABC-12" })));
     });
     window.update(|w, window, cx| {
@@ -5276,9 +5276,9 @@ fn a_project_with_no_tabs_opens_the_plugin_page_settings_say() {
     window.update(|w, window, cx| {
         w.set_prefs(|prefs| prefs.project_opens = "chatty:chat".into(), cx);
         w.switch_project(other.clone(), window, cx);
-        assert!(w.terminals.is_empty(), "a terminal opened instead");
-        let Active::Plugin(id) = w.active else { panic!("{:?} shows", w.active) };
-        let tab = w.plugin_tabs.iter().find(|tab| tab.id == id).unwrap();
+        assert!(w.shown.terminals.is_empty(), "a terminal opened instead");
+        let Active::Plugin(id) = w.shown.active else { panic!("{:?} shows", w.shown.active) };
+        let tab = w.shown.plugin_tabs.iter().find(|tab| tab.id == id).unwrap();
         assert_eq!((tab.plugin.as_str(), tab.view.as_str()), ("chatty", "chat"));
     });
     fs::remove_dir_all(other).unwrap();

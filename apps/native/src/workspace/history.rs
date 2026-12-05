@@ -582,7 +582,7 @@ impl Workspace {
                 page.reply.ok("null".into());
             }
             self.leave("sheet", sheet, motion::SHEET_IN, cx);
-            self.show(self.active, window, cx);
+            self.show(self.shown.active, window, cx);
         }
     }
 

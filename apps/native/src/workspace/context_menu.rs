@@ -353,7 +353,7 @@ impl Workspace {
     /// The buttons a narrow pane's header moved into its menu, as menu items.
     fn moved_items(&self, pane: usize, moved: &[PaneAction]) -> Vec<Item> {
         let owner = self.opened_by(pane);
-        let zoomed = self.terminals.iter().any(|tab| tab.zoomed == Some(pane));
+        let zoomed = self.shown.terminals.iter().any(|tab| tab.zoomed == Some(pane));
         moved
             .iter()
             .filter_map(|action| {
@@ -420,11 +420,13 @@ impl Workspace {
     /// "Move to tab" and, while it's pointed at, the project's other terminal tabs and a new one beside it.
     fn move_to_tab(&self, pane: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let home = self
+            .shown
             .terminals
             .iter()
             .find(|tab| tab.layout.panes().contains(&pane))
             .map(|tab| tab.id);
         let others: Vec<Item> = self
+            .shown
             .terminals
             .iter()
             .filter(|tab| Some(tab.id) != home)
@@ -650,6 +652,7 @@ impl Workspace {
                 run(move |this, window, cx| {
                     // A pane of a project out of sight is closed there.
                     if !this
+                        .shown
                         .terminals
                         .iter()
                         .any(|tab| tab.layout.panes().contains(&pane))
@@ -675,16 +678,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(from) = self
+            .shown
             .terminals
             .iter()
             .position(|tab| tab.layout.panes().contains(&pane))
         else {
             return;
         };
-        if to == Some(self.terminals[from].id) {
+        if to == Some(self.shown.terminals[from].id) {
             return;
         }
-        let tab = &mut self.terminals[from];
+        let tab = &mut self.shown.terminals[from];
         if tab.zoomed == Some(pane) {
             tab.zoomed = None;
         }
@@ -696,10 +700,10 @@ impl Workspace {
                 tab.layout = rest;
             }
             None => {
-                self.terminals.remove(from);
+                self.shown.terminals.remove(from);
             }
         }
-        let id = match to.and_then(|id| self.terminals.iter_mut().find(|tab| tab.id == id)) {
+        let id = match to.and_then(|id| self.shown.terminals.iter_mut().find(|tab| tab.id == id)) {
             Some(tab) => {
                 tab.layout.split(tab.focused, Dir::Row, pane);
                 tab.focused = pane;
@@ -709,7 +713,7 @@ impl Workspace {
             None => {
                 let id = self.next_tab;
                 self.next_tab += 1;
-                self.terminals.push(TerminalTab {
+                self.shown.terminals.push(TerminalTab {
                     id,
                     layout: Layout::Pane(pane),
                     focused: pane,

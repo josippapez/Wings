@@ -155,7 +155,7 @@ impl AppEnv {
         .on_close(move |state| {
             let state = state.clone();
             let _ = closing.try_send(UiEvent::Run(Box::new(move |workspace, window, cx| {
-                if let Some(index) = workspace.plugin_tabs.iter().position(|tab| tab.state.same(&state)) {
+                if let Some(index) = workspace.shown.plugin_tabs.iter().position(|tab| tab.state.same(&state)) {
                     workspace.close_plugin_tab(index, window, cx);
                 }
             })));
@@ -822,13 +822,13 @@ impl AppEnv {
 
 impl Workspace {
     pub(super) fn sync_plugin_visibility(&self, cx: &gpui::App) {
-        for tab in &self.plugin_tabs {
+        for tab in &self.shown.plugin_tabs {
             tab.page
                 .read(cx)
-                .set_visible(self.active == Active::Plugin(tab.id));
+                .set_visible(self.shown.active == Active::Plugin(tab.id));
         }
         for parked in self.parked.values() {
-            for tab in &parked.plugin_tabs {
+            for tab in &parked.tabs.plugin_tabs {
                 tab.page.read(cx).set_visible(false);
             }
         }
@@ -887,7 +887,7 @@ impl Workspace {
                 self.show(tab, window, cx);
                 // The page's tab goes once its terminal is on screen, as a terminal goes when its session moves to a chat.
                 let replaced = replace.and_then(|(plugin, frame)| {
-                    self.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame))
+                    self.shown.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame))
                 });
                 if let Some(index) = replaced {
                     self.close_plugin_tab(index, window, cx);
@@ -940,13 +940,13 @@ impl Workspace {
         let pane = self.start_plugin_pane(&plan, window, cx)?;
         let split =
             (!matches!(plan.placement.as_str(), "tab" | "background"))
-                .then_some(self.active)
+                .then_some(self.shown.active)
                 .and_then(|active| match active {
                     Active::Terminal(id) => Some(id),
                     _ => None,
                 });
         let active = if let Some(id) = split {
-            let tab = self.terminals.iter_mut().find(|tab| tab.id == id).unwrap();
+            let tab = self.shown.terminals.iter_mut().find(|tab| tab.id == id).unwrap();
             let dir = if plan.placement == "right" {
                 crate::layout::Dir::Row
             } else {
@@ -959,7 +959,7 @@ impl Workspace {
         } else {
             let id = self.next_tab;
             self.next_tab += 1;
-            self.terminals.push(super::TerminalTab {
+            self.shown.terminals.push(super::TerminalTab {
                 id,
                 layout: crate::layout::Layout::Pane(pane),
                 focused: pane,

@@ -87,7 +87,7 @@ impl Workspace {
 
     /// The panes of the tab on screen but `except`, which resize.
     pub(super) fn others_resized(&self, except: usize) -> Vec<(usize, f32)> {
-        let Active::Terminal(id) = self.active else {
+        let Active::Terminal(id) = self.shown.active else {
             return Vec::new();
         };
         self.panes(id)

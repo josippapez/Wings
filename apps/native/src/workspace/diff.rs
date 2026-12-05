@@ -119,7 +119,7 @@ impl Workspace {
         dock.sidebar = sidebar;
         dock.fits = fits;
         dock.tab =
-            (!self.welcome && !in_sidebar).then(|| (self.config.project.clone(), self.active));
+            (!self.welcome && !in_sidebar).then(|| (self.config.project.clone(), self.shown.active));
         dock.expanded = false;
         let can_dock = dock.tab.is_some() && dock.fits;
         let prefs = &self.prefs;
@@ -186,7 +186,7 @@ impl Workspace {
         self.plugin_ui.diff = None;
         self.plugin_ui.diff_dock.tab = None;
         self.plugin_ui.diff_dock.sidebar = None;
-        self.show(self.active, window, cx);
+        self.show(self.shown.active, window, cx);
     }
 
     /// Fills the window with the diff, or docks it beside its tab again.
@@ -246,7 +246,7 @@ impl Workspace {
         match &dock.tab {
             Some(_) if dock.expanded || !dock.fits => Some(Shown::Full),
             Some((project, tab)) => {
-                (!self.welcome && *project == self.config.project && *tab == self.active)
+                (!self.welcome && *project == self.config.project && *tab == self.shown.active)
                     .then_some(Shown::Docked)
             }
             None => Some(Shown::Full),
@@ -269,12 +269,7 @@ impl Workspace {
         let open = if *project == self.config.project {
             !self.welcome && self.tabs().contains(tab)
         } else {
-            self.parked.get(project).is_some_and(|parked| match tab {
-                Active::Terminal(id) => parked.terminals.iter().any(|t| t.id == *id),
-                Active::Plugin(id) => parked.plugin_tabs.iter().any(|t| t.id == *id),
-                Active::Project => parked.project_page.is_some(),
-                Active::Issues => parked.issues_open,
-            })
+            self.parked.get(project).is_some_and(|parked| parked.tabs.has(*tab))
         };
         if !open {
             self.plugin_ui.diff = None;

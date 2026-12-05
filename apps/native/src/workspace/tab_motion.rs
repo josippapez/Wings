@@ -102,7 +102,7 @@ impl Workspace {
             self.tab_motion.slide = None;
             return;
         }
-        let Some(span) = self.laid_span(self.active) else {
+        let Some(span) = self.laid_span(self.shown.active) else {
             self.tab_motion.slide = None;
             return;
         };
@@ -250,7 +250,7 @@ impl Workspace {
         if now.saturating_duration_since(slide.started) >= SLIDE || self.loose_page().is_some() {
             return None;
         }
-        let to = self.tab_span(self.active)?;
+        let to = self.tab_span(self.shown.active)?;
         let (left, width) = slide.at(now, to);
         window.request_animation_frame();
         self.tab_motion.highlighted = true;

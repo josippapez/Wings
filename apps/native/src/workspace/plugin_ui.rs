@@ -273,10 +273,10 @@ impl Workspace {
 
     /// The page of the plugin tab on screen.
     pub fn tab_page(&self) -> Option<Entity<PageView>> {
-        let super::Active::Plugin(id) = self.active else {
+        let super::Active::Plugin(id) = self.shown.active else {
             return None;
         };
-        self.plugin_tabs.iter().find(|tab| tab.id == id).map(|tab| tab.page.clone())
+        self.shown.plugin_tabs.iter().find(|tab| tab.id == id).map(|tab| tab.page.clone())
     }
 
     pub fn sidebar_page(&self, plugin: &str, sidebar: &str) -> Option<Entity<PageView>> {

@@ -195,7 +195,7 @@ impl Workspace {
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(palette) = self.palette.take() {
             self.leave("palette", palette, crate::ui::motion::POPUP_IN, cx);
-            self.show(self.active, window, cx);
+            self.show(self.shown.active, window, cx);
         }
     }
 
@@ -300,10 +300,10 @@ impl Workspace {
     pub(super) fn palette_commands(
         &self,
     ) -> Vec<(&'static str, &'static str, Rc<dyn Action>, bool)> {
-        let terminal = matches!(self.active, Active::Terminal(_));
-        let movable = match self.active {
-            Active::Terminal(_) => self.terminals.len() > 1,
-            Active::Plugin(_) => self.plugin_tabs.len() > 1,
+        let terminal = matches!(self.shown.active, Active::Terminal(_));
+        let movable = match self.shown.active {
+            Active::Terminal(_) => self.shown.terminals.len() > 1,
+            Active::Plugin(_) => self.shown.plugin_tabs.len() > 1,
             Active::Project | Active::Issues => false,
         };
         let cycles = self.view_tabs(self.view()).len() > 1;
@@ -441,37 +441,24 @@ impl Workspace {
             items.push(item);
         }
         // The tabs of the project on show, then those of the projects parked behind it.
-        let mut parked: Vec<_> = self.parked.iter().collect();
-        parked.sort_by_key(|(path, _)| *path);
-        let current = (
-            &self.config.project,
-            self.terminals.as_slice(),
-            self.plugin_tabs.as_slice(),
-            self.project_page.is_some(),
-        );
-        let projects = std::iter::once(current).chain(parked.into_iter().map(|(path, parked)| {
-            (
-                path,
-                parked.terminals.as_slice(),
-                parked.plugin_tabs.as_slice(),
-                parked.project_page.is_some(),
-            )
-        }));
-        for (path, terminals, plugin_tabs, project_page) in projects {
-            let tabs = terminals
+        let mut projects: Vec<_> = self.all_tabs().collect();
+        projects[1..].sort_by_key(|(path, _)| *path);
+        for (path, tabs) in projects {
+            let tabs = tabs
+                .terminals
                 .iter()
                 .map(|tab| {
                     let title = self.pane_title(tab.focused, cx).to_string();
                     (Active::Terminal(tab.id), title)
                 })
                 .chain(
-                    plugin_tabs
+                    tabs.plugin_tabs
                         .iter()
                         .map(|tab| (Active::Plugin(tab.id), tab.label().to_string())),
                 )
-                .chain(project_page.then(|| (Active::Project, "Project page".to_string())));
+                .chain(tabs.project_page.is_some().then(|| (Active::Project, "Project page".to_string())));
             for (tab, title) in tabs {
-                let mut item = Item::new(Kind::Tab, title, Run::Tab(path.clone(), tab));
+                let mut item = Item::new(Kind::Tab, title, Run::Tab(path.to_path_buf(), tab));
                 item.subtitle = Some(project_name(path));
                 items.push(item);
             }

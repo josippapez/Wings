@@ -52,13 +52,13 @@ impl Workspace {
     fn movable_with(&self, tab: Active) -> Option<Vec<Active>> {
         match tab {
             Active::Terminal(_) => Some(
-                self.terminals
+                self.shown.terminals
                     .iter()
                     .map(|tab| Active::Terminal(tab.id))
                     .collect(),
             ),
             Active::Plugin(_) => Some(
-                self.plugin_tabs
+                self.shown.plugin_tabs
                     .iter()
                     .map(|tab| Active::Plugin(tab.id))
                     .collect(),

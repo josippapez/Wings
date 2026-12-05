@@ -89,12 +89,7 @@ impl Workspace {
     /// which never turns Done.
     pub(super) fn probes(&self, cx: &App) -> (Vec<PaneProbe>, Option<String>) {
         let mut projects = HashMap::new();
-        let shown = self.terminals.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.terminals.iter().map(move |tab| (path, tab)));
-        for (path, tab) in shown.chain(parked) {
+        for (path, tab) in self.all_terminal_tabs() {
             for pane in tab.layout.panes() {
                 projects.insert(pane, path.to_string_lossy().into_owned());
             }
@@ -130,9 +125,10 @@ impl Workspace {
                 codex_status: None,
             }
         }));
-        let focused = match (self.loose_page(), self.active) {
+        let focused = match (self.loose_page(), self.shown.active) {
             (Some(key), _) if self.window_active => Some(loose_pane(key)),
             (None, Active::Terminal(id)) if self.window_active => self
+                .shown
                 .terminals
                 .iter()
                 .find(|tab| tab.id == id)
@@ -247,7 +243,7 @@ impl Workspace {
 
     /// What a tab shows: its focused pane's agent, else whichever of its agents needs you most.
     pub(super) fn tab_state(&self, tab: usize) -> Option<AgentState> {
-        let tab = self.terminals.iter().find(|t| t.id == tab)?;
+        let tab = self.shown.terminals.iter().find(|t| t.id == tab)?;
         self.agents
             .get(&tab.focused)
             .map(|agent| agent.state)
@@ -264,7 +260,7 @@ impl Workspace {
     /// The programs a tab's panes run instead of sitting at their shell prompt, like `node`, leaving out agents, which
     /// show their own state: the desktop's `running`.
     pub(super) fn tab_running(&self, tab: usize) -> Vec<String> {
-        let Some(tab) = self.terminals.iter().find(|t| t.id == tab) else {
+        let Some(tab) = self.shown.terminals.iter().find(|t| t.id == tab) else {
             return Vec::new();
         };
         let mut running: Vec<String> = tab

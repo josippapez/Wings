@@ -228,8 +228,8 @@ fn the_view_and_each_views_tab_come_back_after_a_restart() {
     }
     let (_app, window) = open_with_demo(&data, Some(file.clone()));
     assert_eq!((view(&window), active(&window)), (View::Chat, Issues));
-    assert_eq!(window.read(|w, _| w.terminals_tab), Some(Terminal(0)));
-    assert_eq!(window.read(|w, _| w.chat_tab), Some(Issues));
+    assert_eq!(window.read(|w, _| w.shown.terminals_tab), Some(Terminal(0)));
+    assert_eq!(window.read(|w, _| w.shown.chat_tab), Some(Issues));
     let mut window = window;
     set_view(&mut window, View::Terminals);
     assert_eq!(active(&window), Terminal(0));
@@ -276,7 +276,7 @@ fn chat_plugin() -> Data {
 /// Chat with every page closed.
 fn blank(window: &mut TestAppWindow<Workspace>) {
     window.update(|w, window, cx| {
-        w.issues_open = false;
+        w.shown.issues_open = false;
         w.set_view(View::Chat, None, window, cx);
     });
     window.draw();
@@ -296,7 +296,7 @@ fn the_empty_state_opens_a_chat_when_the_chat_plugin_is_there() {
     let (view, active) = (view(&window), active(&window));
     assert_eq!(view, View::Chat, "a chat opened in Terminals");
     assert!(matches!(active, Plugin(_)), "{active:?}");
-    assert!(window.read(|w, _| w.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
     assert!(!window.read(|w, _| w.chat_blank()));
 }
 
@@ -313,7 +313,7 @@ fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
     window.simulate_click(row.center(), MouseButton::Left);
     window.draw();
     assert_eq!(view(&window), View::Chat, "a chat opened in Terminals");
-    assert!(window.read(|w, _| w.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
     assert!(matches!(active(&window), Plugin(_)));
 }
 
@@ -375,3 +375,6 @@ fn the_switch_in_the_title_bar_changes_the_view() {
     window.simulate_keystroke(key);
     assert_eq!(view(&window), View::Terminals);
 }
+
+/// The welcome closes every tab, so what each view last showed in the project goes with them: the next project's file
+/// must not get a place the removed project had.

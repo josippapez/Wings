@@ -429,19 +429,11 @@ impl Workspace {
 
     /// Remembers the plugin's tabs, in the shown project and the parked ones, before they close, in the order they were.
     fn note_tabs_for_approval(&mut self, id: &str) {
-        let saved = |tab: &super::plugins::PluginTab| SavedPluginTab {
-            plugin: tab.plugin.clone(),
-            view: tab.view.clone(),
-            args: tab.args.clone(),
-            state: Some(tab.state.value()).filter(|value| !value.is_null()),
-            key: Some(tab.state.key()),
-        };
-        let mut noted: Vec<(PathBuf, SavedPluginTab)> = Vec::new();
-        let projects = std::iter::once((&self.config.project, &self.plugin_tabs))
-            .chain(self.parked.iter().map(|(path, parked)| (path, &parked.plugin_tabs)));
-        for (path, tabs) in projects {
-            noted.extend(tabs.iter().filter(|tab| tab.plugin == id).map(|tab| (path.clone(), saved(tab))));
-        }
+        let noted: Vec<(PathBuf, SavedPluginTab)> = self
+            .all_plugin_tabs()
+            .filter(|(_, tab)| tab.plugin == id)
+            .map(|(path, tab)| (path.to_path_buf(), tab.saved()))
+            .collect();
         if !noted.is_empty() {
             self.manage.closed_for_approval.insert(id.to_owned(), noted);
         }
@@ -470,11 +462,11 @@ impl Workspace {
                 self.restore_plugin_tabs(&tabs, &path, cx);
             } else if self.parked.contains_key(&path) {
                 // Opened aside, so the shown project's tabs stay as they are, then handed to the parked project.
-                let kept = std::mem::take(&mut self.plugin_tabs);
+                let kept = std::mem::take(&mut self.shown.plugin_tabs);
                 self.restore_plugin_tabs(&tabs, &path, cx);
-                let opened = std::mem::replace(&mut self.plugin_tabs, kept);
+                let opened = std::mem::replace(&mut self.shown.plugin_tabs, kept);
                 if let Some(parked) = self.parked.get_mut(&path) {
-                    parked.plugin_tabs.extend(opened);
+                    parked.tabs.plugin_tabs.extend(opened);
                 }
             }
         }
@@ -528,33 +520,29 @@ impl Workspace {
 
     /// Closes the plugin's tabs in every project, its sidebars and its windows.
     fn close_plugin_pages(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        while let Some(index) = self.plugin_tabs.iter().position(|tab| tab.plugin == id) {
+        while let Some(index) = self.shown.plugin_tabs.iter().position(|tab| tab.plugin == id) {
             self.close_plugin_tab(index, window, cx);
         }
-        let parked_tabs: Vec<usize> = self
-            .parked
-            .values()
-            .flat_map(|parked| parked.plugin_tabs.iter().filter(|tab| tab.plugin == id).map(|tab| tab.id))
-            .collect();
+        // The shown project's are closed by now.
+        let parked_tabs: Vec<usize> =
+            self.all_plugin_tabs().filter(|(_, tab)| tab.plugin == id).map(|(_, tab)| tab.id).collect();
         for tab in parked_tabs {
             self.release_page_terminals(tab, cx);
         }
         for parked in self.parked.values_mut() {
             let gone: Vec<usize> = parked
+                .tabs
                 .plugin_tabs
                 .iter()
                 .filter(|tab| tab.plugin == id)
                 .map(|tab| tab.id)
                 .collect();
-            parked.plugin_tabs.retain(|tab| tab.plugin != id);
+            parked.tabs.plugin_tabs.retain(|tab| tab.plugin != id);
             if let Some(right) = &mut parked.right {
                 right.remove_plugin(id);
             }
-            if matches!(parked.active, Active::Plugin(tab) if gone.contains(&tab)) {
-                parked.active = parked
-                    .terminals
-                    .first()
-                    .map_or(Active::Issues, |tab| Active::Terminal(tab.id));
+            if matches!(parked.tabs.active, Active::Plugin(tab) if gone.contains(&tab)) {
+                parked.tabs.active = parked.tabs.first_terminal_or_issues();
             }
         }
         self.right.remove_plugin(id);
@@ -601,14 +589,13 @@ impl Workspace {
             true
         };
         let gone: Vec<usize> = self
-            .plugin_tabs
-            .iter()
-            .chain(self.parked.values().flat_map(|parked| parked.plugin_tabs.iter()))
+            .all_plugin_tabs()
+            .map(|(_, tab)| tab)
             .filter(|tab| tab.plugin == id && !reload(tab, cx))
             .map(|tab| tab.id)
             .collect();
         for tab in &gone {
-            if let Some(index) = self.plugin_tabs.iter().position(|open| open.id == *tab) {
+            if let Some(index) = self.shown.plugin_tabs.iter().position(|open| open.id == *tab) {
                 self.close_plugin_tab(index, window, cx);
             } else {
                 self.release_page_terminals(*tab, cx);
@@ -616,15 +603,12 @@ impl Workspace {
         }
         let no_sidebar = |key: &(String, String)| key.0 == id && !sidebars.contains_key(&key.1);
         for parked in self.parked.values_mut() {
-            parked.plugin_tabs.retain(|tab| !gone.contains(&tab.id));
+            parked.tabs.plugin_tabs.retain(|tab| !gone.contains(&tab.id));
             if let Some(right) = &mut parked.right {
                 right.remove_where(no_sidebar);
             }
-            if matches!(parked.active, Active::Plugin(tab) if gone.contains(&tab)) {
-                parked.active = parked
-                    .terminals
-                    .first()
-                    .map_or(Active::Issues, |tab| Active::Terminal(tab.id));
+            if matches!(parked.tabs.active, Active::Plugin(tab) if gone.contains(&tab)) {
+                parked.tabs.active = parked.tabs.first_terminal_or_issues();
             }
         }
         self.right.remove_where(no_sidebar);

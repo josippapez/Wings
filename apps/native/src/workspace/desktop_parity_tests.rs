@@ -339,22 +339,22 @@ fn the_new_tab_button_and_a_project_with_no_tabs_open_what_settings_say() {
     let (_app, mut window) = open_config(|config| config.project_info = Some(dir.join("data")));
     window.update(|w, window, cx| {
         w.new_tab_button(window, cx);
-        assert!(matches!(w.active, Active::Terminal(_)));
+        assert!(matches!(w.shown.active, Active::Terminal(_)));
         w.set_prefs(|prefs| prefs.new_tab = "project".into(), cx);
         w.new_tab_button(window, cx);
-        assert_eq!(w.active, Active::Project);
+        assert_eq!(w.shown.active, Active::Project);
 
         w.set_prefs(|prefs| prefs.project_opens = "project".into(), cx);
         w.switch_project(other.clone(), window, cx);
-        assert_eq!(w.active, Active::Project);
-        assert!(w.terminals.is_empty());
+        assert_eq!(w.shown.active, Active::Project);
+        assert!(w.shown.terminals.is_empty());
 
         // A plugin page that is gone opens a terminal.
         let third = dir.join("third");
         std::fs::create_dir_all(&third).unwrap();
         w.set_prefs(|prefs| prefs.project_opens = "gone:chat".into(), cx);
         w.switch_project(third, window, cx);
-        assert!(matches!(w.active, Active::Terminal(_)));
+        assert!(matches!(w.shown.active, Active::Terminal(_)));
     });
     std::fs::remove_dir_all(dir).unwrap();
 }

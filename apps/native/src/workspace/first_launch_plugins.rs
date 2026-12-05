@@ -116,7 +116,7 @@ impl Workspace {
     pub(super) fn close_first_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = self.first_launch.asking.take() {
             self.leave("first-launch-plugins", focus, ui::motion::POPUP_IN, cx);
-            self.show(self.active, window, cx);
+            self.show(self.shown.active, window, cx);
         }
     }
 

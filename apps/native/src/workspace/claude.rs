@@ -317,7 +317,7 @@ impl Workspace {
             });
         }
         let tab = owner.and_then(|pane| {
-            self.terminals
+            self.shown.terminals
                 .iter()
                 .find(|tab| tab.layout.panes().contains(&pane))
                 .map(|tab| tab.id)
@@ -358,19 +358,13 @@ impl Workspace {
 
     /// The tabs whose page runs an agent and says so, like Claude chat's, in every project, as Wings' MCP tools list them.
     pub(super) fn agent_tabs(&self) -> Vec<TabRow> {
-        let shown = self.plugin_tabs.iter().map(|tab| (&self.config.project, tab));
-        let parked = self
-            .parked
-            .iter()
-            .flat_map(|(path, parked)| parked.plugin_tabs.iter().map(move |tab| (path, tab)));
-        shown
-            .chain(parked)
+        self.all_plugin_tabs()
             .filter_map(|(project, tab)| {
                 let agent = tab.state.agent()?;
                 Some(TabRow {
                     id: super::agent_terminals::page_caller(tab.id),
                     space_id: project.to_string_lossy().into_owned(),
-                    cwd: project.clone(),
+                    cwd: project.to_path_buf(),
                     plugin: tab.plugin.clone(),
                     title: tab.label().to_string(),
                     state: super::agent_list::tab_state(&agent.state),
@@ -387,8 +381,7 @@ impl Workspace {
     /// `send_to_agent` to the agent of the plugin tab `tab`, like a chat's Claude: its page puts `text` in its message
     /// box, and sends it only while "Let agents message each other" is on. `reply` gets the page's `{ text, isError }`.
     pub(super) fn send_to_tab_agent(&self, tab: usize, text: &str, reply: Reply) {
-        let parked = self.parked.values().flat_map(|parked| parked.plugin_tabs.iter());
-        let Some(found) = self.plugin_tabs.iter().chain(parked).find(|t| t.id == tab) else {
+        let Some((_, found)) = self.all_plugin_tabs().find(|(_, t)| t.id == tab) else {
             return reply.err(format!("No tab {}. It was closed.", super::agent_terminals::page_caller(tab)));
         };
         let Some(installed) = self.plugins.iter().find(|installed| installed.id == found.plugin) else {
@@ -408,16 +401,9 @@ impl Workspace {
         let id = self
             .plugin_pane(pane)
             .ok_or_else(|| format!("No pane {pane}. It was closed."))?;
-        let hidden = self.parked.iter().find_map(|(project, parked)| {
-            parked
-                .terminals
-                .iter()
-                .any(|tab| tab.layout.panes().contains(&id))
-                .then(|| project.clone())
-        });
-        if let Some(project) = hidden {
+        if let Some(project) = self.hidden_project_of_pane(id) {
             self.close_hidden_pane(&project, id, cx);
-        } else if self.terminals.iter().any(|tab| tab.layout.panes().contains(&id)) || self.is_page_terminal(id) {
+        } else if self.shown.terminals.iter().any(|tab| tab.layout.panes().contains(&id)) || self.is_page_terminal(id) {
             self.close_pane(id, window, cx);
         } else {
             return Err(format!("Pane {pane} isn't in a tab. Close it in Wings."));
