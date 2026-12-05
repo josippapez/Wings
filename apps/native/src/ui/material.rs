@@ -196,11 +196,17 @@ fn sunk_shadows() -> Vec<BoxShadow> {
     vec![shadow(1.0, 2.0, 0.0, black(0.26), true), shadow(0.0, 0.0, 1.0, white(0.035), true)]
 }
 
-/// A sunk field's focus: an `accent` ring, which the well's own edge would not show.
+/// A sunk field's focus: a 2 point `accent` ring just inside its edge, over the well's own fill. The ring is inset: an
+/// outer shadow is painted under the whole box, and the well's fill is see-through, so it flooded the field with the
+/// accent and left the text and placeholder on a muted blue.
 pub fn sunk_focus(style: gpui::StyleRefinement, accent: u32) -> gpui::StyleRefinement {
+    style.shadow(focus_shadows(accent))
+}
+
+fn focus_shadows(accent: u32) -> Vec<BoxShadow> {
     let mut shadows = sunk_shadows();
-    shadows.push(shadow(0.0, 0.0, 1.0, Hsla::from(rgb(accent).alpha(0.65)), false));
-    style.border_color(Hsla::from(rgb(accent).alpha(0.65))).shadow(shadows)
+    shadows.push(shadow(0.0, 0.0, 2.0, Hsla::from(rgb(accent)), true));
+    shadows
 }
 
 /// Dialogs, menus, popovers and floating panels: the dialog's fill, a 1px ring and a deep drop. No outline besides.
@@ -329,6 +335,19 @@ mod tests {
             })
             .collect();
         assert!(offenders.is_empty(), "use ui::material::{{hovered, row_hover, row_selected, row_here, chip}}: {offenders:?}");
+    }
+
+    /// A focused well keeps its fill and shows an accent ring inside its edge: an outer ring is painted under the
+    /// well's see-through fill, which turned the whole field blue.
+    #[test]
+    fn a_focused_well_draws_its_ring_inside_and_keeps_its_fill() {
+        let shadows = sunk_focus(gpui::StyleRefinement::default(), 0x9cc0ff).box_shadow.expect("focus sets shadows");
+        let ring = shadows.last().unwrap();
+        assert!(ring.inset, "an outer ring shows through the fill");
+        assert_eq!(ring.color, Hsla::from(rgb(0x9cc0ff)), "the ring is the whole accent");
+        assert_eq!(ring.spread_radius, px(2.0));
+        assert_eq!(shadows.len(), sunk_shadows().len() + 1, "the well's own shadows stay");
+        assert!(shadows.iter().filter(|s| !s.inset).count() == sunk_shadows().iter().filter(|s| !s.inset).count());
     }
 
     /// The light recipes are paper and ink, the dark ones are what they were.

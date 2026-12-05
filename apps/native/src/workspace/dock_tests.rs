@@ -401,3 +401,25 @@ fn a_status_that_changes_the_count_of_plugins_that_need_you_draws_the_title_bar_
     // The hidden sidebar draws nothing at all.
     assert_eq!((after.1, after.2), (before.1 + 1, before.2));
 }
+
+#[test]
+fn in_chat_a_plugins_page_opened_from_its_icon_lights_the_icon_and_cmd_w_closes_it() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    window.update(|w, window, cx| w.set_view(super::views::View::Chat, None, window, cx));
+    redraw(&mut window);
+    assert_eq!(spot("dock-chip-lit:pulls"), None);
+    click(&mut window, "dock-chip:pulls");
+    settle(&app, &mut window);
+    redraw(&mut window);
+    let shown = window.read(|w, _| w.shown.active);
+    let Active::Plugin(tab) = shown else { panic!("{shown:?}") };
+    assert!(spot("dock-chip-lit:pulls").is_some(), "the icon of the plugin whose page is shown isn't lit");
+    assert_eq!(spot("dock-chip-lit:issues"), None);
+
+    super::tests::press(&mut window, "w");
+    settle(&app, &mut window);
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().all(|candidate| candidate.id != tab)), "cmd-w didn't close the page");
+    redraw(&mut window);
+    assert_eq!(spot("dock-chip-lit:pulls"), None, "the icon stays lit after its page closed");
+}

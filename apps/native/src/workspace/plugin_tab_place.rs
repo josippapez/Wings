@@ -15,6 +15,11 @@ impl Workspace {
         let new = self.shown.plugin_tabs.last().filter(|tab| !before.contains(&tab.id)).map(|tab| tab.id);
         let opener = self.shown.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame));
         if let (Some(new), Some(opener)) = (new, opener) {
+            // The new tab remembers who opened it, for the Chat view's breadcrumbs.
+            let opener_id = self.shown.plugin_tabs[opener].id;
+            if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == new) {
+                tab.opener = Some(opener_id);
+            }
             self.move_tab_to(Active::Plugin(new), opener + 1, cx);
         }
     }
@@ -80,6 +85,9 @@ mod tests {
         let order = |w: &Workspace| -> Vec<Value> { w.shown.plugin_tabs.iter().map(|tab| tab.args.as_ref().map_or(Value::Null, |args| args["n"].clone())).collect() };
         // Next to the tab that asked, not at the end of the strip.
         assert_eq!(window.read(|w, _| order(w)), [json!(1), json!(3), json!(2)]);
+        // The opened tab remembers its opener, which the breadcrumbs lead back to; the others have none.
+        let openers = window.read(|w, _| w.shown.plugin_tabs.iter().map(|tab| tab.opener.map(|id| w.shown.plugin_tabs.iter().position(|t| t.id == id))).collect::<Vec<_>>());
+        assert_eq!(openers, [None, Some(Some(0)), None]);
         until(&app, &mut window, "the third tab's page didn't bring the first tab to the front", |w| w.shown.active == Active::Plugin(w.shown.plugin_tabs[0].id));
     }
 

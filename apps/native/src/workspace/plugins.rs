@@ -28,6 +28,9 @@ pub(super) struct PluginTab {
     pub(super) state: crate::page::plugin::FrameState,
     pub(super) page: Entity<PageView>,
     pub(super) focus: FocusHandle,
+    /// The tab whose page opened this one beside itself (`openView` with `after: "self"`), which the Chat view's
+    /// breadcrumbs lead back to. Kept while the app runs: tab ids aren't saved, so a restart forgets it.
+    pub(super) opener: Option<usize>,
 }
 
 impl PluginTab {
@@ -182,6 +185,7 @@ impl Workspace {
             state,
             page,
             focus,
+            opener: None,
         });
         Some(id)
     }

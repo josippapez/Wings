@@ -228,9 +228,11 @@ impl PageView {
             }
             // A slim raised chip in the look of the tab that is shown (`tabs::raised`), at a tab's height and corner radius.
             Node::Card(card) if card.pill => {
-                // A pill that is one button is that button, inside the pill's 1 point edge.
+                // A pill that is one button or one menu is that button, inside the pill's 1 point edge.
                 let (children, reveals, inset) = match card.children.as_slice() {
                     [Node::Button(button)] => (vec![self.pill_button(button, cx)], false, 0.0),
+                    // A menu is the same: its button is the pill (Claude chat's Plan and Artifacts).
+                    [Node::Menu(menu)] => (vec![self.menu_in(menu, true, cx)], false, 0.0),
                     _ => {
                         let (children, reveals) = self.card_children(card, cx);
                         (children, reveals, 10.0)

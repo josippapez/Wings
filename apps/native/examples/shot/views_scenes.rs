@@ -11,6 +11,9 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
     if scene.starts_with("dock") || scene == "hidden-alert" {
         return dock(cx, base, out, scene);
     }
+    if scene.starts_with("chat-crumbs") {
+        return crumbs(cx, base, out, scene);
+    }
     // Chat over a chat-like page, whose slim header is its head: one top row, with Open in <editor> at its end.
     let headed = matches!(scene, "chat" | "chat-hidden-sidebar");
     let data = Data::temp();
@@ -28,7 +31,10 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
         let mut config = base.clone();
         if headed {
             config.plugins = Some(data.paths());
-            config.editors = Some(vec![wings_editors::EditorView { id: "code".into(), name: "VS Code".into() }]);
+            config.editors = Some(vec![
+                wings_editors::EditorView { id: "code".into(), name: "VS Code".into() },
+                wings_editors::EditorView { id: "zed".into(), name: "Zed".into() },
+            ]);
         }
         let height = if scene == "settings" { 1000.0 } else { 640.0 };
         let handle = cx
@@ -50,6 +56,69 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
         if scene == "settings" {
             cx.simulate_keystrokes(window, "cmd-,");
         }
+        settle(cx, window, Duration::from_millis(800));
+        let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
+        save(cx, window, &out.join(format!("views-{scene}{light}-{width}.png")));
+        // The head's Open in with its editors' menu open: the chevron, or the one icon in a narrow head.
+        if scene == "chat" {
+            let opener = if wings_native::ui::spot_at("open-in-menu").is_some() { "open-in-menu" } else { "open-in-editor" };
+            click(cx, window, spot(opener));
+            settle(cx, window, Duration::from_millis(400));
+            save(cx, window, &out.join(format!("views-{scene}-editors{light}-{width}.png")));
+        }
+        if scene == "settings" {
+            click(cx, window, spot("settings-nav:Experimental"));
+            settle(cx, window, Duration::from_millis(600));
+            save(cx, window, &out.join(format!("views-{scene}-experimental{light}-{width}.png")));
+        }
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+/// `-- <out-dir> views-chat-crumbs[-light]` (a chat, then an artifact tab opened beside it and shown), `views-chat-crumbs-head`
+/// (a subagent chat with a head, opened beside the chat), `views-chat-crumbs-deep` (five tabs deep, the oldest behind "…"),
+/// each also with `-hidden-sidebar`: the breadcrumbs, at 1000 and 640 points.
+fn crumbs(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
+    let scene = scene.trim_end_matches("-light");
+    let hidden = scene.ends_with("-hidden-sidebar");
+    let kind = scene.trim_end_matches("-hidden-sidebar");
+    let data = Data::temp();
+    data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
+    let view = |id: &str, title: &str| serde_json::json!({ "id": id, "title": title, "page": format!("dist/{id}.html"), "opens": ["tab"], "multiple": true });
+    let artifact = fake::page("page", |_| {
+        let text = |id: u64, words: &str| serde_json::json!({ "id": id, "type": "Text", "children": [{ "id": id + 1000, "type": "#text", "text": words }] });
+        serde_json::json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 30, "type": "Slot", "props": { "name": "body" }, "children": [text(20, "Release plan"), text(21, "Ship the Chat view's breadcrumbs behind the preview.")] }] }] })
+    });
+    data.install_script(
+        "chatty",
+        serde_json::json!({ "contributes": { "views": [view("chat", "Claude chat"), view("sub", "Subagent"), view("artifact", "Artifact")] } }),
+        &fake::idle("main"),
+        &[("chat", &head_chat_page()), ("sub", &head_chat_page()), ("artifact", &artifact)],
+        "shot",
+    );
+    let chain: Vec<(&str, &str, &str)> = match kind {
+        "chat-crumbs-head" => vec![("chatty", "chat", "Make the top row one row"), ("chatty", "sub", "Explore: where the head draws")],
+        "chat-crumbs-deep" => vec![
+            ("chatty", "chat", "Make the top row one row"),
+            ("chatty", "sub", "Plan the breadcrumbs"),
+            ("chatty", "sub", "Explore: where tabs open"),
+            ("chatty", "sub", "Review the draw counts"),
+            ("chatty", "artifact", "Release plan, with a long title that gets cut"),
+        ],
+        _ => vec![("chatty", "chat", "Make the top row one row"), ("chatty", "artifact", "Release plan")],
+    };
+    for width in [1000.0, 640.0] {
+        let mut config = base.clone();
+        config.plugins = Some(data.paths());
+        config.editors = Some(vec![wings_editors::EditorView { id: "code".into(), name: "VS Code".into() }]);
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        settle(cx, window, Duration::from_millis(1500));
+        let chain = chain.clone();
+        handle.update(cx, |w, window, cx| w.shot_crumbs(&chain, hidden, window, cx)).unwrap();
         settle(cx, window, Duration::from_millis(800));
         let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
         save(cx, window, &out.join(format!("views-{scene}{light}-{width}.png")));

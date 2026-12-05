@@ -260,6 +260,25 @@ impl Workspace {
         }
     }
 
+    /// Chat on a chain of tabs, each opened beside the one before it (`openView` with `after: "self"`), the last shown, as
+    /// `(plugin, view, title)`: what the breadcrumbs lead back through.
+    pub fn shot_crumbs(&mut self, chain: &[(&str, &str, &str)], hide_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.shot_view(true, chain.first().map(|(plugin, view, _)| (*plugin, *view)), hide_sidebar, window, cx);
+        if let Some(first) = self.shown.plugin_tabs.last_mut() {
+            first.title = chain[0].2.to_owned().into();
+        }
+        for (plugin, view, title) in &chain[1..] {
+            let opener = self.shown.plugin_tabs.last().map(|tab| tab.id);
+            if let Some(id) = self.new_plugin_tab(plugin, view, None, cx) {
+                if let Some(tab) = self.shown.plugin_tabs.last_mut() {
+                    tab.opener = opener;
+                    tab.title = (*title).to_owned().into();
+                }
+                self.show(Active::Plugin(id), window, cx);
+            }
+        }
+    }
+
     /// Chat with every page closed.
     pub fn shot_chat_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_preview_views(true, window, cx);

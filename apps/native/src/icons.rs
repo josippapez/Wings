@@ -63,6 +63,7 @@ icons!(
     ExternalLink = "external-link",
     EyeOff = "eye-off",
     FileText = "file-text",
+    FlaskConical = "flask-conical",
     Folder = "folder",
     FolderPlus = "folder-plus",
     FolderOpen = "folder-open",

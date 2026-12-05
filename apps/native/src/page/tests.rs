@@ -1000,6 +1000,33 @@ fn a_pill_holding_one_button_is_filled_by_it() {
     assert_eq!(button.size, gpui::size(pill.size.width - px(4.0), pill.size.height - px(4.0)));
 }
 
+/// Claude chat's Artifacts pill: a pill card holding one menu, whose first button is what is shown.
+fn pill_with_a_menu() -> String {
+    fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "props": {}, "children": [
+            { "id": 1, "type": "Page", "props": {}, "children": [{ "id": 2, "type": "Slot", "props": { "name": "body" }, "children": [
+                { "id": 6, "type": "Row", "props": {}, "children": [{ "id": 3, "type": "Card", "props": { "variant": "pill" }, "children": [
+                    { "id": 7, "type": "Menu", "props": {}, "children": [
+                        { "id": 4, "type": "Button", "props": { "variant": "ghost", "size": "xs" }, "children": [text_node(5, "Artifacts · 7")] },
+                        { "id": 8, "type": "Button", "props": { "onClick": "8:onClick" }, "children": [text_node(9, "Q3 deck")] },
+                    ] }
+                ] }] }
+            ] }] }] })
+    })
+}
+
+/// The same for a pill holding a menu: the menu's button fills the pill, where the pill's padding round it lit only a
+/// smaller box inside.
+#[test]
+fn a_pill_holding_a_menu_is_filled_by_its_button() {
+    let (app, mut window) = open(pill_with_a_menu());
+    settle(&app, &mut window, shows("Artifacts · 7"));
+    window.draw();
+    let pill = crate::ui::spot_at("page-pill-3").expect("the pill is drawn");
+    let button = crate::ui::spot_at("page-pill-button-7").expect("the menu's button is drawn as the pill's");
+    assert_eq!(button.size, gpui::size(pill.size.width - px(4.0), pill.size.height - px(4.0)));
+}
+
 #[test]
 fn what_the_page_throws_is_shown_under_it_and_what_the_host_does_not_know_is_not_drawn() {
     let (app, mut window) = open(throws());

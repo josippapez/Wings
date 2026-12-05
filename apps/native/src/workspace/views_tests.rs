@@ -20,12 +20,12 @@ use crate::{
 };
 
 /// The preview turned on, as Settings, General does.
-fn preview_on(window: &mut TestAppWindow<Workspace>) {
+pub(super) fn preview_on(window: &mut TestAppWindow<Workspace>) {
     window.update(|w, window, cx| w.set_preview_views(true, window, cx));
     window.draw();
 }
 
-fn set_view(window: &mut TestAppWindow<Workspace>, view: View) {
+pub(super) fn set_view(window: &mut TestAppWindow<Workspace>, view: View) {
     window.update(|w, window, cx| w.set_view(view, None, window, cx));
     window.draw();
 }
@@ -61,13 +61,13 @@ fn open_with_demo(data: &Data, file: Option<std::path::PathBuf>) -> (TestApp, Te
 
 /// Draws every piece again and forgets where things were, so a spot read after it is from this drawing: a piece the
 /// window kept as it was draws no spots.
-fn redraw(window: &mut TestAppWindow<Workspace>) {
+pub(super) fn redraw(window: &mut TestAppWindow<Workspace>) {
     crate::ui::forget_spots();
     window.update(|_, _, cx| cx.notify_workspace());
     window.draw();
 }
 
-fn spot(name: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+pub(super) fn spot(name: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     crate::ui::spot_at(name)
 }
 
@@ -116,7 +116,7 @@ fn with_the_preview_off_there_is_no_switch_and_a_saved_chat_view_is_not_taken() 
 /// A page of one `flush` `Page`: with `headed`, a slim `Bar` first (a button "First" and a title), then the body, which
 /// counts the clicks on "First" and has a button on the shortcut cmd-shift-p that gives the page its head or takes it
 /// away.
-fn head_page(headed: bool) -> String {
+pub(super) fn head_page(headed: bool) -> String {
     let (mut clicked, mut headed) = (0, headed);
     crate::page::runtime::fake::page("page", move |event| {
         match event {
@@ -195,6 +195,49 @@ fn page_renders(window: &TestAppWindow<Workspace>) -> usize {
     window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).renders())
 }
 
+/// A second editor is found, so Open in has a menu of both.
+fn add_zed(window: &mut TestAppWindow<Workspace>) {
+    window.update(|w, _, cx| {
+        w.editors.push(wings_editors::EditorView { id: "zed".into(), name: "Zed".into() });
+        cx.notify_workspace();
+    });
+    redraw(window);
+    redraw(window);
+}
+
+#[test]
+fn open_in_at_the_heads_end_has_its_words_and_the_other_editors_in_a_dropdown() {
+    let (_data, _app, mut window) = open_head(true);
+    add_zed(&mut window);
+    let head = spot("page-head").expect("the head");
+    let button = spot("open-in-control").expect("Open in <editor> with its words");
+    let chevron = spot("open-in-menu").expect("the other editors' chevron");
+    assert!(chevron.top() >= head.top() && chevron.bottom() <= head.bottom() && chevron.right() <= head.right());
+    let content = spot("page-head-content").expect("the head's content");
+    assert!(content.right() <= button.left(), "the head's content {content:?} runs under Open in {button:?}");
+    window.simulate_click(chevron.center(), MouseButton::Left);
+    window.draw();
+    assert!(window.read(|w, _| w.editor_menu), "the chevron didn't open the editors' menu");
+    assert_eq!(head_presses(&window), 0, "the click on the chevron moved the window");
+}
+
+#[test]
+fn in_a_narrow_window_open_in_is_one_icon_that_opens_the_editors_menu() {
+    let (_data, _app, mut window) = open_head(true);
+    add_zed(&mut window);
+    window.simulate_resize(size(px(640.0), px(640.0)));
+    window.update(|_, window, cx| window.bounds_changed(cx));
+    redraw(&mut window);
+    redraw(&mut window);
+    assert!(spot("open-in-menu").is_none(), "a narrow head has the chevron");
+    let icon = spot("open-in-editor").expect("the Open in icon");
+    let content = spot("page-head-content").expect("the head's content");
+    assert!(content.right() <= icon.left(), "the head's content {content:?} runs under Open in {icon:?}");
+    window.simulate_click(icon.center(), MouseButton::Left);
+    window.draw();
+    assert!(window.read(|w, _| w.editor_menu), "the icon didn't open the editors' menu");
+}
+
 #[test]
 fn the_right_panel_rises_beside_the_head_with_its_first_header_level_with_it() {
     let (_data, app, mut window) = open_head(true);
@@ -244,11 +287,11 @@ fn chat_with_a_page_head_has_one_top_row_with_the_head_at_the_windows_top_and_op
     assert!(switch.right() <= card.left() + px(12.0), "the switch overlaps the head");
     assert_eq!(spot("sidebar-filter").unwrap().top(), first_row, "the sidebar's rows moved");
     // Open in <editor> is at the head's end, in its row.
-    let open_in = spot("open-in-editor").expect("Open in <editor>");
+    let open_in = spot("open-in-control").expect("Open in <editor>, with its words");
     assert!(open_in.top() >= head.top() && open_in.bottom() <= head.bottom(), "{open_in:?} isn't in the head's row {head:?}");
     assert!(head.right() - open_in.right() <= px(8.0) && open_in.right() <= head.right(), "{open_in:?} isn't at the end of {head:?}");
     let content = spot("page-head-content").expect("the head's content");
-    assert!(content.right() <= open_in.left(), "the head's content runs under Open in");
+    assert!(content.right() <= open_in.left(), "the head's content {content:?} runs under Open in {open_in:?}");
     assert!(content.left() >= head.left());
 
     set_view(&mut window, View::Terminals);

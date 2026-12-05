@@ -61,6 +61,7 @@ impl Workspace {
             Section::Agents => self.agents_cards(cx),
             Section::Tools => self.tools_cards(cx),
             Section::Notifications => self.notification_cards(cx),
+            Section::Experimental => self.experimental_cards(cx),
             Section::Plugins | Section::Plugin(_) => Vec::new(),
         }
     }

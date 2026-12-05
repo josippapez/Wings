@@ -178,3 +178,20 @@ fn the_project_bar_counts_the_open_in_button_at_its_drawn_width() {
     let counted = editor_width(EditorForm::Full, letters, true);
     assert!(f32::from(drawn) <= counted, "drawn {drawn:?}, counted {counted}");
 }
+
+#[test]
+fn a_lone_open_in_button_is_counted_at_its_drawn_width_whatever_the_editors_name() {
+    let mut short = Vec::new();
+    for name in ["Zed", "VS Code", "Visual Studio Code"] {
+        let (_app, mut window) = open_sized(Some(size(px(1200.0), px(700.0))), |config| {
+            config.editors = Some(vec![editor("one", name)]);
+        });
+        window.draw();
+        let drawn = ui::spot_at("open-in-control").expect("the Open in button").size.width;
+        let counted = editor_width(EditorForm::Full, name.chars().count(), false);
+        if f32::from(drawn) > counted {
+            short.push(format!("{name}: drawn {drawn:?}, counted {counted}"));
+        }
+    }
+    assert!(short.is_empty(), "{short:?}");
+}

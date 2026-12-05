@@ -3450,6 +3450,15 @@ fn paged_settings_page() -> String {
 }
 
 /// Clicks the middle of the element last drawn as `name` (`ui::spot`).
+/// Clicks a plugin's row in Settings' nav, after scrolling the nav to its end: the plugins' rows come last, under the
+/// foot of a 640 point tall dialog.
+fn click_plugin_nav(window: &mut TestAppWindow<Workspace>, label: &str) {
+    window.draw();
+    let list = crate::ui::spot_at("settings-nav:General").expect("Settings' nav").center();
+    window.simulate_scroll(list, gpui::point(gpui::px(0.0), gpui::px(-2000.0)));
+    click_spot(window, &format!("settings-nav:{label}"));
+}
+
 pub(super) fn click_spot(window: &mut TestAppWindow<Workspace>, name: &str) {
     window.draw();
     let at = crate::ui::spot_at(name)
@@ -3479,7 +3488,7 @@ fn a_plugin_with_settings_pages_lists_each_in_settings_and_starts_the_chosen_one
     window.draw();
     // The plugin's row has its pages nested under it, and opens the first.
     assert!(crate::ui::spot_at("settings-nav:Plugin tuner").is_some() && crate::ui::spot_at("settings-nav:Usage limits").is_some());
-    click_spot(&mut window, "settings-nav:Plugin tuner");
+    click_plugin_nav(&mut window, "Plugin tuner");
     until(&app, &mut window, "the first page never started", |_| {
         data.saved("tuner", "tuner-scope", "shown") == Some(json!("chats"))
     });
@@ -3529,7 +3538,7 @@ fn a_plugins_settings_page_shows_in_settings_and_stops_when_left() {
     let loads = || data.saved("tuner", "tuner-scope", "loads");
     assert_eq!(window.read(|w, _| frames(w)), 1, "only its main runs");
     press(&mut window, ",");
-    click_spot(&mut window, "settings-nav:Plugin tuner");
+    click_plugin_nav(&mut window, "Plugin tuner");
     until(&app, &mut window, "the page never showed, focused", |_| {
         data.saved("tuner", "tuner-scope", "focused") == Some(json!(true))
     });
@@ -3549,7 +3558,7 @@ fn a_plugins_settings_page_shows_in_settings_and_stops_when_left() {
         _ => None,
     };
     let shown = window.read(|w, _| page(w));
-    click_spot(&mut window, "settings-nav:Plugin tuner");
+    click_plugin_nav(&mut window, "Plugin tuner");
     assert_eq!(window.read(|w, _| page(w)), shown);
 
     click_spot(&mut window, "settings-nav:Text");
@@ -3560,7 +3569,7 @@ fn a_plugins_settings_page_shows_in_settings_and_stops_when_left() {
         |w| frames(w) == 1,
     );
     // Shown again it loads again, and closing Settings stops it once Settings has gone out.
-    click_spot(&mut window, "settings-nav:Plugin tuner");
+    click_plugin_nav(&mut window, "Plugin tuner");
     until(&app, &mut window, "the page didn't load again", |_| {
         loads() == Some(json!(2))
     });

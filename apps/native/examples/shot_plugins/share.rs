@@ -78,6 +78,13 @@ pub(super) fn share(out: PathBuf) {
             // Allow waits a second after the ask shows.
             wait(&mut cx, window, Duration::from_millis(if name == "ask" { 1300 } else { 300 }));
             save(&mut cx, window, out.join(format!("share-{name}-{width}.png")));
+            // The list with the empty Port field focused: its ring over the field's own fill, the placeholder as it is.
+            if name == "list" {
+                let focus = handle.read_with(&cx, |view, cx| view.input_focus("Port", cx)).unwrap().expect("no Port field");
+                let _ = cx.update_window(window, |_, window, cx| focus.focus(window, cx));
+                wait(&mut cx, window, Duration::from_millis(300));
+                save(&mut cx, window, out.join(format!("share-focus-{width}.png")));
+            }
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }

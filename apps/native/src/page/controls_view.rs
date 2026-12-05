@@ -994,6 +994,12 @@ impl PageView {
     /// page and closes the menu, as do Escape and a press outside it. Disk usage's ⋯ drew its items in the row's
     /// flow, as bare buttons running past the page's edge.
     pub(super) fn menu(&self, menu: &tree::Menu, cx: &mut Context<Self>) -> AnyElement {
+        self.menu_in(menu, false, cx)
+    }
+
+    /// A menu; `pill` when it is all a pill holds, so its button fills the pill with the pill's padding and corners
+    /// (as `pill_button` does a plain button) and pointing at it lights the whole pill.
+    pub(super) fn menu_in(&self, menu: &tree::Menu, pill: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = menu.id;
         let Some(Node::Button(trigger)) = menu.trigger.first() else {
             return div().into_any_element();
@@ -1006,6 +1012,9 @@ impl PageView {
         let trigger = menu_trigger(trigger, self.menu == Some(id));
         let trigger = self
             .button_element(&trigger, 0.0, cx)
+            .when(pill, |button| {
+                button.h_full().px(px(10.0)).rounded(px(theme::RADIUS)).children(ui::spot(move || format!("page-pill-button-{id}")))
+            })
             .aria_expanded(self.menu == Some(id))
             .capture_any_mouse_down(cx.listener(move |view, _, _, _| {
                 view.pressed_open = view.menu == Some(id);
@@ -1114,6 +1123,7 @@ impl PageView {
         div()
             .relative()
             .flex_none()
+            .when(pill, |wrap| wrap.h_full())
             .child(Self::measure_menu(id, cx))
             .children(spot)
             .child(trigger)

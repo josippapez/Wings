@@ -20,6 +20,9 @@ mod dock;
 mod dock_tests;
 mod drag_slot;
 mod chat_head;
+mod crumbs;
+#[cfg(all(test, feature = "test-support"))]
+mod crumbs_tests;
 mod editor;
 mod exits;
 mod toasts;

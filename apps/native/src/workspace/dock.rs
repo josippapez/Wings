@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-use super::{Workspace, parts::Piece};
+use super::{Active, Workspace, parts::Piece};
 
 /// How long a card stays after the pointer leaves the icon and the card, so it can cross the gap between them.
 const CLOSE_DELAY: Duration = Duration::from_millis(150);
@@ -244,6 +244,15 @@ impl Workspace {
         true
     }
 
+    /// The plugin's page is the tab on screen, or one of its sidebars is open on the right.
+    fn dock_page_shown(&self, plugin: &str) -> bool {
+        let tab = match self.shown.active {
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().any(|tab| tab.id == id && tab.plugin == plugin),
+            _ => false,
+        };
+        tab || self.right.keys().iter().any(|(owner, _)| owner == plugin)
+    }
+
     /// The Plugins button: the list opens or closes.
     pub(super) fn toggle_dock_list(&mut self, cx: &mut Context<Self>) {
         self.plugin_ui.dock.open = !self.plugin_ui.dock.open;
@@ -409,7 +418,8 @@ impl Workspace {
         let label = format!("{}: {}", shown.installed.name, shown.status.detail.clone().or_else(|| shown.status.value.clone()).unwrap_or_default());
         let dot = shown.status.tone.and_then(tone_color);
         let focus = self.plugin_ui.dock.focus.get(&id).map(|(handle, _)| handle.clone());
-        let lit = self.plugin_ui.dock.card() == Some(id.as_str());
+        let open = self.dock_page_shown(&id);
+        let lit = open || self.plugin_ui.dock.card() == Some(id.as_str());
         div()
             .id(SharedString::from(format!("dock-chip-{id}")))
             .role(Role::Button)
@@ -437,6 +447,10 @@ impl Workspace {
                 let id = id.clone();
                 move || format!("dock-chip:{id}")
             }))
+            .children(open.then(|| ui::spot({
+                let id = id.clone();
+                move || format!("dock-chip-lit:{id}")
+            })).flatten())
             .child(Self::dock_glyph(shown.installed, 16.0, if lit { theme::foreground() } else { theme::muted_foreground() }))
             .children(dot.map(|color| div().absolute().top(px(4.0)).right(px(4.0)).child(ui::dot(color))))
             .into_any_element()
@@ -603,6 +617,7 @@ impl Workspace {
         let (open, pin) = (id.clone(), id.clone());
         let name = shown.installed.name.clone();
         let pinned = pins.contains(&id);
+        let shown_now = self.dock_page_shown(&id);
         let tone = shown.status.tone;
         let value = shown.status.value.clone().unwrap_or_default();
         let needs = alerts(tone);
@@ -622,7 +637,8 @@ impl Workspace {
             .pr(px(4.0))
             .rounded(px(8.0))
             .text_size(px(13.0))
-            .text_color(rgb(theme::muted_foreground()))
+            .text_color(rgb(if shown_now { theme::foreground() } else { theme::muted_foreground() }))
+            .when(shown_now, ui::material::row_selected)
             .hover(|style| ui::material::hovered(style).text_color(rgb(theme::foreground())))
             .child(
                 div()

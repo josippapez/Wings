@@ -1593,6 +1593,8 @@ esac"##,
         ("plan-comment", plans, None, Some("press:Open as document;press:Comment on line 3;type:Why not keep it in the app?;press:Add comment"), "Revise with 1 comment"),
         // "Plan" and "Artifacts · 2" over the message box, the artifacts' menu open, and the plans' menu with two.
         ("artifact-pills", pills.clone(), None, None, "Artifacts · 2"),
+        // Pointing at the Artifacts pill lights the whole pill, not a box inside it.
+        ("artifact-pills-hover", pills.clone(), None, Some("hover:130,627"), "Artifacts · 2"),
         ("artifact-pills-menu", pills, None, Some("menu:Artifacts · 2"), "Q3 review deck"),
         ("plan-pills-menu", two_plans, None, Some("menu:Plans · 2"), "Q4 forecast"),
         ("mention", opened(vec![init.clone()]), None, Some("type:fix the rounding in @che"), "checkout.test.ts"),

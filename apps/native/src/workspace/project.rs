@@ -10,7 +10,7 @@ use crate::{
     saved, theme,
 };
 
-use super::{Parked, Workspace, editor::EditorForm, project_tabs::ProjectTabs};
+use super::{Parked, Workspace, crumbs::trail_reserve, editor::EditorForm, project_tabs::ProjectTabs};
 
 /// The desktop's `--sidebar-foreground`.
 pub(super) fn sidebar_foreground() -> u32 {
@@ -30,7 +30,9 @@ const BAR_BUTTON: f32 = 28.0;
 const PLUGIN_GAP: f32 = 4.0;
 /// What "Open in <editor>" takes besides its editor's name (its padding, icon, gap and "Open in "), and a letter of the
 /// name. Counted at 40, the bar kept the words of a 151 point button while the project's name was cut to four letters.
-const EDITOR_LABEL: f32 = 106.0;
+/// Measured: "Open in VS Code" is 155 points, "Open in Visual Studio Code" 237.
+const EDITOR_LABEL: f32 = 104.0;
+const EDITOR_LETTER: f32 = 7.5;
 const LETTER: f32 = 6.5;
 /// What a plugin button with its title takes besides the title's letters: its padding, icon and the gap after it, and
 /// room for a count.
@@ -73,7 +75,7 @@ impl BarPlan {
 /// beside it when other editors are installed (`more`).
 pub(super) fn editor_width(form: EditorForm, letters: usize, more: bool) -> f32 {
     let button = match form {
-        EditorForm::Full => EDITOR_LABEL + LETTER * letters as f32,
+        EditorForm::Full => EDITOR_LABEL + EDITOR_LETTER * letters as f32,
         _ => BAR_BUTTON,
     };
     button + if more && form != EditorForm::Merged { BAR_BUTTON + 2.0 } else { 0.0 }
@@ -433,8 +435,14 @@ impl Workspace {
             .default_editor()
             .map(|editor| (editor.name.chars().count(), self.editors.len() > 1));
         let (letters, menu) = self.bar_fit();
-        let plan = bar_plan(width, editor, &Plugins { letters: &letters, menu });
-        let branch = entry.and_then(|p| p.branch.clone()).filter(|_| plan.branch);
+        // In Chat, a tab opened from another has the trail of tabs after the project's name, which takes its room first.
+        let name_width = (name.chars().count() as f32 * 8.2 + 4.0).clamp(NAME_MIN, 140.0);
+        let crumbs = if in_title_bar { self.bar_crumbs(width, name_width) } else { Vec::new() };
+        let trail = self.bar_trail(&crumbs, cx);
+        let reserve = if trail.is_empty() { 0.0 } else { trail_reserve(&crumbs) + name_width - NAME_MIN + BAR_GAP };
+        let plan = bar_plan((width - reserve).max(0.0), editor, &Plugins { letters: &letters, menu });
+        // The trail is where the branch would go.
+        let branch = entry.and_then(|p| p.branch.clone()).filter(|_| plan.branch && trail.is_empty());
         let buttons = self.sidebar_buttons(plan.inline, plan.labels, cx);
         div()
             .id("project-bar")
@@ -472,12 +480,14 @@ impl Workspace {
                 div()
                     .id("project-name")
                     .min_w_0()
+                    .when(!trail.is_empty(), |name| name.w(px(name_width)).flex_none())
                     .truncate()
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .tooltip(crate::ui::tooltip(name.clone(), None))
                     .child(name),
             )
+            .children(trail)
             .when_some(branch, |bar, branch| {
                 bar.child(icon(Icon::ChevronRight, 12.0, theme::muted_foreground()).opacity(0.6))
                     .child(

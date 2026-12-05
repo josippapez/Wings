@@ -7,12 +7,17 @@ use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
 
 use crate::page::HeadPlace;
 
-use super::{Active, NotifyWorkspace, Workspace, editor::EditorForm, title_bar::TITLE_BAR_HEIGHT, views::View};
+use super::{
+    Active, NotifyWorkspace, Workspace, editor::EditorForm, project::editor_width, title_bar::TITLE_BAR_HEIGHT, views::View,
+};
 
-/// What the page keeps for the "Open in" icon at its end: the icon's 28 points and a gap of 2.
-const OPEN_IN_ROOM: f32 = 30.0;
-/// How far the icon is from the head's end, as a slim bar's last button is.
+/// The gap the page keeps between its head's content and "Open in".
+const OPEN_IN_GAP: f32 = 4.0;
+/// How far "Open in" is from the head's end, as a slim bar's last button is.
 const OPEN_IN_INSET: f32 = 4.0;
+/// Below this width of the main column, "Open in" is one icon that opens the editors' menu, so the chat's title keeps
+/// its room.
+const FULL_OPEN_IN_FROM: f32 = 560.0;
 
 impl Workspace {
     /// The Chat view shows a page with a head, which takes the window's top row.
@@ -29,8 +34,8 @@ impl Workspace {
     /// Tells each plugin page where its head is: in the title row while it is the one shown in Chat, else nowhere.
     pub(super) fn sync_chat_head(&mut self, window: &Window, cx: &mut Context<Self>) {
         let place = self.chat_head(cx).then(|| HeadPlace {
-            left: if self.docked() { 0.0 } else { self.nav_width(window) },
-            right: if self.default_editor().is_some() { OPEN_IN_ROOM } else { 0.0 },
+            left: (if self.docked() { 0.0 } else { self.nav_width(window) }) + self.head_crumbs_reserve(window),
+            right: self.head_open_in_reserve(window),
         });
         for tab in &self.shown.plugin_tabs {
             let place = place.filter(|_| self.shown.active == Active::Plugin(tab.id));
@@ -38,9 +43,26 @@ impl Workspace {
         }
     }
 
+    /// "Open in <editor>" with its words and the other editors' chevron where the main column has room, else the one
+    /// icon that opens their menu.
+    fn head_editor_form(&self, window: &Window) -> EditorForm {
+        if self.main_width(window.viewport_size().width) >= FULL_OPEN_IN_FROM { EditorForm::Full } else { EditorForm::Merged }
+    }
+
+    /// How wide "Open in <editor>" is at the head's end. Nothing without an editor.
+    fn head_open_in_width(&self, window: &Window) -> Option<f32> {
+        let editor = self.default_editor()?;
+        Some(editor_width(self.head_editor_form(window), editor.name.chars().count(), self.editors.len() > 1))
+    }
+
+    /// What the head's end keeps for Open in, with the gap before it.
+    pub(super) fn head_open_in_reserve(&self, window: &Window) -> f32 {
+        self.head_open_in_width(window).map_or(0.0, |width| width + OPEN_IN_GAP)
+    }
+
     /// Wings' "Open in <editor>" over the end of the head, in the title row's height. Nothing without an editor.
-    pub(super) fn head_open_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let button = self.editor_button(EditorForm::Merged, cx)?;
+    pub(super) fn head_open_in(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = self.editor_button(self.head_editor_form(window), cx)?;
         Some(
             div()
                 .absolute()

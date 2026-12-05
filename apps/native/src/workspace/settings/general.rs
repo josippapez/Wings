@@ -1,12 +1,8 @@
 //! Settings, General.
 
-use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context};
 
-use crate::{
-    theme,
-    ui,
-    workspace::{Workspace, shortcut_label},
-};
+use crate::workspace::{Workspace, shortcut_label};
 
 use super::{Choice, Choose, Prefs};
 
@@ -103,25 +99,6 @@ impl Workspace {
             card.extend(self.server_rows(cx));
             cards.push(card);
         }
-        cards.push(vec![
-            div()
-                .px(px(16.0))
-                .pt(px(12.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::muted_foreground()))
-                .child("Feature previews")
-                .into_any_element(),
-            ui::setting_row(
-                "Chat and Terminals views",
-                "A switch in the title bar between a full-height chat view and today's tabs.",
-                None,
-                ui::switch("preview-views", self.prefs.preview_views).on_click(cx.listener({
-                    let on = self.prefs.preview_views;
-                    move |this, _, window, cx| this.set_preview_views(!on, window, cx)
-                })),
-            ),
-        ]);
         cards
     }
 }

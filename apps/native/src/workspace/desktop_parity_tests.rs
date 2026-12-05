@@ -192,6 +192,21 @@ fn settings_is_the_desktops_size_for_each_section() {
 }
 
 #[test]
+fn the_chat_and_terminals_views_switch_is_in_settings_experimental_not_general() {
+    use super::plugin_tests::click_spot;
+    let (app, mut window) = super::tests::open_sized(Some(gpui::size(gpui::px(1280.0), gpui::px(900.0))), |_| {});
+    press(&mut window, ",");
+    window.draw();
+    assert!(crate::ui::spot_at("switch-knob:preview-views").is_none(), "General still has the views switch");
+    click_spot(&mut window, "settings-nav:Experimental");
+    app.advance_clock(settings::RESIZE * 2);
+    app.run_until_parked();
+    assert!(!window.read(|w, _| w.prefs.preview_views));
+    click_spot(&mut window, "switch-knob:preview-views");
+    assert!(window.read(|w, _| w.prefs.preview_views), "the switch in Experimental didn't turn the views on");
+}
+
+#[test]
 fn the_plugins_section_lists_the_plugins_and_writes_plugins_json_only_for_a_change() {
     let data = Data::temp();
     data.install("demo", WINGS_VERSION, true, true, Approval::Current, "s1");

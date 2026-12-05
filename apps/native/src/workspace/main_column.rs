@@ -108,14 +108,21 @@ impl Workspace {
                         if self.loose_page().is_none() {
                             ui::place_view(tab.page.entity_id(), window.window_handle().window_id());
                         }
-                        page_card_over(
+                        let card = page_card_over(
                             tab.page
                                 .clone()
                                 .cached(StyleRefinement::default().size_full()),
                             backdrop.map(|(kind, palette)| {
                                 ui::backdrop_slot(format!("tab-{}", tab.id), kind, palette, 0.0).into_any_element()
                             }),
-                        )
+                        );
+                        // The tab's focus is its button in the strip, which Chat doesn't draw: there the page holds it,
+                        // so Cmd-W and the other shortcuts still reach the window with the page on screen.
+                        if self.view() == views::View::Chat {
+                            div().size_full().track_focus(&tab.focus).child(card).into_any_element()
+                        } else {
+                            card
+                        }
                     }
                     None => div().into_any_element(),
                 },
@@ -128,7 +135,9 @@ impl Workspace {
         };
         let dock = self.diff_dock(window.viewport_size().width, cx);
         // In the page's head, which is in the window's top row (`chat_head`), Wings draws Open in <editor> at its end.
-        let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(cx) } else { None };
+        let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(window, cx) } else { None };
+        // And, when the page was opened from another tab, the tabs it leads back to at the head's start.
+        let crumbs = if self.chat_head(cx) && self.loose_page().is_none() { self.head_crumbs(window, cx) } else { None };
         div()
             .size_full()
             .flex()
@@ -158,6 +167,7 @@ impl Workspace {
                                 cx,
                             ))
                             .children(open_in)
+                            .children(crumbs)
                             // The terminals floating over the tab draw at this slot in the window's quick layer, over
                             // the panes' terminals (`render`).
                             .child(

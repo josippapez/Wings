@@ -7,6 +7,7 @@
 mod agents;
 mod appearance;
 mod dialog;
+mod experimental;
 mod general;
 mod notifications;
 mod rows;
@@ -53,6 +54,8 @@ pub(super) enum Section {
     Agents,
     Tools,
     Notifications,
+    /// Feature previews, each off until turned on.
+    Experimental,
     Plugins,
     /// A plugin's own settings page, the desktop's `plugin:<id>` section.
     Plugin(PluginSettings),
@@ -77,7 +80,7 @@ pub(super) struct PluginSettings {
 pub(super) const RESIZE: Duration = Duration::from_millis(200);
 
 impl Section {
-    const ALL: [Section; 11] = [
+    const ALL: [Section; 12] = [
         Section::General,
         Section::Appearance,
         Section::Text,
@@ -88,6 +91,7 @@ impl Section {
         Section::Agents,
         Section::Tools,
         Section::Notifications,
+        Section::Experimental,
         Section::Plugins,
     ];
 
@@ -103,6 +107,7 @@ impl Section {
             Section::Agents => "Agents",
             Section::Tools => "Tools",
             Section::Notifications => "Notifications",
+            Section::Experimental => "Experimental",
             Section::Plugins => "Plugins",
             Section::Plugin(_) => "Plugin settings",
         }
@@ -120,6 +125,7 @@ impl Section {
             Section::Agents => Icon::Bot,
             Section::Tools => Icon::Wrench,
             Section::Notifications => Icon::Bell,
+            Section::Experimental => Icon::FlaskConical,
             Section::Plugins | Section::Plugin(_) => Icon::Puzzle,
         }
     }
