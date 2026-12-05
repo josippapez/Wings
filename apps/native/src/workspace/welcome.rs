@@ -24,6 +24,9 @@ impl Workspace {
         self.shown.plugin_tabs.clear();
         self.shown.project_page = None;
         self.shown.issues_open = false;
+        // What each view last showed is a place in tabs that are gone.
+        self.shown.chat_tab = None;
+        self.shown.terminals_tab = None;
         self.welcome = true;
         self.shown.active = super::Active::Issues;
         self.sync_plugin_visibility(cx);

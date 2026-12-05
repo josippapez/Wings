@@ -378,3 +378,14 @@ fn the_switch_in_the_title_bar_changes_the_view() {
 
 /// The welcome closes every tab, so what each view last showed in the project goes with them: the next project's file
 /// must not get a place the removed project had.
+#[test]
+fn the_welcome_forgets_what_each_view_last_showed() {
+    let data = demo();
+    let (_app, mut window) = open_with_demo(&data, None);
+    preview_on(&mut window);
+    window.update(|w, window, cx| w.show(Issues, window, cx));
+    set_view(&mut window, View::Chat);
+    assert_eq!(window.read(|w, _| w.shown.terminals_tab), Some(Issues));
+    window.update(|w, _, cx| w.show_welcome(cx));
+    assert_eq!(window.read(|w, _| w.saved_tabs()), (None, None));
+}
