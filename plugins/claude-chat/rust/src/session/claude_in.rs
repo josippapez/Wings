@@ -1,0 +1,961 @@
+//! Reading Claude Code: the lines `claude -p --output-format stream-json` prints, and the entries of a transcript read
+//! back, into the session the chat shows.
+
+use super::*;
+
+impl Session {
+    /// Takes in one line Claude Code printed, or one transcript entry.
+    pub fn hear(&mut self, line: &Value) {
+        if let Some(id) = line["session_id"].as_str().filter(|id| self.announced.as_deref() != Some(*id)) {
+            self.announced = Some(id.to_owned());
+        }
+        self.agents.learn(line);
+        self.flows.heard(line);
+        // A subagent's edits count for the turn that started it.
+        self.edits.heard(line, self.items.len());
+        // A subagent's own messages are kept apart, under the tool call that started it, and stay out of the conversation.
+        if !line["parent_tool_use_id"].is_null() {
+            if let Some(parent) = line["parent_tool_use_id"].as_str() {
+                let now = self.now;
+                let sub = self.subagents.entry(parent.to_owned()).or_default();
+                (sub.now, sub.last) = (now, now);
+                if sub.started == 0 {
+                    sub.started = now;
+                }
+                sub.hear_own(line);
+                let extra = sub.items.len().saturating_sub(SUBAGENT_KEPT);
+                sub.items.drain(..extra);
+            }
+            self.list_subagent_blocks(line["parent_tool_use_id"].as_str());
+            return;
+        }
+        self.hear_own(line);
+        // The rows a mod places follow a message by its uuid.
+        self.mods.note_message(line, self.items.len());
+    }
+
+    /// Lists the blocks the subagent that call `parent` started hit, read from its failed results, in Recently blocked
+    /// (`blocked.rs`). The block's own `permission_denied` line does it first when Claude Code prints one; the same call is
+    /// kept once.
+    pub(super) fn list_subagent_blocks(&mut self, parent: Option<&str>) {
+        let Some((parent, sub)) = parent.and_then(|parent| Some((parent, self.subagents.get(parent)?))) else {
+            return;
+        };
+        let name = self.items.iter().find_map(|item| match item {
+            Item::Tool(tool) if tool.id == parent => Some(tool.summary.as_str()),
+            _ => None,
+        });
+        let found: Vec<_> = sub
+            .refusals
+            .iter()
+            .filter(|refusal| refusal.kind == crate::refused::Kind::Blocked && !self.blocked.iter().any(|kept| kept.tool_id == refusal.tool_id))
+            .filter_map(|refusal| {
+                let tool = sub.items.iter().find_map(|item| match item {
+                    Item::Tool(tool) if tool.id == refusal.tool_id => Some(tool),
+                    _ => None,
+                })?;
+                Some(crate::blocked::of_subagent(&format!("Auto mode blocked {}: {}", refusal.tool, refusal.reason), tool, name.unwrap_or_default(), self.now))
+            })
+            .collect();
+        for blocked in found {
+            crate::blocked::keep(self, blocked);
+        }
+    }
+
+    pub(super) fn hear_own(&mut self, line: &Value) {
+        // Every turn starts with this status, also one a finished background task starts by itself, and Claude Code prints
+        // none outside a turn. Its `init` line comes with it, but the chat's own scenes print that one to start a session.
+        if line["type"] == "system" && line["subtype"] == "status" && line["status"] == "requesting" {
+            self.turn_open = true;
+            self.settle();
+        }
+        self.limit.heard(line);
+        self.naming.heard(line);
+        if notices::hear(self, line) {
+            return;
+        }
+        let mut logged = None;
+        if self.mods.hear(line, self.now, &mut logged) {
+            // A plugin's log line is a notice in the conversation, which Claude doesn't read.
+            self.items.extend(logged.map(Item::Notice));
+            let said = self.show_raised();
+            self.alerts.extend(said);
+            return;
+        }
+        for event in events(line) {
+            self.apply(event);
+        }
+    }
+
+    /// Takes in what `events` left as a `Line`: the kinds of line no `Event` stands for yet.
+    fn apply_line(&mut self, line: &Value) {
+        match line["type"].as_str().unwrap_or_default() {
+            // A subagent's report to this chat. Claude Code adds it in the session's name (`isMeta` in the transcript), and it
+            // is read before the arms that skip such lines.
+            "user" if line["origin"]["handback"] == true => self.handed_back(&line["origin"], line["timestamp"].as_str().and_then(parse_time)),
+            // The same report when it came while Claude worked: the transcript keeps it as an attachment of that turn.
+            "attachment" if line["attachment"]["type"] == "queued_command" && line["attachment"]["origin"]["handback"] == true => self.handed_back(&line["attachment"]["origin"], line["timestamp"].as_str().and_then(parse_time)),
+            // A message you sent while Claude worked, or a task's notice, as a session read back has it: the transcript
+            // keeps it as an attachment of the turn that read it, not as a message. What another agent sent stays out.
+            // A prompt that came from somewhere else than you (a peer session, a channel, a scheduled task) is shown with its
+            // sender named, in a transcript as an attachment of the turn that read it.
+            "attachment" if line["attachment"]["type"] == "queued_command" && sent_by(&line["attachment"], &line["attachment"]["prompt"]).is_some() => {
+                self.items.extend(sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Item::Note(from, said)));
+            }
+            "attachment" if line["attachment"]["type"] == "queued_command" => {
+                let queued = &line["attachment"];
+                let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
+                match queued["commandMode"].as_str() {
+                    Some("prompt") if yours => self.user(&queued["prompt"], None),
+                    Some("task-notification") => self.user(&queued["prompt"], None),
+                    _ => {}
+                }
+            }
+            "user" if sent_by(line, &line["message"]["content"]).is_some() => {
+                self.items.extend(sent_by(line, &line["message"]["content"]).map(|(from, said)| Item::Note(from, said)));
+            }
+            "system" if line["subtype"] == "task_progress" => {
+                // A resumed agent's progress comes under the call that woke it, but its row is under the call that started it.
+                let first = self.tasks.iter().find(|task| line["task_id"] == task.id.as_str()).map(|task| task.call.clone()).filter(|call| !call.is_empty());
+                match first {
+                    Some(call) => {
+                        let mut line = line.clone();
+                        line["tool_use_id"] = call.into();
+                        self.meter.progress(&line);
+                    }
+                    None => self.meter.progress(line),
+                }
+            }
+            // A task's end, from its update and its notice, whichever comes first.
+            "system" if line["subtype"] == "task_started" => {
+                // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
+                // After a restart only the transcript knows that call.
+                let id = line["task_id"].as_str().unwrap_or_default();
+                let call = self.agents.call_of(id).or(line["tool_use_id"].as_str()).unwrap_or_default().to_owned();
+                if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id && task.call.is_empty()) {
+                    task.call = call;
+                }
+            }
+            "system" if line["subtype"] == "task_updated" || line["subtype"] == "task_notification" => {
+                let status = line["patch"]["status"].as_str().or(line["status"].as_str()).filter(|status| ["completed", "failed", "stopped", "killed"].contains(status));
+                if let (Some(task), Some(status)) = (self.tasks.iter_mut().find(|task| line["task_id"] == task.id.as_str()), status) {
+                    task.ended = Some(status.to_owned());
+                    task.ended_at = self.now;
+                    task.stopping = false;
+                }
+                if line["subtype"] == "task_notification" {
+                    self.task_finished(line);
+                }
+            }
+            "control_response" => self.answered(&line["response"]),
+            "stream_event" => self.stream(&line["event"]),
+            // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
+            "assistant" if local_failure(line).is_some() => {
+                self.items.extend(local_failure(line).map(Item::Error));
+            }
+            "assistant" => {
+                self.suggestion = None;
+                self.status = None;
+                // A transcript says when each message was; a live line is the request being heard, which `message_start`
+                // already timed.
+                let usage = &line["message"]["usage"];
+                match line["timestamp"].as_str().and_then(parse_time) {
+                    Some(at) => self.meter.requested_at(at as u64, usage),
+                    None if self.meter.requested == 0 => self.meter.requested_at(self.now, usage),
+                    None => self.meter.note_cache(usage),
+                }
+                self.meter.message(line["message"]["id"].as_str(), usage);
+                self.assistant(&line["message"], line["timestamp"].as_str().and_then(parse_time));
+            }
+            // After a rewind Claude Code leaves the dropped entries in the transcript and says what it cut after them.
+            "last-prompt" if line["rewound"] == true => {
+                let cut = line["cutUuid"].as_str().and_then(|uuid| self.prompts.iter().find(|prompt| prompt.uuid == uuid)).map(|prompt| prompt.at);
+                if let Some(at) = cut {
+                    self.cut(at);
+                }
+            }
+            // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`. The ones sent
+            // while it was idle are on the page already.
+            // What a `!` command printed, which waits for your next message and shows as one shell row.
+            "user" if line["isReplay"] == true && line["message"]["content"].as_str().is_some_and(|text| self.shell.heard(text)) => {
+                self.shell_row(line["message"]["content"].as_str().unwrap_or_default());
+            }
+            "user" if line["isReplay"] == true => self.echoed(line["uuid"].as_str().unwrap_or_default()),
+            // What Claude Code adds in a turn on its own, like a skill's text once the Skill tool loads it (`isSynthetic` as it
+            // prints it, `isMeta` in the transcript), isn't yours to see as a message.
+            "user" if (line["isMeta"] != true && line["isSynthetic"] != true) || (line["isMeta"] == true && unmarked(&line["message"]["content"]).is_some()) => {
+                let parent = line["parentUuid"].as_str();
+                // In a transcript, an entry that follows what one of your messages followed took its place: the
+                // conversation was rewound to before that message, which Claude Code leaves in the file.
+                let replaced = parent.and_then(|parent| self.prompts.iter().find(|prompt| prompt.parent.as_deref() == Some(parent))).map(|prompt| prompt.at);
+                if let Some(at) = replaced {
+                    self.cut(at);
+                }
+                let first = self.items.len();
+                self.mods.tool_answered(line);
+                self.user(&unmarked(&line["message"]["content"]).unwrap_or_else(|| line["message"]["content"].clone()), line["timestamp"].as_str().and_then(parse_time));
+                crate::scheduled::answered(self, line);
+                self.served_skill(line);
+                let said = (first..self.items.len()).find(|at| matches!(self.items[*at], Item::User(_) | Item::UserImages(..)));
+                if let (Some(at), Some(uuid)) = (said, line["uuid"].as_str()) {
+                    self.prompts.push(Prompt { at, uuid: uuid.to_owned(), parent: parent.map(str::to_owned) });
+                }
+            }
+            // A model on usage credits, or auto mode's billed classifier: the other kinds the chat declares. A refusal is
+            // an `Event::Refusal`.
+            "control_request" if line["request"]["subtype"] == "request_user_dialog" => {
+                self.ask_dialog(line);
+            }
+            "result" => {
+                self.status = None;
+                self.writing = None;
+                self.retryable = false;
+                if let Some(ends) = line["credential_expires_at"].as_str().and_then(wings_plugin::format::parse_time) {
+                    self.login_ends = Some(ends);
+                }
+                // With `session_state_changed` its `idle` ends the turn, else the result does. The messages it answered are
+                // done, whether or not their `completed` line comes.
+                self.turn_open = self.reports_state && self.turn_open;
+                if let Some(answered) = line["user_message_uuids"].as_array() {
+                    self.lifecycle.retain(|known| !answered.iter().any(|uuid| uuid == known.as_str()));
+                }
+                self.settle();
+                self.live.clear();
+                // The turn's own spend: its usage as the result says it, else what its messages added up to, and its share of
+                // the session's running cost.
+                let counted = self.meter.end_turn();
+                let mut spend = Some(Spend::of(&line["usage"])).filter(|spend| spend.output > 0).unwrap_or(counted);
+                spend.cost = line["total_cost_usd"].as_f64().map(|total| total - self.cost).filter(|cost| *cost > 0.0);
+                self.cost = line["total_cost_usd"].as_f64().unwrap_or(self.cost);
+                // A stopped turn ends as an error, with Claude Code's diagnostics as its text.
+                if std::mem::take(&mut self.stopping) {
+                    self.items.push(Item::Stopped);
+                } else if line["is_error"] == true || line["subtype"].as_str().is_some_and(|s| s != "success") {
+                    let said = line["result"].as_str().map(str::to_owned).or_else(|| line["errors"].as_array().map(|e| texts(e).join("\n")));
+                    let said = said.filter(|s| !s.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into());
+                    // Claude Code also writes some errors, like a hit limit, as its reply: shown once, as the error.
+                    if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
+                        self.items.pop();
+                    }
+                    self.items.push(Item::Error(said));
+                    self.retryable = crate::retry::retryable(line);
+                } else {
+                    // As Claude Code timed the turn. A result of no turns, like one for a background task answered along
+                    // with another, did no work of its own.
+                    if let Some(ms) = line["duration_ms"].as_f64().filter(|_| line["num_turns"] != 0) {
+                        self.items.push(Item::Worked(ms as u64, spend));
+                    }
+                }
+                // A question in the next turn tells you again. "Finished" waits for the next turn's own output: a
+                // turn can end with more than one result line.
+                self.asked_you = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows what an agent told the chat.
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::Started { id, model, mode, per_token, effort_rewrites_cache } => {
+                self.id = id;
+                // It names the model in full (`claude-opus-5-5`), which more than one choice stands for: the one picked, or
+                // your settings', stays shown while it is that model.
+                if self.current_model().map(|model| model.resolved.as_str()) != model.as_deref() {
+                    self.model = model;
+                }
+                self.mode = mode.or(self.mode.take());
+                self.meter.per_token = per_token;
+                if let Some(rewrites) = effort_rewrites_cache {
+                    self.effort_rewrites_cache = rewrites;
+                }
+            }
+            // One you gave it with /rename wins over the one Claude Code made up.
+            Event::Title { text, chosen } => {
+                if chosen {
+                    self.title = Some(text);
+                    self.titled = true;
+                } else if !self.titled {
+                    self.title = Some(text);
+                }
+            }
+            Event::Suggestion(text) => self.suggestion = text,
+            Event::Limits(windows) => {
+                for Window { label, used, resets } in windows {
+                    self.set_limit(label, used, resets);
+                }
+            }
+            Event::Thinking { tokens } => self.meter.thinking(tokens),
+            Event::State(state) => self.changed(&state),
+            Event::Lifecycle { uuid, state, scheduled } => {
+                // A round of a /loop or a scheduled task starts with no message of yours.
+                if state == "started" && scheduled {
+                    self.items.push(Item::Divider(format!("Scheduled run · {}", wings_plugin::format::clock(self.now as f64))));
+                }
+                match state.as_str() {
+                    "queued" | "started" if !self.lifecycle.iter().any(|known| *known == uuid) => self.lifecycle.push(uuid),
+                    "completed" | "cancelled" => self.lifecycle.retain(|known| *known != uuid),
+                    _ => {}
+                }
+                self.settle();
+            }
+            Event::Tasks(live) => self.tasks_now(&live),
+            Event::Cancelled { request } => {
+                if let Some(ask) = self.pending(&request) {
+                    ask.answer = Some(false);
+                }
+                self.withdraw_elicitation(&request);
+                self.withdraw_refusal(&request);
+                self.withdraw_dialog(&request);
+            }
+            Event::Permission(Permission { request, call, tool, input, rules, reason, caution }) => {
+                if !std::mem::replace(&mut self.asked_you, true) {
+                    self.alerts.push((format!("Claude needs you: {tool}"), summary(&tool, &input)));
+                }
+                let detail = ask_detail(&tool, &input);
+                // The time it waited for you is not the time it ran.
+                if let Some(call) = &call {
+                    self.called.remove(call);
+                }
+                if tool == "ExitPlanMode" {
+                    self.plans.asked(&request, call.as_deref(), &input);
+                }
+                self.items.push(Item::Ask(Ask {
+                    request,
+                    summary: summary(&tool, &input),
+                    detail: cut(&detail, ASK_KEPT),
+                    cut_short: detail.len() > ASK_KEPT,
+                    reason,
+                    caution,
+                    suggestions: rules,
+                    tool,
+                    input,
+                    preview: Default::default(),
+                    answer: None,
+                }));
+            }
+            Event::Elicitation(asked) => {
+                if !std::mem::replace(&mut self.asked_you, true) {
+                    self.alerts.push((format!("{} asks you", asked.server), cut(&asked.message, SUMMARY_KEPT)));
+                }
+                self.ops.elicitations.push(asked);
+            }
+            Event::Refusal(asked) => {
+                if !std::mem::replace(&mut self.asked_you, true) {
+                    self.alerts.push((asked.title(), cut(&asked.guidance, SUMMARY_KEPT)));
+                }
+                self.ops.refusals.push(asked);
+            }
+            Event::Line(line) => self.apply_line(line),
+        }
+    }
+
+    /// Claude Code's `session_state_changed`: `idle` is its own word that the turn, and what follows it, is over.
+    pub(super) fn changed(&mut self, state: &str) {
+        self.reports_state = true;
+        match state {
+            "idle" => {
+                self.turn_open = false;
+                self.lifecycle.clear();
+            }
+            "running" | "requires_action" => self.turn_open = true,
+            _ => {}
+        }
+        self.settle();
+    }
+
+    /// Claude Code read the message `uuid`: from the queue into the conversation.
+    pub(super) fn echoed(&mut self, uuid: &str) {
+        if let Some(at) = self.queued.iter().position(|queued| queued.uuid == uuid) {
+            let queued = self.queued.remove(at);
+            self.read_queued(queued);
+        }
+    }
+
+    /// The live set of background tasks, as `background_tasks_changed` gives it whole. One that left it has ended; one
+    /// that ended and is back is a new run.
+    pub(super) fn tasks_now(&mut self, live: &[LiveTask]) {
+        for task in &mut self.tasks {
+            let entry = live.iter().find(|entry| entry.id == task.id);
+            let listed = entry.is_some();
+            // `ambient` can change while the task lives.
+            if let Some(entry) = entry {
+                task.ambient = entry.ambient;
+            }
+            match (listed, task.ended.is_some()) {
+                (false, false) => (task.ended, task.ended_at) = (Some("ended".into()), self.now),
+                (true, true) => (task.ended, task.ended_at, task.started, task.output) = (None, 0, self.now, None),
+                _ => continue,
+            }
+            task.stopping = false;
+        }
+        for entry in live {
+            if self.tasks.iter().any(|task| task.id == entry.id) {
+                continue;
+            }
+            self.tasks.push(Task { id: entry.id.clone(), kind: entry.kind.clone(), description: entry.description.clone(), call: String::new(), started: self.now, ended: None, ended_at: 0, stopping: false, output: None, error: None, ambient: entry.ambient });
+        }
+    }
+
+    /// The line for a background task's notice in the stream, with how long it ran, and a note for you when you are
+    /// elsewhere. Only tasks heard of in the live set count: a command that ran in the foreground sends a notice too.
+    pub(super) fn task_finished(&mut self, line: &Value) {
+        let (Some(status), Some(task)) = (line["status"].as_str(), self.tasks.iter().find(|task| line["task_id"] == task.id.as_str())) else {
+            return;
+        };
+        let summary = line["summary"].as_str().unwrap_or_default();
+        let report = if line["summary_is_report"] == true || status != "completed" { summary } else { "" };
+        let finished = Finished {
+            task: task.id.clone(),
+            call: line["tool_use_id"].as_str().unwrap_or(task.call.as_str()).to_owned(),
+            kind: task_kind(&task.kind),
+            description: task.description.clone(),
+            status: status.to_owned(),
+            took: Some(self.now.saturating_sub(task.started)).filter(|_| task.started > 0),
+            report: cut(report, OUTPUT_KEPT),
+        };
+        self.items.push(Item::Finished(finished));
+    }
+
+    /// The hand-backs among transcript `entries`, which a chat reads at the end of a turn as Claude Code may print no line
+    /// for one: each shows once, whatever number of times it is read.
+    /// The names the transcript gives the session: Claude Code writes the one it makes up (`ai-title`) there and doesn't
+    /// print it, so a live chat named its tab and its Agents row after the first message.
+    pub fn hear_titles(&mut self, entries: &[Value]) {
+        for entry in entries.iter().filter(|entry| matches!(entry["type"].as_str(), Some("ai-title" | "custom-title"))) {
+            self.hear(entry);
+        }
+    }
+
+    pub fn hear_handbacks(&mut self, entries: &[Value]) {
+        for entry in entries.iter().filter(|entry| entry["origin"]["handback"] == true || entry["attachment"]["origin"]["handback"] == true) {
+            self.hear(entry);
+        }
+    }
+
+    /// A subagent's hand-back as an item of its own, once: the live line and the transcript's entry for the same call are one.
+    pub(super) fn handed_back(&mut self, origin: &Value, at: Option<f64>) {
+        let text = origin["handbackReportText"].as_str().map(str::trim).unwrap_or_default();
+        if text.is_empty() {
+            return;
+        }
+        let call = origin["handbackToolUseId"].as_str().unwrap_or_default();
+        let key = if call.is_empty() { text } else { call };
+        if self.reports_seen.iter().any(|seen| seen == key) {
+            return;
+        }
+        self.reports_seen.push(key.to_owned());
+        let note = origin["handbackNote"].as_str().map(str::trim).filter(|note| !note.is_empty()).map(str::to_owned);
+        let text_of = |key: &str| origin[key].as_str().unwrap_or_default().to_owned();
+        self.push_done(Item::Report(Report { from: text_of("from"), name: text_of("name"), text: text.to_owned(), note, call: call.to_owned() }), at);
+    }
+
+    /// Claude Code's answer to one of the chat's requests.
+    pub(super) fn answered(&mut self, response: &Value) {
+        let answer = &response["response"];
+        let id = response["request_id"].as_str().unwrap_or_default();
+        // A reload brings the commands as they are now: a plugin's skills come and go with it.
+        if id == plugins::RELOAD && response["subtype"] == "success" {
+            self.commands = commands(&answer["commands"]);
+        }
+        if let Some(refused) = crate::remote::answered(&mut self.remote, id, response) {
+            self.items.extend(refused.map(Item::Notice));
+            return;
+        }
+        if self.plugins.answered(id, response)
+            || self.ops.answered(id, response, &mut self.items)
+            || crate::held::answered(self, id, response)
+            || self.answered_rewind(id, response)
+            || self.edits.answered(id, response, &self.prompts, &mut self.items)
+            || self.answered_task(id, response)
+            || self.setup.answered(id, response)
+            || self.skills.answered(id, response)
+            || self.plans.answered(id, response)
+            || self.cmds.answered(id, response)
+            || self.mods.answered(id, response)
+            || self.naming.answered(id, response, &mut self.title, &mut self.titled, &mut self.items)
+        {
+            return;
+        }
+        if response["subtype"] == "error" && (id == USAGE_VIEW || id == CONTEXT_VIEW) {
+            self.view_error = Some(response["error"].as_str().unwrap_or("Claude Code didn't answer.").to_owned());
+            return;
+        }
+        match id {
+            USAGE_VIEW => {
+                self.usage_view = Usage::parse(answer);
+                self.view_error = self.usage_view.is_none().then(|| "Claude Code's answer had no usage in it.".to_owned());
+                // The panel beside the dialog shows the same fresh numbers.
+                self.take_limits(&answer["rate_limits"]);
+            }
+            CONTEXT_VIEW => {
+                self.context_view = ContextDetail::parse(answer);
+                // The side panel's meter follows what the dialog says, so the two never disagree.
+                if let Some(detail) = &self.context_view {
+                    self.context = Some((detail.used, detail.most));
+                }
+                self.view_error = self.context_view.is_none().then(|| "Claude Code's answer had no context in it.".to_owned());
+            }
+            INITIALIZE => {
+                let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+                self.models = answer["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|model| Model {
+                        value: text(model, "value"),
+                        name: text(model, "displayName"),
+                        efforts: model["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                        resolved: text(model, "resolvedModel"),
+                        fast: model["supportsFastMode"] == true,
+                        description: text(model, "description"),
+                        overflow: model["overflow"] == true,
+                    })
+                    .collect();
+                self.options.initialized(answer);
+                self.commands = commands(&answer["commands"]);
+                self.mode = answer["current_permission_mode"].as_str().map(str::to_owned).or(self.mode.take());
+            }
+            // It is answered after `initialize` and the init line, which still say the mode Claude Code started in.
+            START_MODE if response["subtype"] == "success" => self.mode = self.start_mode.clone().or(self.mode.take()),
+            CONTEXT => {
+                if let (Some(used), Some(most)) = (answer["totalTokens"].as_u64(), answer["maxTokens"].as_u64()) {
+                    self.context = Some((used, most));
+                }
+            }
+            // Your settings, merged as Claude Code reads them: the model and effort the chat shows until you pick
+            // others, as a terminal's Claude starts on them.
+            SETTINGS => {
+                let settings = &answer["effective"];
+                if self.model.is_none() {
+                    self.model = settings["model"].as_str().map(str::to_owned);
+                }
+                self.default_effort = settings["effortLevel"].as_str().map(str::to_owned);
+                self.options.applied(&answer["applied"]);
+                self.model_efforts = settings["modelSettings"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(model, set)| Some((model.clone(), set["effortLevel"].as_str()?.to_owned())))
+                    .collect();
+                let applied = &answer["applied"];
+                if let Some(model) = applied["model"].as_str() {
+                    let effort = applied["effort"].as_str().map(str::to_owned);
+                    let set_somewhere = self.effort.is_some() || self.default_effort.is_some() || self.model_efforts.iter().any(|(name, _)| name == model);
+                    if let (Some(effort), false) = (&effort, set_somewhere) {
+                        self.model_defaults.retain(|(name, _)| name != model);
+                        self.model_defaults.push((model.to_owned(), effort.clone()));
+                    }
+                    self.applied_effort = Some((model.to_owned(), effort));
+                }
+            }
+            USAGE => {
+                self.limits_answered = true;
+                self.take_limits(&answer["rate_limits"]);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn stream(&mut self, event: &Value) {
+        match event["type"].as_str().unwrap_or_default() {
+            "content_block_start" => {
+                self.status = None;
+                self.writing = (event["content_block"]["type"] == "tool_use").then(|| Writing { tool: event["content_block"]["name"].as_str().unwrap_or(UNNAMED).to_owned(), ..Default::default() });
+                self.thinking = event["content_block"]["type"] == "thinking";
+                if self.thinking {
+                    self.thought_since = self.now;
+                }
+                if event["content_block"]["type"] == "text" {
+                    self.live.clear();
+                }
+            }
+            "content_block_stop" => {
+                self.thinking = false;
+                self.writing = None;
+            }
+            "content_block_delta" if event["delta"]["type"] == "input_json_delta" => {
+                if let Some(writing) = &mut self.writing {
+                    writing.push(event["delta"]["partial_json"].as_str().unwrap_or_default());
+                }
+            }
+            // The request has gone out, which restarts the prompt cache's clock; the message's usage so far follows in
+            // `message_delta`.
+            "message_start" => {
+                let message = &event["message"];
+                self.meter.requested_at(self.now, &message["usage"]);
+                self.meter.message(message["id"].as_str(), &message["usage"]);
+            }
+            "message_delta" => self.meter.update(&event["usage"]),
+            "content_block_delta" if event["delta"]["type"] == "text_delta" => {
+                self.live.push_str(event["delta"]["text"].as_str().unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn assistant(&mut self, message: &Value, at: Option<f64>) {
+        if let Some(model) = message["model"].as_str() {
+            self.reported_model = Some(model.to_owned());
+        }
+        // What the window holds now: everything sent in, cached or not, and what came out.
+        let usage = &message["usage"];
+        let used: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|key| usage[*key].as_u64()).sum();
+        if let Some((_, most)) = self.context.filter(|_| used > 0) {
+            self.context = Some((used, most));
+        }
+        for block in message["content"].as_array().into_iter().flatten() {
+            match block["type"].as_str().unwrap_or_default() {
+                "text" => {
+                    self.live.clear();
+                    let text = block["text"].as_str().unwrap_or_default().trim();
+                    if !text.is_empty() {
+                        self.artifacts.said(text, self.items.len());
+                        self.push_done(Item::Text(text.to_owned()), at);
+                    }
+                }
+                "thinking" => {
+                    let text = block["thinking"].as_str().unwrap_or_default().trim();
+                    if !text.is_empty() {
+                        let took = if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 };
+                        self.items.push(Item::Thought(cut(text, OUTPUT_KEPT), took));
+                    }
+                    self.thought_since = 0;
+                }
+                "tool_use" => {
+                    // A gateway can send a call with no name, which Claude Code answers with an error.
+                    let name = block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned();
+                    let id = block["id"].as_str().unwrap_or_default().to_owned();
+                    self.track(&name, &id, &block["input"]);
+                    self.artifacts.called(&name, &id, &block["input"], self.items.len());
+                    self.mods.tool_called(&id, &block["input"]);
+                    // A command in the background answers at once, so what it took is not when its answer came.
+                    if let (Some(at), false) = (at, block["input"]["run_in_background"] == true) {
+                        self.called.insert(id.clone(), at);
+                    }
+                    // A subagent's report to its caller is its last word: whole, as a reply, where a call's one-line
+                    // summary cut it to 200 characters.
+                    if name == HANDBACK
+                        && let Some(report) = block["input"]["message"].as_str().map(str::trim).filter(|report| !report.is_empty())
+                    {
+                        self.push_done(Item::Text(report.to_owned()), at);
+                        continue;
+                    }
+                    self.items.push(Item::Tool(Tool { id, summary: summary(&name, &block["input"]), detail: detail(&name, &block["input"]), input: input_of(&name, &block["input"]), name, output: None, images: Vec::new() }));
+                }
+                "image" => {
+                    self.items.push(Item::Images(images::of_block(block).into_iter().collect()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn user(&mut self, content: &Value, at: Option<f64>) {
+        if let Some(text) = content.as_str() {
+            if self.shell_row(text) {
+                return;
+            }
+            return self.items.extend(said_or_finished(text));
+        }
+        let first = self.items.len();
+        let mut pictures: Vec<String> = Vec::new();
+        for block in content.as_array().into_iter().flatten() {
+            match block["type"].as_str().unwrap_or_default() {
+                "image" => pictures.extend(images::of_block(block)),
+                // What Claude Code writes in your name when a turn is stopped, which `Stopped` shows.
+                "text" if block["text"].as_str().is_some_and(|text| text.starts_with("[Request interrupted by user")) => {}
+                "text" => {
+                    let text = block["text"].as_str().unwrap_or_default();
+                    if !self.shell_row(text) {
+                        self.items.extend(said_or_finished(text));
+                    }
+                }
+                "tool_result" => {
+                    let id = block["tool_use_id"].as_str().unwrap_or_default();
+                    let output = match &block["content"] {
+                        Value::String(text) => text.clone(),
+                        Value::Array(parts) => texts(parts).join("\n"),
+                        _ => String::new(),
+                    };
+                    let output = unwrapped(&output).to_owned();
+                    // A Read of an image, a screenshot or an MCP tool gives pictures back as image blocks.
+                    let shots: Vec<String> = block["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").take(images::PER_RESULT).filter_map(images::of_block).collect();
+                    let now = self.items.len();
+                    let tool = self.items.iter_mut().rev().find_map(|item| match item {
+                        Item::Tool(tool) if tool.id == id => Some(tool),
+                        _ => None,
+                    });
+                    let mut refusal = None;
+                    if let Some(tool) = tool {
+                        tool.output = Some((cut(&output, OUTPUT_KEPT), block["is_error"] == true));
+                        if block["is_error"] != true {
+                            self.artifacts.answered(&tool.name, id, &output, now);
+                        }
+                        refusal = (block["is_error"] == true).then(|| crate::refused::of(tool, &output)).flatten();
+                        if let (Some(end), Some(start)) = (at, self.called.remove(id)) {
+                            self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);
+                        }
+                        tool.images = shots;
+                        self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "Task" | "Agent");
+                    }
+                    if let Some(refusal) = refusal {
+                        crate::refused::keep(self, refusal);
+                    }
+                    if let Some(at) = self.creating.iter().position(|(call, ..)| call == id) {
+                        let (_, text, active) = self.creating.remove(at);
+                        // "Task #3 created successfully: ..."
+                        let number = output.strip_prefix("Task #").and_then(|rest| rest.split_whitespace().next());
+                        if let (Some(number), false) = (number, block["is_error"] == true) {
+                            self.todos.push(Todo { id: number.to_owned(), text, active, progress: Progress::Pending });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !pictures.is_empty() {
+            // The pictures belong to the text of that message, else they are a message of their own.
+            match self.items[first..].iter().position(|item| matches!(item, Item::User(_))) {
+                Some(at) => {
+                    if let Item::User(text) = &mut self.items[first + at] {
+                        let text = std::mem::take(text);
+                        self.items[first + at] = Item::UserImages(text, pictures);
+                    }
+                }
+                None => self.insert_item(first, Item::UserImages(String::new(), pictures)),
+            }
+        }
+    }
+
+    /// Records one terminal row from a `!` command. Input starts its row and output completes it.
+    pub(super) fn shell_row(&mut self, text: &str) -> bool {
+        let text = text.trim();
+        if !(text.starts_with("<bash-input>") || text.starts_with("<bash-stdout>")) {
+            return false;
+        }
+        let inner = |name: &str| text.split_once(&format!("<{name}>"))?.1.split_once(&format!("</{name}>")).map(|(inside, _)| inside.trim());
+        if let Some(command) = inner("bash-input") {
+            let id = format!("shell-{}", self.items.len());
+            self.items.push(Item::Shell(Tool {
+                id,
+                name: "Shell".into(),
+                summary: format!("$ {command}"),
+                output: None,
+                detail: Detail::Plain,
+                input: Input::default(),
+                images: Vec::new(),
+            }));
+            return true;
+        }
+        let Some(stdout) = inner("bash-stdout") else {
+            return false;
+        };
+        let stderr = inner("bash-stderr").unwrap_or_default();
+        let code = inner("bash-exit-code").and_then(|code| code.parse::<i32>().ok()).unwrap_or_default();
+        let failed = code != 0;
+        // As a Bash call's output reads: the exit code first when it failed, then what it printed, unlabelled.
+        let exit = failed.then(|| format!("Exit code {code}")).unwrap_or_default();
+        let output = [exit.as_str(), stdout, stderr].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
+        if let Some(Item::Shell(shell)) = self.items.iter_mut().rev().find(|item| matches!(item, Item::Shell(Tool { output: None, .. }))) {
+            shell.output = Some((cut(output.trim_end(), OUTPUT_KEPT), failed));
+        }
+        true
+    }
+
+    /// Keeps the checklist up with the calls that change it.
+    pub(super) fn track(&mut self, tool: &str, id: &str, input: &Value) {
+        self.scheduled.called(tool, id, input);
+        let text = |key: &str| input[key].as_str().map(str::to_owned);
+        match tool {
+            "TodoWrite" => {
+                if let Some(todos) = input["todos"].as_array() {
+                    self.todos = todos
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(n, todo)| {
+                            let content = todo["content"].as_str()?.to_owned();
+                            Some(Todo {
+                                id: (n + 1).to_string(),
+                                active: todo["activeForm"].as_str().unwrap_or(&content).to_owned(),
+                                text: content,
+                                progress: progress(todo["status"].as_str().unwrap_or_default()),
+                            })
+                        })
+                        .collect();
+                }
+            }
+            "TaskCreate" => {
+                if let Some(subject) = text("subject") {
+                    let active = text("activeForm").unwrap_or_else(|| subject.clone());
+                    self.creating.push((id.to_owned(), subject, active));
+                }
+            }
+            "TaskUpdate" => {
+                let task = input["taskId"].as_str().map(str::to_owned).or_else(|| input["taskId"].as_u64().map(|n| n.to_string()));
+                let Some(at) = task.and_then(|task| self.todos.iter().position(|todo| todo.id == task)) else {
+                    return;
+                };
+                if input["status"] == "deleted" {
+                    self.todos.remove(at);
+                    return;
+                }
+                let todo = &mut self.todos[at];
+                if let Some(status) = input["status"].as_str() {
+                    todo.progress = progress(status);
+                }
+                if let Some(subject) = text("subject") {
+                    todo.text = subject;
+                }
+                if let Some(active) = text("activeForm") {
+                    todo.active = active;
+                }
+            }
+            "ExitPlanMode" => self.plans.seen(id, input),
+            _ => {}
+        }
+    }
+
+    /// Claude Code's answer to the rewind dialog's requests. False for any other.
+    pub(super) fn answered_rewind(&mut self, id: &str, response: &Value) -> bool {
+        let answer = &response["response"];
+        let why = || answer["error"].as_str().or(response["error"].as_str()).unwrap_or("Claude Code didn't say why.").to_owned();
+        if let Some(uuid) = id.strip_prefix(REWIND_CHECK) {
+            if let Some(rewind) = self.rewind.as_mut().filter(|rewind| rewind.uuid == uuid) {
+                rewind.check = Some(match answer["canRewind"] == true {
+                    true => Ok(Check {
+                        files: answer["filesChanged"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                        added: answer["insertions"].as_u64().unwrap_or(0),
+                        removed: answer["deletions"].as_u64().unwrap_or(0),
+                    }),
+                    false => Err(why()),
+                });
+            }
+            return true;
+        }
+        let error = match id {
+            REWIND_FILES => (answer["canRewind"] != true).then(|| format!("Couldn't restore the code: {}", why())),
+            REWIND_CONVERSATION => (answer["rewound"] != true).then(|| format!("Couldn't restore the conversation: {}", why())),
+            _ => return false,
+        };
+        if id == REWIND_FILES && error.is_none() {
+            if let Some(rewind) = &self.rewind {
+                self.edits.mark_undone(&self.prompts, &rewind.uuid);
+            }
+        }
+        if id == REWIND_CONVERSATION && error.is_none() {
+            // Claude Code cut its conversation before the message, and gives its text back to send again.
+            let target = answer["targetMessageUuid"].as_str().or(self.rewind.as_ref().map(|rewind| rewind.uuid.as_str()));
+            let prompt = target.and_then(|target| self.prompts.iter().find(|prompt| prompt.uuid == target)).cloned();
+            if let Some(prompt) = prompt {
+                let said = match self.items.get(prompt.at) {
+                    Some(Item::User(said) | Item::UserImages(said, _)) => said.clone(),
+                    _ => String::new(),
+                };
+                self.restored = Some(answer["prefillText"].as_str().map_or(said, str::to_owned));
+                self.cut(prompt.at);
+            }
+        }
+        let done = match self.rewind.as_mut() {
+            Some(rewind) => {
+                rewind.waiting.retain(|waiting| *waiting != id);
+                rewind.error = error.or(rewind.error.take());
+                rewind.waiting.is_empty() && rewind.error.is_none()
+            }
+            // The dialog was closed before the answer came, so a failure shows in the conversation.
+            None => {
+                self.items.extend(error.map(Item::Error));
+                false
+            }
+        };
+        if done {
+            self.rewind = None;
+        }
+        true
+    }
+
+    /// Claude Code's answer to a read or a stop of a background task. False for any other request.
+    pub(super) fn answered_task(&mut self, id: &str, response: &Value) -> bool {
+        let (task, read) = match (id.strip_prefix(TASK_OUTPUT), id.strip_prefix(TASK_STOP)) {
+            (Some(task), _) => (task, true),
+            (_, Some(task)) => (task, false),
+            _ => return false,
+        };
+        let Some(task) = self.tasks.iter_mut().find(|known| known.id == task) else {
+            return true;
+        };
+        let answer = &response["response"];
+        if response["subtype"] != "success" {
+            task.error = Some(response["error"].as_str().unwrap_or("Claude Code didn't answer.").to_owned());
+            if !read {
+                task.stopping = false;
+            }
+        } else if read {
+            task.output = Some(Output { text: answer["output"].as_str().unwrap_or_default().to_owned(), bytes: answer["total_bytes"].as_u64().unwrap_or(0), truncated: answer["truncated"] == true });
+        }
+        true
+    }
+}
+
+/// The events in one line Claude Code printed, or one transcript entry: what its kinds that an `Event` stands for say, in
+/// the order the chat takes them, else the line itself.
+pub(super) fn events(line: &Value) -> Vec<Event<'_>> {
+    let text = |key: &str| line[key].as_str().unwrap_or_default().to_owned();
+    let subtype = line["subtype"].as_str().unwrap_or_default();
+    match (line["type"].as_str().unwrap_or_default(), subtype) {
+        // The session's name as Claude Code keeps it in the transcript, as Wings' session lists name it.
+        ("custom-title", _) => line["customTitle"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(|text| Event::Title { text: text.to_owned(), chosen: true }).into_iter().collect(),
+        ("ai-title", _) => line["aiTitle"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(|text| Event::Title { text: text.to_owned(), chosen: false }).into_iter().collect(),
+        ("system", "init") => vec![Event::Started {
+            id: line["session_id"].as_str().map(str::to_owned),
+            model: line["model"].as_str().map(str::to_owned),
+            mode: line["permissionMode"].as_str().map(str::to_owned),
+            // Only an API key bills per token: a claude.ai login is "none", as is a cloud provider.
+            per_token: line["apiKeySource"].as_str().is_some_and(crate::spend::bills_per_token),
+            effort_rewrites_cache: line["per_turn_effort_active"].as_bool().map(|active| !active),
+        }],
+        // A /loop's or a scheduled task's round starts with no message of yours: only `wakeup_source` says so.
+        ("command_lifecycle", _) => vec![Event::Lifecycle { uuid: text("command_uuid"), state: text("state"), scheduled: line["wakeup_source"].is_string() }],
+        ("system", "thinking_tokens") => vec![Event::Thinking { tokens: line["estimated_tokens"].as_u64().unwrap_or(0) }],
+        ("system", "session_state_changed") => vec![Event::State(text("state"))],
+        ("system", "background_tasks_changed") => {
+            let live = line["tasks"].as_array().into_iter().flatten().filter_map(|entry| {
+                let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+                Some(LiveTask { id: entry["task_id"].as_str()?.to_owned(), kind: text("task_type"), description: text("description"), ambient: entry["ambient"] == true })
+            });
+            vec![Event::Tasks(live.collect())]
+        }
+        // Claude Code says how much is used when that changes, as when you hit a limit. The chat itself only asks when you
+        // send something, so without this it showed what was used at your last message.
+        ("rate_limit_event", _) => {
+            let windows = &line["rate_limit_info"]["unifiedWindows"];
+            let used = LIMITS.iter().filter_map(|(label, key)| Some(Window { label, used: windows[*key]["utilization"].as_f64()? * 100.0, resets: windows[*key]["resetsAt"].as_f64().map(|at| at * 1000.0) }));
+            vec![Event::Limits(used.collect())]
+        }
+        // It comes after the turn's result, and goes once anything else starts.
+        ("prompt_suggestion", _) => vec![Event::Suggestion(line["suggestion"].as_str().filter(|text| !text.trim().is_empty()).map(str::to_owned))],
+        // Claude Code no longer needs the answer: the turn was stopped, or another client answered.
+        ("control_cancel_request", _) => line["request_id"].as_str().map(|id| Event::Cancelled { request: id.to_owned() }).into_iter().collect(),
+        ("control_request", _) if line["request"]["subtype"] == "can_use_tool" => {
+            let request = &line["request"];
+            vec![Event::Permission(Permission {
+                request: text("request_id"),
+                call: request["tool_use_id"].as_str().map(str::to_owned),
+                tool: request["tool_name"].as_str().unwrap_or("a tool").to_owned(),
+                input: request["input"].clone(),
+                // Claude Code says when a rule for this ask would be broader than the ask itself.
+                rules: if request["suppress_always_allow_rule"] == true { Vec::new() } else { request["permission_suggestions"].as_array().cloned().unwrap_or_default() },
+                reason: reason(request),
+                caution: caution(request),
+            })]
+        }
+        // An MCP server asks you for details or to open a link, and Claude Code waits for the answer.
+        ("control_request", _) if line["request"]["subtype"] == "elicitation" => Elicitation::parse(line).map(Event::Elicitation).into_iter().collect(),
+        // A refusal Claude Code can try again on another model asks what to do: retry, edit the message or give up.
+        ("control_request", _) if line["request"]["subtype"] == "request_user_dialog" => match crate::refusal::Refusal::parse(line) {
+            Some(asked) => vec![Event::Refusal(asked)],
+            None => vec![Event::Line(line)],
+        },
+        _ => vec![Event::Line(line)],
+    }
+}

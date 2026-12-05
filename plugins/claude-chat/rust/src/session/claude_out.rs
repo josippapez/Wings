@@ -1,0 +1,371 @@
+//! What the chat writes to Claude Code: the lines of `claude -p --input-format stream-json`. A `Command` becomes the line
+//! that says it (`encode`); the methods of `Session` keep what the chat shows and build the commands.
+
+use super::command::{Ask, Command, Delivery};
+use super::*;
+
+impl Session {
+    /// The line that sends `text` and the pictures `images` (media type and base64) as your message, and the message
+    /// shown at once. It goes under a uuid made from `stamp` and `n`, as a queued one does, which a rewind names.
+    pub fn send(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32) -> String {
+        self.send_as(text, images, stamp, n, false)
+    }
+
+    /// `send`, for text that isn't what you typed: another agent's message or a prompt a tool opened the chat with. Claude
+    /// Code is told so (`relayed`), so it doesn't take it for your own words.
+    pub fn send_as(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> String {
+        let uuid = uuid(stamp, n);
+        self.prompts.push(Prompt { at: self.items.len(), uuid: uuid.clone(), parent: None });
+        let ids = self.keep_pictures(images);
+        self.items.push(sent_item(text.to_owned(), ids));
+        self.turn_open = true;
+        self.working = true;
+        self.suggestion = None;
+        self.limit.user_spoke();
+        self.naming.user_spoke();
+        // The limits and the context window are asked again with each message: the chat may only write when you send
+        // something, and Claude Code can report a smaller window later than the one it said at the start.
+        encode_all([
+            Command::Send { uuid, text: text.to_owned(), images: images.to_vec(), shell: self.shell.take(), relayed, delivery: Delivery::Turn },
+            Command::Ask(Ask::Usage),
+            Command::Ask(Ask::Context),
+        ])
+    }
+
+    /// The line that sends `text` while Claude works, and the message queued until Claude reads it. It goes in at
+    /// Claude's next step, as a terminal's does: sent to wait for the turn's end, a message sat there for minutes while
+    /// Claude ran command after command. `stamp` (the time in milliseconds) and `n` (this write's number) make its uuid:
+    /// the plugin has no randomness, and the uuid must differ from the ones of this session's earlier starts, which share
+    /// its transcript.
+    pub fn queue(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32) -> String {
+        self.queue_as(text, images, stamp, n, false)
+    }
+
+    /// `queue`, for text that isn't what you typed (`send_as`).
+    pub fn queue_as(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> String {
+        let uuid = uuid(stamp, n);
+        self.suggestion = None;
+        self.limit.user_spoke();
+        self.naming.user_spoke();
+        let shell = self.shell.take();
+        let sent = encode(&Command::Send { uuid: uuid.clone(), text: text.to_owned(), images: images.clone(), shell, relayed, delivery: Delivery::Next });
+        self.queued.push(Queued { uuid, text: text.to_owned(), images, relayed });
+        sent
+    }
+
+    /// The line that takes the queued message `uuid` back, which is then gone from the queue. None when it isn't there.
+    pub fn unqueue(&mut self, uuid: &str, n: u32) -> Option<String> {
+        let at = self.queued.iter().position(|queued| queued.uuid == uuid)?;
+        self.queued.remove(at);
+        Some(encode(&Command::Cancel { uuid: uuid.to_owned(), n }))
+    }
+
+    /// The lines that take the queued message `uuid` back and send it again as one that can't wait: Claude Code moves the
+    /// command running to the background and reads it at once, as when you type in its terminal. It keeps its place in the
+    /// queue, under a new uuid, since Claude Code may keep the cancelled one in mind.
+    pub fn send_now(&mut self, uuid: &str, stamp: u64, n: u32) -> Option<String> {
+        let queued = self.queued.iter_mut().find(|queued| queued.uuid == uuid)?;
+        let fresh = self::uuid(stamp, n);
+        let again = Command::Send { uuid: fresh.clone(), text: queued.text.clone(), images: queued.images.clone(), shell: String::new(), relayed: queued.relayed, delivery: Delivery::Now };
+        let lines = encode_all([Command::Cancel { uuid: uuid.to_owned(), n }, again]);
+        queued.uuid = fresh;
+        Some(lines)
+    }
+
+    /// The request line that fills the usage or context dialog: one read, for the gesture that opens it.
+    pub fn open_view(&mut self, panel: Panel) -> String {
+        // What the dialog showed last stays until the new answer replaces it.
+        self.view_error = None;
+        encode(&Command::Ask(Ask::View(panel)))
+    }
+
+    /// What the chat asks Claude Code as it starts: the models and commands it has, how full the context is, your
+    /// settings and how much of your plan's limits is used, to keep file checkpoints, and, with a `mode`, to start in it.
+    /// With `trusted`, the folder you trusted on the trust card, which Claude Code records as its own trust dialog does.
+    /// `tools` is what Claude Code's `ENABLE_TOOL_SEARCH` is set to, if anything (`prefs::tool_search`). With `checklist`,
+    /// Claude has the checklist tools on any model (`prefs::checklist`).
+    pub fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, checklist: bool) -> String {
+        encode(&Command::Open { mode: mode.map(str::to_owned), trusted: trusted.map(str::to_owned), tools: tools.map(str::to_owned), checklist })
+    }
+
+    /// The line that switches the session to `model`, which is then shown.
+    pub fn set_model(&mut self, model: &str, n: u32) -> String {
+        self.model = Some(model.to_owned());
+        encode(&Command::SetModel { model: model.to_owned(), n })
+    }
+
+    /// The line that sets how hard Claude thinks from the next message on.
+    pub fn set_effort(&mut self, effort: &str, n: u32) -> String {
+        self.effort = Some(effort.to_owned());
+        encode(&Command::SetEffort { effort: effort.to_owned(), n })
+    }
+
+    /// The line that switches the permission mode.
+    pub fn set_mode(&mut self, mode: &str, n: u32) -> String {
+        self.mode = Some(mode.to_owned());
+        encode(&Command::SetMode { mode: mode.to_owned(), n })
+    }
+
+    /// The lines that switch to the model `model`, from the menu's Model group, then ask Claude Code which effort it will
+    /// use on it. An effort picked in the chat stays where the model takes it; otherwise Claude Code's own for that model
+    /// applies, as in a terminal. None when it is the one in use, or none is listed.
+    pub fn pick_model(&mut self, model: &str, n: u32) -> Option<String> {
+        self.models.iter().find(|listed| listed.value == model)?;
+        if self.current_model().map(|current| current.value.as_str()) == Some(model) {
+            return None;
+        }
+        Some(self.set_model(model, n) + &encode(&Command::Ask(Ask::Settings)))
+    }
+
+    /// The lines that start a new chat on the model and effort you last picked under its account, then ask Claude Code
+    /// which effort it will use. None when nothing was picked.
+    pub fn restore_choice(&mut self, model: Option<&str>, effort: Option<&str>, n: u32) -> Option<String> {
+        if model.is_none() && effort.is_none() {
+            return None;
+        }
+        let model = model.map(|model| self.set_model(model, n)).unwrap_or_default();
+        let effort = effort.map(|effort| self.set_effort(effort, n)).unwrap_or_default();
+        Some(model + &effort + &encode(&Command::Ask(Ask::Settings)))
+    }
+
+    /// The line that sets the effort `effort`, from the menu's Effort group, for a model that takes it. None when it is
+    /// the one shown, or the model doesn't list it.
+    pub fn pick_effort(&mut self, effort: &str, n: u32) -> Option<String> {
+        let listed = self.current_model().is_some_and(|model| model.efforts.iter().any(|level| level == effort));
+        (listed && self.shown_effort().as_deref() != Some(effort)).then(|| self.set_effort(effort, n))
+    }
+
+    /// The line that asks Claude to stop the turn it is on, the `n`th time you have. Messages queued behind it stay
+    /// queued, as Claude Code leaves them on a plain `interrupt` (they are listed under its `still_queued`): it reads them
+    /// as the next turn once this one has stopped. `cancel_queued` would drop them, which is not what Stop is for here.
+    pub fn interrupt(&mut self, n: u32) -> String {
+        self.stopping = true;
+        encode(&Command::Interrupt { n })
+    }
+
+    /// The line that allows what `request` asks, which is then shown answered. With `always` it also gives the rules
+    /// Claude Code suggested, so it stops asking. None when there is no such question waiting.
+    pub fn allow(&mut self, request: &str, always: bool) -> Option<String> {
+        self.allow_edited(request, always, None)
+    }
+
+    /// `allow`, with `edited` as the text of the field the card lets you change (`edit_key`) in place of Claude's.
+    /// Claude Code runs the edited input, and tells Claude you changed it.
+    pub fn allow_edited(&mut self, request: &str, always: bool, edited: Option<&str>) -> Option<String> {
+        let ask = self.pending(request)?;
+        ask.answer = Some(true);
+        let mut input = ask.input.clone();
+        if let (Some(key), Some(text)) = (edit_key(&ask.tool), edited) {
+            input[key] = Value::String(text.to_owned());
+        }
+        let rules = if always { ask.suggestions.clone() } else { Vec::new() };
+        Some(encode(&Command::Allow { request: request.to_owned(), input, rules }))
+    }
+
+    /// The line that denies `request` with `message`, which Claude reads: what you wrote, or else a plain no.
+    pub fn deny(&mut self, request: &str, message: &str) -> Option<String> {
+        let ask = self.pending(request)?;
+        ask.answer = Some(false);
+        let message = Some(message.trim()).filter(|message| !message.is_empty()).unwrap_or("The user said no to this in the chat.");
+        Some(encode(&Command::Deny { request: request.to_owned(), message: message.to_owned() }))
+    }
+
+    /// The line that answers the questions of `request` with what `draft` holds. None when one has no answer yet, or
+    /// there is no such question waiting.
+    pub fn submit(&mut self, request: &str, draft: &Draft) -> Option<String> {
+        let ask = self.pending(request)?;
+        let answers = draft.answers(&ask.input["questions"])?;
+        ask.answer = Some(true);
+        let mut input = ask.input.clone();
+        input["answers"] = Value::Object(answers);
+        let annotations = draft.annotations(&ask.input["questions"]);
+        if !annotations.is_empty() {
+            input["annotations"] = Value::Object(annotations);
+        }
+        Some(encode(&Command::Allow { request: request.to_owned(), input, rules: Vec::new() }))
+    }
+
+    /// The lines that approve the plan of `request` and switch to `mode`: both in one write, as one click makes them.
+    pub fn approve_plan(&mut self, request: &str, mode: &str, n: u32) -> Option<String> {
+        let allow = self.allow(request, false)?;
+        Some(allow + &self.set_mode(mode, n))
+    }
+
+    /// Opens the rewind dialog for your message `uuid`, and the dry run that asks which files restoring the code to before
+    /// it would change, which only reads. None for a message Claude Code knows by no uuid.
+    pub fn open_rewind(&mut self, uuid: &str) -> Option<String> {
+        let prompt = self.prompts.iter().find(|prompt| prompt.uuid == uuid)?;
+        let text = match self.items.get(prompt.at) {
+            Some(Item::User(said) | Item::UserImages(said, _)) => said.clone(),
+            _ => String::new(),
+        };
+        self.rewind = Some(Rewind { uuid: uuid.to_owned(), text, check: None, waiting: Vec::new(), error: None });
+        Some(encode(&Command::RewindCheck { uuid: uuid.to_owned() }))
+    }
+
+    /// The requests a choice in the rewind dialog makes, in the one write its click allows: the code back to before the
+    /// message, the conversation, or both, code first. None while an earlier choice waits, and for code until the dry run
+    /// has listed the files it changes.
+    pub fn restore(&mut self, how: Restore) -> Option<String> {
+        // Claude Code refuses to cut a conversation with messages after the one named that it can't tell you saw.
+        let seen = self.prompts.last()?.uuid.clone();
+        let rewind = self.rewind.as_mut().filter(|rewind| rewind.waiting.is_empty())?;
+        let code = how != Restore::Conversation;
+        if code && !matches!(&rewind.check, Some(Ok(check)) if !check.files.is_empty()) {
+            return None;
+        }
+        let uuid = rewind.uuid.clone();
+        let mut commands = Vec::new();
+        if code {
+            commands.push(Command::RewindCode { uuid: uuid.clone() });
+            rewind.waiting.push(REWIND_FILES);
+        }
+        if how != Restore::Code {
+            commands.push(Command::RewindConversation { uuid, seen });
+            rewind.waiting.push(REWIND_CONVERSATION);
+        }
+        rewind.error = None;
+        Some(encode_all(commands))
+    }
+
+    /// The request that reads the end of what the background task `id` printed, from your click on it. None for a task
+    /// whose output Claude Code doesn't keep.
+    pub fn read_task(&mut self, id: &str) -> Option<String> {
+        let task = self.tasks.iter_mut().find(|task| task.id == id && task.has_output())?;
+        task.error = None;
+        Some(encode(&Command::ReadTask { id: id.to_owned() }))
+    }
+
+    /// The request that stops the background task `id`, from your click on its Stop. None once it has ended, and while
+    /// it is being stopped.
+    pub fn stop_task(&mut self, id: &str) -> Option<String> {
+        let task = self.tasks.iter_mut().find(|task| task.id == id && task.ended.is_none() && !task.stopping)?;
+        task.stopping = true;
+        task.error = None;
+        Some(encode(&Command::StopTask { id: id.to_owned() }))
+    }
+}
+
+/// The lines that say `commands`, in one write.
+pub(super) fn encode_all(commands: impl IntoIterator<Item = Command>) -> String {
+    commands.into_iter().map(|command| encode(&command)).collect()
+}
+
+/// The line Claude Code reads for `command`.
+pub(super) fn encode(command: &Command) -> String {
+    match command {
+        Command::Send { uuid, text, images, shell, relayed, delivery } => {
+            let content = crate::shell::with_context(content(text, images), shell);
+            let mut message = json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "uuid": uuid });
+            match delivery {
+                Delivery::Turn => {}
+                Delivery::Next => message["priority"] = json!("next"),
+                Delivery::Now => {
+                    message["priority"] = json!("now");
+                    // Claude Code puts work aside for a message only when a person sent it.
+                    if !relayed {
+                        message["origin"] = json!({ "kind": "human" });
+                    }
+                }
+            }
+            relay(&mut message, *relayed);
+            line(&message)
+        }
+        Command::Cancel { uuid, n } => request(&format!("cancel-{n}"), json!({ "subtype": "cancel_async_message", "message_uuid": uuid })),
+        Command::Interrupt { n } => request(&format!("interrupt-{n}"), json!({ "subtype": "interrupt" })),
+        Command::SetModel { model, n } => request(&format!("model-{n}"), json!({ "subtype": "set_model", "model": model })),
+        Command::SetEffort { effort, n } => request(&format!("effort-{n}"), json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": effort } })),
+        Command::SetMode { mode, n } => request(&format!("mode-{n}"), json!({ "subtype": "set_permission_mode", "mode": mode })),
+        Command::Ask(Ask::Context) => request(CONTEXT, json!({ "subtype": "get_context_usage" })),
+        Command::Ask(Ask::Usage) => request(USAGE, json!({ "subtype": "get_usage" })),
+        Command::Ask(Ask::Settings) => request(SETTINGS, json!({ "subtype": "get_settings" })),
+        // Without `skip_behaviors`, so what fills the limits comes too.
+        Command::Ask(Ask::View(Panel::Usage)) => request(USAGE_VIEW, json!({ "subtype": "get_usage" })),
+        Command::Ask(Ask::View(Panel::Context)) => request(CONTEXT_VIEW, json!({ "subtype": "get_context_usage", "detail": "full" })),
+        Command::Allow { request, input, rules } => {
+            let mut response = json!({ "behavior": "allow", "updatedInput": input });
+            if !rules.is_empty() {
+                response["updatedPermissions"] = Value::Array(rules.clone());
+            }
+            answer_line(request, response)
+        }
+        Command::Deny { request, message } => answer_line(request, json!({ "behavior": "deny", "message": message })),
+        Command::RewindCheck { uuid } => request(&format!("{REWIND_CHECK}{uuid}"), json!({ "subtype": "rewind_files", "user_message_id": uuid, "dry_run": true })),
+        Command::RewindCode { uuid } => request(REWIND_FILES, json!({ "subtype": "rewind_files", "user_message_id": uuid })),
+        Command::RewindConversation { uuid, seen } => request(REWIND_CONVERSATION, json!({ "subtype": "rewind_conversation", "target_message_uuid": uuid, "last_seen_user_message_uuid": seen })),
+        Command::ReadTask { id } => request(&format!("{TASK_OUTPUT}{id}"), json!({ "subtype": "get_task_output", "task_id": id })),
+        Command::StopTask { id } => request(&format!("{TASK_STOP}{id}"), json!({ "subtype": "stop_task", "task_id": id })),
+        Command::Open { mode, trusted, tools, checklist } => opening(mode.as_deref(), trusted.as_deref(), tools.as_deref(), *checklist),
+    }
+}
+
+/// What the chat asks Claude Code as it starts (`Command::Open`).
+fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, checklist: bool) -> String {
+    // Without `CLAUDE_CODE_REPORT_FINDINGS`, /code-review prints its findings as text instead of calling `ReportFindings`.
+    let mut env = json!({ "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1", "CLAUDE_CODE_REPORT_FINDINGS": "1" });
+    if let Some(search) = tools {
+        env["ENABLE_TOOL_SEARCH"] = json!(search);
+    }
+    if checklist {
+        env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = json!("1");
+    }
+    let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
+    // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
+    // Without `supportedDialogKinds`, Claude Code ends a refusal as an error instead of asking what to do.
+    let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": crate::dialogs::KINDS });
+    if let Some(directory) = trusted {
+        initialize["workspaceTrust"] = json!({ "accepted": true, "directory": directory });
+    }
+    [
+        request(INITIALIZE, initialize),
+        encode(&Command::Ask(Ask::Context)),
+        encode(&Command::Ask(Ask::Settings)),
+        encode(&Command::Ask(Ask::Usage)),
+        // Claude Code leaves a thinking block's text empty unless it is asked for a summary of it. Without
+        // `max_thinking_tokens` the thinking budget stays as it was.
+        request(THINKING, json!({ "subtype": "set_max_thinking_tokens", "thinking_display": "summarized" })),
+        // A terminal's Claude Code keeps them for /rewind by itself; with -p it answers "File rewinding is not
+        // enabled." unless this variable is set, which its flag settings do as well as the environment.
+        request(CHECKPOINTS, json!({ "subtype": "apply_flag_settings", "settings": { "env": env } })),
+        // Claude Code's plugins show their status lines, toasts and panes to the chat as a surface of their own.
+        crate::mods::attach(),
+        // Messages other sessions send this chat that Claude Code holds back wait for you, not for a deadline.
+        crate::held::opening(),
+    ]
+    .into_iter()
+    .chain(mode)
+    .collect()
+}
+
+/// Claude Code's answer to the question `request`.
+pub(super) fn answer_line(request: &str, response: Value) -> String {
+    line(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }))
+}
+
+pub(super) fn line(message: &Value) -> String {
+    format!("{message}\n")
+}
+
+/// Marks the user message `message` as text you didn't write, when it is: `isSynthetic` has Claude Code count it as not
+/// yours, and `client_composed` has it deliver text that starts with `/` as written instead of running it as a command
+/// (Agent SDK docs, `SDKUserMessage`).
+pub(super) fn relay(message: &mut Value, relayed: bool) {
+    if relayed {
+        message["isSynthetic"] = json!(true);
+        message["client_composed"] = json!(true);
+    }
+}
+
+pub(crate) fn cancel(uuid: &str, n: u32) -> String {
+    encode(&Command::Cancel { uuid: uuid.to_owned(), n })
+}
+
+/// A uuid (version 4 in shape, which the protocol wants) made from the time in milliseconds and a number.
+pub(super) fn uuid(stamp: u64, n: u32) -> String {
+    format!("{:08x}-{:04x}-4000-8000-{:012x}", (stamp >> 16) as u32, stamp & 0xffff, n)
+}
+
+/// A request of the chat's to Claude Code, answered under `id`.
+pub(crate) fn request(id: &str, request: Value) -> String {
+    line(&json!({ "type": "control_request", "request_id": id, "request": request }))
+}

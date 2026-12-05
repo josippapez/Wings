@@ -1,5 +1,6 @@
 use super::*;
 use crate::plugins::Show;
+use claude_in::events;
 
 /// A turn as Claude Code 2.1.327 printed it, trimmed to the lines the chat reads and a few it skips.
 const TURN: &str = include_str!("../../tests/turn.jsonl");
@@ -2352,4 +2353,42 @@ fn each_message_asks_the_context_window_again_so_a_smaller_window_reaches_the_me
     assert!(asks.iter().any(|ask| ask["request_id"] == CONTEXT && ask["request"]["subtype"] == "get_context_usage"), "{sent}");
     session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": CONTEXT, "response": { "totalTokens": 387_644, "maxTokens": 420_392 } } }));
     assert_eq!(session.context, Some((387_644, 420_392)));
+}
+
+#[test]
+fn a_line_becomes_the_events_it_says_and_a_kind_without_one_comes_through_whole() {
+    let one = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let init = one(r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5","permissionMode":"plan","apiKeySource":"none","per_turn_effort_active":true}"#);
+    assert!(matches!(&events(&init)[..], [Event::Started { id: Some(id), mode: Some(mode), per_token: false, effort_rewrites_cache: Some(false), .. }] if id == "s1" && mode == "plan"));
+    let title = one(r#"{"type":"custom-title","customTitle":"  Mine "}"#);
+    assert!(matches!(&events(&title)[..], [Event::Title { text, chosen: true }] if text == "Mine"));
+    assert!(events(&one(r#"{"type":"ai-title","aiTitle":" "}"#)).is_empty());
+    let limits = one(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":10}}}}"#);
+    assert!(matches!(&events(&limits)[..], [Event::Limits(windows)] if windows == &[Window { label: "5h", used: 50.0, resets: Some(10_000.0) }]));
+    let tasks = one(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1","task_type":"shell","description":"build"},{"description":"no id"}]}"#);
+    assert!(matches!(&events(&tasks)[..], [Event::Tasks(live)] if live == &[LiveTask { id: "t1".into(), kind: "shell".into(), description: "build".into(), ambient: false }]));
+    let ask = one(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"c1","suppress_always_allow_rule":true,"permission_suggestions":[{"x":1}]}}"#);
+    assert!(matches!(&events(&ask)[..], [Event::Permission(Permission { request, call: Some(call), tool, rules, .. })] if request == "r1" && call == "c1" && tool == "Bash" && rules.is_empty()));
+    let message = one(r#"{"type":"assistant","message":{"content":[]}}"#);
+    assert!(matches!(&events(&message)[..], [Event::Line(_)]));
+}
+
+#[test]
+fn a_command_becomes_the_line_claude_code_reads() {
+    let one = |command: command::Command| serde_json::from_str::<Value>(&claude_out::encode(&command)).unwrap();
+    let sent = |delivery, relayed| one(command::Command::Send { uuid: "u".into(), text: "hi".into(), images: Vec::new(), shell: String::new(), relayed, delivery });
+    let turn = sent(command::Delivery::Turn, false);
+    assert_eq!((turn["type"].as_str(), turn["uuid"].as_str(), turn["message"]["content"].as_str()), (Some("user"), Some("u"), Some("hi")));
+    assert!(turn["priority"].is_null() && turn["origin"].is_null());
+    let now = sent(command::Delivery::Now, false);
+    assert_eq!((now["priority"].as_str(), now["origin"]["kind"].as_str()), (Some("now"), Some("human")));
+    let relayed = sent(command::Delivery::Next, true);
+    assert_eq!((relayed["priority"].as_str(), relayed["isSynthetic"].as_bool(), relayed["origin"].is_null()), (Some("next"), Some(true), true));
+    let allow = one(command::Command::Allow { request: "r".into(), input: json!({ "a": 1 }), rules: vec![json!({ "rule": 1 })] });
+    assert_eq!((allow["response"]["request_id"].as_str(), allow["response"]["response"]["behavior"].as_str()), (Some("r"), Some("allow")));
+    assert_eq!(allow["response"]["response"]["updatedPermissions"][0]["rule"], 1);
+    let deny = one(command::Command::Deny { request: "r".into(), message: "no".into() });
+    assert_eq!(deny["response"]["response"]["message"], "no");
+    let model = one(command::Command::SetModel { model: "opus".into(), n: 4 });
+    assert_eq!((model["request_id"].as_str(), model["request"]["subtype"].as_str()), (Some("model-4"), Some("set_model")));
 }
