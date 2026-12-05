@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.181 · 2026-12-05
+
+- **Shortcuts work again in the Chat view**: after a click on the Dock icon, a click outside a menu, or coming back from the Terminals view, ⌘K and the other window shortcuts did nothing until you clicked into the page. The window now gives the keys back to what is on screen.
+- **A gauge scrolled out of sight stays hidden**: on a page like Disk usage, a gauge scrolled up drew over the top row.
+- **Claude chat 0.84.0**: the chat's top row has a button for what changed, the checklist and the helpers, each opening a pane beside the chat, never over it, that can widen. Changes shows a tab per file with its diff, and Undo all and Keep. Usage is a ring round the account, and its menu lists your accounts and how much of this chat, the next 5 hours and the week is used. The side panel is replaced by these panes. A file Claude made and then deleted no longer shows as changed. Wings asks you to approve the plugin's permissions again, as it now checks that changed files still exist.
+
 ## 0.2.180 · 2026-12-05
 
 - **Breadcrumbs in the Chat view**, in the Chat and Terminals views preview: a tab a chat opened, like an artifact, shows project › chat › artifact in the top row, and a click on a step goes back to it. A subagent's chat shows its parent chat before its own title.
