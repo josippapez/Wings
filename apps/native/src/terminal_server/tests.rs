@@ -46,9 +46,15 @@ impl Drop for Folder {
 /// A server in `dir` that says it is `version`, and why it stopped once it has.
 fn serve(dir: &Path, version: u32) -> (PathBuf, Arc<Mutex<Option<Stopped>>>) {
     let socket = socket(dir, version);
-    let listener = host::bind(&socket).unwrap();
+    let stopped = serve_at(&socket, version);
+    (socket, stopped)
+}
+
+/// `serve` at `socket`.
+fn serve_at(socket: &Path, version: u32) -> Arc<Mutex<Option<Stopped>>> {
+    let listener = host::bind(socket).unwrap();
     let stopped = Arc::new(Mutex::new(None));
-    let (result, serving) = (stopped.clone(), socket.clone());
+    let (result, serving) = (stopped.clone(), socket.to_owned());
     thread::spawn(move || {
         let config = host::Config {
             version,
@@ -56,7 +62,7 @@ fn serve(dir: &Path, version: u32) -> (PathBuf, Arc<Mutex<Option<Stopped>>>) {
         };
         *result.lock().unwrap() = Some(host::serve(listener, &serving, config));
     });
-    (socket, stopped)
+    stopped
 }
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {
@@ -182,6 +188,55 @@ fn a_newer_server_is_used_and_an_older_one_drains_but_keeps_its_panes() {
     drop((pane, events));
     wait_until("the drained server to exit", || old_stopped.lock().unwrap().is_some());
     assert_eq!(*old_stopped.lock().unwrap(), Some(Stopped::Drained));
+}
+
+/// The Mac went back to the login window without a reboot, and the server lived on in the old login's session, which
+/// was gone: Claude Code it started reached no Keychain and said "Not logged in" after every sign-in, as the app kept
+/// starting it there.
+#[test]
+fn a_server_left_from_another_login_drains_and_keeps_its_panes_and_the_app_starts_its_own_beside_it() {
+    let folder = Folder::new("relogin");
+    let (left, left_stopped) = serve(&folder.0, SERVER_VERSION);
+    let (pane, events) = Pane::spawn(&left, spawn_request("kept"), &[]).unwrap();
+    let from_before = |socket: &Path, _: &Control| socket == left;
+    let servers = Servers::open(&folder.0, None, SERVER_VERSION, true, from_before);
+    // New panes and tabs' programs don't go there, and it is one that drains, as an older one.
+    assert_eq!(servers.current(), None);
+    assert!(servers.is_older(&left));
+    let refused = Pane::spawn(&left, spawn_request("late"), &[]).err().map(|e| e.to_string());
+    assert!(refused.is_some_and(|why| why.contains("draining")), "it took a pane");
+    assert!(app_log(&folder.0).contains("left from another login"), "{}", app_log(&folder.0));
+    // Its pane is still there to claim, and runs on.
+    let (at, info) = servers.claim("kept").expect("its pane");
+    assert_eq!((at, info.exited), (left.clone(), false));
+    assert_eq!(*left_stopped.lock().unwrap(), None);
+    // The app's own server starts beside it, at a socket of the same version, and the next launch uses that one.
+    let own = free_socket(&folder.0, SERVER_VERSION);
+    assert_ne!(own, left);
+    assert_eq!(socket_version(&own), Some(SERVER_VERSION));
+    let own_stopped = serve_at(&own, SERVER_VERSION);
+    let again = Servers::open(&folder.0, None, SERVER_VERSION, true, from_before);
+    assert_eq!(again.current(), Some(own.clone()));
+    assert!(again.is_older(&left) && !again.is_older(&own));
+    assert!(Pane::spawn(&own, spawn_request("fresh"), &[]).is_ok());
+    // The one left behind exits with its last pane, and takes only its own socket with it.
+    pane.kill().unwrap();
+    drop((pane, events));
+    wait_until("the server left behind to exit", || left_stopped.lock().unwrap().is_some());
+    assert_eq!(*left_stopped.lock().unwrap(), Some(Stopped::Drained));
+    assert!(Control::connect(&own).is_ok());
+    assert_eq!(*own_stopped.lock().unwrap(), None);
+}
+
+/// A server the app started is in the app's own login session, so it is never taken for one left behind.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_of_this_login_is_in_the_apps_login_session() {
+    let folder = Folder::new("login");
+    let (socket, _) = serve(&folder.0, SERVER_VERSION);
+    let control = Control::connect(&socket).unwrap();
+    assert_eq!(control.server_login_session().unwrap(), wings_ptyd::client::login_session().unwrap());
+    assert!(!in_another_login(&control));
 }
 
 #[test]

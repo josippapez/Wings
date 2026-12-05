@@ -23,6 +23,12 @@
 //! there (`workspace/older_servers.rs`). A copy the app replaced is put aside, and deleted once no server runs from it
 //! (`remove_old_copies`).
 //!
+//! A server also outlives its login: when the Mac goes back to the login window without a reboot (the window server
+//! crashed, or you logged out), the server and its panes run on in that login's session, which is gone, so what they
+//! start reaches no Keychain, no pasteboard and no host or user lookup. Claude Code there says "Not logged in" however often you
+//! sign in. The app of the next login treats such a server as an older one (`in_another_login`): it drains and keeps
+//! its panes, and the app starts a server of its own beside it (`free_socket`).
+//!
 //! When no server answers, or the server is turned off, the app runs new panes in its own process, and saves them under
 //! the same history ids. Panes a server still runs are attached either way, and keep running until they're closed.
 //!
@@ -177,9 +183,8 @@ impl Start {
             .then_some(Start::Launchd { bundled })
     }
 
-    fn run(&self, dir: &Path, version: u32) -> io::Result<()> {
-        let socket = socket(dir, version);
-        let log = dir.join(format!("v{version}.log"));
+    fn run(&self, dir: &Path, socket: &Path, version: u32) -> io::Result<()> {
+        let log = socket.with_extension("log");
         // A marker from a server that ran here before says nothing about this one.
         let _ = fs::remove_file(direct_marker(&log));
         match self {
@@ -187,7 +192,7 @@ impl Start {
                 let mut child = Command::new(bin)
                     .arg("serve")
                     .arg("--socket")
-                    .arg(&socket)
+                    .arg(socket)
                     .args(play_version(version))
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -205,7 +210,7 @@ impl Start {
                 Ok(())
             }
             Start::Launchd { bundled } => {
-                let cmd = copied(bundled, dir, version, &socket)?;
+                let cmd = copied(bundled, dir, version, socket)?;
                 #[cfg(target_os = "macos")]
                 let launch = wings_ptyd::launchd::spawn;
                 #[cfg(not(target_os = "macos"))]
@@ -213,7 +218,7 @@ impl Start {
                 start_detached(cmd, &log, launch)
             }
             Start::Direct { bundled } => {
-                start_in_own_session(copied(bundled, dir, version, &socket)?, &log)
+                start_in_own_session(copied(bundled, dir, version, socket)?, &log)
             }
         }
     }
@@ -310,15 +315,43 @@ pub fn started_directly(socket: &Path) -> bool {
     }
 }
 
-/// The server version a socket is for, from its name, `v<version>.sock` (`socket`).
+/// The server version a socket is for, from its name: `v<version>.sock` (`socket`), or `v<version>.<n>.sock`
+/// (`free_socket`).
 pub fn socket_version(socket: &Path) -> Option<u32> {
-    socket
+    let name = socket
         .file_name()?
         .to_str()?
         .strip_prefix('v')?
-        .strip_suffix(".sock")?
+        .strip_suffix(".sock")?;
+    name.split_once('.')
+        .map_or(name, |(version, _)| version)
         .parse()
         .ok()
+}
+
+/// Where a server of `version` starts in `dir`: at `socket`, or beside it at the first `v<version>.<n>.sock` free
+/// while a server answers there that the app won't use, one left from another login (`in_another_login`).
+fn free_socket(dir: &Path, version: u32) -> PathBuf {
+    let taken = |path: &PathBuf| std::os::unix::net::UnixStream::connect(path).is_ok();
+    std::iter::once(socket(dir, version))
+        .chain((1..).map(|n| dir.join(format!("v{version}.{n}.sock"))))
+        .find(|path| !taken(path))
+        .expect("an endless list")
+}
+
+/// Whether the server answering `control` runs in another login session than this app (`wings_ptyd::client::
+/// login_session`): one left from an earlier login. False when either can't be told.
+#[cfg(target_os = "macos")]
+fn in_another_login(control: &Control) -> bool {
+    matches!(
+        (wings_ptyd::client::login_session(), control.server_login_session()),
+        (Ok(ours), Ok(theirs)) if ours != theirs
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_another_login(_: &Control) -> bool {
+    false
 }
 
 /// Whether the pane's shell sits at its prompt with nothing running: no program in front, and no job sent to the
@@ -503,6 +536,8 @@ pub struct Servers {
     /// What the saved panes whose idle shells an older server ran printed, by history id, once `tidy_older` ended
     /// them: each pane starts again in the current server below it.
     retired: Mutex<Vec<(String, Vec<u8>)>>,
+    /// The servers of the app's own version left from another login (`in_another_login`), told to drain like older ones.
+    other_login: Vec<PathBuf>,
     /// The folder, the app's server version and how a server starts, to start another when the current one is gone.
     dir: PathBuf,
     version: u32,
@@ -513,22 +548,31 @@ impl Servers {
     /// Every server in `dir`: older ones are told to drain, and the app's own version is started with `start` when
     /// no server as new answers.
     pub fn connect(dir: &Path, start: Option<&Start>) -> Servers {
-        Servers::open(dir, start, SERVER_VERSION, true)
+        Servers::open(dir, start, SERVER_VERSION, true, |_, control| in_another_login(control))
     }
 
     /// `connect` for an app whose server is `version`.
     pub fn connect_as(dir: &Path, start: Option<&Start>, version: u32) -> Servers {
-        Servers::open(dir, start, version, true)
+        Servers::open(dir, start, version, true, |_, control| in_another_login(control))
     }
 
     /// `connect` for an app with the server turned off: it finds the panes servers run, and starts none until it's
     /// turned on (`set_on`, then `start_if_none`).
     pub fn connect_off(dir: &Path, start: Option<&Start>) -> Servers {
-        Servers::open(dir, start, SERVER_VERSION, false)
+        Servers::open(dir, start, SERVER_VERSION, false, |_, control| in_another_login(control))
     }
 
-    fn open(dir: &Path, start: Option<&Start>, version: u32, on: bool) -> Servers {
+    /// `other_login` says whether the server at a socket runs in another login session than the app:
+    /// `in_another_login`, or what a test plays.
+    fn open(
+        dir: &Path,
+        start: Option<&Start>,
+        version: u32,
+        on: bool,
+        other_login: impl Fn(&Path, &Control) -> bool,
+    ) -> Servers {
         let ours = version;
+        let mut left = Vec::new();
         let mut found = Vec::new();
         let mut jobs = Vec::new();
         let mut current: Option<(u32, PathBuf)> = None;
@@ -546,6 +590,7 @@ impl Servers {
                 jobs: Arc::default(),
                 job_tabs: Vec::new(),
                 retired: Mutex::default(),
+                other_login: left,
                 dir: dir.to_owned(),
                 version,
                 start: start.cloned(),
@@ -581,7 +626,19 @@ impl Servers {
                 (Some(exe), Some(running)) => running.push(exe),
                 _ => running = None,
             }
-            if version < ours {
+            // One of the app's version left from another login runs its programs in a session that is gone.
+            let other = version == ours && other_login(&path, &control);
+            if other {
+                note(
+                    dir,
+                    &format!(
+                        "The terminal server at {} is left from another login, so it drains and new terminals start in a server of this login",
+                        path.display()
+                    ),
+                );
+                left.push(path.clone());
+            }
+            if version < ours || other {
                 if let Err(error) = control.drain() {
                     eprintln!(
                         "Couldn't drain the terminal server at {}: {error}",
@@ -652,6 +709,7 @@ impl Servers {
             jobs,
             job_tabs,
             retired: Mutex::default(),
+            other_login: left,
             dir: dir.to_owned(),
             version: ours,
             start: start.cloned(),
@@ -689,9 +747,9 @@ impl Servers {
     /// Starts the app's own version, if this app starts servers. `None` when it doesn't, or the server didn't come up.
     fn start_one(&self) -> Option<PathBuf> {
         let start = self.start.as_ref()?;
-        let socket = socket(&self.dir, self.version);
+        let socket = free_socket(&self.dir, self.version);
         match start
-            .run(&self.dir, self.version)
+            .run(&self.dir, &socket, self.version)
             .and_then(|()| wait(&socket))
         {
             Ok(()) => {
@@ -794,9 +852,10 @@ impl Servers {
         Some(retired.remove(at).1)
     }
 
-    /// Whether the server at `socket` is older than this app's: one told to drain.
+    /// Whether the server at `socket` is one told to drain: older than this app's, or left from another login.
     pub fn is_older(&self, socket: &Path) -> bool {
         socket_version(socket).is_some_and(|version| version < self.version)
+            || self.other_login.iter().any(|left| left == socket)
     }
 
     /// Every server that answers in the folder, newest first, with the panes whose programs still run.

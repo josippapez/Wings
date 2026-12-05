@@ -99,6 +99,34 @@ pub struct Control {
     next_id: u32,
 }
 
+/// The login session this process runs in, as macOS numbers it: its audit session. Each login at the login window
+/// starts one, and what launchd and the apps start in it stay in it. A process that outlives its login (the Mac went
+/// back to the login window without a reboot) keeps the old one, which is gone: it and what it starts reach no
+/// Keychain, no pasteboard and no host or user lookup.
+#[cfg(target_os = "macos")]
+pub fn login_session() -> io::Result<i32> {
+    peer_login_session(&UnixStream::pair()?.0)
+}
+
+/// The audit session of the process at the other end of `stream`.
+#[cfg(target_os = "macos")]
+fn peer_login_session(stream: &UnixStream) -> io::Result<i32> {
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct AuditToken([u32; 8]);
+    #[link(name = "bsm")]
+    unsafe extern "C" {
+        fn audit_token_to_asid(token: AuditToken) -> i32;
+    }
+    let mut token = AuditToken([0; 8]);
+    let mut len = std::mem::size_of::<AuditToken>() as libc::socklen_t;
+    let got = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERTOKEN, (&raw mut token).cast(), &mut len) };
+    if got != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { audit_token_to_asid(token) })
+}
+
 impl Control {
     pub fn connect(path: &Path) -> io::Result<Control> {
         let (stream, reader, welcome) = connect(path)?;
@@ -120,6 +148,12 @@ impl Control {
             return Err(io::Error::last_os_error());
         }
         Ok(pid as u32)
+    }
+
+    /// The login session the server runs in (`login_session`), from the socket.
+    #[cfg(target_os = "macos")]
+    pub fn server_login_session(&self) -> io::Result<i32> {
+        peer_login_session(&self.stream)
     }
 
     fn call(&mut self, req: Request) -> io::Result<(Value, Vec<u8>)> {
