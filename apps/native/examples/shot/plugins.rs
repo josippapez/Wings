@@ -514,3 +514,128 @@ pub(super) fn plugins_drop(cx: &mut VisualTestAppContext, base: &Config, out: &P
         wait(cx, window, Duration::from_millis(300));
     }
 }
+
+/// A made-up chat in a tab with a Markdown report open beside it in the right panel, as `openLocalFile` opens one
+/// (`file-page`), and the note a file past the size cap gets (`file-page-large`). In the theme `SHOT_THEME` names.
+pub(super) fn file_page(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
+    use serde_json::json;
+    let data = Data::temp();
+    let main = fake::script("main", || {
+        let mut opened = false;
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Deliver("panes", _, _) = hear
+                && !std::mem::replace(&mut opened, true)
+            {
+                cx.call("openView", json!({ "id": "chat", "as": "tab" }));
+            }
+        }
+    });
+    let page = fake::script("page", || {
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if !matches!(hear, Hear::Start) {
+                return;
+            }
+            let text = |id: u32, text: &str| json!({ "id": id, "type": "Text", "props": { "grow": true }, "children": [{ "id": id + 1, "type": "#text", "text": text }] });
+            cx.render(&json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+                { "id": 1, "type": "Page", "props": { "flush": true }, "children": [
+                    { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": [
+                        { "id": 3, "type": "Scroll", "props": {}, "children": [
+                            { "id": 4, "type": "Stack", "props": { "gap": "l", "maxWidth": 760 }, "children": [
+                                text(10, "Can you check why the checkout total drifts by a cent?"),
+                                text(20, "Found it: the discount is rounded before tax. I wrote up what I changed and sent it to you as checkout-report.md."),
+                            ] }
+                        ] }
+                    ] }
+                ] }
+            ] }));
+        }
+    });
+    data.install_script(
+        "chat",
+        json!({ "name": "Claude chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
+            "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "button": false }] } }),
+        &main,
+        &[("chat", &page)],
+        "chat-scope",
+    );
+    let mut config = base.clone();
+    config.plugins = Some(data.paths());
+    let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
+    let report = "# Checkout rounding\n\nThe total drifted by **one cent** on orders with a discount and a tax line.\n\n\
+        ## What changed\n\n- Discounts are applied to the *net* price, then tax is added\n- `roundCents` runs once, on the final total\n\
+        - The old per-line rounding is gone, so lines no longer add up to a different sum than the total\n\n\
+        ## Before and after\n\n| Order | Before | After |\n| --- | --- | --- |\n| A-1042 | 19.99 | 19.98 |\n| A-1043 | 104.50 | 104.50 |\n| A-1044 | 7.35 | 7.34 |\n\n\
+        ### The fix\n\n```ts\nexport function total(lines: Line[], tax: number) {\n  const net = lines.reduce((sum, line) => sum + line.net, 0);\n  return roundCents(net * (1 + tax));\n}\n```\n\n\
+        > Run the checkout tests to see the new cases.\n\n1. Open the order\n2. Compare the total with the sum of its lines\n";
+    for width in [1000.0, 640.0] {
+        let config = config.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        wait(cx, window, Duration::from_secs(2));
+        let large = scene == "file-page-large";
+        let report = report.to_owned();
+        handle
+            .update(cx, |workspace, _, cx| {
+                workspace.shot_file(std::path::PathBuf::from("/Users/demo/reports/checkout-report.md"), (!large).then_some(report), cx);
+            })
+            .expect("show the file");
+        settle(cx, window, Duration::from_secs(2));
+        save(cx, window, &out.join(format!("{scene}{light}-{width}.png")));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+/// Opens a Markdown file of 1 MB, near the size cap, in the right panel and scrolls it with the wheel, printing what the
+/// open and the scroll cost: the frame time and how often the page and its rows were drawn.
+pub(super) fn file_page_bench(cx: &mut VisualTestAppContext, base: &Config) {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource};
+    let section = "## Section\n\nA paragraph with **bold**, *italic*, `code` and a [link](https://example.com) that goes on for a while so that it wraps in the panel.\n\n- first item\n- second item\n- third item\n\n| a | b | c |\n| - | - | - |\n| 1 | 2 | 3 |\n\n```rust\nfn main() { println!(\"hello\"); }\n```\n\n";
+    let markdown = section.repeat(1_000_000 / section.len());
+    let config = base.clone();
+    let handle = cx
+        .open_offscreen_window(size(px(1000.0), px(640.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
+        .expect("open an offscreen window");
+    let window: AnyWindowHandle = handle.into();
+    wait(cx, window, Duration::from_secs(1));
+    Workspace::shot_file_draws();
+    let bytes = markdown.len();
+    let started = Instant::now();
+    handle
+        .update(cx, |workspace, _, cx| workspace.shot_file(std::path::PathBuf::from("/Users/demo/big.md"), Some(markdown), cx))
+        .expect("show the file");
+    let mut frames = 0;
+    while Workspace::shot_file_draws().1 == 0 && started.elapsed() < Duration::from_secs(20) {
+        frame(cx, window);
+        frames += 1;
+        thread::sleep(Duration::from_millis(2));
+    }
+    println!("[measure] {bytes} bytes: opened to first rows on screen in {:?} ({frames} frames)", started.elapsed());
+    let at = point(px(850.0), px(400.0));
+    mouse_move(cx, window, at, false);
+    frame(cx, window);
+    Workspace::shot_file_draws();
+    let steps = 200;
+    let mut slowest = Duration::ZERO;
+    let started = Instant::now();
+    for _ in 0..steps {
+        let one = Instant::now();
+        cx.simulate_event(
+            window,
+            ScrollEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.0), px(-60.0))), modifiers: Modifiers::default(), touch_phase: gpui::TouchPhase::Moved, source: ScrollSource::Pointer },
+        );
+        frame(cx, window);
+        slowest = slowest.max(one.elapsed());
+    }
+    let total = started.elapsed();
+    let (page, rows) = Workspace::shot_file_draws();
+    println!(
+        "[measure] {steps} wheel steps of 60 points: {:?} per step (slowest {slowest:?}); the page was drawn {page} times and {rows} rows ({:.1} a step)",
+        total / steps,
+        rows as f64 / f64::from(steps),
+    );
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+}

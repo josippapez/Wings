@@ -46,6 +46,8 @@ pub(super) enum Seen {
     File(std::path::PathBuf, Option<u32>),
     /// A file opened in its default app (false) or shown in the file manager (true).
     Local(std::path::PathBuf, bool),
+    /// A file shown in the window itself, with what was read of it.
+    Shown(std::path::PathBuf, super::LocalFileView),
     /// The text a link was opened for.
     Link(String),
     Notice(String, String),
@@ -382,6 +384,11 @@ impl Env for FakeEnv {
 
     fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
         self.record(Seen::Local(file.to_owned(), reveal));
+        Ok(())
+    }
+
+    fn show_local_file(&self, file: &std::path::Path, view: super::LocalFileView) -> Result<(), String> {
+        self.record(Seen::Shown(file.to_owned(), view));
         Ok(())
     }
 

@@ -1270,6 +1270,7 @@ mod auto_continue;
 #[cfg(test)]
 mod claude;
 mod local_files;
+pub(crate) use local_files::{MAX_SHOWN_BYTES, runs_when_opened};
 mod write_files;
 mod pictures;
 mod pr_tracker;

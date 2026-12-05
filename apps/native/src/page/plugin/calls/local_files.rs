@@ -6,6 +6,7 @@ use serde_json::Value;
 use wings_plugins::permissions::may_use_local_files;
 
 use super::Access;
+use crate::page::plugin::LocalFileView;
 
 /// Kinds of file the system runs or installs when it opens them. Never opened for a plugin, whatever its permission.
 const RUNS: &[&str] = &[
@@ -52,16 +53,63 @@ pub(super) fn register_image_file(access: &Access, params: &Value) -> Result<Str
     Ok("null".into())
 }
 
+/// The most of a file the window shows itself. Past it a file of a kind the window shows gets a note and the two
+/// buttons, and one of any other kind goes to its default app unread.
+pub const MAX_SHOWN_BYTES: u64 = 1024 * 1024;
+
+/// Whether the system would run or install `file` when it opens it: a kind in `RUNS`, or anything that can execute.
+pub fn runs_when_opened(file: &std::path::Path) -> bool {
+    let runs = file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| RUNS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
+    #[cfg(unix)]
+    let runs = runs || std::fs::metadata(file).is_ok_and(|meta| std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0);
+    runs
+}
+
+/// What the window shows of `file` itself, read here (off the window's thread), or None when it goes to the default app:
+/// a page for a browser (`html`, `pdf`, `svg`: a web view never loads a `file:` address, `page::tree::web_address`), a
+/// file that can't be read, and one that isn't text.
+fn shown_in_wings(file: &std::path::Path) -> Option<LocalFileView> {
+    use std::io::Read;
+    #[derive(PartialEq)]
+    enum Kind {
+        Markdown,
+        Text,
+        Unknown,
+    }
+    let ext = file.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    let kind = match ext.as_str() {
+        "md" | "markdown" => Kind::Markdown,
+        "txt" | "log" | "json" | "yaml" | "yml" | "toml" | "csv" => Kind::Text,
+        "html" | "htm" | "pdf" | "svg" => return None,
+        _ => Kind::Unknown,
+    };
+    let handle = std::fs::File::open(file).ok()?;
+    let len = handle.metadata().ok()?.len();
+    if len > MAX_SHOWN_BYTES {
+        return (kind != Kind::Unknown).then_some(LocalFileView::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    handle.take(MAX_SHOWN_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_SHOWN_BYTES {
+        return (kind != Kind::Unknown).then_some(LocalFileView::TooLarge);
+    }
+    let text = String::from_utf8(bytes).ok().filter(|text| !text.contains('\0'))?;
+    Some(if kind == Kind::Markdown { LocalFileView::Markdown(text) } else { LocalFileView::Text(text) })
+}
+
 /// `openLocalFile` (`reveal` false) and `revealFile` (`reveal` true): `path`. Opening is refused for what the system
-/// would run or install; the frame has checked that you just clicked.
+/// would run or install; the frame has checked that you just clicked. Opening shows a file the window can draw
+/// (Markdown, text) in the window itself, and hands the rest to its default app.
 pub(super) fn open(access: &Access, params: &Value, reveal: bool) -> Result<String, String> {
     let file = file_of(access, if reveal { "revealFile" } else { "openLocalFile" }, params)?;
     if !reveal {
-        let runs = file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| RUNS.iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
-        #[cfg(unix)]
-        let runs = runs || std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).map_err(|error| error.to_string())?.permissions()) & 0o111 != 0;
-        if runs {
+        if runs_when_opened(&file) {
             return Err(format!("{} is a program or script, so it isn't opened: show it in Finder instead", file.display()));
+        }
+        if let Some(view) = shown_in_wings(&file) {
+            if access.env.show_local_file(&file, view).is_ok() {
+                return Ok("null".into());
+            }
         }
     }
     access.env.open_local_file(&file, reveal)?;
@@ -153,6 +201,63 @@ mod tests {
         assert!(page.call_after_click("openLocalFile", json!({ "path": dir })).unwrap_err().ends_with("isn't a file"));
         let real = page_file.canonicalize().unwrap();
         assert_eq!(rig.env.seen()[..2], [Seen::Local(real.clone(), false), Seen::Local(real, true)]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markdown_and_text_open_in_wings_and_everything_else_in_its_default_app() {
+        let rig = Rig::new(json!({ "permissions": { "localFiles": true } }), Vec::new());
+        let dir = folder("shown");
+        let page = Caller::start(&rig.host);
+        let files = [
+            ("report.md", "# Report\n\nWords.".as_bytes().to_vec()),
+            ("notes.markdown", b"- one".to_vec()),
+            ("run.log", b"a\nb".to_vec()),
+            ("data.json", b"{}".to_vec()),
+            ("main.rs", b"fn main() {}".to_vec()),
+            ("empty.txt", Vec::new()),
+            ("page.html", b"<p>x</p>".to_vec()),
+            ("paper.pdf", b"%PDF-1.4".to_vec()),
+            ("art.svg", b"<svg/>".to_vec()),
+            ("photo.png", vec![0x89, b'P', b'N', b'G', 0, 1, 2]),
+            ("blob.bin", vec![b'a', 0, b'b']),
+            ("latin.txt", vec![0xe9, 0xe8]),
+            ("big.md", vec![b'a'; super::MAX_SHOWN_BYTES as usize + 1]),
+            ("big.bin", vec![b'a'; super::MAX_SHOWN_BYTES as usize + 1]),
+            ("edge.txt", vec![b'a'; super::MAX_SHOWN_BYTES as usize]),
+        ];
+        for (name, bytes) in &files {
+            fs::write(dir.join(name), bytes).unwrap();
+            assert_eq!(page.call_after_click("openLocalFile", json!({ "path": dir.join(name) })), Ok(serde_json::Value::Null), "{name}");
+        }
+        let seen = rig.env.seen();
+        let real = |name: &str| dir.join(name).canonicalize().unwrap();
+        let shown = |name: &str, view| Seen::Shown(real(name), view);
+        let local = |name: &str| Seen::Local(real(name), false);
+        use crate::page::plugin::LocalFileView::{Markdown, Text, TooLarge};
+        assert_eq!(
+            seen,
+            [
+                shown("report.md", Markdown("# Report\n\nWords.".into())),
+                shown("notes.markdown", Markdown("- one".into())),
+                shown("run.log", Text("a\nb".into())),
+                shown("data.json", Text("{}".into())),
+                shown("main.rs", Text("fn main() {}".into())),
+                shown("empty.txt", Text(String::new())),
+                local("page.html"),
+                local("paper.pdf"),
+                local("art.svg"),
+                local("photo.png"),
+                local("blob.bin"),
+                local("latin.txt"),
+                shown("big.md", TooLarge),
+                local("big.bin"),
+                shown("edge.txt", Text("a".repeat(super::MAX_SHOWN_BYTES as usize))),
+            ]
+        );
+        // Showing it in Finder is still Finder, whatever the kind.
+        assert_eq!(page.call_after_click("revealFile", json!({ "path": dir.join("report.md") })), Ok(serde_json::Value::Null));
+        assert_eq!(rig.env.seen().last(), Some(&Seen::Local(real("report.md"), true)));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -285,7 +285,7 @@ const VIBRANCY: u32 = 0x39252f;
 
 fn main() {
     // `views-<scene>-light` is that scene in the Light theme.
-    if std::env::args().nth(2).is_some_and(|scene| scene.starts_with("views-") && scene.ends_with("-light")) {
+    if std::env::args().nth(2).is_some_and(|scene| (scene.starts_with("views-") || scene.starts_with("file-page")) && scene.ends_with("-light")) {
         // SAFETY: nothing else runs yet to read the environment.
         unsafe { std::env::set_var("SHOT_THEME", "light") };
     }
@@ -610,6 +610,15 @@ fn scenes() {
     // an issue key in its message as a link.
     if std::env::args().nth(2).as_deref() == Some("plugins-terminals") {
         return plugins_terminals(&mut cx, &config, &out);
+    }
+    // `-- <out-dir> file-page`, `file-page-large` (each also as `...-light`) render a chat with a Markdown file open beside it
+    // in the right panel, and the note a file past the size cap gets.
+    // `file-page-bench` opens a 1 MB Markdown file and scrolls it, saying what it cost.
+    if std::env::args().nth(2).as_deref() == Some("file-page-bench") {
+        return file_page_bench(&mut cx, &config);
+    }
+    if let Some(scene) = std::env::args().nth(2).filter(|scene| scene.starts_with("file-page")) {
+        return file_page(&mut cx, &config, &out, scene.trim_end_matches("-light"));
     }
     // `-- <out-dir> plugins-modal` renders only a plugin's view that opens as a modal, over the window.
     if std::env::args().nth(2).as_deref() == Some("plugins-modal") {

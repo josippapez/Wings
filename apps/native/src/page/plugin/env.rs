@@ -35,6 +35,17 @@ pub struct Project {
     pub hidden_sections: Vec<String>,
 }
 
+/// What the window shows of a local file itself, instead of handing it to the file's default app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalFileView {
+    /// Markdown source, drawn rendered.
+    Markdown(String),
+    /// Plain text, drawn in a monospace font.
+    Text(String),
+    /// A file of a kind the window shows but past its size cap: only its name and buttons show.
+    TooLarge,
+}
+
 /// A project of the list, as plugins know it: its folder is its id.
 impl From<Space> for Project {
     fn from(space: Space) -> Self {
@@ -550,6 +561,11 @@ pub trait Env: Send + Sync + 'static {
     /// has checked the plugin may, that it is a plain file and, for opening, that you just clicked.
     fn open_local_file(&self, _file: &std::path::Path, _reveal: bool) -> Result<(), String> {
         Err("Opening a file isn't available in this host".into())
+    }
+    /// Shows `file` in the window itself, with `view` read from it. Ok when it is on screen; an Err sends the call on to the
+    /// file's default app.
+    fn show_local_file(&self, _file: &std::path::Path, _view: LocalFileView) -> Result<(), String> {
+        Err("Showing a file isn't available in this host".into())
     }
     /// Opens what the plugins' links make of `text`, as a click on that text in a page would. The host has checked that you
     /// just clicked.

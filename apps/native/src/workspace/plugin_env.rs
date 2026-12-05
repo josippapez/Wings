@@ -608,22 +608,14 @@ impl Env for AppEnv {
     }
 
     fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
-        let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
-        if reveal && cfg!(target_os = "macos") {
-            command.arg("-R");
-        }
-        // Linux has no way to select a file: its folder opens instead.
-        let target = match file.parent() {
-            Some(folder) if reveal && !cfg!(target_os = "macos") => folder,
-            _ => file,
-        };
-        command.arg(target);
-        let mut child = command.spawn().map_err(|error| format!("Couldn't open {}: {error}", file.display()))?;
-        // Waited for off this thread, so it leaves no zombie.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
+        self.system().open_local_file(file, reveal)
+    }
+
+    fn show_local_file(&self, file: &std::path::Path, view: crate::page::plugin::LocalFileView) -> Result<(), String> {
+        let file = file.to_owned();
+        self.events
+            .try_send(UiEvent::Run(Box::new(move |workspace, _, cx| workspace.show_local_file(file, view, cx))))
+            .map_err(|_| "The Wings window is closed or busy".into())
     }
 
     fn open_link(&self, text: &str) -> Result<(), String> {
@@ -790,6 +782,8 @@ pub(super) struct PluginUi {
     /// By pane, then plugin id, which is also the order they are drawn in.
     pub(super) badges: HashMap<usize, BTreeMap<String, Badge>>,
     pub(super) statuses: HashMap<usize, BTreeMap<String, PaneStatus>>,
+    /// The local files shown in the right panel, by their key in it (`file_page::key`).
+    pub(super) files: HashMap<(String, String), gpui::Entity<super::plugin_ui::FilePage>>,
     /// The label by each sidebar's or view's title bar button, by plugin id and page id.
     pub(super) labels: HashMap<(String, String), SidebarLabel>,
     pub(super) popover: super::plugin_ui::HoverPopover,

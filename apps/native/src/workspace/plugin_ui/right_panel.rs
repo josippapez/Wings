@@ -75,10 +75,18 @@ impl Workspace {
         if !open && share.is_none() {
             slide.shown.clear();
         }
+        // A file page lives while the panel holds it, or slides shut with it.
+        if open || share.is_none() {
+            self.forget_closed_files();
+        }
+        let slide = &mut self.plugin_ui.right_slide;
         let count = slide.count;
         let shown = slide.shown.clone();
         let pages = self.right_pages(&shown, window, cx)?;
         let title = match shown.only() {
+            Some(key) if super::file_of(key).is_some() => {
+                super::file_of(key).and_then(|file| file.file_name().map(|name| name.to_string_lossy().into_owned())).unwrap_or_default()
+            }
             Some((plugin, sidebar)) => self
                 .sidebar_pages
                 .get(&(plugin.clone(), sidebar.clone()))

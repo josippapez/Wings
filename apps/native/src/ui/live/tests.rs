@@ -253,6 +253,7 @@ const OTHER_ENTITIES: &[(&str, &str)] = &[
     ("workspace/parts.rs", "new"),
     ("workspace/parts.rs", "notify"),
     ("workspace/parts.rs", "redraw_window"),
+    ("workspace/plugin_ui/file_page.rs", "load"),
     ("workspace/project_page/board.rs", "cancel_board_drag"),
     ("workspace/project_page/board.rs", "drag_to"),
     ("workspace/project_page/board.rs", "drop_board_drag"),

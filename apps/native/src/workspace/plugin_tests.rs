@@ -30,6 +30,8 @@ use crate::{
 #[derive(Default)]
 pub(super) struct FakeSystem {
     opened: Mutex<Vec<String>>,
+    /// The files opened in their default app (false) or shown in the file manager (true).
+    pub(super) local: Mutex<Vec<(std::path::PathBuf, bool)>>,
     notified: Mutex<Vec<(String, String)>>,
     /// The system can't show notifications.
     no_notifications: bool,
@@ -40,6 +42,11 @@ pub(super) struct FakeSystem {
 }
 
 impl System for FakeSystem {
+    fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
+        self.local.lock().unwrap().push((file.to_owned(), reveal));
+        Ok(())
+    }
+
     fn open_url(&self, url: &str) -> Result<(), String> {
         self.opened.lock().unwrap().push(url.to_owned());
         Ok(())

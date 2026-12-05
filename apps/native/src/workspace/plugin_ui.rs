@@ -21,10 +21,12 @@ use crate::{
 use super::Workspace;
 
 mod bar;
+mod file_page;
 mod pane_badges;
 mod popover;
 mod right_panel;
 
+pub(super) use file_page::{FILE_PREFIX, FilePage, OWNER, file_of};
 pub(super) use pane_badges::BadgeCard;
 pub(super) use popover::HoverPopover;
 pub(super) use right_panel::RightSlide;
@@ -250,6 +252,17 @@ impl Render for RowsTip {
 /// For the screenshots: a plugin's sidebar and popover shown, and their pages.
 #[cfg(feature = "test-support")]
 impl Workspace {
+    /// How many times the file pages and their rows were drawn since the last call.
+    pub fn shot_file_draws() -> (usize, usize) {
+        file_page::drawn_since_last()
+    }
+
+    /// A local file in the right panel: its Markdown source, or `None` for the too-large note.
+    pub fn shot_file(&mut self, file: std::path::PathBuf, markdown: Option<String>, cx: &mut Context<Self>) {
+        let view = markdown.map_or(crate::page::plugin::LocalFileView::TooLarge, crate::page::plugin::LocalFileView::Markdown);
+        self.show_local_file(file, view, cx);
+    }
+
     pub fn shot_sidebar(&mut self, plugin: &str, sidebar: &str, cx: &mut Context<Self>) {
         self.show_sidebar(plugin, sidebar, cx);
     }

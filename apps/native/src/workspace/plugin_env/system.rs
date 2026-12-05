@@ -12,6 +12,8 @@ use super::UiEvent;
 /// What the system does for a plugin: open a URL, show a notification. Faked in tests, which must not open anything.
 pub(in crate::workspace) trait System: Send + Sync + 'static {
     fn open_url(&self, url: &str) -> Result<(), String>;
+    /// Opens `file` in its default app (`reveal` false) or shows it selected in the file manager (`reveal` true).
+    fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String>;
     /// `pane` is where a click on the notification goes.
     fn notify(&self, title: &str, body: &str, pane: Option<String>) -> Result<(), String>;
     /// Makes a named Claude Code account's folder and gives it its share of the default account's setup (unless that is
@@ -62,6 +64,25 @@ fn succeeded(what: &str, result: std::io::Result<std::process::ExitStatus>) -> R
 }
 
 impl System for Os {
+    fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
+        let mut command = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        if reveal && cfg!(target_os = "macos") {
+            command.arg("-R");
+        }
+        // Linux has no way to select a file: its folder opens instead.
+        let target = match file.parent() {
+            Some(folder) if reveal && !cfg!(target_os = "macos") => folder,
+            _ => file,
+        };
+        command.arg(target);
+        let mut child = command.spawn().map_err(|error| format!("Couldn't open {}: {error}", file.display()))?;
+        // Waited for off this thread, so it leaves no zombie.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
     fn open_url(&self, url: &str) -> Result<(), String> {
         let opener = if cfg!(target_os = "macos") {
             "open"

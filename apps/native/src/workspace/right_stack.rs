@@ -186,6 +186,8 @@ impl Stack {
         self.pages
             .iter()
             .zip(&self.sizes)
+            // A file page isn't kept: it has no plugin to start it again.
+            .filter(|((plugin, page), _)| !(plugin == super::plugin_ui::OWNER && page.starts_with(super::plugin_ui::FILE_PREFIX)))
             .map(|((plugin, page), size)| SavedSplit {
                 plugin: plugin.clone(),
                 page: page.clone(),
@@ -208,6 +210,10 @@ impl Workspace {
     pub(super) fn ensure_sidebar_page(&mut self, key: &Key, cx: &mut Context<Self>) -> bool {
         if self.sidebar_pages.contains_key(key) {
             return true;
+        }
+        // The window's own pages (a local file) live as long as the panel shows them and aren't started again.
+        if super::plugin_ui::file_of(key).is_some() {
+            return self.plugin_ui.files.contains_key(key);
         }
         let Some(installed) = self.plugins.iter().find(|installed| installed.id == key.0) else {
             return false;
@@ -293,7 +299,7 @@ impl Workspace {
     }
 
     /// After the pages open changed: visible ones run drawn, the project keeps the stack, the window redraws.
-    fn right_changed(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn right_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_plugin_visibility(cx);
         self.save(cx);
         cx.notify_workspace();
@@ -375,23 +381,40 @@ impl Workspace {
         let many = shown.len() > 1;
         let mut splits: Vec<(Key, AnyElement, f32)> = Vec::new();
         for (index, key) in shown.keys().iter().enumerate() {
-            let Some(page) = self.sidebar_pages.get(key) else {
-                continue;
+            // A local file's page is the window's own, with no plugin behind it.
+            let file = super::plugin_ui::file_of(key);
+            let (page, title, glyph) = if let Some(file) = &file {
+                let Some(page) = self.plugin_ui.files.get(key) else {
+                    continue;
+                };
+                let name = file.file_name().map_or_else(|| file.display().to_string(), |name| name.to_string_lossy().into_owned());
+                (
+                    page.clone().cached(gpui::StyleRefinement::default().size_full()).into_any_element(),
+                    name,
+                    crate::icons::icon(Icon::FileText, 14.0, theme::muted_foreground()).into_any_element(),
+                )
+            } else {
+                let Some(page) = self.sidebar_pages.get(key) else {
+                    continue;
+                };
+                let Some(installed) = self.plugins.iter().find(|installed| installed.id == key.0) else {
+                    continue;
+                };
+                let Some(title) = installed.sidebars.iter().find(|page| page.id == key.1).map(|page| page.title.clone()) else {
+                    continue;
+                };
+                // What the page names its header, as a tab's page names its tab.
+                let title = page.read(cx).header_title().unwrap_or(title);
+                // On screen, so its spinners turn in the window's layer and a step of them doesn't draw the page again.
+                crate::ui::place_view(page.entity_id(), window);
+                (
+                    page.clone().cached(gpui::StyleRefinement::default().size_full()).into_any_element(),
+                    title,
+                    sidebar_glyph(installed, &key.1, 14.0),
+                )
             };
-            let Some(installed) = self.plugins.iter().find(|installed| installed.id == key.0)
-            else {
-                continue;
-            };
-            let Some(title) = installed.sidebars.iter().find(|page| page.id == key.1).map(|page| page.title.clone()) else {
-                continue;
-            };
-            // What the page names its header, as a tab's page names its tab.
-            let title = page.read(cx).header_title().unwrap_or(title);
-            // On screen, so its spinners turn in the window's layer and a step of them doesn't draw the page again.
-            crate::ui::place_view(page.entity_id(), window);
-            let glyph = sidebar_glyph(installed, &key.1, 14.0);
             let focused = shown.focused() == Some(key);
-            let header = self.split_header(key, title.clone(), glyph, many, focused, index == 0, cx);
+            let header = self.split_header(key, title.clone(), glyph, many, focused, index == 0, file.as_deref(), cx);
             let card = div()
                 .flex_1()
                 .min_h_0()
@@ -399,7 +422,7 @@ impl Workspace {
                 .bg(rgb(theme::surface()))
                 // The page pads itself, as the desktop's `.w-shell` does, 14px in from the card's edge. It keeps its
                 // last drawing until it changes, so a busy terminal doesn't rebuild it every frame.
-                .child(page.clone().cached(gpui::StyleRefinement::default().size_full()));
+                .child(page);
             let split = div()
                 .id(SharedString::from(format!("right-split-{}-{}", key.0, key.1)))
                 .role(Role::Group)
@@ -450,8 +473,11 @@ impl Workspace {
         many: bool,
         focused: bool,
         first: bool,
+        file: Option<&std::path::Path>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let buttons = file.map(|file| self.file_header_buttons(file, cx));
+        let tip = file.map(|file| SharedString::from(file.display().to_string()));
         let (close_id, close_label, close_key) = if many {
             (
                 ElementId::from(SharedString::from(format!("close-right-split-{}-{}", key.0, key.1))),
@@ -499,19 +525,30 @@ impl Workspace {
                         theme::secondary_foreground()
                     }))
                     .child(glyph)
-                    .child(div().min_w_0().truncate().child(title)),
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("right-title-{}-{}", key.0, key.1)))
+                            .min_w_0()
+                            .truncate()
+                            // A file's name, with its whole path to hover.
+                            .when_some(tip, |name, tip| name.tooltip(ui::tooltip(tip, None)))
+                            .child(title),
+                    ),
             )
-            .child(
-                ui::icon_button(
-                    SharedString::from(format!("sidebar-more-{}-{}", menu_open.0, menu_open.1)),
-                    Icon::Ellipsis,
-                    "More",
-                    ButtonSize::Xs,
+            .children(buttons.into_iter().flatten())
+            .when(file.is_none(), |header| {
+                header.child(
+                    ui::icon_button(
+                        SharedString::from(format!("sidebar-more-{}-{}", menu_open.0, menu_open.1)),
+                        Icon::Ellipsis,
+                        "More",
+                        ButtonSize::Xs,
+                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        this.open_menu(MenuTarget::Sidebar(menu_open.clone()), event.position(), cx)
+                    })),
                 )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    this.open_menu(MenuTarget::Sidebar(menu_open.clone()), event.position(), cx)
-                })),
-            )
+            })
             .child(
                 ui::icon_button(close_id, Icon::X, close_label, ButtonSize::Xs).on_click(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {

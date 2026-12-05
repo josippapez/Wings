@@ -59,8 +59,9 @@ mod focus_tests;
 pub mod ui;
 
 pub use calls::{SectionIcon, SectionRow};
+pub(crate) use calls::runs_when_opened;
 pub use env::{
-    Access, ClaudeCaller, Env, LeftJob, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
+    Access, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
     PanePort, Project, Running, SessionEntry, ToolCall,
 };
 
