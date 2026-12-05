@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.178 · 2026-12-05
+
+- **Plugin icons above the sidebar's footer, in the Chat and Terminals views preview**: each pinned plugin shows its icon with a dot when something needs a look. Point at it for a card with what it says and an Open button. Plugins opens a list of every plugin, for all projects and for this one, to pin and unpin. With the sidebar hidden, the title bar says how many need you. Dev servers (0.7.0), Issues (0.32.0), Pull requests (0.37.0), HUD (0.11.1), Schedules (0.11.7), Share (0.3.1) and Disk (0.4.7) fill it in.
+
 ## 0.2.177 · 2026-12-05
 
 - **Files Claude sends open inside Wings**: a Markdown file a chat sends, like a report, opened in its default app, which was Xcode on many Macs. Markdown now shows rendered in the right panel beside the chat, and text files show as text, each with Open in default app and Show in Finder. HTML, PDF, pictures and other files still open in their default app.
