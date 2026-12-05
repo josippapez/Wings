@@ -161,6 +161,9 @@ impl Workspace {
         {
             return;
         }
+        if self.view() == super::views::View::Chat {
+            return self.show_view_tab(None, window, cx);
+        }
         self.new_terminal(window, cx);
     }
 
@@ -250,6 +253,8 @@ impl Workspace {
                     // Decided when it's first shown, once its pages are open.
                     active: super::Active::Issues,
                     right,
+                    chat_tab: None,
+                    terminals_tab: None,
                     waiting: Some(super::persist::Waiting {
                         panes,
                         project,
@@ -335,12 +340,14 @@ impl Workspace {
                 self.plugin_tabs = parked.plugin_tabs;
                 self.project_page = parked.project_page;
                 self.issues_open = parked.issues_open;
+                self.chat_tab = parked.chat_tab;
+                self.terminals_tab = parked.terminals_tab;
                 if let Some(right) = parked.right {
                     self.apply_right(right, cx);
                 }
                 match parked.waiting {
                     Some(waiting) => self.start_waiting(waiting, window, cx),
-                    None => self.show(parked.active, window, cx),
+                    None => self.show_view_tab(Some(parked.active), window, cx),
                 }
             }
             None => self.enter_project(window, cx),
@@ -351,6 +358,7 @@ impl Workspace {
 
     /// Puts the project on screen away with its tabs and shells, for when it comes back.
     fn park_shown(&mut self) {
+        self.remember_tab();
         let current = Parked {
             terminals: std::mem::take(&mut self.terminals),
             plugin_tabs: std::mem::take(&mut self.plugin_tabs),
@@ -358,6 +366,8 @@ impl Workspace {
             issues_open: self.issues_open,
             active: self.active,
             right: Some(self.right.clone()),
+            chat_tab: self.chat_tab.take(),
+            terminals_tab: self.terminals_tab.take(),
             waiting: None,
         };
         self.parked.insert(self.config.project.clone(), current);
@@ -377,11 +387,14 @@ impl Workspace {
             .parked
             .get(&path)
             .is_some_and(|parked| parked.waiting.is_none());
+        let view = self.view;
         let result = if parked && !self.welcome {
             let shown = self.config.project.clone();
             self.unpark(path);
             let result = work(self, window, cx);
             self.unpark(shown);
+            // What ran in the other project didn't ask to change the view on screen.
+            self.view = view;
             result
         } else if self.welcome || path == self.config.project {
             self.switch_project(path, window, cx);
@@ -393,6 +406,7 @@ impl Workspace {
             self.take_in(path, window, cx);
             let result = work(self, window, cx);
             self.unpark(shown);
+            self.view = view;
             self.apply_right(right, cx);
             if let Some(keys) = keys {
                 keys.focus(window, cx);
@@ -412,12 +426,15 @@ impl Workspace {
         self.plugin_tabs = parked.plugin_tabs;
         self.project_page = parked.project_page;
         self.issues_open = parked.issues_open;
+        self.chat_tab = parked.chat_tab;
+        self.terminals_tab = parked.terminals_tab;
         self.active = parked.active;
         self.config.project = path;
     }
 
     /// The desktop's project bar above the panes: the project's name and its branch, and Open in <editor>.
-    pub(super) fn project_bar(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// `in_title_bar`: in the Chat view, in the title bar's row, on the window's glass instead of the canvas.
+    pub(super) fn project_bar(&self, width: f32, in_title_bar: bool, cx: &mut Context<Self>) -> AnyElement {
         let entry = self.projects.iter().find(|p| p.path == self.config.project);
         let name = entry.map_or_else(
             || self.config.project.to_string_lossy().into_owned(),
@@ -443,20 +460,24 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .pl(px(18.0))
+            // In the title bar the left group already holds 12 points of the project's 18.
+            .pl(px(if in_title_bar { 6.0 } else { 18.0 }))
             .pr(px(12.0))
             .relative()
             // The canvas's ground, under the title bar's chrome, with the hairline along its foot.
-            .bg(rgb(theme::surface()))
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(rgba(crate::ui::HAIRLINE)),
-            )
+            .when(!in_title_bar, |bar| bar.bg(rgb(theme::surface())))
+            // In the title bar the row draws it, from the main column's edge.
+            .when(!in_title_bar, |bar| {
+                bar.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(1.0))
+                        .bg(rgba(crate::ui::HAIRLINE)),
+                )
+            })
             // A name cut short in a narrow column says itself on hover.
             .child(
                 div()

@@ -124,6 +124,21 @@ pub struct SavedProject {
         skip_serializing_if = "Option::is_none"
     )]
     pub right: Option<Vec<SavedSplit>>,
+    /// The tab the Chat view last showed in this project, and the one the Terminals view did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_tab: Option<SavedTabRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminals_tab: Option<SavedTabRef>,
+}
+
+/// A tab of a project by its place: a terminal tab or a plugin page by position, as `active` and `active_plugin` count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedTabRef {
+    Terminal(usize),
+    Plugin(usize),
+    Project,
+    Issues,
 }
 
 /// One sidebar page of the right sidebar and its share of the height, which all of them together make 1.
@@ -254,6 +269,12 @@ pub struct Settings {
     pub sidebar_text: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_open: Option<bool>,
+    /// Feature preview: the Chat and Terminals views. Absent is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_views: Option<bool>,
+    /// `chat` or `terminals`: the view the window is in. Absent is terminals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -658,6 +679,8 @@ mod tests {
             active_plugin: None,
             issues_closed: false,
             right: None,
+            chat_tab: Some(SavedTabRef::Plugin(0)),
+            terminals_tab: Some(SavedTabRef::Terminal(1)),
         }
     }
 

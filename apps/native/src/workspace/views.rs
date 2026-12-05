@@ -1,0 +1,268 @@
+//! The Chat and Terminals views (a feature preview, Settings, General): Terminals is the window's tab strip and panes;
+//! Chat has no strip, carries the project bar in the title bar's row, and shows only the pages: a chat, the project page,
+//! Issues or another plugin's page. Each view remembers the tab it last showed in each project.
+
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgb};
+
+use crate::{
+    icons::{Icon, icon},
+    saved::SavedTabRef,
+    theme,
+    ui::{self, Variant},
+};
+
+use super::{Active, NotifyWorkspace, Workspace};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum View {
+    Chat,
+    #[default]
+    Terminals,
+}
+
+impl View {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            View::Chat => "chat",
+            View::Terminals => "terminals",
+        }
+    }
+
+    pub(super) fn from_key(key: Option<&str>) -> Self {
+        if key == Some("chat") { View::Chat } else { View::Terminals }
+    }
+
+    pub(super) fn other(self) -> Self {
+        match self {
+            View::Chat => View::Terminals,
+            View::Terminals => View::Chat,
+        }
+    }
+}
+
+/// Whether the Chat view shows the tab: every kind but a terminal.
+pub(super) fn in_chat(tab: Active) -> bool {
+    !matches!(tab, Active::Terminal(_))
+}
+
+impl Workspace {
+    /// The view the window is in. With the preview off it is always Terminals, as before the views existed.
+    pub(super) fn view(&self) -> View {
+        if self.prefs.preview_views { self.view } else { View::Terminals }
+    }
+
+    /// The tabs `view` shows, in strip order.
+    pub(super) fn view_tabs(&self, view: View) -> Vec<Active> {
+        let mut tabs = self.tabs();
+        if view == View::Chat {
+            tabs.retain(|tab| in_chat(*tab));
+        }
+        tabs
+    }
+
+    /// The Chat view has no tab to show: the window shows what to open first.
+    pub(super) fn chat_blank(&self) -> bool {
+        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.active)
+    }
+
+    fn slot(&self, view: View) -> Option<Active> {
+        match view {
+            View::Chat => self.chat_tab,
+            View::Terminals => self.terminals_tab,
+        }
+    }
+
+    /// The tab on screen is the one its view last showed.
+    pub(super) fn remember_tab(&mut self) {
+        let view = self.view();
+        if self.view_tabs(view).contains(&self.active) {
+            match view {
+                View::Chat => self.chat_tab = Some(self.active),
+                View::Terminals => self.terminals_tab = Some(self.active),
+            }
+        }
+    }
+
+    /// The tab `view` shows when it comes on screen: the one it last showed if that is still open, else `preferred`, else
+    /// the first page for Chat. None when it has nothing.
+    pub(super) fn view_tab(&self, view: View, preferred: Option<Active>) -> Option<Active> {
+        let tabs = self.view_tabs(view);
+        self.slot(view)
+            .into_iter()
+            .chain(preferred)
+            .find(|tab| tabs.contains(tab))
+            .or_else(|| (view == View::Chat).then(|| tabs.first().copied()).flatten())
+    }
+
+    /// Shows the tab the view in front shows (`view_tab`), or what a project with no tab shows.
+    pub(super) fn show_view_tab(&mut self, preferred: Option<Active>, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.view();
+        // The Terminals view shows the tab it is given as it always has, even one `tabs` no longer lists.
+        let tab = self.view_tab(view, preferred).or(preferred.filter(|_| view == View::Terminals));
+        match (tab, view) {
+            (Some(tab), _) => self.show(tab, window, cx),
+            (None, View::Chat) => self.show_blank(window, cx),
+            (None, View::Terminals) if self.issues_open => self.show(Active::Issues, window, cx),
+            (None, View::Terminals) => self.new_terminal(window, cx),
+        }
+    }
+
+    /// Switches to `view` and shows its tab, or `show` when a tab is being shown by what switches (a terminal, from Chat).
+    pub(super) fn set_view(&mut self, view: View, show: Option<Active>, window: &mut Window, cx: &mut Context<Self>) {
+        let view = if self.prefs.preview_views { view } else { View::Terminals };
+        if view == self.view() && show.is_none() {
+            return;
+        }
+        self.remember_tab();
+        self.view = view;
+        // No strip is drawn in Chat, so what it knew of the tabs is stale when it comes back.
+        self.clear_tab_slide();
+        match show.or_else(|| self.view_tab(view, None)) {
+            Some(tab) => self.show(tab, window, cx),
+            None if view == View::Chat => self.show_blank(window, cx),
+            None => self.show_view_tab(None, window, cx),
+        }
+    }
+
+    pub(super) fn toggle_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.preview_views && !self.welcome {
+            self.set_view(self.view().other(), None, window, cx);
+        }
+    }
+
+    /// Chat with no page open: no tab is on screen. Issues, not open then, stands for it, as with the welcome.
+    pub(super) fn show_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_fade(cx);
+        self.active = Active::Issues;
+        self.leave_loose(cx);
+        self.sync_plugin_visibility(cx);
+        self.sync_pane_visibility(cx);
+        self.sync_page_terminals(cx);
+        self.sync_project_page(cx);
+        self.issues_focus.focus(window, cx);
+        self.save(cx);
+        cx.notify_workspace();
+    }
+
+    /// Settings, General: turns the preview on or off. Off, the window goes back to the Terminals view.
+    pub(super) fn set_preview_views(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !on {
+            self.set_view(View::Terminals, None, window, cx);
+        }
+        self.set_prefs(|prefs| prefs.preview_views = on, cx);
+    }
+
+    /// The claude-chat plugin's chat page is there to open.
+    pub(super) fn has_chat(&self) -> bool {
+        self.plugins
+            .iter()
+            .any(|installed| installed.id == CHAT.0 && installed.pages.iter().any(|page| page.id == CHAT.1))
+    }
+
+    /// A new chat in the shown project, in a tab of its own. False without the chat plugin.
+    pub(super) fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        !self.welcome && self.open_plugin_view(CHAT.0, CHAT.1, None, window, cx)
+    }
+
+    /// What Chat shows with no page open: a chat to start, or the project page without the chat plugin.
+    pub(super) fn chat_blank_state(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (label, glyph) = if self.has_chat() {
+            ("New chat", Icon::MessageSquare)
+        } else {
+            ("Open Project page", Icon::FileText)
+        };
+        let button = ui::button(
+            "chat-blank-open",
+            label,
+            Variant::Default,
+            false,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon(glyph, 16.0, theme::on_foreground()))
+                .child(label),
+        );
+        div()
+            .id("chat-blank")
+            .track_focus(&self.issues_focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(16.0))
+            .p(px(24.0))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme::muted_foreground()))
+                    .child("Nothing open in this project"),
+            )
+            .child(button.children(ui::spot(|| "chat-blank-open".into())).on_click(cx.listener(|this, _, window, cx| {
+                if !this.new_chat(window, cx) && this.project_info.is_some() {
+                    this.open_project_page(this.config.project.clone(), window, cx);
+                }
+            })))
+            .into_any_element()
+    }
+
+    /// `tab` as the file keeps it, by its place among the project's tabs.
+    pub(super) fn tab_ref(&self, tab: Option<Active>) -> Option<SavedTabRef> {
+        Some(match tab? {
+            Active::Terminal(id) => SavedTabRef::Terminal(self.terminals.iter().position(|t| t.id == id)?),
+            Active::Plugin(id) => SavedTabRef::Plugin(self.plugin_tabs.iter().position(|t| t.id == id)?),
+            Active::Project => SavedTabRef::Project,
+            Active::Issues => SavedTabRef::Issues,
+        })
+    }
+
+    /// The tab a saved place stands for once the project's tabs are open. `pages` is the id each saved plugin page got.
+    pub(super) fn tab_from_ref(&self, saved: Option<SavedTabRef>, pages: &[Option<usize>]) -> Option<Active> {
+        Some(match saved? {
+            SavedTabRef::Terminal(at) => Active::Terminal(self.terminals.get(at)?.id),
+            SavedTabRef::Plugin(at) => Active::Plugin((*pages.get(at)?)?),
+            SavedTabRef::Project => Active::Project,
+            SavedTabRef::Issues => Active::Issues,
+        })
+    }
+
+    /// The tabs for the file: what each view last showed. The view in front shows the tab on screen.
+    pub(super) fn saved_tabs(&self) -> (Option<SavedTabRef>, Option<SavedTabRef>) {
+        let shown = |view: View| {
+            if self.view() == view && self.view_tabs(view).contains(&self.active) {
+                Some(self.active)
+            } else {
+                self.slot(view)
+            }
+        };
+        (self.tab_ref(shown(View::Chat)), self.tab_ref(shown(View::Terminals)))
+    }
+}
+
+/// The plugin and page a new chat opens.
+const CHAT: (&str, &str) = ("claude-chat", "chat");
+
+/// For the screenshots: the preview on and the window in a view, with the plugin's page open for Chat to show.
+#[cfg(feature = "test-support")]
+impl Workspace {
+    pub fn shot_view(&mut self, chat: bool, page: Option<(&str, &str)>, hide_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_preview_views(true, window, cx);
+        if let Some((plugin, view)) = page {
+            self.open_plugin_view(plugin, view, None, window, cx);
+        }
+        self.set_view(if chat { View::Chat } else { View::Terminals }, None, window, cx);
+        // The sidebar's state is saved, so a second window of a run starts as the first one left it.
+        if hide_sidebar == self.sidebar {
+            self.toggle_docked(cx);
+        }
+    }
+
+    /// Chat with every page closed.
+    pub fn shot_chat_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_preview_views(true, window, cx);
+        self.issues_open = false;
+        self.set_view(View::Chat, None, window, cx);
+    }
+}

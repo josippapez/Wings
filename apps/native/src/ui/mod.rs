@@ -71,7 +71,7 @@ pub use menu::{
 };
 pub use parts::{board_box, disclosure_trigger, dot, gauge, heading, list, list_item, plain_card};
 pub use sheet::{
-    search_mark, SHEET_SEARCH_WIDTH, SHEET_WIDTH, search_box, segment, segmented, sheet, sheet_corner,
+    search_mark, SHEET_SEARCH_WIDTH, SHEET_WIDTH, search_box, segment, segment_of, segmented, sheet, sheet_corner,
     sheet_header, sheet_list,
 };
 #[cfg(all(test, feature = "test-support"))]

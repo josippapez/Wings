@@ -122,6 +122,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 transparent: false,
                 follow_system: false,
                 update_channel: crate::updater::Channel::Stable,
+                preview_views: false,
             }
         );
         // What was drawn in is what was saved, not only what the prefs say.

@@ -15,7 +15,7 @@ use crate::{
     ui::{self, ButtonSize},
 };
 
-use super::{Active, TerminalTab, Workspace, context_menu::MenuTarget, shortcut_label};
+use super::{Active, TerminalTab, Workspace, context_menu::MenuTarget, shortcut_label, views::View};
 
 /// The close button's `top-1 right-1`, measured inside the tab's 1px border.
 const CLOSE_INSET: f32 = 3.0;
@@ -102,11 +102,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.active == closed {
+            let chat = self.view() == View::Chat;
             let strip: Vec<Active> = self
-                .tabs()
+                .view_tabs(self.view())
                 .into_iter()
                 .filter(|tab| *tab != Active::Issues)
                 .collect();
+            // Chat's strip leaves the terminals out, which come first.
+            let position = if chat { position.saturating_sub(self.terminals.len()) } else { position };
             let next = strip
                 .get(position)
                 .or_else(|| position.checked_sub(1).and_then(|left| strip.get(left)))
@@ -114,6 +117,7 @@ impl Workspace {
             match next {
                 Some(next) => self.show(next, window, cx),
                 None if self.issues_open => self.show(Active::Issues, window, cx),
+                None if chat => self.show_blank(window, cx),
                 None => self.new_terminal(window, cx),
             }
         } else {
@@ -126,9 +130,18 @@ impl Workspace {
             self.open_plugin_view("tasks", "board", None, window, cx);
             return;
         }
+        // A terminal isn't in the Chat view: showing one is what the Terminals view is for.
+        if matches!(active, Active::Terminal(_)) && self.view() == View::Chat {
+            return self.set_view(View::Terminals, Some(active), window, cx);
+        }
         let moved = self.active != active;
         if moved {
-            self.begin_tab_motion(cx);
+            // No strip is drawn in Chat, so no tab for a highlight to slide to.
+            if self.view() == View::Chat {
+                self.begin_fade(cx);
+            } else {
+                self.begin_tab_motion(cx);
+            }
         }
         self.active = active;
         match active {
@@ -144,7 +157,9 @@ impl Workspace {
         if moved {
             self.leave_loose(cx);
         }
-        if let Some(index) = self.tabs().iter().position(|tab| *tab == active) {
+        if self.view() == View::Terminals
+            && let Some(index) = self.tabs().iter().position(|tab| *tab == active)
+        {
             self.tab_scroll.reveal(index, Reveal::Nearest);
         }
         self.sync_plugin_visibility(cx);
@@ -202,7 +217,10 @@ impl Workspace {
 
     /// Next or previous tab, wrapping round.
     pub(super) fn cycle(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = self.tabs();
+        let tabs = self.view_tabs(self.view());
+        if tabs.is_empty() {
+            return;
+        }
         let current = tabs.iter().position(|tab| *tab == self.active).unwrap_or(0);
         let next = if forward {
             (current + 1) % tabs.len()
@@ -281,6 +299,9 @@ impl Workspace {
     }
 
     pub(super) fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chat_blank() {
+            return;
+        }
         self.close_tab_of(self.active, window, cx);
     }
 

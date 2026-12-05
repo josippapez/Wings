@@ -138,6 +138,17 @@ fn segment_light(on: bool, t: f32) -> f32 {
 /// One button of `segmented`, lit while `on`. When the choice moves, the light fades from the old segment to the new
 /// one rather than jumping, only when it moves, and at once under Reduce motion.
 pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    let label = label.into();
+    segment_of(id, label.clone(), on, label)
+}
+
+/// `segment` with something other than words inside, named `label` for screen readers.
+pub fn segment_of(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    content: impl IntoElement,
+) -> Stateful<Div> {
     use gpui::{Animation, AnimationExt};
     let id = id.into();
     let label = label.into();
@@ -178,7 +189,7 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         // Over its light, which is drawn first.
-        .child(div().relative().child(label))
+        .child(div().relative().child(content))
 }
 
 #[cfg(test)]

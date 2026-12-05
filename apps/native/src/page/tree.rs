@@ -1087,7 +1087,7 @@ const RESERVED: &[&str] = &[
     "cmd-q", "cmd-w", "shift-cmd-w", "cmd-t", "cmd-n", "cmd-,", "ctrl-,", "cmd-[", "cmd-]", "alt-cmd-[", "alt-cmd-]",
     "cmd-d", "shift-cmd-d", "cmd-f", "cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-z", "shift-cmd-z", "cmd-=",
     "shift-cmd-=", "cmd--", "cmd-0", "alt-cmd-=", "alt-shift-cmd-=", "alt-cmd--", "alt-cmd-0", "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
-    "cmd-b", "cmd-\\", "cmd-k", "ctrl-`", "cmd-h", "alt-cmd-h", "cmd-m", "ctrl-cmd-f", "ctrl-a", "ctrl-c", "ctrl-v",
+    "cmd-b", "shift-cmd-b", "cmd-\\", "cmd-k", "ctrl-`", "cmd-h", "alt-cmd-h", "cmd-m", "ctrl-cmd-f", "ctrl-a", "ctrl-c", "ctrl-v",
     "ctrl-x", "ctrl-z",
 ];
 

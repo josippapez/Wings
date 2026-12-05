@@ -90,6 +90,9 @@ mod tests;
 mod title_bar;
 mod updater;
 mod usage;
+mod views;
+#[cfg(all(test, feature = "test-support"))]
+mod views_tests;
 mod welcome;
 mod tools_at_start;
 mod worktree_setup;
@@ -109,7 +112,7 @@ use crate::{
         FocusRight, FocusUp, GoBack, GoForward, IncreaseFontSize, Minimize, MoveTabLeft,
         MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
         ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleFullScreen, TogglePalette,
-        ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar, Zoom, ZoomPane, SidebarProjects, SidebarSessions,
+        ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar, ToggleView, Zoom, ZoomPane, SidebarProjects, SidebarSessions,
     },
     agents::{Agent, PaneInfo},
     host::Config,
@@ -196,6 +199,9 @@ struct Parked {
     active: Active,
     /// The right sidebar's pages, when the project kept any, for when it comes back.
     right: Option<right_stack::Stack>,
+    /// The tab each view last showed in it (`views`).
+    chat_tab: Option<Active>,
+    terminals_tab: Option<Active>,
     /// Restored at launch without being shown (`restore_hidden`): what it restores when it's first shown.
     waiting: Option<persist::Waiting>,
 }
@@ -267,6 +273,10 @@ pub struct Workspace {
     /// The inputs that change the tab strip's available width.
     tab_layout: Option<(Pixels, bool, Option<f32>, bool, usize)>,
     active: Active,
+    /// The Chat or Terminals view the window is in (`views`), and the tab each last showed in the shown project.
+    view: views::View,
+    chat_tab: Option<Active>,
+    terminals_tab: Option<Active>,
     config: Config,
     window_bounds: Option<saved::SavedWindowBounds>,
     /// Where the active tab's panes go, measured every frame.
@@ -504,6 +514,9 @@ impl Workspace {
             tab_layout: None,
             aside: false,
             active: Active::Issues,
+            view: Default::default(),
+            chat_tab: None,
+            terminals_tab: None,
             issues_open: true,
             config,
             window_bounds: None,
@@ -776,12 +789,14 @@ impl Workspace {
             theme: theme::Theme::from_key(settings.theme.as_deref()),
             transparent: settings.transparent == Some(true),
             follow_system: settings.follow_system == Some(true),
+            preview_views: settings.preview_views == Some(true),
             update_channel: if settings.update_channel.as_deref() == Some("preview") {
                 crate::updater::Channel::Preview
             } else {
                 crate::updater::Channel::Stable
             },
         };
+        this.view = views::View::from_key(settings.view.as_deref());
         this.paint_theme(true, cx);
         // macOS changing between light and dark, with "Follow the system" on.
         cx.observe_window_appearance(window, |this, _, cx| {
@@ -854,6 +869,10 @@ impl Workspace {
 impl Workspace {
     /// The title bar with the tabs, drawn as a piece of its own (`parts`).
     fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The Chat view has no strip: the project bar takes its place.
+        if self.view() == views::View::Chat {
+            return self.title_bar(Vec::new(), window, cx);
+        }
         let highlight = self.tab_highlight(window, cx);
         let mut named: Vec<(Active, SharedString)> = self
             .terminals
@@ -918,6 +937,8 @@ impl Workspace {
         let tab_width = (main_width - docked - 2.0 * CARD_INSET).max(0.0);
         let body: AnyElement = if self.welcome {
             self.welcome(cx)
+        } else if self.chat_blank() {
+            self.chat_blank_state(cx)
         } else {
             match self.active {
                 Active::Terminal(id) => match self.terminals.iter().find(|tab| tab.id == id) {
@@ -1003,7 +1024,10 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .when(!self.welcome, |column| column.child(self.project_bar(main_width, cx)))
+            // In Chat the title bar carries it, so the page runs the full height.
+            .when(!self.welcome && self.view() == views::View::Terminals, |column| {
+                column.child(self.project_bar(main_width, false, cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -1197,7 +1221,9 @@ impl Render for Workspace {
                 .sum(),
         );
         if self.tab_layout != Some(tab_layout) {
-            if let Some(index) = self.tabs().iter().position(|tab| *tab == self.active) {
+            if self.view() == views::View::Terminals
+                && let Some(index) = self.tabs().iter().position(|tab| *tab == self.active)
+            {
                 self.tab_scroll.reveal(index, Reveal::Nearest);
             }
             self.tab_layout = Some(tab_layout);
@@ -1275,7 +1301,7 @@ impl Render for Workspace {
             )
             .on_action(
                 cx.listener(|this, ActivateTab(index): &ActivateTab, window, cx| {
-                    if let Some(tab) = this.tabs().get(*index) {
+                    if let Some(tab) = this.view_tabs(this.view()).get(*index) {
                         this.show(*tab, window, cx);
                     }
                 }),
@@ -1344,6 +1370,7 @@ impl Render for Workspace {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
+            .on_action(cx.listener(|this, _: &ToggleView, window, cx| this.toggle_view(window, cx)))
             .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
             .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
             .on_action(

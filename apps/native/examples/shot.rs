@@ -20,6 +20,8 @@ mod parity;
 mod plugin_pages;
 #[path = "shot/plugins.rs"]
 mod plugins;
+#[path = "shot/views_scenes.rs"]
+mod views_scenes;
 #[path = "shot/zoom_scenes.rs"]
 mod zoom_scenes;
 use chrome_scenes::*;
@@ -28,6 +30,7 @@ use launch_scenes::*;
 use parity::*;
 use plugin_pages::*;
 use plugins::*;
+use views_scenes::*;
 use zoom_scenes::*;
 
 use std::{
@@ -281,6 +284,11 @@ fn save(cx: &mut VisualTestAppContext, window: AnyWindowHandle, path: &Path) {
 const VIBRANCY: u32 = 0x39252f;
 
 fn main() {
+    // `views-<scene>-light` is that scene in the Light theme.
+    if std::env::args().nth(2).is_some_and(|scene| scene.starts_with("views-") && scene.ends_with("-light")) {
+        // SAFETY: nothing else runs yet to read the environment.
+        unsafe { std::env::set_var("SHOT_THEME", "light") };
+    }
     // Pages drawn without a workspace (the components page) take the theme in use, which a workspace would set itself.
     if let Ok(name) = std::env::var("SHOT_THEME") {
         wings_native::theme::set(wings_native::theme::Theme::from_key(Some(&name)), false);
@@ -529,6 +537,11 @@ fn scenes() {
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
         return;
+    }
+    // `-- <out-dir> views-chat`, `views-terminals`, `views-chat-hidden-sidebar` and `views-chat-empty` (each also as
+    // `...-light`) render the Chat and Terminals views with their switch.
+    if let Some(scene) = std::env::args().nth(2).filter(|scene| scene.starts_with("views-")) {
+        return views(&mut cx, &config, &out, &scene["views-".len()..]);
     }
     // `-- <out-dir> sidebar` renders only the sidebar's states.
     if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish")) {

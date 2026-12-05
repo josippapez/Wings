@@ -19,7 +19,7 @@ use crate::{
         IncreaseFontSize, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenHistory,
         OpenProjectInEditor, OpenSettings, PaletteFirst, PaletteLast, PaletteNext, PalettePrevious,
         PreviousTab, ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleQuickTerminal,
-        TogglePerformanceReadout, ToggleSidebar, ZoomPane, ZoomIn, ZoomOut, ActualSize, SidebarProjects, SidebarSessions,
+        TogglePerformanceReadout, ToggleSidebar, ToggleView, ZoomPane, ZoomIn, ZoomOut, ActualSize, SidebarProjects, SidebarSessions,
     },
     agents::{self, AgentState},
     icons::{Icon, icon},
@@ -306,7 +306,7 @@ impl Workspace {
             Active::Plugin(_) => self.plugin_tabs.len() > 1,
             Active::Project | Active::Issues => false,
         };
-        let cycles = self.tabs().len() > 1;
+        let cycles = self.view_tabs(self.view()).len() > 1;
         let mut commands: Vec<(&str, &str, Rc<dyn Action>, bool)> = vec![
             ("New Tab", "Tab", Rc::new(NewTab), true),
             ("Close Tab", "Tab", Rc::new(CloseTab), true),
@@ -369,6 +369,13 @@ impl Workspace {
                 true,
             ),
         ];
+        if self.prefs.preview_views {
+            let label = match self.view() {
+                super::views::View::Chat => "Switch to Terminals view",
+                super::views::View::Terminals => "Switch to Chat view",
+            };
+            commands.insert(15, (label, "View", Rc::new(ToggleView), !self.welcome));
+        }
         // Only with an editor installed, as on the desktop.
         if self.default_editor().is_some() {
             commands.push((

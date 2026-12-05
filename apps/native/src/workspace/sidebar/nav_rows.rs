@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::Scale;
-use crate::workspace::{Workspace, palette::shortcut_label, quick::Place};
+use crate::workspace::{Workspace, palette::shortcut_label, quick::Place, views::View};
 
 /// A nav row's height, and the 1px between rows: the desktop's `h-7` in a `gap-px` column.
 pub(in crate::workspace) const NAV_ROW: f32 = 28.0;
@@ -132,7 +132,14 @@ impl Workspace {
                     .children(shortcut_label(&TogglePalette, cx).map(|hint| row_hint(hint, Scale::of(cx))))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             )
-            .child(
+            .child(if self.view() == View::Chat && self.has_chat() {
+                nav_row("nav-new-chat", Icon::MessageSquare, "New chat", Look::Plain)
+                    .children(crate::ui::spot(|| "nav-new-chat".into()))
+                    .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.new_chat(window, cx);
+                    }))
+            } else {
                 nav_row(
                     "nav-terminal",
                     Icon::SquareTerminal,
@@ -142,8 +149,8 @@ impl Workspace {
                 .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
                 .on_click(
                     cx.listener(|this, _, window, cx| this.open_loose(Place::Full, window, cx)),
-                ),
-            )
+                )
+            })
             .child(self.inbox_row(cx))
             .child(
                 nav_row(

@@ -154,11 +154,9 @@ impl Workspace {
             .active_plugin
             .and_then(|index| restored.get(index).copied().flatten())
             .map(Active::Plugin);
-        match terminal.or(plugin) {
-            Some(active) => self.show(active, window, cx),
-            None if self.issues_open => self.show(Active::Issues, window, cx),
-            None => self.new_terminal(window, cx),
-        }
+        self.chat_tab = self.tab_from_ref(project.chat_tab, &restored);
+        self.terminals_tab = self.tab_from_ref(project.terminals_tab, &restored);
+        self.show_view_tab(terminal.or(plugin), window, cx);
     }
 
     fn restore_layout(
@@ -282,6 +280,7 @@ impl Workspace {
                 },
             }
         }
+        let (chat_tab, terminals_tab) = self.saved_tabs();
         let project = SavedProject {
             tabs: self
                 .terminals
@@ -317,6 +316,8 @@ impl Workspace {
                 .position(|tab| self.active == Active::Plugin(tab.id)),
             issues_closed: !self.issues_open,
             right: Some(self.right.to_saved()),
+            chat_tab,
+            terminals_tab,
         };
         let look = look(cx);
         let settings = saved::Settings {
@@ -324,6 +325,8 @@ impl Workspace {
             zoom: Some(crate::ui::zoom::level()).filter(|zoom| *zoom != 1.0),
             sidebar_text: Some(super::sidebar::text_size(cx)),
             sidebar_open: Some(self.sidebar),
+            preview_views: self.prefs.preview_views.then_some(true),
+            view: (self.view() == super::views::View::Chat).then(|| "chat".into()),
             font_family: (look.family != DEFAULT_FONT_FAMILY).then(|| look.family.to_string()),
             shift_return_meta: Some(look.shift_return_meta),
             option_as_meta: OPTION_AS_META

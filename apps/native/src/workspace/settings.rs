@@ -193,6 +193,8 @@ pub(super) struct Prefs {
     pub(super) follow_system: bool,
     /// "Updates": the releases a check offers.
     pub(super) update_channel: crate::updater::Channel,
+    /// Feature preview: the Chat and Terminals views (`views`).
+    pub(super) preview_views: bool,
 }
 
 impl Default for Prefs {
@@ -220,6 +222,7 @@ impl Default for Prefs {
             transparent: false,
             follow_system: false,
             update_channel: Default::default(),
+            preview_views: false,
         }
     }
 }
@@ -1026,6 +1029,25 @@ impl Workspace {
             card.extend(self.server_rows(cx));
             cards.push(card);
         }
+        cards.push(vec![
+            div()
+                .px(px(16.0))
+                .pt(px(12.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme::muted_foreground()))
+                .child("Feature previews")
+                .into_any_element(),
+            ui::setting_row(
+                "Chat and Terminals views",
+                "A switch in the title bar between a full-height chat view and today's tabs.",
+                None,
+                ui::switch("preview-views", self.prefs.preview_views).on_click(cx.listener({
+                    let on = self.prefs.preview_views;
+                    move |this, _, window, cx| this.set_preview_views(!on, window, cx)
+                })),
+            ),
+        ]);
         cards
     }
 

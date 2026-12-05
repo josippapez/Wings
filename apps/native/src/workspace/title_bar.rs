@@ -3,7 +3,7 @@
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Role, SharedString, Window, div, prelude::*,
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Role, SharedString, Window, div, prelude::*,
     px,
 };
 
@@ -14,7 +14,10 @@ use crate::{
     ui::{self, ButtonSize, motion, shortcut_icon_button},
 };
 
-use super::{Workspace, shortcut_label};
+use super::{Workspace, shortcut_label, views::View};
+
+/// The Chat and Terminals switch's width: two 22 point segments, their gap and the track's padding.
+const VIEW_SWITCH: f32 = 2.0 * 22.0 + 2.0 + 6.0;
 
 /// The desktop's `h-10`.
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
@@ -35,7 +38,7 @@ struct NewPage {
 impl Workspace {
     pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, width) = (self.docked(), self.side.width);
-        let (back, forward) = (self.can_navigate(true), self.can_navigate(false));
+        let chat = self.view() == View::Chat;
         let (offset, max) = (self.tab_scroll.offset(), self.tab_scroll.max_offset());
         div()
             .id("title-bar")
@@ -53,49 +56,37 @@ impl Workspace {
                     window.start_window_move();
                 }
             })
-            .child(
-                self.follow_slide(
-                    "title-bar-slide",
-                    // Open, it is as wide as the sidebar plus the project bar's padding, so the tabs
-                    // start where the project name does; sliding, the tabs move with the sidebar's edge.
+            .child(self.follow_slide(
+                "title-bar-slide",
+                self.nav_cluster(window, cx),
+                move |left, share, _| left.w_auto().min_w(px((width + 12.0) * share)),
+            ))
+            // In Chat the project bar, where the strip and its buttons are in Terminals.
+            .when(chat, |bar| {
+                let left = if sidebar { width + 12.0 } else { self.nav_width(window) };
+                bar.child(
                     div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
                         .h_full()
-                        .flex_none()
                         .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .pl(px(ui::zoom::traffic_lights(window)))
-                        .when(sidebar, |left| left.w(px(width + 12.0)))
-                        .when(!sidebar, |left| left.pr(px(4.0)))
+                        .flex_col()
+                        .child(self.project_bar((window.viewport_size().width.as_f32() - left).max(0.0), true, cx))
+                        // The hairline spans the main column, from its edge (12 points before this box) or the window's.
                         .child(
-                            shortcut_icon_button(
-                                "toggle-sidebar",
-                                Icon::PanelLeft,
-                                if sidebar {
-                                    "Hide sidebar"
-                                } else {
-                                    "Show sidebar"
-                                },
-                                Some(shortcut_label("B", false).into()),
-                                ButtonSize::Sm,
-                            )
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(ToggleSidebar), cx)
-                            }),
-                        )
-                        .child(nav_button("go-back", Icon::ArrowLeft, "Back", "[", back))
-                        .child(nav_button(
-                            "go-forward",
-                            Icon::ArrowRight,
-                            "Forward",
-                            "]",
-                            forward,
-                        )),
-                    move |left, share, _| left.w_auto().min_w(px((width + 12.0) * share)),
-                ),
-            )
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .right_0()
+                                .left(px(-if sidebar { 12.0 } else { left }))
+                                .h(px(1.0))
+                                .bg(gpui::rgba(ui::HAIRLINE)),
+                        ),
+                )
+            })
             // The strip, its buttons and the hairline under them: the chrome's ground is the window's glass.
-            .child(
+            .when(!chat, |bar| bar.child(
                 div()
                     .relative()
                     .flex_1()
@@ -110,6 +101,7 @@ impl Workspace {
                         .flex_1()
                         .min_w_0()
                         .h_full()
+                        .children(ui::spot(|| "tab-strip".into()))
                         .child(
                             div()
                                 .id("tabs")
@@ -138,9 +130,72 @@ impl Workspace {
                             .h(px(1.0))
                             .bg(gpui::rgba(ui::HAIRLINE)),
                     ),
-            )
+            ))
             .children(self.tab_drag_listeners(cx))
             .into_any_element()
+    }
+
+    /// The sidebar toggle, Back and Forward beside the traffic lights, and with the Chat and Terminals views on, their
+    /// switch: at the docked sidebar's right edge, or after Forward while it is hidden.
+    fn nav_cluster(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let (sidebar, width) = (self.docked(), self.side.width);
+        let (back, forward) = (self.can_navigate(true), self.can_navigate(false));
+        let switch = self.prefs.preview_views;
+        // Open, it is as wide as the sidebar plus the project bar's padding, so the tabs start where the project name
+        // does; sliding, the tabs move with the sidebar's edge.
+        div()
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .pl(px(ui::zoom::traffic_lights(window)))
+            // The switch ends where the sidebar's rows do, 12 points in from its edge.
+            .when(sidebar, |left| left.w(px(width + 12.0)).pr(px(if switch { 24.0 } else { 0.0 })))
+            .when(!sidebar, |left| left.pr(px(4.0)))
+            .child(
+                shortcut_icon_button(
+                    "toggle-sidebar",
+                    Icon::PanelLeft,
+                    if sidebar {
+                        "Hide sidebar"
+                    } else {
+                        "Show sidebar"
+                    },
+                    Some(shortcut_label("B", false).into()),
+                    ButtonSize::Sm,
+                )
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
+            )
+            .child(nav_button("go-back", Icon::ArrowLeft, "Back", "[", back))
+            .child(nav_button("go-forward", Icon::ArrowRight, "Forward", "]", forward))
+            .when(switch && sidebar, |left| left.child(div().flex_1()))
+            .when(switch, |left| left.child(self.view_switch(cx)))
+    }
+
+    /// How wide `nav_cluster` is with the sidebar hidden: the traffic lights, three buttons and the switch.
+    fn nav_width(&self, window: &Window) -> f32 {
+        let (gaps, switch) = if self.prefs.preview_views { (3.0, VIEW_SWITCH) } else { (2.0, 0.0) };
+        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + gaps * 4.0 + switch + 4.0
+    }
+
+    /// Chat and Terminals, side by side, the one in front lit.
+    fn view_switch(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = self.view();
+        let key: SharedString = shortcut_label("B", true).into();
+        ui::segmented([(View::Chat, Icon::MessageSquare, "Chat"), (View::Terminals, Icon::Terminal, "Terminals")].map(
+            |(target, glyph, name)| {
+                let on = view == target;
+                let tint = if on { theme::foreground() } else { theme::muted_foreground() };
+                ui::segment_of(format!("view-{}", target.key()), name, on, icon(glyph, 14.0, tint))
+                    .px(px(4.0))
+                    .children(ui::spot(move || format!("view-switch:{name}")))
+                    .tooltip(ui::tooltip(name, Some(key.clone())))
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_view(target, None, window, cx)))
+            },
+        ))
+        .flex_none()
+        .into_any_element()
     }
 
     /// A shade over one end of the tab strip where tabs run on past it, so a cut tab reads as continuing. `angle` is the

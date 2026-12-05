@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use gpui::{Context, Window};
 
-use super::{Active, Workspace};
+use super::{Active, Workspace, views};
 
 /// How many places Back remembers.
 const LIMIT: usize = 50;
@@ -89,6 +89,10 @@ impl Workspace {
 
     /// Whether a place can still be shown: its project and its tab are still open.
     fn place_exists(&self, place: &Place) -> bool {
+        // Chat shows no terminals, so Back and Forward skip them there.
+        if !views::in_chat(place.tab) && self.view() == views::View::Chat {
+            return false;
+        }
         if place.project == self.config.project {
             return self.tabs().contains(&place.tab);
         }
