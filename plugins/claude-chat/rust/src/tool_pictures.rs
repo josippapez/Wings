@@ -844,10 +844,13 @@ fn parse_git(sub: &str, body: &str, exit: Option<i32>, failed_call: bool) -> Out
                         None if untracked && !entry.is_empty() => files.push(('?', entry.to_owned())),
                         None => {}
                     }
-                } else if line.len() > 3 && line.as_bytes().get(2) == Some(&b' ') && !line.starts_with(' ') || line.starts_with(" M") || line.starts_with(" D") {
+                } else if let (Some(code), Some(path)) = (line.get(..2), line.get(3..))
+                    && line.as_bytes()[2] == b' '
+                    && !path.trim().is_empty()
+                    && (!line.starts_with(' ') || code == " M" || code == " D")
+                {
                     // `git status --short`: two letters, a space and the path.
-                    let letter = line[..2].trim().chars().next().unwrap_or('M');
-                    files.push((letter, line[3..].trim().to_owned()));
+                    files.push((code.trim().chars().next().unwrap_or('M'), path.trim().to_owned()));
                 }
             }
             Outcome::Status { branch, files }
@@ -1438,6 +1441,10 @@ mod tests {
         assert_eq!(push.target, "origin fix/discount-cents");
         let status = look(&bash("git status --short -sb", Some(("## fix/discount-cents...origin/x [ahead 2]\n M src/cart/discount.ts\n?? tests/new.ts", false))), "/r").unwrap();
         assert_eq!(said(&status).0, "2 changed");
+        // Output cut short or with a wide letter where the code is reads as nothing, never a panic.
+        for body in [" M", " D", "Mé x"] {
+            look(&bash("git status --short", Some((body, false))), "/r").unwrap();
+        }
         let diff = look(&bash("git diff", Some(("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@\n-old\n+new\n+newer", false))), "/r").unwrap();
         assert_eq!(said(&diff).0, "1 file · +2 −1");
         let log = look(&bash("git log --oneline -3", Some(("a1 one\nb2 two\nc3 three", false))), "/r").unwrap();
