@@ -101,21 +101,21 @@ fn a_running_test_card_has_a_spinner_and_a_counting_time_and_no_result_yet() {
 }
 
 #[test]
-fn a_running_search_shows_its_pattern_and_scope_as_chips() {
+fn a_running_search_has_no_live_card_because_looking_around_is_not_shown() {
     working_turn();
     call("s1", "Bash", json!({ "command": "rg -n 'TODO|FIXME' src -g '*.ts'" }), "2026-12-06T10:00:00.000Z");
     let shown = live_json();
-    assert!(shown.contains("TODO|FIXME") && shown.contains("\"src\"") && shown.contains("*.ts"), "{shown}");
+    assert!(!shown.contains("TODO|FIXME") && !shown.contains("*.ts"), "{shown}");
+    chat::with(|c| assert_eq!(crate::live_tools::count(c), 0));
 }
 
 #[test]
-fn a_finished_read_card_has_its_range_and_check_and_a_failed_one_its_error_in_danger() {
+fn a_finished_read_has_no_live_card_and_a_failed_edit_shows_its_error_in_danger() {
     working_turn();
     call("r1", "Read", json!({ "file_path": "/shop/src/cart/discount.ts", "offset": 40, "limit": 79 }), "2026-12-06T10:00:00.000Z");
     result("r1", "    40→export function a() {\n    41→  return 1\n   118→}", false);
     let shown = live_json();
-    assert!(shown.contains("Read") && shown.contains("lines 40 to 118") && shown.contains("export function a()"), "{shown}");
-    assert!(shown.contains("M20 6 9 17l-5-5") && !shown.contains("\"Spinner\""), "a check, nothing moves: {shown}");
+    assert!(!shown.contains("discount.ts") && !shown.contains("export function a()"), "a read is not shown in Live: {shown}");
     call("e1", "Edit", json!({ "file_path": "/shop/a.ts", "old_string": "x", "new_string": "y" }), "2026-12-06T10:00:31.000Z");
     result("e1", "String to replace not found in file.", true);
     let shown = live_json();
@@ -123,28 +123,67 @@ fn a_finished_read_card_has_its_range_and_check_and_a_failed_one_its_error_in_da
 }
 
 #[test]
+fn live_shows_only_the_calls_that_change_or_run_something() {
+    working_turn();
+    call("r1", "Read", json!({ "file_path": "/shop/quiet-read.ts" }), "2026-12-06T10:00:00.000Z");
+    result("r1", "     1→a", false);
+    call("g1", "Grep", json!({ "pattern": "NEEDLE_GREP" }), "2026-12-06T10:00:01.000Z");
+    result("g1", "a.ts:1: x", false);
+    call("s1", "Bash", json!({ "command": "git status" }), "2026-12-06T10:00:02.000Z");
+    result("s1", "On branch main", false);
+    call("e1", "Edit", json!({ "file_path": "/shop/a.ts", "old_string": "x", "new_string": "y" }), "2026-12-06T10:00:03.000Z");
+    result("e1", "The file has been updated.", false);
+    call("t1", "Bash", json!({ "command": "cargo test" }), "2026-12-06T10:00:04.000Z");
+    result("t1", "test result: ok. 3 passed", false);
+    chat::with(|c| assert_eq!(crate::live_tools::count(c), 2, "the edit and the test run"));
+    let shown = live_json();
+    assert!(shown.contains("a.ts") && shown.contains("cargo test"), "{shown}");
+    assert!(!shown.contains("quiet-read.ts") && !shown.contains("NEEDLE_GREP") && !shown.contains("git status"), "{shown}");
+}
+
+#[test]
+fn a_quiet_call_that_failed_still_shows_in_live() {
+    working_turn();
+    call("r2", "Read", json!({ "file_path": "/shop/missing-file.ts" }), "2026-12-06T10:00:00.000Z");
+    result("r2", "File does not exist.", true);
+    chat::with(|c| assert_eq!(crate::live_tools::count(c), 1));
+    let shown = live_json();
+    assert!(shown.contains("missing-file.ts") && shown.contains("File does not exist."), "{shown}");
+}
+
+#[test]
+fn a_git_command_that_changes_the_repo_shows_and_a_reading_one_does_not() {
+    working_turn();
+    call("c1", "Bash", json!({ "command": "git commit -m \"fix rounding\"" }), "2026-12-06T10:00:00.000Z");
+    result("c1", "[main abc1234] fix rounding", false);
+    call("l1", "Bash", json!({ "command": "git log --oneline" }), "2026-12-06T10:00:01.000Z");
+    result("l1", "abc1234 fix rounding", false);
+    chat::with(|c| assert_eq!(crate::live_tools::count(c), 1));
+}
+
+#[test]
 fn running_cards_come_before_the_ones_that_ended_and_they_go_when_the_turn_ends() {
     working_turn();
-    call("r1", "Read", json!({ "file_path": "/shop/a.ts" }), "2026-12-06T10:00:00.000Z");
-    result("r1", "     1→a", false);
+    call("e1", "Edit", json!({ "file_path": "/shop/a.ts", "old_string": "x", "new_string": "y" }), "2026-12-06T10:00:00.000Z");
+    result("e1", "The file has been updated.", false);
     call("t1", "Bash", json!({ "command": "cargo test" }), "2026-12-06T10:00:31.000Z");
     let shown = live_json();
-    assert!(shown.find("\"Tests\"") < shown.find("\"Read\""), "{shown}");
+    assert!(shown.find("cargo test") < shown.find("a.ts"), "{shown}");
     chat::with(|c| c.session.working = false);
     let ended = live_json();
-    assert!(!ended.contains("\"Tests\"") && !ended.contains("\"Read\""), "cleared when the turn ends: {ended}");
+    assert!(!ended.contains("cargo test") && !ended.contains("a.ts"), "cleared when the turn ends: {ended}");
 }
 
 #[test]
 fn a_card_keeps_its_place_when_its_call_ends() {
     working_turn();
     call("t1", "Bash", json!({ "command": "cargo test" }), "2026-12-06T10:00:00.000Z");
-    call("r1", "Read", json!({ "file_path": "/shop/a.ts" }), "2026-12-06T10:00:01.000Z");
-    result("r1", "     1→a", false);
-    // Newest first: the read that ended is still above the test run that began before it.
+    call("e1", "Edit", json!({ "file_path": "/shop/a.ts", "old_string": "x", "new_string": "y" }), "2026-12-06T10:00:01.000Z");
+    result("e1", "The file has been updated.", false);
+    // Newest first: the edit that ended is still above the test run that began before it.
     let before = live_json();
-    assert!(before.find("\"Read\"") < before.find("\"Tests\""), "{before}");
+    assert!(before.find("a.ts") < before.find("cargo test"), "{before}");
     result("t1", "test result: ok", false);
     let after = live_json();
-    assert!(after.find("\"Read\"") < after.find("\"Tests\""), "no card jumped when the run ended: {after}");
+    assert!(after.find("a.ts") < after.find("cargo test"), "no card jumped when the run ended: {after}");
 }

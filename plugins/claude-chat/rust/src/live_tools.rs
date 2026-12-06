@@ -1,5 +1,6 @@
-//! The Live pane's cards for Claude's tool calls: a search, a read, an edit, a test run and the rest, each drawn as the picture
-//! of what it is doing or did (`tool_pictures`). The calls of this turn come newest first and keep their place when they end (the
+//! The Live pane's cards for Claude's tool calls: an edit, a test run, a command and the rest, each drawn as the picture of what
+//! it is doing or did (`tool_pictures`). Live shows the calls that change or run something, not reads and searches: those stay
+//! in the chat's rows. The calls of this turn come newest first and keep their place when they end (the
 //! last few that ended stay); when the turn ends they go.
 //!
 //! A running card holds a `Spinner` and a `Text` with `since` for its counting time, so nothing here sends the page again on a
@@ -11,22 +12,42 @@ use wings_plugin::ui::{Node, card, icon, icons, muted, row, spinner, stack, text
 use crate::{
     chat::Chat,
     session::Tool,
-    tool_pictures::{self as pictures, Look, Outcome},
+    tool_pictures::{self as pictures, Kind, Look, Outcome},
     view,
 };
 
 /// The most calls that ended in this turn that the pane keeps showing.
 const FINISHED_SHOWN: usize = 3;
 
+/// The git subcommands that only read the repository: their calls get no Live card.
+const READING_GIT: [&str; 11] = ["status", "log", "diff", "show", "blame", "rev-parse", "ls-files", "grep", "describe", "shortlog", "reflog"];
+
+/// Whether a call is Claude looking around rather than changing or running anything: a read, a search, a listing, or a git
+/// command that only reads. Live leaves these out (`calls` keeps one that ended badly); the chat rows still show them.
+fn quiet(look: &Look) -> bool {
+    match look.kind {
+        Kind::Read | Kind::Search | Kind::Find | Kind::List => true,
+        Kind::Git => READING_GIT.contains(&look.sub.as_str()),
+        _ => false,
+    }
+}
+
+/// Whether the call Claude is still writing gets a card: a read or a search is known by its name alone, so it is left out. A
+/// Bash call has no name that says so, so its card stays until the command is known.
+fn writing_shown(c: &Chat) -> Option<&crate::session::Writing> {
+    c.session.writing.as_ref().filter(|writing| c.session.working && !matches!(writing.tool.as_str(), "Read" | "Grep" | "Glob" | "LS"))
+}
+
 /// The calls of this turn the pane draws, newest first, in one list: a call keeps its place when it ends, so a card never jumps
-/// from the top to the foot as its tool finishes. Of those that ended only the last `FINISHED_SHOWN` stay. Only while the turn
-/// runs. The flag says whether the call runs.
+/// from the top to the foot as its tool finishes. Of those that ended only the last `FINISHED_SHOWN` stay. Quiet calls (`quiet`)
+/// are left out unless they ended badly, so a failure is never hidden. Only while the turn runs. The flag says whether the call
+/// runs.
 fn calls<'a>(c: &'a Chat) -> Vec<(&'a Tool, Look, bool)> {
     if !c.session.working {
         return Vec::new();
     }
     let looked: Vec<(&Tool, Look, bool)> =
-        c.session.turn_tools().filter_map(|tool| pictures::look(tool, &c.cwd).map(|look| (tool, look, c.session.runs(tool)))).filter(|(tool, _, runs)| *runs || tool.output.is_some()).collect();
+        c.session.turn_tools().filter_map(|tool| pictures::look(tool, &c.cwd).map(|look| (tool, look, c.session.runs(tool)))).filter(|(tool, _, runs)| *runs || tool.output.is_some()).filter(|(_, look, _)| !quiet(look) || look.bad()).collect();
     let mut ended = looked.iter().filter(|(_, _, runs)| !runs).count();
     let mut kept: Vec<(&Tool, Look, bool)> = Vec::new();
     // From the oldest: the ended ones past the last `FINISHED_SHOWN` go.
@@ -45,17 +66,17 @@ fn calls<'a>(c: &'a Chat) -> Vec<(&'a Tool, Look, bool)> {
 
 /// How many cards the pane holds for tool calls.
 pub fn count(c: &Chat) -> usize {
-    calls(c).len() + usize::from(c.session.writing.is_some() && c.session.working)
+    calls(c).len() + usize::from(writing_shown(c).is_some())
 }
 
 /// How many of those run: the call Claude is still writing counts.
 pub fn running(c: &Chat) -> usize {
-    calls(c).iter().filter(|(_, _, runs)| *runs).count() + usize::from(c.session.writing.is_some() && c.session.working)
+    calls(c).iter().filter(|(_, _, runs)| *runs).count() + usize::from(writing_shown(c).is_some())
 }
 
 /// The cards, newest first: the call Claude is still writing, then the calls in the order they began.
 pub fn cards(c: &Chat) -> Vec<Node> {
-    let mut live: Vec<Node> = c.session.writing.as_ref().filter(|_| c.session.working).map(|writing| writing_card(writing)).into_iter().collect();
+    let mut live: Vec<Node> = writing_shown(c).map(writing_card).into_iter().collect();
     live.extend(calls(c).iter().map(|(tool, look, _)| card_of(c, tool, look)));
     live
 }

@@ -203,16 +203,22 @@ pub fn remote_on_start() -> Setting<bool> {
 pub const SIDE_PANEL: &str = "side-panel";
 
 /// What lies behind the conversation, in every chat (Ember haze unless you pick another): the page's plain ground, or a slow
-/// shader Wings draws there (`backdrop: "gradient:<preset>"` on the page, `ember`, `ink`, `contour` or `dither`, which need the
-/// Wings that added them (0.2.186); an older Wings draws the plain ground for them). A value saved before them still
+/// shader Wings draws there (`backdrop: "gradient:<preset>"` on the page, `ember`, `ink`, `contour`, `dither` (Wings 0.2.186) and
+/// `sunrise`, `low-mist`, `marble`, `terraces` and `ember-pixels` (the Wings after it); an older Wings draws the plain ground
+/// for a look it doesn't have). A value saved before them still
 /// stands for a look: a pixel pattern is Dither dusk, any old gradient Ember haze (`background_of`).
 pub const BACKGROUND: &str = "background";
-pub const BACKGROUNDS: [(&str, &str); 5] = [
+pub const BACKGROUNDS: [(&str, &str); 10] = [
     ("plain", "Plain"),
     ("gradient:ember", "Ember haze"),
     ("gradient:ink", "Ink current"),
     ("gradient:contour", "Contour drift"),
     ("gradient:dither", "Dither dusk"),
+    ("gradient:sunrise", "Sunrise"),
+    ("gradient:low-mist", "Low mist"),
+    ("gradient:marble", "Marble"),
+    ("gradient:terraces", "Terraces"),
+    ("gradient:ember-pixels", "Ember pixels"),
 ];
 
 /// How big the conversation's text is, in every chat.
@@ -483,6 +489,11 @@ mod tests {
         assert_eq!(background_of(&json!("aurora")), None);
         assert_eq!(background_of(&json!(true)), None);
         assert_eq!(backdrop("gradient:dither").as_deref(), Some("gradient:dither"));
+        // The five newer looks are saved and read back as they are.
+        for kind in ["gradient:sunrise", "gradient:low-mist", "gradient:marble", "gradient:terraces", "gradient:ember-pixels"] {
+            assert_eq!(background_of(&json!(kind)).as_deref(), Some(kind), "{kind}");
+            assert_eq!(backdrop(kind).as_deref(), Some(kind), "{kind}");
+        }
         assert_eq!(backdrop("plain"), None);
         // What a set stores (`json!(kind)`) reads back as it was, and a listener hears the set.
         let setting = background();

@@ -1,6 +1,7 @@
-//! The header's account ring: the account's mark with a ring round it that fills with how much of Claude's context this chat
-//! has used, and the popover under it with the accounts (the one in use ticked, a click starts a chat under another) and the
-//! three limits: this chat's context, the next 5 hours and the week.
+//! The header's account button: the account's mark inside concentric rings, outside in this chat's context, the next 5 hours
+//! and the week, each filling with how much is used and coloured as its bar in the popover is (the rings need Wings 0.2.187:
+//! a shape's own tone). The popover under it has the accounts (the one in use ticked, a click starts a chat under another)
+//! and the three limits.
 //!
 //! The popover is the page's floating split (`view::chat_page` puts the page in `floating`), which the app draws as a card
 //! over the page's right side under the header and closes on Escape or a press outside it: no node opens a rich popover
@@ -55,20 +56,11 @@ pub fn trigger(c: &Chat, tight: bool) -> Option<Node> {
     if !has_content(c) {
         return None;
     }
-    let percent = context(c);
-    let tone = match percent {
-        Some(p) if p >= 90 => "danger",
-        Some(p) if p >= 70 => "warn",
-        _ => "info",
-    };
+    let rings = rings(c);
     // The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm: counted down
     // from the last request by the host's clock, which the chat redraws for while Wings is in front.
     let cache = c.session.meter.cache(host::now() as u64);
-    let title = match (percent, cache) {
-        (Some(p), Some(warm)) => format!("This chat has used {p}% of what Claude can keep in mind · {warm}. Your account and limits"),
-        (Some(p), None) => format!("This chat has used {p}% of what Claude can keep in mind. Your account and limits"),
-        (None, _) => "Your account and limits".to_owned(),
-    };
+    let title = title(&rings, cache);
     let numbers = c.usage_in_ring.then(|| numbers(c, tight)).filter(|said| !said.is_empty());
     Some(
         Node::new("Button")
@@ -77,10 +69,44 @@ pub fn trigger(c: &Chat, tight: bool) -> Option<Node> {
             .prop("label", "Account and limits")
             .prop("title", title)
             .on("onClick", |_| toggle())
-            .child(face(percent.unwrap_or(0) as f64, tone))
+            .child(face(&rings))
             .maybe(numbers.map(|said| text(said).prop("size", "small").prop("weight", "medium")))
             .key("ring"),
     )
+}
+
+/// How a bar is toned at its limits: the level its `gauge` reaches, as the popover draws it.
+fn level(percent: u64, (warn, danger): (u64, u64)) -> &'static str {
+    match percent {
+        p if p >= danger => "danger",
+        p if p >= warn => "warn",
+        _ => "info",
+    }
+}
+
+/// The rings, outside in: this chat's context, the next 5 hours, the week, each with its name for the tooltip, how full it is
+/// and its tone, as far as they are known. The tones are those of the popover's bars (`limits`).
+fn rings(c: &Chat) -> Vec<(&'static str, u64, &'static str)> {
+    let mut rings: Vec<(&'static str, u64, &'static str)> = context(c).map(|p| ("this chat", p, level(p, (70, 90)))).into_iter().collect();
+    for want_five_hours in [true, false] {
+        if let Some((_, used, _)) = c.session.limits.iter().find(|(label, ..)| (*label == "5h") == want_five_hours) {
+            rings.push((if want_five_hours { "next 5 hours" } else { "this week" }, *used, level(*used, (80, 95))));
+        }
+    }
+    rings
+}
+
+/// The button's tooltip: every ring's number, the warm cache, and what the button opens.
+fn title(rings: &[(&str, u64, &str)], cache: Option<String>) -> String {
+    let mut said = rings.iter().map(|(name, percent, _)| format!("{name} {percent}%")).collect::<Vec<_>>().join(" · ");
+    if let Some(first) = said.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    match (said.is_empty(), cache) {
+        (true, _) => "Your account and limits".to_owned(),
+        (false, Some(warm)) => format!("{said} · {warm}. Your account and limits"),
+        (false, None) => format!("{said}. Your account and limits"),
+    }
 }
 
 /// The numbers beside the ring: this chat's context, then the 5-hour and weekly limits, as far as they are known. A tight
@@ -95,33 +121,50 @@ fn numbers(c: &Chat, tight: bool) -> String {
     parts.join(" · ")
 }
 
-/// A 26-point drawing: the account's mark (an asterisk) on a faint well, with a ring round it, `percent` of it drawn over a
-/// faint track. One colour, the level's: the drawing takes one tone.
-fn face(percent: f64, tone: &str) -> Node {
-    let (mid, ring) = (14.0_f64, 12.2_f64);
-    let angle = percent.clamp(0.0, 99.9) / 100.0 * TAU;
-    let (x, y) = (mid + ring * angle.sin(), mid - ring * angle.cos());
+/// A 26-point drawing: the account's mark (an asterisk) inside one ring for each of `rings` (outside in), each a faint track
+/// with its percent drawn over it from 12 o'clock clockwise, in the ring's own tone (a shape's `tone`, Wings 0.2.187). With
+/// none or one ring it is one ring round the mark on a faint well, drawn in that ring's tone (info with none, an empty
+/// track), as the button always was. The shapes are fixed by the numbers: nothing in it moves.
+fn face(rings: &[(&str, u64, &str)]) -> Node {
+    let mid = 14.0_f64;
     let round = |n: f64| (n * 100.0).round() / 100.0;
-    let mut shapes = vec![
-        json!(["circle", { "cx": mid, "cy": mid, "r": ring, "opacity": 0.22 }]),
-        json!(["circle", { "cx": mid, "cy": mid, "r": 9.4, "fill": "currentColor", "stroke": "none", "opacity": 0.1 }]),
-    ];
-    if percent > 0.0 {
-        let arc = format!("M {mid} {} A {ring} {ring} 0 {} 1 {:.2} {:.2}", mid - ring, u8::from(angle > PI), x, y);
-        shapes.push(json!(["path", { "d": arc }]));
+    let arc = |ring: f64, percent: u64| {
+        let angle = (percent as f64).clamp(0.0, 99.9) / 100.0 * TAU;
+        let (x, y) = (mid + ring * angle.sin(), mid - ring * angle.cos());
+        format!("M {mid} {} A {ring} {ring} 0 {} 1 {:.2} {:.2}", mid - ring, u8::from(angle > PI), x, y)
+    };
+    let many = rings.len() > 1;
+    let mut shapes = Vec::new();
+    // Three rings of 1.7 points a stroke, 2.7 apart (a gap of one point), leave room inside for a smaller mark.
+    let (stroke, reach, ring_tone) = if many { (1.7, 4.0, "muted") } else { (2.2, 4.4, rings.first().map_or("info", |ring| ring.2)) };
+    if many {
+        for (at, (_, percent, tone)) in rings.iter().enumerate() {
+            let ring = 12.9 - 2.7 * at as f64;
+            shapes.push(json!(["circle", { "cx": mid, "cy": mid, "r": ring, "opacity": 0.22, "tone": tone }]));
+            if *percent > 0 {
+                shapes.push(json!(["path", { "d": arc(ring, *percent), "tone": tone }]));
+            }
+        }
+    } else {
+        let ring = 12.2;
+        shapes.push(json!(["circle", { "cx": mid, "cy": mid, "r": ring, "opacity": 0.22 }]));
+        shapes.push(json!(["circle", { "cx": mid, "cy": mid, "r": 9.4, "fill": "currentColor", "stroke": "none", "opacity": 0.1 }]));
+        if let Some((_, percent @ 1.., _)) = rings.first() {
+            shapes.push(json!(["path", { "d": arc(ring, *percent) }]));
+        }
     }
     // The mark: three strokes through the middle.
     for turn in [0.0_f64, 60.0, 120.0] {
-        let (dx, dy) = (4.4 * turn.to_radians().sin(), 4.4 * turn.to_radians().cos());
-        shapes.push(json!(["line", { "x1": round(mid - dx), "y1": round(mid - dy), "x2": round(mid + dx), "y2": round(mid + dy), "strokeWidth": 1.5 }]));
+        let (dx, dy) = (reach * turn.to_radians().sin(), reach * turn.to_radians().cos());
+        shapes.push(json!(["line", { "x1": round(mid - dx), "y1": round(mid - dy), "x2": round(mid + dx), "y2": round(mid + dy), "strokeWidth": if many { 1.3 } else { 1.5 } }]));
     }
     Node::new("Svg")
         .prop("viewBox", "0 0 28 28")
         .prop("size", 26)
-        .prop("tone", tone)
+        .prop("tone", ring_tone)
         .prop("fill", "none")
         .prop("stroke", "currentColor")
-        .prop("strokeWidth", 2.2)
+        .prop("strokeWidth", stroke)
         .prop("strokeLinecap", "round")
         .prop("shapes", shapes)
 }
@@ -242,4 +285,68 @@ fn limits(c: &Chat) -> Vec<Node> {
         bars.push(muted("Claude Code hasn't said how much is used yet.").prop("size", "small").key("limits-wait"));
     }
     bars
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawn(rings: &[(&str, u64, &str)]) -> serde_json::Value {
+        wings_plugin::ui::tree_json(face(rings))
+    }
+
+    fn shapes(face: &serde_json::Value) -> Vec<serde_json::Value> {
+        face["props"]["shapes"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn three_rings_have_a_track_and_an_arc_each_in_their_own_tone() {
+        let face = drawn(&[("this chat", 92, "danger"), ("next 5 hours", 76, "info"), ("this week", 8, "info")]);
+        let shapes = shapes(&face);
+        let toned: Vec<(&str, &str)> = shapes.iter().filter_map(|s| Some((s[0].as_str()?, s[1]["tone"].as_str()?))).collect();
+        assert_eq!(
+            toned,
+            [("circle", "danger"), ("path", "danger"), ("circle", "info"), ("path", "info"), ("circle", "info"), ("path", "info")]
+        );
+        assert!(shapes.len() <= 32);
+        // The radii step inwards, the mark has no tone of its own and the drawing's is muted.
+        let radii: Vec<f64> = shapes.iter().filter(|s| s[0] == "circle").map(|s| s[1]["r"].as_f64().unwrap()).collect();
+        assert!(radii.windows(2).all(|pair| pair[0] > pair[1]), "{radii:?}");
+        assert_eq!(face["props"]["tone"], "muted");
+        assert!(shapes.iter().filter(|s| s[0] == "line").all(|s| s[1].get("tone").is_none()));
+    }
+
+    #[test]
+    fn a_ring_with_nothing_used_has_only_its_track() {
+        let shapes = shapes(&drawn(&[("this chat", 0, "info"), ("this week", 8, "info")]));
+        assert_eq!(shapes.iter().filter(|s| s[0] == "path").count(), 1);
+        assert_eq!(shapes.iter().filter(|s| s[0] == "circle").count(), 2);
+    }
+
+    #[test]
+    fn with_no_limits_it_is_the_single_ring_it_always_was() {
+        let face = drawn(&[("this chat", 92, "danger")]);
+        assert_eq!(face["props"]["tone"], "danger");
+        assert!(shapes(&face).iter().all(|s| s[1].get("tone").is_none()));
+        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path").count(), 1);
+        let none = drawn(&[]);
+        assert_eq!(none["props"]["tone"], "info");
+        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path").count(), 0);
+    }
+
+    #[test]
+    fn the_rings_and_the_tooltip_follow_what_is_known_in_the_order_of_the_popover() {
+        let (rings, said) = chat::with(|c| {
+            c.session.context = Some((184_000, 200_000));
+            // The week first: the rings still go 5 hours, then week.
+            c.session.limits = vec![("7d", 8, None), ("5h", 85, None)];
+            let rings = rings(c);
+            let said = title(&rings, Some("cache warm for 4m".into()));
+            (rings, said)
+        });
+        assert_eq!(rings, [("this chat", 92, "danger"), ("next 5 hours", 85, "warn"), ("this week", 8, "info")]);
+        assert_eq!(said, "This chat 92% · next 5 hours 85% · this week 8% · cache warm for 4m. Your account and limits");
+        assert_eq!(title(&[], None), "Your account and limits");
+        assert_eq!(title(&rings[1..2], None), "Next 5 hours 85%. Your account and limits");
+    }
 }

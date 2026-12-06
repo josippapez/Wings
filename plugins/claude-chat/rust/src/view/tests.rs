@@ -521,7 +521,7 @@ fn the_background_you_picked_goes_behind_the_whole_page_and_a_new_chat_drops_its
         assert_eq!(page["type"], "Page");
         assert!(page["props"].get("backdrop").is_none(), "the plain ground: {}", page["props"]);
         assert!(page.to_string().contains(r#""backdrop":"glow""#), "a new chat's soft glow");
-        for kind in ["gradient:ember", "gradient:ink", "gradient:contour", "gradient:dither"] {
+        for kind in crate::prefs::BACKGROUNDS.iter().map(|(value, _)| *value).filter(|value| *value != "plain") {
             c.backdrop = Some(kind.to_owned());
             let page = wings_plugin::ui::tree_json(chat_page(c));
             assert_eq!(page["props"]["backdrop"], kind);

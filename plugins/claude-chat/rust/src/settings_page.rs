@@ -713,8 +713,15 @@ mod tests {
         assert_eq!(select["props"]["value"], "gradient:ember");
         let options = select["props"]["options"].as_array().unwrap();
         let labels: Vec<&str> = options.iter().map(|option| option["label"].as_str().unwrap()).collect();
-        assert_eq!(labels, ["Plain", "Ember haze", "Ink current", "Contour drift", "Dither dusk"]);
+        assert_eq!(
+            labels,
+            [
+                "Plain", "Ember haze", "Ink current", "Contour drift", "Dither dusk", "Sunrise", "Low mist", "Marble", "Terraces",
+                "Ember pixels"
+            ]
+        );
         assert_eq!(options[1]["value"], "gradient:ember");
         assert_eq!(options[4]["value"], "gradient:dither");
+        assert_eq!(options[9]["value"], "gradient:ember-pixels");
     }
 }
