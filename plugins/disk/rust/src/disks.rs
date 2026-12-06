@@ -38,8 +38,15 @@ pub async fn load_disks() -> Result<Disks, String> {
     LAST.with(|last| *last.borrow_mut() = Some(loaded.clone()));
     // The plugin line shows what main has just read; the tab's own reads (another frame) leave it be.
     #[cfg(feature = "main")]
-    host::set_dock_status(None, &crate::dock::dock_status(&loaded.rows));
+    show_dock();
     Ok(loaded)
+}
+
+/// Sends the plugin line what the last read of the disks and the scans that run now say.
+#[cfg(feature = "main")]
+pub fn show_dock() {
+    let rows = LAST.with(|last| last.borrow().as_ref().map(|last| last.rows.clone()).unwrap_or_default());
+    host::set_dock_status(None, &crate::dock::dock_status(&rows, &crate::scans::running()));
 }
 
 /// The disks as read in the last `max_age_ms`, reading them if that is older.

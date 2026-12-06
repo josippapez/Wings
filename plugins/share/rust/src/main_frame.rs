@@ -37,6 +37,33 @@ thread_local! {
     static REFRESH: SingleFlight = SingleFlight::new(look);
     /// Whether `opentunnel` was missing the last time a tool ran it, so the modal offers to install it.
     static MISSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The links being brought up now (port, and when it began in epoch ms): OpenTunnel is making the route.
+    static COMING_UP: RefCell<Vec<(u16, i64)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A link for `port` is being brought up while this lives. The plugin line shows it as working.
+pub struct ComingUp(u16);
+
+pub fn coming_up(port: u16) -> ComingUp {
+    COMING_UP.with(|coming| coming.borrow_mut().push((port, host::now() as i64)));
+    changed();
+    ComingUp(port)
+}
+
+impl Drop for ComingUp {
+    fn drop(&mut self) {
+        COMING_UP.with(|coming| {
+            let mut coming = coming.borrow_mut();
+            if let Some(at) = coming.iter().position(|(port, _)| *port == self.0) {
+                coming.remove(at);
+            }
+        });
+        changed();
+    }
+}
+
+fn coming() -> Vec<(u16, i64)> {
+    COMING_UP.with(|coming| coming.borrow().clone())
 }
 
 /// Notes whether `opentunnel` is missing, and tells the modal when that changed.
@@ -57,23 +84,37 @@ pub fn refresh() -> impl Future<Output = ()> {
 /// Tells the modal what waits for an answer and what is shared, and the plugin line in the sidebar what is open.
 pub fn changed() {
     messages::publish(STATE, &state_message());
-    host::set_dock_status(None, &dock_status(&shares::all()));
+    host::set_dock_status(None, &dock_status(&shares::all(), &coming()));
 }
 
 /// What the plugin line in the sidebar shows: how many links are open, and the first three as port and address.
-pub fn dock_status(list: &[Share]) -> Value {
+/// A link that is coming up (`coming`: port and start) is a working row with the time since it began.
+pub fn dock_status(list: &[Share], coming: &[(u16, i64)]) -> Value {
     let open = json!([{ "id": "open", "label": "Open", "primary": true }]);
-    if list.is_empty() {
+    let starting = coming.iter().map(|(port, since)| json!({ "label": format!(":{port}"), "value": "Coming up", "tone": "info", "working": true, "since": since }));
+    if list.is_empty() && coming.is_empty() {
         return json!({ "value": "None", "detail": "Nothing shared", "actions": open });
     }
     let host_of = |url: &str| url.trim_start_matches("https://").trim_end_matches('/').chars().take(40).collect::<String>();
-    json!({
-        "value": format!("{} open", list.len()),
-        "tone": "success",
-        "detail": if list.len() == 1 { "1 link open".to_owned() } else { format!("{} links open", list.len()) },
-        "rows": list.iter().take(3).map(|share| json!({ "label": format!(":{}", share.port), "value": host_of(&share.url) })).collect::<Vec<_>>(),
-        "actions": open,
-    })
+    let rows: Vec<Value> = starting
+        .chain(list.iter().map(|share| json!({ "label": format!(":{}", share.port), "value": host_of(&share.url) })))
+        .take(3)
+        .collect();
+    let mut status = if list.is_empty() {
+        json!({ "value": "Coming up", "tone": "info", "detail": "A link is coming up", "rows": rows, "actions": open })
+    } else {
+        json!({
+            "value": format!("{} open", list.len()),
+            "tone": "success",
+            "detail": if list.len() == 1 { "1 link open".to_owned() } else { format!("{} links open", list.len()) },
+            "rows": rows,
+            "actions": open,
+        })
+    };
+    if !coming.is_empty() {
+        status["working"] = true.into();
+    }
+    status
 }
 
 /// A click on the plugin line's Open: the Public links view.
@@ -267,7 +308,7 @@ pub fn start() {
         }
     });
     host::on_action(on_action);
-    host::set_dock_status(None, &dock_status(&shares::all()));
+    host::set_dock_status(None, &dock_status(&shares::all(), &coming()));
     // Not paused while Wings is in the background: a link has to come down when its program stops, whoever is looking.
     spawn(async {
         loop {
@@ -294,7 +335,7 @@ mod dock_tests {
 
     #[test]
     fn with_nothing_shared_it_says_so() {
-        let status = dock_status(&[]);
+        let status = dock_status(&[], &[]);
         assert_eq!((status["value"].as_str(), status["detail"].as_str()), (Some("None"), Some("Nothing shared")));
         assert!(status.get("tone").is_none() && status.get("rows").is_none());
         assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
@@ -302,12 +343,33 @@ mod dock_tests {
 
     #[test]
     fn open_links_show_their_count_in_green_and_up_to_three_as_port_and_address() {
-        let one = dock_status(&[share(3000)]);
+        let one = dock_status(&[share(3000)], &[]);
         assert_eq!((one["value"].as_str(), one["tone"].as_str(), one["detail"].as_str()), (Some("1 open"), Some("success"), Some("1 link open")));
         assert_eq!(one["rows"], json!([{ "label": ":3000", "value": "n3000.x.opentunnel.xyz" }]));
-        let many = dock_status(&[share(1), share(2), share(3), share(4)]);
+        let many = dock_status(&[share(1), share(2), share(3), share(4)], &[]);
         assert_eq!((many["value"].as_str(), many["detail"].as_str()), (Some("4 open"), Some("4 links open")));
         assert_eq!(many["rows"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_icon_works_while_a_link_comes_up_and_not_once_it_is_up_or_failed() {
+        let coming = dock_status(&[], &[(3000, 1_000)]);
+        assert_eq!(coming["working"], true);
+        assert_eq!(coming["rows"], json!([{ "label": ":3000", "value": "Coming up", "tone": "info", "working": true, "since": 1_000 }]));
+        let more = dock_status(&[share(1)], &[(3000, 1_000)]);
+        assert_eq!((more["working"].as_bool(), more["value"].as_str()), (Some(true), Some("1 open")));
+        assert_eq!(more["rows"][0]["working"], true);
+        assert_eq!(more["rows"][1]["working"], Value::Null);
+        assert_eq!(dock_status(&[share(3000)], &[])["working"], Value::Null);
+        assert_eq!(dock_status(&[], &[])["working"], Value::Null);
+    }
+
+    #[test]
+    fn coming_up_is_held_while_the_guard_lives_and_dropped_with_it() {
+        let guard = coming_up(4000);
+        assert_eq!(coming().iter().map(|(port, _)| *port).collect::<Vec<_>>(), vec![4000]);
+        drop(guard);
+        assert!(coming().is_empty());
     }
 
     #[test]

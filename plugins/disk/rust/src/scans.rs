@@ -44,6 +44,18 @@ pub fn scan_of(root: &str) -> Option<ScanInfo> {
     SCANS.with(|scans| scans.borrow().iter().find(|scan| scan.root == root).cloned())
 }
 
+/// The scans that run now, as root and when each began (epoch ms), oldest first.
+pub fn running() -> Vec<(String, i64)> {
+    let mut list: Vec<(String, i64)> = SCANS.with(|scans| {
+        scans.borrow().iter().filter_map(|scan| match scan.phase {
+            Phase::Scanning { started_at, .. } => Some((scan.root.clone(), started_at as i64)),
+            _ => None,
+        }).collect()
+    });
+    list.sort_by_key(|(_, at)| *at);
+    list
+}
+
 /// Tells every tab the scans and the Collector.
 pub fn publish() {
     messages::publish(STATE, &state());
@@ -71,6 +83,10 @@ fn keep(root: &str, phase: Option<Phase>, quiet: bool) {
         }
     });
     publish();
+    // A scan began or ended: the plugin line works or stops. Progress is quiet and changes neither.
+    if !quiet {
+        crate::disks::show_dock();
+    }
 }
 
 /// The finished scans that hold `path`, newest first: the ones whose root is `path` or a folder above it.

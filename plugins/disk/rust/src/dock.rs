@@ -4,17 +4,33 @@
 use crate::{bytes::bytes, df::DiskRow};
 use serde_json::{Value, json};
 
-/// The startup disk's free space, or the first disk's. None, which clears it, when there is no disk.
-pub fn dock_status(rows: &[DiskRow]) -> Value {
-    let Some(row) = rows.iter().find(|row| row.disk.mount == "/").or(rows.first()) else {
+/// The startup disk's free space, or the first disk's, and while a scan runs the icon works and a row counts the time
+/// since each scan (`scanning`: its root and when it began, epoch ms) started. None, which clears it, when there is no
+/// disk and no scan.
+pub fn dock_status(rows: &[DiskRow], scanning: &[(String, i64)]) -> Value {
+    let row = rows.iter().find(|row| row.disk.mount == "/").or(rows.first());
+    if row.is_none() && scanning.is_empty() {
         return Value::Null;
+    }
+    let mut status = match row {
+        Some(row) => {
+            let free = bytes(row.disk.free);
+            json!({ "value": format!("{free} free"), "detail": format!("{free} free on {}", row.disk.name) })
+        }
+        None => json!({ "value": "Scanning" }),
     };
-    let free = bytes(row.disk.free);
-    json!({
-        "value": format!("{free} free"),
-        "detail": format!("{free} free on {}", row.disk.name),
-        "actions": [{ "id": "open", "label": "Open", "primary": true }],
-    })
+    status["actions"] = json!([{ "id": "open", "label": "Open", "primary": true }]);
+    if let Some((root, _)) = scanning.first() {
+        status["working"] = true.into();
+        status["detail"] = format!("Scanning {}", root.chars().take(100).collect::<String>()).into();
+        status["rows"] = scanning
+            .iter()
+            .take(3)
+            .map(|(root, since)| json!({ "label": root.chars().take(40).collect::<String>(), "value": "Scanning", "tone": "info", "working": true, "since": since }))
+            .collect::<Vec<_>>()
+            .into();
+    }
+    status
 }
 
 /// What a click on the plugin line's card asks for: the Disk usage view.
@@ -33,16 +49,29 @@ mod tests {
 
     #[test]
     fn no_disk_clears_it() {
-        assert_eq!(dock_status(&[]), Value::Null);
+        assert_eq!(dock_status(&[], &[]), Value::Null);
     }
 
     #[test]
     fn it_shows_the_startup_disks_free_space_quietly() {
-        let status = dock_status(&[row("Backup", "/Volumes/Backup", 5_000_000_000), row("Macintosh HD", "/", 212_000_000_000)]);
+        let status = dock_status(&[row("Backup", "/Volumes/Backup", 5_000_000_000), row("Macintosh HD", "/", 212_000_000_000)], &[]);
         assert_eq!(status["value"], "212 GB free");
         assert_eq!(status["detail"], "212 GB free on Macintosh HD");
         assert!(status.get("tone").is_none());
         assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
+    }
+
+    #[test]
+    fn the_icon_works_and_counts_while_a_scan_runs_and_not_after() {
+        let disks = [row("Macintosh HD", "/", 212_000_000_000)];
+        let scanning = dock_status(&disks, &[("~/Code".into(), 7_000)]);
+        assert_eq!((scanning["working"].as_bool(), scanning["value"].as_str()), (Some(true), Some("212 GB free")));
+        assert_eq!(scanning["detail"], "Scanning ~/Code");
+        assert_eq!(scanning["rows"], json!([{ "label": "~/Code", "value": "Scanning", "tone": "info", "working": true, "since": 7_000 }]));
+        let idle = dock_status(&disks, &[]);
+        assert!(idle.get("working").is_none() && idle.get("rows").is_none());
+        // With no disk read yet a scan still shows.
+        assert_eq!(dock_status(&[], &[("/".into(), 1)])["value"], "Scanning");
     }
 
     #[test]

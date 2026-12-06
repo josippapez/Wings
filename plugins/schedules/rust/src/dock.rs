@@ -6,11 +6,11 @@ use std::cell::RefCell;
 use wings_plugin::format::clock;
 
 thread_local! {
-    /// The titles of the runs being started right now.
-    static RUNNING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The titles of the runs being started right now, with when each began (epoch ms).
+    static RUNNING: RefCell<Vec<(String, i64)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn running() -> Vec<String> {
+pub fn running() -> Vec<(String, i64)> {
     RUNNING.with(|running| running.borrow().clone())
 }
 
@@ -19,8 +19,8 @@ pub fn mark_running(title: &str, on: bool) {
     RUNNING.with(|running| {
         let mut running = running.borrow_mut();
         if on {
-            running.push(title.to_owned());
-        } else if let Some(at) = running.iter().position(|t| t == title) {
+            running.push((title.to_owned(), wings_plugin::host::now() as i64));
+        } else if let Some(at) = running.iter().position(|(t, _)| t == title) {
             running.remove(at);
         }
     });
@@ -38,7 +38,7 @@ fn cut(text: &str, max: usize) -> String {
 
 /// A run that is starting wins, then a schedule whose last run failed, then the next run. None, which clears it, when
 /// there is no schedule.
-pub fn dock_status(schedules: &[Schedule], running: &[String], now: i64) -> Value {
+pub fn dock_status(schedules: &[Schedule], running: &[(String, i64)], now: i64) -> Value {
     if schedules.is_empty() {
         return Value::Null;
     }
@@ -46,8 +46,8 @@ pub fn dock_status(schedules: &[Schedule], running: &[String], now: i64) -> Valu
     upcoming.sort_by_key(|(at, _)| *at);
     let failed: Vec<&Schedule> = schedules.iter().filter(|s| s.last_run.as_ref().is_some_and(|run| !run.ok)).collect();
     let mut rows: Vec<Value> = Vec::new();
-    for title in running.iter().take(3) {
-        rows.push(json!({ "label": cut(title, 40), "value": "Running", "tone": "info" }));
+    for (title, since) in running.iter().take(3) {
+        rows.push(json!({ "label": cut(title, 40), "value": "Running", "tone": "info", "working": true, "since": since }));
     }
     for s in &failed {
         rows.push(json!({ "label": cut(&s.title(), 40), "value": "Failed", "tone": "danger" }));
@@ -57,8 +57,8 @@ pub fn dock_status(schedules: &[Schedule], running: &[String], now: i64) -> Valu
     }
     rows.truncate(3);
     let open = json!([{ "id": "open", "label": "Open", "primary": true }]);
-    if let Some(title) = running.first() {
-        return json!({ "value": "Running", "tone": "info", "detail": format!("{} running", cut(title, 60)), "rows": rows, "actions": open });
+    if let Some((title, _)) = running.first() {
+        return json!({ "value": "Running", "tone": "info", "working": true, "detail": format!("{} running", cut(title, 60)), "rows": rows, "actions": open });
     }
     if let Some(s) = failed.first() {
         return json!({ "value": "Failed", "tone": "danger", "detail": format!("{} failed", cut(&s.title(), 60)), "rows": rows, "actions": open });
@@ -114,12 +114,26 @@ mod tests {
         let status = dock_status(&list, &[], now);
         assert_eq!((status["value"].as_str(), status["tone"].as_str()), (Some("Failed"), Some("danger")));
         assert_eq!(status["detail"], "Nightly cleanup failed");
-        let status = dock_status(&list, &["Nightly cleanup".into()], now);
+        let status = dock_status(&list, &[("Nightly cleanup".into(), now - 5000)], now);
         assert_eq!((status["value"].as_str(), status["tone"].as_str()), (Some("Running"), Some("info")));
         assert_eq!(status["detail"], "Nightly cleanup running");
         // A run that went through is not a failure.
         let fine = Run { at: now, pane_id: None, ok: true, error: None };
         assert_eq!(dock_status(&[daily("a", now, Some(fine))], &[], now)["value"], "Next 09:00");
+    }
+
+    #[test]
+    fn the_icon_works_and_the_row_counts_from_the_start_while_a_run_is_starting_and_not_after() {
+        testing::zone(|_| 0);
+        let now = at(2026, 5, 4, 6, 0);
+        let list = [daily("Nightly cleanup", now, None)];
+        let status = dock_status(&list, &[("Nightly cleanup".into(), now - 5000)], now);
+        assert_eq!(status["working"], true);
+        assert_eq!(status["rows"][0]["working"], true);
+        assert_eq!(status["rows"][0]["since"], now - 5000);
+        let idle = dock_status(&list, &[], now);
+        assert_eq!(idle["working"], Value::Null);
+        assert_eq!(idle["rows"][0]["working"], Value::Null);
     }
 
     #[test]

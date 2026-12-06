@@ -225,6 +225,9 @@ fn dock_status(prs: &[DockPr]) -> (Value, Option<Value>) {
         if let Some(tone) = tone {
             row["tone"] = tone.into();
         }
+        if pr.pending > 0 {
+            row["working"] = true.into();
+        }
         row
     };
     let open = prs.len();
@@ -245,6 +248,10 @@ fn dock_status(prs: &[DockPr]) -> (Value, Option<Value>) {
     });
     if let Some(tone) = tone {
         status["tone"] = tone.into();
+    }
+    // Checks are running on a tracked PR now.
+    if prs.iter().any(|pr| pr.pending > 0) {
+        status["working"] = true.into();
     }
     (status, Some(first.args.clone()))
 }
@@ -502,10 +509,22 @@ mod tests {
         assert_eq!(status["tone"], "danger");
         assert_eq!(status["detail"], "#412 has 2 failing checks");
         assert_eq!(status["rows"][0], json!({ "label": "#412 Title 412", "value": "2 failing", "tone": "danger" }));
-        assert_eq!(status["rows"][1], json!({ "label": "#3 Title 3", "value": "Running", "tone": "info" }));
+        assert_eq!(status["rows"][1], json!({ "label": "#3 Title 3", "value": "Running", "tone": "info", "working": true }));
         assert_eq!(status["rows"][2], json!({ "label": "#1 Title 1", "value": "Passing", "tone": "success" }));
         assert_eq!(status["actions"], json!([{ "id": "open", "label": "Open", "primary": true }]));
         assert_eq!(open, Some(json!({ "number": 412 })));
+    }
+
+    #[test]
+    fn the_icon_works_while_checks_run_on_a_tracked_pull_request_and_not_after() {
+        let (running, _) = dock_status(&[pr(1, 2, 0, 0), pr(2, 0, 1, 0), pr(3, 0, 0, 1)]);
+        assert_eq!(running["working"], true);
+        assert_eq!(running["rows"][1]["working"], true);
+        assert_eq!(running["rows"][0]["working"], Value::Null);
+        assert_eq!(running["rows"][2]["working"], Value::Null);
+        for done in [dock_status(&[pr(1, 2, 0, 0), pr(3, 0, 0, 1)]).0, dock_status(&[]).0] {
+            assert_eq!(done["working"], Value::Null);
+        }
     }
 
     #[test]

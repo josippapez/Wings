@@ -66,7 +66,10 @@ pub async fn share_port(input: &Value, context: &Value, ask: impl AsyncFn(u16, O
     if !shares::all().iter().any(|share| share.port == port) {
         denied(ask(port, context["session"]["name"].as_str().map(str::to_owned)).await, port)?;
     }
-    let out = tunnel::run(tunnel::add_args(port, name), tunnel::ADD_MS).await.map_err(|fail| match fail {
+    let coming = crate::main_frame::coming_up(port);
+    let added = tunnel::run(tunnel::add_args(port, name), tunnel::ADD_MS).await;
+    drop(coming);
+    let out = added.map_err(|fail| match fail {
         Fail::Failed(message) if message.contains("timed out") => format!("{message}. The first link makes a tunnel, which can take a few minutes: call share_port again, it carries on."),
         fail => failed(fail, context),
     })?;
