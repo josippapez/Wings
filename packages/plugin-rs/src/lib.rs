@@ -25,6 +25,7 @@ pub mod pages;
 pub mod poll;
 pub mod remote;
 pub mod sessions;
+pub mod session_provider;
 pub mod settings;
 pub mod task;
 pub mod tools;

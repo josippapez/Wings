@@ -13,6 +13,8 @@ use std::{
 
 mod more;
 pub use more::*;
+mod session;
+pub use session::*;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod ffi {

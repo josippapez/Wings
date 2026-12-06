@@ -1,0 +1,89 @@
+//! Session providers: a plugin that declares `contributes.sessionProviders` answers calls and streams frames, and a plugin
+//! with `permissions.sessionChat` (the Session chat) lists the providers, calls them and hears their frames. The host
+//! sorts which plugin may do which and checks a frame's shape; it never reads a frame's contents. A plugin that declares
+//! a provider gets no access to other plugins from it: it can only answer the chat, and the chat is whoever the user
+//! approved for `sessionChat`.
+
+use serde_json::{Value, json};
+use wings_plugins::permissions::{may_use_session_chat, session_provider_ids};
+
+use super::{Access, to_json};
+use crate::page::runtime::Reply;
+
+/// The most JSON a frame may hold: 4 MiB, over a large tool output (a build log, a file) and well under the 16 MiB a call's
+/// arguments may take, which a frame that is behind the chat is held in memory for (`MAX_BROADCAST_BYTES_BEHIND`).
+pub(super) const FRAME_MAX: usize = 4 * 1024 * 1024;
+
+fn require_chat(access: &Access) -> Result<(), String> {
+    if may_use_session_chat(&access.plugin) {
+        Ok(())
+    } else {
+        Err(format!("{} may not use session providers", access.plugin.manifest.id))
+    }
+}
+
+/// `providers`: the session providers installed, for the chat.
+pub(super) fn providers(access: &Access) -> Result<String, String> {
+    require_chat(access)?;
+    to_json(&access.env.session_providers())
+}
+
+/// `callProvider`: a provider's `method` with `params`, for the chat.
+pub(super) fn call_provider(access: &Access, params: &Value, reply: Reply) -> Result<(), String> {
+    require_chat(access)?;
+    let provider = params.get("provider").and_then(Value::as_str).unwrap_or_default();
+    let well_formed = provider.split_once('/').is_some_and(|(plugin, id)| !plugin.is_empty() && !id.is_empty() && !id.contains('/'));
+    if !well_formed {
+        return Err(r#"callProvider takes a provider like "claude-code/claude""#.into());
+    }
+    let method = params.get("method").and_then(Value::as_str).unwrap_or_default();
+    if method.is_empty() || method.len() > 64 || !method.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+        return Err("callProvider takes a method of up to 64 lowercase letters, digits and _".into());
+    }
+    let arguments = match params.get("params") {
+        Some(arguments @ Value::Object(_)) => arguments.clone(),
+        None | Some(Value::Null) => json!({}),
+        Some(_) => return Err("callProvider takes params as an object".into()),
+    };
+    access.env.call_provider(provider, method, arguments, reply);
+    Ok(())
+}
+
+/// `sendFrame`: a frame the plugin streams as one of its providers, for the chat. It must be a JSON object with a `session`
+/// and a `type`, both non-empty strings, in at most `FRAME_MAX` bytes. `provider` names which, and may be left out by a
+/// plugin that declares one.
+pub(super) fn send_frame(access: &Access, params: &Value) -> Result<String, String> {
+    let id = &access.plugin.manifest.id;
+    let declared: Vec<&str> = session_provider_ids(&access.plugin).collect();
+    let provider = match (params.get("provider").and_then(Value::as_str), declared.as_slice()) {
+        (_, []) => return Err(format!("{id} declares no session providers. Add contributes.sessionProviders to its manifest")),
+        (None, [only]) => *only,
+        (None, _) => return Err(format!("{id} declares several session providers: say which one streams the frame")),
+        (Some(asked), _) => *declared.iter().find(|declared| **declared == asked).ok_or_else(|| format!("{id} has no session provider {asked}"))?,
+    };
+    let frame = params.get("frame").unwrap_or(&Value::Null);
+    let text_field = |name: &str| frame.get(name).and_then(Value::as_str).is_some_and(|text| !text.is_empty());
+    if !frame.is_object() {
+        return Err("A frame is a JSON object".into());
+    }
+    if !text_field("session") || !text_field("type") {
+        return Err("A frame needs a session and a type, both text".into());
+    }
+    let text = frame.to_string();
+    if text.len() > FRAME_MAX {
+        return Err(format!("A frame is up to {} MB of JSON", FRAME_MAX >> 20));
+    }
+    access.env.send_frame(id, provider, &text)?;
+    Ok("null".into())
+}
+
+/// What a provider's `providerDone` says: its `error` message, or its `result`.
+pub(super) fn answer(params: &Value) -> Result<String, String> {
+    match params.get("error").and_then(Value::as_str) {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(params.get("result").unwrap_or(&Value::Null).to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

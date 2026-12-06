@@ -23,6 +23,8 @@ pub(crate) struct Placed {
     pub bounds: Bounds<Pixels>,
     pub clip: Bounds<Pixels>,
     pub color: u32,
+    /// How faded it is, with the pane it is in (`slots::clip`): 1 at full.
+    pub opacity: f32,
     pub scale: f32,
     pub still: bool,
 }

@@ -287,5 +287,6 @@ mod tests {
             eprintln!("[measure] {:?}: {:.3} ms commit to done per step (median of 90, 1000x760)", preset, median(preset, (1000, 760), 1.0));
         }
         eprintln!("[measure] Dither as cells: {:.3} ms commit to done per step (median of 90, 250x190, one pixel a cell)", median(Preset::Dither, (250, 190), 1.0));
+        eprintln!("[measure] EmberPixels as cells: {:.3} ms commit to done per step (median of 90, 250x190, one pixel a cell)", median(Preset::EmberPixels, (250, 190), 1.0));
     }
 }

@@ -125,6 +125,27 @@ thread_local! {
     static PLACED: RefCell<HashMap<SharedString, gpui::Bounds<Pixels>>> = RefCell::default();
     /// What clipped each slot when it was last laid out, by name.
     static MASKED: RefCell<HashMap<SharedString, gpui::Bounds<Pixels>>> = RefCell::default();
+    /// How faded each slot was when it was last laid out, by name.
+    static FADED: RefCell<HashMap<SharedString, f32>> = RefCell::default();
+}
+
+/// How faded the slot `name` was when its layer last laid it out.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn faded(name: &str) -> Option<f32> {
+    FADED.with_borrow(|faded| faded.get(name).copied())
+}
+
+/// The names of the slots laid out so far.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn names() -> Vec<SharedString> {
+    MASKED.with_borrow(|masked| masked.keys().cloned().collect())
+}
+
+/// Forgets what was laid out, so a test sees only what is laid out next.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn forget_laid() {
+    MASKED.with_borrow_mut(HashMap::clear);
+    FADED.with_borrow_mut(HashMap::clear);
 }
 
 /// What clipped the slot `name` when its layer last laid it out, in the window.
@@ -257,8 +278,15 @@ fn lay_out(id: WindowId, kind: Kind, window: &mut Window, cx: &mut App) -> (Dura
                 slot.mask = mask_of(draw.escapes(), slot.mask, window);
             }
             #[cfg(all(test, feature = "test-support"))]
-            MASKED.with_borrow_mut(|masked| masked.insert(name.clone(), slot.mask.bounds));
+            {
+                MASKED.with_borrow_mut(|masked| masked.insert(name.clone(), slot.mask.bounds));
+                FADED.with_borrow_mut(|faded| faded.insert(name.clone(), slot.opacity));
+            }
             let mut element = draw.draw(now, &style, window, cx);
+            // As faded as the pane it is in, which the page fades itself (`slots::clip`).
+            if slot.opacity < 1.0 {
+                element = div().size_full().opacity(slot.opacity).child(element).into_any_element();
+            }
             // Words with no room for one line wrapped in the view, which keeps their room, so they wrap here too: on one
             // line they ran past it, over what is beside them.
             let wraps = slot.bounds.size.height > style.line_height_in_pixels(window.rem_size()) * 1.5;
@@ -310,6 +338,7 @@ fn paint(id: WindowId, kind: Kind, now: Duration, laid: Vec<Laid>, window: &mut 
                     bounds: slot.bounds,
                     clip: slot.mask.bounds,
                     color: theme::palette().working,
+                    opacity: slot.opacity,
                     scale,
                     still,
                 };

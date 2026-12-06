@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.187 · 2026-12-06
+
+- **Five more chat backgrounds**: Sunrise, a warm glow rising from below the composer. Low mist, smoke along the bottom only. Marble, thin veins like polished stone. Terraces, contour steps filled a shade deeper each. Ember pixels, Ember haze's glows in big dithered pixels. Muted text keeps 4.5:1 contrast on each, in Light and Dark.
+- **Spinners and times stay inside a closing pane**: they fade and clip with the pane as it slides in and out, instead of hanging where it was and spilling past its edge.
+- **The prompt rail no longer jiggles** while a side pane opens or closes.
+- **Drawings in more than one colour**: a plugin's `Svg` can give each shape its own tone.
+- **Session providers**: a plugin can offer coding-agent sessions to a chat plugin you approve, through a new `wings.session.v1` contract. Nothing uses it yet.
+- **Claude chat 0.91.0**: the account button shows this chat, the next 5 hours and the week as three rings, each in its bar's colour. Live shows only the calls that change or run something, and leaves out reads, searches and listings unless they fail. The background setting adds the five new looks.
+
 ## 0.2.186 · 2026-12-06
 
 - **New chat backgrounds**: four shader backgrounds replace the pixel patterns and the old gradients. Ember haze is a warm glow in two corners, Ink current is slow smoke, Contour drift is hairline contour lines with a wandering light, and Dither dusk is a big-pixel dither. Muted text keeps 4.5:1 contrast on every one, in Light and Dark. A page that names an old background gets Dither dusk for a pixel pattern and Ember haze for a gradient.

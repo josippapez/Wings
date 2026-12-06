@@ -91,6 +91,13 @@ pub enum Message {
     PluginEvent,
     /// The JSON `{ sectionId, sort }` of a sort picked in a project section's menu, for `onSectionSort`.
     SectionSort,
+    /// The JSON list of the session providers installed, for `onProviders`.
+    Providers,
+    /// A session provider's call of this plugin: `id` names it for `Link::call("providerDone")`, the text is the JSON of
+    /// `{ provider, method, params }`.
+    ProviderCall,
+    /// A frame a session provider streamed, `{ provider, frame }`, for `onProviderFrame`.
+    ProviderFrame,
     /// JSON from another frame of the plugin, for `onBroadcast`.
     Broadcast,
     /// The JSON list of panes, for `onPanes`.
@@ -138,6 +145,9 @@ impl Message {
             Message::Comment => "comment",
             Message::PluginEvent => "pluginEvent",
             Message::SectionSort => "sectionSort",
+            Message::Providers => "providers",
+            Message::ProviderCall => "providerCall",
+            Message::ProviderFrame => "providerFrame",
             Message::Broadcast => "broadcast",
             Message::Panes => "panes",
             Message::Transcript => "transcript",
@@ -410,6 +420,16 @@ impl Inbox {
             text: json,
         };
         self.queue.hand(command, true)
+    }
+
+    /// `send` for a message that must not be lost or overtaken, like a session provider's frames: when the frame's queue
+    /// is full it waits on a thread for room, after what waited before it, as a broadcast does (`deliver`), so it
+    /// is dropped (`Full`) only past `MAX_BROADCASTS_BEHIND` messages or `MAX_BROADCAST_BYTES_BEHIND` bytes waiting.
+    pub fn send_in_order(&self, message: Message, id: u32, text: String) -> Delivery {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Delivery::Stopped;
+        }
+        self.queue.hand(Command::Deliver { message, id, text }, true)
     }
 
     /// Tells the frame `message`, with the text its listeners parse. Never waits.

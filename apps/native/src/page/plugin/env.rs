@@ -11,7 +11,10 @@ use std::{
 };
 
 use serde::Serialize;
-use wings_plugins::{manifest::Plugin, permissions::may_hear_event};
+use wings_plugins::{
+    manifest::Plugin,
+    permissions::{may_hear_event, may_use_session_chat},
+};
 use wings_spaces::{
     claude_accounts::{AccountPick, Accounts},
     spaces::{Space, WorktreeSetup},
@@ -120,14 +123,20 @@ struct Target {
     host: Weak<PluginHost>,
 }
 
-/// The plugins an app runs, for the calls between them. It holds no plugin alive.
+/// How long a session provider has to answer a call before the caller is told it didn't.
+pub const PROVIDER_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The plugins an app runs, for the calls between them. It holds no plugin alive. The second field is the provider call
+/// timeout in milliseconds, 0 for `PROVIDER_CALL_TIMEOUT` (tests set a short one).
 #[derive(Default)]
-pub struct Running(Mutex<HashMap<String, Target>>);
+pub struct Running(Mutex<HashMap<String, Target>>, std::sync::atomic::AtomicU64);
 
 impl Running {
     /// Makes `host` the plugin `plugin` is run by, `builtin` if it is one of Wings' own.
     pub fn add(&self, plugin: &Plugin, builtin: bool, host: &Arc<PluginHost>) {
-        self.0.lock().unwrap().insert(
+        let mut running = self.0.lock().unwrap();
+        let before = provider_list(&running);
+        running.insert(
             plugin.manifest.id.clone(),
             Target {
                 plugin: plugin.clone(),
@@ -142,11 +151,72 @@ impl Running {
                 host: Arc::downgrade(host),
             },
         );
+        tell_providers(&running, &before);
     }
 
     /// The plugin stopped: other plugins' calls to it fail as for one that never ran.
     pub fn remove(&self, plugin: &str) {
-        self.0.lock().unwrap().remove(plugin);
+        let mut running = self.0.lock().unwrap();
+        let before = provider_list(&running);
+        running.remove(plugin);
+        tell_providers(&running, &before);
+    }
+
+    /// The session providers of the running plugins, each `{ provider: "<plugin>/<id>", plugin, id, name, icon? }`, in
+    /// the order of their plugins' ids.
+    pub fn session_providers(&self) -> Vec<serde_json::Value> {
+        provider_list(&self.0.lock().unwrap())
+    }
+
+    /// Hands the call `method` to the main of the session provider `provider` (`<plugin>/<id>`), or answers `reply` with
+    /// why it can't. The host has checked the caller may.
+    pub fn call_provider(&self, provider: &str, method: &str, params: serde_json::Value, reply: crate::page::runtime::Reply) {
+        let found = {
+            let running = self.0.lock().unwrap();
+            provider.split_once('/').and_then(|(plugin, id)| {
+                let target = running.get(plugin)?;
+                let declared = target.plugin.manifest.contributes.session_providers.iter().any(|p| p.id == id);
+                declared.then(|| (id.to_owned(), target.host.upgrade()))
+            })
+        };
+        match found {
+            Some((id, Some(host))) => {
+                let timeout = match self.1.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => PROVIDER_CALL_TIMEOUT,
+                    ms => std::time::Duration::from_millis(ms),
+                };
+                host.run_provider_call(&id, method, params, timeout, reply)
+            }
+            _ => reply.err(format!("There is no session provider {provider}. Its plugin may be turned off or not installed.")),
+        }
+    }
+
+    /// A shorter provider call timeout, for tests.
+    #[cfg(test)]
+    pub(crate) fn set_provider_timeout(&self, timeout: std::time::Duration) {
+        self.1.store(timeout.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Hands `frame` (the JSON text of a checked frame) the plugin `from` streamed as its provider `provider` to the main of
+    /// every running plugin that may act as the Session chat, in order, tagged with `<from>/<provider>`. Only a plugin that
+    /// declares `provider` sends. Fails when a consumer is too far behind to take it.
+    pub fn send_frame(&self, from: &str, provider: &str, frame: &str) -> Result<(), String> {
+        let running = self.0.lock().unwrap();
+        let declared = running.get(from).is_some_and(|sender| sender.plugin.manifest.contributes.session_providers.iter().any(|p| p.id == provider));
+        if !declared {
+            return Err(format!("{from} has no session provider {provider}"));
+        }
+        let tag = serde_json::Value::String(format!("{from}/{provider}"));
+        let text = format!(r#"{{"provider":{tag},"frame":{frame}}}"#);
+        let mut behind = false;
+        for target in running.values() {
+            if may_use_session_chat(&target.plugin)
+                && let Some(host) = target.host.upgrade()
+            {
+                behind |= !host.hear_frame(&text);
+            }
+        }
+        if behind { Err("The chat is too far behind to take this frame. Ask it to read the session again".into()) } else { Ok(()) }
     }
 
     /// Whether the plugin is one of Wings' own, or `None` when it doesn't run here.
@@ -323,6 +393,44 @@ impl Running {
     }
 }
 
+/// The session providers the running plugins declare.
+fn provider_list(running: &HashMap<String, Target>) -> Vec<serde_json::Value> {
+    let mut ids: Vec<&String> = running.keys().collect();
+    ids.sort();
+    ids.into_iter()
+        .flat_map(|plugin| {
+            running[plugin].plugin.manifest.contributes.session_providers.iter().map(move |provider| {
+                let mut listed = serde_json::json!({
+                    "provider": format!("{plugin}/{}", provider.id),
+                    "plugin": plugin,
+                    "id": provider.id,
+                    "name": provider.name,
+                });
+                if !provider.icon.is_empty() {
+                    listed["icon"] = provider.icon.clone().into();
+                }
+                listed
+            })
+        })
+        .collect()
+}
+
+/// Tells the main of every plugin that may act as the Session chat the new provider list, if it isn't `before`.
+fn tell_providers(running: &HashMap<String, Target>, before: &[serde_json::Value]) {
+    let now = provider_list(running);
+    if now == before {
+        return;
+    }
+    let text = serde_json::Value::Array(now).to_string();
+    for target in running.values() {
+        if may_use_session_chat(&target.plugin)
+            && let Some(host) = target.host.upgrade()
+        {
+            host.hear_providers(&text);
+        }
+    }
+}
+
 /// One program listening for TCP connections that `localhost` reaches, as `wings.ports` lists them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -439,6 +547,20 @@ pub trait Env: Send + Sync + 'static {
     /// Runs the tool of another running plugin, and answers `reply` with `{ text, isError }`, now or later.
     fn call_tool(&self, call: ToolCall, reply: crate::page::runtime::Reply) {
         reply.err(format!("{} is turned off or not installed", call.target));
+    }
+    /// The session providers of the running plugins (`Running::session_providers`). The host has checked the plugin may.
+    fn session_providers(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    /// Calls the session provider `provider`'s `method` and answers `reply` with its JSON, now or later. The host has
+    /// checked the plugin may and that the names are well formed.
+    fn call_provider(&self, provider: &str, _method: &str, _params: serde_json::Value, reply: crate::page::runtime::Reply) {
+        reply.err(format!("There is no session provider {provider}"));
+    }
+    /// Streams `frame`, the JSON text of a checked frame, as the plugin `from`'s session provider `provider`
+    /// (`Running::send_frame`). The host has checked `from` declares it.
+    fn send_frame(&self, _from: &str, _provider: &str, _frame: &str) -> Result<(), String> {
+        Ok(())
     }
     /// Makes a git worktree of the project in folder `project`, on a new `branch` from `base` or the repo's default
     /// branch, and lists it under that project. The host has checked the plugin may.

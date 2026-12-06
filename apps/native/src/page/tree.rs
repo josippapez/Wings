@@ -249,7 +249,7 @@ pub struct Page {
 /// A page's `backdrop`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Backdrop {
-    /// `"gradient:<preset>"`: a slow shader in the page's colours, `ember`, `ink`, `contour` or `dither` (`gradients`).
+    /// `"gradient:<preset>"`: a slow shader in the page's colours, `ember`, `ink`, `contour`, `dither`, `sunrise`, `low-mist`, `marble`, `terraces` or `ember-pixels` (`gradients`).
     Gradient(crate::gradients::Preset),
 }
 

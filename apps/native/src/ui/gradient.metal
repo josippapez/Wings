@@ -1,4 +1,5 @@
-// The shader backdrops (`gradients.rs`): Ember haze, Ink current, Contour drift and Dither dusk, drawn straight into the
+// The shader backdrops (`gradients.rs`): Ember haze, Ink current, Contour drift, Dither dusk and Sunrise, Low mist, Marble,
+// Terraces and Ember pixels, drawn straight into the
 // two planes of a 4:2:0 YCbCr frame (luma, then chroma at half size), which GPUI draws as a surface, or as one BGRA
 // picture into a layer under the window (`gradient_rgb`). Wings' own code: a port, with the same maths and constants, of
 // the fragment shaders approved on the design canvas (WebGL2, `gl_FragCoord` counting up from the bottom left, which
@@ -21,7 +22,7 @@ struct Gradient {
   float time;
   float time_before;
   float fade;
-  // 0 Ember, 1 Ink, 2 Contour, 3 Dither.
+  // 0 Ember, 1 Ink, 2 Contour, 3 Dither, 4 Sunrise, 5 Low mist, 6 Marble, 7 Terraces, 8 Ember pixels.
   float shape;
   // 1 on a dark page, 0 on a light one.
   float dark;
@@ -30,6 +31,8 @@ struct Gradient {
   float cell;
   // How round the corners of what holds it are, in the frame's pixels.
   float corner;
+  // The look's third accent.
+  float4 ink3;
 };
 
 struct Vertex {
@@ -158,6 +161,89 @@ float3 dither(float2 fc, float t_s, constant Gradient &g) {
   return q < 0.25 ? g.ground.rgb : (q < 0.75 ? g.ink1.rgb : g.ink2.rgb);
 }
 
+// Sunrise: one wide warm glow rising from below the composer, breathing slowly.
+float3 sunrise(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y;
+  float ar = g.size.x / g.size.y;
+  float t = t_s * 0.04;
+  float w = (fbm(p * 1.4 + float2(t * 0.7, -t)) - 0.5) * 0.4;
+  float2 c = float2(ar * 0.5 + 0.15 * sin(t * 0.9), -0.28 + 0.04 * sin(t * 1.7));
+  float d = length((p - c) * float2(0.75, 1.0)) + w;
+  float v = exp(-d * d * 2.0) * (0.88 + 0.12 * sin(t * 2.3));
+  float s = g.dark > 0.5 ? 1.0 : 0.7;
+  float3 tint = mix(g.ink2.rgb, g.ink1.rgb, smoothstep(0.25, 1.0, v));
+  float3 c3 = mix(g.ground.rgb, tint, v * g.intensity * 0.32 * s);
+  c3 += grain(fc, t_s) * (g.dark > 0.5 ? 0.02 : 0.012);
+  return c3;
+}
+
+// Low mist: Ink current's smoke, kept along the bottom and cleared above.
+float3 low_mist(float2 fc, float t_s, constant Gradient &g) {
+  float2 uv = fc / g.size;
+  float2 p = fc / g.size.y * 1.5;
+  float t = t_s * 0.022;
+  float2 q = float2(fbm(p + float2(t, 0.0)), fbm(p + float2(5.2, 1.3) - t));
+  float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + t * 0.7), fbm(p + 3.5 * q + float2(8.3, 2.8) - t * 0.6));
+  float f = fbm(p + 3.0 * r);
+  // GLSL's smoothstep(.62, 0., x): the mirror of smoothstep(0, .62, x).
+  float m = 1.0 - smoothstep(0.0, 0.62, uv.y + 0.12 * (q.x - 0.5));
+  float s = g.dark > 0.5 ? 1.0 : 0.85;
+  float3 c = mix(g.ground.rgb, g.text.rgb, smoothstep(0.3, 0.9, f) * m * g.intensity * 0.12 * s);
+  c = mix(c, g.ink2.rgb, smoothstep(0.15, 0.6, length(r - q)) * m * g.intensity * 0.09 * s);
+  c += grain(fc, t_s) * 0.01;
+  return c;
+}
+
+// Marble: thin veins folding through the ground.
+float3 marble(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y * 1.3;
+  float t = t_s * 0.02;
+  float2 q = float2(fbm(p + float2(0.0, t)), fbm(p + float2(5.2, 1.3) - t));
+  float f = fbm(p + 2.8 * q);
+  float v = abs(sin(f * 16.0 + q.x * 6.0));
+  float vein = 1.0 - smoothstep(0.0, 0.14, v);
+  float s = g.dark > 0.5 ? 1.0 : 0.9;
+  float3 c = mix(g.ground.rgb, g.text.rgb, vein * g.intensity * 0.055 * s);
+  c = mix(c, g.ink2.rgb, vein * smoothstep(0.5, 0.8, f) * g.intensity * 0.06 * s);
+  c += grain(fc, t_s) * 0.008;
+  return c;
+}
+
+// Terraces: contour steps, each filled a shade deeper, with a hairline between them.
+float3 terraces(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y;
+  float t = t_s * 0.02;
+  float h = fbm3(p * 0.9 + float2(t, -t * 0.6));
+  float k = h * 10.0;
+  float fk = fract(k);
+  float d0 = min(fk, 1.0 - fk);
+  float w = fwidth(k);
+  float line = 1.0 - smoothstep(w * 0.35, w * 1.25, d0);
+  float band = floor(k) / 10.0;
+  float3 c = mix(g.ground.rgb, g.text.rgb, band * g.intensity * (g.dark > 0.5 ? 0.2 : 0.16));
+  c = mix(c, g.ink1.rgb, line * g.intensity * (g.dark > 0.5 ? 0.06 : 0.07));
+  c += grain(fc, t_s) * (g.dark > 0.5 ? 0.01 : 0.006);
+  return c;
+}
+
+// Ember pixels: Ember haze's two glows in big dithered pixels, four shades.
+float3 ember_pixels(float2 fc, float t_s, constant Gradient &g) {
+  float2 cell = floor(fc / g.cell);
+  float2 p = cell * g.cell / g.size.y;
+  float ar = g.size.x / g.size.y;
+  float t = t_s * 0.045;
+  float w = (fbm(p * 1.7 + float2(t, -t)) - 0.5) * 0.5;
+  float2 a = float2(0.1 + 0.1 * sin(t * 1.3), 0.02 + 0.08 * cos(t * 1.1));
+  float2 b = float2(ar - 0.1 + 0.08 * cos(t * 0.8), 1.0 + 0.06 * sin(t * 1.2));
+  float da = length(p - a) + w;
+  float db = length(p - b) + w * 0.8;
+  float v = clamp((exp(-da * da * 2.4) + 0.6 * exp(-db * db * 4.0)) * g.intensity, 0.0, 1.0);
+  int ix = int(glmod(cell.x, 4.0)) + int(glmod(cell.y, 4.0)) * 4;
+  float th = (BM[ix] + 0.5) / 16.0;
+  float q = clamp(floor(v * 3.0 + th), 0.0, 3.0);
+  return q < 0.5 ? g.ground.rgb : (q < 1.5 ? g.ink1.rgb : (q < 2.5 ? g.ink2.rgb : g.ink3.rgb));
+}
+
 float3 look(float2 fc, float t, constant Gradient &g) {
   if (g.shape < 0.5) {
     return ember(fc, t, g);
@@ -165,8 +251,18 @@ float3 look(float2 fc, float t, constant Gradient &g) {
     return ink(fc, t, g);
   } else if (g.shape < 2.5) {
     return contour(fc, t, g);
+  } else if (g.shape < 3.5) {
+    return dither(fc, t, g);
+  } else if (g.shape < 4.5) {
+    return sunrise(fc, t, g);
+  } else if (g.shape < 5.5) {
+    return low_mist(fc, t, g);
+  } else if (g.shape < 6.5) {
+    return marble(fc, t, g);
+  } else if (g.shape < 7.5) {
+    return terraces(fc, t, g);
   }
-  return dither(fc, t, g);
+  return ember_pixels(fc, t, g);
 }
 
 float3 to_linear(float3 c) {

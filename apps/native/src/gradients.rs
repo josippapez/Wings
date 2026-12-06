@@ -1,5 +1,6 @@
 //! The shader backdrops a page can ask for behind it (`backdrop: "gradient:<preset>"` on its `Page`): Ember haze, Ink
-//! current, Contour drift and Dither dusk, which a Metal shader of Wings' own draws (`ui/gradient.metal`), slow and in the
+//! current, Contour drift, Dither dusk and five more of their families, which a Metal shader of Wings' own draws
+//! (`ui/gradient.metal`), slow and in the
 //! page's own colours. Here are the presets, the values each frame hands the shader and the bounds that keep the page's
 //! muted text readable on every pixel of them.
 //!
@@ -14,16 +15,26 @@ pub enum Preset {
     Ink,
     Contour,
     Dither,
+    /// Ember haze's glows low and wide, rising from below the composer.
+    Sunrise,
+    /// Ink current's smoke kept along the bottom of the page.
+    LowMist,
+    /// Thin veins folding through the ground.
+    Marble,
+    /// Contour drift's steps each filled a shade deeper.
+    Terraces,
+    /// Ember haze's two glows in big dithered pixels, four shades.
+    EmberPixels,
 }
 
-/// What a preset looks like: its accents on a dark page and on a light one, as 0xRRGGBB. The ground and the text colour
+/// What a preset looks like: its three accents on a dark page and on a light one, as 0xRRGGBB (0 where a look uses fewer). The ground and the text colour
 /// are the page's own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub name: &'static str,
     pub label: &'static str,
-    pub dark: [u32; 2],
-    pub light: [u32; 2],
+    pub dark: [u32; 3],
+    pub light: [u32; 3],
 }
 
 /// The names `gradient:<name>` had before the shader backdrops: each one draws Ember haze now, so a saved choice or
@@ -32,7 +43,22 @@ pub const RETIRED_GRADIENTS: [&str; 11] =
     ["halo", "pensive", "mint", "interstella", "nighty-night", "topo", "flow", "grid", "dots", "silk", "cells"];
 
 impl Preset {
-    pub const ALL: [Preset; 4] = [Preset::Ember, Preset::Ink, Preset::Contour, Preset::Dither];
+    pub const ALL: [Preset; 9] = [
+        Preset::Ember,
+        Preset::Ink,
+        Preset::Contour,
+        Preset::Dither,
+        Preset::Sunrise,
+        Preset::LowMist,
+        Preset::Marble,
+        Preset::Terraces,
+        Preset::EmberPixels,
+    ];
+
+    /// Whether the look is drawn as a grid of big pixels (a dither), which must stay sharp.
+    pub fn is_grid(self) -> bool {
+        matches!(self, Preset::Dither | Preset::EmberPixels)
+    }
 
     /// The preset a page names, as in `"gradient:ember"` less its `gradient:`.
     pub fn named(name: &str) -> Option<Preset> {
@@ -44,16 +70,37 @@ impl Preset {
             Preset::Ember => Look {
                 name: "ember",
                 label: "Ember haze",
-                dark: [0xd97757, 0xb8566e],
-                light: [0xe08a64, 0xd58aa0],
+                dark: [0xd97757, 0xb8566e, 0],
+                light: [0xe08a64, 0xd58aa0, 0],
             },
-            Preset::Ink => Look { name: "ink", label: "Ink current", dark: [0, 0x9cc0ff], light: [0, 0x2f7ae5] },
-            Preset::Contour => Look { name: "contour", label: "Contour drift", dark: [0xd97757, 0], light: [0xc96442, 0] },
+            Preset::Ink => Look { name: "ink", label: "Ink current", dark: [0, 0x9cc0ff, 0], light: [0, 0x2f7ae5, 0] },
+            Preset::Contour => {
+                Look { name: "contour", label: "Contour drift", dark: [0xd97757, 0, 0], light: [0xc96442, 0, 0] }
+            }
             Preset::Dither => Look {
                 name: "dither",
                 label: "Dither dusk",
-                dark: [0x1f1b25, 0x2a1f22],
-                light: [0xeeedf2, 0xf3e9e3],
+                dark: [0x1f1b25, 0x2a1f22, 0],
+                light: [0xeeedf2, 0xf3e9e3, 0],
+            },
+            Preset::Sunrise => Look {
+                name: "sunrise",
+                label: "Sunrise",
+                dark: [0xe08a5e, 0x9c4f6a, 0],
+                light: [0xeaa07a, 0xe2a7b8, 0],
+            },
+            Preset::LowMist => {
+                Look { name: "low-mist", label: "Low mist", dark: [0, 0x9cc0ff, 0], light: [0, 0x2f7ae5, 0] }
+            }
+            Preset::Marble => Look { name: "marble", label: "Marble", dark: [0, 0x9cc0ff, 0], light: [0, 0x2f7ae5, 0] },
+            Preset::Terraces => {
+                Look { name: "terraces", label: "Terraces", dark: [0xd97757, 0, 0], light: [0xc96442, 0, 0] }
+            }
+            Preset::EmberPixels => Look {
+                name: "ember-pixels",
+                label: "Ember pixels",
+                dark: [0x231a1f, 0x30211f, 0x3f2822],
+                light: [0xf3ece9, 0xf0e2da, 0xebd5c9],
             },
         }
     }
@@ -76,7 +123,7 @@ pub const CONTRAST: f32 = 4.8;
 /// The side of a dither cell in points.
 pub const DITHER_CELL: f32 = 4.0;
 
-/// What a frame hands the shader, laid out as `Gradient` in `gradient.metal` (128 bytes).
+/// What a frame hands the shader, laid out as `Gradient` in `gradient.metal` (144 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Uniforms {
@@ -95,7 +142,7 @@ pub struct Uniforms {
     pub time: f32,
     pub time_before: f32,
     pub fade: f32,
-    /// 0 Ember, 1 Ink, 2 Contour, 3 Dither.
+    /// 0 Ember, 1 Ink, 2 Contour, 3 Dither, 4 Sunrise, 5 Low mist, 6 Marble, 7 Terraces, 8 Ember pixels.
     pub shape: f32,
     /// 1 on a dark page, 0 on a light one.
     pub dark: f32,
@@ -104,6 +151,8 @@ pub struct Uniforms {
     pub cell: f32,
     /// How round the corners of what holds it are, in the frame's pixels.
     pub corner: f32,
+    /// The look's third accent (Ember pixels' darkest shade).
+    pub ink3: [f32; 4],
 }
 
 /// WCAG's relative luminance of a 0xRRGGBB colour.
@@ -158,6 +207,7 @@ pub fn uniforms(preset: Preset, palette: &Palette, seconds: f64, size: (u32, u32
     let fade = ((phase - (PERIOD - FADE)) / FADE).clamp(0.0, 1.0);
     Uniforms {
         inks: [four(rgb(accents[0])), four(rgb(accents[1]))],
+        ink3: four(rgb(accents[2])),
         bound: [low, high, luminance(palette.surface), 0.0],
         ground: four(rgb(palette.surface)),
         text: four(rgb(palette.foreground)),
@@ -171,6 +221,11 @@ pub fn uniforms(preset: Preset, palette: &Palette, seconds: f64, size: (u32, u32
             Preset::Ink => 1.0,
             Preset::Contour => 2.0,
             Preset::Dither => 3.0,
+            Preset::Sunrise => 4.0,
+            Preset::LowMist => 5.0,
+            Preset::Marble => 6.0,
+            Preset::Terraces => 7.0,
+            Preset::EmberPixels => 8.0,
         },
         dark: if dark { 1.0 } else { 0.0 },
         intensity: 1.0,
@@ -229,6 +284,15 @@ mod tests {
         }
         assert_eq!(Preset::named("ember"), Some(Preset::Ember));
         assert_eq!(Preset::named("dither"), Some(Preset::Dither));
+        for (name, preset) in [
+            ("sunrise", Preset::Sunrise),
+            ("low-mist", Preset::LowMist),
+            ("marble", Preset::Marble),
+            ("terraces", Preset::Terraces),
+            ("ember-pixels", Preset::EmberPixels),
+        ] {
+            assert_eq!(Preset::named(name), Some(preset), "{name}");
+        }
         assert_eq!(Preset::named("Ember"), None);
         assert_eq!(Preset::named(""), None);
         assert_eq!(Preset::named("aurora"), None);
@@ -240,7 +304,7 @@ mod tests {
 
     #[test]
     fn the_uniforms_are_laid_out_as_the_shader_reads_them() {
-        assert_eq!(std::mem::size_of::<Uniforms>(), 128);
+        assert_eq!(std::mem::size_of::<Uniforms>(), 144);
         let u = uniforms(Preset::Ember, &Palette::app(), 0.0, (500, 380), 6.5, 1.0);
         let base = &u as *const Uniforms as usize;
         let offset = |field: &f32| field as *const f32 as usize - base;
@@ -251,6 +315,7 @@ mod tests {
         assert_eq!(offset(&u.time), 96);
         assert_eq!(offset(&u.shape), 108);
         assert_eq!(offset(&u.corner), 124);
+        assert_eq!(offset(&u.ink3[0]), 128);
     }
 
     #[test]
@@ -312,6 +377,7 @@ mod tests {
         let u = uniforms(preset, palette, 0.0, (2, 2), 0.0, 1.0);
         let (ground, text) = ([u.ground[0], u.ground[1], u.ground[2]], [u.text[0], u.text[1], u.text[2]]);
         let ink = |at: usize| [u.inks[at][0], u.inks[at][1], u.inks[at][2]];
+        let ink3 = [u.ink3[0], u.ink3[1], u.ink3[2]];
         let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
         let dark = u.dark > 0.5;
         let steps = |n: usize| (0..=n).map(move |i| i as f32 / n as f32);
@@ -348,6 +414,48 @@ mod tests {
                 }
             }
             Preset::Dither => pixels.extend([ground, ink(0), ink(1)]),
+            Preset::EmberPixels => pixels.extend([ground, ink(0), ink(1), ink3]),
+            Preset::Sunrise => {
+                let s = if dark { 1.0 } else { 0.7 };
+                let grain = if dark { 0.01 } else { 0.006 };
+                for g in steps(40) {
+                    let tint = mix(ink(1), ink(0), ((g - 0.25) / 0.75).clamp(0.0, 1.0));
+                    let c = mix(ground, tint, g * 0.32 * s);
+                    pixels.push(c.map(|v| v + grain));
+                    pixels.push(c.map(|v| v - grain));
+                }
+            }
+            Preset::LowMist => {
+                let s = if dark { 1.0 } else { 0.85 };
+                for a in steps(20) {
+                    for b in steps(20) {
+                        let c = mix(mix(ground, text, a * 0.12 * s), ink(1), b * 0.09 * s);
+                        pixels.push(c.map(|v| v + 0.005));
+                        pixels.push(c.map(|v| v - 0.005));
+                    }
+                }
+            }
+            Preset::Marble => {
+                let s = if dark { 1.0 } else { 0.9 };
+                for a in steps(20) {
+                    for b in steps(20) {
+                        let c = mix(mix(ground, text, a * 0.055 * s), ink(1), b * a * 0.06 * s);
+                        pixels.push(c.map(|v| v + 0.004));
+                        pixels.push(c.map(|v| v - 0.004));
+                    }
+                }
+            }
+            Preset::Terraces => {
+                let grain = if dark { 0.005 } else { 0.003 };
+                for band in steps(20).map(|b| b * 0.9) {
+                    for line in steps(10) {
+                        let c = mix(ground, text, band * if dark { 0.2 } else { 0.16 });
+                        let c = mix(c, ink(0), line * if dark { 0.06 } else { 0.07 });
+                        pixels.push(c.map(|v| v + grain));
+                        pixels.push(c.map(|v| v - grain));
+                    }
+                }
+            }
         }
         let muted = luminance(palette.muted_foreground);
         pixels

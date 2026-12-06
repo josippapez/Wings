@@ -95,10 +95,13 @@ impl Node {
 
     /// On a `Page`: what the app draws behind the whole page in place of its plain ground. `"gradient:<look>"` is a slow
     /// shader in the page's colours, dark or light with the page: `ember` (a warm glow in two corners), `ink` (warped
-    /// smoke), `contour` (contour lines) or `dither` (a big-pixel ordered dither). It moves only while the window is in
+    /// smoke), `contour` (contour lines), `dither` (a big-pixel ordered dither), `sunrise` (one wide glow rising from below),
+    /// `low-mist` (smoke along the bottom only), `marble` (thin veins), `terraces` (contour steps filled a shade deeper) or
+    /// `ember-pixels` (the two glows in four dithered shades). It moves only while the window is in
     /// front and stands still under Reduce motion. The older `"pixels"`, `"pixels:<pattern>"` and `"gradient:<preset>"`
     /// names still give a look: the pixels are `dither`, the old gradients `ember`. The app draws it where the page fills
-    /// a tab; elsewhere, and in an older Wings, the page keeps its plain ground. Needs Wings 0.2.186.
+    /// a tab; elsewhere, and in an older Wings, the page keeps its plain ground (an older Wings does the same for the five newest
+    /// looks). Needs Wings 0.2.186 for the first four.
     pub fn backdrop(self, kind: &str) -> Self {
         self.prop("backdrop", kind)
     }

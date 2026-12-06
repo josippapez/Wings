@@ -299,7 +299,7 @@ struct Plan {
 
 impl Plan {
     fn of(preset: Preset, width: f32, height: f32, scale: f32, native: bool) -> Plan {
-        if preset != Preset::Dither {
+        if !preset.is_grid() {
             return Plan { size: frame_size(width, height, scale), cell: 1.0, grid: None };
         }
         if native {
@@ -794,9 +794,11 @@ mod tests {
         // In the window's own surface, which GPUI smooths: the device pixels, a cell 4 points of them.
         let in_window = Plan::of(Preset::Dither, 700.0, 760.0, 2.0, false);
         assert_eq!((in_window.size, in_window.cell, in_window.grid), ((1400, 1520), 8.0, None));
+        let pixels = Plan::of(Preset::EmberPixels, 1000.0, 761.0, 2.0, true);
+        assert_eq!((pixels.size, pixels.cell, pixels.grid), ((250, 191), 1.0, Some(4.0)));
         // A look without cells is the smooth half-resolution frame in both.
         for native in [true, false] {
-            for preset in [Preset::Ember, Preset::Ink, Preset::Contour] {
+            for preset in [Preset::Ember, Preset::Ink, Preset::Contour, Preset::Sunrise, Preset::LowMist, Preset::Marble, Preset::Terraces] {
                 let plan = Plan::of(preset, 1000.0, 760.0, 2.0, native);
                 assert_eq!((plan.size, plan.grid), (frame_size(1000.0, 760.0, 2.0), None), "{preset:?}");
             }

@@ -461,11 +461,26 @@ impl PageView {
             .into_any_element(),
             // GPUI draws an svg as a mask in its text colour, which is the drawing's `currentColor`.
             Node::Svg(drawing) => {
-                let image = gpui::svg()
-                    .data(drawing.markup.as_bytes())
-                    .size(px(drawing.size))
-                    .flex_none()
-                    .text_color(rgb(drawing.tone.map_or(theme::palette().foreground, tone_color)));
+                let layer = |markup: &str, tone: Option<tree::Tone>| {
+                    gpui::svg()
+                        .data(markup.as_bytes())
+                        .size(px(drawing.size))
+                        .flex_none()
+                        .text_color(rgb(tone.map_or(theme::palette().foreground, tone_color)))
+                };
+                let layers = drawing.layers();
+                // A layer is one mask in one colour: more than one are drawn on top of each other in a box of the size.
+                let image = match layers.as_slice() {
+                    [(tone, markup)] => layer(markup, tone.or(drawing.tone)).into_any_element(),
+                    _ => div()
+                        .relative()
+                        .flex_none()
+                        .size(px(drawing.size))
+                        .children(layers.iter().map(|(tone, markup)| {
+                            layer(markup, tone.or(drawing.tone)).absolute().top_0().left_0()
+                        }))
+                        .into_any_element(),
+                };
                 match &drawing.label {
                     Some(label) => div()
                         .id(ElementId::NamedInteger("page-svg".into(), drawing.id))
@@ -474,7 +489,7 @@ impl PageView {
                         .flex_none()
                         .child(image)
                         .into_any_element(),
-                    None => image.into_any_element(),
+                    None => image,
                 }
             }
             Node::Image(picture) => self.picture(picture, cx),

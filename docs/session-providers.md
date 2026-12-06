@@ -1,0 +1,103 @@
+# Session provider contract (`wings.session.v1`)
+
+What a session provider plugin answers and streams so the Session chat can draw any coding agent. Wings carries the
+calls and frames between the two plugins (plugins/README.md, Session providers). The Rust SDK builds and reads them with
+`wings_plugin::session_provider`. Every provider runs the user's own CLI or local server, signed in with their account:
+Claude Code as `claude -p` stream-json in the terminal server, OpenCode as its local server (HTTP and an SSE stream,
+Basic auth with its password), Codex as `codex app-server` (JSON-RPC over stdio).
+
+## Frames
+
+Times (`at`, `updated`, `resets_at`, `retry_at`) are ms since 1970.
+
+Every event is one JSON frame: `{ "session": "<id>", "seq": <n>, "turn": "<id>"?, "type": "<type>", ... }`. `seq` rises by
+one per session. Unknown `type`s and unknown item `kind`s are skipped, so a newer provider works with an older chat.
+
+| type | fields |
+|---|---|
+| `session.started` | `folder`, `branch?`, `model`, `mode`, `account?`, `parent?` (a subagent's or fork's source session) |
+| `session.title` | `title`, `chosen` (the person named it, which wins over the agent's) |
+| `session.status` | `state`: `idle` \| `working` \| `waiting_approval` \| `waiting_input` \| `retrying` \| `error`, `detail?`, `retry_at?` |
+| `turn.started` | `turn?` |
+| `item.updated` | `item`: the whole item, below. Sent when it appears and each time it changes. |
+| `item.delta` | `id`, `field` (`text` \| `output` \| `thinking`), `offset`, `chunk` |
+| `request.opened` | `request`: `id`, `kind` (`permission` \| `question` \| `plan` \| `form`), `item?` (the tool call it is about), `title`, `detail?`, `options[]`, `questions[]?` (`{id, header?, text, options[{label, description?}], multiple}`), `feedback` (true: a typed reason can go with the answer) |
+| `request.closed` | `id`, `outcome`: `answered` \| `cancelled` \| `expired`, `option?` |
+| `tasks` | `items[]`: `id`, `text`, `status` (`pending` \| `running` \| `done` \| `cancelled`). The whole list each time. |
+| `usage` | `context?` `{used, window}`, `tokens?` `{last, total}`, `cost?` (USD), `limits[]?` `{label, used (percent, 0 to 100), resets_at}` |
+| `notice` | `level` (`info` \| `warning` \| `error`), `text`, `retry_at?` |
+| `suggestion` | `text?`: what the person might say next |
+| `turn.done` | `status`: `completed` \| `interrupted` \| `failed`, `error?`, `duration_ms`, `usage?` |
+
+An option is `{ id, label, effect, warning? }`, `effect` one of `allow_once`, `allow_session`, `allow_always`, `deny`,
+`deny_and_stop`, `other`. The chat draws the options in the order given and keys its buttons on `effect`.
+
+### Items
+
+Every item: `id`, `kind`, `status` (`pending` \| `running` \| `done` \| `failed` \| `stopped`), `parent?` (the item it
+belongs to, as a subagent's calls), `at` (ms).
+
+| kind | fields |
+|---|---|
+| `user_message` | `text`, `files[]`, `delivery`, `from_elsewhere` (sent from another device or the terminal) |
+| `assistant_message` | `text`, `phase?` (`commentary` \| `answer`) |
+| `reasoning` | `text?`, `summary?`, `tokens?`, `duration_ms?` |
+| `tool` | `name`, `action` (`read` \| `edit` \| `run` \| `search` \| `fetch` \| `web` \| `mcp` \| `other`), `title`, `input` (the provider's JSON), `output?`, `exit_code?`, `summary?` |
+| `file_change` | `changes[]`: `path`, `change` (`add` \| `edit` \| `delete` \| `rename`), `patch`, `added`, `removed` |
+| `plan` | `markdown` (a proposed plan; approving it is a `plan` request) |
+| `subagent` | `name`, `session` (its own session id), `summary?` |
+| `compaction` | `summary?` |
+
+## Calls
+
+The chat calls these through Wings. Each answers JSON or fails with a message the chat shows.
+
+| call | in | out |
+|---|---|---|
+| `describe` | | `id`, `name`, `icon`, `version`, `capabilities` (below) |
+| `accounts` | | `[{id, label, email?, plan?}]` |
+| `sign_in` | `account?` | starts it in a terminal or the browser |
+| `list_sessions` | `folder?`, `search?`, `cursor?`, `limit` | `{sessions: [{id, title, folder, updated, parent?}], cursor?}` |
+| `read_transcript` | `session`, `cursor?` | `{frames: [...], cursor?}`: the same frames as the stream, final values only |
+| `snapshot` | `session` | the session's items, status, tasks and open requests now, and the `seq` they stand at |
+| `start` | `folder`, `model?`, `effort?`, `mode?`, `account?`, `text?`, `files?` | `{session}` |
+| `resume` | `session` | `{session}` |
+| `fork` | `session`, `before?` (an item id) | `{session}` |
+| `send` | `session`, `text`, `files[]` (paths), `delivery` | `{item}` (the user message's item id), once the message is accepted, not when the turn ends |
+| `interrupt` | `session` | |
+| `answer` | `session`, `request`, `option`, `feedback?`, `values?` (a question's or form's answers) | |
+| `models` | `account?` | `[{id, label, efforts[], default_effort?, default}]` |
+| `modes` | | `[{id, label, description?}]` (Claude's Ask first, Plan, Auto; OpenCode's agents; Codex's approval policies) |
+| `set` | `session`, `model?`, `effort?`, `mode?` | |
+| `commands` | `session?` | `[{name, description?, hint?}]` |
+| `usage` | `session` | the `usage` frame's fields |
+| `diff` | `session`, `turn?` | `[{path, change, patch, added, removed}]` |
+
+`capabilities`: `fork`, `steer`, `resume`, `compact`, `revert`, `questions`, `plans`, `edit_before_allow`, `limits`,
+`cost`, `transcript`, `streams_tool_output`, `turn_ids` (`strong` \| `weak` \| `none`). The chat leaves out what a provider
+lacks instead of naming providers.
+
+## Where a provider adds its own
+
+Header chips (Claude Code's Remote Control), composer chips (fast mode), side panel sections (Claude limits, OpenCode
+cost), a card for a tool the chat doesn't know, and its settings page. These are page nodes the provider sends, as
+plugins already do, in a later version of the contract.
+
+## How each provider fills it
+
+| | Claude Code | OpenCode | Codex |
+|---|---|---|---|
+| run | `claude -p --output-format stream-json` in the terminal server | local server, `GET /api/event` SSE, Basic auth | `codex app-server`, JSON-RPC over stdio |
+| items | assistant and user messages, tool_use and tool_result, stream_event deltas | message parts: text, reasoning, tool states; `session.text.delta` | `item/started`, `item/completed`, `item/*/delta` |
+| requests | can_use_tool with rule suggestions; AskUserQuestion; ExitPlanMode | `permission.asked` (once, always, reject); `form.created` | `item/*/requestApproval` (accept, accept for session, decline, cancel); `requestUserInput`; MCP elicitation |
+| tasks | TodoWrite | the todo tool | `turn/plan/updated` |
+| turn ids | none | none (steps, idle markers) | `turnId` |
+| sessions | transcripts under `~/.claude/projects` | `GET /api/session`, fork | `thread/list`, `thread/resume`, `thread/fork` |
+| usage | context, rate limit windows | cost and tokens per step | tokens, context window, rate limits |
+
+## Not settled
+
+- Whether the chat or the provider keeps "allow for this session" when the agent can't (OpenCode has no session grant;
+  T3 writes session rules and answers once).
+- Pending requests across a Wings restart: none of the three keeps them, so the chat shows them as expired.
+- Provider-drawn chips and sections: left for a later version.

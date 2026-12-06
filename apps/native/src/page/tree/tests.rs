@@ -891,6 +891,88 @@ fn an_svg_is_drawn_from_markup_the_app_writes_from_its_checked_shapes() {
 }
 
 #[test]
+fn an_svg_with_no_shape_tone_is_one_layer_written_as_before() {
+    let drawing = svg(json!({
+        "viewBox":"0 0 16 16","tone":"info","fill":"none","stroke":"currentColor",
+        "shapes":[["circle",{"cx":8,"cy":8,"r":6}],["path",{"d":"M0 0h1"}]]
+    }))
+    .unwrap();
+    assert_eq!(
+        drawing.markup,
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor">"#,
+            r#"<circle cx="8" cy="8" r="6"/><path d="M0 0h1"/></svg>"#
+        )
+    );
+    assert!(drawing.toned.is_empty());
+    assert_eq!(drawing.layers(), vec![(None, drawing.markup.as_str())]);
+}
+
+#[test]
+fn an_svg_splits_into_a_layer_for_each_tone_its_shapes_have() {
+    let drawing = svg(json!({
+        "viewBox":"0 0 16 16","tone":"muted","fill":"none","stroke":"currentColor",
+        "shapes":[
+            ["circle",{"cx":8,"cy":8,"r":7,"tone":"danger"}],
+            ["circle",{"cx":8,"cy":8,"r":5}],
+            ["path",{"d":"M1 1h1","tone":"info"}],
+            ["path",{"d":"M2 2h1","tone":"danger","opacity":0.5}]]
+    }))
+    .unwrap();
+    let head = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor">"#;
+    assert_eq!(drawing.markup, format!(r#"{head}<circle cx="8" cy="8" r="5"/></svg>"#));
+    assert_eq!(
+        drawing.toned,
+        vec![
+            (Tone::Danger, format!(r#"{head}<circle cx="8" cy="8" r="7"/><path d="M2 2h1" opacity="0.5"/></svg>"#)),
+            (Tone::Info, format!(r#"{head}<path d="M1 1h1"/></svg>"#)),
+        ]
+    );
+    let layers = drawing.layers();
+    assert_eq!(layers.iter().map(|(tone, _)| *tone).collect::<Vec<_>>(), [None, Some(Tone::Danger), Some(Tone::Info)]);
+    // With every shape toned, the Svg's own layer is empty and not drawn.
+    let all = svg(json!({"viewBox":"0 0 16 16","shapes":[["path",{"d":"M1 1h1","tone":"warn"}]]})).unwrap();
+    assert_eq!(all.layers().iter().map(|(tone, _)| *tone).collect::<Vec<_>>(), [Some(Tone::Warn)]);
+    assert!(!all.markup.contains("<path"));
+}
+
+#[test]
+fn a_shape_tone_the_app_does_not_know_or_in_a_group_leaves_the_svg_out() {
+    let with = |shapes: Value| json!({"viewBox":"0 0 16 16","shapes":shapes});
+    for refused in [
+        with(json!([["path",{"d":"M0 0h1","tone":"purple"}]])),
+        with(json!([["path",{"d":"M0 0h1","tone":3}]])),
+        with(json!([["g",{},[["path",{"d":"M0 0h1","tone":"info"}]]]])),
+        with(json!([["g",{},[["g",{"tone":"info"},[["path",{"d":"M0 0h1"}]]]]]])),
+    ] {
+        assert_eq!(svg(refused.clone()), None, "{refused}");
+    }
+    // A top-level group is a shape of the top level: its tone is the whole group's.
+    let group = svg(with(json!([["g",{"tone":"info"},[["path",{"d":"M0 0h1"}]]]]))).unwrap();
+    assert_eq!(group.toned.len(), 1);
+    assert!(group.toned[0].1.contains("<g><path d=\"M0 0h1\"/></g>"));
+}
+
+#[test]
+fn the_limits_of_an_svg_hold_across_its_layers() {
+    let with = |shapes: Vec<Value>| json!({"viewBox":"0 0 16 16","shapes":shapes});
+    let toned = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| {
+                let tone = ["info", "warn", "danger"][i % 3];
+                json!(["path",{"d":"M0 0h1","tone":tone}])
+            })
+            .collect()
+    };
+    assert!(svg(with(toned(svg::MAX_SHAPES))).is_some());
+    assert_eq!(svg(with(toned(svg::MAX_SHAPES + 1))), None);
+    // Each layer is under the markup limit alone, together they are over it.
+    let long = |tone: &str| json!(["path",{"d":format!("M0 0{}", " h1".repeat(svg::MAX_MARKUP_BYTES / 6)),"tone":tone}]);
+    assert!(svg(with(vec![long("info")])).is_some());
+    assert_eq!(svg(with(vec![long("info"), long("warn")])), None);
+}
+
+#[test]
 fn an_svg_with_anything_the_app_does_not_draw_is_left_out() {
     let with = |shapes: Value| json!({"viewBox":"0 0 16 16","shapes":shapes});
     let mut nested = json!([["path",{"d":"M0 0h1"}]]);
@@ -1230,7 +1312,17 @@ fn a_page_asks_for_a_shader_behind_it_old_names_give_one_and_any_other_backdrop_
         let Node::Page(page) = &parsed.children[0] else { panic!("a page") };
         page.backdrop
     };
-    for (name, preset) in [("ember", Preset::Ember), ("ink", Preset::Ink), ("contour", Preset::Contour), ("dither", Preset::Dither)] {
+    for (name, preset) in [
+        ("ember", Preset::Ember),
+        ("ink", Preset::Ink),
+        ("contour", Preset::Contour),
+        ("dither", Preset::Dither),
+        ("sunrise", Preset::Sunrise),
+        ("low-mist", Preset::LowMist),
+        ("marble", Preset::Marble),
+        ("terraces", Preset::Terraces),
+        ("ember-pixels", Preset::EmberPixels),
+    ] {
         assert_eq!(backdrop(json!({"backdrop": format!("gradient:{name}")})), Some(Backdrop::Gradient(preset)), "{name}");
     }
     // Every pixel backdrop of an older plugin or a saved setting is Dither dusk, an unknown pattern too.

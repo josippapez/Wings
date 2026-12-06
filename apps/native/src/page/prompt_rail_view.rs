@@ -231,7 +231,18 @@ impl PageView {
             .justify_center()
             .child(measure)
             .when(room > 0.0 && left + pad >= BESIDE_WIDTH + BESIDE_GAP, |el| {
-                el.child(div().absolute().top_0().bottom_0().left(px(left - BESIDE_WIDTH - BESIDE_GAP)).w(px(BESIDE_WIDTH)).flex().child(rail_view.w(px(BESIDE_WIDTH)).flex_none()))
+                // Where the rail sits comes from this frame's layout, not from `room`: a stand-in as wide as the column, centred
+                // and shrinking to the room as the column does, with the rail hung off its left. `room` is the last frame's width,
+                // and while a pane slides it changes every frame, so a rail placed from it ran a frame behind the column.
+                el.child(
+                    div()
+                        .relative()
+                        .h_full()
+                        .w(px(column))
+                        .flex_shrink(1.0)
+                        .min_w_0()
+                        .child(div().absolute().top_0().bottom_0().left(px(-(BESIDE_WIDTH + BESIDE_GAP))).w(px(BESIDE_WIDTH)).flex().child(rail_view.w(px(BESIDE_WIDTH)).flex_none())),
+                )
             })
             .into_any_element()
     }

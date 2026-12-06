@@ -95,6 +95,11 @@ pub struct Permissions {
     /// their buttons in its pages' toolbars (Chromium). Those extensions see and change the pages it shows, so the approval
     /// says so. Needs `webView`.
     pub browser_extensions: bool,
+    /// Lets the plugin act as the Session chat: list the session providers other plugins declare with
+    /// `wings.providers`, call them with `wings.callProvider` and hear every frame they stream with
+    /// `wings.onProviderFrame`. Those frames are what an agent said and printed (messages, commands, tool output), so
+    /// the approval says so. Declaring a provider needs no permission and gives no access to other plugins.
+    pub session_chat: bool,
 }
 
 /// What a plugin adds to Wings, shown in the manager. The host refuses UI calls a plugin didn't declare.
@@ -133,7 +138,23 @@ pub struct Contributes {
     /// Words that open something of the plugin's, like an issue key, shown as links in the pages that ask for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
+    /// Coding agents it provides sessions of, addressed as `<plugin>/<id>`. Only a plugin with `permissions.sessionChat`
+    /// can list, call or hear them. Up to `MAX_SESSION_PROVIDERS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub session_providers: Vec<SessionProvider>,
 }
+
+/// An agent a plugin provides sessions of, for the Session chat to draw.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionProvider {
+    pub id: String,
+    pub name: String,
+    /// One of `PANEL_ICONS`, or empty to use the plugin's own `icon`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
+pub const MAX_SESSION_PROVIDERS: usize = 8;
 
 /// Words a page may show as links to the plugin. A click on text `pattern` matches, as a whole word, opens `view` as a
 /// tab with `{ <arg>: <the text> }`, or with `url`, opens the text in the browser under the plugin's `openUrl`.

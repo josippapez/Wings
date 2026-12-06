@@ -533,6 +533,14 @@ impl Shared {
             "project" => reply.done(self.project(&access)),
             "closeView" => reply.done(self.close_view(&access, &params)),
             "callTool" => reply_if_error(reply.clone(), self.call_tool(&access, &params, reply)),
+            "providers" => reply.done(session::providers(&access)),
+            "callProvider" => reply_if_error(reply.clone(), session::call_provider(&access, &params, reply)),
+            "sendFrame" => reply.done(session::send_frame(&access, &params)),
+            "providerDone" => {
+                let token = js_string(params.get("token")).parse().unwrap_or(0);
+                self.settle_provider_call(token, session::answer(&params));
+                reply.ok("null".into());
+            }
             "toolDone" => {
                 let token = js_string(params.get("token")).parse().unwrap_or(0);
                 let text = params.get("text").and_then(Value::as_str).unwrap_or("");
@@ -1343,6 +1351,7 @@ mod page_names;
 mod processes;
 #[cfg(test)]
 mod schedules;
+mod session;
 mod session_detail;
 mod web;
 pub(super) use auto_continue::needs_click as continue_needs_click;

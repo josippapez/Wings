@@ -152,6 +152,14 @@ struct Tools {
     callers: HashMap<u32, String>,
 }
 
+/// Calls from session consumers that this plugin's main, as a provider, hasn't answered, by the token it answers with.
+/// Each holds a sender whose dropping, when the call settles, ends the thread that waits out its timeout.
+#[derive(Default)]
+struct ProviderCalls {
+    last: u32,
+    waiting: HashMap<u32, (Reply, std::sync::mpsc::Sender<()>)>,
+}
+
 /// What all of a plugin's frames share.
 struct Shared {
     config: PluginConfig,
@@ -164,6 +172,7 @@ struct Shared {
     panes: Mutex<Panes>,
     actions: Mutex<Actions>,
     tools: Mutex<Tools>,
+    provider_calls: Mutex<ProviderCalls>,
     notified: Mutex<NotifyLog>,
     projects: Mutex<Vec<Project>>,
     /// The JSON of the project on screen (or `null`) that the frames were last told, once the app has said.
@@ -261,6 +270,23 @@ impl Shared {
                 Err(why) => serde_json::json!({ "text": format!("{text}\n{why}"), "isError": true }),
             };
             reply.ok(answer.to_string());
+        }
+    }
+
+    /// The plugin's main answered a session provider call, or its timeout passed: the consumer's promise settles with
+    /// `result`, once.
+    fn settle_provider_call(&self, token: u32, result: Result<String, String>) {
+        let waiting = self.provider_calls.lock().unwrap().waiting.remove(&token);
+        if let Some((reply, _alive)) = waiting {
+            reply.done(result);
+        }
+    }
+
+    /// Answers every session provider call still waiting as failed.
+    fn fail_provider_calls(&self, why: &str) {
+        let waiting = std::mem::take(&mut self.provider_calls.lock().unwrap().waiting);
+        for (reply, _alive) in waiting.into_values() {
+            reply.err(why.to_owned());
         }
     }
 
@@ -825,6 +851,7 @@ impl PluginHost {
                 panes: Mutex::default(),
                 actions: Mutex::default(),
                 tools: Mutex::default(),
+                provider_calls: Mutex::default(),
                 notified: Mutex::default(),
                 projects: Mutex::default(),
                 current: Mutex::default(),
@@ -861,6 +888,7 @@ impl PluginHost {
                 "{} was turned off in Wings",
                 self.shared.config.id
             ));
+            self.shared.fail_provider_calls(&format!("{} was turned off in Wings", self.shared.config.id));
         }
         Ok(())
     }
@@ -1227,6 +1255,64 @@ impl PluginHost {
         )
     }
 
+    /// The inbox of the plugin's main, if one runs.
+    fn main_inbox(&self) -> Option<crate::page::runtime::Inbox> {
+        let frames = self.shared.frames.lock().unwrap();
+        frames.iter().find(|frame| frame.role == Role::Main).map(|frame| frame.inbox.clone())
+    }
+
+    /// A session consumer calls this plugin's provider `provider`'s `method`: its main runs the handler `onProviderCall`
+    /// registered and `reply` gets the JSON it answers, or its error. It fails at once if no main runs yet, and with a
+    /// message when the main hasn't answered within `timeout`.
+    pub fn run_provider_call(
+        &self,
+        provider: &str,
+        method: &str,
+        params: serde_json::Value,
+        timeout: std::time::Duration,
+        reply: Reply,
+    ) {
+        let Some(main) = self.main_inbox() else {
+            return reply.err(format!("{} is still starting in Wings. Try again in a moment.", self.shared.config.id));
+        };
+        let (alive, woken) = std::sync::mpsc::channel::<()>();
+        let token = {
+            let mut calls = self.shared.provider_calls.lock().unwrap();
+            calls.last += 1;
+            let token = calls.last;
+            calls.waiting.insert(token, (reply, alive));
+            token
+        };
+        let call = serde_json::json!({ "provider": provider, "method": method, "params": params });
+        if main.send(Message::ProviderCall, token, call.to_string()) != Delivery::Queued {
+            return self.shared.settle_provider_call(token, Err("The plugin didn't respond".into()));
+        }
+        let (shared, who) = (self.shared.clone(), format!("{}/{provider}", self.shared.config.id));
+        // The call settling drops its sender, which ends the wait early.
+        let waiter = std::thread::Builder::new().name("provider-call".into()).spawn(move || {
+            if woken.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let seconds = timeout.as_secs_f32();
+                shared.settle_provider_call(token, Err(format!("{who} didn't answer in {seconds} seconds")));
+            }
+        });
+        if waiter.is_err() {
+            self.shared.settle_provider_call(token, Err("Wings couldn't start to wait for the plugin".into()));
+        }
+    }
+
+    /// The session providers installed, as the JSON list `onProviders` listeners get, for the plugin's main.
+    pub fn hear_providers(&self, json: &str) {
+        if let Some(main) = self.main_inbox() {
+            main.send_in_order(Message::Providers, 0, json.to_owned());
+        }
+    }
+
+    /// A frame a session provider streamed, as the JSON `{ provider, frame }`, for the plugin's main, in the order it was
+    /// streamed. False when the main is too far behind to take it.
+    pub fn hear_frame(&self, json: &str) -> bool {
+        self.main_inbox().is_none_or(|main| main.send_in_order(Message::ProviderFrame, 0, json.to_owned()) != Delivery::Full)
+    }
+
     /// Another plugin's event, as the JSON `{ from, name, data }`, for the `onEvent` listeners of this plugin's main.
     pub fn hear_event(&self, json: &str) {
         let main = self
@@ -1432,6 +1518,7 @@ impl Drop for PluginHost {
             "{} was turned off in Wings",
             self.shared.config.id
         ));
+        self.shared.fail_provider_calls(&format!("{} was turned off in Wings", self.shared.config.id));
     }
 }
 

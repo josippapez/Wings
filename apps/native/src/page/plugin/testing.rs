@@ -264,6 +264,18 @@ impl Env for FakeEnv {
             .set_worktree_setup(project, include, setup)
     }
 
+    fn session_providers(&self) -> Vec<serde_json::Value> {
+        self.running.session_providers()
+    }
+
+    fn call_provider(&self, provider: &str, method: &str, params: serde_json::Value, reply: crate::page::runtime::Reply) {
+        self.running.call_provider(provider, method, params, reply);
+    }
+
+    fn send_frame(&self, from: &str, provider: &str, frame: &str) -> Result<(), String> {
+        self.running.send_frame(from, provider, frame)
+    }
+
     fn emit(&self, from: &str, name: &str, data: &Value) {
         self.running.emit(from, name, data);
     }

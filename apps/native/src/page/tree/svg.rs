@@ -2,6 +2,15 @@
 //! elements, attributes and values below get through, and the app writes the markup from them itself. So nothing the
 //! page wrote reaches the SVG renderer as text: no `<image>` or `href` to load a file with, no `<style>`, no `<text>`
 //! that looks up fonts, no entity.
+//!
+//! A top-level shape may carry a `tone` (Wings 0.2.187), one of the names `Tone` takes. GPUI draws an svg as one mask in
+//! one colour, so the drawing is split into layers: the shapes with no `tone` make the Svg's own layer (`markup`, in the
+//! Svg's `tone`), and each distinct shape tone makes one more complete `<svg>` of its own (`toned`, in that tone's
+//! colour), its shapes in the order they were given. The view draws the layers on top of one another. The tone is only
+//! ever read into a `Tone` here and becomes a colour in Rust, never a part of any markup. A top-level `g` may carry a
+//! `tone` too, which tones the whole group; a `tone` on a shape or `g` inside a `g` is not drawn: the whole Svg is left
+//! out, as for any other prop a shape doesn't take there. An Svg with no shape
+//! tone is one layer, written exactly as before.
 
 use std::fmt::Write;
 
@@ -26,8 +35,23 @@ pub struct Svg {
     pub tone: Option<Tone>,
     /// What a screen reader says; without one it's decoration.
     pub label: Option<String>,
-    /// `<svg …>…</svg>`, written here from what was checked.
+    /// `<svg …>…</svg>`, written here from what was checked: the shapes with no `tone` of their own.
     pub markup: String,
+    /// Whether `markup` holds any shape. It always does but for an Svg whose shapes all have a tone.
+    pub plain: bool,
+    /// One `<svg …>…</svg>` for each tone a top-level shape has, in the order they first appear.
+    pub toned: Vec<(Tone, String)>,
+}
+
+impl Svg {
+    /// The layers to draw, each in its colour (`None` for the Svg's own tone), bottom first. One for an Svg with no shape
+    /// tones.
+    pub fn layers(&self) -> Vec<(Option<Tone>, &str)> {
+        let own = (self.plain || self.toned.is_empty()).then_some((None, self.markup.as_str()));
+        own.into_iter()
+            .chain(self.toned.iter().map(|(tone, markup)| (Some(*tone), markup.as_str())))
+            .collect()
+    }
 }
 
 /// The props the svg and each shape can paint with, by their names in JSX and in SVG.
@@ -43,20 +67,42 @@ const PAINT: [(&str, &str); 7] = [
 
 /// The `Svg` in `props`, or `None` when it holds anything not drawn here or is over the limits.
 pub fn parse(id: u64, props: &Map<String, Value>) -> Option<Svg> {
-    let mut markup = format!(
+    let mut head = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}""#,
         view_box(str_prop(props, "viewBox")?)?
     );
     for (prop, name) in PAINT {
         if let Some(value) = props.get(prop) {
-            attribute(&mut markup, name, value)?;
+            attribute(&mut head, name, value)?;
         }
     }
-    markup.push('>');
+    head.push('>');
+    // The shapes' markup by layer: the Svg's own first, then one for each shape tone as it comes.
+    let mut layers: Vec<(Option<Tone>, String)> = vec![(None, String::new())];
     let mut count = 0;
-    shapes(props.get("shapes")?.as_array()?, 0, &mut count, &mut markup)?;
-    markup.push_str("</svg>");
-    if markup.len() > MAX_MARKUP_BYTES {
+    for shape in props.get("shapes")?.as_array()? {
+        let mut written = String::new();
+        let tone = one(shape, 0, &mut count, &mut written, true)?;
+        let at = match layers.iter().position(|(layer, _)| *layer == tone) {
+            Some(at) => at,
+            None => {
+                layers.push((tone, String::new()));
+                layers.len() - 1
+            }
+        };
+        layers[at].1.push_str(&written);
+    }
+    let plain = !layers[0].1.is_empty();
+    let wrap = |body: &str| format!("{head}{body}</svg>");
+    let toned: Vec<(Tone, String)> = layers
+        .iter()
+        .filter_map(|(tone, body)| Some(((*tone)?, wrap(body))))
+        .collect();
+    let markup = wrap(&layers[0].1);
+    // All the layers' markup together is within the limit.
+    let total = toned.iter().map(|(_, markup)| markup.len()).sum::<usize>()
+        + if plain || toned.is_empty() { markup.len() } else { 0 };
+    if total > MAX_MARKUP_BYTES {
         return None;
     }
     Some(Svg {
@@ -65,6 +111,8 @@ pub fn parse(id: u64, props: &Map<String, Value>) -> Option<Svg> {
         tone: str_prop(props, "tone").and_then(Tone::choose),
         label: str_prop(props, "label").map(|label| cut(label.to_owned())),
         markup,
+        plain,
+        toned,
     })
 }
 
@@ -86,48 +134,57 @@ fn view_box(text: &str) -> Option<String> {
 /// Writes each of `list`'s shapes, `[tag, props]` or a `g`'s `[tag, props, shapes]`, into `markup`.
 fn shapes(list: &[Value], groups: usize, count: &mut usize, markup: &mut String) -> Option<()> {
     for shape in list {
-        *count += 1;
-        if *count > MAX_SHAPES {
-            return None;
-        }
-        let (tag, props, inner) = match shape.as_array()?.as_slice() {
-            [tag, props] => (tag.as_str()?, props.as_object()?, None),
-            [tag, props, inner] => (tag.as_str()?, props.as_object()?, Some(inner.as_array()?)),
-            _ => return None,
-        };
-        let geometry: &[&str] = match tag {
-            "g" => &[],
-            "path" => &["d"],
-            "rect" => &["x", "y", "width", "height", "rx", "ry"],
-            "circle" => &["cx", "cy", "r"],
-            "ellipse" => &["cx", "cy", "rx", "ry"],
-            "line" => &["x1", "y1", "x2", "y2"],
-            "polyline" | "polygon" => &["points"],
-            _ => return None,
-        };
-        markup.push('<');
-        markup.push_str(tag);
-        for (prop, value) in props {
-            let name = match geometry.iter().copied().find(|name| *name == prop.as_str()) {
-                Some(name) => name,
-                None => PAINT.iter().find(|(jsx, _)| *jsx == prop.as_str())?.1,
-            };
-            attribute(markup, name, value)?;
-        }
-        match inner {
-            None => markup.push_str("/>"),
-            Some(inner) if tag == "g" && groups < MAX_GROUPS => {
-                markup.push('>');
-                shapes(inner, groups + 1, count, markup)?;
-                markup.push_str("</g>");
-            }
-            Some(_) => return None,
-        }
-        if markup.len() > MAX_MARKUP_BYTES {
-            return None;
-        }
+        one(shape, groups, count, markup, false)?;
     }
     Some(())
+}
+
+/// Writes one shape into `markup`, and says the `tone` it had: only a top-level shape (`top`) may have one, and it is left
+/// out of the markup.
+fn one(shape: &Value, groups: usize, count: &mut usize, markup: &mut String, top: bool) -> Option<Option<Tone>> {
+    *count += 1;
+    if *count > MAX_SHAPES {
+        return None;
+    }
+    let (tag, props, inner) = match shape.as_array()?.as_slice() {
+        [tag, props] => (tag.as_str()?, props.as_object()?, None),
+        [tag, props, inner] => (tag.as_str()?, props.as_object()?, Some(inner.as_array()?)),
+        _ => return None,
+    };
+    let geometry: &[&str] = match tag {
+        "g" => &[],
+        "path" => &["d"],
+        "rect" => &["x", "y", "width", "height", "rx", "ry"],
+        "circle" => &["cx", "cy", "r"],
+        "ellipse" => &["cx", "cy", "rx", "ry"],
+        "line" => &["x1", "y1", "x2", "y2"],
+        "polyline" | "polygon" => &["points"],
+        _ => return None,
+    };
+    let mut tone = None;
+    markup.push('<');
+    markup.push_str(tag);
+    for (prop, value) in props {
+        if top && prop == "tone" {
+            tone = Some(Tone::choose(value.as_str()?)?);
+            continue;
+        }
+        let name = match geometry.iter().copied().find(|name| *name == prop.as_str()) {
+            Some(name) => name,
+            None => PAINT.iter().find(|(jsx, _)| *jsx == prop.as_str())?.1,
+        };
+        attribute(markup, name, value)?;
+    }
+    match inner {
+        None => markup.push_str("/>"),
+        Some(inner) if tag == "g" && groups < MAX_GROUPS => {
+            markup.push('>');
+            shapes(inner, groups + 1, count, markup)?;
+            markup.push_str("</g>");
+        }
+        Some(_) => return None,
+    }
+    (markup.len() <= MAX_MARKUP_BYTES).then_some(tone)
 }
 
 /// Writes ` name="value"` into `markup`, the value as SVG reads it: `None` for one it doesn't take here.

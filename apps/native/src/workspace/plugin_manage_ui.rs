@@ -154,6 +154,7 @@ pub(super) fn access_groups(manifest: &Manifest) -> Vec<(&'static str, Vec<Strin
         ("Use these Wings plugins' tools and data", list(&p.call_tools)),
         ("Open these views of other Wings plugins, like a chat that starts with its prompt", list(&p.open_views)),
         ("Hear these events from other Wings plugins", list(&p.events)),
+        (SESSION_CHAT, on(p.session_chat)),
         ("Read these parts of your Claude Code sessions", list(&p.transcript)),
         ("Read your Claude usage limits and each session's context and cache, from Claude Code's status line", on(p.statusline)),
         ("Read what your OpenCode sessions are doing: their latest prompts, tool calls and token use", on(p.agent_activity)),
@@ -182,6 +183,7 @@ fn plain_items(title: &str) -> bool {
 }
 
 /// How the approval names `paneOutput`. Terminal output is where programs print tokens and passwords, so it says so.
+const SESSION_CHAT: &str = "Act as the chat for coding agents: list the agent plugins that offer sessions, call them, and see everything they stream, including your prompts, their replies, commands and tool output";
 const PANE_OUTPUT: &str = "Read what your terminals show, their recent output. That can include passwords, tokens and other secrets a program printed";
 
 /// How the approval names `localFiles`: a file anywhere, not only in a project.
@@ -403,6 +405,7 @@ pub(super) fn adds_to_wings(manifest: &Manifest) -> Vec<Adds> {
         .chain(c.mcp_tools.iter().map(|t| item("MCP tool", t.name.clone(), None)))
         .chain(c.hooks.iter().map(|h| item("Claude Code hook", h.clone(), None)))
         .chain(c.links.iter().map(|l| item("Link in messages", l.title.clone(), None)))
+        .chain(c.session_providers.iter().map(|p| item("Session provider", p.name.clone(), None)))
         .chain(c.settings.iter().map(|_| item("Settings", "Settings page".into(), Some(Open::Settings))))
         .collect()
 }
@@ -425,6 +428,7 @@ pub(super) fn access_summary(manifest: &Manifest) -> String {
         (p.web_view && p.browser_extensions, "use your Browser's extensions in its web pages"),
         (p.notify, "show notifications"),
         (!p.call_tools.is_empty() || !p.open_views.is_empty() || !p.events.is_empty(), "use other plugins"),
+        (p.session_chat, "talk to your coding agents' session providers"),
     ]
     .into_iter()
     .filter_map(|(yes, phrase)| yes.then_some(phrase))

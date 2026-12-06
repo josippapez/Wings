@@ -5104,6 +5104,11 @@ mod backdrop {
         the_page_keeps_its_drawing_for_a_step_of_ink: "gradient:ink",
         the_page_keeps_its_drawing_for_a_step_of_contour: "gradient:contour",
         the_page_keeps_its_drawing_for_a_step_of_dither: "gradient:dither",
+        the_page_keeps_its_drawing_for_a_step_of_sunrise: "gradient:sunrise",
+        the_page_keeps_its_drawing_for_a_step_of_low_mist: "gradient:low-mist",
+        the_page_keeps_its_drawing_for_a_step_of_marble: "gradient:marble",
+        the_page_keeps_its_drawing_for_a_step_of_terraces: "gradient:terraces",
+        the_page_keeps_its_drawing_for_a_step_of_ember_pixels: "gradient:ember-pixels",
     }
 
     fn a_step_of(backdrop: &str) {
@@ -5260,6 +5265,166 @@ mod spinners {
         }
         let pages = drawn(&window).0 - pages;
         assert!(pages >= 10, "the page turned its spinners {pages} times in 30 steps");
+    }
+}
+
+/// What a docked pane holds that moves (a spinner, a counting time) draws in the window's layer, over the page, so it has
+/// to follow the pane as it slides in and out: clipped to the column as it is now and faded as the column is, and gone on
+/// the frame the pane is. It hung where the pane had been, past its new edge, while the pane closed.
+mod slide_slots {
+    use gpui::{Entity, StyleRefinement, Window, div, prelude::*};
+
+    use super::*;
+    use crate::ui::{live, place_view, spinner_layer, view_spinner_layer};
+
+    /// A pane that holds a running step's spinner and a counting time when it has heard an odd number of events.
+    fn pane_page(float: bool) -> String {
+        counting(move |heard| {
+            let end = if heard % 2 == 1 {
+                vec![
+                    json!({ "id": 30, "type": "Spinner", "props": { "label": "Running" } }),
+                    json!({ "id": 31, "type": "Text", "props": { "tone": "muted", "since": 1_763_470_000_000u64 },
+                        "children": [text_node(32, "Running")] }),
+                ]
+            } else {
+                Vec::new()
+            };
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+                "props": { "defaultSize": 240, "side": "end", "dock": !float, "float": float }, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, format!("Main {heard}"))] },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+        })
+    }
+
+    struct Tab(Entity<PageView>);
+
+    impl Render for Tab {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let layer = spinner_layer(window);
+            place_view(self.0.entity_id(), window.window_handle().window_id());
+            div()
+                .relative()
+                .size_full()
+                .child(self.0.clone().cached(StyleRefinement::default().size_full()))
+                .child(view_spinner_layer(window))
+                .child(layer)
+        }
+    }
+
+    fn open_tab(float: bool) -> (TestApp, TestAppWindow<Tab>) {
+        let mut app = TestApp::new();
+        app.background_executor().allow_parking();
+        let host = hosted(&mut app);
+        let source = pane_page(float);
+        let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(900.0), px(400.0)));
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| Tab(gpui::AppContext::new(cx, |cx| PageView::in_plugin(&host, &source, cx))),
+        );
+        window.update(|_, window, _| window.activate_window());
+        wait(&app, &mut window, "Main 0");
+        (app, window)
+    }
+
+    fn wait(app: &TestApp, window: &mut TestAppWindow<Tab>, shows: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !window.read(|tab, cx| tab.0.read(cx).text().contains(shows)) {
+            assert!(Instant::now() < deadline, "the page never showed {shows}");
+            app.run_until_parked();
+            window.draw();
+            thread::sleep(Duration::from_millis(5));
+        }
+        window.draw();
+    }
+
+    /// `ms` pass, and the frame that comes after.
+    fn pass(app: &TestApp, window: &mut TestAppWindow<Tab>, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    /// What the slots of the pane are clipped to: the column, or the floating card with the padding round it.
+    fn pane_bounds(float: bool) -> Option<gpui::Bounds<gpui::Pixels>> {
+        match float {
+            true => crate::ui::spot_at("page-split-float-under-1").map(|card| card.dilate(px(12.0))),
+            false => crate::ui::spot_at("page-split-dock-1"),
+        }
+    }
+
+    /// The spinner and the counting time, laid out by the layer on the last frame.
+    fn slots() -> Vec<String> {
+        let mut names: Vec<String> = live::names().into_iter().map(|name| name.to_string()).collect();
+        names.retain(|name| name == "spinner-30" || name.ends_with("-31"));
+        names.sort();
+        names
+    }
+
+    /// Every one of them is inside the pane, and as faded as the pane has been (`fades` is how faded the last frame was);
+    /// returns how faded they are now.
+    fn follows_the_pane(frame: &str, float: bool, fades: &mut Vec<f32>) {
+        let pane = pane_bounds(float).expect("the pane is drawn");
+        let names = slots();
+        assert_eq!(names.len(), 2, "{frame}: the spinner and the time were laid out: {names:?}");
+        for name in names {
+            let mask = live::masked(&name).unwrap_or_else(|| panic!("{frame}: {name} was not laid out"));
+            assert!(
+                mask.left() >= pane.left() - px(1.0) && mask.right() <= pane.right() + px(1.0),
+                "{frame}: {name} is clipped to {mask:?}, past the pane {pane:?}"
+            );
+            fades.push(live::faded(&name).unwrap());
+        }
+    }
+
+    /// The pane comes and goes: its slots stay in it and fade with it, on every frame of both.
+    fn slides(float: bool) {
+        let (app, mut window) = open_tab(float);
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        wait(&app, &mut window, "Main 1");
+        let mut opening = Vec::new();
+        for step in 0..4 {
+            live::forget_laid();
+            pass(&app, &mut window, 50);
+            follows_the_pane(&format!("opening, step {step}"), float, &mut opening);
+        }
+        assert!(opening.iter().all(|fade| *fade > 0.0) && opening.windows(2).all(|pair| pair[0] <= pair[1] + 0.001), "opening fades in: {opening:?}");
+        assert!(opening.iter().any(|fade| *fade < 0.99), "it has not come in yet, so its slots are not at full strength: {opening:?}");
+        for _ in 0..8 {
+            pass(&app, &mut window, 60);
+        }
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        wait(&app, &mut window, "Main 2");
+        let mut closing = Vec::new();
+        for step in 0..4 {
+            live::forget_laid();
+            pass(&app, &mut window, 50);
+            follows_the_pane(&format!("closing, step {step}"), float, &mut closing);
+        }
+        assert!(closing.windows(2).all(|pair| pair[0] + 0.001 >= pair[1]), "closing fades out: {closing:?}");
+        assert!(closing.iter().any(|fade| *fade < 0.99), "it has not gone yet, so its slots are not at full strength: {closing:?}");
+    }
+
+    #[test]
+    fn what_moves_in_a_docked_pane_is_clipped_and_faded_as_it_slides_in_and_out() {
+        slides(false);
+    }
+
+    /// A page with a floating pane draws its spinners and times in place, not in the window's layer (it would draw them
+    /// over the card), so they fade and clip with the pane as any of its drawing does: nothing of them is left in the layer.
+    #[test]
+    fn a_floating_pane_keeps_what_moves_in_it_out_of_the_layer() {
+        let (app, mut window) = open_tab(true);
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        wait(&app, &mut window, "Main 1");
+        for _ in 0..4 {
+            live::forget_laid();
+            pass(&app, &mut window, 50);
+            assert_eq!(slots(), Vec::<String>::new(), "something of the floating pane drew in the layer");
+        }
     }
 }
 
@@ -6180,6 +6345,48 @@ mod motion {
         pass(&app, &mut window, 60);
         assert_eq!(column_width(), None, "it is gone once it has gone");
         stops(&app, &mut window);
+    }
+
+    /// A centred column with a prompt rail at its left, and a docked pane that opens at the right on an event.
+    fn rail_and_pane_page() -> String {
+        counting(|heard| {
+            let marks: Vec<Value> = (0..4).map(|n| json!({ "title": format!("Prompt {n}"), "preview": format!("Reply {n}") })).collect();
+            let end = if heard % 2 == 1 { vec![text(7, 8, "Side".into())] } else { Vec::new() };
+            let props = json!({ "defaultSize": 240, "side": "end", "dock": true });
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split", "props": props, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [
+                    { "id": 3, "type": "Stack", "props": { "fill": true }, "children": [
+                        { "id": 20, "type": "PromptRail", "props": { "beside": 300, "marks": marks, "current": 1 } },
+                        { "id": 9, "type": "Stack", "props": { "maxWidth": 300 }, "children": [text(4, 5, format!("Column {heard}"))] }] }] },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+        })
+    }
+
+    /// The rail beside a column is placed by the frame it is drawn in. While a docked pane slides the room the column is centred
+    /// in changes every frame, and a rail placed from the room of the frame before sat one step behind it: it jiggled. Whatever
+    /// frame is drawn, drawing it again with no time passing leaves the rail where it was.
+    #[test]
+    fn a_prompt_rail_beside_a_column_does_not_lag_a_frame_behind_a_pane_sliding_open() {
+        let (app, mut window) = open_cached(rail_and_pane_page(), "Column 0");
+        let rail_x = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.read(cx).rail_bounds(20)).map(|bounds| f32::from(bounds.origin.x));
+        assert!(rail_x(&window).is_some(), "the rail shows before the pane opens");
+        tell(&app, &mut window, "Column 1");
+        let mut moved = std::collections::BTreeSet::new();
+        for step in 0..10 {
+            // One frame per step, as the app draws a slide: the clock moves and the window draws once.
+            app.advance_clock(Duration::from_millis(30));
+            app.run_until_parked();
+            window.update(|_, window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            let (x, dock) = (rail_x(&window), column_width());
+            let room = 900.0 - dock.unwrap_or(0.0);
+            let want = (room - 300.0) / 2.0 - 92.0;
+            let x = x.expect("the rail shows");
+            assert!((x - want).abs() < 1.5, "step {step}: the rail is at {x}, this frame's column wants it at {want}");
+            moved.insert(x as i32);
+        }
+        assert!(moved.len() > 2, "the rail was meant to be on the move: {moved:?}");
     }
 
     #[test]

@@ -47,6 +47,8 @@ pub struct Slot {
     pub round: Option<f32>,
     /// The draw that left it there.
     drawn: u64,
+    /// How faded what holds it is in this draw (`clip`): 1 at full.
+    pub opacity: f32,
 }
 
 #[derive(Default)]
@@ -89,6 +91,8 @@ thread_local! {
     static CLIP: RefCell<Option<ContentMask<Pixels>>> = const { RefCell::new(None) };
     /// Where its own piece draws something over part of what is being painted (`under`).
     static OVER: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>> = RefCell::default();
+    /// How faded what is being prepainted is, for the slots left in it (`clip`).
+    static FADE: Cell<f32> = const { Cell::new(1.0) };
 }
 
 /// Runs `draw`, the drawing of the piece `piece` of the window `id`, so the slots it leaves are its own.
@@ -194,6 +198,72 @@ pub(crate) fn clipped_as<R>(mask: ContentMask<Pixels>, run: impl FnOnce() -> R) 
     let done = run();
     CLIP.set(outer);
     done
+}
+
+/// `element`, a pane that fades (`fade`: 1 at full) and may be on its way out. What moves in it draws in a layer over the
+/// window, which neither follows the pane's own fade nor, under `clipped_as` (the content mask there is empty), its own clip:
+/// a spinner or a time in a pane that was closing hung where it had been, past its edge, at full strength. So the slots
+/// left in it are faded by `fade`, and under `clipped_as` clipped to `element`'s bounds too.
+pub fn clip(fade: f32, element: impl IntoElement) -> Clip {
+    Clip { fade, element: element.into_any_element() }
+}
+
+pub struct Clip {
+    fade: f32,
+    element: AnyElement,
+}
+
+impl Element for Clip {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.element.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let before = FADE.replace(FADE.get() * self.fade);
+        match CLIP.with_borrow(Clone::clone) {
+            Some(outer) => clipped_as(ContentMask { bounds: outer.bounds.intersect(&bounds) }, || self.element.prepaint(window, cx)),
+            None => self.element.prepaint(window, cx),
+        };
+        FADE.set(before);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.element.paint(window, cx);
+    }
 }
 
 /// The view being painted, when it is one a piece puts on screen, whether or not it draws something of its own over all
@@ -387,6 +457,7 @@ fn leave(
             over,
             round,
             drawn,
+            opacity: FADE.get(),
         };
         slots.slots.insert((id, piece, layer, name), slot);
     });

@@ -14,7 +14,7 @@ use crate::{
     fetch::{fetch_rule, https_prefix_ok, open_url_prefix_ok, valid_secret_name},
     log_line,
     manifest::{
-        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, MAX_SETTINGS_PAGES, PANEL_ICONS,
+        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, MAX_SESSION_PROVIDERS, MAX_SETTINGS_PAGES, PANEL_ICONS,
         POPOVER_HEIGHT, POPOVER_WIDTH, RESUMABLE_AGENTS, UI_KINDS, VIEW_PLACES,
     },
     panes::plain_word,
@@ -258,6 +258,13 @@ fn check_contributes(dir: &Path, contributes: &Contributes) -> Result<(), String
             let used_twice = settings.pages[..i].iter().any(|p| p.id == page.id);
             check_entry("settings page", &page.id, &page.title, &page.icon, used_twice)?;
         }
+    }
+    if contributes.session_providers.len() > MAX_SESSION_PROVIDERS {
+        return Err(format!("at most {MAX_SESSION_PROVIDERS} session providers"));
+    }
+    for (i, provider) in contributes.session_providers.iter().enumerate() {
+        let used_twice = contributes.session_providers[..i].iter().any(|p| p.id == provider.id);
+        check_entry("session provider", &provider.id, &provider.name, &provider.icon, used_twice)?;
     }
     if contributes.links.len() > MAX_LINKS {
         return Err(format!("at most {MAX_LINKS} links"));
@@ -769,6 +776,52 @@ mod tests {
         // Without them `contributes` serializes as before, so plugins approved earlier keep their grant.
         let plain = manifest(serde_json::json!([])).unwrap();
         assert!(serde_json::to_value(&plain.manifest.contributes).unwrap().get("links").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_providers_are_checked_and_stay_out_of_older_manifests() {
+        let dir = std::env::temp_dir().join(format!("wings-providers-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.js"), "").unwrap();
+        let manifest = |providers: Option<Value>| {
+            let mut m = serde_json::json!({ "id": "t", "name": "T", "version": "1", "api": 1, "main": "main.js", "contributes": {} });
+            if let Some(providers) = providers {
+                m["contributes"]["sessionProviders"] = providers;
+            }
+            fs::write(dir.join("wings-plugin.json"), m.to_string()).unwrap();
+            load(&dir)
+        };
+        let claude = serde_json::json!({ "id": "claude", "name": "Claude Code", "icon": "message" });
+        let ok = manifest(Some(serde_json::json!([claude, { "id": "open-code", "name": "OpenCode" }]))).unwrap();
+        let providers = &ok.manifest.contributes.session_providers;
+        assert_eq!((providers[0].id.as_str(), providers[0].name.as_str()), ("claude", "Claude Code"));
+        assert_eq!(providers[1].icon, "");
+        assert!(serde_json::to_value(&ok.manifest.contributes).unwrap()["sessionProviders"][1].get("icon").is_none());
+        let with = |change: Value| {
+            let mut provider = claude.clone();
+            provider.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            serde_json::json!([provider])
+        };
+        let nine: Vec<Value> = (0..9).map(|i| serde_json::json!({ "id": format!("p{i}"), "name": "P" })).collect();
+        for (bad, error) in [
+            (with(serde_json::json!({ "id": "Bad Id" })), "needs an id"),
+            (with(serde_json::json!({ "id": "a/b" })), "needs an id"),
+            (with(serde_json::json!({ "id": "" })), "needs an id"),
+            (with(serde_json::json!({ "name": "" })), "needs an id"),
+            (with(serde_json::json!({ "name": "x".repeat(41) })), "needs an id"),
+            (with(serde_json::json!({ "icon": "nope" })), "icon"),
+            (serde_json::json!([claude, claude]), "used twice"),
+            (serde_json::json!(nine), "at most 8"),
+            (serde_json::json!([{ "name": "No id" }]), "missing field"),
+            (serde_json::json!({ "id": "claude", "name": "Claude Code" }), "invalid type"),
+        ] {
+            assert!(manifest(Some(bad.clone())).err().unwrap().contains(error), "{bad}");
+        }
+        // Without any, `contributes` serializes as before, so plugins approved earlier keep their grant.
+        let plain = manifest(None).unwrap().manifest.contributes;
+        assert!(plain.session_providers.is_empty());
+        assert!(serde_json::to_value(&plain).unwrap().get("sessionProviders").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

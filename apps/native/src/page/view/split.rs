@@ -125,7 +125,8 @@ impl PageView {
                 .when(split.hairline, |column| column.border_l_1().border_color(rgba(ui::HAIRLINE)))
                 .children(ui::spot(move || format!("page-split-dock-{id}")))
                 // The pane keeps its width as the column opens: it is wiped in from its right edge, not squeezed.
-                .child(
+                .child(ui::clip(
+                    if moving { slid.fade } else { 1.0 },
                     div()
                         .flex_1()
                         .min_h_0()
@@ -142,7 +143,7 @@ impl PageView {
                                 .map(|inner| if moving { inner.w(px(width)).flex_none() } else { inner.w_full() })
                                 .children(self.nodes(end, cx)),
                         ),
-                )
+                ))
                 .when(resizable && !slid.leaving, |column| column.child(self.split_edge(split, cx)));
             // Padding on the left puts start's centred column where `docked_pad` worked out, eased in with the column.
             let keep = match self.split_inset.get(&id) {

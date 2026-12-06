@@ -218,6 +218,20 @@ esac"##,
         lines.splice(1..1, ready.iter().cloned());
         lines
     };
+    // The same opening with the context and the two limits as given: the header's rings at other numbers.
+    let opened_at = |used: u64, five: u64, week: u64| {
+        let mut lines = opened(vec![init.clone()]);
+        for line in &mut lines {
+            match line["response"]["request_id"].as_str() {
+                Some("context") => line["response"]["response"] = json!({ "totalTokens": used * 2_000, "maxTokens": 200_000 }),
+                Some("usage") => line["response"]["response"]["rate_limits"] = json!({
+                    "five_hour": { "utilization": five, "resets_at": "2026-11-18T17:00:00+00:00" },
+                    "seven_day": { "utilization": week, "resets_at": "2026-11-21T09:00:00+00:00" } }),
+                _ => {}
+            }
+        }
+        lines
+    };
     // What Claude Code sends when a skill appears on disk mid-session: its whole list again, with the new one.
     let mut skill_added = json!({ "type": "system", "subtype": "commands_changed", "commands": ready[0]["response"]["response"]["commands"].clone() });
     skill_added["commands"].as_array_mut().unwrap().push(json!({ "name": "deploy-preview", "description": "Deploy this branch to a preview URL and post the link", "argumentHint": "[branch]" }));
@@ -1659,6 +1673,13 @@ esac"##,
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
         ("ring-numbers-open", panes_session.clone(), None, Some("press:Account and limits"), "Show numbers in the top row"),
+        // The header's concentric rings (this chat, the next 5 hours, the week): all three low, the chat's at its limit, and the
+        // limits' own warn and danger tones; with the numbers beside them, and the popover whose bars they match.
+        ("rings-hot", opened_at(92, 76, 8), None, None, "What should Claude do?"),
+        ("rings-levels", opened_at(75, 85, 97), None, None, "What should Claude do?"),
+        ("rings-low", opened_at(10, 20, 5), None, None, "What should Claude do?"),
+        ("rings-hot-numbers", opened_at(92, 76, 8), None, None, "What should Claude do?"),
+        ("rings-hot-open", opened_at(92, 76, 8), None, Some("press:Account and limits"), "Show numbers in the top row"),
         // Remote Control on: the lit button in the top bar, and its menu open.
         ("remote", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, None, "What should Claude do?"),
         ("remote-menu", opened(vec![init.clone(), answer("remote-control", json!({ "session_url": "https://claude.ai/code/session_01", "bridge_session_id": "b1" }))]), None, Some("menu:Remote Control"), "Turn off Remote Control"),
@@ -2125,7 +2146,7 @@ esac"##,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
             "panel-rail" => &railed,
-            "ring-numbers" | "ring-numbers-open" => &ring_numbers,
+            "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
@@ -2652,6 +2673,11 @@ esac"##,
         ("long-ink", "long-shader", Some("gradient:ink"), long.clone(), Some(&long_args), "Step 99 passes"),
         ("long-contour", "long-shader", Some("gradient:contour"), long.clone(), Some(&long_args), "Step 99 passes"),
         ("long-dither", "long-shader", Some("gradient:dither"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-sunrise", "long-shader", Some("gradient:sunrise"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-low-mist", "long-shader", Some("gradient:low-mist"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-marble", "long-shader", Some("gradient:marble"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-terraces", "long-shader", Some("gradient:terraces"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-ember-pixels", "long-shader", Some("gradient:ember-pixels"), long.clone(), Some(&long_args), "Step 99 passes"),
         ("long-tab", "long-shader", None, long, Some(&long_args), "Step 99 passes"),
         ("new-ember", "new-shader", Some("gradient:ember"), opened(vec![init.clone()]), None, "What should Claude do?"),
     ];

@@ -74,6 +74,16 @@ pub fn may_use_claude_accounts(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.claude_accounts
 }
 
+/// Whether the plugin may act as the Session chat: list the session providers, call them and hear their frames.
+pub fn may_use_session_chat(plugin: &Plugin) -> bool {
+    plugin.manifest.permissions.session_chat
+}
+
+/// The ids of the session providers the plugin's manifest declares.
+pub fn session_provider_ids(plugin: &Plugin) -> impl Iterator<Item = &str> {
+    plugin.manifest.contributes.session_providers.iter().map(|provider| provider.id.as_str())
+}
+
 pub fn may_send_to_agents(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.send_to_agents
 }
@@ -260,6 +270,25 @@ mod tests {
         assert!(may_hear_event(&hearer, "pr-tracker", "pr-state"));
         assert!(!may_hear_event(&hearer, "pr-tracker", "other") && !may_hear_event(&hearer, "disk", "pr-state"));
         assert!(!may_hear_event(&manifest(serde_json::json!({})), "pr-tracker", "pr-state"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acting_as_the_session_chat_needs_its_permission_and_declaring_a_provider_grants_none() {
+        let dir = std::env::temp_dir().join(format!("wings-session-chat-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.js"), "").unwrap();
+        let manifest = |permissions: Value, contributes: Value| {
+            let m = serde_json::json!({ "id": "t", "name": "T", "version": "1", "api": 1, "main": "main.js", "permissions": permissions, "contributes": contributes });
+            fs::write(dir.join("wings-plugin.json"), m.to_string()).unwrap();
+            load(&dir).unwrap()
+        };
+        let provider = serde_json::json!({ "sessionProviders": [{ "id": "claude", "name": "Claude Code" }] });
+        assert!(!may_use_session_chat(&manifest(serde_json::json!({}), serde_json::json!({}))));
+        let declares = manifest(serde_json::json!({ "callTools": ["tasks"], "events": ["a b"], "openViews": ["a b"] }), provider.clone());
+        assert!(!may_use_session_chat(&declares));
+        assert_eq!(session_provider_ids(&declares).collect::<Vec<_>>(), ["claude"]);
+        assert!(may_use_session_chat(&manifest(serde_json::json!({ "sessionChat": true }), serde_json::json!({}))));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -53,6 +53,7 @@ impl Layers {
         let width = f64::from(f32::from(placed.bounds.size.width));
         unanimated(|| {
             self.clip.setFrame(rect(placed.clip));
+            self.clip.setOpacity(placed.opacity);
             let layers: [&CALayer; 3] = [&self.clip, &self.ring, &self.arc];
             for layer in layers {
                 layer.setContentsScale(f64::from(placed.scale));
@@ -204,6 +205,7 @@ mod tests {
                 bounds: Bounds::new(point(px(100.0), px(50.0)), size(px(10.0), px(10.0))),
                 clip: Bounds::new(point(px(0.0), px(40.0)), size(px(800.0), px(560.0))),
                 color: 0xe9b65f,
+                opacity: 1.0,
                 scale: 2.0,
                 still: true,
             };
@@ -232,6 +234,7 @@ mod tests {
                 bounds: Bounds::new(point(px(10.0), px(10.0)), size(px(10.0), px(10.0))),
                 clip: Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0))),
                 color: 0xe9b65f,
+                opacity: 1.0,
                 scale: 2.0,
                 still: false,
             };
