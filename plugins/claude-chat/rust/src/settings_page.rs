@@ -414,7 +414,7 @@ fn appearance() -> Node {
                     ),
                 setting_field(
                     "Background",
-                    "What lies behind the conversation. Patterns and gradients are dim, move slowly while Wings is in front, and stand still when your Mac reduces motion. Some need a newer Wings.",
+                    "What lies behind the conversation. The shaders are dim, move slowly while Wings is in front, and stand still when your Mac reduces motion. They need a newer Wings.",
                     background(),
                 ),
             ],
@@ -429,7 +429,7 @@ fn claude_code() -> Node {
         )
 }
 
-/// The background's choice: a menu, as seventeen don't fit on a track in a narrow page.
+/// The background's choice: a menu.
 fn background() -> Node {
     let options: Vec<(String, String)> =
         prefs::BACKGROUNDS.iter().map(|(value, label)| ((*value).to_owned(), (*label).to_owned())).collect();
@@ -701,7 +701,7 @@ mod tests {
     }
 
     #[test]
-    fn the_background_is_a_choice_of_the_plain_ground_pixel_drift_or_a_gradient_and_starts_on_the_ordered_dither() {
+    fn the_background_is_a_choice_of_the_plain_ground_or_a_shader_and_starts_on_ember_haze() {
         fn select_named<'a>(node: &'a serde_json::Value, label: &str) -> Option<&'a serde_json::Value> {
             if node["type"] == "Select" && node["props"]["label"] == label {
                 return Some(node);
@@ -710,14 +710,11 @@ mod tests {
         }
         let page = wings_plugin::ui::tree_json(view().remove(0));
         let select = select_named(&page, "Background").expect("the background's choice");
-        assert_eq!(select["props"]["value"], "pixels:bayer");
+        assert_eq!(select["props"]["value"], "gradient:ember");
         let options = select["props"]["options"].as_array().unwrap();
         let labels: Vec<&str> = options.iter().map(|option| option["label"].as_str().unwrap()).collect();
-        assert_eq!(
-            labels,
-            ["Plain", "Pixel drift", "Pixel rain", "Checker shimmer", "Embers", "Black and white", "Ocean pixels", "Meadow pixels", "Dusk pixels", "Pixel blocks", "Ordered dither", "Grainy gradient", "Grainy lagoon", "Halo", "Pensive", "Mint", "Interstella", "Nighty night", "Topography", "Flow lines", "Grid", "Dot matrix", "Silk", "Cells"]
-        );
-        assert_eq!(options[2]["value"], "pixels:rain");
-        assert_eq!(options[13]["value"], "gradient:halo");
+        assert_eq!(labels, ["Plain", "Ember haze", "Ink current", "Contour drift", "Dither dusk"]);
+        assert_eq!(options[1]["value"], "gradient:ember");
+        assert_eq!(options[4]["value"], "gradient:dither");
     }
 }

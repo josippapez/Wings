@@ -227,8 +227,8 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .maybe(crate::pull_view::dialog(c))
         .maybe(crate::mods_view::menu(c));
     let page = Node::new("Page").prop("flush", true).on_text_scale(crate::prefs::step_text_size);
-    // The pattern of pixels or the gradient you picked in Settings, behind the whole tab. Needs Wings 0.2.59, 0.2.60 for
-    // a gradient and a Wings after 0.2.60 for a pattern other than the drift; an older one keeps the ground.
+    // The shader you picked in Settings, behind the whole tab. Needs the Wings that added `gradient:ember` and the others
+    // (0.2.186); an older one keeps the ground.
     let page = match &c.backdrop {
         Some(kind) => page.backdrop(kind),
         None => page,
@@ -467,8 +467,8 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
             (Some(card), _) => card,
             (None, State::Starting) => loading(),
             (None, State::Failed(why)) => crate::signin::failed_line(why, c),
-            // A new chat's prompt sits in the middle of the conversation, over a soft glow. Needs Wings 0.2.58. Over the drift
-            // of pixels or a gradient it goes without, so one backdrop moves behind it, not two.
+            // A new chat's prompt sits in the middle of the conversation, over a soft glow. Needs Wings 0.2.58. Over a
+            // shader it goes without, so one backdrop moves behind it, not two.
             _ => {
                 let new = empty("What should Claude do?", "It works in this folder with your Claude Code setup, and asks here before it does anything you haven't allowed.");
                 let new = new.prop("fill", true);

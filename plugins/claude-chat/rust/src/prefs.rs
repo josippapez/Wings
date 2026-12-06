@@ -202,37 +202,17 @@ pub fn remote_on_start() -> Setting<bool> {
 /// The session panel shows, in every chat.
 pub const SIDE_PANEL: &str = "side-panel";
 
-/// What lies behind the conversation, in every chat (the ordered dither unless you pick another): the page's plain ground, a slow pattern of pixels Wings draws there
-/// (`backdrop: "pixels"` on the page, Wings 0.2.59, or `"pixels:<pattern>"`, a Wings after 0.2.60, which an older one
-/// leaves plain; `mono`, `ocean`, `meadow`, `dusk`, `blocks`, `bayer`, `grain` and `grain-lagoon` need Wings 0.2.75, and an older Wings draws
-/// the plain drift for them, or the plain ground before 0.2.61), or a moving gradient Wings draws with a shader (`"gradient:<preset>"`, Wings 0.2.60), whose colours are
-/// shadergradient's presets'.
+/// What lies behind the conversation, in every chat (Ember haze unless you pick another): the page's plain ground, or a slow
+/// shader Wings draws there (`backdrop: "gradient:<preset>"` on the page, `ember`, `ink`, `contour` or `dither`, which need the
+/// Wings that added them (0.2.186); an older Wings draws the plain ground for them). A value saved before them still
+/// stands for a look: a pixel pattern is Dither dusk, any old gradient Ember haze (`background_of`).
 pub const BACKGROUND: &str = "background";
-pub const BACKGROUNDS: [(&str, &str); 24] = [
+pub const BACKGROUNDS: [(&str, &str); 5] = [
     ("plain", "Plain"),
-    ("pixels", "Pixel drift"),
-    ("pixels:rain", "Pixel rain"),
-    ("pixels:checker", "Checker shimmer"),
-    ("pixels:embers", "Embers"),
-    ("pixels:mono", "Black and white"),
-    ("pixels:ocean", "Ocean pixels"),
-    ("pixels:meadow", "Meadow pixels"),
-    ("pixels:dusk", "Dusk pixels"),
-    ("pixels:blocks", "Pixel blocks"),
-    ("pixels:bayer", "Ordered dither"),
-    ("pixels:grain", "Grainy gradient"),
-    ("pixels:grain-lagoon", "Grainy lagoon"),
-    ("gradient:halo", "Halo"),
-    ("gradient:pensive", "Pensive"),
-    ("gradient:mint", "Mint"),
-    ("gradient:interstella", "Interstella"),
-    ("gradient:nighty-night", "Nighty night"),
-    ("gradient:topo", "Topography"),
-    ("gradient:flow", "Flow lines"),
-    ("gradient:grid", "Grid"),
-    ("gradient:dots", "Dot matrix"),
-    ("gradient:silk", "Silk"),
-    ("gradient:cells", "Cells"),
+    ("gradient:ember", "Ember haze"),
+    ("gradient:ink", "Ink current"),
+    ("gradient:contour", "Contour drift"),
+    ("gradient:dither", "Dither dusk"),
 ];
 
 /// How big the conversation's text is, in every chat.
@@ -280,12 +260,21 @@ pub fn usage_in_ring() -> Setting<bool> {
     Setting::boolean("usage-in-ring", false)
 }
 
+/// The background a stored value stands for: one of the list, else, for a value saved before the shaders, the look that
+/// replaced it (any pixel pattern is `gradient:dither`, any old gradient `gradient:ember`), else none.
 fn background_of(stored: &Value) -> Option<String> {
-    stored.as_str().filter(|kind| BACKGROUNDS.iter().any(|(value, _)| value == kind)).map(str::to_owned)
+    let kind = stored.as_str()?;
+    let kind = match kind {
+        "pixels" => "gradient:dither",
+        _ if kind.starts_with("pixels:") => "gradient:dither",
+        _ if kind.starts_with("gradient:") && !BACKGROUNDS.iter().any(|(value, _)| *value == kind) => "gradient:ember",
+        _ => kind,
+    };
+    BACKGROUNDS.iter().any(|(value, _)| *value == kind).then(|| kind.to_owned())
 }
 
 pub fn background() -> Setting<String> {
-    Setting::new(BACKGROUND, "pixels:bayer".to_owned(), background_of, |kind| json!(kind))
+    Setting::new(BACKGROUND, "gradient:ember".to_owned(), background_of, |kind| json!(kind))
 }
 
 /// Whether you have seen, or put away, the hint under a new chat's prompt that Settings can turn the background plain.
@@ -476,33 +465,32 @@ mod tests {
     }
 
     #[test]
-    fn the_background_is_the_ordered_dither_unless_you_picked_another_and_a_change_reaches_the_chats() {
-        assert_eq!(background().get(), "pixels:bayer");
-        assert_eq!(backdrop(&background().get()).as_deref(), Some("pixels:bayer"));
+    fn the_background_is_ember_haze_unless_you_picked_another_and_a_change_reaches_the_chats() {
+        assert_eq!(background().get(), "gradient:ember");
+        assert_eq!(backdrop(&background().get()).as_deref(), Some("gradient:ember"));
         assert!(!background_hint_seen().get());
-        assert_eq!(background_of(&json!("pixels")).as_deref(), Some("pixels"));
         assert_eq!(background_of(&json!("plain")).as_deref(), Some("plain"));
-        assert_eq!(background_of(&json!("gradient:mint")).as_deref(), Some("gradient:mint"));
-        for pattern in ["pixels:rain", "pixels:checker", "pixels:embers", "pixels:mono", "pixels:ocean", "pixels:meadow", "pixels:dusk", "pixels:blocks", "pixels:bayer", "pixels:grain", "pixels:grain-lagoon"] {
-            assert_eq!(background_of(&json!(pattern)).as_deref(), Some(pattern));
-            assert_eq!(backdrop(pattern).as_deref(), Some(pattern), "the page asks Wings for the pattern by name");
+        for (kind, _) in BACKGROUNDS {
+            assert_eq!(background_of(&json!(kind)).as_deref(), Some(kind), "a listed look stands for itself");
         }
-        assert_eq!(background_of(&json!("pixels:snow")), None);
-        assert_eq!(background_of(&json!("gradient:aurora")), None);
-        // Moire is gone: a stored choice of it reads as the default.
-        assert_eq!(background_of(&json!("gradient:moire")), None);
+        // What was saved before the shaders: every pixel pattern is Dither dusk, every old gradient Ember haze.
+        for old in ["pixels", "pixels:rain", "pixels:checker", "pixels:embers", "pixels:mono", "pixels:ocean", "pixels:meadow", "pixels:dusk", "pixels:blocks", "pixels:bayer", "pixels:grain", "pixels:grain-lagoon", "pixels:snow"] {
+            assert_eq!(background_of(&json!(old)).as_deref(), Some("gradient:dither"), "{old}");
+        }
+        for old in ["halo", "pensive", "mint", "interstella", "nighty-night", "topo", "flow", "grid", "dots", "silk", "cells", "moire", "aurora"] {
+            assert_eq!(background_of(&json!(format!("gradient:{old}"))).as_deref(), Some("gradient:ember"), "{old}");
+        }
         assert_eq!(background_of(&json!("aurora")), None);
         assert_eq!(background_of(&json!(true)), None);
-        assert_eq!(backdrop("pixels").as_deref(), Some("pixels"));
-        assert_eq!(backdrop("gradient:halo").as_deref(), Some("gradient:halo"));
+        assert_eq!(backdrop("gradient:dither").as_deref(), Some("gradient:dither"));
         assert_eq!(backdrop("plain"), None);
         // What a set stores (`json!(kind)`) reads back as it was, and a listener hears the set.
         let setting = background();
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = heard.clone();
         setting.on_change(move |kind| seen.borrow_mut().push(kind.clone()));
-        setting.set("pixels".to_owned()).unwrap();
-        assert_eq!(*heard.borrow(), ["pixels"]);
+        setting.set("gradient:ink".to_owned()).unwrap();
+        assert_eq!(*heard.borrow(), ["gradient:ink"]);
     }
 
     #[test]

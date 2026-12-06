@@ -158,7 +158,7 @@ pub struct Chat {
     /// The session panel's sections you folded, by key (`prefs::panel_closed`), for every chat. All open until you fold one.
     pub panel_closed: Vec<String>,
     /// Your choice for every chat of what lies behind the conversation (`prefs::background`): the page's `backdrop`, the
-    /// drift of pixels or a gradient Wings draws, else none for the plain ground.
+    /// shader Wings draws, else none for the plain ground.
     pub backdrop: Option<String>,
     /// A new chat says once, under its prompt, that Settings can turn the background plain (`prefs::background_hint_seen`).
     pub background_hint: bool,

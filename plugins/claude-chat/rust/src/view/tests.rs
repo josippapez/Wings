@@ -521,7 +521,7 @@ fn the_background_you_picked_goes_behind_the_whole_page_and_a_new_chat_drops_its
         assert_eq!(page["type"], "Page");
         assert!(page["props"].get("backdrop").is_none(), "the plain ground: {}", page["props"]);
         assert!(page.to_string().contains(r#""backdrop":"glow""#), "a new chat's soft glow");
-        for kind in ["pixels", "pixels:embers", "gradient:pensive"] {
+        for kind in ["gradient:ember", "gradient:ink", "gradient:contour", "gradient:dither"] {
             c.backdrop = Some(kind.to_owned());
             let page = wings_plugin::ui::tree_json(chat_page(c));
             assert_eq!(page["props"]["backdrop"], kind);
@@ -534,14 +534,14 @@ fn the_background_you_picked_goes_behind_the_whole_page_and_a_new_chat_drops_its
 fn a_new_chat_says_once_that_settings_can_make_the_background_plain() {
     chat::with(|c| {
         c.state = State::Running;
-        c.backdrop = Some("pixels:bayer".to_owned());
+        c.backdrop = Some("gradient:ember".to_owned());
         c.background_hint = true;
         let shown = |c: &Chat| wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("Prefer a plain background?");
         assert!(shown(c), "under a new chat's prompt");
         // On the plain ground there's nothing to turn off.
         c.backdrop = None;
         assert!(!shown(c));
-        c.backdrop = Some("pixels:bayer".to_owned());
+        c.backdrop = Some("gradient:ember".to_owned());
     });
     chat::dismiss_background_hint();
     chat::with(|c| assert!(!c.background_hint && !wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("Prefer a plain background?")));
