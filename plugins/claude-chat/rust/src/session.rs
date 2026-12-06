@@ -237,6 +237,8 @@ pub struct Ask {
     pub input: Value,
     /// The change an Edit, MultiEdit or Write asks for, as a diff against the file on disk, once it is read.
     pub preview: crate::diff_preview::Peek,
+    /// When it was asked (ms), which the card counts its wait from.
+    pub asked: u64,
     /// Allowed or denied, once you have said, or once Claude Code withdrew the question (shown as denied).
     pub answer: Option<bool>,
 }
@@ -654,8 +656,8 @@ pub struct Session {
     /// The tool call Claude is writing the input of, from its first stream event until the block stops (`Writing`).
     pub writing: Option<Writing>,
     pub id: Option<String>,
-    /// The session id Claude Code names on its first lines, before its `init` and before anything is saved under it: only
-    /// for the session sidebar to follow a new chat from the start, as `id` then can't resume or open it in a terminal.
+    /// The session id Claude Code names on its first lines, before its `init` and before anything is saved under it: `id` isn't
+    /// set from it, as it then can't resume or open it in a terminal.
     pub announced: Option<String>,
     /// The model the session runs on, as Claude Code names it (`claude-opus-5-5`) or as it was picked (`opus`).
     pub model: Option<String>,

@@ -47,6 +47,38 @@ fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
     assert!(!once.contains("shortcut") && !once.contains("Always allow") && once.matches("\"tone\":\"warn\"").count() == 2, "{once}");
 }
 
+/// A browser tab in the pane starts wide and keeps its own width: dragging it leaves the other panes' width alone.
+#[test]
+fn a_browser_tab_in_the_pane_starts_wide_and_keeps_its_own_width() {
+    use crate::pane::{self, Pane};
+    chat::with(|c| {
+        (c.pane, c.pane_width, c.tab_width) = (Some(Pane::Tab(7)), None, None);
+        c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into() }];
+    });
+    assert_eq!(chat::with(|c| pane::width_of(c)), pane::BROWSER);
+    pane::resized(700);
+    assert_eq!(chat::with(|c| (pane::width_of(c), c.pane_width)), (700, None));
+    chat::with(|c| c.pane = Some(Pane::Session));
+    assert_eq!(chat::with(|c| c.tab_width), Some(700));
+    chat::with(|c| {
+        (c.pane, c.pane_width, c.tab_width) = (None, None, None);
+        c.opened.clear();
+    });
+}
+
+/// The card counts how long it has waited from when it was asked, and Allow with its menu is one split button.
+#[test]
+fn a_permission_card_counts_its_wait_and_joins_allow_to_its_menu() {
+    let mut session = Session::default();
+    session.now = 1_800_000_000_000;
+    let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
+    session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" }, "permission_suggestions": rules } }));
+    let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
+    let drawn = chat::with(|c| wings_plugin::ui::tree_json(permission_node(ask, &Draft::default(), c)).to_string());
+    assert!(drawn.contains("\"since\":1800000000000") && drawn.contains("\"text\":\"Waiting\""), "{drawn}");
+    assert!(drawn.contains("\"join\":\"start\"") && drawn.contains("\"join\":\"end\"") && drawn.contains("More ways to allow"), "{drawn}");
+}
+
 /// Code in your message and in Claude's question shows as code, where it was plain text before.
 #[test]
 fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
@@ -54,7 +86,7 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
     let bubble = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &Item::User(said.into()), c, true).unwrap()).to_string());
     assert!(bubble.contains("\"mono\":true") && bubble.contains("\"Code\"") && bubble.contains("ls -la"), "{bubble}");
     let input = serde_json::json!({ "questions": [{ "question": "Use `dayjs`?", "options": [{ "label": "`dayjs`", "description": "Smaller than `moment`" }] }] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
     let card = wings_plugin::ui::tree_json(questions_node(&ask, &Draft::default())).to_string();
     assert_eq!(card.matches("\"mono\":true").count(), 3, "{card}");
 }
@@ -62,7 +94,7 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
 #[test]
 fn a_question_shows_the_preview_of_the_option_clicked_and_a_notes_field() {
     let input = serde_json::json!({ "questions": [{ "question": "Which layout?", "options": [{ "label": "Sidebar", "preview": "SIDEPREVIEW" }, { "label": "Top", "preview": "TOPPREVIEW" }] }] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
     let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
@@ -78,7 +110,7 @@ fn several_questions_are_asked_one_at_a_time() {
         { "question": "Which library?", "options": [{ "label": "dayjs" }, { "label": "date-fns" }] },
         { "question": "Which formats?", "multiSelect": true, "options": [{ "label": "ISO" }] },
     ] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
     let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
@@ -358,15 +390,13 @@ fn a_key_in_the_message_box_leaves_the_page_alone_unless_the_box_fills_or_emptie
 }
 
 #[test]
-fn with_the_panel_in_the_sidebar_the_header_keeps_to_icons_as_in_a_narrow_tab() {
+fn the_header_keeps_to_icons_in_a_narrow_tab() {
     chat::with(|c| {
-        (c.narrow, c.side_in_wings) = (None, false);
+        c.narrow = None;
         assert!(!header_tight(c));
         c.narrow = Some(true);
         assert!(header_tight(c));
-        (c.narrow, c.side_in_wings) = (None, true);
-        assert!(header_tight(c), "the page has no split to measure its tab with");
-        c.side_in_wings = false;
+        c.narrow = None;
     });
 }
 
@@ -535,33 +565,6 @@ fn a_click_on_a_section_heading_keeps_its_state_for_every_chat() {
     assert_eq!(chat::with(|c| c.panel_closed.clone()), vec!["refs".to_owned()]);
     chat::set_panel_open("refs", true);
     assert!(chat::with(|c| c.panel_closed.is_empty()));
-}
-
-#[test]
-fn in_wings_sidebar_the_conversation_has_the_whole_tab_and_the_session_is_left_to_the_sidebar() {
-    chat::with(|c| {
-        c.side_in_wings = true;
-        c.session.edits.heard_counts(12, 3);
-        c.session.context = Some((41_000, 200_000));
-        c.terminals = vec![terminal("1")];
-        let page = page_text(c);
-        assert!(!page.contains("\"Terminal\"") && !page.contains("Open Changes"), "the session's rows are the sidebar's");
-        // The sidebar's sections are drawn from the same chat, with the place left to its header.
-        c.folder = "shop".into();
-        let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(side.contains("Open Changes") && !side.contains("shop"));
-    });
-}
-
-#[test]
-fn in_wings_sidebar_the_header_button_counts_while_the_sidebar_is_away_and_not_while_it_shows() {
-    chat::with(|c| c.side_in_wings = true);
-    let quiet = chat::with(|c| side_button(c).unwrap().count());
-    chat::with(|c| c.terminals = vec![terminal("1"), terminal("2")]);
-    assert!(chat::with(|c| side_button(c).unwrap().count()) > quiet);
-    chat::toggle_side();
-    assert!(crate::session_side::shown());
-    assert_eq!(chat::with(|c| side_button(c).unwrap().count()), quiet);
 }
 
 #[test]
@@ -1080,7 +1083,6 @@ fn every_row_of_the_more_menu_has_an_icon() {
         c.state = State::Running;
         c.session.id = Some("s1".into());
         c.session.working = false;
-        c.side_in_wings = false;
         c.branch = Some("fix/discount-cents".into());
         c.search.open = false;
         let drawn = tree_json(more_menu(c));
@@ -1102,7 +1104,6 @@ fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_r
         c.state = State::Running;
         c.session.id = Some("s1".into());
         c.session.working = false;
-        c.side_in_wings = false;
         c.folder = "wings".into();
         c.branch = Some("fix/discount-cents".into());
         c.narrow = Some(false);
@@ -1145,7 +1146,6 @@ fn the_shortcuts_of_the_moved_header_buttons_still_run_their_actions_from_the_me
         c.state = State::Running;
         c.session.id = Some("s1".into());
         c.session.working = false;
-        c.side_in_wings = false;
         wings_plugin::ui::export(vec![header(c)])
     });
     let by_key = |keys: &str| {
@@ -1535,7 +1535,6 @@ mod panes {
         chat::with(|c| {
             (c.pane, c.pane_width, c.pane_file, c.pane_narrow, c.usage_open) = (None, None, 0, None, false);
             c.accounts.clear();
-            c.side_in_wings = false;
             c.cwd = "/shop".into();
             c.session = Session::default();
         });
@@ -1884,6 +1883,26 @@ mod panes {
 
         fn stack() -> Vec<Pane> {
             chat::with(|c| crate::live_stack::order(c))
+        }
+
+        #[test]
+        fn it_comes_in_with_running_work_whichever_comes_first_the_page_saying_it_has_room_or_the_work() {
+            // 0: the page says it is too narrow, 1: it says it has room, 2: a helper starts, 3: Claude's turn goes on.
+            for code in 0..4usize.pow(4) {
+                let order: Vec<usize> = (0..4).map(|at| code / 4usize.pow(at as u32) % 4).collect();
+                fresh(None);
+                for event in &order {
+                    match event {
+                        0 => pane::set_narrow(true),
+                        1 => pane::set_narrow(false),
+                        2 => heard(started("a1", "Survey the cart")),
+                        _ => heard(json!({ "type": "system", "subtype": "status", "status": "requesting" })),
+                    }
+                }
+                let (room, running, pane) = chat::with(|c| (c.pane_narrow == Some(false), crate::live_stack::busy(c) > 0, c.pane));
+                // Where the page ends up with room and work running, Live is in: a page that says it is narrow later keeps what came.
+                assert!(pane == Some(Pane::Live) || !(room && running), "{order:?}: pane {pane:?}");
+            }
         }
 
         #[test]
@@ -2306,7 +2325,7 @@ mod panes {
             assert_eq!((tree["type"].as_str(), tree["props"]["fill"].as_bool()), (Some("Bar"), Some(true)), "the bar round it fills the pane: {tree}");
             assert_eq!((card["type"].as_str(), card["props"]["variant"].as_str(), card["props"]["fill"].as_bool()), (Some("Card"), Some("raised"), Some(true)), "{tree}");
             let text = tree.to_string();
-            for words in ["Browser", "Claude's tab", "Open in Browser", "Make the pane wider", "\"label\":\"Close\"", "\"type\":\"OpenedTab\""] {
+            for words in ["Browser", "Claude's tab", "Open in Browser", "Make the pane narrower", "\"label\":\"Close\"", "\"type\":\"OpenedTab\""] {
                 assert!(text.contains(words), "{words}: {text}");
             }
             assert!(!text.contains("\"scroll\":true"), "a card that scrolls shrinks to what it holds: {text}");
@@ -2470,7 +2489,6 @@ fn the_header_has_a_branch_switcher_that_names_the_branch_and_keeps_to_its_icon_
     let (wide, tight, working) = chat::with(|c| {
         c.state = State::Running;
         c.session.working = false;
-        c.side_in_wings = false;
         c.folder = "wings".into();
         c.branch = Some("fix/discount-cents".into());
         c.narrow = Some(false);
@@ -2520,7 +2538,7 @@ fn a_run_of_calls_is_a_summary_row_with_a_check_its_duration_and_a_trailing_chev
 
 #[test]
 fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
-    let ask = |tool: &str, input: serde_json::Value| Ask { request: "r1".into(), tool: tool.into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), answer: None };
+    let ask = |tool: &str, input: serde_json::Value| Ask { request: "r1".into(), tool: tool.into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
     let edit = ask("Edit", serde_json::json!({ "file_path": "/repo/src/checkout.ts" }));
     assert_eq!(ask_title(&edit, "/repo"), "Claude wants to edit src/checkout.ts");
     // A command's title is never Claude's description of it.

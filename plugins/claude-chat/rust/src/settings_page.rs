@@ -155,7 +155,7 @@ fn kind_text(kind: Kind, label: &'static str) -> (&'static str, &'static str) {
 /// The mock session, as the view options are now.
 fn session_now() -> Node {
     let mode = Mode::of(prefs::detailed().get(), prefs::thinking().get());
-    session(mode, |kind| prefs::opens(kind).get(), !prefs::fold_reports().get(), prefs::scale_of(&prefs::text_size().get()), prefs::diff_split().get(), prefs::in_sidebar(&prefs::session_panel().get()))
+    session(mode, |kind| prefs::opens(kind).get(), !prefs::fold_reports().get(), prefs::scale_of(&prefs::text_size().get()), prefs::diff_split().get())
 }
 
 /// The session in a section of its own, as a pane beside the choices or over them.
@@ -387,11 +387,6 @@ fn appearance() -> Node {
         group(
             "Appearance",
             [
-                    setting(
-                        "Session panel",
-                        "Where a chat shows its session: changes, context and usage, tasks, subagents and terminals.",
-                        chips("Session panel", &prefs::SESSION_PANELS, &prefs::session_panel().get(), |place| drop(prefs::session_panel().set(place.to_owned()))),
-                    ),
                     setting(
                         "Chat width",
                         "How wide the conversation is: Reading is a comfortable line, Wide gives code and tables more room, and Full fills what the tab and the panels leave (the prompt rail needs a narrower column).",

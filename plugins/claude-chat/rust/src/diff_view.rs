@@ -42,7 +42,7 @@ pub fn look(c: &Chat) -> Look {
     Look { split: c.diff_split, toggle: true }
 }
 
-const SIDEBAR: bool = cfg!(any(feature = "subagent", feature = "pane", feature = "session"));
+const SIDEBAR: bool = cfg!(any(feature = "subagent", feature = "pane"));
 
 /// A finished edit's lines: what the call's input says, with no numbers, as it has no file to count in.
 pub fn finished(key: &str, language: &str, diff: &Diff, look: Look) -> Node {
@@ -268,6 +268,7 @@ mod tests {
             suggestions: Vec::new(),
             input,
             preview: Peek::Loading,
+            asked: 0,
             answer: None,
         };
         assert!(ask_diff(&ask).is_none());

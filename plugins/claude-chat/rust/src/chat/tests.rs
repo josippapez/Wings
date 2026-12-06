@@ -296,6 +296,7 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
             suggestions: Vec::new(),
             input: Value::Null,
             preview: Default::default(),
+            asked: 0,
             answer: None,
         }));
     });
@@ -505,7 +506,6 @@ fn dock_export() -> (Value, wings_plugin::ui::Handlers) {
         node["children"].as_array()?.iter().find_map(dock_of)
     }
     let (tree, handlers) = wings_plugin::ui::export(with(|c| {
-        c.side_in_wings = false;
         vec![crate::view::chat_page(c)]
     }));
     (tree.as_array().unwrap().iter().find_map(dock_of).expect("the dock"), handlers)

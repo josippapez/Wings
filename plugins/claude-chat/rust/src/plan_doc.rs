@@ -322,6 +322,7 @@ mod tests {
             suggestions: Vec::new(),
             input: json!({ "plan": plan }),
             preview: Default::default(),
+            asked: 0,
             answer,
         })
     }

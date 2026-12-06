@@ -77,7 +77,8 @@ fn task_row(task: &Task) -> Node {
     let name = if task.description.is_empty() { task.id.as_str() } else { task.description.as_str() };
     let time = match task.stopping {
         true => muted("Stopping"),
-        false => muted("Running").prop("since", task.started),
+        // The spinner says it runs, so this is the time alone.
+        false => muted("").prop("since", task.started),
     };
     // The spinner, the name over how long it has run, and the small buttons at the right, on one row as a subagent's
     // is: the time and buttons sat on a line of their own, out of line with the name.
@@ -160,6 +161,34 @@ mod tests {
         Task { id: id.into(), kind: "local_bash".into(), description: format!("build {id}"), call: String::new(), started: 1000, ended: ended.map(str::to_owned), ended_at: 8000, stopping: false, output: None, error: None, ambient: false }
     }
 
+    /// A running background task shows in Live, which counts it; housekeeping and one that ended don't.
+    #[test]
+    fn a_running_background_task_is_a_card_in_live() {
+        chat::with(|c| {
+            let live = |c: &Chat| crate::live_stack::body(c).into_iter().map(|node| tree_json(node).to_string()).collect::<String>();
+            c.session.tasks = vec![task("a", Some("completed")), Task { ambient: true, ..task("h", None) }];
+            assert!(!live(c).contains("Background tasks") && crate::live_stack::count(c) == 0, "{}", live(c));
+            c.session.tasks.push(task("b", None));
+            assert!(live(c).contains("build b") && crate::live_stack::count(c) == 1, "{}", live(c));
+            c.session.tasks.clear();
+        });
+    }
+
+    /// Work running before the page said whether it has room brings Live in once it says it has.
+    #[test]
+    fn live_comes_in_when_the_room_is_known_after_the_work() {
+        chat::with(|c| {
+            (c.pane, c.pane_narrow, c.live_shut) = (None, None, false);
+            c.session.tasks = vec![task("b", None)];
+        });
+        crate::pane::set_narrow(false);
+        assert_eq!(chat::with(|c| c.pane), Some(crate::pane::Pane::Live));
+        chat::with(|c| {
+            (c.pane, c.pane_narrow, c.live_came) = (None, None, false);
+            c.session.tasks.clear();
+        });
+    }
+
     #[test]
     fn the_group_has_the_heading_of_the_other_groups_and_a_running_task_says_running_in_a_fixed_icon_box() {
         chat::with(|c| {
@@ -167,7 +196,7 @@ mod tests {
             let drawn = tree_json(section(c).expect("a group")).to_string();
             // A section, as the Subagents group is, so its heading is on the rows' left edge.
             assert!(drawn.contains("\"Section\"") && drawn.contains("Background tasks · 1 running · 1 done"), "{drawn}");
-            assert!(drawn.contains("\"Running\"") && !drawn.contains("\"running\""), "{drawn}");
+            assert!(drawn.contains("\"since\":1000") && !drawn.contains("\"Running\""), "{drawn}");
             // The spinner and the mark are each a row's lead, which the app sets in one box, so the names start at one x.
             assert_eq!(drawn.matches("\"type\":\"ListRow\"").count(), 2, "{drawn}");
             assert_eq!(drawn.matches("\"name\":\"lead\"").count(), 2, "{drawn}");

@@ -49,7 +49,14 @@ pub fn things(c: &Chat) -> Vec<Pane> {
 
 /// How many cards the pane says it holds: a handled blocked call isn't a thing that needs anything, but it stays a card.
 pub fn count(c: &Chat) -> usize {
-    things(c).len() + crate::live_tools::count(c)
+    things(c).len() + crate::live_tools::count(c) + usize::from(background(c) > 0)
+}
+
+/// The background tasks running now that aren't a helper Claude called (those are the Helpers card): a workflow and its
+/// agents, a command in the background. With the side panel gone, Live is where they show while they run.
+fn background(c: &Chat) -> usize {
+    let helpers = pane::helpers(c);
+    c.session.tasks.iter().filter(|task| task.ended.is_none() && !task.ambient && !helpers.iter().any(|tool| tool.id == task.call)).count()
 }
 
 /// Whether the card is only its header: the helpers are all done, or no blocked call waits.
@@ -88,9 +95,9 @@ pub fn subtitle(c: &Chat) -> String {
 
 /// The stack.
 pub fn body(c: &Chat) -> Vec<Node> {
-    // Tool calls that run come first, the ones that just ended last (`live_tools`); the things in between are as before.
-    let (running, ended) = crate::live_tools::cards(c);
-    running.into_iter().chain(order(c).into_iter().map(|pane| card_of(c, pane))).chain(ended).collect()
+    // The tool calls come first, in the order they began and staying there as they end (`live_tools`); the things come after.
+    let background = (background(c) > 0).then(|| crate::tasks_view::section(c)).flatten().map(|tasks| card().prop("variant", "plain").key("live-background").child(tasks));
+    crate::live_tools::cards(c).into_iter().chain(order(c).into_iter().map(|pane| card_of(c, pane))).chain(background).collect()
 }
 
 fn card_of(c: &Chat, pane: Pane) -> Node {
@@ -240,7 +247,7 @@ fn helper_line(tool: &Tool, c: &Chat) -> Node {
 
 /// How many helpers run and blocked calls wait: what Live shows that is going on, besides Claude's own turn.
 pub fn busy(c: &Chat) -> usize {
-    pane::helpers(c).iter().filter(|tool| view::subagent_runs(tool, c)).count() + crate::blocked::waiting(c)
+    pane::helpers(c).iter().filter(|tool| view::subagent_runs(tool, c)).count() + crate::blocked::waiting(c) + background(c)
 }
 
 /// Whether anything Live shows runs now: Claude's turn, a helper, a blocked call that waits.

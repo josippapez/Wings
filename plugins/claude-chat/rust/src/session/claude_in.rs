@@ -331,6 +331,7 @@ impl Session {
                     tool,
                     input,
                     preview: Default::default(),
+                    asked: self.now,
                     answer: None,
                 }));
             }

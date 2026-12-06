@@ -3,8 +3,7 @@
 //! into a chat tab. The chat page (`--features chat`, `chat.rs` and `view.rs`) runs Claude Code headless and draws the
 //! session from what it prints (`session.rs`). The subagent sidebar (`--features subagent`, which is the chat's code with
 //! `subagent_sidebar.rs` as its start) is Wings' right sidebar for one subagent, and the pane sidebar (`--features pane`,
-//! `pane_sidebar.rs`) is that sidebar for one pane a Claude Code plugin opened (`mod_pane.rs`). The session sidebar
-//! (`--features session`, `session_sidebar.rs`) shows what the chat in front has on the go (`session_side.rs`). The settings page (`--features settings`,
+//! `pane_sidebar.rs`) is that sidebar for one pane a Claude Code plugin opened (`mod_pane.rs`). The settings page (`--features settings`,
 //! `settings_page.rs`) is in Wings Settings and sets what every chat reads (`prefs.rs`).
 
 // Each frame uses its own part of the crate.
@@ -142,10 +141,6 @@ mod pull_view;
 #[cfg(feature = "chat")]
 mod refs_view;
 mod session;
-#[cfg(feature = "chat")]
-mod session_side;
-#[cfg(feature = "session")]
-mod session_sidebar;
 #[cfg(any(feature = "chat", feature = "settings"))]
 mod claude_version;
 #[cfg(feature = "settings")]

@@ -134,3 +134,17 @@ fn running_cards_come_before_the_ones_that_ended_and_they_go_when_the_turn_ends(
     let ended = live_json();
     assert!(!ended.contains("\"Tests\"") && !ended.contains("\"Read\""), "cleared when the turn ends: {ended}");
 }
+
+#[test]
+fn a_card_keeps_its_place_when_its_call_ends() {
+    working_turn();
+    call("t1", "Bash", json!({ "command": "cargo test" }), "2026-12-06T10:00:00.000Z");
+    call("r1", "Read", json!({ "file_path": "/shop/a.ts" }), "2026-12-06T10:00:01.000Z");
+    result("r1", "     1→a", false);
+    // Newest first: the read that ended is still above the test run that began before it.
+    let before = live_json();
+    assert!(before.find("\"Read\"") < before.find("\"Tests\""), "{before}");
+    result("t1", "test result: ok", false);
+    let after = live_json();
+    assert!(after.find("\"Read\"") < after.find("\"Tests\""), "no card jumped when the run ended: {after}");
+}

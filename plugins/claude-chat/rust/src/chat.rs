@@ -162,19 +162,17 @@ pub struct Chat {
     pub backdrop: Option<String>,
     /// A new chat says once, under its prompt, that Settings can turn the background plain (`prefs::background_hint_seen`).
     pub background_hint: bool,
-    /// Your choice for every chat of whether the session panel shows (`prefs::side_panel`, on by default): in the chat, or
-    /// opened with it in Wings' sidebar, as `side_in_wings` says.
+    /// Your choice for every chat of whether the session panel shows (`prefs::side_panel`, on by default).
     pub side_open: bool,
     /// Your choice for every chat of the panel collapsed to a rail (`prefs::side_rail`), none until you make it: then a
     /// narrow tab collapses it and a wide one doesn't (`view::side_railed`).
     pub side_rail: Option<bool>,
-    /// Where the session panel is, as you set for every chat (`prefs::session_panel`): in Wings' sidebar, else over the
-    /// chat's right side.
-    pub side_in_wings: bool,
     /// The pane docked beside the conversation, if one is open (`pane.rs`): one at a time.
     pub pane: Option<crate::pane::Pane>,
     /// How wide the pane is, as the widen button or its dragged edge last set it (`pane::width_of`).
     pub pane_width: Option<u32>,
+    /// The same for a browser tab in the pane, which starts far wider than the other panes (`pane::BROWSER`).
+    pub tab_width: Option<u32>,
     /// The file the Changes pane shows, by its place among the session's changed files.
     pub pane_file: usize,
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
@@ -317,9 +315,9 @@ thread_local! {
         background_hint: false,
         side_open: true,
         side_rail: None,
-        side_in_wings: false,
         pane: None,
         pane_width: None,
+        tab_width: None,
         pane_file: 0,
         pane_narrow: None,
         live_came: false,
@@ -432,7 +430,7 @@ fn picked_of(saved: &Value, args: &Value) -> Option<Option<String>> {
     Some(pick["name"].as_str().map(str::to_owned))
 }
 
-#[cfg(not(any(feature = "subagent", feature = "pane", feature = "session")))]
+#[cfg(not(any(feature = "subagent", feature = "pane")))]
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub fn start() {
     // A subagent's tab is a page of this view too, opened with the subagent in its args.
@@ -456,7 +454,6 @@ pub fn start() {
         c.backdrop = prefs::backdrop(&prefs::background().get());
         c.background_hint = !prefs::background_hint_seen().get();
         c.login_hidden = prefs::login_hidden().get();
-        c.side_in_wings = prefs::in_sidebar(&prefs::session_panel().get());
         c.chat_width = prefs::chat_width().get();
         c.usage_in_ring = prefs::usage_in_ring().get();
     });
@@ -471,10 +468,6 @@ pub fn start() {
     prefs::background().on_change(|kind| with(|c| c.backdrop = prefs::backdrop(kind)));
     prefs::background_hint_seen().on_change(|seen| with(|c| c.background_hint = !seen));
     prefs::login_hidden().on_change(|key| with(|c| c.login_hidden = key.clone()));
-    // The panel moves with the setting, in every open chat.
-    prefs::session_panel().on_change(|place| session_panel_moved(place));
-    // After your setting is read: a chat in front opens the session sidebar with it.
-    crate::session_side::start();
     // Which Claude Code this is, and whether a newer one is out, for the header's pill: once now, then hourly in front.
     crate::claude_version::start();
     wings_plugin::poll::while_focused(crate::refs_view::ISSUES_EVERY_MS, false, crate::refs_view::refresh_issues);
@@ -1172,7 +1165,6 @@ pub(crate) fn report_agent() {
     }
     crate::subagent_relay::sync();
     crate::mod_pane::sync();
-    crate::session_side::sync();
 }
 
 /// The session's name: the one Claude Code says (`/rename`), else the first line of your first message, cut short. None
@@ -1999,7 +1991,6 @@ pub fn open_past() {
 
 /// Asks the Changes plugin to show its sidebar: a plugin can only open its own pages, so it hears this event instead.
 pub fn open_changes() {
-    crate::session_side::covered();
     drop(host::emit("open-changes", &Value::Null));
 }
 
@@ -2025,7 +2016,6 @@ fn in_folder(c: &Chat, path: &str) -> bool {
 /// The side panel's "Review changes": everything Claude changed in this session in the diff viewer, which takes comments.
 pub fn review_changes() {
     check_edited_files();
-    crate::session_side::covered();
     let (patch, cwd, folder) = with(|c| (c.session.edits.all_patch(&c.cwd), c.cwd.clone(), c.folder.clone()));
     if patch.is_empty() {
         return with(|c| c.session.items.push(Item::Notice("Claude hasn't changed any files in this session".into())));
@@ -2121,14 +2111,6 @@ pub fn toggle_output(id: &str) {
     });
 }
 
-/// The session panel setting changed to `place`: the panel moves between the chat and Wings' sidebar.
-pub(crate) fn session_panel_moved(place: &str) {
-    let sidebar = prefs::in_sidebar(place);
-    if with(|c| std::mem::replace(&mut c.side_in_wings, sidebar)) != sidebar {
-        crate::session_side::moved(sidebar);
-    }
-}
-
 /// The page's outer split says whether the page is narrower than `view::HEAD_FULL`, so the header and the composer's buttons
 /// keep to icons, and whether it has room to set the conversation in beside the panel (`inset`, only while it asked).
 pub fn set_narrow(narrow: bool, inset: bool) {
@@ -2151,13 +2133,9 @@ pub fn set_dock_narrow(narrow: bool) {
     with(|c| c.dock_narrow = Some(narrow));
 }
 
-/// The header's button for the session panel, at any width: in Wings' sidebar it opens it on this chat or closes it
-/// (`session_side::toggle`); in the chat it shows the panel or puts it away in every chat. Either way the choice is kept.
+/// The header's button for the session panel, at any width: it shows the panel or puts it away in every chat, and the
+/// choice is kept.
 pub fn toggle_side() {
-    if with(|c| c.side_in_wings) {
-        crate::session_side::toggle();
-        return;
-    }
     let shown = with(|c| {
         c.side_open = !c.side_open;
         c.side_open
@@ -2226,15 +2204,8 @@ pub fn toggle_todos() {
     with(|c| c.todos_folded = !c.todos_folded);
 }
 
-/// Shows the session panel, in the chat or in Wings' sidebar, as the header's button does when it is hidden, and open
-/// rather than a rail.
+/// Shows the session panel, as the header's button does when it is hidden, and open rather than a rail.
 pub fn show_side() {
-    if with(|c| c.side_in_wings) {
-        if !crate::session_side::shown() {
-            crate::session_side::toggle();
-        }
-        return;
-    }
     // In the chat the session panel's rest is the docked Session pane.
     with(|c| {
         c.side_open = true;
@@ -2251,7 +2222,7 @@ pub fn set_side_rail(rail: bool) {
     drop(prefs::side_rail().set(Some(rail)));
 }
 
-/// A panel section's fold was clicked (in the chat's panel or in Wings' sidebar): kept for every chat and every restart.
+/// A panel section's fold was clicked: kept for every chat and every restart.
 pub fn set_panel_open(key: &str, open: bool) {
     // This frame changes at once, as `toggle_side` does; the other frames (the sidebar's) hear the setting.
     let closed = with(|c| {

@@ -146,7 +146,6 @@ pub fn open(pane: &str) {
     // Claude Code hears which pane is shown.
     let shown = pane.to_owned();
     chat::write(move |_, n| Some(mods::pane_show(&shown, n)));
-    crate::session_side::covered();
     drop(host::open_view_with(SIDEBAR, "sidebar", &Value::Null));
     send_show();
 }

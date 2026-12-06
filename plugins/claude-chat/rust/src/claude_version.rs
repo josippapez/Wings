@@ -147,7 +147,7 @@ pub fn check() {
 
 /// Reads the versions as a chat starts, and again every hour while Wings is in front.
 #[cfg(feature = "chat")]
-#[cfg_attr(any(feature = "subagent", feature = "pane", feature = "session"), allow(dead_code))]
+#[cfg_attr(any(feature = "subagent", feature = "pane"), allow(dead_code))]
 pub fn start() {
     check();
     wings_plugin::poll::while_focused(KEEP_MS as u32, false, check);

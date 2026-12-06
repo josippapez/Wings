@@ -199,13 +199,8 @@ pub fn remote_on_start() -> Setting<bool> {
     Setting::boolean(REMOTE_ON_START, true)
 }
 
-/// The session panel shows, in every chat: over the chat's right side, or as Wings' sidebar that opens with a chat
-/// (`session_side.rs`).
+/// The session panel shows, in every chat.
 pub const SIDE_PANEL: &str = "side-panel";
-
-/// Where the session panel is: in the chat, or in Wings' right sidebar.
-pub const SESSION_PANEL: &str = "session-panel";
-pub const SESSION_PANELS: [(&str, &str); 2] = [("chat", "In the chat"), ("sidebar", "Wings sidebar")];
 
 /// What lies behind the conversation, in every chat (the ordered dither unless you pick another): the page's plain ground, a slow pattern of pixels Wings draws there
 /// (`backdrop: "pixels"` on the page, Wings 0.2.59, or `"pixels:<pattern>"`, a Wings after 0.2.60, which an older one
@@ -264,19 +259,6 @@ pub const SIDE_RAIL: &str = "side-rail";
 
 pub fn side_rail() -> Setting<Option<bool>> {
     Setting::new(SIDE_RAIL, None, |stored| Some(stored.as_bool()), |rail| json!(rail))
-}
-
-fn session_panel_of(stored: &Value) -> Option<String> {
-    stored.as_str().filter(|place| SESSION_PANELS.iter().any(|(value, _)| value == place)).map(str::to_owned)
-}
-
-pub fn session_panel() -> Setting<String> {
-    Setting::new(SESSION_PANEL, "chat".to_owned(), session_panel_of, |place| json!(place))
-}
-
-/// Whether a value of the session panel setting is Wings' sidebar.
-pub fn in_sidebar(place: &str) -> bool {
-    place == "sidebar"
 }
 
 /// How wide the conversation's column is, in every chat: as a page meant for reading (760 points), wider (1000), or all
@@ -484,15 +466,6 @@ mod tests {
         assert_eq!(search("needed", "/w/shopping"), Some("true"), "another folder, as every chat");
         assert_eq!(search("default", "/w/other"), None);
         assert_eq!(search("fit", "/w/other"), Some("auto"), "at the start while they fit in a tenth of the context");
-    }
-
-    #[test]
-    fn the_session_panel_is_in_the_chat_unless_you_picked_wings_sidebar() {
-        assert_eq!(session_panel().get(), "chat");
-        assert!(!in_sidebar(&session_panel().get()));
-        assert_eq!(session_panel_of(&json!("sidebar")).as_deref(), Some("sidebar"));
-        assert_eq!(session_panel_of(&json!("floating")), None);
-        assert!(in_sidebar("sidebar"));
     }
 
     #[test]

@@ -79,9 +79,6 @@ fn sidebar_header(c: &Chat, tab: &Tab) -> Node {
             .prop("gap", "xs")
             .prop("align", "center")
             .child(button("Chat", "ghost", false, subagent_tab::back).prop("size", "sm").prop("disabled", !chat_open).prop("title", back_title))
-            .maybe(crate::prefs::in_sidebar(&crate::prefs::session_panel().get()).then(|| {
-                button("Session", "ghost", false, subagent_tab::show_session).prop("size", "sm").prop("disabled", !chat_open).prop("title", "Show the chat's session in the sidebar again")
-            }))
             .child(button("Pop out", "ghost", false, subagent_tab::pop_out).prop("size", "sm").prop("title", "Open it as a tab beside its chat"))
             .child(stack().prop("grow", true))
             .maybe(status(tab).map(|status| status.prop("size", "small")))

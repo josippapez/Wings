@@ -217,24 +217,11 @@ pub fn continues(by_itself: bool) -> Node {
     stack().prop("gap", "xs").child(text("Usage limit reached").prop("weight", "medium")).child(muted("You've hit your 5-hour limit. It resets at 22:30.")).child(muted(next))
 }
 
-/// The session panel's two places as a mock of Wings' window: the chat's tab, and the sidebar beside it.
-pub fn places(sidebar: bool) -> Node {
-    let panel = || card().child(stack().prop("gap", "xs").child(text("Session").prop("weight", "medium")).child(muted("Changes +3 −2")).child(muted("Context 42%")));
-    let chat = stack().prop("grow", true).prop("gap", "xs").child(text("Chat").prop("weight", "medium")).child(muted("Fix the failing parser test"));
-    // In the chat, the panel sits inside the chat's own card, on its right.
-    let chat = card().child(row().prop("gap", "m").prop("align", "start").child(chat).maybe((!sidebar).then(|| stack().prop("width", 150).child(panel()))));
-    if !sidebar {
-        return chat;
-    }
-    let side = stack().prop("width", 150).prop("gap", "xs").child(small("Wings sidebar")).child(panel());
-    row().prop("gap", "m").prop("align", "start").child(stack().prop("grow", true).child(chat)).child(side)
-}
-
 /// A made-up chat session as the view options show it, for the pane beside the choices: a turn as the view mode and the fold
-/// ticks show it, at the text size, then an edit's diff in its layout, and where the session panel sits.
-pub fn session(mode: Mode, opens: impl Fn(Kind) -> bool, report: bool, scale: f32, split: bool, sidebar: bool) -> Node {
+/// ticks show it, at the text size, then an edit's diff in its layout.
+pub fn session(mode: Mode, opens: impl Fn(Kind) -> bool, report: bool, scale: f32, split: bool) -> Node {
     let chat = Node::new("Scroll").prop("textScale", scale as f64).child(turn(mode, opens, report));
-    stack().prop("gap", "m").child(card().child(chat)).child(card().child(diff(split))).child(places(sidebar))
+    stack().prop("gap", "m").child(card().child(chat)).child(card().child(diff(split)))
 }
 
 /// A diff of two lines changed, side by side or in one column.
@@ -268,14 +255,12 @@ mod tests {
     }
 
     #[test]
-    fn the_session_holds_the_turn_at_the_text_size_with_the_diff_in_its_layout_and_the_panel_where_it_sits() {
-        let json = |split, sidebar| wings_plugin::ui::tree_json(session(Mode::Verbose, |_| true, true, 1.25, split, sidebar));
-        let (one, two) = (json(false, false), json(true, true));
+    fn the_session_holds_the_turn_at_the_text_size_with_the_diff_in_its_layout() {
+        let json = |split| wings_plugin::ui::tree_json(session(Mode::Verbose, |_| true, true, 1.25, split));
+        let (one, two) = (json(false), json(true));
         assert!(one.to_string().contains("\"textScale\":1.25") && one.to_string().contains("Fix the failing parser test"));
-        // The layout and the place change what is drawn.
+        // The layout changes what is drawn.
         assert_ne!(one, two);
-        // Wings' sidebar is named only where the panel is in it; in the chat the panel sits in the chat's card.
-        assert!(two.to_string().contains("Wings sidebar") && !one.to_string().contains("Wings sidebar"));
         // The diff card shows the same edit as the turn above it.
         assert_eq!(one.to_string().matches("trim_end()").count(), 2, "{one}");
     }
@@ -284,7 +269,7 @@ mod tests {
     /// every mode: the session had only the run, its command, read, edit and the thinking.
     #[test]
     fn every_fold_tick_changes_the_session_preview() {
-        let json = |mode, opens: &dyn Fn(Kind) -> bool, report| wings_plugin::ui::tree_json(session(mode, opens, report, 1.0, false, false)).to_string();
+        let json = |mode, opens: &dyn Fn(Kind) -> bool, report| wings_plugin::ui::tree_json(session(mode, opens, report, 1.0, false)).to_string();
         for (kind, _, _) in crate::folds::KINDS {
             let all = json(Mode::Verbose, &|_| true, true);
             let without = json(Mode::Verbose, &|other| other != kind, true);

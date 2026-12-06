@@ -1382,6 +1382,7 @@ mod tests {
                 suggestions: Vec::new(),
                 input: json!({ "questions": [{ "question": "Which?", "options": [{ "label": "A" }] }] }),
                 preview: Default::default(),
+                asked: 0,
                 answer: None,
             }));
             let asked: Value = serde_json::from_str(request_for(c, "question:r1", 3).unwrap().trim()).unwrap();

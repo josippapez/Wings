@@ -121,7 +121,6 @@ pub fn view() -> Vec<Node> {
     let page = chat::with(|c| {
         crate::refs_view::scan(c);
         wings_plugin::ui::palette(crate::mods_view::palette(c));
-        crate::session_side::publish(c);
         crate::search::refresh(c);
         crate::bookmarks::refresh(c);
         // A plan opened as a document takes the tab's place until you go back.
@@ -150,11 +149,9 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
     let pane = crate::pane::panel(c);
     let in_place = crate::pane::replaces_chat(c);
     // With a pane open the terminals sit under the conversation, one of them, as in a narrow tab: three columns left it no room.
-    let terminals = !c.side_in_wings;
-    let (beside, below) = match (terminals, c.dock_narrow, pane.is_some()) {
-        (true, Some(false), false) => (dock_terminals(c, true), Vec::new()),
-        (true, _, _) => (Vec::new(), dock_terminals(c, false).into_iter().take(1).collect()),
-        _ => (Vec::new(), Vec::new()),
+    let (beside, below) = match (c.dock_narrow, pane.is_some()) {
+        (Some(false), false) => (dock_terminals(c, true), Vec::new()),
+        _ => (Vec::new(), dock_terminals(c, false).into_iter().take(1).collect()),
     };
     let chat_nodes: Vec<Node> = vec![conversation, stack().prop("gap", "none").children(below), composer(c)];
     let (start, end) = match pane {
@@ -175,7 +172,9 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         // Every pane is a card with its own edge (Claude's browser too): a line beside it read as a second border.
         .prop("hairline", false)
         // Closed, the pane is judged by its usual width, so a widened one doesn't make a roomy page's header keep to icons.
-        .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open { size } else { crate::pane::NARROW })
+        // A browser tab is wide but gives way: it narrows to leave the conversation its least, and takes the page's place only
+        // where even the usual pane wouldn't fit.
+        .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open && !matches!(crate::pane::open(c), Some(crate::pane::Pane::Tab(_))) { size } else { crate::pane::NARROW })
         // The edge is dragged by the app, which tells the page once, when it is let go.
         .prop("minSize", crate::pane::MIN)
         .prop("minRest", crate::pane::CHAT_LEAST)
@@ -184,7 +183,7 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .on("onNarrow", |payload| crate::pane::set_narrow(payload["narrow"].as_bool().unwrap_or(false)))
         .child(Node::new("Slot").prop("name", "start").children(start))
         .child(Node::new("Slot").prop("name", "end").children(end));
-    let docked = if terminals {
+    let docked = {
         let width = dock_width_of(c.dock_width);
         Node::new("Split")
             .prop("defaultSize", width)
@@ -200,8 +199,6 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
             .on("onNarrow", |payload| chat::set_dock_narrow(payload["narrow"].as_bool().unwrap_or(true)))
             .child(Node::new("Slot").prop("name", "start").child(docked))
             .child(Node::new("Slot").prop("name", "end").children(beside))
-    } else {
-        docked
     };
     let main = vec![crate::ring::floating(c, docked)];
     // No page toolbar: the tab and the project's header over it already name the place, so the card starts with a
@@ -257,7 +254,7 @@ pub(crate) fn side_railed(c: &Chat) -> bool {
 /// Whether the open panel sits above the conversation, in the flow: in a tab narrow enough for it to float over the conversation
 /// (where it covered the first messages, a question's text and an error) and without room to set the conversation in beside it.
 fn side_inline(c: &Chat) -> bool {
-    !c.side_in_wings && c.narrow == Some(true) && side_shown(c) && !side_railed(c) && !c.inset
+    c.narrow == Some(true) && side_shown(c) && !side_railed(c) && !c.inset
 }
 
 /// `nodes` in a bar of the conversation's width, which has the padding a page without one lacks.
@@ -268,7 +265,7 @@ fn in_bar(c: &Chat, nodes: impl IntoIterator<Item = Node>) -> Node {
 /// The collapsed panel's pill, in the flow above the conversation, in a tab narrow enough for the panel to float over it: at
 /// the top right of the column it sat on the first message and cut its text.
 fn pill_in_flow(c: &Chat) -> Option<Node> {
-    if c.side_in_wings || !side_shown(c) || !side_railed(c) || c.narrow != Some(true) {
+    if !side_shown(c) || !side_railed(c) || c.narrow != Some(true) {
         return None;
     }
     rail(c, side_sections(c, true).is_empty()).map(|pill| in_bar(c, [row().prop("justify", "end").child(pill)]).key("side-pill"))
@@ -280,38 +277,13 @@ pub fn live_in_side(c: &Chat) -> usize {
     c.terminals.len() + c.session.tasks.iter().filter(|task| task.active()).count() + subagents
 }
 
-/// The header's button for the session panel, at any width: lit while the panel shows (in the chat, or in the sidebar
-/// with this chat), and with how many things run in it while it doesn't.
-fn side_button(c: &Chat) -> Option<Node> {
-    // In the chat the session panel is the Session pane (`pane.rs`), opened from the More menu.
-    if !c.side_in_wings {
-        return None;
-    }
-    let (shown, place) = if c.side_in_wings { (crate::session_side::shown(), "session sidebar") } else { (side_shown(c), "side panel") };
-    let live = if shown { 0 } else { live_in_side(c) };
-    let title = match (shown, live) {
-        (true, _) => format!("Hide the {place}"),
-        (false, 0) => format!("Show the {place}"),
-        (false, n) => format!("Show the {place}, {n} running"),
-    };
-    let glyph = icon(24, 2.0, &icons::PANEL_RIGHT).prop("size", 16);
-    let button = button("", if shown { "secondary" } else { "ghost" }, false, chat::toggle_side).prop("label", "Side panel").prop("title", title.as_str()).shortcut("cmd-alt-b");
-    Some(match live {
-        0 => button.prop("size", "icon-sm").child(glyph),
-        // The count is a small badge beside the icon, with room between them.
-        n => button.prop("size", "sm").child(row().prop("gap", "s").prop("align", "center").child(glyph).child(badge(n.to_string(), Some("info")))),
-    })
-}
-
 /// How wide the page is at least for the header's words: the title, the changes, the checklist and the helpers spelled out,
 /// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it keeps to icons and counts.
 pub(crate) const HEAD_FULL: u32 = 900;
 
-/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `HEAD_FULL`, and with the
-/// panel in Wings' sidebar, where the page has no split to say how wide its tab is, and a 1000-point tab cut the title and
-/// folder to "…".
+/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `HEAD_FULL`.
 fn header_tight(c: &Chat) -> bool {
-    c.narrow == Some(true) || c.side_in_wings || c.pane_narrow == Some(true)
+    c.narrow == Some(true) || c.pane_narrow == Some(true)
 }
 
 fn header(c: &Chat) -> Node {
@@ -348,7 +320,6 @@ fn header(c: &Chat) -> Node {
         .maybe(crate::claude_version::pill(true))
         .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
         .maybe(remote_button(c))
-        .maybe(side_button(c))
         // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
         .maybe(strip)
         .maybe(between.then(hairline))
@@ -456,7 +427,7 @@ fn more_menu(c: &Chat) -> Node {
 /// the helpers. Only where it has something to show, or is open.
 fn session_item(c: &Chat) -> Option<Node> {
     use crate::pane::Pane;
-    if c.side_in_wings || !(crate::pane::has(c, Pane::Session) || c.pane == Some(Pane::Session)) {
+    if !(crate::pane::has(c, Pane::Session) || c.pane == Some(Pane::Session)) {
         return None;
     }
     let open = c.pane == Some(Pane::Session);
@@ -1505,11 +1476,18 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
     .flatten()
     .collect();
     let allow = button("Allow", "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short).key("allow");
-    let allow: Vec<Node> = if more.is_empty() {
-        vec![allow]
+    // With a menu, Allow and its chevron are one split button, as on the board.
+    let allow: Node = if more.is_empty() {
+        allow
     } else {
-        let chevron = Node::new("Button").prop("variant", "default").prop("size", "icon-sm").prop("label", "More ways to answer").prop("title", "More ways to answer").child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 14));
-        vec![allow, wings_plugin::ui::menu(chevron, more, true).key("allow-more")]
+        let chevron = Node::new("Button")
+            .prop("variant", "default")
+            .prop("size", "icon")
+            .prop("join", "end")
+            .prop("label", "More ways to allow")
+            .prop("title", "More ways to allow")
+            .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 14));
+        row().prop("gap", "none").prop("align", "center").child(allow.prop("join", "start")).child(wings_plugin::ui::menu(chevron, more, true).key("allow-more"))
     };
     let actions = row()
         .prop("gap", "xs")
@@ -1517,8 +1495,14 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
         .prop("justify", "end")
         .prop("grow", true)
         .child(button("Don't allow", "ghost", false, move || chat::deny(&deny)).key("deny"))
-        .children(allow);
-    let title = row().prop("gap", "s").prop("align", "center").child(Node::new("Dot").prop("tone", "warn")).child(text(ask_title(ask, &c.cwd)).prop("weight", "strong"));
+        .child(allow);
+    let title = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .prop("grow", true)
+        .child(Node::new("Dot").prop("tone", "warn"))
+        .child(text(ask_title(ask, &c.cwd)).prop("weight", "strong").prop("grow", true))
+        .children((ask.asked > 0).then(|| muted("Waiting").prop("size", "small").prop("since", ask.asked)));
     // A permission prompt's edge is the warning colour.
     Node::new("Confirm")
         .prop("tone", "warn")
@@ -1794,9 +1778,9 @@ fn composer(c: &Chat) -> Node {
 }
 
 /// Whether the usage capsule is drawn under the session panel's card (the panel is open in the chat); else it sits under the
-/// message box: the panel is collapsed to its rail or put away, or it is Wings' sidebar, which draws its own sections.
+/// message box: the panel is collapsed to its rail or put away.
 fn usage_in_panel(c: &Chat) -> bool {
-    !c.side_in_wings && side_shown(c) && !side_railed(c)
+    side_shown(c) && !side_railed(c)
 }
 
 /// Context, the 5-hour limit and the week as three small raised pills, floating under the session panel's card or, where
@@ -1986,8 +1970,8 @@ fn side_parts(c: &Chat) -> (Vec<Node>, Option<Node>) {
     (vec![summary], capsule)
 }
 
-/// The session panel's sections, which the chat draws in its own card and tells Wings' sidebar (`session_side.rs`): the
-/// folder and branch when `place` (the sidebar's header says them), what the working tree changed, how full the context is
+/// The session panel's sections, which the chat draws in its own card: the
+/// folder and branch when `place`, what the working tree changed, how full the context is
 /// and how much of your plan's limits is used, the background tasks, the folders you added, the pull requests and issues the
 /// conversation names, the panes plugins opened, and the session's subagents, each of which opens in the sidebar. Those with
 /// nothing to say are left out.
@@ -2556,9 +2540,9 @@ fn account_menu(c: &Chat) -> Option<Node> {
     let glyph = icon(24, 2.0, &ACCOUNT).prop("size", 16);
     let trigger = Node::new("Button").prop("variant", "ghost").prop("label", "Claude account").prop("title", title.as_str());
     // A pill with the account's name, which the person picks by. Only the glyph where the header has no room for it: the
-    // side panel in Wings' own side, or a tab too narrow to set the chat beside the panel (`inset`), where the chat's
+    // a tab too narrow to set the chat beside the panel (`inset`), where the chat's
     // name was cut to a few letters. The name is in the tooltip then.
-    let trigger = match c.side_in_wings || (c.narrow == Some(true) && !c.inset) {
+    let trigger = match c.narrow == Some(true) && !c.inset {
         true => trigger.prop("size", "icon-sm").child(glyph),
         false => trigger.prop("size", "sm").child(glyph).child(text(shown.as_str()).prop("truncate", true)),
     };
@@ -2803,7 +2787,6 @@ mod dock_tests {
 
     fn page(set: impl FnOnce(&mut Chat)) -> serde_json::Value {
         chat::with(|c| {
-            c.side_in_wings = false;
             c.side_open = true;
             c.session = Session::default();
             c.terminals = vec![terminal("1"), terminal("2")];

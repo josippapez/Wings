@@ -60,6 +60,9 @@ pub enum Pane {
 /// How wide the pane is by default, and widened (a stage for a big diff).
 pub const NARROW: u32 = 400;
 pub const WIDE: u32 = 640;
+/// How wide a browser tab in the pane starts: a page needs room to be read. The split narrows it to leave the conversation
+/// `CHAT_LEAST`.
+pub const BROWSER: u32 = 900;
 /// The least the conversation keeps beside the pane. The page has no room for both under `CHAT_LEAST` plus the pane.
 pub const CHAT_LEAST: u32 = 360;
 /// The widest and narrowest the pane's dragged edge can set it.
@@ -114,7 +117,16 @@ pub fn helpers(c: &Chat) -> Vec<&Tool> {
 
 /// How wide the pane is.
 pub fn width_of(c: &Chat) -> u32 {
-    c.pane_width.unwrap_or(NARROW).clamp(MIN, MAX)
+    match open(c) {
+        Some(Pane::Tab(_)) => c.tab_width.unwrap_or(BROWSER),
+        _ => c.pane_width.unwrap_or(NARROW),
+    }
+    .clamp(MIN, MAX)
+}
+
+/// Where the pane's width is kept: a browser tab keeps its own.
+fn width_slot(c: &mut Chat) -> &mut Option<u32> {
+    if matches!(open(c), Some(Pane::Tab(_))) { &mut c.tab_width } else { &mut c.pane_width }
 }
 
 /// Whether the pane is the widened one.
@@ -177,17 +189,29 @@ pub fn close() {
 
 /// The widen button: 400 and 640 points.
 pub fn widen() {
-    chat::with(|c| c.pane_width = Some(if widened(c) { NARROW } else { WIDE }));
+    chat::with(|c| {
+        let wide = if matches!(open(c), Some(Pane::Tab(_))) { BROWSER } else { WIDE };
+        let to = if widened(c) { NARROW } else { wide };
+        *width_slot(c) = Some(to);
+    });
 }
 
 /// The pane's dragged edge was let go at `size`.
 pub fn resized(size: u32) {
-    chat::with(|c| c.pane_width = Some(size.clamp(MIN, MAX)));
+    chat::with(|c| *width_slot(c) = Some(size.clamp(MIN, MAX)));
 }
 
 /// The split round the pane says whether the page is too narrow for it beside the conversation.
 pub fn set_narrow(narrow: bool) {
-    chat::with(|c| c.pane_narrow = Some(narrow));
+    chat::with(|c| {
+        // Work that came while the page had no room (or hadn't said yet) didn't bring Live in: it comes once there is room.
+        let roomless = c.pane_narrow != Some(false);
+        c.pane_narrow = Some(narrow);
+        if roomless && !narrow && c.pane.is_none() && !c.live_shut && crate::live_stack::busy(c) > 0 {
+            c.pane = Some(Pane::Live);
+            c.live_came = true;
+        }
+    });
 }
 
 /// Opens the Changes pane, on `file` (as it is under the folder) when it is one of the changed files, which then starts open
@@ -345,6 +369,9 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(widen_button)
         .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close"));
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
+    // The Live stack's cards fade and rise in as tools start, instead of appearing at once, fade out as they finish, and the
+    // cards after one glide to its new height instead of jumping (`exit` needs Wings 0.2.185; an older one ignores it).
+    let body = if pane == Pane::Live { body.prop("enter", "rise").prop("exit", "fade") } else { body };
     // An inset card, raised off the page, as the board draws it, in the column the dock leaves. The bar fills the column, so a card
     // taller than the window shrinks to it and scrolls: a bar that doesn't never shrinks, and the Changes pane ran past the foot.
     // Claude's browser fills all the room under its head, so its card fills the bar instead of shrinking to what it holds (Wings

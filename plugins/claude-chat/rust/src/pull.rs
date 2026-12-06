@@ -190,10 +190,9 @@ pub fn checks_text((passed, failed, running, queued): (u64, u64, u64, u64)) -> S
     if said.is_empty() { "No checks".into() } else { said.join(", ") }
 }
 
-/// Whether the panel shows, in the chat or in Wings' sidebar, with this section open: what is not seen is not read.
+/// Whether the Session pane shows, with this section open: what is not seen is not read.
 fn visible(c: &chat::Chat) -> bool {
-    let shown = if c.side_in_wings { crate::session_side::shown() } else { c.pane == Some(crate::pane::Pane::Session) };
-    shown && !c.panel_closed.iter().any(|shut| shut == "pull")
+    c.pane == Some(crate::pane::Pane::Session) && !c.panel_closed.iter().any(|shut| shut == "pull")
 }
 
 /// Reads the PR of the branch now. A read that fails keeps what the panel showed for this branch.
@@ -528,7 +527,6 @@ mod tests {
             c.cwd = "/work/shop".into();
             c.branch = branch.map(str::to_owned);
             c.side_open = shown;
-            c.side_in_wings = false;
             c.panel_closed.clear();
         });
     }
