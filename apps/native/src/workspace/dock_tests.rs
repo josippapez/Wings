@@ -261,10 +261,10 @@ fn a_click_on_an_icon_opens_the_plugins_page_and_the_card_shows_while_you_point_
     // Leaving it closes it after its delay, not at once.
     window.update(|w, _, cx| w.dock_hover("pulls".into(), false, false, cx));
     window.draw();
-    assert!(window.read(|w, _| (w.plugin_ui.dock.card() == Some("pulls"))));
+    assert!(window.read(|w, _| w.plugin_ui.dock.card() == Some("pulls")));
     app.advance_clock(std::time::Duration::from_millis(200));
     settle(&app, &mut window);
-    assert!(!window.read(|w, _| (w.plugin_ui.dock.card() == Some("pulls"))));
+    assert!(!window.read(|w, _| w.plugin_ui.dock.card() == Some("pulls")));
 
     click(&mut window, "dock-chip:pulls");
     window.read(|w, _| {
@@ -422,4 +422,93 @@ fn in_chat_a_plugins_page_opened_from_its_icon_lights_the_icon_and_cmd_w_closes_
     assert!(window.read(|w, _| w.shown.plugin_tabs.iter().all(|candidate| candidate.id != tab)), "cmd-w didn't close the page");
     redraw(&mut window);
     assert_eq!(spot("dock-chip-lit:pulls"), None, "the icon stays lit after its page closed");
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+#[test]
+fn a_working_plugin_has_the_working_spinner_in_a_live_slot_and_a_quiet_one_has_none() {
+    use crate::ui::live::placed;
+    let (_data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    say(&mut window, "pulls", Some(&here), json!({ "value": "2 running", "tone": "info", "working": true }));
+    say(&mut window, "usage", None, status("62%", "info"));
+    until_held(&app, &mut window, "pulls", Some(&here), true);
+    until_held(&app, &mut window, "usage", None, true);
+    settle(&app, &mut window);
+    redraw(&mut window);
+    assert!(placed("dock-chip-pulls").is_some(), "the working plugin's icon has no spinner");
+    assert!(placed("dock-chip-usage").is_none(), "a quiet plugin's icon shows a spinner");
+}
+
+#[test]
+fn a_card_row_counts_the_time_since_it_started_in_the_layer_and_shows_a_working_dot() {
+    use crate::ui::live::placed;
+    let (_data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    let rows = json!([{ "label": "Build", "value": "running", "working": true, "since": now_ms() - 5_000 }, { "label": "Lint", "value": "ok" }]);
+    say(&mut window, "pulls", Some(&here), json!({ "value": "1", "detail": "Running now", "working": true, "rows": rows }));
+    until_held(&app, &mut window, "pulls", Some(&here), true);
+    settle(&app, &mut window);
+    window.update(|w, _, cx| w.dock_hover("pulls".into(), false, true, cx));
+    redraw(&mut window);
+    assert!(placed("dock-card-pulls").is_some(), "the card's header has no spinner");
+    assert!(placed("dock-row-working-pulls-0").is_some(), "the working row has no dot");
+    assert!(placed("dock-row-working-pulls-1").is_none());
+    assert!(placed("dock-since-pulls-0").is_some(), "the row's time isn't in a counting slot");
+    assert!(placed("dock-since-pulls-1").is_none());
+    // The card is drawn after every other layer, so what moves in it draws in the layer over the popups.
+    let in_popups = window.update(|_, window, _| crate::ui::slots::shown(window.window_handle().window_id(), crate::ui::live::Kind::Popups.layer()).len());
+    assert_eq!(in_popups, 3, "the header's spinner, the row's dot and its count are in the popups' layer");
+    let said = crate::ui::laid_lines().concat();
+        assert!(["5s", "6s"].contains(&said.as_str()), "{said:?}");
+}
+
+/// A working plugin with its card open: a second's steps and the spinner's steps draw the layers and none of the pieces.
+#[test]
+fn clock_steps_with_a_working_plugin_and_an_open_card_draw_no_piece_again() {
+    let (_data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    let rows = json!([{ "label": "Build", "value": "running", "working": true, "since": now_ms() - 5_000 }]);
+    say(&mut window, "pulls", Some(&here), json!({ "value": "1", "working": true, "rows": rows }));
+    until_held(&app, &mut window, "pulls", Some(&here), true);
+    settle(&app, &mut window);
+    window.update(|w, _, cx| w.dock_hover("pulls".into(), false, true, cx));
+    redraw(&mut window);
+    let before = drawn(&window);
+    for _ in 0..90 {
+        app.advance_clock(crate::ui::SPIN_STEP);
+        app.run_until_parked();
+    }
+    assert_eq!(drawn(&window), before, "(main, title bar, sidebar) drew for clock steps");
+}
+
+#[test]
+fn the_same_working_status_again_draws_nothing_and_starting_to_work_draws_the_sidebar_alone() {
+    let (_data, app, mut window) = world(|_| {});
+    let here = project(&window);
+    let working = json!({ "value": "1", "working": true });
+    say(&mut window, "pulls", Some(&here), json!({ "value": "1" }));
+    until_held(&app, &mut window, "pulls", Some(&here), true);
+    settle(&app, &mut window);
+    let before = drawn(&window);
+    say(&mut window, "pulls", Some(&here), working.clone());
+    settle(&app, &mut window);
+    let after = drawn(&window);
+    assert_eq!((after.0, after.1), (before.0, before.1), "main or the title bar drew for a plugin starting to work");
+    assert!(after.2 > before.2, "the sidebar didn't show it");
+    say(&mut window, "pulls", Some(&here), working);
+    settle(&app, &mut window);
+    assert_eq!(drawn(&window), after, "the same status drew again");
+}
+
+#[test]
+fn a_cards_time_counts_in_seconds_then_minutes_then_hours() {
+    use super::dock::since_text;
+    assert_eq!(since_text(0, 12_900), "12s");
+    assert_eq!(since_text(0, 184_000), "3m 4s");
+    assert_eq!(since_text(0, 3_900_000), "1h 5m");
+    assert_eq!(since_text(10_000, 0), "0s");
 }

@@ -843,6 +843,10 @@ impl Workspace {
     pub(super) fn sync_plugin_visibility(&self, cx: &gpui::App) {
         for tab in &self.shown.plugin_tabs {
             tab.page.read(cx).set_visible(self.plugin_tab_visible(tab, cx));
+            // A tab opened for another that is the front tab is shown as a page of its own.
+            if tab.opener.is_some() && self.shown.active == Active::Plugin(tab.id) {
+                tab.page.read(cx).set_placed("page");
+            }
         }
         for parked in self.parked.values() {
             for tab in &parked.tabs.plugin_tabs {

@@ -391,6 +391,9 @@ pub struct PageView {
     tabs: Vec<usize>,
     /// The list of them the page was last told, which a page that starts again is told again.
     tabs_told: Option<String>,
+    /// Where the page, opened for another tab, was last told it is drawn (`placed`), which a page that starts again is
+    /// told again.
+    placed_told: RefCell<Option<&'static str>>,
     /// The page's spinners, working dots and shimmers move in the window's layer for them (`ui::view_spinner_layer`) in
     /// this render: a step of them then draws the layer, not the whole page. Only while a piece of the window puts the page on screen and draws
     /// that layer (`ui::place_view`), and nothing of the page's own is over them.
@@ -415,6 +418,9 @@ pub struct PageView {
     /// Draws the page's terminals over it, as the workspace does, for the screenshots of a page alone.
     #[cfg(feature = "test-support")]
     shot_terminals: Option<Rc<dyn Fn(&mut gpui::App) -> Vec<(SharedString, AnyElement)>>>,
+    /// An opened tab's page drawn at its place in the page, as the workspace does, for the screenshots of a page alone.
+    #[cfg(feature = "test-support")]
+    shot_tab: Option<(usize, gpui::Entity<PageView>)>,
     /// Draws the layers of what moves in the page over it, as the workspace does, for the screenshots of a page alone.
     #[cfg(feature = "test-support")]
     shot_layers: Vec<gpui::Entity<ui::live::Layer>>,
@@ -521,8 +527,9 @@ impl Render for PageView {
             ui::place_view(cx.entity_id(), id);
         }
         let placed = ui::view_placed(cx.entity_id(), id);
-        // Under a dialog or sheet of its own, the page's spinners turn in place: the layer would draw them over it.
-        self.spin_in_layer.set(placed && !covered);
+        // Under a dialog or sheet of its own, or a floating pane (the usage popover), the page's spinners and pulsing lines
+        // move in place: the layer draws over the whole page, so it drew them over the card.
+        self.spin_in_layer.set(placed && !covered && !self.floating());
         // Its terminals' and spinners' places are kept from this draw until the page draws again, which a terminal's
         // output or a spinner's step doesn't make it do.
         let (body, hovers) = if placed {
@@ -600,6 +607,17 @@ impl Render for PageView {
             .map(|draw| ui::slot_layer(TERMINALS, draw(cx)).into_any_element());
         #[cfg(not(feature = "test-support"))]
         let shot_terminals: Option<AnyElement> = None;
+        #[cfg(feature = "test-support")]
+        let shot_tab = self.shot_tab.clone().map(|(tab, page)| {
+            page.read(cx).set_placed("pane");
+            ui::place_view(page.entity_id(), id);
+            ui::slot_layer(
+                TABS,
+                vec![(tab_slot(tab), page.cached(gpui::StyleRefinement::default().size_full()).into_any_element())],
+            )
+        });
+        #[cfg(not(feature = "test-support"))]
+        let shot_tab: Option<AnyElement> = None;
         let page = div()
             .id("native-page")
             .capture_any_mouse_down(cx.listener(|view, event, window, cx| {
@@ -644,7 +662,8 @@ impl Render for PageView {
             .when(self.in_dialog, |page| page.rounded_br(px(13.0)))
             // The desktop's page is transparent on the `bg-surface` of the card, panel or window that holds it, or on the
             // `bg-popover` of a popover. Over a backdrop, the card draws the ground.
-            .when(!over_backdrop, |page| {
+            // A page drawn in its opener's pane has the pane card's ground.
+            .when(!over_backdrop && *self.placed_told.borrow() != Some("pane"), |page| {
                 page.bg(rgb(if self.popover {
                     theme::palette().dialog
                 } else {
@@ -739,7 +758,8 @@ impl Render for PageView {
             })
             .child(div().absolute().size_0().track_focus(&self.selection_focus))
             .children(overlay)
-            .children(shot_terminals);
+            .children(shot_terminals)
+            .children(shot_tab);
         #[cfg(feature = "test-support")]
         let page = page.children(self.shot_layers.clone());
         // Its fields learn they are in the page, which keeps its drawing, and under its dialog or sheet when it shows one,

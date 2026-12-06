@@ -153,6 +153,15 @@ pub mod icons {
     pub const MINIMIZE_2: [&str; 4] = ["m14 10 7-7", "M20 10h-6V4", "m3 21 7-7", "M4 14h6v6"];
     /// `download`: an arrow down into a tray.
     pub const DOWNLOAD: [&str; 3] = ["M12 15V3", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5"];
+    /// `lock`: a padlock, for an address on https.
+    pub const LOCK: [&str; 2] = ["M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4"];
+    /// `hand`: a raised hand, for taking over.
+    pub const HAND: [&str; 4] = [
+        "M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2",
+        "M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2",
+        "M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8",
+        "M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15",
+    ];
     pub const PANEL_RIGHT: [&str; 2] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M15 3v18"];
 }
 

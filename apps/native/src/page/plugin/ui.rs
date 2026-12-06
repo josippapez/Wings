@@ -240,8 +240,22 @@ pub struct DockStatus {
     /// `Info`, `Success`, `Warning` or `Danger`; `None` is quiet.
     pub tone: Option<Tone>,
     pub detail: Option<String>,
-    pub rows: Vec<Row>,
+    /// Something runs right now: the icon shows a working spinner in place of its tone dot.
+    pub working: bool,
+    pub rows: Vec<DockRow>,
     pub actions: Vec<BadgeAction>,
+}
+
+/// A line of a dock card: a label and a value, which can count the time since something started and show a working dot.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DockRow {
+    pub label: String,
+    pub value: String,
+    pub tone: Option<Tone>,
+    /// When the thing the row is about started, in epoch milliseconds: the card counts the time since it beside the value.
+    pub since: Option<i64>,
+    /// Something runs: the row shows a working dot.
+    pub working: bool,
 }
 
 /// A dock tone: one of the four a status can have, none for the rest.
@@ -252,21 +266,25 @@ fn dock_tone(value: Option<&Value>) -> Option<Tone> {
 }
 
 /// A `setDockStatus` status: a value (24), a tone, a detail (120), up to 3 rows of a label (40), a value (40) and a tone,
-/// and up to 2 actions of an id (40) and a label (24). `null`, and a status with no value, detail or rows, clear it.
+/// and up to 2 actions of an id (40) and a label (24). A status can be `working`, and a row can be `working` and carry a
+/// `since` (epoch ms). `null`, and a status with no value, detail, rows or `working`, clear it.
 pub fn clean_dock_status(raw: &Value) -> Option<DockStatus> {
     let status = raw.as_object()?;
     let text = |key: &str, max| cut(status.get(key), max).filter(|text| !text.is_empty());
-    let rows: Vec<Row> = items(status.get("rows"), 3)
+    let rows: Vec<DockRow> = items(status.get("rows"), 3)
         .filter_map(|row| {
-            Some(Row {
+            Some(DockRow {
                 label: cut(row.get("label"), 40).filter(|text| !text.is_empty())?,
                 value: cut(row.get("value"), 40).filter(|text| !text.is_empty())?,
                 tone: dock_tone(row.get("tone")),
+                since: row.get("since").and_then(Value::as_f64).filter(|since| since.is_finite() && *since > 0.0).map(|since| since as i64),
+                working: row.get("working") == Some(&Value::Bool(true)),
             })
         })
         .collect();
     let (value, detail) = (text("value", 24), text("detail", 120));
-    if value.is_none() && detail.is_none() && rows.is_empty() {
+    let working = status.get("working") == Some(&Value::Bool(true));
+    if value.is_none() && detail.is_none() && rows.is_empty() && !working {
         return None;
     }
     let actions = items(status.get("actions"), 2)
@@ -278,7 +296,7 @@ pub fn clean_dock_status(raw: &Value) -> Option<DockStatus> {
             })
         })
         .collect();
-    Some(DockStatus { value, tone: dock_tone(status.get("tone")), detail, rows, actions })
+    Some(DockStatus { value, tone: dock_tone(status.get("tone")), detail, working, rows, actions })
 }
 
 /// JS truthiness of a JSON value.

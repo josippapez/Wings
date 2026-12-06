@@ -180,6 +180,19 @@ fn a_count_that_wraps_in_its_page_wraps_in_its_layer() {
     }
 }
 
+/// A helper's running time beside its name is a text with no words and a `since`: it counts the time alone, with no dot in
+/// front. It drew nothing, as an empty text takes no line.
+#[test]
+fn a_count_with_no_words_is_the_time_alone() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let node = json!({ "id": 5, "type": "Row", "children": [{ "id": 3, "type": "Text", "props": { "tone": "muted", "since": now - 2_140_300 },
+        "children": [{ "id": 4, "type": "#text", "text": "" }] }] });
+    let (_app, mut window) = open_tab(node);
+    window.draw();
+    let laid = crate::ui::laid_lines().concat();
+    assert!(laid.contains("35m") && !laid.contains('·'), "the time alone: {laid:?}");
+}
+
 /// A chat's reply shows when it was done while it is pointed at, in the layer for that: coming onto one, crossing to the next
 /// and leaving them draw the layer and never the page, which took 60 ms at 400 replies.
 #[test]
@@ -434,4 +447,25 @@ fn a_step_in_a_docked_tab_draws_the_page_it_is_docked_in_0_times() {
     eprintln!("[measure] a docked tab, 1 s of its spinner and 3 changes of its own: the chat rendered {} times, the tab {}", chat_after - chat, tab_after - tab);
     assert_eq!(chat_after - chat, 0, "a step in the docked tab drew the page it is docked in");
     assert!(tab_after - tab >= 1, "its own changes drew the tab");
+}
+
+/// A page's floating pane (the chat's usage popover) is over what the page shows under it, and the window's layers draw
+/// over the whole page: a pulsing line under the pane drew over its card, which showed the pane's text through it. While
+/// the pane is open, what moves in the page moves in place, under it, as it does under a dialog.
+#[test]
+fn a_pulsing_line_under_a_floating_pane_does_not_draw_over_it() {
+    let line = json!({ "id": 3, "type": "Text", "props": { "tone": "muted", "shimmer": true }, "children": [{ "id": 4, "type": "#text", "text": "Writing the test" }] });
+    let float = |end: Vec<Value>| {
+        json!({ "id": 10, "type": "Split", "props": { "defaultSize": 240, "side": "end", "float": true }, "children": [
+            { "id": 11, "type": "Slot", "props": { "name": "start" }, "children": [line.clone()] },
+            { "id": 12, "type": "Slot", "props": { "name": "end" }, "children": end }] })
+    };
+    let card = json!({ "id": 13, "type": "Card", "props": { "variant": "raised" }, "children": [
+        { "id": 14, "type": "Text", "children": [{ "id": 15, "type": "#text", "text": "Account" }] }] });
+    for (end, pulses) in [(Vec::new(), 1), (vec![card], 0)] {
+        let open = !end.is_empty();
+        let (_app, mut window) = open_tab(float(end));
+        let in_layer = window.update(|_, window, _| slots::shown(window.window_handle().window_id(), Kind::Pulses.layer()).len());
+        assert_eq!(in_layer, pulses, "pane open: {open}");
+    }
 }

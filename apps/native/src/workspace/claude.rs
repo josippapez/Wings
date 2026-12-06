@@ -198,6 +198,10 @@ impl Snapshot {
             && let Some(id) = &tab.session_id
         {
             session = serde_json::json!({ "id": id, "name": tab.name, "kind": "claude" });
+            // As a hook's session says it: a name, null for the default account, absent while the page hasn't said.
+            if let Some(account) = &tab.account {
+                session["account"] = serde_json::json!(account);
+            }
         }
         ClaudeCaller {
             pane_id: pane,
@@ -1324,7 +1328,17 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
         }],
         ..snapshot
     };
-    assert_eq!(snapshot.caller(pane).session, json!({ "id": "s-1", "name": "Fix the checkout", "kind": "claude" }));
+    assert_eq!(snapshot.caller(pane.clone()).session, json!({ "id": "s-1", "name": "Fix the checkout", "kind": "claude" }));
+    // The account the tab's Claude runs under is told too: null for the default one, the name for a named one.
+    let mut snapshot = snapshot;
+    let mut with = |account: Option<Option<&str>>| {
+        snapshot.tabs[0].account = account.map(|name| name.map(str::to_owned));
+        snapshot.caller(pane.clone()).session
+    };
+    assert_eq!(with(Some(None))["account"], json!(null));
+    assert!(with(Some(None)).as_object().unwrap().contains_key("account"));
+    assert_eq!(with(Some(Some("work")))["account"], json!("work"));
+    assert!(!with(None).as_object().unwrap().contains_key("account"));
 }
 
 /// A project that chose its tools lists exactly those as loading at session start, the others unmarked, the default ones

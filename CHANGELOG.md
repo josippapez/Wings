@@ -2,6 +2,17 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.184 · 2026-12-06
+
+- **The chat stays put when a side pane opens**: opening session details, Changes, Live or another pane keeps the chat's left edge where it was and narrows the column instead. Only a window too narrow for both moves it. Resizing the window with no pane open no longer redraws the whole chat.
+- **Agents open local files in the Browser**: an agent can open a file from the project's folder or a temporary folder in its own Browser tab, so it no longer starts a web server to look at its own pages. Hidden files and folders and key files are refused. Your own tabs are unchanged.
+- **Plugins show what's running**: in the Chat view, a plugin's icon in the sidebar's plugin line turns into a spinner while it works, and its hover card counts the time. Disk usage scans, PR checks, scheduled runs and Share links use it.
+- **Icons in menus**: a plugin's menu can show an icon before each item.
+- **Fixes**: the usage card covers the side pane cleanly, and its bars show in Light. The Changes pane scrolls inside the window. A text that only counts time shows it.
+- **Claude chat 0.87.0**: tool calls show a small picture of what they did, like search matches, a diff's size, test results or a push that was rejected. The Live pane shows a live card for each running search, test run and helper. Live opens whenever something starts and closes by itself when nothing runs, unless you opened it with its new button, first in the top row. A helper in Live opens its conversation. The branch button sits next to the ring with its list under it. The model button shows the effort again. The "…" menu has icons. Claude's browser in the side pane has an address row, its account's profile and Take over.
+- **Browser 0.12.0**: agents open local files in their tabs. Each Claude account's page has a browser profile of its own.
+- **Disk usage 0.4.8, PR tracker 0.37.1, Schedules 0.11.8, Share 0.3.2**: show a spinner and a counting time on the plugin line while a scan, a check, a run or a link is going.
+
 ## 0.2.183 · 2026-12-05
 
 - **Claude's browser beside the chat**: when a chat's Claude opens a web page, the page opens as a tab of its own right after the chat. In the Chat view it stays out of sight for the chat to show beside it; in the Terminals view you go to it, as before.

@@ -1034,6 +1034,8 @@ impl PageView {
             // window covered its own button. The popup checks the side against its measured height.
             let tall = px(menu.items.len() as f32 * 28.0 + 10.0);
             let upward = window_height - bounds.bottom() - px(12.0) < tall && bounds.top() > window_height - bounds.bottom();
+            // One item with an icon gives every item a slot for it, so the labels line up.
+            let has_icons = menu.items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
             let items = menu.items.iter().enumerate().filter_map(|(at, node)| {
                 let Node::Button(item) = node else {
                     return None;
@@ -1045,13 +1047,14 @@ impl PageView {
                     text
                 };
                 // A `pressed` item is the one in use, as a select's picked option: checked at its end.
+                let destructive = item.variant == tree::Variant::Destructive;
+                let item_id = ElementId::NamedInteger(format!("page-menu-{id}-item").into(), at as u64);
                 let row = ui::menu_highlight(
-                    ui::menu_item_text(
-                        ElementId::NamedInteger(format!("page-menu-{id}-item").into(), at as u64),
-                        label,
-                        item.variant == tree::Variant::Destructive,
-                        item.disabled,
-                    ),
+                    if has_icons {
+                        ui::menu_item_with(item_id, menu_glyph(item, &label, destructive), label.clone(), destructive, item.disabled)
+                    } else {
+                        ui::menu_item_text(item_id, label, destructive, item.disabled)
+                    },
                     self.menu_keys.highlight == Some(at),
                 )
                 .when(item.pressed, |row| {
@@ -1232,5 +1235,31 @@ mod menu_trigger_tests {
         assert_eq!(menu_trigger(&button, false).title.as_deref(), Some("More"));
         assert_eq!(menu_trigger(&button, true).title, None);
         assert_eq!(menu_trigger(&button, true).label.as_deref(), Some("More"), "it keeps its name");
+    }
+}
+
+/// The drawing an item of a menu has in front of its text, if any.
+fn menu_icon(item: &tree::Button) -> Option<&tree::Svg> {
+    item.children.iter().find_map(|child| match child {
+        Node::Svg(drawing) => Some(drawing),
+        _ => None,
+    })
+}
+
+/// An item's icon at the app's own menu icon size and colour (`ui::menu_item`'s), or an empty slot as wide.
+fn menu_glyph(item: &tree::Button, label: &str, destructive: bool) -> AnyElement {
+    let palette = crate::theme::palette();
+    let slot = div().relative().size(px(16.0)).flex_none();
+    match menu_icon(item) {
+        Some(drawing) => slot
+            .children(ui::spot(|| format!("menu-icon:{label}")))
+            .child(
+                gpui::svg()
+                    .data(drawing.markup.as_bytes())
+                    .size(px(16.0))
+                    .text_color(rgb(if destructive { palette.danger } else { palette.muted_foreground })),
+            )
+            .into_any_element(),
+        None => slot.children(ui::spot(|| format!("menu-slot:{label}"))).into_any_element(),
     }
 }

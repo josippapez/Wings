@@ -161,24 +161,51 @@ pub fn check_folder(path: &Path) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// The temporary folders, as written.
+fn temp_folders() -> [PathBuf; 2] {
+    [std::env::temp_dir(), PathBuf::from("/tmp")]
+}
+
+/// The real locations of `paths` that exist, each once.
+fn real_folders(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut listed: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        if let Ok(real) = std::fs::canonicalize(&path)
+            && !listed.contains(&real)
+        {
+            listed.push(real);
+        }
+    }
+    listed
+}
+
 impl Files {
     /// The roots of the profile whose web folder is `web`: the temporary folders, the environment's and the ones added in
     /// the Browser's settings that still pass `check_folder`.
     pub fn of(web: &Path) -> Self {
         let added = super::folders::listed(web).into_iter().filter(|path| check_folder(path).is_ok());
-        let mut listed: Vec<PathBuf> = Vec::new();
-        for path in [std::env::temp_dir(), PathBuf::from("/tmp")].into_iter().chain(from_env()).chain(added) {
-            if let Ok(real) = std::fs::canonicalize(&path)
-                && !listed.contains(&real)
-            {
-                listed.push(real);
-            }
-        }
+        let listed = real_folders(temp_folders().into_iter().chain(from_env()).chain(added));
         let mut roots = listed.clone();
         // The app's folders in the web folder, made as they are first needed (`internal`).
         let web = real_target(web);
         roots.extend([SCREENSHOTS, RECORDINGS, UPLOADS].map(|name| web.join(name)));
         Self { listed, roots, web }
+    }
+
+    /// The temporary folders alone, by their real locations: where an agent's tab is served local files from besides its
+    /// project's folder (`serve`), by the same rules.
+    pub fn temp() -> Self {
+        Self::of_roots(real_folders(temp_folders()))
+    }
+
+    /// Only the folders `roots` (real locations), with no web folder: a relative path has nowhere to go.
+    pub(crate) fn of_roots(roots: Vec<PathBuf>) -> Self {
+        Self { listed: roots.clone(), roots, web: PathBuf::new() }
+    }
+
+    /// The folders paths are checked against, by their real locations, besides the app's own in the web folder.
+    pub fn listed(&self) -> &[PathBuf] {
+        &self.listed
     }
 
     fn describe(&self) -> String {

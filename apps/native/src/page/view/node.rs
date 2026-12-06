@@ -1,6 +1,22 @@
 //! One node of a page's tree, drawn by its kind.
 use super::*;
 
+/// The padding of a floating pane, which clips what its cards drop around them.
+pub(super) const FLOAT_PANE_PAD: f32 = 12.0;
+
+thread_local! {
+    /// Set while a floating pane's cards are drawn: their drop has to end within the pane's padding.
+    static IN_FLOAT_PANE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Draws `draw` for a floating pane's cards.
+pub(super) fn in_float_pane<R>(draw: impl FnOnce() -> R) -> R {
+    let was = IN_FLOAT_PANE.replace(true);
+    let drawn = draw();
+    IN_FLOAT_PANE.set(was);
+    drawn
+}
+
 impl PageView {
     /// What the page's cards lie on: its own plain colour, and none known over a backdrop or a gradient.
     fn ground(&self) -> Option<gpui::Rgba> {
@@ -248,12 +264,14 @@ impl PageView {
             Node::Card(card) if card.well => {
                 let (children, reveals) = self.card_children(card, cx);
                 let shell = ui::plain_card(children).gap(px(6.0)).px(px(12.0)).py(px(10.0)).rounded(px(14.0));
+                let shell = shell.when(card.compact, |el| el.py(px(2.0)).pr(px(4.0)).rounded(px(9.0)));
                 let shell = ui::material::sunk(shell).border_color(rgba(0));
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             Node::Card(card) if card.raised => {
                 let (children, reveals) = self.card_children(card, cx);
-                let shell = ui::material::raised_card(ui::plain_card(children).gap(px(6.0)).px(px(12.0)).py(px(10.0)).rounded(px(14.0)), self.ground());
+                let shell = ui::plain_card(children).gap(px(6.0)).px(px(12.0)).py(px(10.0)).rounded(px(14.0)).when(card.fill, |el| el.flex_1().min_h_0()).children(ui::spot(|| format!("page-card-{}", card.id)));
+                let shell = if IN_FLOAT_PANE.get() { ui::material::raised_card_within(shell, self.ground(), FLOAT_PANE_PAD) } else { ui::material::raised_card(shell, self.ground()) };
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             // Rows split by hairlines, as Wings' Settings groups its own: each row keeps the card's inset.
@@ -373,7 +391,8 @@ impl PageView {
             }
             Node::Table(table) => self.table(table, cx),
             Node::Bar(bar) => div()
-                .flex_none()
+                .when(bar.fill, |el| el.flex_1().min_h_0())
+                .when(!bar.fill, |el| el.flex_none())
                 .min_w_0()
                 .flex()
                 .flex_col()

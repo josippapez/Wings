@@ -312,6 +312,13 @@ pub fn on_tabs(listener: impl Fn(&[Value]) + 'static) {
     on("tabs", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }
 
+/// Where this page is drawn, when a plugin's view was opened for another tab (`open_view_for`): `"pane"` when the tab that
+/// opened it draws it in its own page, `"page"` when it is shown as a tab of its own. Heard when the page first applies and
+/// again only when that changes; a page that wasn't opened for a tab hears nothing. Needs a Wings after 0.2.183.
+pub fn on_placed(listener: impl Fn(&str) + 'static) {
+    on("placed", move |_, value| listener(value.get("placed").and_then(Value::as_str).unwrap_or_default()));
+}
+
 /// `wings.setLinkWords`: the link `id` of the plugin's `contributes.links` finds only `words` from now on, like the issue
 /// keys there are, or with `None` whatever its pattern matches. Needs Wings 0.2.40.
 pub async fn set_link_words(id: &str, words: Option<&[String]>) -> Result<(), String> {
@@ -857,6 +864,11 @@ thread_local! {
 /// is `{ value, tone, detail, rows, actions }`: a short `value` beside its name in the Plugins list, a `tone` (`info`,
 /// `success`, `warning` or `danger`; none is quiet) for the dot on its icon, and the card shown when you point at the
 /// icon: a `detail` line, up to 3 `rows` of `{ label, value, tone }` and up to 2 `actions` of `{ id, label, primary }`.
+/// `working: true` says something runs right now: the icon shows the agents' working spinner in place of its tone dot
+/// (and the Plugins list too), and the card one beside its name. A row takes `working: true` for a working dot and
+/// `since`, epoch milliseconds (`now()`) of when the thing started, which the card counts up beside the value ("12s",
+/// "3m 4s") without the plugin sending anything again. Set them only while it is true. Drawn by Wings 0.2.184 and
+/// later; an older Wings ignores both, and shows the status as it did.
 /// A click on an action reaches `on_action` as `{ source: "dock", projectId, actionId }`. With a `project` it is that
 /// project's status, shown while the project is, and without one it is the plugin's own for every project. A status
 /// that is the one last sent for the same project isn't sent again.
@@ -1499,6 +1511,16 @@ mod tests {
         on_tabs(move |tabs| log.borrow_mut().push(tabs.len()));
         deliver("tabs", 0, r#"[{"tab":"5","plugin":"browser","view":"web","title":"Web","icon":"globe"}]"#.into());
         assert_eq!(*heard.borrow(), [1]);
+    }
+
+    #[test]
+    fn a_page_hears_where_it_is_placed() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let log = heard.clone();
+        on_placed(move |placed| log.borrow_mut().push(placed.to_owned()));
+        deliver("placed", 0, r#"{"placed":"pane"}"#.into());
+        deliver("placed", 0, r#"{"placed":"page"}"#.into());
+        assert_eq!(*heard.borrow(), ["pane", "page"]);
     }
 
     #[test]

@@ -76,7 +76,7 @@ pub use sheet::{
 };
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use shimmer::laid_lines;
-pub use shimmer::{count_slot, shimmer, shimmer_slot};
+pub use shimmer::{count_slot, popup_count_slot, shimmer, shimmer_slot};
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use status_dot::SPIN_STEP;
 pub use slots::{Piece, bounds_into, cover, drawing_piece, passive_cover, in_piece, start_draw, forget_piece, forget_view, place_view, slot, slot_layer, under, view_placed};
@@ -84,7 +84,7 @@ pub use spinner_host::spinner_sync;
 #[cfg(target_os = "macos")]
 pub use spinner_host::turn_spinners_natively;
 pub use status_dot::{
-    spinner as working_spinner, spinner_layer, spinner_slot, status_dot, status_dot_slot, view_spinner_slot,
+    popup_status_dot_slot, spinner as working_spinner, spinner_layer, spinner_slot, status_dot, status_dot_slot, view_spinner_slot,
     view_status_dot_slot,
 };
 pub use switch::switch;
@@ -406,6 +406,12 @@ thread_local! {
 #[cfg(feature = "test-support")]
 pub fn spot_at(name: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     SPOTS.with_borrow(|spots| spots.get(name).copied())
+}
+
+/// The names of the spots drawn, for a scene that looks one up by part of its name.
+#[cfg(feature = "test-support")]
+pub fn spot_names() -> Vec<String> {
+    SPOTS.with_borrow(|spots| spots.keys().cloned().collect())
 }
 
 /// Forgets every spot, so a test can tell an element that is gone from one drawn earlier.

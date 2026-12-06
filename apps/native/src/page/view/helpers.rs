@@ -156,6 +156,22 @@ pub(super) fn inset_by(width: f32, pane: f32, column: Option<f32>) -> f32 {
     }
 }
 
+/// The left padding that keeps a docked split's centred `column` where it sits with no pane (`(width - column) / 2` in), for a
+/// docked column `pane` wide. Where the whole column fits beside the pane it is the pane's width, which re-centres the column
+/// in the full width. Otherwise the column keeps its left edge and narrows to the room, as far as `least` (the column's own
+/// width without one), then moves left to keep that much. In 2-point steps, down, so the column stays within a point of where it
+/// sat without the pane, and a drag of the window draws this view once for each step and never twice for a frame.
+pub(super) fn docked_pad(width: f32, pane: f32, column: f32, least: Option<f32>) -> f32 {
+    let room = (width - pane).max(0.0);
+    let home = ((width - column) / 2.0).max(0.0);
+    if home + column <= room {
+        return (2.0 * home + column - room).max(0.0);
+    }
+    let least = least.unwrap_or(column).min(column);
+    let left = if room - home >= least { home } else { (room - least).max(0.0) };
+    (left / 2.0).floor() * 2.0
+}
+
 pub(super) fn gap(gap: Gap) -> f32 {
     match gap {
         Gap::None => 0.0,

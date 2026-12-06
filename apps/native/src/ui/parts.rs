@@ -12,8 +12,10 @@ use crate::theme;
 
 /// `--wings-surface`, under a card.
 const SURFACE: u32 = 0xffffff0a;
-/// `--wings-hairline-strong` as it sits under a bar's fill.
-const TRACK: u32 = 0xffffff29;
+/// `--wings-hairline-strong` as it sits under a bar's fill, in either theme: white's tint was lost on a light ground.
+fn track() -> u32 {
+    theme::hairline_strong()
+}
 
 /// `.w-card`: a rounded box with a hairline edge around related content, 10px apart.
 pub fn plain_card(content: impl IntoIterator<Item = AnyElement>) -> Div {
@@ -139,11 +141,11 @@ pub fn gauge(
                         .when(!loading, |box_| box_.child(div().absolute().top_0().left_0().size_full().child(super::gauge::number(&key, motion, number, in_layer)))),
                 ),
         )
-        .child(div().h(px(4.0)).child(super::gauge::bar(&key, motion, color, TRACK, in_layer)))
+        .child(div().h(px(4.0)).child(super::gauge::bar(&key, motion, color, track(), in_layer)))
         .when_some(note, |gauge, note| {
             // While the number loads, what the note will say is a grey line its size, so nothing moves when it comes.
             let note = if loading {
-                div().relative().child(div().invisible().child(note)).child(div().absolute().top(px(3.0)).bottom(px(3.0)).left_0().w(px(64.0)).rounded(px(3.0)).bg(rgba(TRACK)))
+                div().relative().child(div().invisible().child(note)).child(div().absolute().top(px(3.0)).bottom(px(3.0)).left_0().w(px(64.0)).rounded(px(3.0)).bg(rgba(track())))
             } else {
                 div().text_color(rgb(theme::palette().muted_foreground)).child(note)
             };

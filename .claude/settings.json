@@ -1,4 +1,15 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(sh scripts/build.sh cargo run --manifest-path apps/native/Cargo.toml --example shot --features test-support -- *)",
+      "Bash(sh scripts/build.sh cargo run --manifest-path apps/native/Cargo.toml --example shot_plugins --features test-support -- *)",
+      "Bash(ls *)",
+      "Bash(rg *)"
+    ],
+    "deny": [
+      "Bash(rg *--pre*)"
+    ]
+  },
   "enabledPlugins": {
     "rust-analyzer-lsp@claude-plugins-official": true
   },

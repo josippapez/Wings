@@ -8,6 +8,8 @@
 //! `wings.broadcast` and share `wings.storage`, as on the desktop.
 
 #[cfg(all(test, feature = "test-support"))]
+mod card_fill_tests;
+#[cfg(all(test, feature = "test-support"))]
 mod cutoff_tests;
 #[cfg(feature = "ui")]
 pub mod diagram;

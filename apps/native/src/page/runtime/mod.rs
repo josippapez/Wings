@@ -103,6 +103,8 @@ pub enum Message {
     Terminals,
     /// The JSON list of the tabs the tab's page opened for its agent, `{ tab, plugin, view, title, icon }`, which its page may draw.
     Tabs,
+    /// The JSON `{ placed: "pane" | "page" }` of where a page opened for another tab is drawn.
+    Placed,
     /// The JSON list of the names the plugin's pages took, for `pages` listeners.
     Pages,
     /// The JSON `{ from, message, write }` another page of the plugin told this one (`tellPage`).
@@ -142,6 +144,7 @@ impl Message {
             Message::AgentActivity => "agentActivity",
             Message::Terminals => "terminals",
             Message::Tabs => "tabs",
+            Message::Placed => "placed",
             Message::Pages => "pages",
             Message::PageMessage => "pageMessage",
             Message::AgentMessage => "agentMessage",

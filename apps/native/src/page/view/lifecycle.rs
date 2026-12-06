@@ -62,6 +62,9 @@ impl PageView {
         if let (Some(runtime), Some(told)) = (&runtime, &self.tabs_told) {
             runtime.inbox().send(Message::Tabs, 0, told.clone());
         }
+        if let (Some(runtime), Some(told)) = (&runtime, *self.placed_told.borrow()) {
+            runtime.inbox().send(Message::Placed, 0, serde_json::json!({ "placed": told }).to_string());
+        }
         self.stopped = runtime.is_none();
         (self.runtime, self.error, self._events) = (runtime, error, events);
         self.started = Instant::now();
@@ -461,6 +464,7 @@ impl PageView {
             terminals_told: None,
             tabs: Vec::new(),
             tabs_told: None,
+            placed_told: RefCell::new(None),
             spin_in_layer: Cell::new(false),
             hovered_card: None,
             hover_group: RefCell::default(),
@@ -474,6 +478,8 @@ impl PageView {
             _web_events: None,
             #[cfg(feature = "test-support")]
             shot_terminals: None,
+            #[cfg(feature = "test-support")]
+            shot_tab: None,
             #[cfg(feature = "test-support")]
             shot_layers: Vec::new(),
             #[cfg(feature = "test-support")]

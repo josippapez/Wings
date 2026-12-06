@@ -2,11 +2,14 @@
 //! and Chat's empty state.
 use super::*;
 
-/// `-- <out-dir> views-<scene>[-light]`: `rows` (the project rows' badge values, hovering a row, a hidden row and its "Show N hidden", in Terminals and Chat, see `rows`), `dock` (the plugin line with the card of a plugin for the project; in Light, a dev server's), `dock-drawer` (its Plugins list open), `hidden-alert` (the sidebar hidden, two plugins need you), `terminals`, `chat`, `chat-hidden-sidebar`, `chat-empty` or `settings` (Settings, General, with the Feature previews card), at 1000 and 640 points.
+/// `-- <out-dir> views-<scene>[-light]`: `chat-sections` (Chat with Schedules and others counted under every project, one pointed at, then hidden), `rows` (the project rows' badge values, hovering a row, a hidden row and its "Show N hidden", in Terminals and Chat, see `rows`), `dock` (the plugin line with the card of a plugin for the project; in Light, a dev server's), `dock-drawer` (its Plugins list open), `hidden-alert` (the sidebar hidden, two plugins need you), `terminals`, `chat`, `chat-hidden-sidebar`, `chat-empty` or `settings` (Settings, General, with the Feature previews card), at 1000 and 640 points.
 pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
     let scene = scene.trim_end_matches("-light");
     if scene == "rows" {
         return rows(cx, base, out);
+    }
+    if scene == "chat-sections" {
+        return chat_sections(cx, base, out);
     }
     if scene.starts_with("dock") || scene == "hidden-alert" {
         return dock(cx, base, out, scene);
@@ -214,6 +217,44 @@ fn head_chat_page() -> String {
 /// warning, a success, an info and a neutral tone; then a row pointed at with its hide button, a project with a hidden
 /// row and its "Show 4 hidden" row, and the Chat view.
 fn rows(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let data = rows_data();
+    let light = std::env::var("SHOT_THEME").is_ok_and(|name| name == "light");
+    let light = if light { "-light" } else { "" };
+    rows_windows(cx, base, out, &data, light);
+}
+
+/// `-- <out-dir> views-chat-sections[-light]`: Chat, where every project counts its sections (Schedules among them);
+/// a line pointed at has the hide button where its count was, and hiding it leaves "Show 1 hidden".
+fn chat_sections(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let data = rows_data();
+    let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
+    for width in [1000.0, 640.0] {
+        let mut config = base.clone();
+        config.plugins = Some(data.paths());
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        settle(cx, window, Duration::from_millis(1500));
+        let name = |stage: &str| out.join(format!("views-chat-sections-{stage}{light}-{width}.png"));
+        handle.update(cx, |w, window, cx| w.shot_view(true, Some(("demo", "fixture")), false, window, cx)).unwrap();
+        settle(cx, window, Duration::from_millis(800));
+        save(cx, window, &name("chat"));
+        mouse_move(cx, window, spot("section-toggle:lists:sched"), false);
+        wait(cx, window, Duration::from_millis(200));
+        save(cx, window, &name("hover"));
+        let hide = wings_native::ui::spot_names().into_iter().find(|name| name.starts_with("section-hide-line:") && name.ends_with(":lists:sched")).expect("the hide button");
+        click(cx, window, spot(&hide));
+        wait_fake(cx, window, Duration::from_millis(100));
+        save(cx, window, &name("after-click"));
+        mouse_move(cx, window, point(px(width - 20.0), px(620.0)), false);
+        wait_fake(cx, window, Duration::from_millis(100));
+        save(cx, window, &name("hidden"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+fn rows_data() -> Data {
     let main = fake::script("main", || {
         |cx: &mut Cx<'_>, hear: Hear<'_>| {
             let Hear::Deliver("projects", _, text) = hear else { return };
@@ -253,12 +294,17 @@ fn rows(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
         &[("board", &fake::idle("page"))],
         "shot",
     );
-    let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
+    data
+}
+
+fn rows_windows(cx: &mut VisualTestAppContext, base: &Config, out: &Path, data: &Data, light: &str) {
     for width in [1000.0, 640.0] {
         let mut config = base.clone();
         config.plugins = Some(data.paths());
+        // Tall enough for the project's terminals, its four sections and "Show 4 hidden" above the Agents list and the
+        // plugin line: the rows below the fold can't be pointed at or clicked.
         let handle = cx
-            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
+            .open_offscreen_window(size(px(width), px(900.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
             .expect("open an offscreen window");
         let window: AnyWindowHandle = handle.into();
         settle(cx, window, Duration::from_millis(1500));
@@ -312,7 +358,7 @@ fn dock_main(global: bool, status: serde_json::Value) -> String {
     })
 }
 
-/// `-- <out-dir> views-dock[-light]`, `views-dock-drawer` and `views-hidden-alert`: the plugin line above the sidebar's
+/// `-- <out-dir> views-dock[-light]`, `views-dock-working[-light]`, `views-dock-drawer` and `views-hidden-alert`: the plugin line above the sidebar's
 /// footer in the Chat view, with six plugins that have a status. `dock`: the card of the pull requests plugin (a dev
 /// server's in Light) shown while the pointer is on its icon. `dock-drawer`: the Plugins list open, with the plugins
 /// for every project and for the project, four of them pinned. `hidden-alert`: the sidebar hidden and "2 need you" by
@@ -324,7 +370,7 @@ fn dock(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
     let go = |second: &str| serde_json::json!([{ "id": "open", "label": "Open", "primary": true }, { "id": "second", "label": second }]);
     let data = Data::temp();
     data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
-    let plugins = [
+    let mut plugins = [
         ("dev", "Dev servers", "server", false, serde_json::json!({ "value": ":5173", "tone": "success", "detail": "vite on :5173",
             "rows": [row("vite :5173", "Running", "success")], "actions": go("Stop") })),
         ("disk", "Disk", "activity", true, serde_json::json!({ "value": "8 GB free", "tone": if two { "" } else { "warning" }, "detail": "8 GB free" })),
@@ -340,6 +386,17 @@ fn dock(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
             "rows": [row("5-hour limit", if two { "62%" } else { "91%" }, if two { "" } else { "danger" }), row("This week", "48%", ""), row("Resets at", "17:40", "")],
             "actions": serde_json::json!([{ "id": "open", "label": "Open", "primary": true }]) })),
     ];
+    // `dock-working`: the pull requests plugin has checks running (a row counting from when they began), and the dev server
+    // plugin is starting one: their icons turn and their cards keep time.
+    if scene == "dock-working" {
+        let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64);
+        let working = |label: &str, value: &str, ago: i64| serde_json::json!({ "label": label, "value": value, "tone": "info", "working": true, "since": began - ago });
+        plugins[0].4 = serde_json::json!({ "value": ":5173", "tone": "success", "working": true, "detail": "vite is starting",
+            "rows": [working("vite :5173", "Starting", 7_000)], "actions": go("Stop") });
+        plugins[3].4 = serde_json::json!({ "value": "#409 running", "tone": "info", "working": true, "detail": "#409 has checks running",
+            "rows": [row("#412 Tap on links", "2 failing", "danger"), working("#409 GPUI 0.3.15", "Running", 134_000), row("#405 Share 0.3.0", "In review", "")],
+            "actions": go("Re-run failed") });
+    }
     for (id, name, icon, global, status) in plugins {
         data.install_script(
             id,
@@ -373,6 +430,8 @@ fn dock(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
             _ => {
                 mouse_move(cx, window, spot(if light { "dock-chip:dev" } else { "dock-chip:pulls" }), false);
                 wait_fake(cx, window, Duration::from_millis(300));
+                // The card's spinners and counts are drawn by the window's layers, which step on the clock.
+                wait(cx, window, Duration::from_millis(300));
             }
         }
         save(cx, window, &out.join(format!("views-{scene}{theme}-{width}.png")));

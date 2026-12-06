@@ -627,6 +627,52 @@ fn in_chat_a_section_that_is_not_the_chats_is_a_line_with_its_count_that_opens_i
     assert!(spot("section-row:pulls-one").is_some(), "the first row is listed in Terminals");
 }
 
+/// What Chat lists under `folder`: the keys of its sections.
+fn chat_sections(window: &TestAppWindow<Workspace>, folder: &std::path::Path) -> Vec<String> {
+    window.read(|w, _| {
+        let order: Vec<usize> = (0..w.projects.len()).collect();
+        w.sidebar_slots(&order)
+            .iter()
+            .find_map(|slot| match slot {
+                super::project_sections::ListItem::Sections(at, groups) if *at == folder => Some(groups.iter().map(|group| group.key().to_owned()).collect()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    })
+}
+
+#[test]
+fn in_chat_the_sections_of_every_project_are_listed_and_each_can_be_hidden_and_shown_again_for_good() {
+    let rows = Rows::new();
+    let key = "badged:pulls";
+    {
+        let (app, mut window) = rows.open(true);
+        set_view(&mut window, View::Chat);
+        redraw(&mut window);
+        // The project that is not open has its sections too, not only the open one.
+        assert!(chat_sections(&window, &rows.one).contains(&key.to_owned()));
+        assert!(chat_sections(&window, &rows.two).contains(&key.to_owned()), "a project that is not open lists no section");
+        // Pointed at, a line has a button that hides it under that project alone.
+        let hide = format!("section-hide-line:{}:{key}", rows.two.display());
+        assert!(spot(&hide).is_some(), "the line has no hide button");
+        super::plugin_tests::click_spot(&mut window, &hide);
+        window.draw();
+        super::plugin_tests::until(&app, &mut window, "the section never went", |w| w.own_hidden_sections(&rows.two) == [key]);
+        redraw(&mut window);
+        assert!(!chat_sections(&window, &rows.two).contains(&key.to_owned()));
+        assert!(chat_sections(&window, &rows.one).contains(&key.to_owned()), "the other project lost it");
+        assert!(spot("sections-restore").is_some(), "no \"Show hidden\" in Chat");
+    }
+    // It stays off after a restart, and "Show hidden" brings it back.
+    let (_app, mut window) = rows.open(true);
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    assert!(!chat_sections(&window, &rows.two).contains(&key.to_owned()), "the choice was not kept");
+    super::plugin_tests::click_spot(&mut window, "sections-restore");
+    redraw(&mut window);
+    assert!(window.read(|w, _| w.own_hidden_sections(&rows.two).is_empty()));
+}
+
 #[test]
 fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
     let (_app, mut window) = open_config(|config| {

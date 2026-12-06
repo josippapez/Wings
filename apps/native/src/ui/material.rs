@@ -131,12 +131,23 @@ fn shaded(alpha: f32, ground: gpui::Rgba) -> Hsla {
 /// drop. GPUI draws a drop shadow under the card as well as around it, so on a known `ground` the fill is laid on it,
 /// opaque, and the card is as dark as it is meant to be wherever the drop falls.
 pub fn raised_card<E: Styled>(el: E, ground: Option<gpui::Rgba>) -> E {
+    raised_card_drop(el, ground, (6.0, 16.0, -8.0))
+}
+
+/// `raised_card` inside a box that clips it `room` points from the card (a floating pane's padding): its deep drop ends
+/// within that, where the full one was cut off square at the box and showed as a faint rectangle round the card.
+pub fn raised_card_within<E: Styled>(el: E, ground: Option<gpui::Rgba>, room: f32) -> E {
+    // The drop reaches `y + 1.5 * blur + spread` (gpui blurs out to about 1.5 times the radius).
+    raised_card_drop(el, ground, (room * 0.15, room * 0.5, -room * 0.3))
+}
+
+fn raised_card_drop<E: Styled>(el: E, ground: Option<gpui::Rgba>, (y, blur, spread): (f32, f32, f32)) -> E {
     if light() {
         // Paper on the page's grey: opaque, so the drop shows only around it, as on a known dark ground.
         return el.border_1().border_color(ink(0.09)).bg(fill(paper(0xffffff), paper(0xfcfcfd))).shadow(vec![
             shadow(1.0, 0.0, 0.0, paper(0xffffff), true),
             shadow(1.0, 2.0, 0.0, ink(0.05), false),
-            shadow(6.0, 16.0, -8.0, ink(0.09), false),
+            shadow(y, blur, spread, ink(0.09), false),
         ]);
     }
     let (top, bottom) = match ground {
@@ -146,7 +157,7 @@ pub fn raised_card<E: Styled>(el: E, ground: Option<gpui::Rgba>) -> E {
     el.border_1().border_color(white(0.06)).bg(fill(top, bottom)).shadow(vec![
         shadow(1.0, 0.0, 0.0, white(0.025), true),
         shadow(1.0, 2.0, 0.0, black(0.14), false),
-        shadow(6.0, 16.0, -8.0, black(0.22), false),
+        shadow(y, blur, spread, black(0.22), false),
     ])
 }
 
@@ -222,6 +233,17 @@ pub fn floating<E: Styled>(el: E) -> E {
         shadow(12.0, 32.0, 0.0, black(0.34), false),
         shadow(2.0, 6.0, 0.0, black(0.18), false),
     ])
+}
+
+/// `floating` for what sits inside a box that clips it (a pane that scrolls): a drop that ends within `room` points of
+/// the edge (it blurs out to about 1.5 times its radius). The deep one was cut off square at the box, a grey rectangle
+/// round the card.
+pub fn floating_within<E: Styled>(el: E, room: f32) -> E {
+    let drop = |y: f32, blur: f32, color: Hsla| shadow(y.min(room * 0.15), blur.min(room * 0.5), 0.0, color, false);
+    if light() {
+        return floating(el).shadow(vec![drop(2.0, 12.0, ink(0.14)), drop(1.0, 4.0, ink(0.06))]);
+    }
+    floating(el).shadow(vec![shadow(1.0, 0.0, 0.0, white(0.03), true), drop(2.0, 12.0, black(0.34)), drop(1.0, 4.0, black(0.18))])
 }
 
 /// A status or a toggle that is on: the raised fill with `accent` over it, an accent edge and text mixed toward it.
@@ -374,5 +396,24 @@ mod tests {
         assert!((fill.a - 1.0).abs() < 1e-6, "{fill:?} lets the drop show through");
         let expected = |c: f32| c * (1.0 - 0.26);
         assert!((fill.r - expected(ground.r)).abs() < 1e-4 && (fill.b - expected(ground.b)).abs() < 1e-4, "{fill:?}");
+    }
+
+    /// How far the farthest drop of `el` reaches below it: its offset, and a blur out to 1.5 times its radius, less the spread.
+    fn reach(mut el: gpui::Div) -> f32 {
+        let shadows = el.style().box_shadow.clone().expect("it sets shadows");
+        shadows.iter().filter(|s| !s.inset).map(|s| f32::from(s.offset.y) + 1.5 * f32::from(s.blur_radius) + f32::from(s.spread_radius)).fold(0.0, f32::max)
+    }
+
+    /// A floating pane clips what its cards drop 12 points round them: a deeper drop was cut off square there and showed as
+    /// a grey rectangle bigger than the card (light) or a card's text drawn through it. Inside it, the drops end within it.
+    #[test]
+    fn the_drops_of_a_card_in_a_clipping_pane_end_inside_its_padding() {
+        for theme in [crate::theme::Theme::Light, crate::theme::Theme::Wings] {
+            crate::theme::set(theme, true);
+            assert!(reach(floating(gpui::div())) > 12.0 && reach(raised_card(gpui::div(), None)) > 12.0, "the plain ones don't fit");
+            assert!(reach(floating_within(gpui::div(), 12.0)) <= 12.0, "{theme:?}: floating");
+            assert!(reach(raised_card_within(gpui::div(), None, 12.0)) <= 12.0, "{theme:?}: raised card");
+        }
+        crate::theme::set(crate::theme::Theme::Wings, true);
     }
 }

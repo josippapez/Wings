@@ -31,6 +31,12 @@ pub fn count_slot(name: impl Into<SharedString>, words: impl Fn() -> SharedStrin
     line_slot(live::Kind::Counts, name, Line { words: Rc::new(words), counts: true, pulses: false })
 }
 
+/// `count_slot` in a popup of a piece (`live::Kind::Popups`): the layer over the popups draws it, so the popup stays over
+/// what the other layers draw and still counts.
+pub fn popup_count_slot(name: impl Into<SharedString>, words: impl Fn() -> SharedString + 'static) -> impl IntoElement {
+    line_slot(live::Kind::Popups, name, Line { words: Rc::new(words), counts: true, pulses: false })
+}
+
 fn line_slot(kind: live::Kind, name: impl Into<SharedString>, line: Line) -> impl IntoElement {
     div().absolute().top_0().left_0().size_full().child(live::slot(kind, name, line))
 }

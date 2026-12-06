@@ -164,6 +164,15 @@ pub fn view_status_dot_slot(state: AgentState, name: impl Into<SharedString>) ->
     }
 }
 
+/// `status_dot` in a popup of a piece (`live::Kind::Popups`): working, its ring is the spinner in the slot `name`, which
+/// the window's layer over the popups turns.
+pub fn popup_status_dot_slot(state: AgentState, name: impl Into<SharedString>) -> AnyElement {
+    match state {
+        AgentState::Working => div().size(px(10.0)).flex_none().child(live::slot(live::Kind::Popups, name, Ring)).into_any_element(),
+        state => status_dot(state).into_any_element(),
+    }
+}
+
 /// `status_dot` in a piece drawn with `drawing_piece`: working, its ring is the spinner in the slot `name`.
 pub fn status_dot_slot(state: AgentState, name: impl Into<SharedString>) -> AnyElement {
     match state {

@@ -1323,6 +1323,57 @@ fn a_menu_opens_over_the_page_under_its_button_and_closes_on_a_pick_a_press_outs
     assert!(window.read(|view, _| view.text().contains("picked reveal")));
 }
 
+/// A menu whose "Reveal" item has an icon in front of its text and whose "Trash" has none.
+fn icon_menu() -> String {
+    fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Row", "props": { "justify": "between" }, "children": [
+                { "id": 3, "type": "Menu", "props": { "align": "end" }, "children": [
+                    { "id": 4, "type": "Button", "props": { "variant": "ghost", "size": "icon-xs", "label": "More" }, "children": [text_node(10, "⋯")] },
+                    { "id": 5, "type": "Button", "props": { "onClick": "5:onClick" }, "children": [
+                        { "id": 6, "type": "Svg", "props": { "viewBox": "0 0 24 24", "size": 14, "fill": "none", "stroke": "currentColor",
+                            "shapes": [["path", { "d": "M12 5v14M5 12h14" }]] } },
+                        text_node(11, "Reveal")] },
+                    { "id": 7, "type": "Button", "props": { "onClick": "7:onClick" }, "children": [text_node(12, "Trash")] },
+                ]},
+            ]},
+        ]})
+    })
+}
+
+#[test]
+fn a_menu_item_draws_its_icon_before_its_text_and_items_without_one_keep_its_room() {
+    crate::ui::forget_spots();
+    let (app, mut window) = open(icon_menu());
+    settle(&app, &mut window, |view| view.text().contains("⋯"));
+    window.draw();
+    let trigger = crate::ui::spot_at("page-menu:More").expect("the menu's button is drawn");
+    click(&mut window, center(trigger));
+    settle(&app, &mut window, PageView::menu_open);
+    window.draw();
+    let icon = crate::ui::spot_at("menu-icon:Reveal").expect("the item's icon is drawn");
+    let slot = crate::ui::spot_at("menu-slot:Trash").expect("an item with none has its room");
+    let (reveal, trash) = (crate::ui::spot_at("menu:Reveal").unwrap(), crate::ui::spot_at("menu:Trash").unwrap());
+    assert_eq!((f32::from(icon.size.width), f32::from(icon.size.height)), (16.0, 16.0));
+    assert_eq!(icon.left(), slot.left(), "the icons' column");
+    assert_eq!(icon.size, slot.size);
+    assert!(icon.left() < reveal.right() && icon.top() >= reveal.top() && icon.bottom() <= reveal.bottom(), "{icon:?} in {reveal:?}");
+    assert!(trash.top() > reveal.top());
+}
+
+#[test]
+fn a_menu_without_icons_has_no_icon_slot() {
+    crate::ui::forget_spots();
+    let (app, mut window) = open(row_menu());
+    settle(&app, &mut window, shows("picked nothing"));
+    window.draw();
+    let trigger = crate::ui::spot_at("page-menu:More").expect("the menu's button is drawn");
+    click(&mut window, center(trigger));
+    settle(&app, &mut window, PageView::menu_open);
+    window.draw();
+    assert!(crate::ui::spot_at("menu-slot:Reveal").is_none() && crate::ui::spot_at("menu-icon:Reveal").is_none());
+}
+
 #[test]
 fn a_menu_s_items_are_picked_with_the_arrow_keys_and_enter() {
     let (app, mut window) = open(row_menu());
@@ -3077,6 +3128,132 @@ fn a_floating_split_sets_its_main_pane_in_only_as_far_as_its_column_needs() {
     }
 }
 
+/// A docked column's page with a centred column `column` wide in its start, and `Side` in the column unless `empty`.
+fn inset_dock(column: Option<f32>, least: Option<f32>, empty: bool) -> String {
+    fake::page("page", move |_| {
+        let mut props = json!({ "defaultSize": 200, "side": "end", "dock": true, "collapseBelow": 300, "onResize": "1:resize" });
+        if let Some(column) = column {
+            props["insetColumn"] = json!(column);
+        }
+        if let Some(least) = least {
+            props["insetLeast"] = json!(least);
+        }
+        let end = if empty { vec![] } else { vec![text(7, 8, "Side".into())] };
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split", "props": props,
+            "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [
+                { "id": 9, "type": "Stack", "props": { "maxWidth": 300 }, "children": [text(3, 4, "Column".into())] }] },
+            { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+    })
+}
+
+fn open_at(source: &str, width: f32) -> (TestApp, View) {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let host = hosted(&mut app);
+    let source = source.to_owned();
+    let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(width), px(300.0)));
+    let window = app.open_window_with_options(
+        gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+        |_, cx| PageView::in_plugin(&host, &source, cx),
+    );
+    (app, window)
+}
+
+/// Where a docked column's start puts its centred column.
+fn column_x(source: &str, width: f32) -> f32 {
+    let (app, mut window) = open_at(source, width);
+    settle(&app, &mut window, shows("Column"));
+    for _ in 0..4 {
+        app.run_until_parked();
+        window.draw();
+    }
+    f32::from(window.read(|view, _| view.text_bounds("Column")).expect("the column is drawn").origin.x)
+}
+
+/// A docked split with `insetColumn` keeps start's centred column where it is without the pane while it fits beside it. Where
+/// it doesn't it keeps the column's left edge and narrows it as far as `insetLeast`, and only then moves it left, in 8 point
+/// 2 point steps (down). Without `insetLeast` it moves as far as it needs, which is how the chat moved with its pane before. The chat
+/// jumped to the left when its pane opened, as start was centred in what the pane left.
+#[test]
+fn a_docked_split_keeps_its_centred_column_where_it_was_while_it_fits() {
+    // The column is 300 wide, the pane 200. (width, least, expected x of the column)
+    for (width, least, x) in [
+        // Clears the pane: centred in the whole width.
+        (1000.0, None, 350.0),
+        (700.0, None, 200.0),
+        // No `insetLeast`: moves as far as needed (640 - 200 - 300 = 140).
+        (640.0, None, 140.0),
+        (500.0, None, 0.0),
+        // Narrows first: the left edge stays at (640 - 300) / 2 = 170 and 500 -> 100, and where the room is under the
+        // least it moves left to keep it (460: 260 - 200 = 60).
+        (640.0, Some(200.0), 170.0),
+        (500.0, Some(200.0), 100.0),
+        (460.0, Some(200.0), 60.0),
+    ] {
+        let beside = column_x(&inset_dock(Some(300.0), least, false), width);
+        assert_eq!(beside, x, "{width} wide, least {least:?}, with the pane");
+        if width >= 700.0 {
+            assert_eq!(beside, column_x(&inset_dock(Some(300.0), least, true), width), "{width} wide: the same place as without the pane");
+            assert_eq!(column_x(&inset_dock(None, None, false), width), (width - 200.0 - 300.0) / 2.0, "{width} wide without insetColumn centres in what the pane leaves");
+        }
+    }
+}
+
+/// The docked split's step draws only this view, and only when the 8 point step changes: a window a few points wider that
+/// keeps the step draws the page no more.
+#[test]
+fn a_docked_splits_column_draws_the_page_only_when_its_step_changes() {
+    // The page sits in a cached piece, as in the workspace, which draws it once for a new size whatever it holds: the cost
+    // of a resize is read against the same split without `insetColumn`. 640 -> 641 keeps the step of 140 (the room less
+    // the column, 140 and 141 to a step of 2), 640 -> 644 changes it to 144.
+    let costs = |column: Option<f32>, empty: bool| {
+        let mut app = TestApp::new();
+        app.background_executor().allow_parking();
+        let host = hosted(&mut app);
+        let source = inset_dock(column, None, empty);
+        let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(640.0), px(300.0)));
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| DockTab(gpui::AppContext::new(cx, |cx| PageView::in_plugin(&host, &source, cx))),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !window.read(|tab, cx| tab.0.read(cx).text()).contains("Column") {
+            assert!(Instant::now() < deadline, "the page never showed");
+            app.run_until_parked();
+            window.draw();
+            thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..4 {
+            app.run_until_parked();
+            window.draw();
+        }
+        let renders = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.read(cx).renders());
+        let resize = |window: &mut TestAppWindow<DockTab>, width: f32| {
+            let before = renders(window);
+            window.simulate_resize(gpui::size(px(width), px(300.0)));
+            window.update(|_, window, cx| window.bounds_changed(cx));
+            for _ in 0..3 {
+                app.run_until_parked();
+                window.draw();
+            }
+            renders(window) - before
+        };
+        let same = resize(&mut window, 641.0);
+        let changed = resize(&mut window, 644.0);
+        (same, changed, window.read(|tab, cx| tab.0.read(cx).split_inset(1)))
+    };
+    let (plain_same, plain_changed, _) = costs(None, false);
+    let (same, changed, step) = costs(Some(300.0), false);
+    // With nothing in the pane its column isn't drawn, so no step is kept and a resize costs what it does without one.
+    let (shut_same, shut_changed, shut_step) = costs(Some(300.0), true);
+    eprintln!("[measure] page renders for a resize that keeps the step: {same} (without insetColumn {plain_same}), that changes it: {changed} ({plain_changed})");
+    assert_eq!(step, Some(144.0), "the step follows the width");
+    assert_eq!(same, plain_same, "a width that keeps the step draws the page again");
+    assert_eq!(changed, plain_changed + 1, "a new step draws the page once");
+    assert_eq!((shut_same, shut_changed, shut_step), (plain_same, plain_changed, None), "a closed pane's steps draw nothing");
+}
+
 /// How long a click that swaps a long conversation for another window of it, scrolled to its first message, takes to
 /// draw: as a click on a far prompt on Claude chat's rail does. Run with `--ignored --nocapture`.
 #[test]
@@ -3257,6 +3434,39 @@ fn a_card_that_scrolls_in_a_floating_pane_stays_inside_the_page_and_scrolls_insi
     let card = crate::ui::spot_at("page-card-6").expect("the card is drawn");
     assert!(card.bottom() <= page.height, "{card:?} in {page:?}");
     // And it scrolls what it holds, so its last row can be pressed.
+    window.simulate_scroll(point(px(780.0), px(200.0)), point(px(0.0), px(-10_000.0)));
+    window.draw();
+    assert!(pressed_at(&app, &mut window, (780.0, 370.0), "Pressed 178."), "{}", window.read(|view, _| view.text()));
+}
+
+/// A docked column whose card scrolls, in a `fill` bar, keeps the card inside the page and scrolls what it holds: the chat's
+/// Changes pane sat in a bar that never shrinks, so its card ran past the window's foot and nothing scrolled.
+#[test]
+fn a_card_that_scrolls_in_a_docked_column_stays_inside_the_page_and_scrolls_inside() {
+    let source = fake::page("page", {
+        let mut pressed = "none".to_owned();
+        move |event| {
+            if let Some((handler, _)) = event {
+                pressed = handler.trim_end_matches(":onClick").to_owned();
+            }
+            let rows: Vec<Value> = (0..40)
+                .map(|i| json!({ "id": 100 + 2 * i, "type": "Button", "props": { "onClick": format!("{}:onClick", 100 + 2 * i) },
+                    "children": [text_node(101 + 2 * i, &format!("Row {i}"))] }))
+                .collect();
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+                "props": { "defaultSize": 240, "side": "end", "dock": true, "hairline": false }, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, format!("Pressed {pressed}."))] },
+                { "id": 5, "type": "Slot", "props": { "name": "end" }, "children": [{ "id": 8, "type": "Bar", "props": { "edge": "none", "fill": true },
+                    "children": [{ "id": 6, "type": "Card", "props": { "variant": "raised", "scroll": true },
+                    "children": [{ "id": 7, "type": "Stack", "children": rows }] }] }] }] }] })
+        }
+    });
+    let (app, mut window) = open_narrow(source, 900.0);
+    settle(&app, &mut window, shows("Pressed none."));
+    window.draw();
+    let page = window.update(|_, window, _| window.viewport_size());
+    let card = crate::ui::spot_at("page-card-6").expect("the card is drawn");
+    assert!(card.bottom() <= page.height, "{card:?} in {page:?}");
     window.simulate_scroll(point(px(780.0), px(200.0)), point(px(0.0), px(-10_000.0)));
     window.draw();
     assert!(pressed_at(&app, &mut window, (780.0, 370.0), "Pressed 178."), "{}", window.read(|view, _| view.text()));

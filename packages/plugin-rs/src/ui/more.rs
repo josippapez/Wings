@@ -53,7 +53,10 @@ pub fn bar(edge: &str, children: impl IntoIterator<Item = Node>) -> Node {
 
 /// Two panes side by side, `start` and `end`, the first `size` points wide (16 to 1000) and the other filling the rest, or
 /// with `.prop("side", "end")` the second `size` wide. More props: `collapseBelow` (a width under which only one shows),
-/// `pinned`, `float`, `insetBelow`, `insetColumn`, `hairline` (false: no line on the start pane's edge), `gap`, and `onNarrow` and `onClose` handlers.
+/// `pinned`, `float`, `insetBelow`, `insetColumn`, `insetLeast`, `hairline` (false: no line on the start pane's edge), `gap`, and `onNarrow` and `onClose` handlers.
+/// A docked split (`dock`, `side: "end"`) honours `insetColumn` too: its centred column stays put while it fits beside the
+/// column, then keeps its left edge and narrows to `insetLeast` before it moves. Needs a Wings after 0.2.183; an older one
+/// re-centres the column.
 pub fn split(start: Node, end: Node, size: f64) -> Node {
     Node::new("Split").prop("defaultSize", size).child(slot("start", start)).child(slot("end", end))
 }
@@ -96,7 +99,8 @@ pub fn hover_card(trigger: Node, card: Node, width: u32) -> Node {
 }
 
 /// A button that opens `items` (buttons, each named by its text) in a menu under it. `end` lines the menu up with the
-/// button's right edge. A press on an item closes it.
+/// button's right edge. A press on an item closes it. An item with an `icon` child draws it before its text (a Wings after
+/// 0.2.183; an older one draws the text alone).
 pub fn menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool) -> Node {
     let menu = Node::new("Menu").child(trigger).children(items);
     if end { menu.prop("align", "end") } else { menu }

@@ -1011,6 +1011,8 @@ impl Render for Workspace {
             .children(notices.map(lift))
             .children(over.into_iter().map(|layer| lift(ui::cover(layer).into_any_element())))
             .child(lift(self.plugin_drop_layer(cx)))
+            // What moves in the sidebar's popups, over them: every other layer is drawn before a popup.
+            .children(self.parts.as_ref().map(|parts| deferred(parts.popups.clone()).with_priority(2)))
             .child(deferred(crate::ui::tooltip_exit()).with_priority(10))
             .child(deferred(self.launch.clone()).with_priority(20))
             // Last: hands the spinners this draw shows to what turns them over the window's drawing, once every

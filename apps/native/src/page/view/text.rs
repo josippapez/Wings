@@ -70,16 +70,18 @@ impl PageView {
             })
             .when_some(text.tone, |el, tone| el.text_color(rgb(tone_color(tone))))
             // A text with nothing in it takes no line, as an empty span takes none in CSS: PR tracker's "A
-            // token is saved." left a blank line over the field while it was still asking.
+            // token is saved." left a blank line over the field while it was still asking. One that counts a `since` is
+            // the time alone: a helper's running time was an empty text and never showed.
             .when(
-                text.children
-                    .iter()
-                    .any(|node| !matches!(node, Node::Str { text, .. } if text.is_empty())),
+                text.since.is_some()
+                    || text.children
+                        .iter()
+                        .any(|node| !matches!(node, Node::Str { text, .. } if text.is_empty())),
                 |el| {
                     WRITING.with_borrow_mut(|place| place.heading = selection_view::heading(text));
                     let content = match text.since {
                         Some(since) => {
-                            let took = Node::Str { id: text.id, text: format!(" · {}", took(since, now_ms())) };
+                            let took = Node::Str { id: text.id, text: counted(&plain_text(&text.children), since) };
                             self.inline(&[text.children.clone(), vec![took]].concat(), cx)
                         }
                         None if text.select && (text.links || LINKED.with(Cell::get)) => self
@@ -100,7 +102,7 @@ impl PageView {
                     let since = text.since;
                     let said = move || -> SharedString {
                         match since {
-                            Some(since) => format!("{words} · {}", took(since, now_ms())).into(),
+                            Some(since) => format!("{words}{}", counted(&words, since)).into(),
                             None => words.clone().into(),
                         }
                     };
@@ -248,4 +250,10 @@ impl PageView {
             })
             .into_any_element()
     }
+}
+
+/// What a text's `since` adds after its words `words`: " · 16s", or the time alone when there are none.
+fn counted(words: &str, since: i64) -> String {
+    let took = took(since, now_ms());
+    if words.is_empty() { took } else { format!(" · {took}") }
 }

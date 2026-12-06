@@ -293,6 +293,16 @@ impl Shared {
                 Some(path) => self.off_thread(reply, move |_| to_json(&folder_names(&folders::remove(&profile, std::path::Path::new(&path))?))),
                 None => reply.err("remove takes the path".into()),
             },
+            // Only Wings' own Browser, for the project an agent's call came from: a local file in that project's folder or a
+            // temporary folder, as the address its tab loads (`web::serve`).
+            ("webFolders", "serve") => match (access.builtin && id == "browser", text("project"), text("url")) {
+                (true, Some(project), Some(url)) => self.off_thread(reply, move |_| {
+                    let served = crate::web::serve::serve(std::path::Path::new(&project), &url)?;
+                    to_json(&json!({ "url": served.url, "path": served.path.to_string_lossy() }))
+                }),
+                (false, ..) => reply.err("Only the Browser opens local files for agents".into()),
+                _ => reply.err("serve takes the project and the file's path or file: address".into()),
+            },
             ("webSites", "list") => self.off_thread(reply, move |_| site_list(&profile)),
             // Only Wings' own Browser asks the person for one, and only right after their click in it.
             ("webSites", "allow" | "block") => {
@@ -742,6 +752,31 @@ mod tests {
         }
         // Keeping them out again only narrows what they reach, so it needs no click.
         assert_eq!(page.call("webSites", json!({ "action": "block", "url": "https://github.com/" })), Ok(json!([])));
+    }
+
+    /// Only Wings' own Browser opens local files for agents, and a file outside the project's folder and the temporary
+    /// folders, or a hidden one, is refused with words that name the folders.
+    #[test]
+    fn only_the_browser_serves_a_local_file_and_only_one_the_project_may_show() {
+        use crate::page::plugin::testing::plugin;
+        let manifest = |id: &str| plugin(json!({ "id": id, "permissions": { "webView": true } }));
+        let dir = tempfile::tempdir().unwrap();
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(project.join("index.html"), "hi").unwrap();
+        std::fs::write(project.join(".env"), "k").unwrap();
+        let ask = |file: &str| json!({ "action": "serve", "project": project.to_string_lossy(), "url": file });
+        let page_of = |path: &str| ask(&project.join(path).to_string_lossy());
+        for rig in [Rig::with(manifest("probe"), true, vec![]), Rig::with(manifest("browser"), false, vec![])] {
+            assert_eq!(Caller::start(&rig.host).call("webFolders", page_of("index.html")), Err("Only the Browser opens local files for agents".into()));
+        }
+        let browser = Rig::with(manifest("browser"), true, vec![]);
+        let page = Caller::start(&browser.host);
+        let served = page.call("webFolders", page_of("index.html")).unwrap();
+        assert!(served["url"].as_str().unwrap().starts_with("http://127.0.0.1:") && served["url"].as_str().unwrap().ends_with("/index.html"), "{served}");
+        assert_eq!(served["path"], json!(project.join("index.html").to_string_lossy()));
+        assert!(page.call("webFolders", page_of(".env")).unwrap_err().contains("hidden"));
+        assert!(page.call("webFolders", ask("/etc/hosts")).unwrap_err().contains("outside the folders"));
+        assert!(page.call("webFolders", json!({ "action": "serve" })).unwrap_err().contains("serve takes"));
     }
 
     /// The folders agents may use are the person's to add: the plugin needs `webView`, adding waits for a click and opens

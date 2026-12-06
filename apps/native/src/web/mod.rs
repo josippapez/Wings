@@ -23,6 +23,7 @@ pub mod heap;
 pub mod record;
 pub mod policy;
 pub mod prompts;
+pub mod serve;
 pub mod sites;
 pub mod snapshot;
 #[cfg(feature = "ui")]

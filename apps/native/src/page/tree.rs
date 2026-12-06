@@ -1279,6 +1279,10 @@ pub struct Card {
     /// `scroll: true`: in a column with too little room, as a floating panel over the page, the card shrinks to fit and
     /// what it holds scrolls inside it, so its edge and corners stay drawn.
     pub scrolls: bool,
+    /// `fill: true`: it takes what is left of its parent's height, and a `fill` stack in it takes what is left of the card.
+    pub fill: bool,
+    /// `compact: true` on a well: a 32 point row for one line of controls, as an address row, in place of a message box's room.
+    pub compact: bool,
     pub children: Vec<Node>,
 }
 
@@ -1353,6 +1357,8 @@ pub struct Bar {
     pub gap: Gap,
     /// `variant: "slim"`: as tall as a terminal pane's header, for a title and a row of small icon buttons.
     pub slim: bool,
+    /// `fill: true`: it takes what is left of its parent's height, and a `fill` card in it takes what is left of the bar.
+    pub fill: bool,
     pub children: Vec<Node>,
 }
 
@@ -1418,6 +1424,9 @@ pub struct Split {
     /// With `insetBelow`: the width of the centred column `start` holds. Then `start` is set in only as far as keeps that
     /// column clear of the pane, and not at all where it already is, in place of the pane's whole width.
     pub inset_column: Option<f32>,
+    /// With `dock` and `insetColumn`: the least the column narrows to, keeping its left edge where it is with no pane, before it
+    /// moves left to keep that much. None is the column's own width: it moves instead of narrowing.
+    pub inset_least: Option<f32>,
     /// Without `side: "end"`: no hairline on the start pane's inner edge (`hairline: false`), for a pane of cards that sit on the page.
     /// With `dock`: no hairline between `start` and the docked column, for a column that holds a card with its own edge.
     pub hairline: bool,
@@ -2506,6 +2515,8 @@ impl Walk {
                 well: str_prop(&props, "variant") == Some("well"),
                 rows: str_prop(&props, "variant") == Some("rows"),
                 scrolls: on("scroll"),
+                fill: on("fill"),
+                compact: on("compact"),
                 children: parts(children),
             }),
             "Heading" => Node::Heading(Heading {
@@ -2553,6 +2564,7 @@ impl Walk {
                 edge: choice(&props, "edge"),
                 gap: choice(&props, "gap"),
                 slim: str_prop(&props, "variant") == Some("slim"),
+                fill: on("fill"),
                 children: parts(children),
             }),
             "Sheet" => {
@@ -2592,6 +2604,9 @@ impl Walk {
                     inset_column: number(&props, "insetColumn")
                         .filter(|column| *column > 0.0)
                         .map(|column| column.min(10_000.0) as f32),
+                    inset_least: number(&props, "insetLeast")
+                        .filter(|least| *least > 0.0)
+                        .map(|least| least.min(10_000.0) as f32),
                     hairline: props.get("hairline").and_then(|value| value.as_bool()) != Some(false),
                     gap: str_prop(&props, "gap").and_then(Gap::choose).unwrap_or(Gap::None),
                     start: slots.take("start"),

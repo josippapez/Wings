@@ -85,6 +85,8 @@ pub(super) struct Parts {
     /// each kind a view of its own, so a step of them draws none of the pieces again (`ui::live`).
     pub(super) spinners: Entity<Layer>,
     pub(super) view_layers: [Entity<Layer>; 5],
+    /// What moves in the sidebar's popups, over them (`Kind::Popups`).
+    pub(super) popups: Entity<Layer>,
     /// The performance readout (`ui::readout`), a view of its own so its update draws none of the pieces.
     pub(super) readout: Entity<crate::ui::readout::Readout>,
     /// The text of the field being typed in, so a key draws none of the pieces (`text_field::FieldLayer`).
@@ -125,6 +127,7 @@ impl Parts {
             backdrop: cx.new(|_| crate::ui::BackdropLayer::default()),
             spinners: cx.new(|_| Layer::new(Kind::Spinners)),
             view_layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| Layer::new(kind))),
+            popups: cx.new(|_| Layer::new(Kind::Popups)),
             readout: cx.new(|_| crate::ui::readout::Readout::new()),
             fields: cx.new(|_| crate::text_field::FieldLayer),
         }

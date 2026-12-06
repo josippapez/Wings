@@ -83,6 +83,7 @@ impl Workspace {
             let docked = self.tab_docked(tab, cx);
             tab.page.read(cx).set_visible(docked);
             if docked {
+                tab.page.read(cx).set_placed("pane");
                 ui::place_view(tab.page.entity_id(), id);
                 layer.push((
                     crate::page::tab_slot(tab.id),

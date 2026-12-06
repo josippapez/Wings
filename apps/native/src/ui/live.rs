@@ -48,6 +48,9 @@ pub enum Kind {
     /// Bars that fill over a wait: a hover card's cue in those views, at the spinners' pace, and the sidebar's line while
     /// past sessions are indexed, once a second.
     Progress,
+    /// Spinners, working dots and counting lines in a popup of a piece (a plugin's card in the sidebar): drawn in a layer
+    /// that is itself over the popups, which every other layer is under, and only while a popup holds one.
+    Popups,
 }
 
 impl Kind {
@@ -60,6 +63,7 @@ impl Kind {
             Kind::Counts => "counts",
             Kind::Hovers => "hovers",
             Kind::Progress => "progress",
+            Kind::Popups => "popups",
         }
     }
 

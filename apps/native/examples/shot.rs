@@ -284,6 +284,12 @@ fn save(cx: &mut VisualTestAppContext, window: AnyWindowHandle, path: &Path) {
 const VIBRANCY: u32 = 0x39252f;
 
 fn main() {
+    // `--theme <name>` after the scene does what `SHOT_THEME=<name>` does, so the command starts with `sh scripts/build.sh`
+    // and a permission rule for it matches (a rule doesn't match past an unknown variable in front).
+    if let Some(name) = std::env::args().skip_while(|arg| arg != "--theme").nth(1) {
+        // SAFETY: nothing else runs yet to read the environment.
+        unsafe { std::env::set_var("SHOT_THEME", name) };
+    }
     // `views-<scene>-light` is that scene in the Light theme.
     if std::env::args().nth(2).is_some_and(|scene| (scene.starts_with("views-") || scene.starts_with("file-page")) && scene.ends_with("-light")) {
         // SAFETY: nothing else runs yet to read the environment.

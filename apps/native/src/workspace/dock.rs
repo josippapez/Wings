@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::{
+    agents::AgentState,
     icons::{Icon, icon, plugin_glyph},
     installed::Installed,
     page::plugin::ui::{DockStatus, Tone},
@@ -127,6 +128,20 @@ fn tone_color(tone: Tone) -> Option<u32> {
         Tone::Danger => Some(palette.danger),
         _ => None,
     }
+}
+
+/// How long ago `since` (epoch ms) was, as a card counts it: "12s", "3m 4s", "1h 5m".
+pub(super) fn since_text(since: i64, now: i64) -> String {
+    let seconds = (now - since).max(0) / 1000;
+    match seconds {
+        ..60 => format!("{seconds}s"),
+        ..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64)
 }
 
 /// "1 needs you", "2 need you".
@@ -419,6 +434,7 @@ impl Workspace {
         let (click, hover) = (id.clone(), id.clone());
         let label = format!("{}: {}", shown.installed.name, shown.status.detail.clone().or_else(|| shown.status.value.clone()).unwrap_or_default());
         let dot = shown.status.tone.and_then(tone_color);
+        let working = shown.status.working;
         let focus = self.plugin_ui.dock.focus.get(&id).map(|(handle, _)| handle.clone());
         let open = self.dock_page_shown(&id);
         let lit = open || self.plugin_ui.dock.card() == Some(id.as_str());
@@ -454,7 +470,13 @@ impl Workspace {
                 move || format!("dock-chip-lit:{id}")
             })).flatten())
             .child(Self::dock_glyph(shown.installed, 16.0, if lit { theme::foreground() } else { theme::muted_foreground() }))
-            .children(dot.map(|color| div().absolute().top(px(4.0)).right(px(4.0)).child(ui::dot(color))))
+            // Something runs: the agents' spinner, turning in the window's layer (`moving-parts`), in place of the dot. Both sit
+            // in the chip's corner, round one centre, clear of the glyph.
+            .children(if working {
+                Some(div().absolute().top_0().right_0().size(px(8.0)).child(ui::spinner_slot(format!("dock-chip-{id}"))))
+            } else {
+                dot.map(|color| div().absolute().top(px(1.0)).right(px(1.0)).child(ui::dot(color)))
+            })
             .into_any_element()
     }
 
@@ -554,11 +576,23 @@ impl Workspace {
                     .font_weight(FontWeight::MEDIUM)
                     .child(Self::dock_glyph(shown.installed, 14.0, theme::foreground()))
                     .child(div().min_w_0().flex_1().truncate().child(shown.installed.name.clone()))
+                    .children(status.working.then(|| ui::popup_status_dot_slot(AgentState::Working, format!("dock-card-{id}"))))
                     .child(div().flex_none().max_w(px(width * 0.5)).truncate().font_weight(FontWeight::NORMAL).text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child(where_)),
             )
             .children(status.detail.clone().map(|detail| div().mb(px(2.0)).text_color(rgb(detail_color)).child(detail)))
-            .children(status.rows.iter().map(|row| {
+            .children(status.rows.iter().enumerate().map(|(at, row)| {
                 let tone = row.tone.and_then(tone_color).unwrap_or(theme::muted_foreground());
+                let since = row.since.map(|since| {
+                    let said = move || -> SharedString { since_text(since, now_ms()).into() };
+                    div()
+                        .relative()
+                        .flex_none()
+                        .min_w(px(40.0))
+                        .text_right()
+                        .text_color(rgb(theme::muted_foreground()))
+                        .child(div().text_color(gpui::transparent_black()).child(said()))
+                        .child(ui::popup_count_slot(format!("dock-since-{id}-{at}"), said))
+                });
                 div()
                     .h(px(28.0))
                     .flex()
@@ -566,8 +600,10 @@ impl Workspace {
                     .gap(px(8.0))
                     .border_t_1()
                     .border_color(rgba(ui::HAIRLINE))
+                    .children(row.working.then(|| ui::popup_status_dot_slot(AgentState::Working, format!("dock-row-working-{id}-{at}"))))
                     .child(div().min_w_0().flex_1().truncate().text_color(rgb(theme::muted_foreground())).child(row.label.clone()))
                     .child(div().min_w_0().max_w(px(width * 0.5)).truncate().text_color(rgb(tone)).child(row.value.clone()))
+                    .children(since)
             }))
             .children((!buttons.is_empty()).then(|| div().flex().gap(px(6.0)).pt(px(6.0)).children(buttons)))
             .children(error.map(|error| div().text_size(px(12.0)).text_color(rgb(theme::blocked())).child(error)));
@@ -623,6 +659,7 @@ impl Workspace {
         let tone = shown.status.tone;
         let value = shown.status.value.clone().unwrap_or_default();
         let needs = alerts(tone);
+        let working = shown.status.working;
         let dot = tone.filter(|_| !needs).and_then(tone_color);
         let value_color = if needs { tone.and_then(tone_color).unwrap_or(theme::muted_foreground()) } else { theme::muted_foreground() };
         let group = SharedString::from(format!("dock-row-{id}"));
@@ -673,7 +710,11 @@ impl Workspace {
                             .max_w(px(110.0))
                             .text_size(px(12.0))
                             .text_color(rgb(value_color))
-                            .children(dot.map(ui::dot))
+                            .children(if working {
+                                Some(ui::status_dot_slot(AgentState::Working, format!("dock-list-{id}")))
+                            } else {
+                                dot.map(|color| ui::dot(color).into_any_element())
+                            })
                             .child(div().truncate().child(value)),
                     ),
             )

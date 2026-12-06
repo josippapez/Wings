@@ -56,10 +56,22 @@ fn chat_page() -> String {
 }
 
 /// A page that is a web view filling it, as Browser's.
+/// It saves where it hears it is placed under `placed`, with how many times it heard.
 fn web_page() -> String {
-    fake::page("web", |_| {
-        json!({ "id": 0, "type": "#root", "props": {}, "children": [
-            { "id": 1, "type": "WebView", "props": { "name": "main", "url": "https://example.com/", "fill": true }, "children": [] }] })
+    fake::script("web", || {
+        let mut heard = 0;
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            match hear {
+                Hear::Start => {}
+                Hear::Deliver("placed", _, text) => {
+                    heard += 1;
+                    cx.save("placed", &json!({ "n": heard, "placed": said(text)["placed"] }));
+                }
+                _ => return,
+            }
+            cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": [
+                { "id": 1, "type": "WebView", "props": { "name": "main", "url": "https://example.com/", "fill": true }, "children": [] }] }));
+        }
     })
 }
 
@@ -233,14 +245,20 @@ fn a_tab_node_leaves_the_place_its_page_and_web_view_draw_in() {
     });
     let shown = shown.flatten().expect("the web view is shown");
     assert!(place.intersect(&shown) == shown, "the web view is inside the chat's place {place:?}: {:?}", did.borrow());
-    // Another tab in front: the docked page is not drawn, so its web view is put away.
+    // Another tab in front: the docked page is not drawn, so its web view is put away. That tab is a web page too, whose
+    // own view may be made and shown in the same draws, so only a view put away counts.
+    let before = did.borrow().len();
     window.update(|w, window, cx| w.show(Active::Plugin(other), window, cx));
     for _ in 0..5 {
         app.run_until_parked();
         window.draw();
     }
     assert!(places().is_empty());
-    assert!(matches!(did.borrow().iter().rev().find(|did| matches!(did, crate::web::testing::Did::Placed(_))), Some(crate::web::testing::Did::Placed(None))));
+    assert!(
+        did.borrow()[before..].iter().any(|did| matches!(did, crate::web::testing::Did::Placed(None))),
+        "the web view is put away: {:?}",
+        did.borrow()
+    );
 }
 
 /// A dialog of the chat's own over its docked web view dims it and cuts the dialog's panel out where its engine can show
@@ -316,4 +334,33 @@ fn show_tab_refuses_a_tab_it_did_not_open() {
     assert!(refused.contains("isn't one this page opened"), "{refused}");
     assert!(show(&mut window, chat, "9999").is_err(), "no such tab");
     assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "nothing was shown");
+}
+
+/// A page opened for a chat is told where it is drawn: `pane` once it is in the chat's page, `page` once it is the front
+/// tab, each only when that changes, however often the window draws.
+#[test]
+fn a_page_opened_for_a_tab_is_told_where_it_is_placed_once_per_change() {
+    let (data, app, mut window, chat, _) = open_chat(View::Chat);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    let heard = || data.saved("browser", "browser-scope", "placed");
+    until(&app, &mut window, "the page never heard it is in the pane", |_| heard().is_some());
+    assert_eq!(heard().unwrap(), json!({ "n": 1, "placed": "pane" }));
+    for _ in 0..4 {
+        window.update(|w, _, cx| {
+            w.sync_page_tabs(cx);
+            w.sync_plugin_visibility(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(heard().unwrap()["n"], 1, "unrelated draws tell it nothing");
+    show(&mut window, chat, &new.to_string()).expect("shown");
+    until(&app, &mut window, "the page never heard it is a page", |_| heard().is_some_and(|heard| heard["placed"] == "page"));
+    assert_eq!(heard().unwrap()["n"], 2);
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert_eq!(heard().unwrap()["n"], 2);
 }

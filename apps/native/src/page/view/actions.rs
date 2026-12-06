@@ -30,6 +30,17 @@ impl PageView {
         cx.notify();
     }
 
+    /// Tells a page opened for another tab where it is drawn: `pane` in its opener's page, `page` as a tab of its own
+    /// (`placed`). Nothing is sent, and nothing drawn, when it is what the page heard last.
+    pub fn set_placed(&self, placed: &'static str) {
+        if self.placed_told.replace(Some(placed)) == Some(placed) {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(Message::Placed, 0, serde_json::json!({ "placed": placed }).to_string());
+        }
+    }
+
     /// The tabs of `set_tabs` whose `OpenedTab` node the page draws now: each is on screen in this page, so it is the page's to
     /// draw and nothing else's.
     pub fn docked_tabs(&self) -> Vec<usize> {
@@ -54,11 +65,15 @@ impl PageView {
         self.tree.as_ref().is_some_and(|tree| dialog_in(&tree.children).is_some() || sheet_in(&tree.children))
     }
 
+    /// Whether the page shows a floating pane, over part of what is in it.
+    pub(super) fn floating(&self) -> bool {
+        self.tree.as_ref().is_some_and(|tree| float_in(&tree.children))
+    }
+
     /// Whether that, or a floating card, is over terminals of the page, so it draws after the window's layer of them (`over_terminals`): what
     /// the window draws over the page has to draw later still.
     pub fn covers_terminals(&self) -> bool {
-        self.layered()
-            && (self.covered() || self.tree.as_ref().is_some_and(|tree| float_in(&tree.children)))
+        self.layered() && (self.covered() || self.floating())
     }
 
     /// Whether the window draws terminals or tabs of the page in a layer over it.
@@ -82,6 +97,13 @@ impl PageView {
         draw: impl Fn(&mut gpui::App) -> Vec<(SharedString, AnyElement)> + 'static,
     ) {
         self.shot_terminals = Some(Rc::new(draw));
+    }
+
+    /// Draws `page` at the place of the page's `OpenedTab` `tab`, as the workspace does, for the screenshots of a page alone.
+    /// Call `draw_layers_for_shots` too: it starts the window's draws.
+    #[cfg(feature = "test-support")]
+    pub fn draw_tab_for_shots(&mut self, tab: usize, page: gpui::Entity<PageView>) {
+        self.shot_tab = Some((tab, page));
     }
 
     /// Puts the page on screen as the workspace does and draws the layers of what moves in it over it, for the screenshots

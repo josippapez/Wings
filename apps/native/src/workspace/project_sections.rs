@@ -244,6 +244,13 @@ pub(super) struct Group {
     rows: Vec<SectionRow>,
 }
 
+impl Group {
+    #[cfg(test)]
+    pub(super) fn key(&self) -> &str {
+        &self.key
+    }
+}
+
 impl Workspace {
     /// The project rows `order` lists (indexes into the projects, in the order the sidebar shows them), with each
     /// project's sections after it and its worktrees: issues, pull requests and schedules belong to the repo, so they
@@ -306,10 +313,10 @@ impl Workspace {
             let last = !order
                 .get(at + 1)
                 .is_some_and(|&next| self.projects[next].child);
-            // The Chat view lists chats, issues and pull requests under the project you are in only.
+            // The Chat view lists the chats of the project you are in only; the other sections it counts under every project.
             let elsewhere = self.prefs.preview_views && self.view() == super::views::View::Chat && !self.current_project_group(index);
-            if let (true, Some(project), false) = (last, project, elsewhere) {
-                let groups = self.section_groups(project);
+            if let (true, Some(project)) = (last, project) {
+                let groups = self.section_groups(project, elsewhere);
                 // With the views preview on, a project with terminals listed or rows hidden has its list to draw even
                 // with no plugin section to show.
                 if !groups.is_empty() || self.has_view_rows(project) {
@@ -320,10 +327,11 @@ impl Workspace {
         slots
     }
 
-    fn section_groups(&self, project: &Path) -> Vec<Group> {
+    fn section_groups(&self, project: &Path, elsewhere: bool) -> Vec<Group> {
         let mut groups = self.plugin_section_groups(project);
         // The Chat view lists the chats first, then the counts.
         if self.prefs.preview_views && self.view() == super::views::View::Chat {
+            groups.retain(|group| !elsewhere || group.key != section_key("claude-chat", "chats"));
             groups.sort_by_key(|group| group.key != section_key("claude-chat", "chats"));
         }
         groups
@@ -648,7 +656,11 @@ impl Workspace {
                 12.0,
                 theme::muted_foreground(),
             ));
+        let line = SharedString::from(format!("{id}-line"));
+        let hide = summary && hideable(&group.key);
         let header = div()
+            .relative()
+            .group(line.clone())
             .flex()
             .items_center()
             .child(
@@ -677,9 +689,41 @@ impl Workspace {
                         move || format!("section-toggle:{key}")
                     }))
                     .child(div().truncate().when(chat_view, |title| title.font_weight(FontWeight::SEMIBOLD)).when(summary, |title| title.flex_1()).child(group.title.clone()))
-                    .child(div().flex_none().text_color(rgb(theme::muted_foreground())).opacity(0.7).child(count.to_string()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(theme::muted_foreground()))
+                            .opacity(0.7)
+                            .when(hide, |count| count.group_hover(line.clone(), |style| style.opacity(0.0)))
+                            .child(count.to_string()),
+                    )
                     .when(!chat_view, |header| header.child(chevron)),
             )
+            .when(hide, |header| {
+                let (target, key) = (project.to_path_buf(), group.key.clone());
+                let name = format!("{}:{}", project.display(), group.key);
+                header.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .flex()
+                        .items_center()
+                        .opacity(0.0)
+                        .group_hover(line.clone(), |style| style.opacity(1.0))
+                        .children(ui::spot(move || format!("section-hide-line:{name}")))
+                        .child(
+                            ui::icon_button(
+                                SharedString::from(format!("{id}-hide")),
+                                Icon::EyeOff,
+                                format!("Hide {} in this project", group.title),
+                                ui::ButtonSize::Xs,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_section_off(&target, &key, true, cx))),
+                        ),
+                )
+            })
             .when(!group.sorts.is_empty() && !summary, |header| {
                 header.child(self.sort_button(project, &group, &id, cx))
             })

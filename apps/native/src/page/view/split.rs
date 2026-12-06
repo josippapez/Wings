@@ -13,26 +13,38 @@ impl PageView {
         // the threshold. A drag that crosses it shows or hides the pane a frame late, which nobody sees as wrong, and
         // it saves sizing the split from what it holds.
         let (collapse_below, inset_below) = (split.collapse_below, split.inset_below.filter(|_| split.float));
-        let (inset_column, pane) = (split.inset_column, self.split_size(split));
+        let (inset_column, inset_least, pane) = (split.inset_column, split.inset_least, self.split_size(split));
         let resizable = split.dock && split.on_resize.is_some();
-        let measure = (collapse_below.is_some() || inset_below.is_some() || resizable).then(|| {
+        // A docked column with `insetColumn` keeps start's centred column where it would be without the column, so it needs the
+        // width and the step too, but only while the column shows: a closed pane's steps drew the page for nothing on every resize.
+        let keeps_column = split.dock && split.fixed_end && !split.float && inset_column.is_some() && !split.end.is_empty();
+        let pinned = split.pinned;
+        let tracks = inset_below.is_some() || keeps_column;
+        let measure = (collapse_below.is_some() || inset_below.is_some() || resizable || keeps_column).then(|| {
             let entity = cx.entity();
             let on_narrow = split.on_narrow.clone();
             canvas(
                 move |bounds, _, cx| {
                     let width = bounds.size.width.as_f32();
                     let narrow = collapse_below.is_some_and(|below| width < below);
-                    let inset = inset_below.is_some_and(|below| width >= below);
-                    let by = if inset { inset_by(width, pane, inset_column) } else { 0.0 };
+                    let inset = keeps_column || inset_below.is_some_and(|below| width >= below);
+                    let by = match (inset, inset_column) {
+                        (true, Some(column)) if keeps_column => match narrow && !pinned {
+                            true => 0.0,
+                            false => docked_pad(width, pane, column, inset_least),
+                        },
+                        (true, _) => inset_by(width, pane, inset_column),
+                        _ => 0.0,
+                    };
                     entity.update(cx, |view, cx| {
                         view.split_widths.insert(id, width);
                         let moved = view.split_narrow.insert(id, narrow) != Some(narrow);
-                        let was = if inset_below.is_some() { view.split_inset.insert(id, (inset, by)) } else { None };
+                        let was = if tracks { view.split_inset.insert(id, (inset, by)) } else { None };
                         // The page hears when the split crosses a threshold; a step of how far it is set in only draws this view.
                         let crossed = moved || (inset_below.is_some() && was.map(|(was, _)| was) != Some(inset));
                         // Only a split that sets its start in has a step to draw; any other, measured once per frame, drew its page
                         // again on every frame it was drawn.
-                        if crossed || (inset_below.is_some() && was.map(|(_, was)| was) != Some(by)) {
+                        if crossed || (tracks && was.map(|(_, was)| was) != Some(by)) {
                             cx.notify();
                         }
                         if crossed {
@@ -90,8 +102,23 @@ impl PageView {
                 .children(ui::spot(move || format!("page-split-dock-{id}")))
                 .children(self.nodes(&split.end, cx))
                 .when(resizable, |column| column.child(self.split_edge(split, cx)));
+            // Padding on the left puts start's centred column where `docked_pad` worked out.
+            let keep = match self.split_inset.get(&id) {
+                Some((_, by)) if keeps_column && drawn && !split.end.is_empty() => *by,
+                _ => 0.0,
+            };
             return container
-                .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().overflow_hidden().children(self.nodes(&split.start, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .when(keep > 0.0, |main| main.pl(px(keep)))
+                        .children(self.nodes(&split.start, cx)),
+                )
                 .when(drawn, |el| el.child(column))
                 .into_any_element();
         }
@@ -204,7 +231,7 @@ impl PageView {
             // The pane, not its cards, keeps the pointer from the page under it: a card that did was hit first and hid
             // the pane from the wheel, so a panel taller than the page didn't scroll.
             .occlude()
-            .p(px(12.0))
+            .p(px(super::node::FLOAT_PANE_PAD))
             .flex()
             .flex_col()
             .gap(px(8.0));
@@ -242,7 +269,8 @@ impl PageView {
         // colour only its light edge told it apart, which read as an outline.
         // Pills under the cards float on their own, each on its own opaque base, not on the cards' layer.
         let (alone, backed): (Vec<Node>, Vec<Node>) = split.end.iter().cloned().partition(pills_only);
-        let under = ui::material::floating(div())
+        let under = div()
+            .map(|under| if card_scrolls { ui::material::floating(under) } else { ui::material::floating_within(under, super::node::FLOAT_PANE_PAD) })
             .id(ElementId::NamedInteger("page-split-float-under".into(), id))
             .flex()
             .flex_col()
@@ -251,7 +279,7 @@ impl PageView {
             .rounded(px(14.0))
             .children(ui::spot(move || format!("page-split-float-under-{id}")))
             .child(ui::bounds_into(over))
-            .children(self.nodes(&backed, cx));
+            .children(super::node::in_float_pane(|| self.nodes(&backed, cx)));
         // Over the page's terminals (`over_terminals`), as a sheet is: their layer draws over everything in the page.
         container.child(self.over_terminals(pane.child(under).children(self.nodes(&alone, cx)).into_any_element())).into_any_element()
     }

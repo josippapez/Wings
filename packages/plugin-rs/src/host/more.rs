@@ -317,6 +317,13 @@ pub fn web_folders_remove(path: &str) -> Answer {
     call("webFolders", json!({ "action": "remove", "path": path }))
 }
 
+/// `wings.webFolders` `serve`: the Browser's only. The address that shows the local file `file` (a full path or a `file:`
+/// address) of the project whose folder is `project`, `{ url, path }`: Wings serves the project's folder and the temporary
+/// folders to its tabs from a private address, never hidden files or folders or key files. Errors name the folders it opens.
+pub fn web_folders_serve(project: &str, file: &str) -> Answer {
+    call("webFolders", json!({ "action": "serve", "project": project, "url": file }))
+}
+
 /// `wings.autoContinue` `get`: whether chats go on by themselves once a usage limit resets, `{ all, session }`: for every
 /// chat, and for `session` alone (null when it has no choice of its own). Wings' own chat's only. Wings 0.2.138.
 pub fn auto_continue(session: Option<&str>) -> Answer {

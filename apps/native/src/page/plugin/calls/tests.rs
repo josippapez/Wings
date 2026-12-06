@@ -1415,6 +1415,27 @@ fn a_dock_status_is_cleaned_and_bounded_null_takes_it_away_and_the_project_has_t
 }
 
 #[test]
+fn a_dock_status_can_be_working_and_a_row_can_work_and_count_from_when_it_started() {
+    use crate::page::plugin::ui::clean_dock_status;
+    let status = clean_dock_status(&json!({ "detail": "d", "working": true, "unknown": 1, "rows": [
+        { "label": "a", "value": "b", "working": true, "since": 1_700_000_000_000_i64 },
+        { "label": "c", "value": "d", "working": "yes", "since": "soon" },
+        { "label": "e", "value": "f", "since": -5 },
+        { "label": "g", "value": "h" }] }))
+    .unwrap();
+    assert!(status.working);
+    assert_eq!((status.rows[0].working, status.rows[0].since), (true, Some(1_700_000_000_000)));
+    // Only `true` works, and only a positive number counts.
+    assert_eq!((status.rows[1].working, status.rows[1].since), (false, None));
+    assert_eq!(status.rows[2].since, None);
+    // One that doesn't say stays as it was, and a status that is only working isn't empty.
+    let old = clean_dock_status(&json!({ "value": "v", "rows": [{ "label": "a", "value": "b" }] })).unwrap();
+    assert!(!old.working && !old.rows[0].working && old.rows[0].since.is_none());
+    assert!(clean_dock_status(&json!({ "working": true })).is_some_and(|status| status.working));
+    assert_eq!(clean_dock_status(&json!({ "working": false })), None);
+}
+
+#[test]
 fn past_sessions_are_the_projects_and_need_its_prompts_granted() {
     let rig = Rig::new(json!({ "permissions": { "transcript": ["user", "assistant"] } }), panes());
     *rig.env.projects.lock().unwrap() = vec![tmp()];
