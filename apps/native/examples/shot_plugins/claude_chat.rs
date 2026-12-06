@@ -1460,6 +1460,60 @@ esac"##,
         text("Draft:\n\n> Thanks for the report! **Don't restart it until you're done.**\n> 1. Open the card and press **Turn off**.\n> 2. Paste this:\n>\n> ```sh\n> curl -fsSL https://example.com/releases/latest/download/check-the-build-and-report-what-it-found.sh | sh -s -- --every-step\n>\n> grep . build/parameters/*\n> ```\n>\n> The first line should end in `check: ok`.\n\nOutside the quote:\n\n```sh\npnpm build\n```\n\nSend it?"),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02 }),
     ]);
+    // One turn with a finished call of each kind the chat draws as a row, in a made-up cart fix: its calls are one run, opened by
+    // the scene. A call and its result carry their own times, so each row says how long it took.
+    let (tool_rows, live_tools) = {
+        let stamp = |ms: u64| format!("2026-11-25T06:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
+        // A call and its result, `took` ms apart.
+        let call = |id: &str, name: &str, input: serde_json::Value, took: u64, said: &str, failed: bool| {
+            let mut line = assistant(json!([{ "type": "tool_use", "id": id, "name": name, "input": input }]));
+            line["timestamp"] = json!(stamp(0));
+            let result = json!({ "type": "user", "timestamp": stamp(took), "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": said, "is_error": failed }] } });
+            [line, result]
+        };
+        // A call with no result yet.
+        let running = |id: &str, name: &str, input: serde_json::Value, ago: i64| {
+            let mut line = assistant(json!([{ "type": "tool_use", "id": id, "name": name, "input": input }]));
+            line["timestamp"] = json!((chrono::Utc::now() - chrono::Duration::seconds(ago)).format("%Y-%m-%dT%H:%M:%S.000Z").to_string());
+            line
+        };
+        let hits = [("src/cart/discount.ts", 9), ("src/cart/totals.ts", 6), ("src/cart/format.ts", 4), ("src/checkout/summary.ts", 2), ("src/lib/money.ts", 1), ("tests/cart/discount.test.ts", 1)];
+        let found: String = hits.iter().flat_map(|(path, n)| (0..*n).map(move |at| format!("{path}:{}:  const total = round(price * rate)\n", 12 + at * 7))).collect();
+        let read_text = (40..=118).map(|n| format!("{n:>6}\u{2192}  const line{n} = rateFor(code)")).collect::<Vec<_>>().join("\n");
+        let old: String = (0..5).map(|n| format!("  const old{n} = round(price)\n")).collect();
+        let new: String = (0..14).map(|n| format!("  const next{n} = round(price * rate)\n")).collect();
+        let test_file: String = (0..42).map(|n| format!("it('rounds case {n}', () => expect(round({n})).toBe({n}))\n")).collect();
+        let web = r#"Links: [{"title":"Math.round","url":"https://mdn-style.dev/round"},{"title":"Banker rounding","url":"https://docs.example.dev/b"},{"title":"Cents in JS","url":"https://blog.example.dev/c"},{"title":"Rounding","url":"https://example.dev/r"}]"#;
+        let mut lines = vec![init.clone(), user("Some checkout totals are a cent off. Can you find out why and fix it?")];
+        lines.extend(call("tr1", "Bash", json!({ "command": "rg -n 'round\\(' src tests" }), 300, &found, false));
+        lines.extend(call("tr2", "Read", json!({ "file_path": "/work/shop/src/cart/discount.ts", "offset": 40, "limit": 79 }), 100, &read_text, false));
+        lines.extend(call("tr3", "Edit", json!({ "file_path": "/work/shop/src/cart/discount.ts", "old_string": old, "new_string": new }), 100, "The file /work/shop/src/cart/discount.ts has been updated.", false));
+        lines.extend(call("tr4", "Write", json!({ "file_path": "/work/shop/tests/cart/rounding.test.ts", "content": test_file }), 100, "File created successfully at: /work/shop/tests/cart/rounding.test.ts", false));
+        lines.extend(call("tr5", "Bash", json!({ "command": "cargo test cart" }), 6_200, "Exit code 101\ntest cart::rounds_after_discount ... FAILED\ntest cart::keeps_cent_on_refund ... FAILED\n\ntest result: FAILED. 38 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out", true));
+        lines.extend(call("tr6", "Bash", json!({ "command": "pnpm build" }), 14_200, "warning: unused import: `Cents`\n  --> src/cart/format.ts:3\nwarning: `cart` (lib) generated 2 warnings\n    Finished release profile", false));
+        lines.extend(call("tr7", "Bash", json!({ "command": "python3 - <<'PY'\nimport json\nprint('42 orders, 3 off by one cent')\nPY" }), 400, "42 orders, 3 off by one cent\nworst: order 1187 (-0.01)\nend of output", false));
+        lines.extend(call("tr8", "Bash", json!({ "command": "ls src/cart" }), 30, "discount.ts\ntotals.ts\nformat.ts\nindex.ts\nrules", false));
+        lines.extend(call("tr9", "Bash", json!({ "command": "git commit -m 'Round once, after the discount'" }), 300, "[fix/discount-cents a3f9c21] Round once, after the discount\n 2 files changed, 18 insertions(+), 6 deletions(-)", false));
+        lines.extend(call("tr10", "Bash", json!({ "command": "git push origin fix/discount-cents" }), 1_100, "Exit code 1\nTo github.com:acme/shop.git\n ! [rejected]        fix/discount-cents -> fix/discount-cents (fetch first)\nerror: failed to push some refs", true));
+        lines.extend(call("tr11", "WebFetch", json!({ "url": "https://docs.example-framework.dev/guide/rounding", "prompt": "How does it round halves?" }), 2_400, "Halves round to the nearest even cent by default. Pass a mode to change it.", false));
+        lines.extend(call("tr12", "WebSearch", json!({ "query": "half to even rounding javascript" }), 1_600, web, false));
+        lines.extend(call("tr13", "mcp__wings__browser__open", json!({ "url": "https://staging.acme.dev/cart" }), 1_400, "Browser tab t1: https://staging.acme.dev/cart \"Cart\"", false));
+        lines.extend(call("tr14", "mcp__wings__browser__click", json!({ "ref": "e14", "description": "Place order" }), 400, "Clicked", false));
+        lines.extend(call("tr15", "mcp__wings__tasks__update", json!({ "key": "WIN-412", "status": "in_review" }), 200, "Updated WIN-412", false));
+        lines.extend(call("tr16", "Agent", json!({ "description": "Survey the cart module", "subagent_type": "Explore", "prompt": "Read the cart." }), 72_000, "Three places round a price. Two are fine; totals.ts rounds each line first.", false));
+        lines.push(text("Found it: each line's price was rounded before the discount came off. It rounds once now, but two tests still fail, and the push needs a fetch first."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 98_000, "num_turns": 3, "result": "", "total_cost_usd": 0.12 }));
+        // The Live pane mid-turn: a read that ended, a test run, a search and a helper that run.
+        let long_read = (1..=64).map(|n| format!("{n:>6}\u{2192}export const cents{n} = (n: number) => Math.round(n * 100)")).collect::<Vec<_>>().join("\n");
+        let mut live = vec![init.clone(), user("Some checkout totals are a cent off. Can you find out why and fix it?")];
+        live.extend(call("lt1", "Read", json!({ "file_path": "/work/shop/src/cart/discount.ts" }), 100, &long_read, false));
+        live.push(running("lt2", "Bash", json!({ "command": "sh scripts/build.sh cargo test cart" }), 14));
+        live.push(running("lt3", "Grep", json!({ "pattern": "TODO|FIXME", "path": "src", "glob": "*.ts" }), 2));
+        live.push(tool("lt4", "Agent", json!({ "description": "Find every place totals round", "subagent_type": "Explore", "prompt": "Search roundCents." })));
+        live.push(within("lt4", haiku(json!([{ "type": "text", "text": "Reading src/cart/totals.ts" }]))));
+        live.push(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
+        (opened(lines), opened(live))
+    };
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
         ("workflow", workflow, None, None, "check claim 2"),
@@ -1558,29 +1612,46 @@ esac"##,
         ("new", opened(vec![init.clone()]), None, None, "What should Claude do?"),
         // The header's account button, open: the accounts with the one in use checked.
         ("accounts", opened(vec![init.clone()]), None, Some("menu:Claude account"), "What should Claude do?"),
+        // The header's More menu, open: an icon in front of every row, the view in use checked at its end.
+        ("more-menu", opened(vec![init.clone()]), None, Some("menu:More"), "Chat settings"),
         // The header's three pane buttons and the account ring, with the panes closed, then each open (and Changes widened), and
         // the ring's popover with the accounts and the three limits.
         ("pane-closed", panes_session.clone(), None, None, "Review"),
+        // The pane put away, for the conversation's place with no pane to compare the open ones with.
+        ("pane-shut", panes_session.clone(), None, Some("press:Close"), "Review"),
         ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Undo all"),
         ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Undo all"),
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
+        // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
+        ("tool-rows", tool_rows.clone(), None, Some("row:Ran 7 commands;row:Used 2 tools"), "Found it"),
+        // The same, scrolled to the top: the search and the reads above the fold.
+        ("tool-rows-top", tool_rows, None, Some("row:Ran 7 commands;row:Used 2 tools;scroll:up"), "Searched"),
+        // The Live pane with a running test run, a running search and a running helper, and a read that ended.
+        ("live-tools", live_tools, None, Some("press:Live"), "Find every place"),
         // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
         // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
         // and widened as a narrow page's pane (640 points) is.
         ("pane-live", live_mid.clone(), None, Some("press:Tasks;press:Live"), "needs you"),
-        ("pane-live-wide", live_mid, None, Some("press:Tasks;press:Live;wait:500;press:Make the pane wider"), "needs you"),
+        // The top row's Live button: lit with the pane open, and unlit once the pane has gone and only its button is left.
+        ("live-button-open", live_mid.clone(), None, None, "Worked for"),
+        ("live-button-idle", live_mid.clone(), None, Some("press:Close"), "Worked for"),
+        ("pane-live-wide", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:500;press:Make the pane wider"), "needs you"),
         ("pane-live-done", live_done, None, Some("press:Tasks;press:Live;press:Allow and retry"), "allowed"),
         // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
         // tab in the pane, the top row's Browser button, widened (1,280), and the Live stack's card. The web page itself is
         // blank offscreen, so these check the chrome around it.
         ("browser-card", browsing.clone(), None, None, "Looked at Cart"),
         ("browser-pane", browsing.clone(), None, Some("press:Show"), "Open in Browser"),
+        // The same, with the Browser plugin's own page drawn in the pane's place, as the workspace draws it (a web view is blank offscreen).
+        ("browser-docked", browsing.clone(), None, Some("press:Show"), "Open in Browser"),
         ("browser-button", browsing.clone(), None, Some("press:Browser"), "Open in Browser"),
         ("browser-wide", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane wider"), "Open in Browser"),
         ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
+        // The popover over the docked Tasks pane: the pane's text must not show through the card.
+        ("pane-tasks-usage", live_mid.clone(), None, Some("press:Tasks;press:Account and limits"), "Where it goes"),
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
         ("ring-numbers-open", panes_session.clone(), None, Some("press:Account and limits"), "Show numbers in the top row"),
@@ -1719,7 +1790,7 @@ esac"##,
         ("scheduled", scheduled, None, None, "Scheduled · 3"),
         // A click on one opens the end of what it printed in a dialog.
         ("task-output", tasks, None, Some("row:Watch the test suite"), "Waiting for file changes"),
-        // The branch button in the message box opens a searchable list of the folder's branches, local ones and those only on a remote.
+        // The branch button in the header opens a searchable list under it of the folder's branches, local ones and those only on a remote.
         ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Switch branch;type:feature"), "checkout-discounts"),
         // Before the first message, the Worktree button sits beside the branch's: a click lights it, and the message then starts
         // the chat in a new git worktree.
@@ -2030,10 +2101,12 @@ esac"##,
         typing::typing(&mut cx, &host, &source, &root, std::path::Path::new(&transcript), lines);
         return;
     }
-    // `CHAT_SCENE=<name>[,<name>...]` renders those scenes alone.
-    let only = std::env::var("CHAT_SCENE").ok();
-    // `CHAT_SKIP=<name>[,<name>...]` renders all but those, past a scene that is known to fail.
-    let skip = std::env::var("CHAT_SKIP").ok();
+    // `--scene <name>[,<name>...]` (or `CHAT_SCENE=`) renders those scenes alone, and `--skip` (or `CHAT_SKIP=`) all but
+    // those, past a scene that is known to fail. The flags keep the command starting with `sh scripts/build.sh`, so a
+    // permission rule for it matches: a rule doesn't match past an unknown variable in front.
+    let flag = |name: &str| std::env::args().skip_while(|arg| arg != name).nth(1);
+    let only = flag("--scene").or_else(|| std::env::var("CHAT_SCENE").ok());
+    let skip = flag("--skip").or_else(|| std::env::var("CHAT_SKIP").ok());
     for (name, lines, exit, act, expected) in scenes {
         if only.as_deref().is_some_and(|only| !only.split(',').any(|one| one == name)) || skip.as_deref().is_some_and(|skip| skip.split(',').any(|one| one == name)) {
             continue;
@@ -2234,11 +2307,21 @@ esac"##,
             &[1000.0, 640.0]
         } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "terminal-usage", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
+        } else if name == "live-button-idle" {
+            // Put away with the close button, which a narrow page has none of: 640 is the render of live-button-open.
+            &[1000.0]
+        } else if name == "pane-shut" {
+            // Put away with the close button: the Live pane comes in by itself at some widths only (not at 1,440 and above, nor at
+            // 1,150, where pane-closed is the chat with no pane), and a narrow page has it in the chat's place.
+            &[1280.0]
+        } else if ["pane-closed", "pane-tasks", "pane-changes"].contains(&name) {
+            // The chat stays where it was as the pane opens, down to 1,150; the widths in between show it narrowing.
+            &[1600.0, 1440.0, 1280.0, 1150.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
-        } else if ["browser-wide", "browser-pane"].contains(&name) {
+        } else if ["browser-wide", "browser-pane", "browser-docked"].contains(&name) {
             // Docked beside the chat, so the card says Showing: 1,000 points has room for both, and 640 has the pane in its place.
-            if name == "browser-pane" { &[1000.0] } else { &[1280.0] }
+            if name == "browser-wide" { &[1280.0] } else { &[1280.0, 1000.0, 640.0] }
         } else if name == "browser-button" {
             &[1280.0, 1000.0, 640.0]
         } else if name == "browser-live" {
@@ -2258,6 +2341,7 @@ esac"##,
         } else {
             &[1000.0, 640.0]
         };
+        let mut kept_hosts = Vec::new();
         for &width in widths {
             // The fake `claude` says it is on 2.1.331 once `claude upgrade` ran in this scene, so each width starts before that.
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
@@ -2295,7 +2379,7 @@ esac"##,
                 .unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            if name == "mentioned-cue" {
+            if name == "mentioned-cue" || name == "pane-tasks-usage" {
                 // The cue of a hover card draws in the window's layer for it, which the workspace draws over the page.
                 handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();
             }
@@ -2308,6 +2392,46 @@ esac"##,
                         view.set_tabs(vec![13], listed, cx);
                     })
                     .unwrap();
+                if name == "browser-docked" {
+                    // The Browser plugin's page, opened for this chat's Claude under the Work account, drawn where the chat's `OpenedTab` is.
+                    let manifest: wings_plugins::manifest::Manifest =
+                        serde_json::from_str(include_str!("../../../../plugins/browser/wings-plugin.json")).unwrap();
+                    let module = format!(
+                        "{}{}",
+                        wings_native::page::runtime::wasm::MARKER,
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("../../plugins/browser/dist/native/browser.wasm")
+                            .canonicalize()
+                            .expect("build the Browser plugin first")
+                            .display()
+                    );
+                    let storage = root.join(format!("fixture-storage-browser-{width}"));
+                    let _ = std::fs::remove_dir_all(&storage);
+                    let browser_host = std::sync::Arc::new(PluginHost::with_access(
+                        PluginConfig { id: "browser".into(), root: storage, scope: "shot".into() },
+                        Access {
+                            plugin: wings_plugins::manifest::Plugin { manifest, dir: root.clone(), icon_svg: None },
+                            builtin: true,
+                            env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())),
+                        },
+                    ));
+                    let args = json!({ "url": "https://staging.acme.dev/cart", "for": "tab-13", "group": { "key": "ses-claude", "name": "Claude", "profile": { "partition": "work", "account": "work" } } });
+                    let tab = handle
+                        .update(&mut cx, |view, _, cx| {
+                            let tab = cx.new(|cx| PageView::in_plugin_with_args(&browser_host, &module, Some(&args), cx).in_card());
+                            tab.read(cx).set_visible(true);
+                            view.draw_layers_for_shots(cx);
+                            view.draw_tab_for_shots(13, tab.clone());
+                            tab
+                        })
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    while !tab.read_with(&cx, |view, _| view.text().contains("Claude is on this page")) {
+                        assert!(Instant::now() < deadline, "the Browser page did not show: {}", tab.read_with(&cx, |view, _| view.text()));
+                        wait(&mut cx, window, Duration::from_millis(20));
+                    }
+                    kept_hosts.push(browser_host);
+                }
             }
             if let Some(terminal) = shot_terminal {
                 // What the workspace does over the page: it hands the tab the terminal its agent opened, and draws it there,

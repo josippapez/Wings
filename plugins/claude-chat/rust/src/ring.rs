@@ -41,6 +41,8 @@ fn has_content(c: &Chat) -> bool {
 }
 
 pub fn toggle() {
+    // One floating card at a time: opening the usage popover closes the branch list.
+    crate::branch::close();
     chat::with(|c| c.usage_open = !c.usage_open);
 }
 
@@ -126,7 +128,10 @@ fn face(percent: f64, tone: &str) -> Node {
 
 /// `main` with the popover floating over its right side while it is open.
 pub fn floating(c: &Chat, main: Node) -> Node {
-    let open = c.usage_open && has_content(c);
+    let usage = c.usage_open && has_content(c);
+    // The branch list floats here too, under the header, while the usage popover is shut.
+    let branches = (!usage).then(|| crate::branch::panel(c)).flatten();
+    let open = usage || branches.is_some();
     // It spans the page, so it also tells the chat when the page is too narrow for the header's words (`view::HEAD_FULL`):
     // the header then keeps to icons and counts, where its buttons squeezed and drew over each other. Pinned, so the card
     // still opens in a narrow page.
@@ -138,8 +143,11 @@ pub fn floating(c: &Chat, main: Node) -> Node {
         .prop("collapseBelow", crate::view::HEAD_FULL)
         .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), false));
     // A press outside and Escape close it, so the handler is only there while it is open: it covers the page.
-    let split = if open { split.on("onClose", |_| close()) } else { split };
-    split.child(Node::new("Slot").prop("name", "start").child(main)).child(Node::new("Slot").prop("name", "end").children(open.then(|| popover(c))))
+    let split = if open { split.on("onClose", |_| {
+        close();
+        crate::branch::close();
+    }) } else { split };
+    split.child(Node::new("Slot").prop("name", "start").child(main)).child(Node::new("Slot").prop("name", "end").children(if usage { Some(popover(c)) } else { branches }))
 }
 
 /// The card: the accounts, a divider, the three limits.

@@ -270,13 +270,20 @@ pub fn menu_item() -> Option<wings_plugin::ui::Node> {
         Standing::UpToDate => "Up to date".to_owned(),
         Standing::Unknown => "The newest version could not be read".to_owned(),
     };
-    Some(wings_plugin::ui::Node::new("Button").key("claude-version").prop("disabled", true).prop("title", title.as_str()).text(format!("Claude Code {version}")))
+    Some(wings_plugin::ui::Node::new("Button").key("claude-version").prop("disabled", true).prop("title", title.as_str()).text(format!("Claude Code {version}")).child(crate::view::version_glyph()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_version_row_of_the_more_menu_has_an_icon() {
+        with(|state| state.current = Some("2.1.329".into()));
+        let row = wings_plugin::ui::tree_json(menu_item().unwrap());
+        assert!(row["children"].as_array().unwrap().iter().any(|child| child["type"] == "Svg"), "{row}");
+    }
 
     #[test]
     fn the_version_is_the_first_word_of_what_claude_prints() {

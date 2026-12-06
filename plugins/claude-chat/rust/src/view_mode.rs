@@ -78,7 +78,7 @@ pub fn mode_items(c: &Chat) -> Vec<Node> {
     [Mode::Normal, Mode::Thinking, Mode::Verbose]
         .map(|row| {
             let title = format!("{}. Ctrl+O goes on to {}", row.shows(), mode.next().name());
-            let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", title.as_str()).on("onClick", move |_| set(row)).text(format!("{} view", row.name()));
+            let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", title.as_str()).on("onClick", move |_| set(row)).text(format!("{} view", row.name())).child(crate::view::mode_glyph(row.name()));
             if row == mode.next() { item.shortcut("ctrl-o") } else { item }
         })
         .into()

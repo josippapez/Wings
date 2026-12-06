@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Lucide's `git-fork`, in a 24-point box.
-const FORK: [&str; 5] = [
+pub(crate) const FORK: [&str; 5] = [
     "M9 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
     "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
     "M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0",

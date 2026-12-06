@@ -50,13 +50,14 @@ pub fn heard(listed: &[Value]) {
     HEARD.with(|heard| heard.set(heard.get() + 1));
     chat::with(|c| {
         let before = crate::live_stack::things(c);
+        let ran = crate::live_stack::busy(c);
         c.opened = listed.iter().filter_map(Opened::of).collect();
         if let Some(Pane::Tab(id)) = c.pane
             && !c.opened.iter().any(|tab| tab.id == id)
         {
             c.pane = None;
         }
-        crate::live_stack::arrive(c, &before);
+        crate::live_stack::arrive(c, &before, ran);
     });
 }
 
@@ -106,6 +107,15 @@ pub fn open_in_browser(id: u32) {
     });
 }
 
+/// " · Work profile" when the chat runs under a named account, whose own browser profile Claude's tab keeps its sign-ins in (the chip
+/// on the pane's address row). Nothing for the default account, which is the one nothing needs telling apart from.
+fn profile_note(c: &Chat) -> String {
+    let Some(name) = c.accounts.iter().find(|account| account.current).and_then(|account| account.name.as_deref()) else { return String::new() };
+    let mut chars = name.chars();
+    let label: String = chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    format!(" · {label} profile")
+}
+
 /// The card after the call `tool` that loaded a page. The newest one, while its tab is there, is a card with Show (Showing while
 /// the pane has it); any other is the line saying what it looked at. `latest` says the call is the newest of its kind.
 pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
@@ -127,7 +137,7 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
                 .prop("gap", "none")
                 .prop("grow", true)
                 .child(text(format!("Looked at {title} in its browser")).prop("weight", "medium").prop("truncate", true).prop("title", title.as_str()))
-                .child(muted(format!("{url} · Claude's tab")).prop("size", "small").prop("truncate", true));
+                .child(muted(format!("{url} · Claude's tab{}", profile_note(c))).prop("size", "small").prop("truncate", true));
             let act = if c.pane == Some(Pane::Tab(id)) {
                 button("Showing", "secondary", false, || {}).prop("disabled", true).prop("size", "sm").prop("label", "Showing").prop("title", "Claude's tab is in the pane beside the chat")
             } else {

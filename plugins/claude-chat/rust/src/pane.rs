@@ -81,6 +81,8 @@ pub(crate) const DIFF: [&str; 4] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2
 /// A shield with a mark in it, on the Blocked button.
 pub(crate) const SHIELD: [&str; 3] = ["M12 3l7 3v5c0 4.5-3 8-7 10c-4-2-7-5.5-7-10V6z", "M12 8v4", "M12 16h.01"];
 pub(crate) const TASKS: [&str; 2] = ["M21.801 10A10 10 0 1 1 17 3.335", "m9 11 3 3L22 4"];
+/// Lucide's `activity`, on the Live button.
+pub(crate) const ACTIVITY: [&str; 1] = ["M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"];
 const MAXIMIZE: [&str; 4] = ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"];
 pub(crate) const UNDO: [&str; 2] = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"];
 
@@ -131,9 +133,19 @@ pub fn toggle(pane: Pane) {
         chat::check_edited_files();
     }
     chat::with(|c| {
-        c.pane = if c.pane == Some(pane) { None } else { Some(pane) };
+        let shut = c.pane == Some(pane);
+        left(c, pane, shut);
+        c.pane = if shut { None } else { Some(pane) };
         c.usage_open = false;
     });
+}
+
+/// A hand opened or shut a pane: Live no longer goes by itself, and one shut while things run stays shut until they stop.
+fn left(c: &mut Chat, pane: Pane, shut: bool) {
+    c.live_came = false;
+    if pane == Pane::Live && shut {
+        c.live_shut = crate::live_stack::running(c);
+    }
 }
 
 /// Opens `pane`, also when another one is open: a Live card's header.
@@ -142,6 +154,7 @@ pub fn show(pane: Pane) {
         chat::check_edited_files();
     }
     chat::with(|c| {
+        c.live_came = false;
         c.pane = Some(pane);
         c.usage_open = false;
     });
@@ -154,7 +167,12 @@ pub fn back() {
 
 /// The pane's close button.
 pub fn close() {
-    chat::with(|c| c.pane = None);
+    chat::with(|c| {
+        if let Some(pane) = c.pane {
+            left(c, pane, true);
+        }
+        c.pane = None;
+    });
 }
 
 /// The widen button: 400 and 640 points.
@@ -193,6 +211,17 @@ pub fn open_changes(file: Option<&str>) {
 /// when none has anything.
 pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     let mut buttons: Vec<Node> = Vec::new();
+    // Everything Claude is doing, in one stack: first in the row, with a working dot while anything runs.
+    if crate::live_stack::count(c) > 0 {
+        let mut face = vec![icon(24, 2.0, &ACTIVITY).prop("size", 14)];
+        if !tight {
+            face.push(text("Live").prop("size", "small").prop("weight", "medium"));
+        }
+        if crate::live_stack::running(c) {
+            face.push(Node::new("Dot").prop("state", "working"));
+        }
+        buttons.push(pane_button(c, Pane::Live, "pane-live", "Live", "What Claude is doing now", face));
+    }
     if let Some((turn, _)) = chat::changes(c) {
         let words = format!("{}, +{} −{}", plural(turn.files.len(), "file"), turn.added, turn.removed);
         let mut face = vec![icon(24, 2.0, &DIFF).prop("size", 14)];
@@ -292,7 +321,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
     } else {
         (c.pane_narrow != Some(true) && has(c, Pane::Live)).then(|| {
             let face = row().prop("gap", "xs").prop("align", "center").child(icon(24, 2.0, &icons::CHEVRON_LEFT).prop("size", 14)).child(text("Live").prop("size", "small"));
-            button("", "ghost", false, back).prop("size", "sm").prop("label", "Live").prop("title", "Back to everything that is going on").child(face).key("pane-back")
+            button("", "ghost", false, back).prop("size", "sm").prop("label", "Back to live").prop("title", "Back to everything that is going on").child(face).key("pane-back")
         })
     };
     let open_tab = if let Pane::Tab(id) = pane {
@@ -316,14 +345,13 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(widen_button)
         .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close"));
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
-    if fills {
-        // A card shrinks to what it holds and a bar never grows, so neither can hold a tab that fills the pane: Claude's browser is
-        // drawn flush, a head with a hairline under it and the tab in all the room below.
-        return Some(stack().prop("fill", true).prop("gap", "none").key("pane").child(Node::new("Bar").prop("edge", "bottom").child(head)).child(body.prop("gap", "none")));
-    }
-    // An inset card, raised off the page, as the board draws it, in the column the dock leaves.
-    let card = card().prop("variant", "raised").prop("scroll", true).child(stack().prop("gap", "m").child(head).child(body).maybe(footer));
-    Some(Node::new("Bar").prop("edge", "none").key("pane").child(card))
+    // An inset card, raised off the page, as the board draws it, in the column the dock leaves. The bar fills the column, so a card
+    // taller than the window shrinks to it and scrolls: a bar that doesn't never shrinks, and the Changes pane ran past the foot.
+    // Claude's browser fills all the room under its head, so its card fills the bar instead of shrinking to what it holds (Wings
+    // 0.2.184 or later).
+    let inside = stack().prop("gap", "m").prop("fill", fills).child(head).child(body).maybe(footer);
+    let card = if fills { card().prop("variant", "raised").prop("fill", true) } else { card().prop("variant", "raised").prop("scroll", true) }.child(inside);
+    Some(Node::new("Bar").prop("edge", "none").prop("fill", true).key("pane").child(card))
 }
 
 /// What each pane holds: its title, its muted subtitle, its body and its footer.

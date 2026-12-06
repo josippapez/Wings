@@ -38,6 +38,10 @@ mod help_view;
 mod screens;
 #[cfg(any(feature = "chat", test))]
 mod code_view;
+#[cfg(feature = "chat")]
+mod live_tools;
+#[cfg(feature = "chat")]
+mod tool_pictures;
 mod composer;
 mod commands;
 mod menu_reload;

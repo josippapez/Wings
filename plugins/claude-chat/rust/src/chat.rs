@@ -180,8 +180,11 @@ pub struct Chat {
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
     /// measured. Then the pane takes the page's place.
     pub pane_narrow: Option<bool>,
-    /// Whether the Live pane has come in by itself in this chat (`live_stack::arrive`): once, and never again after.
+    /// Whether the Live pane is open because it came in by itself (`live_stack::arrive`): it goes by itself when nothing runs
+    /// any more. Opening it with its button or closing it takes this away.
     pub live_came: bool,
+    /// Whether Live was closed by hand while something ran: it stays shut until things have been idle once.
+    pub live_shut: bool,
     /// The tabs other plugins opened for this chat, as Wings lists them (`browsing::heard`).
     pub opened: Vec<crate::browsing::Opened>,
     /// The things the Live stack holds, in the order they first appeared in this chat's live output.
@@ -320,6 +323,7 @@ thread_local! {
         pane_file: 0,
         pane_narrow: None,
         live_came: false,
+        live_shut: false,
         opened: Vec::new(),
         live_order: Vec::new(),
         usage_open: false,
@@ -690,7 +694,7 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
     c.run += 1;
     composer::forget();
     c.session = Session::default();
-    (c.live_came, c.live_order) = (false, Vec::new());
+    (c.live_came, c.live_shut, c.live_order) = (false, false, Vec::new());
     c.session.start_mode = prefs::start_mode();
     c.state = State::Starting;
     c.shown = PAGE;
@@ -921,8 +925,9 @@ pub(crate) fn hear(run: u32, line: &Value) {
         c.session.now = host::now() as u64;
         let edited = c.session.edits.files().len();
         let stacked = crate::live_stack::things(c);
+        let ran = crate::live_stack::busy(c);
         c.session.hear(line);
-        crate::live_stack::arrive(c, &stacked);
+        crate::live_stack::arrive(c, &stacked, ran);
         // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
         let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
             let inside = crate::edits::relative(&c.cwd, path);

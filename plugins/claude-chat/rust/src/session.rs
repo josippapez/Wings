@@ -909,6 +909,20 @@ impl Session {
         })
     }
 
+    /// When the call `id` was made (ms since the epoch), from its message's timestamp, while it has no result: what a running
+    /// call's counting time starts from. None for a call whose message had no timestamp.
+    pub fn called_at(&self, id: &str) -> Option<u64> {
+        self.called.get(id).map(|at| *at as u64)
+    }
+
+    /// The calls of the turn under way, oldest first: those after your last message.
+    pub fn turn_tools(&self) -> impl Iterator<Item = &Tool> {
+        self.turn().iter().filter_map(|item| match item {
+            Item::Tool(tool) => Some(tool),
+            _ => None,
+        })
+    }
+
     /// Adds a reply or a report, done at `at`, as its transcript says, or now as it is heard live.
     fn push_done(&mut self, item: Item, at: Option<f64>) {
         let at = at.map_or(self.now, |at| at as u64);

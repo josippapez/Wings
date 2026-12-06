@@ -1,7 +1,7 @@
 //! The Live pane's body: a stack of cards, one per thing Claude is doing (a blocked call, the checklist, the helpers, the
 //! changes). Each card's header is a button that opens that thing's full pane; a blocked call that waits comes first, then
 //! the checklist, then the rest newest first; helpers that are all done and blocked calls already handled go last and fold to
-//! their header. The pane comes in by itself once per chat (`arrive`).
+//! their header. The pane comes in by itself when something starts and goes when nothing runs (`arrive`).
 //!
 //! Nothing here moves on a timer: a running helper's time is a text with `since` and its mark a `Spinner`, which the app draws
 //! in its layers.
@@ -49,7 +49,7 @@ pub fn things(c: &Chat) -> Vec<Pane> {
 
 /// How many cards the pane says it holds: a handled blocked call isn't a thing that needs anything, but it stays a card.
 pub fn count(c: &Chat) -> usize {
-    things(c).len()
+    things(c).len() + crate::live_tools::count(c)
 }
 
 /// Whether the card is only its header: the helpers are all done, or no blocked call waits.
@@ -78,16 +78,19 @@ pub fn order(c: &Chat) -> Vec<Pane> {
     cards
 }
 
-/// The pane's subtitle: how many things, and how many need you.
+/// The pane's subtitle: how many helpers and tool calls run, else how many things it holds, and how many need you.
 pub fn subtitle(c: &Chat) -> String {
     let waiting = crate::blocked::waiting(c);
-    let things = plural(count(c), "thing");
+    let running = busy(c) - waiting + crate::live_tools::running(c);
+    let things = if running > 0 { format!("{running} running") } else { plural(count(c), "thing") };
     if waiting > 0 { format!("{things} · {waiting} needs you") } else { things }
 }
 
 /// The stack.
 pub fn body(c: &Chat) -> Vec<Node> {
-    order(c).into_iter().map(|pane| card_of(c, pane)).collect()
+    // Tool calls that run come first, the ones that just ended last (`live_tools`); the things in between are as before.
+    let (running, ended) = crate::live_tools::cards(c);
+    running.into_iter().chain(order(c).into_iter().map(|pane| card_of(c, pane))).chain(ended).collect()
 }
 
 fn card_of(c: &Chat, pane: Pane) -> Node {
@@ -230,23 +233,30 @@ fn helper_line(tool: &Tool, c: &Chat) -> Node {
         _ => None,
     }
     .map(|time| time.prop("size", "small"));
-    let line = row()
-        .prop("gap", "s")
-        .prop("align", "start")
-        .key(format!("live-helper-{}", tool.id))
-        .child(view::lead(mark))
-        .child(stack().prop("gap", "none").prop("grow", true).child(text(name).prop("size", "small").prop("clamp", true).prop("title", name)).child(sub_node))
-        .maybe(time);
-    line
+    // A list row, as the Helpers view draws it, so a click can open its conversation in the sidebar.
+    let line = entry(Entry { lead: Some(mark), title: text(name).prop("size", "small").prop("clamp", true).prop("title", name), detail: Some(sub_node), trailing: time }).key(format!("live-helper-{}", tool.id));
+    view::opens_in_sidebar(line, c, &tool.id)
 }
 
-/// A pane that came in by itself: only the first thing of a chat does it, and only into a page with room for the pane beside
-/// the conversation, with nothing else open.
+/// How many helpers run and blocked calls wait: what Live shows that is going on, besides Claude's own turn.
+pub fn busy(c: &Chat) -> usize {
+    pane::helpers(c).iter().filter(|tool| view::subagent_runs(tool, c)).count() + crate::blocked::waiting(c)
+}
+
+/// Whether anything Live shows runs now: Claude's turn, a helper, a blocked call that waits.
+pub fn running(c: &Chat) -> bool {
+    c.session.working || busy(c) > 0
+}
+
+/// Live comes in by itself when something starts that it shows, and goes by itself once nothing runs, if it came by itself. It
+/// comes only into a page with room for the pane beside the conversation, with nothing else open, and not after it was closed by
+/// hand while things ran: that holds until the next idle moment.
 ///
-/// `before` is what the stack held before the line Claude Code just printed. Only this chat's live lines come here
+/// `before` is what the stack held, and `ran` how many helpers ran and blocked calls waited (`busy`), before the line Claude Code
+/// just printed. Only this chat's live lines come here
 /// (`chat::hear`), never the transcript read back for a resumed session or the lines a restarted page rebuilds from, and
 /// only what the line itself added counts.
-pub fn arrive(c: &mut Chat, before: &[Pane]) {
+pub fn arrive(c: &mut Chat, before: &[Pane], ran: usize) {
     let now = things(c);
     let fresh: Vec<Pane> = now.iter().copied().filter(|pane| !before.contains(pane)).collect();
     for pane in &fresh {
@@ -254,8 +264,20 @@ pub fn arrive(c: &mut Chat, before: &[Pane]) {
             c.live_order.push(*pane);
         }
     }
-    let trigger = fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Helpers | Pane::Blocked | Pane::Tab(_)));
-    if trigger && !c.live_came && c.pane.is_none() && c.pane_narrow == Some(false) {
+    let waiting = busy(c);
+    let started = waiting > ran;
+    let trigger = started || fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Helpers | Pane::Blocked | Pane::Tab(_)));
+    if c.live_came && c.pane != Some(Pane::Live) {
+        c.live_came = false;
+    }
+    if !trigger && !c.session.working && waiting == 0 {
+        // Idle: it goes if it came by itself, and a hand's close is forgotten.
+        if c.live_came {
+            c.pane = None;
+            c.live_came = false;
+        }
+        c.live_shut = false;
+    } else if trigger && !c.live_shut && c.pane.is_none() && c.pane_narrow == Some(false) {
         c.pane = Some(Pane::Live);
         c.live_came = true;
     }

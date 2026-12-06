@@ -38,8 +38,13 @@ pub(crate) const COLUMN: u32 = 700;
 /// the room the panels leave (the app keeps its margins and the panel clear). The prompt rail has no room beside it then.
 const WIDE_COLUMN: u32 = 1000;
 const FULL_COLUMN: u32 = 4000;
-/// The least the Full column keeps before the session panel stops sitting beside it.
-const FULL_LEAST: u32 = 480;
+
+/// The least the conversation's column narrows to beside the pane before it moves left: a line of text and the message box's
+/// model, mode and send controls still sit in it comfortably.
+const COLUMN_LEAST: u32 = 480;
+/// What the page's padding adds on each side of the centred column: a column that narrows to the room starts this far in, so the
+/// split is told the width of the column with it, which puts the column's own edge where it sits without the pane.
+const GUTTER: u32 = 14;
 
 /// How wide the conversation's column is (`prefs::chat_width`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,46 +76,6 @@ impl Width {
 /// The column's width in this chat.
 pub(crate) fn column_of(c: &Chat) -> u32 {
     Width::of(&c.chat_width).column()
-}
-
-/// What the right panel's split is told, which depends on the column's width and on whether the left panel takes
-/// `LEFT` points of the tab before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
-    /// Under this width the panel floats over the conversation (`collapseBelow`).
-    pub side_below: u32,
-    /// The width of the column the conversation is set in beside the panel keeps clear (`insetColumn`). None sets it in by the
-    /// panel's whole width, so the column is centred in the room the panel leaves.
-    pub inset_column: Option<u32>,
-    /// From this width the conversation is set in beside the open panel (`insetBelow`).
-    pub inset_below: u32,
-    /// Whether the conversation is set in beside the open panel at any width it has room (the panel floats over a column that
-    /// fills the tab, or over one the left panel moved off the tab's centre), not only in a tab too narrow for both.
-    pub always_in: bool,
-}
-
-/// The left panel's width: the right panel's, with the 12 points of its card's gutter.
-const LEFT: u32 = SIDE + 12;
-
-/// The right panel's split for a column `width` wide; `left` is whether the left panel takes `LEFT` points of the tab and
-/// `rail` whether the prompt rail needs room beside the column.
-pub(crate) fn layout(width: Width, left: bool, rail: bool) -> Layout {
-    let column = width.column();
-    let beside = column + 16;
-    match (width, left) {
-        (Width::Full, _) => Layout { side_below: FULL_LEAST + SIDE, inset_column: Some(beside), inset_below: FULL_LEAST + SIDE, always_in: true },
-        // Beside the left panel the right one has no room on both sides of a centred column, but it needs one side only: the
-        // conversation is set in from it by the panel's whole width, which centres the column between the two panels. Set in
-        // only as far as the column needed, the column stayed centred in the room right of the left panel, under the right
-        // one's edge in a wide tab. A tab too narrow for the rail beside the column keeps the column and loses the rail.
-        (_, true) => Layout { side_below: beside + LEFT, inset_column: None, inset_below: FULL_LEAST + SIDE, always_in: true },
-        _ => Layout {
-            side_below: beside + 2 * LEFT,
-            inset_column: Some(beside),
-            inset_below: if rail { (beside + 2 * SIDE + column + 2 * (64 + 28) + 8) / 2 } else { FULL_LEAST + SIDE },
-            always_in: false,
-        },
-    }
 }
 
 /// The most nodes the conversation sends. The app draws a page of at most 5,000, and a long session's whole history
@@ -202,9 +167,13 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .prop("defaultSize", size)
         .prop("side", "end")
         .prop("dock", true)
-        // The pane is a card with its own edge: a line beside it read as a second border. Claude's browser has no card (it fills the
-        // pane), so a line sets it off from the conversation.
-        .prop("hairline", matches!(crate::pane::open(c), Some(crate::pane::Pane::Tab(_))))
+        // The conversation and the message box are centred columns this wide: opening the pane keeps them where they were
+        // while they fit beside it, then keeps their left edge and narrows them to `COLUMN_LEAST`, and only then moves them
+        // (Needs Wings 0.2.184 or later; an older one re-centres them in what the pane leaves).
+        .prop("insetColumn", column_of(c) + 2 * GUTTER)
+        .prop("insetLeast", COLUMN_LEAST + 2 * GUTTER)
+        // Every pane is a card with its own edge (Claude's browser too): a line beside it read as a second border.
+        .prop("hairline", false)
         // Closed, the pane is judged by its usual width, so a widened one doesn't make a roomy page's header keep to icons.
         .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open { size } else { crate::pane::NARROW })
         // The edge is dragged by the app, which tells the page once, when it is let go.
@@ -350,6 +319,10 @@ fn header(c: &Chat) -> Node {
     // The folder and branch, muted beside the title and in its hover.
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
+    let tight = header_tight(c);
+    // With a branch the switcher's button, left of the ring, names it, so the muted text is the folder only.
+    let switcher = crate::branch::header_button(c, tight);
+    let place_text = if switcher.is_some() { (!c.folder.is_empty()).then(|| c.folder.clone()) } else { place.clone() };
     let title = row()
         .prop("gap", "m")
         .prop("align", "center")
@@ -358,16 +331,16 @@ fn header(c: &Chat) -> Node {
         .child(Node::new("Dot").prop("state", c.agent.as_ref().map_or("idle", |agent| agent.0.as_str())))
         .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", hover.as_str()))
         // The folder and branch in muted text beside the title, as the board has them.
-        .maybe(place.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
+        .maybe(place_text.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
         .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")));
     // The board's header: the status dot, the title with its place beside it, then the strip of panes, the account ring and the
     // "…" menu. The version, the view mode, search, Past sessions and New chat are rows of that menu (their shortcuts stay on the
     // rows); Remote Control shows only while it is on or turning on, as its state matters.
-    let tight = header_tight(c);
     // A line between the strip and the ring and one before the menu, each only with something on both sides: with no ring
     // two lines stood side by side.
     let (strip, ring) = (crate::pane::strip(c, tight), crate::ring::trigger(c, tight));
-    let (between, before_menu) = (strip.is_some() && ring.is_some(), strip.is_some() || ring.is_some());
+    let account = ring.is_some() || switcher.is_some();
+    let (between, before_menu) = (strip.is_some() && account, strip.is_some() || account);
     let actions = row()
         .prop("gap", "xs")
         .prop("align", "center")
@@ -379,6 +352,7 @@ fn header(c: &Chat) -> Node {
         // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
         .maybe(strip)
         .maybe(between.then(hairline))
+        .maybe(switcher)
         .maybe(ring)
         .maybe(before_menu.then(hairline))
         .child(more_menu(c));
@@ -397,9 +371,59 @@ fn hairline() -> Node {
         .prop("shapes", vec![serde_json::json!(["line", { "x1": 5, "y1": 0, "x2": 5, "y2": 10, "opacity": 0.5 }])])
 }
 
-/// A row of a menu: a button named by its text.
+/// Lucide's `history`, `repeat`, `message-square`, `lightbulb`, `list` and `info`, on the More menu's rows.
+const HISTORY: [&str; 3] = ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"];
+const REPEAT: [&str; 4] = ["m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3"];
+const MESSAGE_SQUARE: [&str; 1] = ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"];
+const LIGHTBULB: [&str; 3] = ["M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5", "M9 18h6", "M10 22h4"];
+const LIST: [&str; 6] = ["M3 5h.01", "M3 12h.01", "M3 19h.01", "M8 5h13", "M8 12h13", "M8 19h13"];
+const INFO: [&str; 3] = ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 16v-4", "M12 8h.01"];
+
+/// The picture in front of a More menu row's text, 16 points, which Wings draws muted in its own menu icon column (an older
+/// Wings leaves it out and shows the text).
+pub(crate) fn menu_glyph(paths: &[&str]) -> Node {
+    icon(24, 2.0, paths).prop("size", 16)
+}
+
+/// The More menu row named `label`'s icon, none for a row that is not in it.
+fn menu_icon(label: &str) -> Option<Node> {
+    let paths: &[&str] = match label {
+        "New chat" => &icons::PLUS,
+        "Past sessions" => &HISTORY,
+        "Search" | "Close search" => &icons::SEARCH,
+        "Session details" | "Hide session details" => &icons::PANEL_RIGHT,
+        "Rename session" => &icons::PENCIL,
+        "Fork session" => &crate::fork_view::FORK,
+        "Continue by itself after a limit" | "Stop continuing after a limit" => &REPEAT,
+        "Switch branch" => &crate::branch::BRANCH,
+        "Remote Control" => &PHONE,
+        "Chat settings" => &icons::SETTINGS,
+        _ => return None,
+    };
+    Some(menu_glyph(paths))
+}
+
+/// A row of a menu: a button named by its text, with its icon where it has one.
 pub(crate) fn menu_item(label: &str, on_click: impl Fn() + 'static) -> Node {
-    Node::new("Button").key(label).on("onClick", move |_| on_click()).text(label)
+    let item = Node::new("Button").key(label).on("onClick", move |_| on_click()).text(label);
+    match menu_icon(label) {
+        Some(glyph) => item.child(glyph),
+        None => item,
+    }
+}
+
+/// The More menu's icon for a view mode row.
+pub(crate) fn mode_glyph(name: &str) -> Node {
+    match name {
+        "Thinking" => menu_glyph(&LIGHTBULB),
+        "Verbose" => menu_glyph(&LIST),
+        _ => menu_glyph(&MESSAGE_SQUARE),
+    }
+}
+
+/// The More menu's icon for the Claude Code version row.
+pub(crate) fn version_glyph() -> Node {
+    menu_glyph(&INFO)
 }
 
 /// The header's "…" menu: what the session and the page need now and then. The Claude Code version, the view mode, search, Past
@@ -1098,7 +1122,13 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
     // A subagent's description is a sentence, not a command or a path: plain text.
     let subagent = matches!(tool.name.as_str(), "Task" | "Agent");
     let shell = tool.name == "Shell";
-    let head = row()
+    // The kinds Claude does most (searches, reads, edits, test runs...) get the board's row: icon, verb, target, a small picture
+    // of the result, and the time. Written from the call's own input and result, so it never changes once the call has ended.
+    let looked = crate::tool_pictures::look(tool, &c.cwd);
+    let head = if let Some(look) = &looked {
+        call_head(tool, look, opened, c)
+    } else {
+    row()
         .prop("gap", "s")
         .prop("align", "baseline")
         .child(mark)
@@ -1119,12 +1149,13 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
         .maybe(open_subagent(tool, c))
         .maybe(open_terminal(tool))
         .maybe(crate::plan_doc_view::step_link(c, tool))
-        .maybe(crate::actions_view::background_button(tool, c));
+        .maybe(crate::actions_view::background_button(tool, c))
+    };
     // A mod that draws the call's row draws it here instead, and its result under it.
     let head = crate::mods_view::tool_head(c, tool, head);
     let mod_result = crate::mods_view::tool_result(c, tool);
     // A failed call shows the end of its error under its line, closed or not: that is what you open it for.
-    let error = output.filter(|(_, failed)| *failed && !opened).map(|(said, _)| {
+    let error = output.filter(|(_, failed)| *failed && !opened && looked.is_none()).map(|(said, _)| {
         let lines: Vec<&str> = said.trim_end().lines().collect();
         let tail = lines[lines.len().saturating_sub(4)..].join("\n");
         under(CALL_MARK, text(truncate(&tail, 600)).prop("mono", true).prop("size", "small").prop("tone", "danger"))
@@ -1134,11 +1165,48 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
     let pictures = thumbs(&tool.images, "Picture from the tool").filter(|_| opened || !c.detailed || tool.name != "Read").map(|pictures| under(CALL_MARK, pictures));
     let row_id = tool.id.clone();
     // Opened, the whole call under its line: its input whole, then what it printed. In the same inset as the error's tail.
-    let whole = opened.then(|| under(CALL_MARK, body(tool, output, c.session.ran_for(&tool.id), crate::diff_view::look(c))));
+    let whole = opened.then(|| {
+        let picture = looked.as_ref().filter(|look| shows_picture(look)).map(|look| stack().prop("gap", "s").children(crate::tool_pictures::card_body(look, tool)).key("picture"));
+        under(CALL_MARK, stack().prop("gap", "s").maybe(picture).child(body(tool, output, c.session.ran_for(&tool.id), crate::diff_view::look(c))))
+    });
     // The call's line is what opens and shuts it, as a row of a list does.
     let head = list_button([head.prop("grow", true)], move || chat::toggle_output(&row_id));
     stack().prop("gap", "xs").child(head).maybe(mod_result).maybe(error).maybe(pictures).maybe(whole)
     .key(tool.id.as_str())
+}
+
+/// Whether an opened call shows the parsed picture over its text: where the picture says more than the diff or the file does.
+fn shows_picture(look: &crate::tool_pictures::Look) -> bool {
+    use crate::tool_pictures::{Kind, Outcome};
+    !matches!(look.kind, Kind::Edit | Kind::Write | Kind::Read | Kind::Other | Kind::Mcp | Kind::Browser) && !matches!(look.outcome, Outcome::Failed(_) | Outcome::Pending | Outcome::Done)
+}
+
+/// The board's row for a call: its icon (a spinner while it runs), its verb, its target, a small picture of the result, what
+/// the result says, the time it took and a chevron. A failed call keeps its place and says why in danger.
+fn call_head(tool: &Tool, look: &crate::tool_pictures::Look, opened: bool, c: &Chat) -> Node {
+    use crate::tool_pictures as pictures;
+    let running = c.session.runs(tool);
+    let mark = if running {
+        lead(spinner())
+    } else if c.session.was_interrupted(tool) {
+        lead(text("–").prop("tone", "muted")).prop("title", "Stopped when Claude Code restarted")
+    } else {
+        lead(icon(24, 2.0, look.icon()).prop("size", 14).prop("tone", if look.bad() { "danger" } else { "muted" }))
+    };
+    let (said, tone) = pictures::said(look);
+    let whole = if tool.input.whole.is_empty() { look.target.as_str() } else { tool.input.whole.as_str() };
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(mark)
+        .child(text(if running { look.name.as_str() } else { look.past.as_str() }).prop("weight", "medium"))
+        .child(text(look.target.as_str()).prop("mono", look.code_target()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true).prop("title", whole))
+        .maybe(pictures::row_picture(look))
+        .maybe((!said.is_empty()).then(|| text(said).prop("size", "small").prop("tone", tone).prop("truncate", true)))
+        .maybe(c.session.ran_for(&tool.id).map(|ms| muted(ran_for(ms)).prop("size", "small")))
+        .maybe(open_subagent(tool, c))
+        .maybe(open_terminal(tool))
+        .child(icon(24, 2.0, if opened { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 12).prop("tone", "muted"))
 }
 
 /// A subagent's call opens its conversation in the sidebar, once Claude Code has said its id.
@@ -1718,7 +1786,6 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::goal_view::chip(c))
             .maybe(crate::mods_view::above_prompt(c))
             .maybe(queued(c))
-            .maybe(crate::branch::panel(c))
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)
@@ -2202,9 +2269,14 @@ pub(crate) fn subagent_row(tool: &Tool, c: &Chat) -> Node {
         (facts, None) => facts,
     };
     let line = entry(Entry { lead: Some(mark), title: text(name).prop("size", "small").prop("clamp", true).prop("title", name), detail: facts, trailing: crate::refused::badge_for(c, &tool.id) }).key(tool.id.as_str());
-    match crate::subagent_relay::can_open(c, &tool.id) {
+    opens_in_sidebar(line, c, &tool.id)
+}
+
+/// A helper's row that can be clicked to show its conversation in the sidebar, once Claude Code has said its agent's id.
+pub(crate) fn opens_in_sidebar(line: Node, c: &Chat, id: &str) -> Node {
+    match crate::subagent_relay::can_open(c, id) {
         true => {
-            let id = tool.id.clone();
+            let id = id.to_owned();
             line.on("onClick", move |_| crate::tasks_view::open_subagent(&id)).prop("title", "Its conversation, in the sidebar")
         }
         false => line,
@@ -2212,7 +2284,7 @@ pub(crate) fn subagent_row(tool: &Tool, c: &Chat) -> Node {
 }
 
 /// How long a call ran, as "0.4 s", "4.2 s", "21 s", "1 m 12 s", "1 h 4 m".
-fn ran_for(ms: u64) -> String {
+pub(crate) fn ran_for(ms: u64) -> String {
     match ms {
         0..10_000 => format!("{:.1} s", ms as f64 / 1000.0),
         10_000..60_000 => format!("{} s", ms / 1000),
@@ -2531,6 +2603,7 @@ fn model_menu(session: &Session) -> (Vec<serde_json::Value>, String) {
         rows.push(fold);
     }
     let shown = session.shown_effort();
+    let effort_label = shown.as_deref().filter(|_| current.is_some_and(|model| !model.efforts.is_empty())).map(effort_name);
     if let (Some(current), Some(level)) = (current.filter(|model| !model.efforts.is_empty()), shown.as_deref()) {
         let levels: Vec<_> = current.efforts.iter().map(|effort| json!({ "value": format!("{EFFORT}:{effort}"), "label": effort_name(effort), "checked": effort == level })).collect();
         let mut row = json!({ "value": "effort:open", "label": "Effort", "trailing": effort_name(level), "options": levels });
@@ -2542,8 +2615,12 @@ fn model_menu(session: &Session) -> (Vec<serde_json::Value>, String) {
     if session.options.ultracode_available {
         rows.push(json!({ "value": ULTRACODE, "label": "Ultracode", "detail": ULTRACODE_DETAIL, "toggle": session.options.ultracode }));
     }
-    // The button says the model only; its effort is the Effort row of the menu.
-    let label = current.map_or_else(String::new, |model| model.name.clone());
+    // The button says the model and its effort, "Opus 5.5 · High"; a model without effort says its name only.
+    let label = match (current, effort_label) {
+        (Some(model), Some(effort)) => format!("{} · {effort}", model.name),
+        (Some(model), None) => model.name.clone(),
+        _ => String::new(),
+    };
     (rows, label)
 }
 
@@ -2794,6 +2871,9 @@ mod dock_tests {
         assert_eq!(closed, dragged);
     }
 }
+
+#[cfg(test)]
+mod tool_tests;
 
 #[cfg(test)]
 mod long_message_tests {
