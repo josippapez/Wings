@@ -1,264 +1,109 @@
-//! The gradient backdrops a page can ask for behind it (`backdrop: "gradient:<preset>"` on its `Page`): slow moving
-//! meshes of three colours, which a Metal shader of Wings' own draws (`ui/gradient.metal`). Here are the presets, the
-//! values each frame hands the shader, and the bounds that keep the page's muted text readable on every pixel of it.
+//! The shader backdrops a page can ask for behind it (`backdrop: "gradient:<preset>"` on its `Page`): Ember haze, Ink
+//! current, Contour drift and Dither dusk, which a Metal shader of Wings' own draws (`ui/gradient.metal`), slow and in the
+//! page's own colours. Here are the presets, the values each frame hands the shader and the bounds that keep the page's
+//! muted text readable on every pixel of them.
 //!
-//! The presets take their colours, and the kind of mesh each is drawn on, from shadergradient's presets
-//! (https://github.com/ruucm/shadergradient, `packages/shadergradient/src/presets.ts`, MIT © ruucm and stone-skipper).
-//! None of its code is used: its look is a three.js mesh displaced by noise and lit, and the shader here recreates that
-//! look on a flat picture.
+//! The looks are ports of the fragment shaders approved on the design canvas, with the same maths and constants.
 
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 
-/// In a preset's colours: the page's own text colour, so a line is light on a dark page and dark on a light one.
-const FOREGROUND_INK: u32 = u32::MAX;
-
-/// A gradient backdrop, by the name a page asks for it with after `gradient:`.
+/// A shader backdrop, by the name a page asks for it with after `gradient:`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Preset {
-    Halo,
-    Pensive,
-    Mint,
-    Interstella,
-    NightyNight,
-    Topo,
-    Flow,
-    Grid,
-    Dots,
-    Silk,
-    Cells,
+    Ember,
+    Ink,
+    Contour,
+    Dither,
 }
 
-/// The kind of mesh a preset is drawn on, as shadergradient's `type`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
-    /// `plane`: broad soft folds lit from the top left, one colour across, the third on their crests.
-    Plane,
-    /// `sphere`: a round bloom that drifts and twists, two colours top to bottom inside, the third on its rim.
-    Sphere,
-    /// `waterPlane`: finer ripples crossing each other, the third colour on their crests.
-    Water,
-    /// Contour lines of a drifting hill field.
-    Topo,
-    /// Parallel lines that bend with a drifting field.
-    Flow,
-    /// A floor of lines in perspective with a pulse of light travelling along it.
-    Grid,
-    /// A matrix of dots that swell and shrink.
-    Dots,
-    /// Warped bands of two colours with a bright line on each crest.
-    Silk,
-    /// Voronoi cells with thin walls.
-    Cells,
-}
-
-/// What a preset looks like: its colours, mesh and how it moves.
+/// What a preset looks like: its accents on a dark page and on a light one, as 0xRRGGBB. The ground and the text colour
+/// are the page's own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub name: &'static str,
     pub label: &'static str,
-    pub shape: Shape,
-    /// shadergradient's `color1`, `color2` and `color3`, as 0xRRGGBB.
-    pub colors: [u32; 3],
-    /// How fast it moves, shadergradient's `uSpeed`.
-    pub speed: f32,
-    /// How close together its folds or ripples are, shadergradient's `uDensity`.
-    pub density: f32,
-    /// How much of the third colour the crests take, 0 to 1 (from shadergradient's `uStrength`).
-    pub strength: f32,
-    /// How far a sphere twists, 0 to 1 (from shadergradient's `uAmplitude` over 7, its strongest preset's); how much a
-    /// topography's field or a flow's lines swing, for those.
-    pub twist: f32,
-    /// Film grain, shadergradient's `grain`.
-    pub grain: bool,
+    pub dark: [u32; 2],
+    pub light: [u32; 2],
 }
 
-impl Preset {
-    pub const ALL: [Preset; 11] = [
-        Preset::Halo,
-        Preset::Pensive,
-        Preset::Mint,
-        Preset::Interstella,
-        Preset::NightyNight,
-        Preset::Topo,
-        Preset::Flow,
-        Preset::Grid,
-        Preset::Dots,
-        Preset::Silk,
-        Preset::Cells,
-    ];
+/// The names `gradient:<name>` had before the shader backdrops: each one draws Ember haze now, so a saved choice or
+/// another plugin's page keeps a background.
+pub const RETIRED_GRADIENTS: [&str; 11] =
+    ["halo", "pensive", "mint", "interstella", "nighty-night", "topo", "flow", "grid", "dots", "silk", "cells"];
 
-    /// The preset a page names, as in `"gradient:halo"` less its `gradient:`.
+impl Preset {
+    pub const ALL: [Preset; 4] = [Preset::Ember, Preset::Ink, Preset::Contour, Preset::Dither];
+
+    /// The preset a page names, as in `"gradient:ember"` less its `gradient:`.
     pub fn named(name: &str) -> Option<Preset> {
         Preset::ALL.into_iter().find(|preset| preset.look().name == name)
     }
 
     pub fn look(self) -> Look {
         match self {
-            Preset::Halo => Look {
-                name: "halo",
-                label: "Halo",
-                shape: Shape::Plane,
-                colors: [0xff5005, 0xdbba95, 0xd0bce1],
-                speed: 0.4,
-                density: 1.3,
-                strength: 0.8,
-                twist: 0.0,
-                grain: true,
+            Preset::Ember => Look {
+                name: "ember",
+                label: "Ember haze",
+                dark: [0xd97757, 0xb8566e],
+                light: [0xe08a64, 0xd58aa0],
             },
-            Preset::Pensive => Look {
-                name: "pensive",
-                label: "Pensive",
-                shape: Shape::Sphere,
-                colors: [0x809bd6, 0x910aff, 0xaf38ff],
-                speed: 0.3,
-                density: 0.8,
-                strength: 0.5,
-                twist: 1.0,
-                grain: true,
-            },
-            Preset::Mint => Look {
-                name: "mint",
-                label: "Mint",
-                shape: Shape::Water,
-                colors: [0x94ffd1, 0x6bf5ff, 0xffffff],
-                speed: 0.2,
-                density: 1.2,
-                strength: 0.85,
-                twist: 0.0,
-                grain: false,
-            },
-            Preset::Interstella => Look {
-                name: "interstella",
-                label: "Interstella",
-                shape: Shape::Sphere,
-                colors: [0x73bfc4, 0xff810a, 0x8da0ce],
-                speed: 0.3,
-                density: 0.8,
-                strength: 0.45,
-                twist: 0.46,
-                grain: true,
-            },
-            Preset::NightyNight => Look {
-                name: "nighty-night",
-                label: "Nighty night",
-                shape: Shape::Water,
-                colors: [0x606080, 0x8d7dca, 0x212121],
-                speed: 0.3,
-                density: 1.5,
-                strength: 0.6,
-                twist: 0.0,
-                grain: true,
-            },
-            Preset::Topo => Look {
-                name: "topo",
-                label: "Topography",
-                shape: Shape::Topo,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 0.5,
-                density: 1.0,
-                strength: 0.9,
-                twist: 1.0,
-                grain: false,
-            },
-            Preset::Flow => Look {
-                name: "flow",
-                label: "Flow lines",
-                shape: Shape::Flow,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 0.6,
-                density: 1.0,
-                strength: 0.9,
-                twist: 1.0,
-                grain: false,
-            },
-            Preset::Grid => Look {
-                name: "grid",
-                label: "Grid",
-                shape: Shape::Grid,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 1.5,
-                density: 1.0,
-                strength: 0.9,
-                twist: 0.0,
-                grain: false,
-            },
-            Preset::Dots => Look {
-                name: "dots",
-                label: "Dot matrix",
-                shape: Shape::Dots,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 0.8,
-                density: 1.0,
-                strength: 0.9,
-                twist: 0.0,
-                grain: false,
-            },
-            Preset::Silk => Look {
-                name: "silk",
-                label: "Silk",
-                shape: Shape::Silk,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 0.8,
-                density: 1.0,
-                strength: 0.9,
-                twist: 0.0,
-                grain: false,
-            },
-            Preset::Cells => Look {
-                name: "cells",
-                label: "Cells",
-                shape: Shape::Cells,
-                colors: [theme::info(), theme::claude(), FOREGROUND_INK],
-                speed: 0.8,
-                density: 1.0,
-                strength: 0.9,
-                twist: 0.0,
-                grain: false,
+            Preset::Ink => Look { name: "ink", label: "Ink current", dark: [0, 0x9cc0ff], light: [0, 0x2f7ae5] },
+            Preset::Contour => Look { name: "contour", label: "Contour drift", dark: [0xd97757, 0], light: [0xc96442, 0] },
+            Preset::Dither => Look {
+                name: "dither",
+                label: "Dither dusk",
+                dark: [0x1f1b25, 0x2a1f22],
+                light: [0xeeedf2, 0xf3e9e3],
             },
         }
     }
 }
 
+/// Where the shader's clock starts, in seconds: the canvas' own, where the noise is already moving.
+const START: f64 = 40.0;
+
+/// How many seconds the clock runs before it starts again, so the noise keeps its precision however long Wings runs.
+pub const PERIOD: f64 = 1200.0;
+
+/// The last seconds of a period, over which the look fades into the one the next period starts with, so the restart
+/// shows no jump.
+pub const FADE: f64 = 20.0;
+
 /// The contrast muted text keeps on the brightest (or, on a light page, the darkest) pixel. WCAG's 4.5 for text, and a
 /// margin for the 8-bit planes the frame is handed over in, their dither and the grain.
 pub const CONTRAST: f32 = 4.8;
 
-/// Shader time units a second at a `speed` of 1: slow enough to sit behind text.
-const TIME_SCALE: f64 = 0.35;
-
-/// How many shader time units the motion takes to come back to where it started, so it loops without a jump however
-/// long Wings runs. The shader's slow waves turn a whole number of times in it (`gradient.metal`, `LOOP`).
-pub const LOOP: f64 = 64.0;
-
-/// How far each colour may move the page's ground towards it at most, before the contrast bound.
-const STRENGTH: f32 = 0.6;
+/// The side of a dither cell in points.
+pub const DITHER_CELL: f32 = 4.0;
 
 /// What a frame hands the shader, laid out as `Gradient` in `gradient.metal` (128 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Uniforms {
-    /// The three colours as moved towards the ground, then the ground, as sRGB 0 to 1.
-    pub inks: [[f32; 4]; 3],
+    /// The look's two accents, as sRGB 0 to 1.
+    pub inks: [[f32; 4]; 2],
+    /// The relative luminance every pixel stays within, so muted text keeps `CONTRAST` on it: the lowest, the highest,
+    /// and the ground's own.
+    pub bound: [f32; 4],
+    /// The page's ground and its text colour, as sRGB 0 to 1.
     pub ground: [f32; 4],
+    pub text: [f32; 4],
     /// The frame's size in its pixels, and the size of the plane being drawn now (the chroma plane is half of it).
     pub size: [f32; 2],
     pub target: [f32; 2],
-    /// Shader time, 0 up to `LOOP`.
+    /// Shader time, the time a period earlier and how far the look has faded into it, 0 to 1.
     pub time: f32,
-    /// 0 plane, 1 sphere, 2 water, 3 topo, 4 flow, 5 grid, 6 dots, 7 silk, 8 cells.
+    pub time_before: f32,
+    pub fade: f32,
+    /// 0 Ember, 1 Ink, 2 Contour, 3 Dither.
     pub shape: f32,
-    pub density: f32,
-    pub strength: f32,
-    pub twist: f32,
-    /// How strong the grain is, 0 without.
-    pub grain: f32,
+    /// 1 on a dark page, 0 on a light one.
+    pub dark: f32,
+    pub intensity: f32,
+    /// A dither cell's side in the frame's pixels.
+    pub cell: f32,
     /// How round the corners of what holds it are, in the frame's pixels.
     pub corner: f32,
-    /// The relative luminance every pixel stays within, so muted text keeps `CONTRAST` on it.
-    pub luma_max: f32,
-    pub luma_min: f32,
-    pub ground_luma: f32,
-    pub _pad: [f32; 2],
 }
 
 /// WCAG's relative luminance of a 0xRRGGBB colour.
@@ -267,7 +112,10 @@ pub fn luminance(color: u32) -> f32 {
 }
 
 fn luminance_of([r, g, b]: [f32; 3]) -> f32 {
-    let linear = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let linear = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
@@ -291,61 +139,43 @@ pub fn luma_bounds(palette: &Palette) -> (f32, f32) {
     }
 }
 
-/// `color` moved from the page's ground towards it as far as `STRENGTH`, or less where that would leave the bounds.
-fn ink(ground: [f32; 3], color: u32, (low, high): (f32, f32)) -> [f32; 3] {
-    let color = rgb(color);
-    let at = |s: f32| [0, 1, 2].map(|i| ground[i] + (color[i] - ground[i]) * s);
-    let within = |s: f32| {
-        let luma = luminance_of(at(s));
-        luma >= low && luma <= high
-    };
-    if within(STRENGTH) {
-        return at(STRENGTH);
-    }
-    // The ground itself is within on any palette whose plain page is readable; past it, nothing helps.
-    let (mut inside, mut outside) = (0.0, STRENGTH);
-    for _ in 0..20 {
-        let mid = (inside + outside) / 2.0;
-        if within(mid) { inside = mid } else { outside = mid }
-    }
-    at(inside)
+/// Whether `palette` is a dark page, as the shaders dim their colours on a light one.
+fn is_dark(palette: &Palette) -> bool {
+    luminance(palette.surface) < 0.4
 }
 
 /// The values for a frame of `preset` behind a page in `palette`, `seconds` into its motion, `size` pixels big, in what
-/// holds it whose corners are `corner` pixels round.
-pub fn uniforms(preset: Preset, palette: &Palette, seconds: f64, size: (u32, u32), corner: f32) -> Uniforms {
+/// holds it whose corners are `corner` pixels round. `cell` is a dither cell's side in the frame's pixels.
+pub fn uniforms(preset: Preset, palette: &Palette, seconds: f64, size: (u32, u32), corner: f32, cell: f32) -> Uniforms {
     let look = preset.look();
-    let own = |color: u32| if color == FOREGROUND_INK { palette.foreground } else { color };
-    let bounds = luma_bounds(palette);
-    let ground = rgb(palette.surface);
+    let dark = is_dark(palette);
+    let accents = if dark { look.dark } else { look.light };
     let four = |[r, g, b]: [f32; 3]| [r, g, b, 1.0];
+    let (low, high) = luma_bounds(palette);
     let size = [size.0 as f32, size.1 as f32];
+    let phase = seconds.rem_euclid(PERIOD);
+    let time = START + phase;
+    let fade = ((phase - (PERIOD - FADE)) / FADE).clamp(0.0, 1.0);
     Uniforms {
-        inks: look.colors.map(|color| four(ink(ground, own(color), bounds))),
-        ground: four(ground),
+        inks: [four(rgb(accents[0])), four(rgb(accents[1]))],
+        bound: [low, high, luminance(palette.surface), 0.0],
+        ground: four(rgb(palette.surface)),
+        text: four(rgb(palette.foreground)),
         size,
         target: size,
-        time: (seconds * f64::from(look.speed) * TIME_SCALE).rem_euclid(LOOP) as f32,
-        shape: match look.shape {
-            Shape::Plane => 0.0,
-            Shape::Sphere => 1.0,
-            Shape::Water => 2.0,
-            Shape::Topo => 3.0,
-            Shape::Flow => 4.0,
-            Shape::Grid => 5.0,
-            Shape::Dots => 6.0,
-            Shape::Silk => 7.0,
-            Shape::Cells => 8.0,
+        time: time as f32,
+        time_before: (time - PERIOD) as f32,
+        fade: fade as f32,
+        shape: match preset {
+            Preset::Ember => 0.0,
+            Preset::Ink => 1.0,
+            Preset::Contour => 2.0,
+            Preset::Dither => 3.0,
         },
-        density: look.density,
-        strength: look.strength,
-        twist: look.twist,
-        grain: if look.grain { 1.0 } else { 0.0 },
+        dark: if dark { 1.0 } else { 0.0 },
+        intensity: 1.0,
+        cell,
         corner,
-        luma_min: bounds.0,
-        luma_max: bounds.1,
-        ground_luma: luminance_of(ground),
-        _pad: [0.0; 2],
     }
 }
 
@@ -397,69 +227,151 @@ mod tests {
         for preset in Preset::ALL {
             assert_eq!(Preset::named(preset.look().name), Some(preset));
         }
-        assert_eq!(Preset::named("nighty-night"), Some(Preset::NightyNight));
-        assert_eq!(Preset::named("Halo"), None);
+        assert_eq!(Preset::named("ember"), Some(Preset::Ember));
+        assert_eq!(Preset::named("dither"), Some(Preset::Dither));
+        assert_eq!(Preset::named("Ember"), None);
         assert_eq!(Preset::named(""), None);
         assert_eq!(Preset::named("aurora"), None);
+        // The old names aren't presets: the page's `backdrop` maps them (`Backdrop::named`).
+        for old in RETIRED_GRADIENTS {
+            assert_eq!(Preset::named(old), None, "{old}");
+        }
     }
 
     #[test]
     fn the_uniforms_are_laid_out_as_the_shader_reads_them() {
         assert_eq!(std::mem::size_of::<Uniforms>(), 128);
-        let u = uniforms(Preset::Halo, &Palette::app(), 0.0, (500, 380), 6.5);
+        let u = uniforms(Preset::Ember, &Palette::app(), 0.0, (500, 380), 6.5, 1.0);
         let base = &u as *const Uniforms as usize;
         let offset = |field: &f32| field as *const f32 as usize - base;
-        assert_eq!(offset(&u.size[0]), 64);
-        assert_eq!(offset(&u.time), 80);
-        assert_eq!(offset(&u.corner), 104);
-        assert_eq!(offset(&u.ground_luma), 116);
+        assert_eq!(offset(&u.bound[0]), 32);
+        assert_eq!(offset(&u.ground[0]), 48);
+        assert_eq!(offset(&u.text[0]), 64);
+        assert_eq!(offset(&u.size[0]), 80);
+        assert_eq!(offset(&u.time), 96);
+        assert_eq!(offset(&u.shape), 108);
+        assert_eq!(offset(&u.corner), 124);
     }
 
     #[test]
-    fn a_frame_is_the_same_each_time_it_is_asked_and_moves_on_with_time() {
-        let at = |seconds| uniforms(Preset::Pensive, &Palette::app(), seconds, (500, 380), 6.5);
+    fn the_clock_starts_where_the_canvas_does_moves_on_and_fades_into_its_start_over_the_last_seconds() {
+        let at = |seconds| uniforms(Preset::Ink, &Palette::app(), seconds, (500, 380), 6.5, 1.0);
         assert_eq!(at(12.5), at(12.5));
-        assert_ne!(at(12.5).time, at(12.5 + 1.0 / 15.0).time);
-        // Hours in, the time is still within the loop, so the shader's noise keeps its precision.
-        let late = at(36.0 * 3600.0).time;
-        assert!((0.0..LOOP as f32).contains(&late), "{late}");
-        // Each preset's mesh.
-        assert_eq!(uniforms(Preset::Halo, &Palette::app(), 0.0, (2, 2), 0.0).shape, 0.0);
-        assert_eq!(uniforms(Preset::Interstella, &Palette::app(), 0.0, (2, 2), 0.0).shape, 1.0);
-        assert_eq!(uniforms(Preset::Mint, &Palette::app(), 0.0, (2, 2), 0.0).shape, 2.0);
-        assert_eq!(uniforms(Preset::Mint, &Palette::app(), 0.0, (2, 2), 0.0).grain, 0.0);
-        for (at, preset) in Preset::ALL[5..].iter().enumerate() {
-            assert_eq!(uniforms(*preset, &Palette::app(), 0.0, (2, 2), 0.0).shape, at as f32 + 3.0);
+        assert_eq!(at(0.0).time, 40.0);
+        assert_eq!(at(10.0).time, 50.0);
+        assert_eq!(at(10.0).fade, 0.0);
+        // Hours in, the time is still within the period, so the shader's noise keeps its precision.
+        let late = at(36.0 * 3600.0 + 7.0);
+        assert!((40.0..40.0 + PERIOD as f32).contains(&late.time), "{}", late.time);
+        // Over the last seconds the look fades into the look a period on, the one the next period goes on from: a second
+        // later the restart's time is a second past the time the fade was drawing, so no jump.
+        let end = PERIOD - 1.0;
+        assert!(at(end).fade > 0.9 && at(end).fade < 1.0);
+        assert_eq!(at(PERIOD - FADE - 1.0).fade, 0.0);
+        assert!((at(end + 1.0).time - at(end).time_before - 1.0).abs() < 1e-3, "{} then {}", at(end).time_before, at(end + 1.0).time);
+    }
+
+    #[test]
+    fn each_preset_is_a_shader_of_its_own_in_the_pages_colours_dark_or_light() {
+        let light = Palette { surface: 0xf7f7f8, foreground: 0x1d1d21, muted_foreground: 0x6a6a72, ..Palette::app() };
+        for (at, preset) in Preset::ALL.into_iter().enumerate() {
+            let dark = uniforms(preset, &Palette::app(), 0.0, (2, 2), 0.0, 1.0);
+            let bright = uniforms(preset, &light, 0.0, (2, 2), 0.0, 1.0);
+            assert_eq!((dark.shape, dark.dark, bright.dark), (at as f32, 1.0, 0.0));
+            assert_eq!(dark.ground[..3], rgb(Palette::app().surface));
+            assert_eq!(bright.text[..3], rgb(0x1d1d21));
+            assert_ne!(dark.inks, bright.inks, "{preset:?} has its own accents on a light page");
         }
     }
 
-    /// The colours of each preset as moved towards the ground, and the bound the shader holds every pixel to: muted text
-    /// keeps at least `CONTRAST` on all of them, on the app's dark page and on a light one.
-    #[test]
-    fn muted_text_stays_readable_on_every_colour_and_the_bound_the_shader_holds_pixels_to() {
-        let light = Palette { surface: 0xf7f5f2, muted_foreground: 0x6b665f, ..Palette::app() };
-        for palette in [Palette::app(), light] {
-            let muted = luminance(palette.muted_foreground);
-            let (low, high) = luma_bounds(&palette);
-            assert!(contrast(muted, high) >= CONTRAST - 0.001 || high >= 1.0);
-            assert!(contrast(muted, low) >= CONTRAST - 0.001 || low <= 0.0);
-            assert!(CONTRAST > 4.5);
-            for preset in Preset::ALL {
-                let u = uniforms(preset, &palette, 0.0, (2, 2), 0.0);
-                for ink in u.inks {
-                    let luma = luminance_of([ink[0], ink[1], ink[2]]);
-                    assert!(luma <= high + 1e-4 && luma >= low - 1e-4, "{preset:?} {ink:?} at {luma}");
-                    assert!(contrast(muted, luma) >= CONTRAST - 0.01, "{preset:?}: {}", contrast(muted, luma));
-                }
-                if palette == Palette::app() {
-                    // Not the flat ground: each preset tints it.
-                    let tint = |ink: &[f32; 4]| (0..3).map(|i| (ink[i] - u.ground[i]).abs()).sum::<f32>();
-                    assert!(u.inks.iter().any(|ink| tint(ink) > 0.04), "{preset:?} {:?}", u.inks);
-                    let worst = u.inks.iter().map(|ink| contrast(muted, luminance_of([ink[0], ink[1], ink[2]]))).fold(f32::MAX, f32::min);
-                    eprintln!("[measure] {preset:?}: muted text on its brightest colour {worst:.2}:1, on any pixel at least {:.2}:1", contrast(muted, high));
+    /// What the shader does to a finished pixel (`shade` in gradient.metal): a move towards the ground in linear light,
+    /// which lands exactly on the bound, when the pixel is brighter than the highest or darker than the lowest luminance.
+    fn clamped(pixel: [f32; 3], u: &Uniforms) -> [f32; 3] {
+        let linear = |c: f32| {
+            let c = c.clamp(0.0, 1.0);
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let lin = pixel.map(linear);
+        let ground = [u.ground[0], u.ground[1], u.ground[2]].map(linear);
+        let (low, high, ground_luma) = (u.bound[0], u.bound[1], u.bound[2]);
+        let luma = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        let towards = |k: f32| [0, 1, 2].map(|i| ground[i] + (lin[i] - ground[i]) * k);
+        let lin = if luma > high {
+            towards((high - ground_luma).max(0.0) / (luma - ground_luma).max(1e-6))
+        } else if luma < low {
+            towards((ground_luma - low).max(0.0) / (ground_luma - luma).max(1e-6))
+        } else {
+            lin
+        };
+        lin.map(|c| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 })
+    }
+
+    /// The pixel with the least contrast against muted text that a look can draw, as its shader mixes it in sRGB (every
+    /// mix factor at its largest, then the grain either way), with or without the clamp that follows.
+    fn worst_pixel(preset: Preset, palette: &Palette, clamp: bool) -> f32 {
+        let u = uniforms(preset, palette, 0.0, (2, 2), 0.0, 1.0);
+        let (ground, text) = ([u.ground[0], u.ground[1], u.ground[2]], [u.text[0], u.text[1], u.text[2]]);
+        let ink = |at: usize| [u.inks[at][0], u.inks[at][1], u.inks[at][2]];
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+        let dark = u.dark > 0.5;
+        let steps = |n: usize| (0..=n).map(move |i| i as f32 / n as f32);
+        let mut pixels: Vec<[f32; 3]> = Vec::new();
+        match preset {
+            Preset::Ember => {
+                let s = if dark { 1.0 } else { 0.7 };
+                let grain = if dark { 0.01 } else { 0.006 };
+                for a in steps(20) {
+                    for b in steps(20) {
+                        let c = mix(mix(ground, ink(0), a * 0.26 * s), ink(1), b * 0.16 * s);
+                        pixels.push(c.map(|v| v + grain));
+                        pixels.push(c.map(|v| v - grain));
+                    }
                 }
             }
+            Preset::Ink => {
+                let s = if dark { 1.0 } else { 0.85 };
+                for a in steps(20) {
+                    for b in steps(20) {
+                        let c = mix(mix(ground, text, a * 0.085 * s), ink(1), b * 0.07 * s);
+                        pixels.push(c.map(|v| v + 0.005));
+                        pixels.push(c.map(|v| v - 0.005));
+                    }
+                }
+            }
+            Preset::Contour => {
+                let base = if dark { 0.05 } else { 0.06 };
+                for glow in steps(100) {
+                    for major in [1.0, 1.7] {
+                        let line = mix(text, ink(0), (glow * 1.3).min(1.0));
+                        pixels.push(mix(ground, line, (base * major * (1.0 + glow * 1.6)).min(1.0)));
+                    }
+                }
+            }
+            Preset::Dither => pixels.extend([ground, ink(0), ink(1)]),
         }
+        let muted = luminance(palette.muted_foreground);
+        pixels
+            .into_iter()
+            .map(|pixel| contrast(muted, luminance_of(if clamp { clamped(pixel, &u) } else { pixel })))
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// How much contrast muted text keeps on the worst pixel each look can draw, on the app's dark page and on its light
+    /// one: at least WCAG's 4.5 after the shader's clamp, which only trims the brightest (dark) or darkest (light) spots.
+    /// Without the clamp the looks fall short (Ember on dark is 3.48:1), so this fails if the clamp goes.
+    #[test]
+    fn muted_text_keeps_4_5_to_1_on_the_worst_pixel_of_each_look_in_both_themes() {
+        let light = Palette { surface: 0xf7f7f8, foreground: 0x1d1d21, muted_foreground: 0x6a6a72, ..Palette::app() };
+        for (name, palette) in [("dark", Palette::app()), ("light", light)] {
+            let ground = contrast(luminance(palette.muted_foreground), luminance(palette.surface));
+            for preset in Preset::ALL {
+                let (raw, worst) = (worst_pixel(preset, &palette, false), worst_pixel(preset, &palette, true));
+                eprintln!("[measure] {preset:?} on {name}: muted text {raw:.2}:1 unclamped, {worst:.2}:1 on its worst pixel after the clamp (the plain ground {ground:.2}:1)");
+                assert!(worst >= 4.5, "{preset:?} on {name}: {worst:.2}:1");
+            }
+        }
+        let raw: Vec<f32> = Preset::ALL.iter().map(|preset| worst_pixel(*preset, &Palette::app(), false)).collect();
+        assert!(raw.iter().any(|ratio| *ratio < 4.5), "the clamp has something to do: {raw:?}");
     }
 
     #[test]

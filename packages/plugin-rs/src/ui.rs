@@ -93,13 +93,12 @@ impl Node {
         self.prop("keepsPageKeys", keys)
     }
 
-    /// On a `Page`: what the app draws behind the whole page in place of its plain ground. `"pixels"` is a slow drift of
-    /// dim, dithered pixels in the page's colours, and `"pixels:<pattern>"` another pattern of them: `rain`, `checker` or
-    /// `embers` (a Wings after 0.2.60; a pattern it doesn't know is the drift). `"gradient:<preset>"` is a slow gradient mesh a shader draws, dimmed so
-    /// the page's muted text stays readable on it, in the colours of one of ShaderGradient's presets: `halo`, `pensive`,
-    /// `mint`, `interstella` or `nighty-night`. Either moves only while the window is in front and stands still under
-    /// Reduce motion. The app draws it where the page fills a tab; elsewhere, and in an older Wings, the page keeps its
-    /// plain ground. Needs Wings 0.2.59, and 0.2.60 for a gradient.
+    /// On a `Page`: what the app draws behind the whole page in place of its plain ground. `"gradient:<look>"` is a slow
+    /// shader in the page's colours, dark or light with the page: `ember` (a warm glow in two corners), `ink` (warped
+    /// smoke), `contour` (contour lines) or `dither` (a big-pixel ordered dither). It moves only while the window is in
+    /// front and stands still under Reduce motion. The older `"pixels"`, `"pixels:<pattern>"` and `"gradient:<preset>"`
+    /// names still give a look: the pixels are `dither`, the old gradients `ember`. The app draws it where the page fills
+    /// a tab; elsewhere, and in an older Wings, the page keeps its plain ground. Needs Wings 0.2.186.
     pub fn backdrop(self, kind: &str) -> Self {
         self.prop("backdrop", kind)
     }

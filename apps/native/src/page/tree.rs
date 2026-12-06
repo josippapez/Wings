@@ -249,24 +249,23 @@ pub struct Page {
 /// A page's `backdrop`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Backdrop {
-    /// `"pixels"` or `"pixels:<pattern>"`: a slow pattern of dithered pixels in the page's colours (`pixels`,
-    /// `ui::backdrop`). A pattern this Wings doesn't know is the drift, `"pixels"`'s own.
-    Pixels(crate::pixels::Pattern),
-    /// `"gradient:<preset>"`: a slow mesh of a preset's three colours, dimmed under the page's text (`gradients`).
+    /// `"gradient:<preset>"`: a slow shader in the page's colours, `ember`, `ink`, `contour` or `dither` (`gradients`).
     Gradient(crate::gradients::Preset),
 }
 
 impl Backdrop {
-    /// The backdrop a page's `backdrop` names, if Wings draws it.
+    /// The backdrop a page's `backdrop` names, if Wings draws it. The names of the backdrops before the shaders still
+    /// give one: every `pixels` is Dither dusk, as the pixel patterns' dithered look went, and every old gradient is
+    /// Ember haze.
     fn named(name: &str) -> Option<Backdrop> {
-        match name {
-            "pixels" => Some(Backdrop::Pixels(crate::pixels::Pattern::Drift)),
-            _ => match name.strip_prefix("pixels:") {
-                Some(pattern) => {
-                    Some(Backdrop::Pixels(crate::pixels::Pattern::named(pattern).unwrap_or(crate::pixels::Pattern::Drift)))
-                }
-                None => name.strip_prefix("gradient:").and_then(crate::gradients::Preset::named).map(Backdrop::Gradient),
-            },
+        use crate::gradients::{Preset, RETIRED_GRADIENTS};
+        if name == "pixels" || name.starts_with("pixels:") {
+            return Some(Backdrop::Gradient(Preset::Dither));
+        }
+        let preset = name.strip_prefix("gradient:")?;
+        match Preset::named(preset) {
+            Some(preset) => Some(Backdrop::Gradient(preset)),
+            None => RETIRED_GRADIENTS.contains(&preset).then_some(Backdrop::Gradient(Preset::Ember)),
         }
     }
 }

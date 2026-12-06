@@ -1,35 +1,36 @@
-// The gradient backdrops (`gradients.rs`): a slow mesh of three colours over a page's ground, drawn straight into the
+// The shader backdrops (`gradients.rs`): Ember haze, Ink current, Contour drift and Dither dusk, drawn straight into the
 // two planes of a 4:2:0 YCbCr frame (luma, then chroma at half size), which GPUI draws as a surface, or as one BGRA
-// picture into a layer under the window (`gradient_rgb`), with the pixel backdrops' cells (`cells_rgb`). Wings' own code;
-// the looks recreate shadergradient's plane, sphere and waterPlane meshes on a flat picture.
+// picture into a layer under the window (`gradient_rgb`). Wings' own code: a port, with the same maths and constants, of
+// the fragment shaders approved on the design canvas (WebGL2, `gl_FragCoord` counting up from the bottom left, which
+// `bottom_up` below reproduces).
 
 #include <metal_stdlib>
 using namespace metal;
 
 // As `Uniforms` in gradients.rs.
 struct Gradient {
+  // The look's two accents, the luminance bounds (lowest, highest, the ground's own) and the page's ground and text.
   float4 ink1;
   float4 ink2;
-  float4 ink3;
+  float4 bound;
   float4 ground;
+  float4 text;
   float2 size;
   float2 target;
+  // Shader time, and the time a loop earlier, faded into over the loop's last seconds (`fade`, 0 outside them).
   float time;
+  float time_before;
+  float fade;
+  // 0 Ember, 1 Ink, 2 Contour, 3 Dither.
   float shape;
-  float density;
-  float strength;
-  float twist;
-  float grain;
+  // 1 on a dark page, 0 on a light one.
+  float dark;
+  float intensity;
+  // A dither cell's side in the frame's pixels.
+  float cell;
+  // How round the corners of what holds it are, in the frame's pixels.
   float corner;
-  float luma_max;
-  float luma_min;
-  float ground_luma;
-  float2 pad;
 };
-
-// As `LOOP` in gradients.rs: the time comes back to 0 here, and every slow wave turns a whole number of times in it.
-constant float LOOP = 64.0;
-constant float TURN = 6.28318530718 / LOOP;
 
 struct Vertex {
   float4 position [[position]];
@@ -41,197 +42,131 @@ vertex Vertex gradient_vertex(uint id [[vertex_id]]) {
   return Vertex{float4(corner * 2.0 - 1.0, 0.0, 1.0)};
 }
 
-float hash(float3 p) {
-  p = fract(p * float3(0.1127, 0.1283, 0.0917));
-  p += dot(p, p.zyx + 29.71);
-  return fract((p.x + p.z) * p.y);
+// GLSL's mod, which counts from the floor.
+float glmod(float x, float y) {
+  return x - y * floor(x / y);
 }
 
-// Smooth value noise, -1 to 1.
-float noise(float3 p) {
-  float3 i = floor(p);
-  float3 f = fract(p);
-  float3 u = f * f * (3.0 - 2.0 * f);
-  float a = mix(hash(i), hash(i + float3(1, 0, 0)), u.x);
-  float b = mix(hash(i + float3(0, 1, 0)), hash(i + float3(1, 1, 0)), u.x);
-  float c = mix(hash(i + float3(0, 0, 1)), hash(i + float3(1, 0, 1)), u.x);
-  float d = mix(hash(i + float3(0, 1, 1)), hash(i + float3(1, 1, 1)), u.x);
-  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z) * 2.0 - 1.0;
+float h21(float2 p) {
+  p = fract(p * float2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
 }
 
-float layered(float3 p) {
-  return 0.7 * noise(p) + 0.3 * noise(p * 2.03 + float3(5.2, 1.3, 7.7));
-}
-
-// Noise that drifts with time and is where it started once the time comes round: the field now, faded into the field a
-// loop earlier, kept as strong at the middle of the fade as at its ends.
-float drifting(float2 q, float t) {
-  float w = t / LOOP;
-  float now = layered(float3(q, t));
-  float before = layered(float3(q, t - LOOP));
-  return mix(now, before, w) * rsqrt(w * w + (1.0 - w) * (1.0 - w));
-}
-
-// Broad folds, one colour across them and the third on their crests, lit from the top left.
-float3 plane(float2 q, float t, constant Gradient &g) {
-  float2 p = q * g.density * 1.6;
-  float h = drifting(p, t);
-  float e = 0.04;
-  float hx = drifting(p + float2(e, 0.0), t);
-  float hy = drifting(p + float2(0.0, e), t);
-  float3 normal = normalize(float3(-(hx - h) / e * 0.35, -(hy - h) / e * 0.35, 1.0));
-  float light = dot(normal, normalize(float3(-0.45, -0.55, 0.7)));
-  float across = smoothstep(-0.9, 0.9, q.x * 1.4 + h * 0.5);
-  float3 color = mix(g.ink1.rgb, g.ink2.rgb, across);
-  color = mix(color, g.ink3.rgb, smoothstep(-0.2, 0.9, h) * g.strength);
-  return color * (0.78 + 0.32 * light);
-}
-
-// smoothstep's edges always go low to high: Metal leaves it undefined the other way round.
-// A round bloom drifting about the middle, twisting, two colours top to bottom inside it and the third at its rim.
-float3 sphere(float2 q, float t, constant Gradient &g) {
-  float2 centre = float2(0.16 * sin(t * TURN), 0.09 * cos(t * TURN * 2.0));
-  float2 d = q - centre;
-  float r = length(d);
-  float swirl = sin(d.y * 5.5 + t * TURN * 6.0) * g.twist * 0.6 * (1.0 - smoothstep(0.0, 0.7, r));
-  float2 turned = float2(d.x * cos(swirl) - d.y * sin(swirl), d.x * sin(swirl) + d.y * cos(swirl));
-  float edge = 0.40 + 0.07 * drifting(normalize(d + 1e-4) * g.density * 1.4, t);
-  float body = (1.0 - smoothstep(edge * 0.2, edge, r));
-  float depth = sqrt(saturate(1.0 - (r / edge) * (r / edge)));
-  float3 normal = normalize(float3(turned / edge, depth + 0.2));
-  float light = dot(normal, normalize(float3(-0.4, -0.6, 0.7)));
-  float3 inside = mix(g.ink2.rgb, g.ink1.rgb, (1.0 - smoothstep(-0.3, 0.3, turned.y + 0.1 * drifting(turned * 2.0, t))));
-  inside *= 0.75 + 0.35 * light;
-  float off_rim = (r - edge * 0.92) / 0.07;
-  float rim = exp(-off_rim * off_rim);
-  float3 haze = mix(g.ground.rgb, g.ink3.rgb, 0.45 * (1.0 - smoothstep(0.25, 1.1, r)));
-  float3 color = mix(haze, inside, body);
-  return mix(color, g.ink3.rgb, rim * g.strength);
-}
-
-// Ripples crossing each other on a surface that drifts, the third colour on their crests.
-float3 water(float2 q, float t, constant Gradient &g) {
-  float2 p = q * g.density * 2.4;
-  float warp = drifting(p * 0.45, t);
-  float waves = sin(p.x * 3.1 + p.y * 1.2 + warp * 2.4 + t * TURN * 6.0) +
-                0.7 * sin(-p.x * 1.6 + p.y * 2.8 + warp * 1.7 - t * TURN * 5.0) +
-                0.4 * sin(p.y * 4.2 - p.x * 0.7 + t * TURN * 8.0);
-  float h = waves / 2.1;
-  float3 color = mix(g.ink1.rgb, g.ink2.rgb, smoothstep(-0.8, 0.8, q.x * 1.3 + warp * 0.45));
-  color = mix(color, g.ink3.rgb, smoothstep(0.25, 0.95, h) * g.strength);
-  return color * (0.86 + 0.14 * (h * 0.5 + 0.5));
-}
-
-// Thin antialiased lines where `v` crosses a whole number, about `width` pixels across. Lines closer than a couple of pixels
-// fade out, as they would shimmer otherwise.
-float line(float v, float width) {
-  float px = max(fwidth(v), 1e-5);
-  float d = abs(fract(v + 0.5) - 0.5) / px;
-  return saturate(width * 0.5 - d + 0.5) * (1.0 - smoothstep(0.3, 0.5, px));
-}
-
-float2 hash2(float2 cell) {
-  return float2(hash(float3(cell, 1.7)), hash(float3(cell, 8.3)));
-}
-
-// A map's contour lines of a hill field that drifts: thin ones every level, a thicker one every fourth.
-float3 topo(float2 q, float t, constant Gradient &g) {
-  float2 p = q * g.density * 2.2;
-  float h = drifting(p, t);
-  float v = h * 12.0 * g.twist;
-  float3 tint = mix(g.ink1.rgb, g.ink2.rgb, smoothstep(-0.5, 0.5, h));
-  float3 color = mix(g.ground.rgb, tint, 0.4);
-  float lines = max(line(v, 1.1) * 0.55, line(v * 0.25, 1.9));
-  return mix(color, g.ink3.rgb, saturate(lines) * g.strength);
-}
-
-// Parallel lines across the page that bend and thicken with a drifting field.
-float3 flow(float2 q, float t, constant Gradient &g) {
-  float lines = g.density * 30.0;
-  float w = drifting(float2(q.x * 1.3, q.y * 1.1) * 1.6, t);
-  float bend = g.twist * (0.10 * w + 0.025 * sin(q.x * 4.0 + t * TURN * 4.0));
-  float thick = 1.0 + 1.4 * smoothstep(-0.2, 0.6, drifting(q * 2.4 + 20.0, t));
-  float l = line((q.y + bend) * lines, thick);
-  float3 tint = mix(g.ink1.rgb, g.ink2.rgb, smoothstep(-0.9, 0.9, q.x + 0.5 * w));
-  return mix(g.ground.rgb, tint, l * g.strength);
-}
-
-// A floor of lines in perspective running away to a glowing horizon, a pulse of light travelling along it.
-float3 grid(float2 q, float t, constant Gradient &g) {
-  float dy = q.y + 0.10;
-  float3 color = mix(g.ground.rgb, g.ink2.rgb, 0.5 * exp(-abs(dy) * 5.0));
-  float horizon = 1.0 - smoothstep(0.0, 1.6 / g.size.y, abs(dy));
-  if (dy > 0.002) {
-    float z = 1.0 / dy;
-    float across = line(q.x * z * g.density * 5.0, 1.0);
-    float along = line(z * g.density * 0.9 + t / LOOP * 48.0, 1.0);
-    float pulse = pow(0.5 + 0.5 * sin(6.28318530718 * (z * 0.12 + t / LOOP * 4.0)), 5.0);
-    float lit = max(across, along) * (0.4 + 0.6 * pulse) * smoothstep(0.0, 0.25, dy);
-    color = mix(color, g.ink1.rgb, lit * g.strength);
-  }
-  return mix(color, g.ink3.rgb, horizon * 0.8 * g.strength);
-}
-
-// A matrix of dots whose sizes swell with a drifting field and a ring that travels out from a point.
-float3 dots(float2 q, float t, constant Gradient &g) {
-  float cells = g.density * 46.0;
-  float2 p = q * cells;
-  float2 f = fract(p) - 0.5;
-  float2 c = (floor(p) + 0.5) / cells;
-  float2 orb = float2(0.35 * sin(t * TURN), 0.18 * cos(t * TURN * 2.0));
-  float ring = 0.5 + 0.5 * sin(length(c - orb) * 11.0 - t * TURN * 8.0);
-  float level = saturate(0.5 + 0.9 * drifting(c * 1.7, t)) * (0.55 + 0.45 * ring);
-  float r = 0.06 + 0.40 * level;
-  float aa = fwidth(p.x);
-  float dot_ = 1.0 - smoothstep(r - aa, r + aa, length(f));
-  float3 tint = mix(g.ink1.rgb, g.ink2.rgb, smoothstep(0.35, 0.8, level));
-  return mix(g.ground.rgb, tint, dot_ * g.strength);
-}
-
-// Folds of silk: warped bands of two colours, shaded, with a thin bright line along each crest.
-float3 silk(float2 q, float t, constant Gradient &g) {
-  float2 p = q * g.density * float2(0.9, 1.4);
-  float w1 = drifting(p * 0.8 + float2(3.1, 7.4), t);
-  float w2 = drifting(p * 0.8 + float2(11.7, 2.3), t);
-  float f = p.y * 3.2 + 1.8 * w1 + 0.9 * w2 + p.x * 0.5;
-  float band = 0.5 + 0.5 * sin(f * 7.0 + t * TURN * 2.0);
-  float3 color = mix(g.ink1.rgb, g.ink2.rgb, smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(f * 1.1 + w2 * 2.0)));
-  color *= 0.78 + 0.34 * band;
-  float off = (band - 0.93) / 0.05;
-  float crest = exp(-off * off);
-  return mix(mix(g.ground.rgb, color, 0.9), g.ink3.rgb, crest * 0.8 * g.strength);
-}
-
-// Voronoi cells around points that circle slowly: a tint to each, thin walls between them and a pin at each middle.
-float3 voronoi(float2 q, float t, constant Gradient &g) {
-  float2 p = q * g.density * 5.0;
+float n2(float2 p) {
   float2 i = floor(p);
   float2 f = fract(p);
-  float d1 = 8.0;
-  float d2 = 8.0;
-  float id = 0.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      float2 n = float2(x, y);
-      float2 h = hash2(i + n);
-      float2 point = n + 0.5 + 0.38 * sin(t * TURN * 3.0 + 6.28318530718 * h + float2(0.0, 1.5708));
-      float d = length(point - f);
-      if (d < d1) {
-        d2 = d1;
-        d1 = d;
-        id = hash(float3(i + n, 4.1));
-      } else if (d < d2) {
-        d2 = d;
-      }
-    }
+  float2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + float2(1, 0)), u.x), mix(h21(i + float2(0, 1)), h21(i + 1.0), u.x), u.y);
+}
+
+float2 turn(float2 p) {
+  return float2(1.6 * p.x - 1.2 * p.y, 1.2 * p.x + 1.6 * p.y);
+}
+
+float fbm(float2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    s += a * n2(p);
+    p = turn(p);
+    a *= 0.5;
   }
-  float aa = fwidth(p.x);
-  float wall = saturate(0.6 - 0.5 * (d2 - d1) / aa + 0.5);
-  float pin = 1.0 - smoothstep(0.03, 0.03 + aa * 1.5, d1);
-  float3 color = mix(g.ink1.rgb, g.ink2.rgb, id) * (0.85 + 0.2 * (1.0 - d1));
-  color = mix(g.ground.rgb, color, 0.85);
-  color = mix(color, g.ink3.rgb, wall * g.strength);
-  return mix(color, g.ink3.rgb, pin * 0.6 * g.strength);
+  return s;
+}
+
+float fbm3(float2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 3; i++) {
+    s += a * n2(p);
+    p = turn(p);
+    a *= 0.5;
+  }
+  return s;
+}
+
+float grain(float2 fc, float t) {
+  return h21(fc + fract(t * 0.37) * 97.0) - 0.5;
+}
+
+// Ember haze: a warm glow drifting in two corners, with fine grain.
+float3 ember(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y;
+  float ar = g.size.x / g.size.y;
+  float t = t_s * 0.045;
+  float w = (fbm(p * 1.7 + float2(t, -t)) - 0.5) * 0.5;
+  float2 a = float2(0.08 + 0.10 * sin(t * 1.3), 0.02 + 0.08 * cos(t * 1.1));
+  float2 b = float2(ar - 0.12 + 0.08 * cos(t * 0.8), 0.98 + 0.06 * sin(t * 1.2));
+  float da = length(p - a) + w;
+  float db = length(p - b) + w * 0.8;
+  float ga = exp(-da * da * 3.4);
+  float gb = exp(-db * db * 5.5);
+  float s = g.dark > 0.5 ? 1.0 : 0.7;
+  float3 c = g.ground.rgb;
+  c = mix(c, g.ink1.rgb, ga * g.intensity * 0.26 * s);
+  c = mix(c, g.ink2.rgb, gb * g.intensity * 0.16 * s);
+  c += grain(fc, t_s) * (g.dark > 0.5 ? 0.02 : 0.012);
+  return c;
+}
+
+// Ink current: slow warped smoke in the text colour, a breath of the second accent where it folds.
+float3 ink(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y * 1.5;
+  float t = t_s * 0.022;
+  float2 q = float2(fbm(p + float2(0.0, t)), fbm(p + float2(5.2, 1.3) - t));
+  float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + t * 0.7), fbm(p + 3.5 * q + float2(8.3, 2.8) - t * 0.6));
+  float f = fbm(p + 3.0 * r);
+  float s = g.dark > 0.5 ? 1.0 : 0.85;
+  float3 c = mix(g.ground.rgb, g.text.rgb, smoothstep(0.38, 0.95, f) * g.intensity * 0.085 * s);
+  c = mix(c, g.ink2.rgb, smoothstep(0.15, 0.6, length(r - q)) * smoothstep(0.45, 0.8, f) * g.intensity * 0.07 * s);
+  c += grain(fc, t_s) * 0.01;
+  return c;
+}
+
+// Contour drift: hairline contour lines of a slowly shifting field, a light of the first accent wandering across them.
+float3 contour(float2 fc, float t_s, constant Gradient &g) {
+  float2 p = fc / g.size.y;
+  float ar = g.size.x / g.size.y;
+  float t = t_s * 0.02;
+  float h = fbm3(p * 0.9 + float2(t, -t * 0.6));
+  float k = h * 13.0;
+  float fk = fract(k);
+  float d0 = min(fk, 1.0 - fk);
+  float w = fwidth(k);
+  float line = 1.0 - smoothstep(w * 0.35, w * 1.25, d0);
+  float major = glmod(floor(k + 0.5), 4.0) < 0.5 ? 1.7 : 1.0;
+  float2 sp = float2(ar * (0.5 + 0.32 * sin(t * 2.1)), 0.55 + 0.3 * cos(t * 1.7));
+  float glow = exp(-dot(p - sp, p - sp) * 4.0);
+  float3 lc = mix(g.text.rgb, g.ink1.rgb, clamp(glow * 1.3, 0.0, 1.0));
+  float a = (g.dark > 0.5 ? 0.05 : 0.06) * g.intensity * major * (1.0 + glow * 1.6);
+  return mix(g.ground.rgb, lc, line * clamp(a, 0.0, 1.0));
+}
+
+constant float BM[16] = {0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.};
+
+// Dither dusk: a big-pixel ordered dither of a slow gradient, three shades only.
+float3 dither(float2 fc, float t_s, constant Gradient &g) {
+  float2 cell = floor(fc / g.cell);
+  float2 p = cell * g.cell / g.size.y;
+  float t = t_s * 0.03;
+  float v = fbm(p * 1.25 + float2(t, t * 0.45)) * 0.95 + (1.0 - cell.y * g.cell / g.size.y) * 0.28 - 0.18;
+  v = clamp(v * g.intensity, 0.0, 1.0);
+  int ix = int(glmod(cell.x, 4.0)) + int(glmod(cell.y, 4.0)) * 4;
+  float th = (BM[ix] + 0.5) / 16.0;
+  float q = clamp(floor(v * 2.0 + th) / 2.0, 0.0, 1.0);
+  return q < 0.25 ? g.ground.rgb : (q < 0.75 ? g.ink1.rgb : g.ink2.rgb);
+}
+
+float3 look(float2 fc, float t, constant Gradient &g) {
+  if (g.shape < 0.5) {
+    return ember(fc, t, g);
+  } else if (g.shape < 1.5) {
+    return ink(fc, t, g);
+  } else if (g.shape < 2.5) {
+    return contour(fc, t, g);
+  }
+  return dither(fc, t, g);
 }
 
 float3 to_linear(float3 c) {
@@ -242,45 +177,31 @@ float3 to_srgb(float3 c) {
   return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
 }
 
-// The pixel at `at` in the frame's pixels: the mesh, faded to the ground in the rounded corners of what holds it (where
-// GPUI can't clip a surface round), grain, and then held within the luminance muted text stays readable on.
+// The pixel at `at` in the frame's pixels (counting down from the top left): the look, faded into the look a loop earlier
+// over the loop's last seconds, and into the ground in the rounded corners of what holds it (where GPUI can't clip a
+// surface round), then held within the luminance muted text stays readable on: only the brightest spots on a dark page,
+// the darkest on a light one, change.
 float3 shade(float2 at, constant Gradient &g) {
-  float2 uv = at / g.size;
-  float2 q = (uv - 0.5) * float2(g.size.x / g.size.y, 1.0);
-  float3 color;
-  if (g.shape < 0.5) {
-    color = plane(q, g.time, g);
-  } else if (g.shape < 1.5) {
-    color = sphere(q, g.time, g);
-  } else if (g.shape < 2.5) {
-    color = water(q, g.time, g);
-  } else if (g.shape < 3.5) {
-    color = topo(q, g.time, g);
-  } else if (g.shape < 4.5) {
-    color = flow(q, g.time, g);
-  } else if (g.shape < 5.5) {
-    color = grid(q, g.time, g);
-  } else if (g.shape < 6.5) {
-    color = dots(q, g.time, g);
-  } else if (g.shape < 7.5) {
-    color = silk(q, g.time, g);
-  } else {
-    color = voronoi(q, g.time, g);
+  // `gl_FragCoord` of the canvas: up from the bottom left.
+  float2 fc = float2(at.x, g.size.y - at.y);
+  float3 color = look(fc, g.time, g);
+  if (g.fade > 0.0) {
+    color = mix(color, look(fc, g.time_before, g), g.fade);
   }
   float corner = max(g.corner, 1.0);
   float2 from_corner = abs(at - g.size * 0.5) - (g.size * 0.5 - corner);
   float into_corner = length(max(from_corner, 0.0));
   color = mix(color, g.ground.rgb, smoothstep(corner * 0.45, corner, into_corner));
-  color += (hash(float3(floor(at), 3.0)) - 0.5) * g.grain * 0.05;
 
   float3 lin = to_linear(saturate(color));
   float3 ground = to_linear(g.ground.rgb);
   float luma = dot(lin, float3(0.2126, 0.7152, 0.0722));
+  float ground_luma = g.bound.z;
   // Luminance is linear in linear light, so a move towards the ground lands exactly on the bound.
-  if (luma > g.luma_max) {
-    lin = ground + (lin - ground) * (max(g.luma_max - g.ground_luma, 0.0) / max(luma - g.ground_luma, 1e-6));
-  } else if (luma < g.luma_min) {
-    lin = ground + (lin - ground) * (max(g.ground_luma - g.luma_min, 0.0) / max(g.ground_luma - luma, 1e-6));
+  if (luma > g.bound.y) {
+    lin = ground + (lin - ground) * (max(g.bound.y - ground_luma, 0.0) / max(luma - ground_luma, 1e-6));
+  } else if (luma < g.bound.x) {
+    lin = ground + (lin - ground) * (max(ground_luma - g.bound.x, 0.0) / max(ground_luma - luma, 1e-6));
   }
   return to_srgb(lin);
 }
@@ -294,7 +215,7 @@ fragment float4 gradient_luma(Vertex in [[stage_in]], constant Gradient &g [[buf
   float2 at = in.position.xy * (g.size / g.target);
   float3 color = shade(at, g);
   // A half step of dither, so the dark ramps don't band in 8 bits.
-  float dither = (hash(float3(in.position.xy, 11.0)) - 0.5) / 255.0;
+  float dither = (h21(in.position.xy + 11.0) - 0.5) / 255.0;
   return float4(luma_of(color) + dither, 0.0, 0.0, 1.0);
 }
 
@@ -310,21 +231,6 @@ fragment float4 gradient_chroma(Vertex in [[stage_in]], constant Gradient &g [[b
 fragment float4 gradient_rgb(Vertex in [[stage_in]], constant Gradient &g [[buffer(0)]]) {
   float2 at = in.position.xy * (g.size / g.target);
   float3 color = shade(at, g);
-  float dither = (hash(float3(in.position.xy, 11.0)) - 0.5) / 255.0;
+  float dither = (h21(in.position.xy + 11.0) - 0.5) / 255.0;
   return float4(saturate(color + dither), 1.0);
-}
-
-// As `CellColors` in native_backdrop.rs: the size of the grid, and each shade's colour over the ground (`pixels.rs`).
-struct Cells {
-  uint cols;
-  uint rows;
-  uint2 pad;
-  float4 colors[7];
-};
-
-// The pixel backdrops, one pixel a cell, which the layer scales up without smoothing: each cell's shade picks its colour.
-fragment float4 cells_rgb(Vertex in [[stage_in]], constant Cells &c [[buffer(0)]],
-                          device const uchar *shades [[buffer(1)]]) {
-  uint2 at = min(uint2(in.position.xy), uint2(c.cols - 1, c.rows - 1));
-  return c.colors[min(uint(shades[at.y * c.cols + at.x]), 6u)];
 }

@@ -62,6 +62,8 @@ pub use backdrop::set_screenshot_ground;
 pub use backdrop::draw_backdrops_under;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use backdrop::STEP as BACKDROP_STEP;
+#[cfg(test)]
+pub(crate) use backdrop::use_blank_shader;
 pub use button::{Variant, badge, button, chip};
 pub use glow::glow;
 pub use live::view_spinner_layer;

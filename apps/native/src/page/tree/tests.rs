@@ -1223,38 +1223,29 @@ fn a_page_that_sizes_its_own_text_names_its_handler() {
 }
 
 #[test]
-fn a_page_asks_for_the_pixels_or_a_gradient_behind_it_and_any_other_backdrop_is_its_plain_ground() {
+fn a_page_asks_for_a_shader_behind_it_old_names_give_one_and_any_other_backdrop_is_its_plain_ground() {
+    use crate::gradients::{Preset, RETIRED_GRADIENTS};
     let backdrop = |props: Value| {
         let parsed = tree(json!([{"id":1,"type":"Page","props":props,"children":[]}])).unwrap();
         let Node::Page(page) = &parsed.children[0] else { panic!("a page") };
         page.backdrop
     };
-    use crate::pixels::Pattern;
-    assert_eq!(backdrop(json!({"backdrop":"pixels"})), Some(Backdrop::Pixels(Pattern::Drift)));
-    assert_eq!(backdrop(json!({"backdrop":"pixels:rain"})), Some(Backdrop::Pixels(Pattern::Rain)));
-    assert_eq!(backdrop(json!({"backdrop":"pixels:checker"})), Some(Backdrop::Pixels(Pattern::Checker)));
-    assert_eq!(backdrop(json!({"backdrop":"pixels:embers"})), Some(Backdrop::Pixels(Pattern::Embers)));
-    // A pattern from a newer plugin than this Wings knows is the drift, not the plain ground.
-    assert_eq!(backdrop(json!({"backdrop":"pixels:snow"})), Some(Backdrop::Pixels(Pattern::Drift)));
-    for (name, pattern) in [
-        ("mono", Pattern::Mono),
-        ("ocean", Pattern::Ocean),
-        ("meadow", Pattern::Meadow),
-        ("dusk", Pattern::Dusk),
-        ("blocks", Pattern::Blocks),
-        ("bayer", Pattern::Bayer),
-        ("grain", Pattern::Grain),
-        ("grain-lagoon", Pattern::GrainLagoon),
-    ] {
-        assert_eq!(backdrop(json!({"backdrop": format!("pixels:{name}")})), Some(Backdrop::Pixels(pattern)));
+    for (name, preset) in [("ember", Preset::Ember), ("ink", Preset::Ink), ("contour", Preset::Contour), ("dither", Preset::Dither)] {
+        assert_eq!(backdrop(json!({"backdrop": format!("gradient:{name}")})), Some(Backdrop::Gradient(preset)), "{name}");
     }
-    // A page of an older plugin that still asks for the dropped moire gets the plain ground, not a gradient.
+    // Every pixel backdrop of an older plugin or a saved setting is Dither dusk, an unknown pattern too.
+    for name in [
+        "pixels", "pixels:rain", "pixels:checker", "pixels:embers", "pixels:mono", "pixels:ocean", "pixels:meadow", "pixels:dusk",
+        "pixels:blocks", "pixels:bayer", "pixels:grain", "pixels:grain-lagoon", "pixels:snow",
+    ] {
+        assert_eq!(backdrop(json!({"backdrop": name})), Some(Backdrop::Gradient(Preset::Dither)), "{name}");
+    }
+    // Every old gradient is Ember haze.
+    for name in RETIRED_GRADIENTS {
+        assert_eq!(backdrop(json!({"backdrop": format!("gradient:{name}")})), Some(Backdrop::Gradient(Preset::Ember)), "{name}");
+    }
+    // A gradient no Wings ever drew gets the plain ground: the dropped moire.
     assert_eq!(backdrop(json!({"backdrop":"gradient:moire"})), None);
-    assert_eq!(backdrop(json!({"backdrop":"gradient:halo"})), Some(Backdrop::Gradient(crate::gradients::Preset::Halo)));
-    assert_eq!(
-        backdrop(json!({"backdrop":"gradient:nighty-night"})),
-        Some(Backdrop::Gradient(crate::gradients::Preset::NightyNight))
-    );
     assert_eq!(backdrop(json!({"backdrop":"gradient:aurora"})), None);
     assert_eq!(backdrop(json!({"backdrop":"gradient:"})), None);
     assert_eq!(backdrop(json!({"backdrop":"halo"})), None);

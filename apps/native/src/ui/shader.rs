@@ -1,4 +1,4 @@
-//! Draws the gradient backdrops (`gradients.rs`) with a Metal shader of Wings' own (`gradient.metal`), into frames GPUI
+//! Draws the shader backdrops (`gradients.rs`) with a Metal shader of Wings' own (`gradient.metal`), into frames GPUI
 //! draws as surfaces (`Window::paint_surface`). GPUI's surface shader reads only 4:2:0 bi-planar full range YCbCr
 //! (`kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`, gpui-pre-apple's `metal_renderer.rs` `draw_surfaces`), so the
 //! shader draws each frame straight into its two planes: the luma, then the chroma at half the size.
@@ -231,7 +231,8 @@ mod tests {
     use crate::{gradients::Preset, theme::Palette};
 
     /// The time from commit to done of one frame of each preset, as the layer under the window draws it (`gradient_rgb`) at 1000 x 760
-    /// points on a 2x screen (frames are half the device pixels). Run it in release with `--ignored --nocapture`.
+    /// points on a 2x screen (frames are half the device pixels), and Dither dusk as its grid of cells (one pixel a cell).
+    /// Run it in release with `--ignored --nocapture`.
     #[test]
     #[ignore = "a measurement"]
     fn gpu_time_of_a_step() {
@@ -239,23 +240,22 @@ mod tests {
         let library = library(&device).unwrap();
         let pipeline = pipeline(&device, &library, "gradient_rgb", MTLPixelFormat::BGRA8Unorm).unwrap();
         let queue = device.newCommandQueue().unwrap();
-        let (width, height) = (1000_u32, 760_u32);
-        // SAFETY: A plain descriptor of a valid format and size.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::BGRA8Unorm,
-                width as usize,
-                height as usize,
-                false,
-            )
-        };
-        descriptor.setUsage(MTLTextureUsage::RenderTarget);
-        descriptor.setStorageMode(MTLStorageMode::Private);
-        let texture = device.newTextureWithDescriptor(&descriptor).unwrap();
-        for preset in Preset::ALL {
+        let median = |preset: Preset, (width, height): (u32, u32), cell: f32| {
+            // SAFETY: A plain descriptor of a valid format and size.
+            let descriptor = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::BGRA8Unorm,
+                    width as usize,
+                    height as usize,
+                    false,
+                )
+            };
+            descriptor.setUsage(MTLTextureUsage::RenderTarget);
+            descriptor.setStorageMode(MTLStorageMode::Private);
+            let texture = device.newTextureWithDescriptor(&descriptor).unwrap();
             let mut times = Vec::new();
             for step in 0..90 {
-                let uniforms = crate::gradients::uniforms(preset, &Palette::app(), step as f64 / 15.0, (width, height), 0.0);
+                let uniforms = crate::gradients::uniforms(preset, &Palette::app(), step as f64 / 15.0, (width, height), 0.0, cell);
                 let work = queue.commandBuffer().unwrap();
                 let descriptor = MTLRenderPassDescriptor::new();
                 // SAFETY: Index zero is within the pass's colour attachments.
@@ -281,7 +281,11 @@ mod tests {
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }
             times.sort_by(f64::total_cmp);
-            eprintln!("[measure] {:?}: {:.3} ms commit to done per step (median of 90, 1000x760)", preset, times[45]);
+            times[45]
+        };
+        for preset in Preset::ALL {
+            eprintln!("[measure] {:?}: {:.3} ms commit to done per step (median of 90, 1000x760)", preset, median(preset, (1000, 760), 1.0));
         }
+        eprintln!("[measure] Dither as cells: {:.3} ms commit to done per step (median of 90, 250x190, one pixel a cell)", median(Preset::Dither, (250, 190), 1.0));
     }
 }

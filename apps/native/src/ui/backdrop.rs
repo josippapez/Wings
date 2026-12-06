@@ -1,18 +1,13 @@
-//! A slow pattern of dithered pixels behind a page that asks for it (`backdrop: "pixels"` or `"pixels:<pattern>"` on its
-//! `Page`), over all of the card that holds it. A grid of square cells, each one of a few shades of the page's ground
-//! with a hint of the Claude orange and the info blue by where it is and when (`pixels`), so text on it reads as on the
-//! plain ground. Cells of one shade side by side in a row are painted as one quad, and the ground's shade not at all.
+//! A slow shader behind a page that asks for it (`backdrop: "gradient:<preset>"` on its `Page`, `gradients.rs`), over all
+//! of the card that holds it: Ember haze, Ink current, Contour drift or Dither dusk, in the page's colours, drawn by a
+//! Metal shader (`shader`) into frames of its own, which the layer draws as GPUI surfaces. The card leaves a slot for it
+//! (`backdrop_slot`) and paints no ground of its own. Where Metal can't be set up, the slot keeps the plain ground.
 //!
-//! The card leaves a slot for it (`backdrop_slot`) and paints no ground of its own. The window's `BackdropLayer`, drawn
-//! before the piece with the card, paints in the slot. The layer is a view of its own that asks to be drawn again at
-//! each step, so a step draws the window's root and the layer again while the main column and the page keep their last
-//! drawing: GPUI marks a view and the views above it dirty (`Window::mark_view_dirty`), and only the root is above the
-//! layer. It steps 15 times a second on the spinners' clock, on every other spinner step, only while the window is in
-//! front and a slot shows, and stands still under Reduce motion.
-//!
-//! A page can ask for a gradient instead (`backdrop: "gradient:<preset>"`, `gradients.rs`): a Metal shader draws each
-//! step into a frame of its own (`shader`), which the layer draws as a GPUI surface on the same steps. Where Metal
-//! can't be set up, the slot keeps the plain ground.
+//! The window's `BackdropLayer`, drawn before the piece with the card, paints in the slot. The layer is a view of its own
+//! that asks to be drawn again at each step, so a step draws the window's root and the layer again while the main column
+//! and the page keep their last drawing: GPUI marks a view and the views above it dirty (`Window::mark_view_dirty`), and
+//! only the root is above the layer. It steps 15 times a second on the spinners' clock, on every other spinner step, only
+//! while the window is in front and a slot shows, and stands still under Reduce motion.
 //!
 //! That is how a window draws them on its own. The app's window draws them in a layer of Wings' own under GPUI's
 //! drawing of the window instead (`native_backdrop`, `draw_backdrops_under`), so a step is one Metal draw into that
@@ -37,10 +32,9 @@ use gpui::{
 
 use super::{live, slots};
 use crate::{
-    gradients::{self, Preset, Uniforms},
+    gradients::{self, DITHER_CELL, Preset, Uniforms},
     page::tree::Backdrop,
-    pixels::{BASE, Pattern, RAMP, SHADES, Tone},
-    theme::{self, Palette},
+    theme::Palette,
 };
 
 /// The layer the backdrops draw in (`slots`).
@@ -48,103 +42,6 @@ const LAYER: &str = "backdrop";
 
 /// How long a step of the drift lasts: 15 a second, every other step of the spinners' 30.
 pub(crate) const STEP: Duration = Duration::from_nanos(1_000_000_000 / 15);
-
-/// Halfway between two 0xRRGGBB colours.
-fn halfway(a: u32, b: u32) -> u32 {
-    let channel = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2 << shift;
-    channel(16) | channel(8) | channel(0)
-}
-
-/// The colours of the warm and the cool shades of a `tone` in `palette`.
-fn accents(palette: &Palette, tone: Tone) -> (u32, u32) {
-    match tone {
-        Tone::Claude => (theme::claude(), palette.info),
-        Tone::Mono => (palette.foreground, palette.foreground),
-        Tone::Ocean => (palette.info, palette.done),
-        Tone::Meadow => (palette.done, palette.working),
-        Tone::Dusk => (palette.danger, halfway(palette.danger, palette.info)),
-        // A ramp has its own colours (`ramp`), not the palette's.
-        Tone::Aurora | Tone::Lagoon => (palette.foreground, palette.foreground),
-    }
-}
-
-/// The six steps of a ramp's tone as 0xRRGGBB and 0 to 255, deepest to brightest, the colours the tone's pattern lays over
-/// the ground (`pixels::RAMP`): up to about 18% of colour at the brightest, with the muted text still 4.5:1 on each.
-fn ramp(tone: Tone) -> Option<[(u32, u32); 6]> {
-    match tone {
-        Tone::Aurora => Some([
-            (0x2a3cff, 0x30),
-            (0x5b52ff, 0x34),
-            (0x9a58f0, 0x34),
-            (0xd35ccb, 0x30),
-            (0xff6f91, 0x2c),
-            (0xff9d5c, 0x2c),
-        ]),
-        Tone::Lagoon => Some([
-            (0x0e9a8f, 0x30),
-            (0x2dd4bf, 0x28),
-            (0x38bdf8, 0x2c),
-            (0x6366f1, 0x34),
-            (0x8b5cf6, 0x34),
-            (0xc084fc, 0x30),
-        ]),
-        _ => None,
-    }
-}
-
-/// Each shade's colour over the ground and how strong, as 0xRRGGBB and 0 to 255, in `palette`: the window's darker
-/// ground strong and light, the ground, then the `tone`'s warm and cool colours, each at 5% and 9%.
-fn tints(palette: &Palette, tone: Tone) -> [(u32, u32); SHADES] {
-    if let Some(steps) = ramp(tone) {
-        let mut tints = [(palette.surface, 0xff); SHADES];
-        for (step, shade) in steps.into_iter().zip(RAMP) {
-            tints[shade as usize] = step;
-        }
-        return tints;
-    }
-    let (warm, cool) = accents(palette, tone);
-    [
-        (palette.background, 0xd9),
-        (palette.background, 0x73),
-        (palette.surface, 0xff),
-        (warm, 0x0d),
-        (warm, 0x17),
-        (cool, 0x0d),
-        (cool, 0x17),
-    ]
-}
-
-fn colors(palette: &Palette, tone: Tone) -> [Hsla; SHADES] {
-    tints(palette, tone).map(|(color, alpha)| rgba(color << 8 | alpha).into())
-}
-
-/// Each shade's colour laid over the ground, opaque, as sRGB 0 to 1: what the window makes of a cell it paints over the
-/// ground (`colors`), as GPUI blends sRGB values as they are, for a layer that draws the cells itself.
-fn opaque_colors(palette: &Palette, tone: Tone) -> [[f32; 4]; SHADES] {
-    let channels = |color: u32| [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff].map(|c| c as f32 / 255.0);
-    let ground = channels(palette.surface);
-    tints(palette, tone).map(|(color, alpha)| {
-        let (color, alpha) = (channels(color), alpha as f32 / 255.0);
-        let [r, g, b] = [0, 1, 2].map(|i| ground[i] + (color[i] - ground[i]) * alpha);
-        [r, g, b, 1.0]
-    })
-}
-
-/// The runs of one shade in a row of cells' shades, by their first cell and the one past their last, leaving out the
-/// ground's.
-pub(crate) fn runs_of(shades: &[u8]) -> Vec<(usize, usize, u8)> {
-    let mut runs = Vec::new();
-    let mut start = 0;
-    for at in 1..=shades.len() {
-        if at == shades.len() || shades[at] != shades[start] {
-            if shades[start] != BASE {
-                runs.push((start, at, shades[start]));
-            }
-            start = at;
-        }
-    }
-    runs
-}
 
 /// How far in from each side a row from `top` to `bottom` starts and ends, in a box `height` tall whose corners are
 /// `radius` round, so no cell shows past the curve: how deep the curve is at the row's edge nearest a corner.
@@ -159,42 +56,7 @@ pub(crate) fn corner_inset(top: f32, bottom: f32, height: f32, radius: f32) -> f
     depth(top).max(depth(height - bottom))
 }
 
-/// Cells of one shade side by side in a row, in points from the slot's top left corner.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Run {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub shade: u8,
-}
-
-/// What to paint over the ground of a slot `width` by `height` points whose corners are `radius` round, at step `step`
-/// of `pattern`. The cells start at the slot's top left corner, which doesn't scroll, so they stay where they are.
-pub(crate) fn runs_in(pattern: Pattern, width: f32, height: f32, radius: f32, step: u64) -> Vec<Run> {
-    let t = step as f32 * STEP.as_secs_f32();
-    let cell = pattern.cell();
-    let (cols, rows) = ((width / cell).ceil().max(0.0) as u32, (height / cell).ceil().max(0.0) as u32);
-    let mut shades = Vec::with_capacity(cols as usize);
-    let mut runs = Vec::new();
-    for row in 0..rows {
-        let top = row as f32 * cell;
-        let bottom = (top + cell).min(height);
-        let inset = corner_inset(top, bottom, height, radius);
-        shades.clear();
-        shades.extend((0..cols).map(|col| pattern.shade(col, row, t)));
-        for (start, end, shade) in runs_of(&shades) {
-            let (left, right) = ((start as f32 * cell).max(inset), (end as f32 * cell).min(width - inset));
-            if right > left {
-                runs.push(Run { x: left, y: top, width: right - left, height: bottom - top, shade });
-            }
-        }
-    }
-    runs
-}
-
-/// What a slot's backdrop is: a pattern of pixels or a gradient, the page's palette, and how round the corners of what holds it
-/// are.
+/// What a slot's backdrop is: which shader, the page's palette, and how round the corners of what holds it are.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     kind: Backdrop,
@@ -233,20 +95,10 @@ pub fn backdrop_slot(name: impl Into<SharedString>, kind: Backdrop, palette: Pal
         )
 }
 
-/// A slot's runs as last worked out, and what for: the step, the slot's width and height, and its look.
-struct Painted {
-    name: SharedString,
-    key: (u64, u32, u32, Look),
-    runs: Rc<Vec<Run>>,
-}
-
 /// The window's backdrops, in the slots its pieces leave for them (`backdrop_slot`). Made before the window first draws,
 /// and drawn in each draw of the window before the pieces with the slots, over the window's own ground.
 #[derive(Default)]
 pub struct BackdropLayer {
-    /// What each slot was last painted with, so a draw of the window between two steps (a spinner's, a terminal's) paints
-    /// the same runs again without working them out.
-    painted: Rc<RefCell<Vec<Painted>>>,
     /// How many times it drew, for tests of what draws again.
     #[cfg(test)]
     pub(crate) drawn: usize,
@@ -258,9 +110,8 @@ impl Render for BackdropLayer {
         {
             self.drawn += 1;
         }
-        let painted = self.painted.clone();
         // Painted once every piece has been laid out in this draw, so it finds each slot where it is now.
-        canvas(|_, _, _| {}, move |_, _, window, cx| paint_slots(&painted, window, cx))
+        canvas(|_, _, _| {}, move |_, _, window, cx| paint_slots(window, cx))
             .absolute()
             .top_0()
             .left_0()
@@ -281,78 +132,43 @@ fn pick(looks: &[(&SharedString, &slots::Slot, Look)]) -> Option<usize> {
     (0..looks.len()).min_by(|a, b| looks[*a].0.cmp(looks[*b].0))
 }
 
-fn paint_slots(painted: &RefCell<Vec<Painted>>, window: &mut Window, cx: &mut App) {
+fn paint_slots(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let shown = slots::shown(id, LAYER);
     let showing = |name: &SharedString| shown.iter().any(|(at, _)| at == name);
     LOOKS.with_borrow_mut(|looks| looks.retain(|(window, name), _| *window != id || showing(name)));
-    let mut painted = painted.borrow_mut();
-    painted.retain(|was| showing(&was.name));
     SHADER.with_borrow_mut(|shader| shader.forget(&|(window, name): &SlotKey| *window != id || showing(name)));
     let mut looks = looks_of(id, &shown);
     let native = pick(&looks);
     match (present_native(id, native.map(|at| looks[at]), window, cx), native) {
         (InDraw::Ground, Some(at)) => {
             let (_, slot, look) = looks.remove(at);
-            window.with_content_mask(Some(slot.mask), |window| paint(slot.bounds, &look, &[], window));
+            window.with_content_mask(Some(slot.mask), |window| paint_ground(slot.bounds, &look, window));
         }
         (InDraw::Layer, Some(at)) => {
             looks.remove(at);
         }
         _ => {}
     }
-    // Pixels always move; a gradient only once its shader is set up, and never after it failed.
-    let moving = looks.iter().any(|(_, _, look)| match look.kind {
-        Backdrop::Pixels(_) => true,
-        Backdrop::Gradient(_) => SHADER.with_borrow_mut(|shader| shader.usable()),
-    });
+    // Moving once the shader is set up, and never after it failed.
+    let moving = !looks.is_empty() && SHADER.with_borrow_mut(|shader| shader.usable());
     if !moving {
         for (_, slot, look) in &looks {
-            window.with_content_mask(Some(slot.mask), |window| paint(slot.bounds, look, &[], window));
+            window.with_content_mask(Some(slot.mask), |window| paint_ground(slot.bounds, look, window));
         }
         return;
     }
     let step = step(window, cx);
     for (name, slot, look) in looks {
-        let pattern = match look.kind {
-            Backdrop::Pixels(pattern) => pattern,
-            Backdrop::Gradient(preset) => {
-                let key = (id, name.clone());
-                window.with_content_mask(Some(slot.mask), |window| paint_gradient(&key, slot, &look, preset, step, window));
-                continue;
-            }
-        };
-        let (width, height) = (f32::from(slot.bounds.size.width), f32::from(slot.bounds.size.height));
-        let key = (step, width.to_bits(), height.to_bits(), look);
-        let runs = match painted.iter().find(|was| was.name == *name) {
-            Some(was) if was.key == key => was.runs.clone(),
-            _ => {
-                let runs = Rc::new(runs_in(pattern, width, height, look.radius, step));
-                painted.retain(|was| was.name != *name);
-                painted.push(Painted { name: name.clone(), key, runs: runs.clone() });
-                runs
-            }
-        };
-        window.with_content_mask(Some(slot.mask), |window| paint(slot.bounds, &look, &runs, window));
+        let key = (id, name.clone());
+        let Backdrop::Gradient(preset) = look.kind;
+        window.with_content_mask(Some(slot.mask), |window| paint_gradient(&key, slot, &look, preset, step, window));
     }
 }
 
-/// The ground of a slot at `bounds`, at the corners of what holds it, and the runs over it.
-fn paint(bounds: Bounds<Pixels>, look: &Look, runs: &[Run], window: &mut Window) {
-    let colors = colors(&look.palette, tone_of(look.kind));
-    window.paint_quad(fill(bounds, colors[BASE as usize]).corner_radii(Corners::all(px(look.radius))));
-    for run in runs {
-        let origin = point(bounds.origin.x + px(run.x), bounds.origin.y + px(run.y));
-        window.paint_quad(fill(Bounds::new(origin, size(px(run.width), px(run.height))), colors[run.shade as usize]));
-    }
-}
-
-/// The colours a backdrop's cells take; a gradient has no cells, so the plain ones.
-fn tone_of(kind: Backdrop) -> Tone {
-    match kind {
-        Backdrop::Pixels(pattern) => pattern.tone(),
-        Backdrop::Gradient(_) => Tone::Claude,
-    }
+/// The ground of a slot at `bounds`, at the corners of what holds it.
+fn paint_ground(bounds: Bounds<Pixels>, look: &Look, window: &mut Window) {
+    window.paint_quad(fill(bounds, rgba(look.palette.surface << 8 | 0xff)).corner_radii(Corners::all(px(look.radius))));
 }
 
 /// A slot, by its window and name.
@@ -444,6 +260,22 @@ pub(crate) fn use_shade(shade: Box<dyn Shade>) {
     SHADER.set(Shader::Ready(shade, HashMap::new()));
 }
 
+/// Draws nothing in place of Metal, on this thread: for tests of what draws and when.
+#[cfg(test)]
+pub(crate) fn use_blank_shader() {
+    struct Blank;
+    impl Shade for Blank {
+        fn render(&mut self, _: &SlotKey, _: &Uniforms) -> Result<(), String> {
+            Ok(())
+        }
+        fn latest(&mut self, _: &SlotKey) -> Option<Frame> {
+            None
+        }
+        fn forget(&mut self, _: &dyn Fn(&SlotKey) -> bool) {}
+    }
+    use_shade(Box::new(Blank));
+}
+
 /// The frame's pixels for each device pixel: half, as the mesh is smooth and the window draws it scaled up smoothly.
 const RESOLUTION: f32 = 0.5;
 
@@ -452,6 +284,38 @@ const RESOLUTION: f32 = 0.5;
 pub(crate) fn frame_size(width: f32, height: f32, scale: f32) -> (u32, u32) {
     let side = |points: f32| ((points * scale * RESOLUTION / 2.0).round() as u32 * 2).clamp(2, 1600);
     (side(width), side(height))
+}
+
+/// The frame a preset is drawn in for a slot `width` by `height` points: its size in pixels, the side of a dither cell in
+/// them, and, for a frame that is a grid of cells, how many points a cell is. The smooth looks are drawn at half the
+/// device pixels (`frame_size`). Dither dusk's cells must stay sharp, so under the window (`native`) its frame is one
+/// pixel a cell and the layer scales it up without smoothing, and in the window's own surface, which GPUI always
+/// smooths, it is drawn at the device pixels.
+struct Plan {
+    size: (u32, u32),
+    cell: f32,
+    grid: Option<f32>,
+}
+
+impl Plan {
+    fn of(preset: Preset, width: f32, height: f32, scale: f32, native: bool) -> Plan {
+        if preset != Preset::Dither {
+            return Plan { size: frame_size(width, height, scale), cell: 1.0, grid: None };
+        }
+        if native {
+            let cells = |points: f32| (points / DITHER_CELL).ceil().max(1.0) as u32;
+            return Plan { size: (cells(width), cells(height)), cell: 1.0, grid: Some(DITHER_CELL) };
+        }
+        let side = |points: f32| ((points * scale / 2.0).round() as u32 * 2).clamp(2, 1600);
+        let size = (side(width), side(height));
+        Plan { size, cell: DITHER_CELL * size.0 as f32 / width.max(1.0), grid: None }
+    }
+
+    /// The values for a frame of `preset` at `seconds`, for what holds it whose corners are `radius` points round.
+    fn uniforms(&self, preset: Preset, palette: &Palette, seconds: f64, width: f32, radius: f32) -> Uniforms {
+        let corner = radius * self.size.0 as f32 / width.max(1.0);
+        gradients::uniforms(preset, palette, seconds, self.size, corner, self.cell)
+    }
 }
 
 /// How tall a band of a frame is where it meets a rounded corner: the window clips a surface only to a rectangle, so
@@ -471,15 +335,11 @@ pub(crate) fn bands(height: f32, radius: f32) -> Vec<(f32, f32, f32)> {
 /// A gradient in `slot`: the plain ground, then the newest frame over it, cut to the corners of what holds it.
 fn paint_gradient(key: &SlotKey, slot: &slots::Slot, look: &Look, preset: Preset, step: u64, window: &mut Window) {
     let bounds = slot.bounds;
-    paint(bounds, look, &[], window);
+    paint_ground(bounds, look, window);
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let scale = window.scale_factor();
-    let size = frame_size(width, height, scale);
-    let uniforms = || {
-        let seconds = step as f64 * STEP.as_secs_f64();
-        gradients::uniforms(preset, &look.palette, seconds, size, look.radius * scale * RESOLUTION)
-    };
-    let Some(frame) = SHADER.with_borrow_mut(|shader| shader.frame(key, (step, size, *look), uniforms)) else {
+    let plan = Plan::of(preset, width, height, window.scale_factor(), false);
+    let uniforms = || plan.uniforms(preset, &look.palette, step as f64 * STEP.as_secs_f64(), width, look.radius);
+    let Some(frame) = SHADER.with_borrow_mut(|shader| shader.frame(key, (step, plan.size, *look), uniforms)) else {
         return;
     };
     for (top, bottom, inset) in bands(height, look.radius) {
@@ -538,13 +398,11 @@ fn wake_at(next: u64, elapsed: Duration, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// What a native layer draws in a slot.
-pub(crate) enum Drawing<'a> {
-    /// `cols` by `rows` cells `cell` points wide from the slot's top left corner, row by row, one pixel a cell, each the
-    /// colour of its shade.
-    Cells { cell: f32, cols: u32, rows: u32, shades: &'a [u8], colors: [[f32; 4]; SHADES] },
-    /// A gradient's frame over the whole slot, `uniforms.size` pixels big.
-    Gradient(&'a Uniforms),
+/// What a native layer draws in a slot: a frame of `uniforms`, over all of the slot, `uniforms.size` pixels big. A frame
+/// that is a grid of cells, one pixel each (`Plan`), says how many points a cell is, and is scaled up without smoothing.
+pub(crate) struct Drawing<'a> {
+    pub uniforms: &'a Uniforms,
+    pub grid: Option<f32>,
 }
 
 /// What draws a window's backdrops in a layer under the window's drawing (`native_backdrop::Host`), or a stand-in in
@@ -611,33 +469,15 @@ impl NativeLayer {
         let Some(shown) = self.shown.as_mut() else { return Ok(()) };
         let (width, height) = (f32::from(placed.frame.size.width), f32::from(placed.frame.size.height));
         let look = shown.look;
-        let shades: Vec<u8>;
-        let uniforms: Uniforms;
+        let Backdrop::Gradient(preset) = look.kind;
+        let plan = Plan::of(preset, width, height, placed.scale, true);
+        let key = (step, plan.size, look);
+        let uniforms;
         let mut drawing = None;
-        let key = match look.kind {
-            Backdrop::Pixels(pattern) => {
-                let cell = pattern.cell();
-                let (cols, rows) = ((width / cell).ceil().max(1.0) as u32, (height / cell).ceil().max(1.0) as u32);
-                let key = (step, (cols, rows), look);
-                if shown.drawn != Some(key) {
-                    let t = step as f32 * STEP.as_secs_f32();
-                    shades = pattern.shades(cols, rows, t);
-                    let colors = opaque_colors(&look.palette, pattern.tone());
-                    drawing = Some(Drawing::Cells { cell, cols, rows, shades: &shades, colors });
-                }
-                key
-            }
-            Backdrop::Gradient(preset) => {
-                let size = frame_size(width, height, placed.scale);
-                let key = (step, size, look);
-                if shown.drawn != Some(key) {
-                    let seconds = step as f64 * STEP.as_secs_f64();
-                    uniforms = gradients::uniforms(preset, &look.palette, seconds, size, look.radius * placed.scale * RESOLUTION);
-                    drawing = Some(Drawing::Gradient(&uniforms));
-                }
-                key
-            }
-        };
+        if shown.drawn != Some(key) {
+            uniforms = plan.uniforms(preset, &look.palette, step as f64 * STEP.as_secs_f64(), width, look.radius);
+            drawing = Some(Drawing { uniforms: &uniforms, grid: plan.grid });
+        }
         if shown.placed == Some(placed) && drawing.is_none() {
             return Ok(());
         }
@@ -887,41 +727,7 @@ fn fail_native(id: WindowId, why: &str, window: &mut Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cells_of_one_shade_side_by_side_are_one_run_and_the_grounds_are_left_out() {
-        assert_eq!(runs_of(&[BASE, BASE, 3, 3, 3, BASE, 0, 0, 4]), vec![(2, 5, 3), (6, 8, 0), (8, 9, 4)]);
-        assert_eq!(runs_of(&[1, 1]), vec![(0, 2, 1)]);
-        assert_eq!(runs_of(&[BASE; 5]), vec![]);
-        assert_eq!(runs_of(&[]), vec![]);
-        // A slot's runs are fewer than its cells off the ground.
-        let (width, height) = (1000.0, 760.0);
-        let runs = runs_in(Pattern::Drift, width, height, 13.0, 300);
-        let cells: usize = runs.iter().map(|run| (run.width / Pattern::Drift.cell()).ceil() as usize).sum();
-        assert!(runs.len() < cells, "{} runs for {cells} cells", runs.len());
-    }
-
-    #[test]
-    fn no_cell_shows_past_the_rounded_corners_of_what_holds_it() {
-        let (width, height, radius) = (300.0, 200.0, 13.0);
-        // A point is in the rounded box when it is within `radius` of the box its corners' centres make.
-        let inside = |x: f32, y: f32| {
-            let (cx, cy) = (x.clamp(radius, width - radius), y.clamp(radius, height - radius));
-            (x - cx).hypot(y - cy) <= radius + 0.001
-        };
-        let runs: Vec<Run> =
-            Pattern::ALL.into_iter().flat_map(|pattern| (0..40).flat_map(move |step| runs_in(pattern, width, height, radius, step * 50))).collect();
-        assert!(runs.iter().any(|run| run.y == 0.0), "the top row has cells");
-        for run in &runs {
-            let (right, bottom) = (run.x + run.width, run.y + run.height);
-            for (x, y) in [(run.x, run.y), (right, run.y), (run.x, bottom), (right, bottom)] {
-                assert!(inside(x, y), "{run:?} shows past a corner at ({x}, {y})");
-            }
-        }
-        assert_eq!(corner_inset(96.0, 108.0, height, radius), 0.0, "a row away from the corners runs edge to edge");
-        assert_eq!(corner_inset(0.0, 12.0, height, radius), radius);
-        assert_eq!(corner_inset(188.0, 200.0, height, radius), radius);
-    }
+    use crate::theme;
 
     #[test]
     fn a_gradients_bands_cover_the_slot_top_to_bottom_and_none_shows_past_a_corner() {
@@ -972,51 +778,32 @@ mod tests {
     }
 
     #[test]
-    fn a_layers_cells_are_the_colours_the_window_blends_over_the_ground() {
-        // What GPUI makes of each shade's colour (`colors`) painted over the ground: source over, on sRGB values as they
-        // are (`SourceAlpha`, `OneMinusSourceAlpha` in gpui-pre-apple's pipelines).
-        let ground = Hsla::from(rgba(Palette::app().surface << 8 | 0xff)).to_rgb();
-        for (tone, (shade, (opaque, painted))) in [Tone::Claude, Tone::Mono, Tone::Ocean, Tone::Meadow, Tone::Dusk, Tone::Aurora, Tone::Lagoon].into_iter().flat_map(|tone| {
-            opaque_colors(&Palette::app(), tone).into_iter().zip(colors(&Palette::app(), tone)).enumerate().map(move |pair| (tone, pair))
-        }) {
-            let opaque = &opaque;
-            let painted = painted.to_rgb();
-            let blended = [ground.r, ground.g, ground.b]
-                .into_iter()
-                .zip([painted.r, painted.g, painted.b])
-                .map(|(ground, color)| ground + (color - ground) * painted.a);
-            for (channel, (opaque, blended)) in opaque.iter().zip(blended).enumerate() {
-                assert!((opaque - blended).abs() < 2e-3, "{tone:?} shade {shade} channel {channel}: {opaque} for {blended}");
-            }
-            assert_eq!(opaque[3], 1.0);
-        }
-    }
-
-    #[test]
-    fn muted_text_keeps_its_contrast_on_every_step_of_a_colour_ramp() {
-        let rgb = |color: [f32; 4]| [0, 1, 2].map(|i| (color[i] * 255.0).round() as u32);
-        for tone in [Tone::Aurora, Tone::Lagoon] {
-            let muted = gradients::luminance(Palette::app().muted_foreground);
-            let steps = opaque_colors(&Palette::app(), tone);
-            for shade in RAMP {
-                let [r, g, b] = rgb(steps[shade as usize]);
-                let ratio = gradients::contrast(muted, gradients::luminance(r << 16 | g << 8 | b));
-                assert!(ratio >= 4.5, "{tone:?} step {shade}: muted text {ratio:.2}:1");
-            }
-            // Every step is a colour of its own, and none is the ground's.
-            let colors: HashSet<[u32; 3]> = RAMP.iter().map(|shade| rgb(steps[*shade as usize])).collect();
-            assert_eq!(colors.len(), RAMP.len(), "{tone:?}");
-            assert!(!colors.contains(&rgb(steps[BASE as usize])), "{tone:?}");
-        }
-    }
-
-    #[test]
     fn a_frame_is_half_the_slots_device_pixels_even_and_capped() {
         assert_eq!(frame_size(1000.0, 760.0, 2.0), (1000, 760));
         assert_eq!(frame_size(640.0, 761.0, 1.0), (320, 380));
         assert_eq!(frame_size(5000.0, 0.0, 2.0), (1600, 2));
         let (width, height) = frame_size(333.0, 517.0, 2.0);
         assert!(width % 2 == 0 && height % 2 == 0);
+    }
+
+    #[test]
+    fn dither_dusk_is_a_grid_of_cells_under_the_window_and_the_device_pixels_in_it_and_the_others_are_smooth() {
+        // Under the window: one pixel a cell, four points each, so the layer scales it up without smoothing.
+        let under = Plan::of(Preset::Dither, 1000.0, 761.0, 2.0, true);
+        assert_eq!((under.size, under.cell, under.grid), ((250, 191), 1.0, Some(4.0)));
+        // In the window's own surface, which GPUI smooths: the device pixels, a cell 4 points of them.
+        let in_window = Plan::of(Preset::Dither, 700.0, 760.0, 2.0, false);
+        assert_eq!((in_window.size, in_window.cell, in_window.grid), ((1400, 1520), 8.0, None));
+        // A look without cells is the smooth half-resolution frame in both.
+        for native in [true, false] {
+            for preset in [Preset::Ember, Preset::Ink, Preset::Contour] {
+                let plan = Plan::of(preset, 1000.0, 760.0, 2.0, native);
+                assert_eq!((plan.size, plan.grid), (frame_size(1000.0, 760.0, 2.0), None), "{preset:?}");
+            }
+        }
+        // The corner is as round in the frame's pixels as the card is in points.
+        let corner = under.uniforms(Preset::Dither, &Palette::app(), 0.0, 1000.0, 13.0).corner;
+        assert!((corner - 13.0 * 250.0 / 1000.0).abs() < 1e-4, "{corner}");
     }
 }
 
@@ -1086,10 +873,11 @@ mod drawing {
         }
     }
 
-    const PIXELS: Backdrop = Backdrop::Pixels(Pattern::Drift);
+    const EMBER: Backdrop = Backdrop::Gradient(Preset::Ember);
 
     fn open(slot: bool, active: bool) -> (TestApp, TestAppWindow<Frame>, Rc<Cell<usize>>) {
-        open_with(slot, PIXELS, active)
+        use_shade(Box::new(Fake::default()));
+        open_with(slot, EMBER, active)
     }
 
     fn open_with(slot: bool, kind: Backdrop, active: bool) -> (TestApp, TestAppWindow<Frame>, Rc<Cell<usize>>) {
@@ -1120,7 +908,7 @@ mod drawing {
     }
 
     #[test]
-    fn a_step_of_the_drift_draws_the_layer_and_not_the_piece_it_is_in() {
+    fn a_step_draws_the_layer_and_not_the_piece_it_is_in() {
         let (app, mut window, piece) = open(true, true);
         let (layers, pieces) = thirty_steps(&app, &mut window, &piece);
         assert_eq!(pieces, 0, "the piece kept its drawing");
@@ -1128,7 +916,7 @@ mod drawing {
     }
 
     #[test]
-    fn the_drift_stands_still_behind_other_apps_under_reduce_motion_and_without_a_slot() {
+    fn the_shader_stands_still_behind_other_apps_under_reduce_motion_and_without_a_slot() {
         let (app, mut window, piece) = open(true, false);
         assert_eq!(thirty_steps(&app, &mut window, &piece).0, 0, "no step while the window is behind another app's");
 
@@ -1138,7 +926,7 @@ mod drawing {
         let counter = drawn.clone();
         let mut window = app.open_window(move |_, cx| Frame {
             layer: cx.new(|_| BackdropLayer::default()),
-            piece: cx.new(|_| Piece { slot: true, kind: PIXELS, drawn: counter }),
+            piece: cx.new(|_| Piece { slot: true, kind: EMBER, drawn: counter }),
         });
         window.update(|_, window, _| window.activate_window());
         app.run_until_parked();
@@ -1177,13 +965,11 @@ mod drawing {
         }
     }
 
-    const HALO: Backdrop = Backdrop::Gradient(Preset::Halo);
-
     #[test]
     fn a_step_of_a_gradient_draws_one_frame_and_the_layer_and_not_the_piece() {
         let fake = Fake::default();
         use_shade(Box::new(fake.clone()));
-        let (app, mut window, piece) = open_with(true, HALO, true);
+        let (app, mut window, piece) = open_with(true, EMBER, true);
         let before = fake.rendered.get();
         let (layers, pieces) = thirty_steps(&app, &mut window, &piece);
         let frames = fake.rendered.get() - before;
@@ -1197,7 +983,7 @@ mod drawing {
     fn a_gradient_stands_still_behind_other_apps_and_under_reduce_motion() {
         let fake = Fake::default();
         use_shade(Box::new(fake.clone()));
-        let (app, mut window, piece) = open_with(true, HALO, false);
+        let (app, mut window, piece) = open_with(true, EMBER, false);
         let (layers, _) = thirty_steps(&app, &mut window, &piece);
         assert_eq!((layers, fake.rendered.get()), (0, 1), "one still frame behind another app's window");
 
@@ -1209,7 +995,7 @@ mod drawing {
         let counter = drawn.clone();
         let mut window = app.open_window(move |_, cx| Frame {
             layer: cx.new(|_| BackdropLayer::default()),
-            piece: cx.new(|_| Piece { slot: true, kind: HALO, drawn: counter }),
+            piece: cx.new(|_| Piece { slot: true, kind: EMBER, drawn: counter }),
         });
         window.update(|_, window, _| window.activate_window());
         app.run_until_parked();
@@ -1221,7 +1007,7 @@ mod drawing {
     fn a_gradient_whose_shader_fails_keeps_the_plain_ground_and_stops_stepping() {
         let fake = Fake { broken: true, ..Fake::default() };
         use_shade(Box::new(fake.clone()));
-        let (app, mut window, piece) = open_with(true, HALO, true);
+        let (app, mut window, piece) = open_with(true, EMBER, true);
         let (layers, _) = thirty_steps(&app, &mut window, &piece);
         assert_eq!(fake.rendered.get(), 1, "tried once, then the plain ground");
         assert!(layers <= 1, "no more steps once it failed: the layer drew {layers} times");
@@ -1232,7 +1018,7 @@ mod drawing {
     fn a_hidden_gradient_lets_go_of_its_frames() {
         let fake = Fake::default();
         use_shade(Box::new(fake.clone()));
-        let (app, mut window, piece) = open_with(true, HALO, true);
+        let (app, mut window, piece) = open_with(true, EMBER, true);
         thirty_steps(&app, &mut window, &piece);
         assert_eq!(fake.live.borrow().len(), 1, "one slot's frames, however many steps");
         window.update(|frame, _, cx| frame.piece.update(cx, |piece, cx| {
@@ -1271,13 +1057,7 @@ mod drawing {
             if self.broken {
                 return Err("no layer".to_owned());
             }
-            let size = match drawing {
-                Drawing::Cells { cols, rows, shades, .. } => {
-                    assert_eq!(shades.len(), (cols * rows) as usize);
-                    (*cols, *rows)
-                }
-                Drawing::Gradient(uniforms) => (uniforms.size[0] as u32, uniforms.size[1] as u32),
-            };
+            let size = (drawing.uniforms.size[0] as u32, drawing.uniforms.size[1] as u32);
             self.log.borrow_mut().drawn.push((slot.clone(), size));
             Ok(())
         }
@@ -1376,7 +1156,7 @@ mod drawing {
         let counter = pieces.clone();
         let mut window = app.open_window(move |_, cx| Frame {
             layer: cx.new(|_| BackdropLayer::default()),
-            piece: cx.new(|_| Piece { slot: true, kind: PIXELS, drawn: counter }),
+            piece: cx.new(|_| Piece { slot: true, kind: EMBER, drawn: counter }),
         });
         window.update(|_, window, _| window.activate_window());
         app.run_until_parked();
@@ -1430,9 +1210,9 @@ mod drawing {
         assert_eq!(hole(id), Some((now, 13.0)));
         next_frame(&app, &mut window);
         assert_eq!(under.last_placed(), (now, true), "back to the slot once that drawing is on screen");
-        let cell = Pattern::Drift.cell();
-        let cells = ((f32::from(now.size.width) / cell).ceil() as u32, (f32::from(now.size.height) / cell).ceil() as u32);
-        assert_eq!(under.log.borrow().drawn.last().map(|drawn| drawn.1), Some(cells), "drawn at the slot's size");
+        let scale = window.update(|_, window, _| window.scale_factor());
+        let frame = frame_size(f32::from(now.size.width), f32::from(now.size.height), scale);
+        assert_eq!(under.log.borrow().drawn.last().map(|drawn| drawn.1), Some(frame), "drawn at the slot's size");
     }
 
     #[test]
@@ -1452,7 +1232,7 @@ mod drawing {
     fn a_gradient_under_the_window_draws_one_frame_a_step_and_the_window_nothing() {
         let fake = Fake::default();
         use_shade(Box::new(fake.clone()));
-        let (app, mut window, piece) = open_with(true, HALO, true);
+        let (app, mut window, piece) = open_with(true, EMBER, true);
         let under = Under::default();
         draw_under(&app, &mut window, &under);
         let (rendered, drawn) = (fake.rendered.get(), under.drawn());

@@ -5054,7 +5054,7 @@ mod backdrop {
     use crate::ui::{BACKDROP_STEP, BackdropLayer, backdrop_slot, spinner_layer};
 
     /// A fill page, as Claude chat's, that asks for `backdrop` behind it.
-    fn pixels(backdrop: &str) -> String {
+    fn backdrop_page(backdrop: &str) -> String {
         let backdrop = backdrop.to_owned();
         fake::page("page", move |_| {
             json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "props": { "flush": true, "backdrop": backdrop }, "children": [
@@ -5100,25 +5100,18 @@ mod backdrop {
     }
 
     each_backdrop_steps_without_drawing_the_page! {
-        a_step_of_the_pixels_draws_the_layer_and_the_page_keeps_its_drawing: "pixels",
-        the_page_keeps_its_drawing_for_a_step_of_rain: "pixels:rain",
-        the_page_keeps_its_drawing_for_a_step_of_checker: "pixels:checker",
-        the_page_keeps_its_drawing_for_a_step_of_embers: "pixels:embers",
-        the_page_keeps_its_drawing_for_a_step_of_mono: "pixels:mono",
-        the_page_keeps_its_drawing_for_a_step_of_ocean: "pixels:ocean",
-        the_page_keeps_its_drawing_for_a_step_of_meadow: "pixels:meadow",
-        the_page_keeps_its_drawing_for_a_step_of_dusk: "pixels:dusk",
-        the_page_keeps_its_drawing_for_a_step_of_blocks: "pixels:blocks",
-        the_page_keeps_its_drawing_for_a_step_of_bayer: "pixels:bayer",
-        the_page_keeps_its_drawing_for_a_step_of_grain: "pixels:grain",
-        the_page_keeps_its_drawing_for_a_step_of_grain_lagoon: "pixels:grain-lagoon",
+        the_page_keeps_its_drawing_for_a_step_of_ember: "gradient:ember",
+        the_page_keeps_its_drawing_for_a_step_of_ink: "gradient:ink",
+        the_page_keeps_its_drawing_for_a_step_of_contour: "gradient:contour",
+        the_page_keeps_its_drawing_for_a_step_of_dither: "gradient:dither",
     }
 
     fn a_step_of(backdrop: &str) {
         let mut app = TestApp::new();
         app.background_executor().allow_parking();
         let host = hosted(&mut app);
-        let source = pixels(backdrop);
+        crate::ui::use_blank_shader();
+        let source = backdrop_page(backdrop);
         let mut window = app.open_window(move |_, cx| Tab {
             page: cx.new(|cx| PageView::in_plugin(&host, &source, cx).in_card()),
             layer: cx.new(|_| BackdropLayer::default()),

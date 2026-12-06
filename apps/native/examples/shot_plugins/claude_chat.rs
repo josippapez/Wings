@@ -2639,42 +2639,21 @@ esac"##,
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }
-    // Pixel drift, the chat's background setting, in a tab drawn as the workspace draws one (`ShotTab`): behind the long
-    // session (and its other patterns, `long-pixels-<pattern>`), the same tab over the plain ground for what the backdrop
-    // adds (`long-tab`, drawn with `long-pixels`), and behind a new chat, which goes without its glow. Each is saved, and measured from scratch with `SHOT_FRAMES`; then
-    // `SHOT_FRAMES=<n>` draws n steps of the backdrop and prints the median ms of a draw and how many times the page
-    // rendered in them, which should be none.
+    // The shader backdrops (`gradients.rs`), the chat's background setting, in a tab drawn as the workspace draws one
+    // (`ShotTab`): each look behind the long session (`long-<look>`, saved as `claude-chat-long-<look>-<width>.png`), the same
+    // tab over the plain ground for what the backdrop adds (`long-tab`), and one behind a new chat, which goes without its
+    // glow (`new-ember`). Each is saved, and measured from scratch with `SHOT_FRAMES`; then `SHOT_FRAMES=<n>` draws n steps
+    // of the backdrop and prints the median ms of a draw and how many times the page rendered in them, which should be
+    // none. The scenes' group, `long-shader` or `new-shader`, is what `--scene` picks.
     let long = opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]);
     let long_args = json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() });
-    // The gradients (`gradients.rs`), drawn by their Metal shader as a surface: each preset behind the long session
-    // (`long-gradient`, one shape after another), and one behind a new chat (`new-gradient`).
     let tab_scenes = [
-        ("long-pixels", "long-pixels", Some("pixels"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-rain", "long-pixels", Some("pixels:rain"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-checker", "long-pixels", Some("pixels:checker"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-embers", "long-pixels", Some("pixels:embers"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-mono", "long-pixels-more", Some("pixels:mono"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-ocean", "long-pixels-more", Some("pixels:ocean"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-meadow", "long-pixels-more", Some("pixels:meadow"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-dusk", "long-pixels-more", Some("pixels:dusk"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-blocks", "long-pixels-more", Some("pixels:blocks"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-bayer", "long-pixels-more", Some("pixels:bayer"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-grain", "long-pixels-more", Some("pixels:grain"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-pixels-grain-lagoon", "long-pixels-more", Some("pixels:grain-lagoon"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient", "long-gradient", Some("gradient:halo"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-pensive", "long-gradient", Some("gradient:pensive"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-mint", "long-gradient", Some("gradient:mint"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-interstella", "long-gradient", Some("gradient:interstella"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-nighty-night", "long-gradient", Some("gradient:nighty-night"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-topo", "long-gradient", Some("gradient:topo"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-flow", "long-gradient", Some("gradient:flow"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-grid", "long-gradient", Some("gradient:grid"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-dots", "long-gradient", Some("gradient:dots"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-silk", "long-gradient", Some("gradient:silk"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-gradient-cells", "long-gradient", Some("gradient:cells"), long.clone(), Some(&long_args), "Step 99 passes"),
-        ("long-tab", "long-pixels", None, long, Some(&long_args), "Step 99 passes"),
-        ("new-pixels", "new-pixels", Some("pixels"), opened(vec![init.clone()]), None, "What should Claude do?"),
-        ("new-gradient", "new-gradient", Some("gradient:pensive"), opened(vec![init.clone()]), None, "What should Claude do?"),
+        ("long-ember", "long-shader", Some("gradient:ember"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-ink", "long-shader", Some("gradient:ink"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-contour", "long-shader", Some("gradient:contour"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-dither", "long-shader", Some("gradient:dither"), long.clone(), Some(&long_args), "Step 99 passes"),
+        ("long-tab", "long-shader", None, long, Some(&long_args), "Step 99 passes"),
+        ("new-ember", "new-shader", Some("gradient:ember"), opened(vec![init.clone()]), None, "What should Claude do?"),
     ];
     let tab_scenes: Vec<_> = tab_scenes.into_iter().filter(|scene| only.as_deref().is_none_or(|only| only.split(',').any(|one| one == scene.1))).collect();
     // A host whose background setting is each one the scenes ask for.

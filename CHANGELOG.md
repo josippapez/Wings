@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.186 · 2026-12-06
+
+- **New chat backgrounds**: four shader backgrounds replace the pixel patterns and the old gradients. Ember haze is a warm glow in two corners, Ink current is slow smoke, Contour drift is hairline contour lines with a wandering light, and Dither dusk is a big-pixel dither. Muted text keeps 4.5:1 contrast on every one, in Light and Dark. A page that names an old background gets Dither dusk for a pixel pattern and Ember haze for a gradient.
+- **Claude chat 0.90.0**: the background setting lists Plain and the four new looks, and Ember haze is the default. A saved pixel pattern turns into Dither dusk, and a saved gradient into Ember haze.
+- **Claude chat 0.89.0**: a finished chat no longer shows as working in the sidebar, and every Live card has the same header.
+
 ## 0.2.185 · 2026-12-06
 
 - **Side panes slide in and out**: a pane beside the chat slides in and fades, and the chat eases over instead of jumping. Menus, pop-up menus and hover cards fade out too, and the sidebar's plugin list rises in. Cards that leave a plugin's list fade and fold away. Reduce motion keeps only the fades.

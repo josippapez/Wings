@@ -8,7 +8,7 @@ impl PageView {
         self.menu.is_some() || self.listing.get()
     }
 
-    /// The backdrop the page asks for behind it (`backdrop: "pixels"` or `"gradient:<preset>"` on its `Page`) and its
+    /// The backdrop the page asks for behind it (`backdrop: "gradient:<preset>"` on its `Page`) and its
     /// palette, when a card holds it. The page leaves its ground to the card then, which draws the backdrop where the
     /// window has one (`ui::backdrop_slot`), else its own plain ground.
     pub fn backdrop(&self) -> Option<(tree::Backdrop, theme::Palette)> {
