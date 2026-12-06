@@ -249,7 +249,7 @@ fn agent_row(task: &str, agent: &Agent) -> Node {
         Stand::Running => spinner(),
         Stand::Done => text("✓").prop("tone", "success"),
         Stand::Failed => text("✗").prop("tone", "danger"),
-        Stand::Queued => muted("·"),
+        Stand::Queued => muted("○"),
     };
     let name = if agent.label.is_empty() { format!("Agent {}", agent.index + 1) } else { agent.label.clone() };
     let mut used = Vec::new();

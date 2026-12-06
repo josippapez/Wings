@@ -305,6 +305,29 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
 }
 
 #[test]
+fn a_waiting_summary_after_the_turn_ended_does_not_report_working() {
+    use crate::session::Item;
+    let told = Rc::new(RefCell::new(Value::Null));
+    let kept = told.clone();
+    host::testing::answer(move |method, params| {
+        if method == "setAgent" {
+            *kept.borrow_mut() = params["agent"].clone();
+        }
+        Ok(Value::Null)
+    });
+    running(false);
+    with(|c| {
+        c.session.working = false;
+        c.session.items = vec![Item::Text("Checking the other session".into())];
+        c.session.naming.heard(&json!({ "type": "system", "subtype": "post_turn_summary", "status_category": "waiting", "status_detail": "Working", "needs_action": "" }));
+    });
+    super::report_agent();
+    wings_plugin::task::block_on(async {});
+    assert_ne!(told.borrow()["state"], json!("working"));
+    with(|c| c.session.items.clear());
+}
+
+#[test]
 fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wings_says_so() {
     use super::take_agent_message;
     let calls = Rc::new(RefCell::new(Vec::new()));

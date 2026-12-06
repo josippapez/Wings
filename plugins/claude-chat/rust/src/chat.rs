@@ -1135,6 +1135,9 @@ pub(crate) fn report_agent() {
                 let ended = if c.session.items.is_empty() || host::focused() { "idle" } else { "done" };
                 match c.session.naming.summary.as_ref().and_then(|summary| summary.state()) {
                     Some(("done", line)) => (ended, line),
+                    // A `waiting` summary outlives the turn (it stays until the next message): with no turn and nothing in
+                    // the background running, as the view shows, it isn't `working`.
+                    Some(("working", line)) if crate::live_stack::busy(c) == 0 => (ended, line),
                     Some(said) => said,
                     None => (ended, None),
                 }

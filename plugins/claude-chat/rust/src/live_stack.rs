@@ -96,7 +96,11 @@ pub fn subtitle(c: &Chat) -> String {
 /// The stack.
 pub fn body(c: &Chat) -> Vec<Node> {
     // The tool calls come first, in the order they began and staying there as they end (`live_tools`); the things come after.
-    let background = (background(c) > 0).then(|| crate::tasks_view::section(c)).flatten().map(|tasks| card().prop("variant", "plain").key("live-background").child(tasks));
+    let background = (background(c) > 0).then(|| crate::tasks_view::listed(c)).flatten().map(|(said, rows)| {
+        let head = thing_head(&wings_plugin::ui::icons::SQUARE_TERMINAL, "muted", "Background tasks", &said, Pane::Session).key("live-head-background");
+        let rows = view::inset(stack().prop("gap", "s").prop("grow", true).children(rows)).key("live-rows-background");
+        card().prop("variant", "plain").key("live-background").child(stack().prop("gap", "s").child(head).child(rows))
+    });
     crate::live_tools::cards(c).into_iter().chain(order(c).into_iter().map(|pane| card_of(c, pane))).chain(background).collect()
 }
 
@@ -121,15 +125,8 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
             ("changes", "Changes", &pane::DIFF, format!("{} · +{} −{}", plural(turn.files.len(), "file"), turn.added, turn.removed), None)
         }
     };
-    let lead = icon(24, 2.0, icon_paths).prop("size", 14);
-    let lead = if let Some(tone) = tone.filter(|_| !folded(c, pane)) { lead.prop("tone", tone) } else { lead.prop("tone", "muted") };
-    // A list row the app lays out: the title at the left, the summary and a chevron at the row's end.
-    let end = row().prop("gap", "s").prop("align", "center").child(muted(summary).prop("size", "small")).child(icon(24, 2.0, &wings_plugin::ui::icons::CHEVRON_RIGHT).prop("size", 12).prop("tone", "muted"));
-    let head = entry(Entry { lead: Some(lead), title: text(title).prop("weight", "strong").prop("size", "small"), detail: None, trailing: Some(end) })
-        .on("onClick", move |_| pane::show(pane))
-        .prop("label", format!("Show {}", title.to_lowercase()))
-        .prop("title", format!("Open {} in full", title.to_lowercase()))
-        .key(format!("live-head-{key}"));
+    let tone = tone.filter(|_| !folded(c, pane)).unwrap_or("muted");
+    let head = thing_head(icon_paths, tone, title, &summary, pane).key(format!("live-head-{key}"));
     let rows = if folded(c, pane) && pane != Pane::Changes { Vec::new() } else { rows_of(c, pane) };
     let mut inside = stack().prop("gap", "s").child(head);
     if !rows.is_empty() {
@@ -139,19 +136,29 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
     card().prop("variant", if pane == Pane::Blocked && !folded(c, pane) { "raised" } else { "plain" }).key(format!("live-{key}")).child(inside)
 }
 
+/// A card's header, as the tool cards' is: its icon in a sunk tile, its name, and its summary and a chevron at the end. The whole
+/// line is a button that opens the card's pane.
+fn thing_head(icon_paths: &[&str], tone: &str, title: &str, summary: &str, pane: Pane) -> Node {
+    let line = row()
+        .prop("gap", "m")
+        .prop("align", "center")
+        .prop("grow", true)
+        .child(crate::live_tools::tile(icon(24, 2.0, icon_paths).prop("size", 13).prop("tone", tone)))
+        .child(text(title).prop("weight", "strong").prop("size", "small").prop("truncate", true).prop("grow", true))
+        .child(muted(summary).prop("size", "small"))
+        .child(icon(24, 2.0, &wings_plugin::ui::icons::CHEVRON_RIGHT).prop("size", 12).prop("tone", "muted"));
+    wings_plugin::ui::list_button([line], move || pane::show(pane))
+        .prop("label", format!("Show {}", title.to_lowercase()))
+        .prop("title", format!("Open {} in full", title.to_lowercase()))
+}
+
 /// Claude's browser: the page it is on, its address, and Watch, which docks the tab. The header opens the same pane.
 fn browser_card(c: &Chat, id: u32) -> Node {
     let look = crate::browsing::looked(c);
     let title = look.as_ref().map(|look| look.title.clone()).or_else(|| c.opened.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())).unwrap_or_default();
     let pane = Pane::Tab(id);
     let summary = if c.session.working { "browsing" } else { "open" };
-    let lead = icon(24, 2.0, &crate::browsing::GLOBE).prop("size", 14).prop("tone", "muted");
-    let end = row().prop("gap", "s").prop("align", "center").child(muted(summary).prop("size", "small")).child(icon(24, 2.0, &wings_plugin::ui::icons::CHEVRON_RIGHT).prop("size", 12).prop("tone", "muted"));
-    let head = entry(Entry { lead: Some(lead), title: text("Claude's browser").prop("weight", "strong").prop("size", "small"), detail: None, trailing: Some(end) })
-        .on("onClick", move |_| pane::show(pane))
-        .prop("label", "Show claude's browser")
-        .prop("title", "Open Claude's browser in full")
-        .key(format!("live-head-browser-{id}"));
+    let head = thing_head(&crate::browsing::GLOBE, "muted", "Claude's browser", summary, pane).key(format!("live-head-browser-{id}"));
     let words = stack()
         .prop("gap", "none")
         .prop("grow", true)

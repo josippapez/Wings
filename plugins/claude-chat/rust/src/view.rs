@@ -2267,13 +2267,11 @@ pub(crate) fn opens_in_sidebar(line: Node, c: &Chat, id: &str) -> Node {
     }
 }
 
-/// How long a call ran, as "0.4 s", "4.2 s", "21 s", "1 m 12 s", "1 h 4 m".
+/// How long a call ran, as "0.4s", "4.2s", "21s", "1m 12s", "1h 4m": the counting time's own form, so a call keeps its look as it ends.
 pub(crate) fn ran_for(ms: u64) -> String {
     match ms {
-        0..10_000 => format!("{:.1} s", ms as f64 / 1000.0),
-        10_000..60_000 => format!("{} s", ms / 1000),
-        60_000..3_600_000 => format!("{} m {} s", ms / 60_000, ms % 60_000 / 1000),
-        _ => format!("{} h {} m", ms / 3_600_000, ms % 3_600_000 / 60_000),
+        0..10_000 => format!("{:.1}s", ms as f64 / 1000.0),
+        _ => took(ms),
     }
 }
 

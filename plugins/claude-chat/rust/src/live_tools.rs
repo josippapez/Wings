@@ -73,7 +73,7 @@ fn head(look: &Look, tone: &str, shimmer: bool, end: Node) -> Node {
 
 /// The kind's icon in a small sunk tile, 22 points, as the design's cards have it. Needs Wings 0.2.185; an older one draws the icon
 /// alone in a 22 point box.
-fn tile(mark: Node) -> Node {
+pub(crate) fn tile(mark: Node) -> Node {
     stack().prop("tile", "icon").child(mark)
 }
 
@@ -92,7 +92,7 @@ fn writing_card(writing: &crate::session::Writing) -> Node {
     let guess = Tool { id: String::new(), name: writing.tool.clone(), summary: writing.path.clone().unwrap_or_default(), output: None, detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() };
     let look = pictures::look(&guess, "").unwrap_or_else(|| Look { kind: pictures::Kind::Other, name: writing.tool.clone(), past: writing.tool.clone(), target: String::new(), sub: String::new(), outcome: Outcome::Pending });
     let end = muted("writing the call").prop("size", "small").prop("shimmer", true);
-    card().prop("variant", "plain").key("live-tool-writing").child(head(&look, "muted", true, end))
+    card().prop("variant", "plain").key("live-tool-writing").child(view::inset(head(&look, "muted", true, end).prop("grow", true)))
 }
 
 fn card_of(c: &Chat, tool: &Tool, look: &Look) -> Node {
@@ -108,12 +108,13 @@ fn card_of(c: &Chat, tool: &Tool, look: &Look) -> Node {
             (true, Some(ran)) => Some(format!("{} · {ran}", said.split(" · ").next().unwrap_or_default())).filter(|_| !said.is_empty()).or(Some(ran)),
             (_, ran) => ran,
         };
-        row().prop("gap", "s").prop("align", "center").child(ended(bad)).maybe(words.map(|words| muted(words).prop("size", "small").prop("mono", true).prop("tone", if bad { "danger" } else { "muted" })))
+        row().prop("gap", "s").prop("align", "center").child(ended(bad)).maybe(words.map(|words| muted(words).prop("size", "small").prop("tone", if bad { "danger" } else { "muted" })))
     };
     let body = if running { pictures::running_body(look, tool) } else { pictures::card_body(look, tool) };
     let mut inside = stack().prop("gap", "m").child(head(look, if bad { "danger" } else { "muted" }, false, end));
     if !body.is_empty() {
         inside = inside.child(stack().prop("gap", "s").children(body).key(format!("live-tool-body-{}", tool.id)));
     }
-    card().prop("variant", "plain").key(format!("live-tool-{}", tool.id)).child(inside)
+    // In a list button's inset, as the cards after the calls have it under their header button, so every card's icon is at one x.
+    card().prop("variant", "plain").key(format!("live-tool-{}", tool.id)).child(view::inset(inside.prop("grow", true)))
 }

@@ -663,11 +663,11 @@ fn an_opened_call_says_how_long_it_ran() {
     let unknown = shown(None);
     assert!(!unknown.contains("\"ran\""), "{unknown}");
     let known = shown(Some(4_200));
-    assert!(known.contains("\"ran\"") && known.contains("4.2 s"), "{known}");
+    assert!(known.contains("\"ran\"") && known.contains("4.2s"), "{known}");
     // The row's own head says the time too, so the order is read from the `ran` field of the fold.
     assert!(known.find("600000") < known.find("\"ran\"") && known.find("\"ran\"") < known.find("\"code\":\"hi\""), "after the timeout, before the output: {known}");
     chat::with(|c| c.session.ran.clear());
-    assert_eq!([0, 4_200, 21_900, 72_000, 3_840_000].map(ran_for), ["0.0 s", "4.2 s", "21 s", "1 m 12 s", "1 h 4 m"]);
+    assert_eq!([0, 4_200, 21_900, 72_000, 3_840_000].map(ran_for), ["0.0s", "4.2s", "21s", "1m 12s", "1h 4m"]);
 }
 
 /// A call with nothing to fold (its input fits its line, it printed nothing yet) is a row you click all the same, and
@@ -1504,7 +1504,7 @@ mod panes {
     use crate::{pane::{self, Pane}, session::{Progress, Todo}};
 
     fn find<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
-        if matches!(node["type"].as_str(), Some("Button" | "ListRow")) && node["props"]["label"] == label {
+        if matches!(node["type"].as_str(), Some("Button" | "ListRow" | "ListButton")) && node["props"]["label"] == label {
             return Some(node);
         }
         node["children"].as_array()?.iter().find_map(|child| find(child, label))

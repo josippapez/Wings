@@ -19,13 +19,19 @@ const DONE_LISTED: usize = 5;
 /// The side panel's group of tasks: each running one, then the newest that ended with how long they ran. A subagent that
 /// ended is in the Subagents group, so it isn't listed twice. None when there is nothing to show.
 pub fn section(c: &Chat) -> Option<Node> {
+    let (said, rows) = listed(c)?;
+    Some(crate::view::fold(c, "tasks", format!("Background tasks · {said}"), rows))
+}
+
+/// How the tasks stand ("2 running · 1 done") and their rows: the running ones as a tree, then the newest that ended.
+pub fn listed(c: &Chat) -> Option<(String, Vec<Node>)> {
     let running: Vec<&Task> = c.session.tasks.iter().filter(|task| task.ended.is_none()).collect();
     let done: Vec<&Task> = c.session.tasks.iter().rev().filter(|task| task.ended.is_some() && task.kind != "local_agent").take(DONE_LISTED).collect();
     if running.is_empty() && done.is_empty() {
         return None;
     }
     let failed = done.iter().filter(|task| task.ended.as_deref() == Some("failed")).count();
-    let mut parts = vec![String::from("Background tasks")];
+    let mut parts = Vec::new();
     let busy = running.iter().filter(|task| task.active()).count();
     if busy > 0 {
         parts.push(format!("{busy} running"));
@@ -36,10 +42,9 @@ pub fn section(c: &Chat) -> Option<Node> {
     if failed > 0 {
         parts.push(format!("{failed} failed"));
     }
-    let title = parts.join(" · ");
     // A workflow's phases and agents, and what a subagent started, are under it.
     let tree = crate::workflow::tree(&c.session, &running, &task_row);
-    Some(crate::view::fold(c, "tasks", title, tree.into_iter().chain(done.into_iter().map(done_row))))
+    Some((parts.join(" · "), tree.into_iter().chain(done.into_iter().map(done_row)).collect()))
 }
 
 /// One task that ended: how it ended, its name and how long it ran, with its output on a click when Claude Code keeps it.
@@ -170,6 +175,8 @@ mod tests {
             assert!(!live(c).contains("Background tasks") && crate::live_stack::count(c) == 0, "{}", live(c));
             c.session.tasks.push(task("b", None));
             assert!(live(c).contains("build b") && crate::live_stack::count(c) == 1, "{}", live(c));
+            // Its header is the other cards' one, a button that opens the pane listing them in full.
+            assert!(live(c).contains("\"label\":\"Show background tasks\"") && live(c).contains("\"tile\":\"icon\""), "{}", live(c));
             c.session.tasks.clear();
         });
     }
