@@ -4038,6 +4038,89 @@ fn dragging_a_docked_columns_edge_resizes_it_live_and_tells_the_page_once() {
     until(&app, &mut window, "heard 2, width 420.");
 }
 
+/// A long chat (120 messages with buttons) beside a docked, resizable column, as Claude chat draws its pane.
+fn long_chat_with_dock() -> String {
+    fake::page("page", move |_| {
+        let turns: Vec<Value> = (0..120usize)
+            .map(|turn| {
+                let id = 1000 + turn * 10;
+                json!({ "id": id, "type": "Card", "props": {}, "children": [
+                    text(id + 1, id + 2, format!("Turn {turn}: refactor the API client")),
+                    text(id + 3, id + 4, "The client now retries once on a dropped connection and reads the token from the keychain. ".repeat(4)),
+                    { "id": id + 5, "type": "Button", "props": { "onClick": format!("{}:onClick", id + 5) }, "children": [text_node(id + 6, "Copy")] },
+                ] })
+            })
+            .collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+            "props": { "defaultSize": 420, "side": "end", "dock": true, "collapseBelow": 900, "minSize": 280,
+                "minRest": 480, "resetSize": 420, "onResize": "1:resize", "insetColumn": 700, "insetLeast": 650 }, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [
+                { "id": 3, "type": "Scroll", "props": {}, "children": [{ "id": 4, "type": "Stack", "props": { "gap": "l" }, "children": turns }] }] },
+            { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": [text(7, 8, "Side".into())] }] }] })
+    })
+}
+
+/// Dragging the docked column's edge beside a conversation that keeps its centred column (`insetColumn`, as Claude chat's
+/// does) draws the page once for a step, with the conversation's left padding already for the new width: the padding came
+/// from the width the split was measured at in the frame before, so each step drew the page again, a frame behind the column.
+#[test]
+fn a_step_of_the_docked_columns_drag_draws_a_chat_that_keeps_its_column_once() {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let host = hosted(&mut app);
+    let source = long_chat_with_dock();
+    let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(1400.0), px(700.0)));
+    let mut window = app.open_window_with_options(
+        gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+        |_, cx| DockTab(gpui::AppContext::new(cx, |cx| PageView::in_plugin(&host, &source, cx))),
+    );
+    let page = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.clone().read(cx).renders());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !window.read(|tab, cx| tab.0.read(cx).text().contains("Side")) {
+        assert!(Instant::now() < deadline, "the page never drew");
+        app.run_until_parked();
+        window.draw();
+        thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..4 {
+        app.run_until_parked();
+        window.draw();
+    }
+    let mut x = 1400.0 - 420.0 - 4.0;
+    window.simulate_mouse_down(point(px(x), px(300.0)), MouseButton::Left);
+    app.run_until_parked();
+    window.draw();
+    let (mut steps, mut catching_up, mut drawn) = (0, 0, Duration::ZERO);
+    let first = page(&window);
+    for _ in 0..30 {
+        x -= 2.0;
+        window.simulate_event(gpui::MouseMoveEvent {
+            position: point(px(x), px(300.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        app.run_until_parked();
+        let begun = Instant::now();
+        window.draw();
+        drawn += begun.elapsed();
+        steps += 1;
+        // Nothing moved since: a page that draws now is catching up with the step it just drew.
+        let before = page(&window);
+        app.run_until_parked();
+        window.draw();
+        catching_up += page(&window) - before;
+    }
+    eprintln!(
+        "[measure] long chat docked drag: {steps} steps, {:.2} ms a step, the page drew {} times, {catching_up} of them after a step",
+        drawn.as_secs_f64() * 1000.0 / steps as f64,
+        page(&window) - first
+    );
+    assert_eq!(window.read(|tab, cx| tab.0.read(cx).split_set(1)), Some(480.0), "the column follows the pointer");
+    assert_eq!(catching_up, 0, "the page drew again {catching_up} times after a step of the drag");
+    assert_eq!(page(&window) - first, steps, "a step of the drag draws the page once");
+    window.simulate_mouse_up(point(px(x), px(300.0)), MouseButton::Left);
+}
+
 /// A page under a sheet that has a search in its header, until the sheet's `onClose` takes it away.
 fn sheet() -> String {
     let (mut closed, mut query) = (0, String::new());
@@ -4115,6 +4198,39 @@ fn a_prompt_rails_hover_shows_a_card_and_a_click_picks_the_prompt() {
     // Away from the rail, the card goes.
     window.simulate_mouse_move(point(px(400.0), px(200.0)));
     settle(&app, &mut window, |view| view.rail_card(2).is_none());
+}
+
+/// A docked pane (200 wide) beside a centred column 300 wide that has a prompt rail at its left.
+fn docked_rail_page() -> String {
+    fake::page("page", |_| {
+        let marks: Vec<Value> = (0..4).map(|n| json!({ "title": format!("Prompt {n}"), "preview": format!("Reply {n}") })).collect();
+        let props = json!({ "defaultSize": 200, "side": "end", "dock": true, "collapseBelow": 300, "insetColumn": 300, "insetLeast": 200 });
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split", "props": props, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [
+                { "id": 3, "type": "Stack", "props": { "fill": true }, "children": [
+                    { "id": 20, "type": "PromptRail", "props": { "beside": 300, "marks": marks, "current": 1 } },
+                    { "id": 9, "type": "Stack", "props": { "maxWidth": 300 }, "children": [text(4, 5, "Column".into())] }] }] },
+            { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": [text(7, 8, "Side".into())] }] }] })
+    })
+}
+
+/// The rail beside a docked pane shows wherever the column's left has room for it, whatever the pane takes at the right: at 800
+/// the rail needs 92 points left of the column and has 250, though the page less the pane is not 300 + 184 wide.
+#[test]
+fn a_prompt_rail_shows_beside_a_docked_pane_where_the_columns_left_has_room() {
+    let drawn = |width: f32| {
+        let (app, mut window) = open_at(&docked_rail_page(), width);
+        settle(&app, &mut window, shows("Column"));
+        for _ in 0..6 {
+            app.run_until_parked();
+            window.draw();
+        }
+        window.read(|view, _| view.rail_bounds(20))
+    };
+    let at = drawn(800.0).expect("the rail is drawn at 800 with the pane open");
+    // Left of the column (at 250), 92 points from it.
+    assert_eq!(f32::from(at.origin.x), 250.0 - 92.0);
+    assert!(drawn(400.0).is_none(), "the rail is drawn where the column's left has no room");
 }
 
 /// A page of an issue key that shows a card of the issue on hover, over a line elsewhere.
@@ -5934,4 +6050,286 @@ fn show_source_opens_the_code_under_a_diagram() {
     assert_eq!(window.read(|view, _| view.diagram_shown(1)), Some("picture and source"));
     assert!(window.update(|view, _, cx| view.press_diagram_source(cx)));
     settle(&app, &mut window, |view| view.diagram_shown(1) == Some("picture"));
+}
+
+/// What opens and closes in a page moves for a moment and then draws nothing: a docked pane slides in from its edge and
+/// out again, and the children of a stack with `exit: "fade"` ease to their heights and leave as ghosts (`page::view::split_slide`,
+/// `page::view::stack_motion`). The page sits in a cached piece, as in the workspace, so its renders are its own.
+mod motion {
+    use super::*;
+
+    /// A page that shows its pane when it has heard an odd number of events.
+    fn pane_page() -> String {
+        counting(|heard| {
+            let end = if heard % 2 == 1 { vec![text(7, 8, "Side".into())] } else { Vec::new() };
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+                "props": { "defaultSize": 240, "side": "end", "dock": true }, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, format!("Main {heard}"))] },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+        })
+    }
+
+    /// A stack whose children rise and fade out: Alpha, Bravo and Charlie of one, two and one lines. After the first event Bravo
+    /// is gone, after the second Alpha has three lines.
+    fn cards_page() -> String {
+        counting(|heard| {
+            let card = |id: usize, lines: usize, word: &str| {
+                let children: Vec<Value> = (0..lines).map(|n| text(id + 1 + 2 * n, id + 2 + 2 * n, format!("{word} {n}"))).collect();
+                json!({ "id": id, "type": "Stack", "props": { "gap": "none" }, "children": children })
+            };
+            let mut cards = vec![card(100, if heard >= 2 { 3 } else { 1 }, "Alpha")];
+            if heard == 0 {
+                cards.push(card(200, 2, "Bravo"));
+            }
+            cards.push(card(300, 1, "Charlie"));
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+                text(5, 6, format!("heard {heard}")),
+                { "id": 1, "type": "Stack", "props": { "enter": "rise", "exit": "fade", "gap": "s" }, "children": cards }] })
+        })
+    }
+
+    fn open_cached(source: String, waits_for: &str) -> (TestApp, TestAppWindow<DockTab>) {
+        let mut app = TestApp::new();
+        app.background_executor().allow_parking();
+        let host = hosted(&mut app);
+        let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(900.0), px(400.0)));
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| DockTab(gpui::AppContext::new(cx, |cx| PageView::in_plugin(&host, &source, cx))),
+        );
+        wait(&app, &mut window, |view| view.text().contains(waits_for));
+        for _ in 0..3 {
+            pass(&app, &mut window, 400);
+        }
+        (app, window)
+    }
+
+    fn wait(app: &TestApp, window: &mut TestAppWindow<DockTab>, done: impl Fn(&PageView) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.run_until_parked();
+            window.draw();
+            if window.read(|tab, cx| done(tab.0.read(cx))) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the page never showed it");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The page hears an event, and the tree it answers with is drawn.
+    fn tell(app: &TestApp, window: &mut TestAppWindow<DockTab>, shows: &str) {
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        wait(app, window, |view| view.text().contains(shows));
+    }
+
+    /// `ms` pass, and the frame that comes after.
+    fn pass(app: &TestApp, window: &mut TestAppWindow<DockTab>, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    fn renders(window: &TestAppWindow<DockTab>) -> usize {
+        window.read(|tab, cx| tab.0.read(cx).renders())
+    }
+
+    /// Draws no more once what moves is over.
+    fn stops(app: &TestApp, window: &mut TestAppWindow<DockTab>) {
+        for _ in 0..3 {
+            pass(app, window, 100);
+        }
+        let done = renders(window);
+        for _ in 0..5 {
+            pass(app, window, 100);
+        }
+        assert_eq!(renders(window), done, "the page draws on after it is over");
+    }
+
+    fn column_width() -> Option<f32> {
+        crate::ui::spot_at("page-split-dock-1").map(|bounds| f32::from(bounds.size.width))
+    }
+
+    #[test]
+    fn a_docked_pane_slides_in_and_out_and_the_page_stops_drawing_when_it_is_over() {
+        let (app, mut window) = open_cached(pane_page(), "Main 0");
+        stops(&app, &mut window);
+        assert_eq!(column_width(), None, "a closed pane has no column");
+
+        crate::ui::forget_spots();
+        tell(&app, &mut window, "Main 1");
+        assert!(column_width().expect("the column comes") < 30.0, "it starts shut: {:?}", column_width());
+        let told = renders(&window);
+        pass(&app, &mut window, 100);
+        let partway = column_width().unwrap();
+        assert!(partway > 30.0 && partway < 238.0, "it is on its way: {partway}");
+        assert!(renders(&window) > told, "it asks for its frames");
+        for _ in 0..8 {
+            pass(&app, &mut window, 60);
+        }
+        assert!(column_width().unwrap() >= 238.0, "it ends the width it is");
+        stops(&app, &mut window);
+
+        crate::ui::forget_spots();
+        tell(&app, &mut window, "Main 2");
+        assert!(column_width().expect("what closes is still drawn") >= 238.0, "it starts where it was");
+        pass(&app, &mut window, 100);
+        let partway = column_width().expect("still on its way out");
+        assert!(partway > 0.0 && partway < 238.0, "it is on its way out: {partway}");
+        for _ in 0..8 {
+            pass(&app, &mut window, 60);
+        }
+        crate::ui::forget_spots();
+        pass(&app, &mut window, 60);
+        assert_eq!(column_width(), None, "it is gone once it has gone");
+        stops(&app, &mut window);
+    }
+
+    #[test]
+    fn under_reduce_motion_a_docked_pane_takes_its_width_at_once() {
+        let (mut app, mut window) = open_cached(pane_page(), "Main 0");
+        app.update(|cx| cx.set_reduce_motion(true));
+        crate::ui::forget_spots();
+        tell(&app, &mut window, "Main 1");
+        assert!(column_width().expect("the column comes") >= 238.0, "no slide: {:?}", column_width());
+        stops(&app, &mut window);
+    }
+
+    #[test]
+    fn a_child_that_leaves_a_stack_lingers_as_a_ghost_while_its_height_eases_to_nothing_and_then_goes() {
+        let (app, mut window) = open_cached(cards_page(), "heard 0");
+        let now = || app.background_executor().now();
+        let heights = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.read(cx).stack_heights(1, now()));
+        let ghosts = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.read(cx).stack_ghosts(1));
+        let measured = heights(&window);
+        assert_eq!(measured.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [100, 200, 300], "each child's height is measured");
+        let bravo = measured[1].1;
+        assert!(bravo > 20.0 && bravo > measured[0].1 + 5.0, "two lines are taller than one: {measured:?}");
+        stops(&app, &mut window);
+
+        tell(&app, &mut window, "heard 1");
+        assert_eq!(ghosts(&window), 1, "it stays");
+        pass(&app, &mut window, 80);
+        let partway = heights(&window).iter().find(|(id, _)| *id == 200).map(|(_, height)| *height).expect("its height is kept while it goes");
+        assert_eq!(ghosts(&window), 1, "it is still there");
+        assert!(partway < bravo - 1.0, "it is on its way to nothing: {partway} of {bravo}");
+        for _ in 0..6 {
+            pass(&app, &mut window, 60);
+        }
+        assert_eq!(ghosts(&window), 0, "and then it goes");
+        assert!(heights(&window).iter().all(|(id, _)| *id != 200));
+        stops(&app, &mut window);
+    }
+
+    #[test]
+    fn a_child_whose_height_changes_eases_to_it_and_the_page_stops_drawing_after() {
+        let (app, mut window) = open_cached(cards_page(), "heard 0");
+        let now = || app.background_executor().now();
+        let alpha = |window: &TestAppWindow<DockTab>| window.read(|tab, cx| tab.0.read(cx).stack_heights(1, now())).iter().find(|(id, _)| *id == 100).map(|(_, height)| *height).unwrap();
+        tell(&app, &mut window, "heard 1");
+        for _ in 0..8 {
+            pass(&app, &mut window, 60);
+        }
+        stops(&app, &mut window);
+        let one_line = alpha(&window);
+        tell(&app, &mut window, "heard 2");
+        // Drawn once at the old height, which holds while it is measured, then it moves.
+        assert!((alpha(&window) - one_line).abs() < 1.0, "it starts where it was: {} from {one_line}", alpha(&window));
+        pass(&app, &mut window, 20);
+        let partway = alpha(&window);
+        for _ in 0..8 {
+            pass(&app, &mut window, 60);
+        }
+        let three_lines = alpha(&window);
+        assert!(three_lines > one_line + 15.0, "three lines are taller: {three_lines} from {one_line}");
+        assert!(partway > one_line && partway < three_lines, "it is on its way: {one_line} {partway} {three_lines}");
+        stops(&app, &mut window);
+    }
+
+    #[test]
+    fn under_reduce_motion_a_child_that_leaves_goes_at_once() {
+        let (mut app, mut window) = open_cached(cards_page(), "heard 0");
+        app.update(|cx| cx.set_reduce_motion(true));
+        tell(&app, &mut window, "heard 1");
+        assert_eq!(window.read(|tab, cx| tab.0.read(cx).stack_ghosts(1)), 0);
+        stops(&app, &mut window);
+    }
+
+    /// `ms` pass in an uncached window, and the frame that comes after.
+    fn pass_view(app: &TestApp, window: &mut View, ms: u64) {
+        app.advance_clock(Duration::from_millis(ms));
+        app.run_until_parked();
+        window.update(|_, window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        app.run_until_parked();
+        window.draw();
+    }
+
+    /// What closes goes the way a popover does: it stays a moment, fading, out of the pointer's reach, and then it goes.
+    fn leaves(app: &TestApp, window: &mut View, name: &str) {
+        let (opacity, _) = crate::ui::motion::noted(&format!("popup:{name}")).expect("it is drawn on its way out");
+        assert!(opacity > 0.9, "it starts as it was: {opacity}");
+        pass_view(app, window, 50);
+        let (opacity, _) = crate::ui::motion::noted(&format!("popup:{name}")).expect("still drawn");
+        assert!(opacity > 0.05 && opacity < 0.9, "it is fading: {opacity}");
+        pass_view(app, window, 300);
+        crate::ui::motion::forget_noted();
+        pass_view(app, window, 50);
+        assert_eq!(crate::ui::motion::noted(&format!("popup:{name}")), None, "it is gone once it has gone");
+    }
+
+    #[test]
+    fn a_page_menu_fades_out_when_it_closes() {
+        let (app, mut window) = open(row_menu());
+        settle(&app, &mut window, shows("picked nothing"));
+        window.draw();
+        let trigger = crate::ui::spot_at("page-menu:More").expect("the menu's button is drawn");
+        click(&mut window, center(trigger));
+        settle(&app, &mut window, PageView::menu_open);
+        pass_view(&app, &mut window, 300);
+        key(&mut window, "escape");
+        settle(&app, &mut window, |view| !view.menu_open());
+        leaves(&app, &mut window, "menu");
+    }
+
+    #[test]
+    fn a_popup_menu_the_page_leaves_out_fades_out_where_it_was() {
+        let mut heard = false;
+        let source = fake::page("page", move |event| {
+            heard |= event.is_some_and(|(handler, _)| handler == "3:onClose");
+            let menu = json!({ "id": 3, "type": "PopupMenu", "props": { "x": 100, "y": 100, "onClose": "3:onClose" }, "children": [
+                { "id": 4, "type": "Button", "props": { "onClick": "4:onCopy" }, "children": [text_node(5, "Copy link")] }] });
+            let mut children = vec![text(1, 2, format!("Closed {heard}."))];
+            if !heard {
+                children.push(menu);
+            }
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": children })
+        });
+        let (app, mut window) = open(source);
+        settle(&app, &mut window, shows("Copy link"));
+        pass_view(&app, &mut window, 300);
+        key(&mut window, "escape");
+        settle(&app, &mut window, shows("Closed true."));
+        leaves(&app, &mut window, "popup-menu");
+    }
+
+    #[test]
+    fn a_hover_card_fades_out_when_the_pointer_leaves() {
+        let (app, mut window) = open(hover_card_page());
+        settle(&app, &mut window, shows("Elsewhere"));
+        window.simulate_mouse_move(point(px(10.0), px(8.0)));
+        settle(&app, &mut window, |view| view.hover_card_waiting(1));
+        app.advance_clock(crate::page::view::hover_card_view::OPEN_DELAY);
+        settle(&app, &mut window, |view| view.hover_card_shown(1));
+        pass_view(&app, &mut window, 300);
+        assert!(crate::ui::motion::noted("popup:hover-card").is_some_and(|(opacity, _)| opacity > 0.99), "it came in");
+        window.simulate_mouse_move(point(px(400.0), px(280.0)));
+        settle(&app, &mut window, |view| !view.hover_card_shown(1));
+        leaves(&app, &mut window, "hover-card");
+    }
 }

@@ -25,7 +25,7 @@ pub struct Report {
 }
 
 /// Why a download didn't start: the page had already started one by itself, or as many as a document may.
-pub const BLOCKED: &str = "The page tried to download more files by itself. Click its link to download it.";
+pub const BLOCKED: &str = "The page tried to download more files by itself. Click on the page, then start the download again.";
 
 /// The most bytes of a file's name, which macOS allows.
 const NAME_MOST: usize = 255;
@@ -97,26 +97,38 @@ const MOST_PER_DOCUMENT: u32 = 10;
 
 /// What downloads a view's document may start: one it starts by itself (no click or key of yours led to it), as Chrome
 /// lets the first through and asks before more, and at most `MOST_PER_DOCUMENT` in all. The one by itself is the view's,
-/// not each document's, so a page that loads itself again doesn't get another: a download you start gives it one again.
+/// not each document's, so a page that loads itself again doesn't get another: a download you start, or a click or key
+/// of yours in the view since its last one by itself, gives it one again, as in Chrome (an export that builds its file
+/// for longer than a click's moment lasts is by itself, and you click it again).
 #[derive(Debug, Default)]
 pub struct Gate {
     document: u64,
     automatic: u32,
     all: u32,
+    /// When the last download by itself went.
+    last_automatic: Option<std::time::Instant>,
 }
 
 impl Gate {
     /// Whether a download the view's document `document` (its count of new documents) starts may go, `user` when your
-    /// click or key started it.
-    pub fn allow(&mut self, document: u64, user: bool) -> bool {
+    /// click or key started it, `interaction` when your last click or key in the view came.
+    pub fn allow(&mut self, document: u64, user: bool, interaction: Option<std::time::Instant>) -> bool {
         if self.document != document {
             *self = Self { document, all: 0, ..*self };
+        }
+        if let (Some(at), Some(last)) = (interaction, self.last_automatic)
+            && at > last
+        {
+            self.automatic = 0;
         }
         if self.all >= MOST_PER_DOCUMENT || (!user && self.automatic >= 1) {
             return false;
         }
         self.all += 1;
         self.automatic = if user { 0 } else { self.automatic + 1 };
+        if !user {
+            self.last_automatic = Some(std::time::Instant::now());
+        }
         true
     }
 }
@@ -162,6 +174,8 @@ mod registry {
         page: String,
         told_at: Option<Instant>,
         cancel: Option<Rc<dyn Fn()>>,
+        /// A window that only ever held this download (`window.open(zipUrl)`): its tab closes when the download is over.
+        close: bool,
     }
 
     /// The most downloads kept for `act`; the oldest that ended go first.
@@ -200,14 +214,18 @@ mod registry {
             })
         });
         if let Some((tell, report)) = told {
+            let over = report.state != "progress" && DOWNLOADS.with_borrow(|all| all.get(&id).is_some_and(|entry| entry.close));
             tell.tell(Heard::Download(report));
+            if over {
+                tell.tell(Heard::Closed);
+            }
         }
     }
 
     /// A download the view of `tell` starts from `url`, on the page at `page`, which the engine suggests naming
     /// `suggested`: its id and the path to write it to, which no file has, in ~/Downloads (made if it isn't there).
-    /// `cancel` stops it. None when there is no home folder to put it in.
-    pub fn begin(tell: &Tell, profile: &Profile, url: &str, page: &str, suggested: &str, cancel: Rc<dyn Fn()>) -> Option<(u64, PathBuf)> {
+    /// `cancel` stops it; `close` when the window it came in held nothing else, which closes once it is over. None when there is no home folder to put it in.
+    pub fn begin(tell: &Tell, profile: &Profile, url: &str, page: &str, suggested: &str, close: bool, cancel: Rc<dyn Fn()>) -> Option<(u64, PathBuf)> {
         let folder = folder()?;
         std::fs::create_dir_all(&folder).ok()?;
         let name = super::file_name(suggested, url);
@@ -225,7 +243,7 @@ mod registry {
             total: None,
             error: None,
         };
-        keep(id, Entry { profile: profile.clone(), tell: tell.clone(), report, page: page.to_owned(), told_at: None, cancel: Some(cancel) });
+        keep(id, Entry { profile: profile.clone(), tell: tell.clone(), report, page: page.to_owned(), told_at: None, cancel: Some(cancel), close });
         tell_now(id);
         Some((id, path))
     }
@@ -242,7 +260,8 @@ mod registry {
     }
 
     /// A download the page started that didn't go (`Gate`): the page hears it was blocked.
-    pub fn blocked(tell: &Tell, url: &str, suggested: &str) {
+    /// `close` when the window held nothing else, which closes too.
+    pub fn blocked(tell: &Tell, url: &str, suggested: &str, close: bool) {
         let report = Report {
             id: next_id(),
             url: url.to_owned(),
@@ -254,6 +273,9 @@ mod registry {
             error: Some(super::BLOCKED.into()),
         };
         tell.tell(Heard::Download(report));
+        if close {
+            tell.tell(Heard::Closed);
+        }
     }
 
     /// `received` bytes of `total` (none while unknown) are written.
@@ -468,14 +490,29 @@ mod tests {
     #[test]
     fn a_page_downloads_once_by_itself_and_never_spams_files() {
         let mut gate = Gate::default();
-        assert!(gate.allow(1, false), "the first one it starts by itself");
-        assert!(!gate.allow(1, false), "not a second");
-        assert!(!gate.allow(2, false), "nor in a document the page loaded itself");
-        assert!(gate.allow(2, true), "one you clicked");
-        assert!(gate.allow(2, false), "which gives it one by itself again");
-        assert!(!gate.allow(3, false));
+        assert!(gate.allow(1, false, None), "the first one it starts by itself");
+        assert!(!gate.allow(1, false, None), "not a second");
+        assert!(!gate.allow(2, false, None), "nor in a document the page loaded itself");
+        assert!(gate.allow(2, true, None), "one you clicked");
+        assert!(gate.allow(2, false, None), "which gives it one by itself again");
+        assert!(!gate.allow(3, false, None));
         let mut gate = Gate::default();
-        let clicked = (0..30).filter(|_| gate.allow(7, true)).count();
+        let clicked = (0..30).filter(|_| gate.allow(7, true, None)).count();
         assert_eq!(clicked, MOST_PER_DOCUMENT as usize, "clicked or not, a document has a most");
+    }
+
+    /// An export that builds its zip for longer than a click's moment lasts starts it by itself: a click of yours on the page
+    /// since the last one by itself lets the next through, as in Chrome, where it was refused for good until a download
+    /// of yours.
+    #[test]
+    fn a_click_since_the_last_download_by_itself_gives_the_page_another() {
+        let mut gate = Gate::default();
+        assert!(gate.allow(1, false, None), "the first export");
+        let before = std::time::Instant::now();
+        assert!(!gate.allow(1, false, Some(before.checked_sub(std::time::Duration::from_secs(60)).unwrap())), "a click before it gives nothing");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let clicked = std::time::Instant::now();
+        assert!(gate.allow(1, false, Some(clicked)), "the second export, after you clicked Export again");
+        assert!(!gate.allow(1, false, Some(clicked)), "the same click doesn't give a third");
     }
 }

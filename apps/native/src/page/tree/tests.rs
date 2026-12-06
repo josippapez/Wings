@@ -362,6 +362,20 @@ fn a_stack_with_quote_set_is_a_quote_and_a_plain_one_is_not() {
     assert!(!quote(json!({"quote":"yes"})));
 }
 
+/// A Live card's icon sits in a tile the box draws; a prop it doesn't know leaves the stack plain.
+#[test]
+fn a_stack_with_a_tile_is_one_and_an_unknown_tile_is_not() {
+    let tile = |props: serde_json::Value| match parse_one(json!({"id":1,"type":"Stack","props":props,"children":[]})) {
+        Node::Stack(stack) => stack.tile,
+        _ => panic!("a stack"),
+    };
+    assert_eq!(tile(json!({"tile":"icon"})), Some(Tile::Icon));
+    assert_eq!(tile(json!({"tile":"success"})), Some(Tile::Success));
+    assert_eq!(tile(json!({"tile":"danger"})), Some(Tile::Danger));
+    assert_eq!(tile(json!({"tile":"big"})), None);
+    assert_eq!(tile(json!({})), None);
+}
+
 /// A plugin's settings page grouped its rows in a plain card, with no hairlines between them as Wings' own have.
 #[test]
 fn a_card_of_rows_says_so_and_a_plain_or_raised_one_does_not() {
@@ -1918,4 +1932,24 @@ fn a_web_view_with_a_refused_partition_loads_nothing() {
         })
         .collect();
     assert_eq!(loads, [(false, 0), (true, 0), (true, 1)]);
+}
+
+/// A split button's halves say which side they keep rounded; anything else is a whole button.
+#[test]
+fn a_buttons_join_names_its_half_of_a_split_button() {
+    let parsed = tree(json!([
+        {"id":1,"type":"Button","props":{"join":"start","label":"Allow"}},
+        {"id":2,"type":"Button","props":{"join":"end","label":"More"}},
+        {"id":3,"type":"Button","props":{"join":"middle","label":"Deny"}}
+    ]))
+    .unwrap();
+    let joins: Vec<Option<Join>> = parsed
+        .children
+        .iter()
+        .map(|node| match node {
+            Node::Button(button) => button.join,
+            other => panic!("not a button: {other:?}"),
+        })
+        .collect();
+    assert_eq!(joins, [Some(Join::Start), Some(Join::End), None]);
 }

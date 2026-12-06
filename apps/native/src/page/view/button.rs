@@ -82,6 +82,8 @@ impl PageView {
                 button.size,
             )
             .when(button.round, |el| el.rounded_full())
+            .when(button.join == Some(tree::Join::Start), |el| el.rounded_r(px(0.0)))
+            .when(button.join == Some(tree::Join::End), |el| el.rounded_l(px(0.0)))
         };
         // A `showOnHover` button in a card is drawn clear until the pointer comes onto the card, or it has the keyboard.
         let hidden = match (button.show_on_hover, self.drawing_card.get()) {

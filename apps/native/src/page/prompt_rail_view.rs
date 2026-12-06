@@ -195,7 +195,11 @@ impl PageView {
         };
         // Over the page, against the left of its centred column: only the ticks take the pointer, so the page under the
         // rest scrolls and clicks as before. It shows once the page is known to leave it room.
-        let wide = column + 2.0 * (BESIDE_WIDTH + BESIDE_GAP);
+        // The column is centred in the room this page has (`room`), or sits at its left edge when it narrows to it; a docked pane
+        // sets the page in from the left (`dock_pad`), and that padding is room for the rail too: only what is left of the
+        // column counts, not the pane at its right.
+        let pad = self.dock_pad.get();
+        let left = ((room - column) / 2.0).max(0.0);
         let entity = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -226,8 +230,8 @@ impl PageView {
             .flex()
             .justify_center()
             .child(measure)
-            .when(room >= wide, |el| {
-                el.child(div().h_full().w(px(wide)).flex().child(rail_view.w(px(BESIDE_WIDTH)).flex_none()))
+            .when(room > 0.0 && left + pad >= BESIDE_WIDTH + BESIDE_GAP, |el| {
+                el.child(div().absolute().top_0().bottom_0().left(px(left - BESIDE_WIDTH - BESIDE_GAP)).w(px(BESIDE_WIDTH)).flex().child(rail_view.w(px(BESIDE_WIDTH)).flex_none()))
             })
             .into_any_element()
     }

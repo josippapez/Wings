@@ -201,7 +201,7 @@ fn a_pin_saves_the_whole_list_and_it_comes_back_after_a_restart() {
     let (settings, _) = saved::read_all(&file).unwrap();
     assert_eq!(settings.dock_pins.as_deref(), Some(&["issues", "disk", "sched", "usage"].map(String::from)[..]));
 
-    // A Wings opened again keeps them, and a pinned plugin with no status isn't drawn.
+    // A Wings opened again keeps them, and a pinned plugin with no status still shows, to open its page.
     let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.state = Some(file.clone()));
     until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
     window.update(|w, window, cx| w.set_preview_views(true, window, cx));
@@ -212,7 +212,7 @@ fn a_pin_saves_the_whole_list_and_it_comes_back_after_a_restart() {
     redraw(&mut window);
     assert!(spot("dock-chip:usage").is_some());
     assert!(spot("dock-chip:pulls").is_none(), "pulls is unpinned");
-    assert!(spot("dock-chip:issues").is_none(), "issues is pinned but has nothing to show");
+    assert!(spot("dock-chip:issues").is_some(), "issues is pinned, with nothing to say yet");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -221,8 +221,10 @@ fn the_list_has_the_plugins_for_every_project_and_the_ones_for_this_one_with_a_p
     let (_data, app, mut window) = world(|_| {});
     fill(&app, &mut window);
     assert_eq!(spot("dock-row:usage"), None, "closed");
+    crate::ui::motion::forget_noted();
     click(&mut window, "dock-toggle");
     redraw(&mut window);
+    assert!(crate::ui::motion::noted("disclosure:plugins").is_some_and(|(opacity, offset)| opacity < 0.1 && offset > 7.0), "it rises in");
     let y = |id: &str| spot(&format!("dock-row:{id}")).unwrap_or_else(|| panic!("{id} isn't listed")).top().as_f32();
     // All projects first, then This project, each in the order the plugins run.
     assert!(y("disk") < y("sched") && y("sched") < y("usage") && y("usage") < y("issues") && y("issues") < y("pulls"));
@@ -239,7 +241,14 @@ fn the_list_has_the_plugins_for_every_project_and_the_ones_for_this_one_with_a_p
         let tab = w.shown.plugin_tabs.iter().find(|candidate| candidate.id == tab).unwrap();
         assert_eq!((tab.plugin.as_str(), tab.view.as_str()), ("usage", "board"));
     });
+    // The list rises in as it opens and fades out where it is as it closes, and is gone once that is over.
+    crate::ui::motion::forget_noted();
     click(&mut window, "dock-toggle");
+    redraw(&mut window);
+    assert!(spot("dock-row:usage").is_some(), "on its way out");
+    assert!(crate::ui::motion::noted("disclosure:plugins").is_some_and(|(opacity, _)| opacity > 0.9), "it starts as it was");
+    app.advance_clock(crate::ui::motion::POPUP_IN * 3);
+    app.run_until_parked();
     redraw(&mut window);
     assert_eq!(spot("dock-row:usage"), None, "closed again");
 }
@@ -511,4 +520,23 @@ fn a_cards_time_counts_in_seconds_then_minutes_then_hours() {
     assert_eq!(since_text(0, 184_000), "3m 4s");
     assert_eq!(since_text(0, 3_900_000), "1h 5m");
     assert_eq!(since_text(10_000, 0), "0s");
+}
+
+/// A plugin that never sends a status (Cyclops, Sprint board) is still in the Plugins list to open and pin, but isn't on
+/// the line until you pin it.
+#[test]
+fn a_plugin_without_a_status_is_listed_and_can_be_pinned() {
+    let (_data, app, mut window) = world(|_| {});
+    say(&mut window, "disk", None, status("8 GB free", "success"));
+    until_held(&app, &mut window, "disk", None, true);
+    settle(&app, &mut window);
+    redraw(&mut window);
+    assert!(spot("dock-chip:disk").is_some());
+    assert_eq!(spot("dock-chip:usage"), None, "not pinned until you pin it");
+    click(&mut window, "dock-toggle");
+    redraw(&mut window);
+    assert!(spot("dock-row:usage").is_some(), "listed without a status");
+    click(&mut window, "dock-pin:usage");
+    redraw(&mut window);
+    assert!(spot("dock-chip:usage").is_some(), "pinned");
 }

@@ -38,7 +38,7 @@ struct Popover {
 
 /// A view's popovers, which are drawn from what they show rather than from state of their own, by name.
 #[derive(Default)]
-pub(super) struct Popovers {
+pub(crate) struct Popovers {
     /// Counts the view's renders, so a popover knows whether it was drawn in the last one.
     render: u64,
     count: Cell<u64>,
@@ -48,14 +48,14 @@ pub(super) struct Popovers {
 
 impl Popovers {
     /// A new render of the view begins.
-    pub(super) fn render(&mut self) {
+    pub(crate) fn render(&mut self) {
         self.render += 1;
     }
 
     /// Whether the popover `key` is drawn, and in which phase: while `open`, and for its exit after it closes. One whose
     /// parent wasn't drawn as it closed just goes. Inside a layer on its way out, it goes out with the layer. `slot`
     /// finds these popovers in the view, to end the exit.
-    pub(super) fn phase<V: 'static>(
+    pub(crate) fn phase<V: 'static>(
         &self,
         key: impl Into<SharedString>,
         open: bool,

@@ -186,6 +186,11 @@ impl Transition {
         self.to
     }
 
+    /// When it began.
+    pub fn started(&self) -> Instant {
+        self.start
+    }
+
     /// It has reached its target by `now`.
     pub fn done(&self, now: Instant) -> bool {
         self.progress(now) >= 1.0
@@ -479,6 +484,20 @@ pub fn tween_zoom<E: IntoElement + 'static>(
     }
 }
 
+/// A `tween` whose start its owner keeps (`None`: it settled, so it asks for no frames), as `arrive`'s: the owner's
+/// transition runs on while the page draws again, and an element that starts a new move keeps its id and what is under it.
+pub fn tween_from<E: IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    started: Option<Instant>,
+    duration: Duration,
+    animate: impl FnOnce(E, f32, bool) -> E + 'static,
+) -> Tween<E> {
+    let mut moving = tween(element, id, if started.is_some() { duration } else { Duration::ZERO }, animate);
+    moving.start = started;
+    moving
+}
+
 type Animate<E> = Box<dyn FnOnce(E, f32, bool) -> (E, Option<f32>)>;
 
 pub struct Tween<E> {
@@ -757,6 +776,7 @@ pub fn popup<E: Styled + IntoElement + 'static>(
                 Phase::In => enter_frame(t, reduced),
                 Phase::Out(_) => exit_frame(t, reduced),
             };
+            note(|| format!("popup:{name}"), frame.opacity, frame.offset);
             (
                 slide(popup.opacity(frame.opacity), from, frame.offset),
                 frame.scale,
@@ -768,7 +788,7 @@ pub fn popup<E: Styled + IntoElement + 'static>(
 
 /// `element` as it is in `phase`: on its way out it is drawn but out of the pointer's reach, so a click or a hover
 /// goes to what is under it, as though it had already gone.
-fn inert_out(phase: Phase, element: impl IntoElement) -> AnyElement {
+pub fn inert_out(phase: Phase, element: impl IntoElement) -> AnyElement {
     match phase {
         Phase::In => element.into_any_element(),
         Phase::Out(_) => Inert(element.into_any_element()).into_any_element(),

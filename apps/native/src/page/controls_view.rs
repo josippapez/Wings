@@ -650,7 +650,9 @@ impl PageView {
         }))
         .on_click(cx.listener(move |view, _, _, cx| view.toggle_menu(id, cx)));
         let measure = Self::measure_menu(id, cx);
-        let menu = open.then(|| {
+        // Closed, its menu fades out where it was (`motion::popup`'s exit) instead of vanishing.
+        let phase = self.popovers.phase(format!("page-select-{id}"), open, |this: &mut Self| &mut this.popovers, cx);
+        let menu = phase.map(|phase| ui::motion::with_phase(phase, || {
             let (bounds, window_height) = self.select_bounds.get(&id).copied().unwrap_or_default();
             // As wide as the select, and no narrower than the desktop's 144px. A quiet select is only as wide as its
             // choice, so its menu fits its longest option instead: a chat's "Opus 5.5 · Extra high" under "Opus 5.5 ·
@@ -779,7 +781,7 @@ impl PageView {
             let list = ui::motion::popup("popover", ui::motion::From::Above, ui::motion::POPUP_IN, list);
             // Beside the select as it's laid out in this frame, which is the popup's parent.
             popup_on_parent(list).priority(0).layer()
-        });
+        }));
         div()
             .relative()
             .when(!select.quiet, |el| el.w_full())
@@ -1027,7 +1029,8 @@ impl PageView {
                     view.menu_recovery.open(&view.menu_focus, window, cx);
                 }
             }));
-        let popup = (self.menu == Some(id)).then(|| {
+        let phase = self.popovers.phase(format!("page-menu-{id}"), self.menu == Some(id), |this: &mut Self| &mut this.popovers, cx);
+        let popup = phase.map(|phase| ui::motion::with_phase(phase, || {
             let (bounds, window_height) = self.select_bounds.get(&id).copied().unwrap_or_default();
             // About as tall as `ui::menu_item_text`'s 28pt rows and the box's padding: a menu with no room under its
             // button is tried over it first and rises into place, as a chat's Remote Control menu at the foot of the
@@ -1122,7 +1125,7 @@ impl PageView {
             );
             let open = if upward { ui::dropup_menu } else { ui::dropdown_menu };
             open(bounds, menu.end, list)
-        });
+        }));
         div()
             .relative()
             .flex_none()

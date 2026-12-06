@@ -130,6 +130,20 @@ impl PageView {
     /// press outside send `onClose`. It is drawn only while the page sends it, so the menu has no state of its own
     /// besides the keyboard (`render` gives it that).
     pub(super) fn popup_menu(&self, menu: &tree::PopupMenu, cx: &mut Context<Self>) -> AnyElement {
+        // Kept, so the menu can be drawn once more on its way out when the page leaves it out.
+        self.popup_menu_last.replace(Some(menu.clone()));
+        self.popovers.phase(format!("page-popup-menu-{}", menu.id), true, |this: &mut Self| &mut this.popovers, cx);
+        self.popup_menu_body(menu, cx)
+    }
+
+    /// The menu the page left out, fading out where it was while its exit lasts.
+    pub(super) fn popup_menu_exit(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.popup_menu_last.borrow().clone()?;
+        let phase = self.popovers.phase(format!("page-popup-menu-{}", menu.id), false, |this: &mut Self| &mut this.popovers, cx)?;
+        Some(ui::motion::with_phase(phase, || self.popup_menu_body(&menu, cx)))
+    }
+
+    fn popup_menu_body(&self, menu: &tree::PopupMenu, cx: &mut Context<Self>) -> AnyElement {
         let id = menu.id;
         let items = menu.items.iter().enumerate().filter_map(|(at, node)| {
             let Node::Button(item) = node else {
@@ -223,6 +237,7 @@ impl PageView {
                 }
             }),
         );
+        let list = ui::motion::popup("popup-menu", ui::motion::From::Corner, ui::motion::POPUP_IN, list);
         div()
             .child(popup_at(point(px(menu.x), px(menu.y)), list).layer())
             .into_any_element()

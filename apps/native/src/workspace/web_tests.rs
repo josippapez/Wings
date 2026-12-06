@@ -697,6 +697,8 @@ fn a_window_a_page_opens_is_the_view_its_engine_made_which_the_page_takes_with_w
     assert!(opener.popups() && opener.downloads(), "its node hears windows and downloads");
 
     let popup = open_popup(&opener, &did, "https://login.example/authorize");
+    // A window opened at a file starts its download before the page has made its tab: it hears downloads already.
+    assert!(popup.downloads(), "a window whose opener's page hears downloads downloads from the start");
     // It loads before the page has a node for it.
     popup.tell(Heard::State(State { url: "https://login.example/authorize?client=1".into(), loading: true, ..State::default() }));
     until(&app, &mut window, "the page never heard of the window", |_| {
@@ -726,7 +728,7 @@ fn a_window_a_page_opens_is_the_view_its_engine_made_which_the_page_takes_with_w
     // A file Wings can't mark as from the web (here: gone before it was marked) doesn't count as downloaded: macOS wouldn't
     // check it before it opens.
     let profile = crate::web::Profile::of("browser", "browser-scope", &std::env::temp_dir().join("wings-web-tests-storage"));
-    let (id, _) = crate::web::downloads::begin(&opener, &profile, "https://app.example/tool.dmg", "https://app.example/", "tool.dmg", std::rc::Rc::new(|| {})).expect("a download");
+    let (id, _) = crate::web::downloads::begin(&opener, &profile, "https://app.example/tool.dmg", "https://app.example/", "tool.dmg", false, std::rc::Rc::new(|| {})).expect("a download");
     crate::web::downloads::finished(id, Some(std::env::temp_dir().join("wings-web-tests-gone").join("tool.dmg")));
     let key = format!("download{id}");
     until(&app, &mut window, "an unmarked download was never reported", |_| data.saved("browser", "browser-scope", &key).is_some_and(|heard| heard["state"] != "progress"));

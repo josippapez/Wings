@@ -45,9 +45,10 @@ impl PageView {
         let group = stack.hover_group.then(|| SharedString::from(format!("page-{}-hover-{}", cx.entity_id(), stack.id)));
         let outer = group.clone().map(|group| self.hover_group.replace(Some((stack.id, group))));
         let element = finding(stack, || {
-            Self::stack_box(stack).map(|el| match stack.enter {
-                true => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
-                false => el.children(self.items(&stack.children, cx)),
+            Self::stack_box(stack).map(|el| match (stack.exit, stack.enter) {
+                (true, _) => el.children(self.easing_children(stack, cx)),
+                (false, true) => el.children(stack.children.iter().map(|child| self.rising(child, cx))),
+                (false, false) => el.children(self.items(&stack.children, cx)),
             })
         });
         LINKED.with(|cell| cell.set(before));
@@ -85,6 +86,15 @@ impl PageView {
             // A quote's bar: a 3pt border in the muted tone, with the text set in from it.
             .when(stack.quote, |el| {
                 el.border_l(px(3.0)).border_color(rgba(theme::palette().muted_foreground << 8 | 0x66)).pl(px(10.0))
+            })
+            // A tile: a small box an icon sits centred in.
+            .when_some(stack.tile, |el, tile| {
+                let el = el.flex_none().items_center().justify_center();
+                match tile {
+                    tree::Tile::Icon => ui::material::sunk(el.w(px(22.0)).h(px(22.0)).rounded(px(6.0))),
+                    tree::Tile::Success => el.w(px(15.0)).h(px(15.0)).rounded_full().bg(rgba(theme::done() << 8 | 0x29)),
+                    tree::Tile::Danger => el.w(px(15.0)).h(px(15.0)).rounded_full().bg(rgba(theme::danger() << 8 | 0x29)),
+                }
             })
             // A list button's 1pt border and its padding, so it starts where the list buttons beside it do.
             .when(stack.inset, |el| {
@@ -168,6 +178,11 @@ impl PageView {
         let Some(id) = node.id() else {
             return element.into_any_element();
         };
+        self.rise_element(id, element)
+    }
+
+    /// `element`, the child `id`'s, rising in the first time one of that id is drawn.
+    pub(super) fn rise_element(&self, id: u64, element: gpui::Div) -> AnyElement {
         crate::ui::motion::tween(element, ElementId::NamedInteger("page-rise".into(), id), crate::ui::motion::RISE, |el, t, reduced| {
             let (opacity, below) = crate::ui::motion::rise_frame(t, reduced);
             el.opacity(opacity).relative().top(px(below))

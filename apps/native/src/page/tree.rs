@@ -279,6 +279,14 @@ pub struct Toolbar {
     pub actions: Vec<Node>,
 }
 
+/// What a `Stack` with `tile` is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tile {
+    Icon,
+    Success,
+    Danger,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stack {
     pub id: u64,
@@ -293,6 +301,9 @@ pub struct Stack {
     pub max_width: Option<f32>,
     /// `enter: "rise"`: a child that wasn't there before fades in and rises into place, as a chat's new message does.
     pub enter: bool,
+    /// `exit: "fade"`: a child that leaves fades out while its height eases to nothing, a child that arrives grows into its
+    /// room, and one whose height changes eases to the new one, so the others glide instead of jumping.
+    pub exit: bool,
     /// `markdown: true`: what it holds was written as Markdown, and a copy of it is.
     pub markdown: bool,
     /// `links: true`: every `Text` in it finds Wings' links, as one with `links: true` does.
@@ -318,6 +329,9 @@ pub struct Stack {
     /// `quote: true`: a bar down its left edge and what it holds set in from it, as a Markdown quote is drawn. The bar is
     /// part of the box, so it runs the quote's whole height and a selection never copies it.
     pub quote: bool,
+    /// `tile`: a small box for an icon, centred in it: `"icon"` is a 22 point sunk square with 6 point corners (a Live card's
+    /// kind), `"success"` and `"danger"` a 15 point circle tinted in that tone (a finished call's mark).
+    pub tile: Option<Tile>,
     /// `pt`: room above it in points, as a heading has in a column of Markdown.
     pub pt: Option<f32>,
     /// `floatBottom: true`: out of the flow, over the foot of its parent, centred, so a small control (a round "to the latest"
@@ -1042,6 +1056,8 @@ pub struct Button {
     pub wrap: bool,
     /// `round: true`: fully rounded, a circle at an icon size, as a chat's send button.
     pub round: bool,
+    /// `join: "start"` or `"end"`: the first or last half of a split button, square on the side it meets the other.
+    pub join: Option<Join>,
     /// What to send back to the page when it's clicked. A disabled button has none.
     pub on_click: Option<String>,
     pub on_key_down: Option<String>,
@@ -1053,6 +1069,13 @@ pub struct Button {
     /// keyboard, as a board card's actions.
     pub show_on_hover: bool,
     pub children: Vec<Node>,
+}
+
+/// Which half of a split button a `Button` is (`join`): the start keeps its rounded left corners, the end its right ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    Start,
+    End,
 }
 
 /// A `Button`'s `shortcut`, as `"cmd-shift-p"` writes it: Cmd or Ctrl and maybe Alt and Shift, with a letter, a digit, a
@@ -2310,6 +2333,7 @@ impl Walk {
                     .filter(|width| *width > 0.0)
                     .map(|width| width as f32),
                 enter: str_prop(&props, "enter") == Some("rise"),
+                exit: str_prop(&props, "exit") == Some("fade"),
                 markdown: on("markdown"),
                 links: on("links"),
                 hover_group: on("hoverGroup"),
@@ -2320,6 +2344,12 @@ impl Walk {
                 measure: None,
                 min_share: None,
                 quote: on("quote"),
+                tile: match str_prop(&props, "tile") {
+                    Some("icon") => Some(Tile::Icon),
+                    Some("success") => Some(Tile::Success),
+                    Some("danger") => Some(Tile::Danger),
+                    _ => None,
+                },
                 pt: number(&props, "pt").filter(|pt| *pt > 0.0).map(|pt| pt.min(200.0) as f32),
                 float_bottom: on("floatBottom"),
                 float_top: on("floatTop"),
@@ -2439,6 +2469,11 @@ impl Walk {
                 title: title(&props),
                 wrap: on("wrap"),
                 round: on("round"),
+                join: match str_prop(&props, "join") {
+                    Some("start") => Some(Join::Start),
+                    Some("end") => Some(Join::End),
+                    _ => None,
+                },
                 on_click: handler("onClick"),
                 on_key_down: handler("onKeyDown"),
                 shortcut: str_prop(&props, "shortcut").and_then(Shortcut::parse),
@@ -2796,6 +2831,7 @@ impl Walk {
                     title: title(&props),
                     wrap: false,
                     round: false,
+                    join: None,
                     on_click: handler("onClick"),
                     on_key_down: handler("onKeyDown"),
                     shortcut: str_prop(&props, "shortcut").and_then(Shortcut::parse),

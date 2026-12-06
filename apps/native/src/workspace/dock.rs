@@ -113,6 +113,9 @@ pub(super) struct Shown<'a> {
     pub(super) scoped: bool,
 }
 
+/// The status of a plugin that never sent one: listed and pinnable, with nothing beside its name and no card.
+static NO_STATUS: DockStatus = DockStatus { value: None, tone: None, detail: None, working: false, rows: Vec::new(), actions: Vec::new() };
+
 /// Where a click on the plugin's icon or row goes.
 enum Main {
     View(String),
@@ -173,6 +176,15 @@ impl Workspace {
                 }
             })
             .collect()
+    }
+
+    /// What the Plugins list and the pins hold: the plugins with a status, then every other running plugin with a page to
+    /// open, so a plugin that never sends a status (Cyclops, Sprint board) can still be pinned.
+    pub(super) fn dock_listed(&self) -> Vec<Shown<'_>> {
+        let mut listed = self.dock_shown();
+        let quiet: Vec<&Installed> = self.plugins.iter().filter(|installed| Self::dock_main(installed).is_some() && !listed.iter().any(|shown| shown.installed.id == installed.id)).collect();
+        listed.extend(quiet.into_iter().map(|installed| Shown { installed, status: &NO_STATUS, scoped: false }));
+        listed
     }
 
     /// The plugins that need you now, as name and what is wrong, for the title bar while the sidebar is hidden.
@@ -271,6 +283,8 @@ impl Workspace {
     /// The Plugins button: the list opens or closes.
     pub(super) fn toggle_dock_list(&mut self, cx: &mut Context<Self>) {
         self.plugin_ui.dock.open = !self.plugin_ui.dock.open;
+        // The list rises in as it opens and fades as it closes, as the sidebar's other disclosures do.
+        self.flip_disclosure("plugins", self.plugin_ui.dock.open, cx);
         self.notify_pieces(&[Piece::Sidebar], cx);
     }
 
@@ -371,14 +385,17 @@ impl Workspace {
         }
         let shown = self.dock_shown();
         let pins = self.dock_pin_ids(&shown);
+        let listed = self.dock_listed();
         let width = (self.side.width - 16.0).max(0.0);
         let chips: Vec<AnyElement> = pins
             .iter()
-            .filter_map(|pin| shown.iter().find(|shown| shown.installed.id == *pin))
+            .filter_map(|pin| listed.iter().find(|shown| shown.installed.id == *pin))
             .map(|shown| self.dock_chip(shown, cx))
             .collect();
         let card = self.plugin_ui.dock.card().and_then(|plugin| shown.iter().find(|shown| shown.installed.id == plugin)).map(|shown| self.dock_card(shown, width, cx));
         let open = self.plugin_ui.dock.open;
+        let now = cx.background_executor().now();
+        let list = self.disclosure_body("plugins", open, 0.0, false, now, || vec![self.dock_list(&listed, &pins, cx)]);
         let toggle = div()
             .id("dock-toggle")
             .role(Role::Button)
@@ -423,7 +440,7 @@ impl Workspace {
                 .pt(px(4.0))
                 .border_t_1()
                 .border_color(rgba(ui::HAIRLINE))
-                .children(open.then(|| self.dock_list(&shown, &pins, cx)))
+                .children(list)
                 .child(row)
                 .into_any_element(),
         )

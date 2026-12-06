@@ -24,7 +24,7 @@ mod crumbs;
 #[cfg(all(test, feature = "test-support"))]
 mod crumbs_tests;
 mod editor;
-mod exits;
+pub(crate) mod exits;
 mod toasts;
 #[cfg(all(test, feature = "test-support"))]
 mod finder_tests;

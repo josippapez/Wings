@@ -20,6 +20,13 @@ impl PageView {
         let keeps_column = split.dock && split.fixed_end && !split.float && inset_column.is_some() && !split.end.is_empty();
         let pinned = split.pinned;
         let tracks = inset_below.is_some() || keeps_column;
+        // The step this draw sets the column in by, worked out from the width the split was measured at and the column's width now:
+        // a drag of the edge moves it each step, and read back from the measure of the frame before, the page drew again each
+        // step to catch up, with the column a frame behind the pointer.
+        let rendered = inset_column.filter(|_| keeps_column).and_then(|column| match self.split_narrow.get(&id) {
+            Some(true) if !pinned => Some(0.0),
+            _ => self.split_widths.get(&id).map(|width| docked_pad(*width, pane, column, inset_least)),
+        });
         let measure = (collapse_below.is_some() || inset_below.is_some() || resizable || keeps_column).then(|| {
             let entity = cx.entity();
             let on_narrow = split.on_narrow.clone();
@@ -44,7 +51,11 @@ impl PageView {
                         let crossed = moved || (inset_below.is_some() && was.map(|(was, _)| was) != Some(inset));
                         // Only a split that sets its start in has a step to draw; any other, measured once per frame, drew its page
                         // again on every frame it was drawn.
-                        if crossed || (tracks && was.map(|(_, was)| was) != Some(by)) {
+                        let stale = match keeps_column {
+                            true => rendered != Some(by),
+                            false => tracks && was.map(|(_, was)| was) != Some(by),
+                        };
+                        if crossed || stale {
                             cx.notify();
                         }
                         if crossed {
@@ -84,29 +95,64 @@ impl PageView {
             return self.floating_split(split, container, cx);
         }
         if split.fixed_end && split.dock {
+            // The column opens and closes by sliding (`slide_split`); while it closes it holds what it held.
+            let slid = self.slide_split(id, drawn, &split.end, cx);
+            let showing = drawn || slid.leaving;
+            let end: &[Node] = if split.end.is_empty() { &slid.held } else { &split.end };
+            // Never while the edge is dragged: the width follows the pointer.
+            let moving = slid.started.is_some() && !self.split_dragging(id);
+            // The width the column has at rest, which a column that may take half the page at most keeps while it moves.
+            let width = self.split_size(split);
+            let width = match (resizable, self.split_widths.get(&id)) {
+                (false, Some(whole)) => width.min(whole * 0.5),
+                _ => width,
+            };
             // A column docked beside `start`: flush, full height, a hairline between (unless `hairline: false`), and what it
             // holds shares its height.
             // With `onResize` its inner edge is dragged: the width is the app's while it moves (`split_size`).
             let column = div()
                 .id(ElementId::NamedInteger("page-split-dock".into(), id))
                 .relative()
-                .w(px(self.split_size(split)))
+                .w(px(if moving { width * slid.share } else { width }))
                 .when(!resizable, |column| column.max_w(relative(0.5)))
                 .flex_none()
                 .min_h_0()
                 .flex()
                 .flex_col()
+                .when(moving, |column| column.opacity(slid.fade))
                 // A page whose column holds a card of its own (`hairline: false`) has no line between: beside the card's edge it
                 // read as a second border. Dragged, the edge still lights its own line.
                 .when(split.hairline, |column| column.border_l_1().border_color(rgba(ui::HAIRLINE)))
                 .children(ui::spot(move || format!("page-split-dock-{id}")))
-                .children(self.nodes(&split.end, cx))
-                .when(resizable, |column| column.child(self.split_edge(split, cx)));
-            // Padding on the left puts start's centred column where `docked_pad` worked out.
+                // The pane keeps its width as the column opens: it is wiped in from its right edge, not squeezed.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .flex()
+                        .justify_end()
+                        .when(moving, |clip| clip.overflow_hidden())
+                        .child(
+                            div()
+                                .h_full()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .map(|inner| if moving { inner.w(px(width)).flex_none() } else { inner.w_full() })
+                                .children(self.nodes(end, cx)),
+                        ),
+                )
+                .when(resizable && !slid.leaving, |column| column.child(self.split_edge(split, cx)));
+            // Padding on the left puts start's centred column where `docked_pad` worked out, eased in with the column.
             let keep = match self.split_inset.get(&id) {
-                Some((_, by)) if keeps_column && drawn && !split.end.is_empty() => *by,
+                Some((_, by)) if keeps_column && drawn && !split.end.is_empty() => rendered.unwrap_or(*by),
+                Some((_, by)) if slid.leaving && inset_column.is_some() => *by,
                 _ => 0.0,
-            };
+            } * if moving { slid.share } else { 1.0 };
+            let before = self.dock_pad.replace(keep);
+            let start = self.nodes(&split.start, cx);
+            self.dock_pad.set(before);
             return container
                 .child(
                     div()
@@ -117,9 +163,9 @@ impl PageView {
                         .flex_col()
                         .overflow_hidden()
                         .when(keep > 0.0, |main| main.pl(px(keep)))
-                        .children(self.nodes(&split.start, cx)),
+                        .children(start),
                 )
-                .when(drawn, |el| el.child(column))
+                .when(showing, |el| el.child(slid.frames(column, id)))
                 .into_any_element();
         }
         if split.fixed_end {
@@ -196,9 +242,13 @@ impl PageView {
     /// outside it send `onClose`.
     pub(super) fn floating_split(&self, split: &tree::Split, container: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let id = split.id;
+        // The pane fades in from its edge and out again (`slide_split`); closing, it holds what it held.
+        let slid = self.slide_split(id, !split.end.is_empty(), &split.end, cx);
+        let leaving = slid.leaving && split.end.is_empty();
+        let end: &[Node] = if leaving { &slid.held } else { &split.end };
         // Set in by the pane's width where the split has room, so nothing of the main pane goes under the pane.
         let inset = match self.split_inset.get(&id) {
-            Some((true, by)) if !split.end.is_empty() => *by,
+            Some((true, by)) if !end.is_empty() => *by * if slid.started.is_some() { slid.share } else { 1.0 },
             _ => 0.0,
         };
         let main = div()
@@ -210,7 +260,7 @@ impl PageView {
             .overflow_hidden()
             .when(inset > 0.0, |main| main.pr(px(inset)))
             .children(self.nodes(&split.start, cx));
-        if split.end.is_empty() {
+        if end.is_empty() {
             return container.child(main).into_any_element();
         }
         // A field of the start's under the pane, being typed in, draws its text under the pane, in place.
@@ -218,7 +268,7 @@ impl PageView {
         let container = container.child(ui::under(over.clone(), main));
         // A card that scrolls what it holds (`scroll: true`) shrinks to the pane, which then neither scrolls nor clips: its
         // clip cut off the card's foot and its shadow. Any other pane scrolls as a whole.
-        let card_scrolls = split.end.iter().any(|node| matches!(node, Node::Card(card) if card.scrolls));
+        let card_scrolls = end.iter().any(|node| matches!(node, Node::Card(card) if card.scrolls));
         let mut pane = div()
             .id(ElementId::NamedInteger("page-split-float".into(), id))
             .absolute()
@@ -236,7 +286,7 @@ impl PageView {
             .flex_col()
             .gap(px(8.0));
         let mut container = container;
-        if let Some(close) = split.on_close.clone() {
+        if let Some(close) = split.on_close.clone().filter(|_| !leaving) {
             let focus = self.sheet_focus.borrow_mut().entry(id).or_insert_with(|| cx.focus_handle()).clone();
             self.sheets_drawn.borrow_mut().push((id, focus.clone()));
             let on_press = close.clone();
@@ -268,7 +318,7 @@ impl PageView {
         // menus' lighter fill with their deep soft shadow, so the pane stands off the page as they do: on the page's own
         // colour only its light edge told it apart, which read as an outline.
         // Pills under the cards float on their own, each on its own opaque base, not on the cards' layer.
-        let (alone, backed): (Vec<Node>, Vec<Node>) = split.end.iter().cloned().partition(pills_only);
+        let (alone, backed): (Vec<Node>, Vec<Node>) = end.iter().cloned().partition(pills_only);
         let under = div()
             .map(|under| if card_scrolls { ui::material::floating(under) } else { ui::material::floating_within(under, super::node::FLOAT_PANE_PAD) })
             .id(ElementId::NamedInteger("page-split-float-under".into(), id))
@@ -281,7 +331,12 @@ impl PageView {
             .child(ui::bounds_into(over))
             .children(super::node::in_float_pane(|| self.nodes(&backed, cx)));
         // Over the page's terminals (`over_terminals`), as a sheet is: their layer draws over everything in the page.
-        container.child(self.over_terminals(pane.child(under).children(self.nodes(&alone, cx)).into_any_element())).into_any_element()
+        let moving = slid.started.is_some();
+        let pane = pane
+            .child(under)
+            .children(self.nodes(&alone, cx))
+            .when(moving, |pane| pane.opacity(slid.fade).right(px(-slid.offset())));
+        container.child(self.over_terminals(slid.frames_of(pane))).into_any_element()
     }
 }
 

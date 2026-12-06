@@ -420,6 +420,32 @@ pub fn may_navigate(url: &str, main_frame: bool) -> bool {
     !main_frame && matches!(scheme.as_deref(), Some("about" | "data" | "blob" | "webkit-extension" | "chrome-extension"))
 }
 
+/// Whether the address a view's document was committed at is none: a window a page opened that has shown no page of its
+/// own.
+pub fn blank_address(committed: &str) -> bool {
+    committed.is_empty() || committed == "about:blank"
+}
+
+/// What a view does with a link or a script's click that goes to `url` (`<a href download>`, `asks_download`) in the page itself
+/// (`main_frame`), where `hears` says its page hears downloads: a file the page made itself (`blob:`, `data:`) is
+/// downloaded though the page may not go to it, as it may go to a web address, since a download shows it nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Go,
+    Download,
+    Drop,
+}
+
+pub fn link(url: &str, main_frame: bool, hears: bool, asks_download: bool) -> Link {
+    let made_by_the_page = matches!(url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase()).as_deref(), Some("data" | "blob"));
+    match (may_navigate(url, main_frame), hears && asks_download) {
+        (true, true) => Link::Download,
+        (false, true) if made_by_the_page => Link::Download,
+        (true, false) => Link::Go,
+        (false, _) => Link::Drop,
+    }
+}
+
 /// Why cookies can't go into a kept store on this Mac, if they can't: only a store of the plugin's own may keep them, and
 /// WebKit has those from macOS 14 (`WKWebsiteDataStore(forIdentifier:)`). Before that the only kept store is the app's
 /// default one, which any web view in Wings could read, so an import or a kept cookie never goes there.
@@ -783,6 +809,28 @@ mod tests {
             assert_eq!(gate(&go, false, true, false), Ok(()), "{act:?} reads nothing of the page");
             assert_eq!(needs_click(&go), act != WebDownload::Cancel, "{act:?}");
         }
+    }
+
+    /// A script's `<a download href="blob:...">` click, which is how a page built in JavaScript (a zip of a project) hands
+    /// over its file, was dropped as a page going to an address it may not: WebKit then downloaded nothing.
+    /// `window.open(zipUrl)` left a tab loading for good: a window that never committed a page of its own is blank, and
+    /// closes when its download is over; one that showed a page stays.
+    #[test]
+    fn a_window_that_showed_no_page_is_blank() {
+        assert!(blank_address("") && blank_address("about:blank"));
+        assert!(!blank_address("https://a.com/report"));
+    }
+
+    #[test]
+    fn a_link_to_a_file_the_page_made_is_downloaded_not_dropped() {
+        for url in ["blob:https://claude.ai/3b1c", "data:application/zip;base64,UEsFBgAAAAAA", "https://a.com/x.zip"] {
+            assert_eq!(link(url, true, true, true), Link::Download, "{url}");
+        }
+        assert_eq!(link("blob:https://claude.ai/3b1c", true, true, false), Link::Drop, "a plain click on it is still no page to go to");
+        assert_eq!(link("blob:https://claude.ai/3b1c", true, false, true), Link::Drop, "a page that hears no downloads gets none");
+        assert_eq!(link("https://a.com/x.zip", true, false, true), Link::Go);
+        assert_eq!(link("file:///etc/passwd", true, true, true), Link::Drop, "never a file of this Mac, as a download either");
+        assert_eq!(link("slack://open", false, true, true), Link::Drop);
     }
 
     #[test]

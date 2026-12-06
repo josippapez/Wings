@@ -84,9 +84,12 @@ impl PageView {
                         .child(hover_cue::hover_cue_slot(format!("hover-cue-{id}"), waiting.started, OPEN_DELAY, fill, track)),
                 )
             });
-        if !shown || card.card.is_empty() {
+        // Closed, the card fades out where it was instead of vanishing.
+        let phase = self.popovers.phase(format!("page-hover-card-{id}"), shown && !card.card.is_empty(), |this: &mut Self| &mut this.popovers, cx);
+        let Some(phase) = phase else {
             return trigger.into_any_element();
-        }
+        };
+        let leaving = matches!(phase, crate::ui::motion::Phase::Out(_));
         let body = div()
             .w(px(card.width))
             .flex()
@@ -106,14 +109,24 @@ impl PageView {
                 inset: false,
             }])
             .children(self.items(&card.card, cx));
+        let body = crate::ui::motion::with_phase(phase, || {
+            crate::ui::motion::popup("hover-card", crate::ui::motion::From::Above, crate::ui::motion::POPUP_IN, body)
+        });
         let strip = div()
             .id(ElementId::NamedInteger("page-hover-card-card".into(), id))
-            .occlude()
             .pt(px(GAP))
-            .child(body)
-            .on_hover(cx.listener(move |view, over: &bool, window, cx| {
-                view.hover_card_over(id, true, false, *over, window, cx)
-            }));
+            .child(body);
+        // On its way out the card no longer holds the pointer: it left what it was for.
+        let strip = if leaving {
+            strip.into_any_element()
+        } else {
+            strip
+                .occlude()
+                .on_hover(cx.listener(move |view, over: &bool, window, cx| {
+                    view.hover_card_over(id, true, false, *over, window, cx)
+                }))
+                .into_any_element()
+        };
         // The strip's own top is the gap, so the pointer crosses no hole.
         trigger
             .child(popup(bounds, strip).side_offset(0.0).layer())

@@ -2,6 +2,17 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.185 · 2026-12-06
+
+- **Side panes slide in and out**: a pane beside the chat slides in and fades, and the chat eases over instead of jumping. Menus, pop-up menus and hover cards fade out too, and the sidebar's plugin list rises in. Cards that leave a plugin's list fade and fold away. Reduce motion keeps only the fades.
+- **Dragging a pane's edge does half the work**: the chat beside it draws once per step instead of twice.
+- **The prompt rail shows beside an open pane** whenever there is room left of the chat.
+- **Downloads work in more places**: a page can start another download after you click it, a link a page opens in a new window downloads, and in WebKit a page's own `blob:` and `data:` downloads save. A window that only held a download closes once it is done.
+- **Every plugin is in the sidebar's plugin list**, including ones with no status like Cyclops, and each can be pinned.
+- **Split buttons**: a plugin can join two buttons into one split button.
+- **Claude chat 0.88.0**: the Live pane has a card for each running workflow and background task, with their steps, and its cards keep their place, fade in and out, and look closer to the design. A running card shows only its time. Claude's browser opens the pane wide and keeps its own width. A permission card counts how long it has waited, and Allow and its menu are one split button. The Session panel setting is gone: session details are in the side pane.
+- **Browser 0.12.1**: Claude's browser in the chat has a downloads button and shows the list when a file downloads.
+
 ## 0.2.184 · 2026-12-06
 
 - **The chat stays put when a side pane opens**: opening session details, Changes, Live or another pane keeps the chat's left edge where it was and narrows the column instead. Only a window too narrow for both moves it. Resizing the window with no pane open no longer redraws the whole chat.

@@ -165,6 +165,9 @@ pub fn follow_mouse() {
             pressed_beside(event_ref, &window, &parent);
         }
         if matches!(event_ref.r#type(), NSEventType::LeftMouseDown | NSEventType::RightMouseDown) {
+            if in_page {
+                super::page::pressed(&window);
+            }
             let app = NSApplication::sharedApplication(mtm);
             let key = app.keyWindow();
             if app.isActive() && takes_keys_on_press(&*window, key.as_deref(), |window| frameless::is_marked(window)) {

@@ -155,6 +155,7 @@ fn give_keys_to_press(event: &NSEvent, mtm: MainThreadMarker) {
     PRESSED_WEB_VIEW.set(in_view);
     if in_view != 0 {
         GESTURE.set(Some((in_view, std::time::Instant::now())));
+        interacted(in_view);
     }
     if let Some(pressed) = pressed
         && !in_web_view(&pressed)
@@ -168,7 +169,9 @@ fn give_keys_to_press(event: &NSEvent, mtm: MainThreadMarker) {
 fn note_key(event: &NSEvent, mtm: MainThreadMarker) {
     let focused = event.window(mtm).and_then(|window| window.firstResponder()).and_then(|responder| responder.downcast::<NSView>().ok());
     if let Some(view) = focused.as_deref().and_then(web_view_of) {
-        GESTURE.set(Some((std::ptr::from_ref(&*view).addr(), std::time::Instant::now())));
+        let at = std::ptr::from_ref(&*view).addr();
+        GESTURE.set(Some((at, std::time::Instant::now())));
+        interacted(at);
     }
 }
 
@@ -185,6 +188,16 @@ fn gesture_in(view: &WKWebView, take: bool) -> bool {
         GESTURE.set(None);
     }
     recent
+}
+
+/// Notes a press or key in the web view at `at`, for a download it starts by itself later (`downloads::Gate`).
+fn interacted(at: usize) {
+    INTERACTED.with_borrow_mut(|views| drop(views.insert(at, std::time::Instant::now())));
+}
+
+/// When the last press or key in `view` came, which a gesture's `take` doesn't clear.
+fn interaction_in(view: &WKWebView) -> Option<std::time::Instant> {
+    INTERACTED.with_borrow(|views| views.get(&std::ptr::from_ref(view).addr()).copied())
 }
 
 /// Whether `view` is a web view or inside one.
@@ -206,6 +219,8 @@ fn web_view_of(view: &NSView) -> Option<Retained<NSView>> {
 }
 
 thread_local! {
+    /// When the last press or key was in each web view, by its address.
+    static INTERACTED: RefCell<std::collections::HashMap<usize, std::time::Instant>> = RefCell::default();
     /// The web view the last press of the mouse was in, by its address, 0 when it was in none.
     static PRESSED_WEB_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The window of the last press, by its address, where in it, and when: an extension's popup opens under the button
@@ -690,7 +705,7 @@ fn web_page(profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>
         view.setHidden(true);
         view
     };
-    let observer = Observer::new(told.clone(), profile.clone(), keep_data, scripts, mtm);
+    let observer = Observer::new(told.clone(), profile.clone(), keep_data, scripts, given.is_some(), mtm);
     // A tab to the extensions, whose buttons the page hears.
     if let (Some(delegate), Some(controller)) = (&shared.tabs, &shared.extensions) {
         let tab = actions::open(delegate, controller, &view, &observer, &profile.plugin);
@@ -1040,6 +1055,8 @@ struct Ivars {
     scripts: bool,
     /// What downloads its documents may start.
     gate: RefCell<downloads::Gate>,
+    /// It is the view of a window a page opened (`window.open`), which closes once a download that was all it held is over.
+    popup: bool,
     told_last: RefCell<Option<State>>,
     /// Why the last page failed, until another starts.
     error: RefCell<Option<String>>,
@@ -1140,11 +1157,11 @@ define_class!(
             }
             // A link that says to download what it leads to (`<a download>`).
             // SAFETY: the action's own flag, on the main thread.
-            let download = allowed && self.ivars().told.downloads() && unsafe { action.shouldPerformDownload() };
-            let policy = match (allowed, download) {
-                (true, true) => WKNavigationActionPolicy::Download,
-                (true, false) => WKNavigationActionPolicy::Allow,
-                (false, _) => WKNavigationActionPolicy::Cancel,
+            let asks_download = unsafe { action.shouldPerformDownload() };
+            let policy = match super::link(&url, main_frame, self.ivars().told.downloads(), asks_download) {
+                super::Link::Download => WKNavigationActionPolicy::Download,
+                super::Link::Go => WKNavigationActionPolicy::Allow,
+                super::Link::Drop => WKNavigationActionPolicy::Cancel,
             };
             decide.call((policy,));
         }
@@ -1301,7 +1318,7 @@ define_class!(
 );
 
 impl Observer {
-    fn new(told: Tell, profile: Profile, keep_data: bool, scripts: bool, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(told: Tell, profile: Profile, keep_data: bool, scripts: bool, popup: bool, mtm: MainThreadMarker) -> Retained<Self> {
         let web_dir = profile.dir.clone();
         let this = Self::alloc(mtm).set_ivars(Ivars {
             told,
@@ -1309,6 +1326,7 @@ impl Observer {
             keep_data,
             scripts,
             gate: RefCell::default(),
+            popup,
             told_last: RefCell::new(None),
             error: RefCell::new(None),
             pending: RefCell::new(None),
@@ -1372,12 +1390,14 @@ impl Observer {
         let ivars = self.ivars();
         // SAFETY: the download's own request, on the main thread.
         let url = unsafe { download.originalRequest().and_then(|request| request.URL()).and_then(|url| url.absoluteString()).map(|url| url.to_string()).unwrap_or_default() };
-        if !ivars.gate.borrow_mut().allow(ivars.generation.get(), gesture_in(view, true)) {
+        // A window that showed no page of its own, only this download, goes when it is over.
+        let blank = ivars.popup && super::blank_address(&ivars.committed.borrow());
+        if !ivars.gate.borrow_mut().allow(ivars.generation.get(), gesture_in(view, true), interaction_in(view)) {
             // SAFETY: WebKit's own call, on the main thread.
             unsafe { download.cancel(None) };
-            return downloads::blocked(&ivars.told, &url, "");
+            return downloads::blocked(&ivars.told, &url, "", blank);
         }
-        let watch = Download::new(ivars.told.clone(), ivars.profile.clone(), url, ivars.committed.borrow().clone(), download, mtm);
+        let watch = Download::new(ivars.told.clone(), ivars.profile.clone(), url, ivars.committed.borrow().clone(), blank, download, mtm);
         // SAFETY: the delegate is kept until the download ends (`DOWNLOADING`), as WebKit holds it weakly.
         unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*watch))) };
         DOWNLOADING.with_borrow_mut(|all| all.push(watch));
@@ -1537,6 +1557,8 @@ struct DownloadIvars {
     url: String,
     /// The page it was started on.
     page: String,
+    /// It was all its window held: the window closes when it is over.
+    close: bool,
     download: Retained<WKDownload>,
     /// Its id once it has a file to write (`downloads::begin`), and whether its progress is watched.
     id: std::cell::Cell<u64>,
@@ -1570,7 +1592,7 @@ define_class!(
             let download = ivars.download.clone();
             // SAFETY: WebKit's own call, on the main thread.
             let cancel: Rc<dyn Fn()> = Rc::new(move || unsafe { download.cancel(None) });
-            let Some((id, path)) = downloads::begin(&ivars.told, &ivars.profile, &ivars.url, &ivars.page, &suggested.to_string(), cancel) else {
+            let Some((id, path)) = downloads::begin(&ivars.told, &ivars.profile, &ivars.url, &ivars.page, &suggested.to_string(), ivars.close, cancel) else {
                 return done.call((std::ptr::null_mut(),));
             };
             ivars.id.set(id);
@@ -1610,12 +1632,13 @@ define_class!(
 );
 
 impl Download {
-    fn new(told: Tell, profile: Profile, url: String, page: String, download: &WKDownload, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(told: Tell, profile: Profile, url: String, page: String, close: bool, download: &WKDownload, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(DownloadIvars {
             told,
             profile,
             url,
             page,
+            close,
             download: download.retain(),
             id: std::cell::Cell::new(0),
             watching: std::cell::Cell::new(false),

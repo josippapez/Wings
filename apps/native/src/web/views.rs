@@ -226,9 +226,13 @@ impl Tell {
         self.downloads.load(Ordering::Relaxed)
     }
 
-    /// How a view the engine makes for a window this one opens tells the same page, once the page names it.
+    /// How a view the engine makes for a window this one opens tells the same page, once the page names it. It downloads
+    /// from the start when its opener's page hears downloads: a window opened at a file (`window.open(zipUrl)`) starts its
+    /// download before the page has made its tab, which would otherwise find nothing that hears it.
     pub fn for_popup(&self) -> Tell {
-        Tell::new(self.told.clone(), self.page, None)
+        let tell = Tell::new(self.told.clone(), self.page, None);
+        tell.downloads.store(self.downloads(), Ordering::Relaxed);
+        tell
     }
 
     /// Names a popup's view as its page's node does, and tells the page what it said while it had no name.
@@ -904,6 +908,31 @@ mod tests {
         assert_eq!(long[0].name.chars().count(), 100);
         // What an extension worked out from a page signed in with imported cookies never reaches the plugin.
         assert!(shown(found, true).iter().all(|button| button.badge.is_empty()));
+    }
+
+    /// `window.open(zipUrl)` left its tab on "loading" for good. A window that held only its download closes once it is over,
+    /// whichever way (stopped, failed or refused); one that showed a page of its own stays.
+    #[test]
+    fn a_window_that_held_only_its_download_closes_when_it_is_over() {
+        let (sender, heard) = async_channel::unbounded();
+        let tell = Tell::new(sender, EntityId::from(1u64), Some("pop".into()));
+        let profile = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let closed = |heard: &async_channel::Receiver<(SharedString, Heard)>| std::iter::from_fn(|| heard.try_recv().ok()).any(|(_, heard)| matches!(heard, Heard::Closed));
+        let start = |close: bool| super::super::downloads::begin(&tell, &profile, "https://a.com/x.zip", "", "x.zip", close, std::rc::Rc::new(|| {})).expect("a downloads folder").0;
+        let id = start(true);
+        assert!(!closed(&heard), "it stays while the download runs");
+        super::super::downloads::canceled(id);
+        assert!(closed(&heard), "stopped: the window closes");
+        let id = start(true);
+        super::super::downloads::failed(id, "network");
+        assert!(closed(&heard), "failed: the window closes");
+        let id = start(false);
+        super::super::downloads::canceled(id);
+        assert!(!closed(&heard), "a window that showed a page stays");
+        super::super::downloads::blocked(&tell, "https://a.com/x.zip", "", true);
+        assert!(closed(&heard), "refused in a blank window: it closes");
+        super::super::downloads::blocked(&tell, "https://a.com/x.zip", "", false);
+        assert!(!closed(&heard));
     }
 
     /// Two web views of one page kept their cookies in the plugin's one store whatever they asked for, so a plugin could

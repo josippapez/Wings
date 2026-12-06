@@ -60,6 +60,8 @@ mod node;
 mod probes;
 mod scroll;
 mod split;
+mod split_slide;
+mod stack_motion;
 mod table;
 mod text;
 use helpers::*;
@@ -249,6 +251,10 @@ pub struct PageView {
     menu_folds: HashSet<(u64, usize)>,
     /// The select or menu that is open, by node id.
     menu: Option<u64>,
+    /// Menus, selects, popup menus and hover cards that closed, drawn on their way out.
+    popovers: crate::workspace::exits::Popovers,
+    /// The `PopupMenu` the page drew last, which it fades out as the page leaves it out.
+    popup_menu_last: RefCell<Option<tree::PopupMenu>>,
     /// A press on that select's trigger found its menu open, so the click that follows closes it. The menu closes
     /// itself on any press outside it, the trigger's too, which would otherwise have the click open it again.
     pressed_open: bool,
@@ -292,6 +298,13 @@ pub struct PageView {
     graphs: RefCell<HashMap<u64, graph_view::GraphState>>,
     sunbursts: RefCell<HashMap<u64, sunburst_view::SunburstState>>,
     prompt_rails: RefCell<HashMap<u64, prompt_rail_view::RailState>>,
+    /// How far the docked split whose `start` is being drawn sets it in from the left, in points: room beside the page's column
+    /// that a `beside` rail may use.
+    dock_pad: Cell<f32>,
+    /// Each split's fixed pane as it opens and closes, by node id.
+    split_slides: RefCell<HashMap<u64, split_slide::SplitSlide>>,
+    /// Each stack with `exit` as it was drawn, by node id.
+    stack_motion: RefCell<HashMap<u64, stack_motion::StackMotion>>,
     /// Each `HoverCard`'s place and whether its card shows, by node id.
     hover_cards: RefCell<HashMap<u64, hover_card_view::HoverState>>,
     /// The window's size and scale when the page was last drawn, which a picture sizes itself by, and the pictures
@@ -449,6 +462,7 @@ impl Render for PageView {
         }
         self.lines.borrow_mut().start();
         self.hovers.start();
+        self.popovers.render();
         let over_backdrop = self.backdrop().is_some();
         // A page with a palette of its own paints in it while it builds its elements, which read their colours then.
         let palette = self.tree.as_ref().and_then(|tree| tree.palette);
@@ -758,6 +772,7 @@ impl Render for PageView {
             })
             .child(div().absolute().size_0().track_focus(&self.selection_focus))
             .children(overlay)
+            .children(if popup.is_none() { self.popup_menu_exit(cx) } else { None })
             .children(shot_terminals)
             .children(shot_tab);
         #[cfg(feature = "test-support")]

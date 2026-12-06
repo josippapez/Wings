@@ -171,6 +171,14 @@ pub fn first() -> Option<Rc<Shared>> {
     PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).find(|page| !page.closed.get()))
 }
 
+/// Notes a press of yours in the page whose window is `window`, which lets its next download by itself through.
+pub(super) fn pressed(window: &NSWindow) {
+    let page = PAGES.with_borrow(|pages| pages.iter().filter_map(Weak::upgrade).find(|page| page.ns.borrow().as_deref().is_some_and(|ns| std::ptr::eq(ns, window))));
+    if let Some(page) = page {
+        page.interacted.set(Some(std::time::Instant::now()));
+    }
+}
+
 /// Chrome asks for full screen for a page's window, as a page's `requestFullscreen` (a deck's Present) or its end does: the
 /// page goes over the whole of Wings' window, which goes full screen if it wasn't, and comes back as it was. Another
 /// window (an extension's popup) stays windowed.
@@ -337,6 +345,8 @@ pub struct Shared {
     /// What downloads its documents may start, the addresses CEF said you started one from (`can_download`), and its
     /// downloads under way: Wings' id by CEF's, and how to stop each.
     gate: RefCell<downloads::Gate>,
+    /// When your last press in it came: a download it starts by itself after one is let through (`downloads::Gate`).
+    interacted: Cell<Option<std::time::Instant>>,
     asked: RefCell<Vec<String>>,
     downloads: RefCell<HashMap<u32, u64>>,
     stops: RefCell<HashMap<u32, DownloadItemCallback>>,
@@ -431,6 +441,7 @@ impl Shared {
             forwarded: Cell::new(None),
             popup,
             gate: RefCell::default(),
+            interacted: Cell::new(None),
             asked: RefCell::default(),
             downloads: RefCell::default(),
             stops: RefCell::default(),
@@ -1724,8 +1735,10 @@ wrap_download_handler! {
                 let mut asked = page.asked.borrow_mut();
                 asked.iter().position(|one| *one == url).map(|at| asked.remove(at)).is_some()
             };
-            if !page.gate.borrow_mut().allow(page.generation.get(), user) {
-                downloads::blocked(&page.told, &url, &text(suggested_name));
+            // A window that showed no page of its own, only this download, goes when it is over.
+            let blank = page.popup.is_some() && crate::web::blank_address(&page.committed.borrow());
+            if !page.gate.borrow_mut().allow(page.generation.get(), user, page.interacted.get()) {
+                downloads::blocked(&page.told, &url, &text(suggested_name), blank);
                 return 1;
             }
             let (weak, cef_id) = (Rc::downgrade(&page), item.id());
@@ -1734,7 +1747,7 @@ wrap_download_handler! {
                     stop.cancel();
                 }
             });
-            let Some((id, path)) = downloads::begin(&page.told, &page.profile, &url, &page.url_now(), &text(suggested_name), stop) else { return 1 };
+            let Some((id, path)) = downloads::begin(&page.told, &page.profile, &url, &page.url_now(), &text(suggested_name), blank, stop) else { return 1 };
             page.downloads.borrow_mut().insert(cef_id, id);
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
             1

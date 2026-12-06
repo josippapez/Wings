@@ -1201,11 +1201,6 @@ esac"##,
     ]);
     // Right-clicked on the link: the chat's own rows and the one a mod adds.
     let mods_menu = mods.clone();
-    // The same sessions in Wings' sidebar, with the setting that moves the panel there (the scenes after the chat's).
-    let (tasks_side, subagents_side, mentioned_side, mods_side, finished_side, built_side, agent_side) =
-        (tasks.clone(), subagents.clone(), mentioned.clone(), mods.clone(), finished_panel.clone(), built.clone(), agent.clone());
-    let (tasks_open_side, worked_again_side) = (tasks_open.clone(), worked_again.clone());
-    let fresh: Vec<serde_json::Value> = ready.to_vec();
     // A hit usage limit, as Claude Code 2.1.328 prints it: a `rate_limit_event` whose window is `rejected`, then the turn's
     // `result` with the limit as its text. The reset is a little over two hours from now, so the card has a time to wait for.
     let limit_resets = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 2 * 3600 + 14 * 60;
@@ -1462,7 +1457,7 @@ esac"##,
     ]);
     // One turn with a finished call of each kind the chat draws as a row, in a made-up cart fix: its calls are one run, opened by
     // the scene. A call and its result carry their own times, so each row says how long it took.
-    let (tool_rows, live_tools) = {
+    let (tool_rows, live_tools, live_railed) = {
         let stamp = |ms: u64| format!("2026-11-25T06:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
         // A call and its result, `took` ms apart.
         let call = |id: &str, name: &str, input: serde_json::Value, took: u64, said: &str, failed: bool| {
@@ -1512,7 +1507,10 @@ esac"##,
         live.push(tool("lt4", "Agent", json!({ "description": "Find every place totals round", "subagent_type": "Explore", "prompt": "Search roundCents." })));
         live.push(within("lt4", haiku(json!([{ "type": "text", "text": "Reading src/cart/totals.ts" }]))));
         live.push(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
-        (opened(lines), opened(live))
+        // The same, after an earlier turn: two prompts, so the prompt rail is there beside the Live pane.
+        let mut railed = vec![init.clone(), user("Why do the checkout totals differ from the invoice?"), text("Each line is rounded before the discount comes off."), json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02 })];
+        railed.extend(live.iter().skip(1).cloned());
+        (opened(lines), opened(live), opened(railed))
     };
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
@@ -1617,9 +1615,13 @@ esac"##,
         // The header's three pane buttons and the account ring, with the panes closed, then each open (and Changes widened), and
         // the ring's popover with the accounts and the three limits.
         ("pane-closed", panes_session.clone(), None, None, "Review"),
+        // The More menu's Session details row, which opens the session panel as a pane.
+        ("pane-session", tasks.clone(), None, Some("menu:More;press:Session details"), "Background tasks"),
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Close"), "Review"),
         ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Undo all"),
+        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:800;dragedge:1176,160"), "Undo all"),
+        ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
         ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Undo all"),
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
@@ -1629,7 +1631,9 @@ esac"##,
         // The same, scrolled to the top: the search and the reads above the fold.
         ("tool-rows-top", tool_rows, None, Some("row:Ran 7 commands;row:Used 2 tools;scroll:up"), "Searched"),
         // The Live pane with a running test run, a running search and a running helper, and a read that ended.
-        ("live-tools", live_tools, None, Some("press:Live"), "Find every place"),
+        ("live-tools", live_tools, None, Some("ensure:Live"), "Find every place"),
+        // The prompt rail stays beside the conversation while the Live pane is open, where the column's left has room.
+        ("live-rail", live_railed, None, None, "Find every place"),
         // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
         // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
         // and widened as a narrow page's pane (640 points) is.
@@ -2059,10 +2063,8 @@ esac"##,
     // The whole panel collapsed to its rail, as the panel's own button leaves it; and never chosen, as a first run in a narrow tab.
     let railed = host_over("fixture-storage-claude-chat-rail", &[("side-rail", json!(true))]);
     let rail_default = host_over("fixture-storage-claude-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
-    // The session panel in Wings' sidebar, as the Settings page moves it there.
     let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
-    let side_host = host_over("fixture-storage-claude-chat-sidebar", &[("session-panel", json!("sidebar"))]);
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
@@ -2335,6 +2337,17 @@ esac"##,
         } else if name == "pane-changes-wide" {
             // The widen button is there only where the pane and the conversation both fit, so 640 has none to press.
             &[1280.0, 1000.0]
+        } else if name == "pane-drag" {
+            &[1600.0]
+        } else if name == "live-drag" {
+            &[1280.0]
+        } else if name == "pane-drag-unused" {
+            &[1600.0]
+        } else if name == "live-rail" {
+            &[1280.0, 1000.0]
+        } else if name == "workflow" {
+            // A workflow shows in the Live pane, which comes in by itself only where it fits beside the chat.
+            &[1280.0, 1000.0]
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
             &[1000.0]
@@ -2495,6 +2508,30 @@ esac"##,
                             cx.simulate_keystrokes(window, "cmd-v");
                         }
                         Some(("wait", ms)) => wait(&mut cx, window, Duration::from_millis(ms.parse().unwrap())),
+                        // `dragedge:<x>,<frames>`: the docked pane's edge pressed at x, then 3 points further left each frame and back,
+                        // timed: the frame is the pointer's move and the window drawn.
+                        Some(("dragedge", at)) => {
+                            let (x, frames) = at.split_once(',').unwrap();
+                            let (mut x, frames): (f32, usize) = (x.parse().unwrap(), frames.parse().unwrap());
+                            let y = px(400.0);
+                            cx.simulate_event(window, gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: point(px(x), y), modifiers: gpui::Modifiers::default(), click_count: 1, first_mouse: false });
+                            wait(&mut cx, window, Duration::from_millis(100));
+                            let before = handle.read_with(&cx, |view, _| view.renders()).unwrap();
+                            let mut times = Vec::new();
+                            for step in 0..frames {
+                                x += if (step / 40) % 2 == 0 { -3.0 } else { 3.0 };
+                                let begun = Instant::now();
+                                cx.simulate_event(window, gpui::MouseMoveEvent { position: point(px(x), y), pressed_button: Some(gpui::MouseButton::Left), modifiers: gpui::Modifiers::default() });
+                                cx.run_until_parked();
+                                let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
+                                times.push(begun.elapsed().as_secs_f64() * 1000.0);
+                            }
+                            let renders = handle.read_with(&cx, |view, _| view.renders()).unwrap() - before;
+                            cx.simulate_event(window, gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: point(px(x), y), modifiers: gpui::Modifiers::default(), click_count: 1 });
+                            times.sort_by(f64::total_cmp);
+                            let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+                            println!("[measure] {name} at {width}: pane edge drag, {frames} frames: median {:.2} ms, p90 {:.2} ms, max {:.2} ms; the page rendered {renders} times", at(0.5), at(0.9), at(1.0));
+                        }
                         // The pointer over a point of the page, which shows the tooltip of what is there once it has rested.
                         Some(("hover", at)) => {
                             let (x, y) = at.split_once(',').unwrap();
@@ -2550,6 +2587,13 @@ esac"##,
                         }),
                         Some(("chip", label)) => assert!(handle.read_with(&cx, |view, _| view.press_chip(label)).unwrap()),
                         Some(("press", label)) => assert!(handle.read_with(&cx, |view, _| view.press(label, 0)).unwrap()),
+                        // A button that toggles, pressed only if what the scene waits for isn't showing: the Live pane comes in by itself
+                        // where the page has room, at a time that depends on when the page was measured, so a press may shut it.
+                        Some(("ensure", label)) => {
+                            if !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
+                                assert!(handle.read_with(&cx, |view, _| view.press(label, 0)).unwrap());
+                            }
+                        }
                         // A row of a list that is a button, like a task in the side panel.
                         Some(("row", text)) => assert!(handle.read_with(&cx, |view, _| view.press_list_button(text)).unwrap()),
                         Some(("image", label)) => assert!(handle.read_with(&cx, |view, _| view.press_image(label)).unwrap()),
@@ -2581,6 +2625,11 @@ esac"##,
                 }
             }
             until(&mut cx, expected);
+            // The Live pane slides in when it comes by itself, and the prompt rail beside it comes once it is in: the page shows
+            // the pane's text as it starts.
+            if name == "workflow" || name.starts_with("live") {
+                wait(&mut cx, window, Duration::from_millis(1500));
+            }
             // A diagram is laid out and drawn on a thread of its own, in real time: give it that, then let the page draw it.
             if name.starts_with("mermaid") {
                 std::thread::sleep(Duration::from_millis(1500));
@@ -2690,136 +2739,6 @@ esac"##,
                 println!("[measure] claude-chat-{name}-{width}: a backdrop step draws in {:.2} ms (median of {frames}); the page rendered {renders} times in them", drawn[frames / 2]);
             }
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
-        }
-    }
-    // The session sidebar, Wings' right sidebar for the chat in front: what its working tree changed, its limits, tasks,
-    // folders, the pull requests it names, plugins' panes, subagents and terminals. As for the subagent sidebar, the chat
-    // runs in a window behind and the sidebar is drawn alone at the sidebar's width. In Wings the chat in front has the
-    // sidebar follow it; here no page has the window's focus, so the chat's Side panel button does. Each: its name, what the
-    // fake prints, what to type in the chat once the sidebar follows it, the text to wait for in the sidebar, then a click
-    // there, which runs in the chat, and the text to wait for in the chat, which is drawn too.
-    type SideScene<'a> = (&'a str, Vec<serde_json::Value>, Option<&'a str>, &'a str, Option<&'a str>, Option<&'a str>);
-    let side_scenes: [SideScene; 10] = [
-        // A chat whose session hasn't started.
-        ("session-sidebar-new", fresh, None, "Nothing yet", None, None),
-        ("session-sidebar", tasks_side, None, "Background tasks", None, None),
-        ("session-sidebar-subagents", subagents_side, None, "Subagents", None, None),
-        ("session-sidebar-mentioned", mentioned_side, None, "Mentioned", None, None),
-        ("session-sidebar-mods", mods_side, None, "Panes", None, None),
-        // The agent under Subagents and the command under Background tasks, both done.
-        ("session-sidebar-done", finished_side, None, "Background tasks · 1 failed", None, None),
-        // /add-dir restarts the chat with the folder, which the sidebar lists with a Remove.
-        ("session-sidebar-folder", worked_again_side, Some(add_dir.as_str()), "Folders", None, None),
-        // The terminal Claude opened, live in the sidebar with what it runs and buttons to open it as a tab and close it.
-        ("session-sidebar-terminal", built_side, None, "fixture-claude-chat", None, None),
-        // A click on a task opens the end of what it printed in a dialog over the chat.
-        ("session-sidebar-task-output", tasks_open_side, None, "Background tasks", Some("row:Watch the test suite"), Some("Waiting for file changes")),
-        // A background agent's Message opens the chat's dialog to write to it.
-        ("session-sidebar-agent-message", agent_side, None, "Background tasks", Some("press:Message"), Some("passes your message on")),
-    ];
-    let side_scenes: Vec<SideScene> = side_scenes.into_iter().filter(|scene| only.as_deref().is_none_or(|only| only.split(',').any(|one| one == scene.0))).collect();
-    if !side_scenes.is_empty() {
-        let side_page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/session.wasm");
-        let side_page = side_page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
-        wings_native::page::runtime::wasm::compile_now(&side_page.to_string_lossy()).unwrap();
-        let side_source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, side_page.display());
-        let mut idle_saved = false;
-        for (name, lines, chat_act, expected, side_act, chat_expected) in side_scenes {
-            let fixture = root.join(format!("{name}.jsonl"));
-            std::fs::write(&fixture, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
-            let answers = root.join(format!("answers-{name}"));
-            let _ = std::fs::remove_dir_all(&answers);
-            std::fs::create_dir_all(&answers).unwrap();
-            // SAFETY: the pages of the scenes before are closed, so nothing reads these while they change.
-            unsafe {
-                std::env::set_var("CHAT_DRIP", "");
-                std::env::set_var("CHAT_FIXTURE", &fixture);
-                std::env::set_var("CHAT_ANSWERS", &answers);
-                std::env::set_var("CHAT_EXIT", "");
-                std::env::set_var("CHAT_STDERR", "");
-            }
-            // The shell of the terminal the workspace draws over the sidebar, opened before the chat so the fake `claude` the
-            // chat starts is found under the scene's own shell.
-            let shot_terminal = (name == "session-sidebar-terminal").then(|| {
-                // A finished build, in lines that fit the card's columns, so nothing wraps mid-word and the card's Idle badge is true.
-                let printed = b"$ make all\r\n  Compiling shop v0.4.0\r\n  Compiling checkout v0.4.0\r\n  Compiling cart v0.4.0\r\n   Finished build in 2.4s\r\n".to_vec();
-                // SAFETY: nothing else reads the environment while the shell starts.
-                // A prompt of its own, not this machine's user and host: the pane starts its shell as a login shell, whose
-                // profile sets the prompt over any `PS1` it was given, so the shell is a script that runs one that reads no profile.
-                let quiet = root.join("quiet-shell");
-                script(quiet.clone(), "exec env -i HOME=\"$HOME\" PATH=/usr/bin:/bin TERM=xterm-256color BASH_SILENCE_DEPRECATION_WARNING=1 PS1='$ ' /bin/bash --noprofile --norc -i");
-                unsafe { std::env::set_var("SHELL", &quiet) };
-                let terminal = cx.update(|cx| wings_native::terminal_view::TerminalView::open(root.clone(), printed, None, cx).unwrap());
-                unsafe { std::env::set_var("SHELL", root.join("shell")) };
-                terminal
-            });
-            // The sidebar first, so it has its name when the chat asks it to follow.
-            let side = cx.open_offscreen_window(size(px(420.0), px(760.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&side_host, &side_source, None, cx))).unwrap();
-            side.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            let side_window: AnyWindowHandle = side.into();
-            let until = |cx: &mut VisualTestAppContext, handle: gpui::WindowHandle<PageView>, expected: &str| {
-                let window: AnyWindowHandle = handle.into();
-                let deadline = Instant::now() + Duration::from_secs(30);
-                while !handle.read_with(cx, |view, _| view.text().contains(expected)).unwrap() {
-                    assert!(Instant::now() < deadline, "{name} did not show {expected:?}: {}", handle.read_with(cx, |view, _| view.text()).unwrap());
-                    wait(cx, window, Duration::from_millis(20));
-                }
-            };
-            until(&mut cx, side, "No chat in front");
-            if !idle_saved {
-                save(&mut cx, side_window, out.join("claude-chat-session-sidebar-empty-420.png"));
-                idle_saved = true;
-            }
-            let chat = cx.open_offscreen_window(size(px(1000.0), px(760.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&side_host, &source, None, cx))).unwrap();
-            chat.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            let chat_window: AnyWindowHandle = chat.into();
-            if let Some(terminal) = shot_terminal {
-                // What the workspace does: it hands the chat the terminal its agent opened, and the sidebar too, as the chat
-                // is the tab in front, and draws it where the sidebar shows it, here over made-up output of a build.
-                let listed = json!([{ "paneId": "1", "title": "make all", "running": true }]).to_string();
-                chat.update(&mut cx, |view, _, cx| view.set_terminals(vec![1], listed.clone(), cx)).unwrap();
-                side.update(&mut cx, |view, _, cx| {
-                    view.set_terminals(vec![1], listed, cx);
-                    view.draw_terminals_for_shots(move |_| {
-                        let card = wings_native::page::terminal_card(1, "make all".into(), false, terminal.clone(), |_, _| {}, |_, _| {});
-                        vec![(wings_native::page::terminal_slot(1), card)]
-                    });
-                })
-                .unwrap();
-            }
-            // Once Claude Code has answered, the model picker shows.
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while chat.read_with(&cx, |view, _| view.select_named("Model and effort")).unwrap().is_none() {
-                assert!(Instant::now() < deadline, "the chat never started: {}", chat.read_with(&cx, |view, _| view.text()).unwrap());
-                wait(&mut cx, chat_window, Duration::from_millis(20));
-            }
-            assert!(chat.read_with(&cx, |view, _| view.press("Side panel", 0)).unwrap());
-            wait(&mut cx, chat_window, Duration::from_millis(300));
-            for act in chat_act.into_iter().flat_map(|act| act.split(';')) {
-                match act.split_once(':') {
-                    Some(("type", typed)) => cx.simulate_input(chat_window, typed),
-                    Some(("keys", keys)) => cx.simulate_keystrokes(chat_window, keys),
-                    _ => panic!("{act}"),
-                }
-                wait(&mut cx, chat_window, Duration::from_millis(300));
-            }
-            until(&mut cx, side, expected);
-            wait(&mut cx, side_window, Duration::from_millis(300));
-            save(&mut cx, side_window, out.join(format!("claude-chat-{name}-420.png")));
-            if let Some(act) = side_act {
-                match act.split_once(':') {
-                    Some(("row", text)) => assert!(side.read_with(&cx, |view, _| view.press_list_button(text)).unwrap()),
-                    Some(("press", label)) => assert!(side.read_with(&cx, |view, _| view.press(label, 0)).unwrap()),
-                    _ => panic!("{act}"),
-                }
-            }
-            if let Some(expected) = chat_expected {
-                until(&mut cx, chat, expected);
-                wait(&mut cx, chat_window, Duration::from_millis(300));
-                save(&mut cx, chat_window, out.join(format!("claude-chat-{name}-1000.png")));
-            }
-            let _ = cx.update_window(side_window, |_, window, _| window.remove_window());
-            let _ = cx.update_window(chat_window, |_, window, _| window.remove_window());
         }
     }
     // A subagent's tab: the subagent's transcript, read from its session's folder, how it stands as its chat tells it, and the
@@ -3167,18 +3086,5 @@ esac"##,
             save(&mut cx, window, out.join(format!("claude-chat-settings-{width}-thinking.png")));
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
-        // The session panel in the chat, as a new install has it, at the dialog's width.
-        let in_chat = host_over("fixture-storage-claude-chat-settings-in-chat", &[("default-mode", json!("auto")), ("detailed-output", json!(true))]);
-        let handle = cx.open_offscreen_window(size(px(892.0), px(1000.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&in_chat, &source, cx))).unwrap();
-        let window = handle.into();
-        handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !handle.read_with(&cx, |view, _| view.text().contains("Session preview") && view.text().contains("Context 42%")).unwrap() {
-            assert!(Instant::now() < deadline, "page did not show the settings: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
-            wait(&mut cx, window, Duration::from_millis(20));
-        }
-        wait(&mut cx, window, Duration::from_millis(300));
-        save(&mut cx, window, out.join("claude-chat-settings-in-chat-892.png"));
-        let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }
