@@ -4,7 +4,8 @@
 //! `WebView`'s commands. Every ask carries who is calling, so the page works in that agent's group of tabs.
 
 use crate::{
-    access, agent_webmcp,
+    access, address::is_local_file, agent_webmcp,
+    profile::Profile,
     protocol::{ANNOUNCE, WAIT_POLL_MS, WHO, cmd_name},
     wait::within,
 };
@@ -41,6 +42,8 @@ struct Caller {
     name: String,
     /// The pane or tab the call comes from (`tab-12`), empty for the CLI.
     pane: String,
+    /// The Claude account the caller runs under, when Wings says: none while it doesn't, `Some(None)` for the default account.
+    account: Option<Option<String>>,
 }
 
 impl Caller {
@@ -62,11 +65,18 @@ impl Caller {
             None if !pane.is_empty() => format!("Agent {pane}"),
             None => "Agent".to_owned(),
         };
-        Self { key, name, pane }
+        // A name for a named account, null for the default one, and no key at all while Wings hasn't said.
+        let account = session.get("account").map(|account| account.as_str().map(str::to_owned));
+        Self { key, name, pane, account }
     }
 
     fn json(&self) -> Value {
-        json!({ "key": self.key, "name": self.name })
+        let mut json = json!({ "key": self.key, "name": self.name });
+        if let Some(account) = &self.account {
+            let profile = Profile::of_account(account.as_deref());
+            json["profile"] = json!({ "partition": profile.partition, "account": profile.account });
+        }
+        json
     }
 
     /// What a call says when nothing of the caller's is open: a caller with a tab group of its own hears about its tab.
@@ -592,12 +602,23 @@ async fn new_page(known: &[String], limit_ms: f64) -> Option<Info> {
     }
 }
 
+/// `input` with a local file as its `url` (a full path or a `file:` address) as the address Wings serves it at, to the
+/// caller's project: its folder and the temporary folders, never hidden files. A refused one says why.
+async fn served(context: &Value, mut input: Value) -> Result<Value, String> {
+    let Some(file) = input["url"].as_str().filter(|url| is_local_file(url)) else { return Ok(input) };
+    let folder = context["project"]["path"].as_str().filter(|path| !path.is_empty()).map(str::to_owned).unwrap_or_else(|| project_of(context));
+    let answer = host::web_folders_serve(&folder, file).await?;
+    input["url"] = answer["url"].clone();
+    Ok(input)
+}
+
 fn project_of(context: &Value) -> String {
     text(&context["project"], "id")
 }
 
 async fn run(tool: String, input: Value, context: Value) -> Result<Value, String> {
     let (project, caller) = (project_of(&context), Caller::of(&context));
+    let input = if matches!(tool.as_str(), "open" | "navigate") { served(&context, input).await? } else { input };
     match tool.as_str() {
         "open" => open(&project, &caller, &input).await,
         "pop_out" | "resize" => sizing(&tool, &project, &caller, &input).await,
@@ -1309,12 +1330,27 @@ mod tests {
     #[test]
     fn a_caller_is_keyed_by_its_session_else_its_pane_else_none_and_named_by_its_session() {
         let key = |context: Value| Caller::of(&context);
-        assert_eq!(key(agent("ses-1", "Fix login bug")), Caller { key: "ses-1".into(), name: "Fix login bug".into(), pane: "4".into() });
-        assert_eq!(key(json!({ "paneId": 7, "session": null })), Caller { key: "pane:7".into(), name: "Agent 7".into(), pane: "7".into() }, "named apart by its pane");
-        assert_eq!(key(json!({ "paneId": "tab-3", "session": { "id": null, "name": "" } })), Caller { key: "pane:tab-3".into(), name: "Agent tab-3".into(), pane: "tab-3".into() });
-        assert_eq!(key(json!({ "project": { "id": "/p" } })), Caller { key: String::new(), name: "Agent".into(), pane: String::new() }, "the CLI has no group");
+        assert_eq!(key(agent("ses-1", "Fix login bug")), Caller { key: "ses-1".into(), name: "Fix login bug".into(), pane: "4".into(), account: None });
+        assert_eq!(key(json!({ "paneId": 7, "session": null })), Caller { key: "pane:7".into(), name: "Agent 7".into(), pane: "7".into(), account: None }, "named apart by its pane");
+        assert_eq!(key(json!({ "paneId": "tab-3", "session": { "id": null, "name": "" } })), Caller { key: "pane:tab-3".into(), name: "Agent tab-3".into(), pane: "tab-3".into(), account: None });
+        assert_eq!(key(json!({ "project": { "id": "/p" } })), Caller { key: String::new(), name: "Agent".into(), pane: String::new(), account: None }, "the CLI has no group");
         assert_eq!(Caller::of(&json!({})).nothing(), NO_PAGE);
-        assert_eq!(Caller { key: "k".into(), name: "n".into(), pane: String::new() }.nothing(), NO_TAB);
+        assert_eq!(Caller { key: "k".into(), name: "n".into(), pane: String::new(), account: None }.nothing(), NO_TAB);
+    }
+
+    #[test]
+    fn a_callers_account_becomes_the_profile_its_tabs_open_with() {
+        let told = |account: Value| {
+            let mut context = agent("ses-1", "Fix login bug");
+            context["session"]["account"] = account;
+            Caller::of(&context).json()
+        };
+        assert_eq!(told(json!("Work Team!"))["profile"], json!({ "partition": "work-team", "account": "Work Team!" }));
+        assert_eq!(told(Value::Null)["profile"], json!({ "partition": "default", "account": null }), "null is the default account");
+        assert_eq!(told(json!("***"))["profile"]["partition"], "account", "a name with no letters or digits");
+        assert_eq!(told(json!("x".repeat(40)))["profile"]["partition"].as_str().unwrap().len(), 32);
+        // A session that doesn't say gets no profile, so its tabs use the plugin's store as before.
+        assert!(Caller::of(&agent("ses-1", "Fix login bug")).json().get("profile").is_none());
     }
 
     #[test]
@@ -1338,6 +1374,55 @@ mod tests {
         let said = call_as("open", json!({ "url": "https://x.com/", "new_tab": true }), agent("ses-a", "Fix login bug")).unwrap();
         assert_eq!(said, json!("Browser tab t2 in your group \"Fix login bug\" (page a): https://x.com/ \"Hi\""));
         assert_eq!(seen.borrow().last(), Some(&json!({ "op": "navigate", "url": "https://x.com/", "new_tab": true, "caller": { "key": "ses-a", "name": "Fix login bug" } })));
+    }
+
+    fn serving(project: &'static str, reply: Result<Value, String>) -> Rc<RefCell<Vec<Value>>> {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        testing::answer(move |method, params| {
+            if method == "webFolders" {
+                seen.borrow_mut().push(params.clone());
+                assert_eq!(params["project"], project);
+                return reply.clone();
+            }
+            Ok(Value::Null)
+        });
+        asked
+    }
+
+    #[test]
+    fn a_local_file_path_or_file_address_opens_the_address_wings_serves_it_at_in_the_callers_tab() {
+        let served = "http://127.0.0.1:5123/".to_owned() + &"ab".repeat(32) + "/p/board/index.html";
+        for (tool, asked) in [("open", "/p/board/index.html"), ("open", "file:///p/board/index.html"), ("navigate", "/p/board/index.html")] {
+            fresh();
+            let asked_host = serving("/p", Ok(json!({ "url": served, "path": "/p/board/index.html" })));
+            let seen = fake_grouped("a", false, &["ses-a"], |op| Ok(json!({ "id": "a", "tab": "t2", "group": "G", "url": op["url"], "title": "Board", "loading": false })));
+            call_as(tool, json!({ "url": asked }), json!({ "project": { "id": "/p", "path": "/p" }, "session": { "id": "ses-a", "name": "G", "kind": "claude" }, "paneId": 4 })).unwrap();
+            assert_eq!(asked_host.borrow().last(), Some(&json!({ "action": "serve", "project": "/p", "url": asked })), "{tool} {asked}");
+            assert_eq!(seen.borrow().last().unwrap()["url"], json!(served), "{tool} {asked}");
+        }
+    }
+
+    #[test]
+    fn a_local_file_wings_refuses_is_an_error_with_its_words_and_opens_nothing() {
+        fresh();
+        let words = "/etc/hosts is outside the folders Wings opens local files from: this project's folder (/p) and the temporary folders (/tmp).";
+        serving("/p", Err(words.into()));
+        let seen = fake_grouped("a", false, &["ses-a"], |_| Ok(json!("opened")));
+        for tool in ["open", "navigate"] {
+            assert_eq!(call_as(tool, json!({ "url": "/etc/hosts" }), agent("ses-a", "G")), Err(words.into()), "{tool}");
+        }
+        assert!(seen.borrow().is_empty(), "the page was never asked");
+    }
+
+    #[test]
+    fn a_web_address_or_words_are_not_sent_to_wings_to_serve() {
+        fresh();
+        let asked = serving("/p", Err("never".into()));
+        fake_grouped("a", false, &["ses-a"], |op| Ok(json!({ "id": "a", "tab": "t2", "group": "G", "url": op["url"], "title": "", "loading": false })));
+        call_as("open", json!({ "url": "https://x.com/" }), agent("ses-a", "G")).unwrap();
+        call_as("open", json!({ "url": "report.html" }), agent("ses-a", "G")).unwrap();
+        assert!(asked.borrow().is_empty());
     }
 
     #[test]
@@ -1451,7 +1536,7 @@ mod tests {
             let page = out.borrow().clone().flatten().map(|page| page.id);
             page
         };
-        let of = |pane: &str| Caller { key: format!("pane:{pane}"), name: "A".into(), pane: pane.into() };
+        let of = |pane: &str| Caller { key: format!("pane:{pane}"), name: "A".into(), pane: pane.into(), account: None };
         assert_eq!(pick(of("tab-12")).as_deref(), Some("mine"));
         assert_eq!(pick(of("tab-99")).as_deref(), Some("shared"));
         assert_eq!(pick(Caller::default()).as_deref(), Some("shared"));
@@ -1598,7 +1683,7 @@ mod tests {
             assert_eq!(wings_plugin::tools::check(&find(tool)["inputSchema"], &sample, "", tool), Ok(()), "{tool}");
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));
-        assert_eq!(manifest["minWingsVersion"], "0.2.145");
+        assert_eq!(manifest["minWingsVersion"], "0.2.184");
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.chars().count() <= 500 && instructions.contains("upload") && instructions.contains("recording") && instructions.contains("/tmp") && instructions.contains("demonstrate"), "{instructions}");
         // The tools are checked against their schema before they run, so the schema's own limits match the ones main checks.

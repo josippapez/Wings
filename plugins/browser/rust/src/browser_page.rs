@@ -7,10 +7,11 @@ use crate::{
     agent_page,
     downloads::{self, Download, Downloads},
     extension::{Staged, dialog_for},
+    pane_chrome,
     history::{self, Entry},
     settings,
     start_page::{self, RECENT},
-    tabs::{Tab, Tabs},
+    tabs::{Profile, Tab, Tabs},
 };
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -70,7 +71,12 @@ struct Effects {
 impl Page {
     /// A page whose first tab is at `url` (blank for none), in `group` when an agent's.
     fn fresh(url: Option<&str>, group: Option<(&str, &str)>) -> Self {
-        Self { tabs: Tabs::new(url, group), ..Self::default() }
+        Self::fresh_with(url, group, None)
+    }
+
+    /// `fresh` for an agent's page whose tabs keep their cookies in `profile`.
+    fn fresh_with(url: Option<&str>, group: Option<(&str, &str)>, profile: Option<Profile>) -> Self {
+        Self { tabs: Tabs::new_with(url, group, profile), ..Self::default() }
     }
 
     pub fn active(&self) -> &Tab {
@@ -144,7 +150,7 @@ impl Page {
         self.tabs.args_seen = sig;
         if args.url.is_some() || args.group.is_some() {
             let group = args.group.as_ref().map(|(key, name)| (key.as_str(), name.as_str()));
-            let id = self.tabs.open(group, args.url.as_deref());
+            let id = self.tabs.open_with(group, args.url.as_deref(), args.profile.clone());
             if group.is_none() {
                 self.tabs.activate(&id);
             }
@@ -157,6 +163,8 @@ impl Page {
 struct OpenArgs {
     url: Option<String>,
     group: Option<(String, String)>,
+    /// The browser profile of the agent's Claude account, which its tabs keep their cookies in.
+    profile: Option<Profile>,
 }
 
 impl OpenArgs {
@@ -167,6 +175,7 @@ impl OpenArgs {
         Self {
             url: args["url"].as_str().and_then(|url| resolve(url, engine)),
             group: key.map(|key| (key.to_owned(), args["group"]["name"].as_str().unwrap_or("Agent").to_owned())),
+            profile: key.and_then(|_| agent_page::profile_of(&args["group"])),
         }
     }
 
@@ -578,7 +587,7 @@ fn clear_site_dialog(tab: &Tab, url: &str) -> Node {
         .child(dialog_actions(Some(button("Cancel", "ghost", false, cancel)), [button("Clear", "destructive", false, move || clear_site(id.clone(), go.clone()))]))
 }
 
-fn command(action: &'static str) {
+pub(crate) fn command(action: &'static str) {
     with(|page| page.send_active(action, None));
 }
 
@@ -892,7 +901,7 @@ fn address(tab: &Tab) -> Node {
     let field = Combobox {
         label: "Address",
         placeholder: "Search or enter an address",
-        value: tab.typed.clone().unwrap_or_else(|| tab.state.url.clone()),
+        value: tab.typed.clone().unwrap_or_else(|| crate::address::shown_file(&tab.state.url).unwrap_or_else(|| tab.state.url.clone())),
         query: None,
         options,
         // Only while something is typed: after Enter, or with the page's own address in the field, there is nothing to submit.
@@ -973,6 +982,9 @@ fn web(tab: &Tab, shown: bool, keep: bool) -> Node {
     if let Some(popup) = tab.popup {
         web = web.prop("popup", popup);
     }
+    if let Some(profile) = &tab.profile {
+        web = web.prop("partition", profile.partition.as_str());
+    }
     if !shown {
         web = web.prop("hidden", true);
     }
@@ -1017,9 +1029,11 @@ fn view() -> Vec<Node> {
             .maybe(site_menu(tab))
             .child(icon_button("Browser settings", &icons::SETTINGS, || drop(host::open_settings())));
         let problem = if tab.staged.is_none() { page.problem.as_deref() } else { None };
+        // Drawn in its chat's pane, the page has the board's address row in place of the strip and the toolbar.
+        let pane = agent_page::in_pane() && !tab.blank;
         let top = [
-            (!(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
-            Some(Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions))),
+            (!pane && !(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
+            Some(if pane { pane_chrome::address_row(tab) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
             state.auth.as_deref().map(|site| inset("auth", notice("info", format!("{site} asks for a name and a password: answer in the sheet over this window.")))),
             state.error.as_deref().filter(|_| state.certificate.is_none()).map(|error| inset("error", notice("danger", error))),
@@ -1043,7 +1057,8 @@ fn view() -> Vec<Node> {
         }
         let dialog = tab.staged.as_ref().map(|staged| dialog_for(staged, page.busy, page.problem.as_deref(), cancel, add));
         let ask = tab.clearing_site.as_deref().map(|url| clear_site_dialog(tab, url));
-        vec![page_with(top.into_iter().flatten(), webs.chain(list).chain(dialog).chain(ask)).toasts(toasts).shortcuts(&SHORTCUTS, shortcut).keeps_page_keys(&PAGE_KEYS).on_text_scale(zoom)]
+        let foot = pane.then(|| pane_chrome::foot(tab.taken_over));
+        vec![page_with(top.into_iter().flatten(), webs.chain(foot).chain(list).chain(dialog).chain(ask)).toasts(toasts).shortcuts(&SHORTCUTS, shortcut).keeps_page_keys(&PAGE_KEYS).on_text_scale(zoom)]
     })
 }
 
@@ -1053,7 +1068,7 @@ pub fn start() {
     let opened = OpenArgs::from(args.as_ref());
     let group = opened.group.as_ref().map(|(key, name)| (key.as_str(), name.as_str()));
     with(|page| {
-        *page = Page::fresh(opened.url.as_deref(), group);
+        *page = Page::fresh_with(opened.url.as_deref(), group, opened.profile.clone());
         page.tabs.args_seen = opened.signature();
     });
     host::on_panes(|list| with(|page| page.panes = list.to_vec()));
@@ -1835,7 +1850,7 @@ mod tests {
 
     #[test]
     fn a_restored_page_opens_a_new_address_as_one_more_tab_in_its_group_but_not_the_one_it_opened_with_before() {
-        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())) };
+        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())), profile: None };
         let first = args("https://a.com/", None);
         let mut page = Page::fresh(first.url.as_deref(), None);
         page.tabs.args_seen = first.signature();
@@ -1853,5 +1868,108 @@ mod tests {
         assert_eq!((again.tabs.get(&target).unwrap().start.as_str(), again.tabs.group("ses-c").map(|group| group.name.as_str())), ("https://new.com/", Some("Check CI")));
         // The saved tabs win over the address: the tab that was shown still is.
         assert_eq!(again.tabs.active, "t1");
+    }
+
+    /// A profile of a Claude account, as the caller of an agent's tool call tells it.
+    fn profile(account: Option<&str>) -> Profile {
+        Profile::of_account(account)
+    }
+
+    fn partition_of(tab: &str) -> Option<String> {
+        let tree = wings_plugin::ui::export(view()).0;
+        let found = views(&tree).into_iter().find(|view| view["props"]["name"] == format!("tab-{tab}"))?.clone();
+        found["props"]["partition"].as_str().map(str::to_owned)
+    }
+
+    /// An agent whose caller says its Claude account has its tabs' views keep their cookies in a store of that account's name,
+    /// whichever way the tab was made: by the agent's navigate, by the page's own args, or restored with the Wings tab.
+    #[test]
+    fn an_agents_tabs_use_its_accounts_partition() {
+        only(Some("https://mine.example/"));
+        let work = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://a.example/"), Some(profile(Some("Work")))));
+        let default = with(|page| page.tabs.open_with(Some(("ses-b", "B")), Some("https://b.example/"), Some(profile(None))));
+        assert_eq!((partition_of(&work).as_deref(), partition_of(&default).as_deref()), (Some("work"), Some("default")));
+        // The args a page is opened with carry it to its first tab.
+        let args = OpenArgs::from(Some(&json!({ "url": "https://c.example/", "group": { "key": "ses-c", "name": "C", "profile": { "partition": "staging", "account": "staging" } } })));
+        let mut page = Page::fresh_with(args.url.as_deref(), args.group.as_ref().map(|(key, name)| (key.as_str(), name.as_str())), args.profile.clone());
+        assert_eq!(page.tabs.active_tab().profile, Some(Profile { partition: "staging".into(), account: Some("staging".into()) }));
+        // And it is kept with the saved tabs, so a restart doesn't move an agent's tab into the person's store.
+        let saved = page.tabs.snapshot();
+        let mut again = Page::fresh(None, None);
+        assert!(again.tabs.restore(&saved));
+        assert_eq!(again.tabs.active_tab().profile, page.tabs.active_tab().profile);
+        page.tabs.close("t1");
+        // An agent's navigate that opens its first tab gives it the caller's profile.
+        let caller = json!({ "key": "ses-n", "name": "N", "profile": { "partition": "work", "account": "Work" } });
+        let out = std::rc::Rc::new(RefCell::new(None));
+        let slot = out.clone();
+        spawn(async move { *slot.borrow_mut() = Some(agent_page::run(json!({ "op": "navigate", "url": "https://new.example/", "caller": caller })).await) });
+        wings_plugin::host::testing::settle();
+        let opened = with(|page| page.tabs.of("ses-n").first().map(|tab| tab.id.clone())).expect("a tab for the caller");
+        assert_eq!(partition_of(&opened).as_deref(), Some("work"));
+    }
+
+    /// The person's own tabs, and an agent's whose caller names no account, keep the plugin's store.
+    #[test]
+    fn the_persons_tabs_keep_the_plugin_store() {
+        only(Some("https://mine.example/"));
+        let plain = with(|page| page.tabs.open(Some(("ses-a", "A")), Some("https://a.example/")));
+        let other = with(|page| page.tabs.open(None, Some("https://other.example/")));
+        for tab in ["t1", plain.as_str(), other.as_str()] {
+            assert_eq!(partition_of(tab), None, "{tab}");
+        }
+    }
+
+    /// A window an agent's page opens is its tab's too: it keeps the opener's store.
+    #[test]
+    fn a_popup_keeps_its_openers_partition() {
+        only(Some("https://mine.example/"));
+        let opener = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://a.example/"), Some(profile(Some("Work")))));
+        let popup = WebPopup { url: "https://login.example/".into(), popup: Some(9), background: false, blocked: false };
+        popup_opened(&opener, popup);
+        let opened = with(|page| page.tabs.list.iter().find(|tab| tab.opened_by.as_deref() == Some(opener.as_str())).map(|tab| tab.id.clone())).expect("the popup's tab");
+        assert_eq!(partition_of(&opened).as_deref(), Some("work"));
+        // A person's own tab's popup stays in the plugin's store.
+        let popup = WebPopup { url: "https://login.example/".into(), popup: Some(10), background: false, blocked: false };
+        popup_opened("t1", popup);
+        let own = with(|page| page.tabs.list.iter().find(|tab| tab.opened_by.as_deref() == Some("t1")).map(|tab| tab.id.clone())).expect("the person's popup");
+        assert_eq!(partition_of(&own), None);
+    }
+
+    /// An agent's page drawn in its chat's pane has the board's address row with the profile chip and a foot, not the toolbar;
+    /// drawn as a page of its own, or before Wings says, it has the toolbar.
+    #[test]
+    fn a_page_placed_in_a_pane_draws_the_address_row_and_footer_not_the_toolbar() {
+        only(None);
+        let tab = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://staging.acme.dev/cart"), Some(profile(Some("work")))));
+        with(|page| page.tabs.get_mut(&tab).unwrap().state = loaded("https://staging.acme.dev/cart", "Cart"));
+        with(|page| page.tabs.activate(&tab));
+        agent_page::set_opened_for_test("tab-7", "");
+        let kinds = |tree: &Value| (all_of(tree, "Toolbar"), button_named(tree, "Reload").is_some(), tree.to_string().contains("Take over"));
+        assert_eq!(kinds(&wings_plugin::ui::export(view()).0), (1, true, false), "no word from Wings: the toolbar");
+        agent_page::set_opened_for_test("tab-7", "page");
+        assert_eq!(kinds(&wings_plugin::ui::export(view()).0), (1, true, false), "a page of its own: the toolbar");
+        agent_page::set_opened_for_test("tab-7", "pane");
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        assert_eq!(kinds(&tree), (0, true, true), "in the pane: the address row and the foot");
+        let shown = tree.to_string();
+        for words in ["staging.acme.dev/cart", "Work profile", "Claude is on this page", "Claude's own browser profile for your Work account. Your sign-ins in the Browser aren't shared with it."] {
+            assert!(shown.contains(words), "{words}: {shown}");
+        }
+        assert!(!shown.contains("Forward") && !shown.contains("TabStrip"));
+        // Taking over changes the words and the button, and giving back changes them again.
+        let take = button_saying(&tree, "Take over").expect("Take over")["props"]["onClick"].as_str().unwrap().to_owned();
+        assert!(handlers.call(&take, &Value::Null));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        assert!(tree.to_string().contains("You're driving. Claude waits."));
+        let give = button_saying(&tree, "Give back to Claude").expect("Give back")["props"]["onClick"].as_str().unwrap().to_owned();
+        assert!(handlers.call(&give, &Value::Null));
+        assert!(wings_plugin::ui::export(view()).0.to_string().contains("Claude is on this page"));
+    }
+
+    fn all_of(tree: &Value, kind: &str) -> usize {
+        let mut found = Vec::new();
+        all(tree, kind, &mut found);
+        found.len()
     }
 }

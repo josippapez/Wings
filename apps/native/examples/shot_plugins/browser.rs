@@ -111,6 +111,8 @@ pub(super) fn browser(out: PathBuf) {
         { "id": "18f2a9c0b2", "name": "React Developer Tools", "label": "React Developer Tools", "icon": "ext-shot-react", "badge": "", "enabled": true },
     ] });
     let page_args = json!({ "url": "https://github.com/acme/web/pull/482" });
+    // Opened for a chat's Claude under the Work account.
+    let pane_args = json!({ "url": "https://staging.acme.dev/cart", "for": "tab-7", "group": { "key": "ses-claude", "name": "Claude", "profile": { "partition": "work", "account": "work" } } });
     // What a tab kept: the person's own tabs, an agent's group of two, and another agent's, folded.
     let tabs_kept = json!({
         "tabs": [
@@ -131,7 +133,9 @@ pub(super) fn browser(out: PathBuf) {
     let mut cx = app();
     let asks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     host.start_main(&agent_main(asks.clone()), fail_on_error).unwrap();
-    let pages: [(&str, String, &str, f32); 5] = [
+    let pages: [(&str, String, &str, f32); 6] = [
+        // Claude's tab in its chat's pane: the address row with its profile chip, the web view and the foot.
+        ("pane", module("browser"), "Claude is on this page", 600.0),
         ("tab", module("browser"), "", 640.0),
         ("page", module("browser"), "", 640.0),
         ("downloads", module("browser"), "", 640.0),
@@ -140,7 +144,13 @@ pub(super) fn browser(out: PathBuf) {
     ];
     for width in [1000.0, 640.0] {
         for (name, source, expected, height) in &pages {
+            // The pane is as wide as the chat leaves it, and drawn once.
+            if *name == "pane" && width != 1000.0 {
+                continue;
+            }
+            let width = if *name == "pane" { 460.0 } else { width };
             let args = matches!(*name, "page" | "downloads").then_some(&page_args);
+            let args = if *name == "pane" { Some(&pane_args) } else { args };
             let kept = (*name == "tabs").then(|| tabs_kept.clone());
             let handle = cx
                 .open_offscreen_window(size(px(width), px(*height)), |_, cx| {
@@ -155,6 +165,10 @@ pub(super) fn browser(out: PathBuf) {
                 .unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+            if *name == "pane" {
+                // What Wings tells a page it draws in its chat's pane.
+                handle.read_with(&cx, |view, _| view.set_placed("pane")).unwrap();
+            }
             let deadline = Instant::now() + Duration::from_secs(10);
             while handle.read_with(&cx, |view, _| view.trees_sent()).unwrap() == 0
                 || !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap()
@@ -163,7 +177,7 @@ pub(super) fn browser(out: PathBuf) {
                 wait(&mut cx, window, Duration::from_millis(20));
             }
             // A page's web view tells it where it is and its extensions' buttons.
-            if args.is_some() {
+            if args.is_some() && *name != "pane" {
                 while !handle.read_with(&cx, |view, _| view.tell_web_state("tab-t1", &page_state)).unwrap() {
                     assert!(Instant::now() < deadline, "the page has no web view");
                     wait(&mut cx, window, Duration::from_millis(20));
@@ -173,6 +187,24 @@ pub(super) fn browser(out: PathBuf) {
             wait(&mut cx, window, Duration::from_millis(1500));
             if *name != "downloads" {
                 save(&mut cx, window, out.join(format!("browser-{name}-{width}.png")));
+            }
+            if *name == "pane" {
+                // Before Wings says where it is drawn, and as a page of its own, it has its toolbar; then the person takes over.
+                handle.read_with(&cx, |view, _| view.set_placed("page")).unwrap();
+                while handle.read_with(&cx, |view, _| view.text().contains("Take over")).unwrap() {
+                    assert!(Instant::now() < deadline, "the foot is still there as a page of its own");
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                wait(&mut cx, window, Duration::from_millis(300));
+                save(&mut cx, window, out.join(format!("browser-pane-as-page-{width}.png")));
+                handle.read_with(&cx, |view, _| view.set_placed("pane")).unwrap();
+                while !handle.read_with(&cx, |view, _| view.text().contains("Take over")).unwrap() {
+                    assert!(Instant::now() < deadline, "no foot back in the pane");
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                assert!(handle.read_with(&cx, |view, _| view.press("Take over", 0)).unwrap(), "no Take over button");
+                wait(&mut cx, window, Duration::from_millis(500));
+                save(&mut cx, window, out.join(format!("browser-pane-driving-{width}.png")));
             }
             if *name == "downloads" {
                 // Downloads as the page's web view tells them: one under way, one done, one that failed and one the page
@@ -468,7 +500,8 @@ pub(super) fn browser(out: PathBuf) {
     }
     // The sites with imported sign-ins, two of which agents may use: the few that show first, then all of them.
     let sites = ["bank.example", "calendar.example", "docs.example", "github.com", "gitlab.example", "mail.example", "maps.example", "news.example", "a-rather-long-name-for-an-internal-dashboard.staging.company.example", "shop.example"];
-    std::fs::write(profile.join("imported-sites.json"), json!(sites).to_string()).unwrap();
+    // Through Wings' own note, which also updates the list it keeps in memory: an earlier scene has read the (empty) file already.
+    wings_native::web::note_imported(&profile, sites.iter().map(|site| site.to_string())).unwrap();
     for site in ["github.com", "docs.example"] {
         wings_native::web::sites::set(&profile, site, true).unwrap();
     }

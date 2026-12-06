@@ -1,8 +1,8 @@
 {
   "id": "browser",
   "name": "Browser",
-  "version": "0.11.0",
-  "minWingsVersion": "0.2.183",
+  "version": "0.12.0",
+  "minWingsVersion": "0.2.184",
   "icon": "icon.svg",
   "description": "A web browser in a tab, drawn by WebKit: an address bar that searches, history suggestions, cookies kept between runs (or not), sign-in copied from another browser on this Mac, and browser extensions, with Chromium as an engine you can download for Chrome extensions.",
   "api": 1,
@@ -46,13 +46,13 @@
     "mcpTools": [
       {
         "name": "open",
-        "description": "Opens a web page in the Wings Browser, which is a real browser with the user's own sign-ins, and shows it to them. Pass a web address or words to search for. Each agent works in its own tab group in the project's Browser page: open loads the address in your current tab (making the group and a tab the first time), or in a new tab of your group with new_tab. Your tabs are never the user's and never another agent's. With pop_out, width, height or preset your tab gets a window of its own of that size (to check a layout at phone or tablet width). Then use browser__snapshot to read the page.",
+        "description": "Opens a web page in the Wings Browser, which is a real browser with the user's own sign-ins, and shows it to them. Pass a web address or words to search for, or the full path or file: address of a local file (a design board, a test or coverage report, a built site) in this project's folder or a temporary folder: Wings serves it to your tab, with the files it loads and fetches from beside it, but never hidden files or folders (.env, .git, .ssh) or key files. Each agent works in its own tab group in the project's Browser page: open loads the address in your current tab (making the group and a tab the first time), or in a new tab of your group with new_tab. Your tabs are never the user's and never another agent's. With pop_out, width, height or preset your tab gets a window of its own of that size (to check a layout at phone or tablet width). Then use browser__snapshot to read the page.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "url": {
               "type": "string",
-              "description": "A web address, or words to search for.",
+              "description": "A web address, words to search for, or the full path or file: address of a local file in this project's folder or a temporary folder.",
               "minLength": 1,
               "maxLength": 2000
             },
@@ -330,13 +330,13 @@
       },
       {
         "name": "navigate",
-        "description": "Loads an address in the open Browser page, or goes back, forward or reloads. Give url, or action, not both. Waits until the page has finished loading (up to 20 s) and says where it ended up. With no page open, a url opens one.",
+        "description": "Loads an address in the open Browser page, or goes back, forward or reloads. Give url, or action, not both. Waits until the page has finished loading (up to 20 s) and says where it ended up. With no page open, a url opens one. A url may be the full path or file: address of a local file in this project's folder or a temporary folder.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "url": {
               "type": "string",
-              "description": "A web address, or words to search for.",
+              "description": "A web address, words to search for, or the full path or file: address of a local file in this project's folder or a temporary folder.",
               "maxLength": 2000
             },
             "action": {

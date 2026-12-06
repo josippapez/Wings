@@ -7,6 +7,7 @@
 //! the person's own tab.
 
 use crate::{
+    profile::Profile,
     agent_demo::{self, Recorder},
     agent_input,
     agent_js::{self, SNAPSHOT_MAX},
@@ -52,6 +53,9 @@ struct Agent {
     project: String,
     /// The tab (`tab-12`) of the agent this page was opened for, docked beside its chat: empty for any other page.
     opened_for: String,
+    /// Where Wings says the page is drawn (`host::on_placed`): "pane" in its opener's page, "page" as a tab of its own, empty
+    /// until it says.
+    placed: String,
     /// What was last sent to main, so a change that doesn't matter to it isn't sent.
     sent: Option<Value>,
     /// The scripts and pictures the views are asked for, by token (one count for all the tabs), and the tab each is of.
@@ -109,6 +113,7 @@ pub fn start(args: Option<&Value>) {
     messages::answer(&name, |op| async move { run(op).await });
     messages::on(WHO, |_| announce(true));
     host::on_focus(|_| announce(false));
+    host::on_placed(|placed| agent(|agent| agent.placed = placed.to_owned()));
     spawn(async {
         if agent(|agent| agent.project.is_empty())
             && let Ok(project) = host::project().await
@@ -170,8 +175,24 @@ fn status() -> Value {
     now
 }
 
+/// Whether the page is drawn in the pane of the chat it was opened for, which gets the board's compact chrome.
+pub fn in_pane() -> bool {
+    agent(|agent| !agent.opened_for.is_empty() && agent.placed == "pane")
+}
+
+/// The person takes the shown agent's tab (`on`), so its agent's calls on it wait, or gives it back. Not kept past a restart.
+pub fn take_over(on: bool) {
+    with(|page| page.tabs.active_mut().taken_over = on);
+}
+
 /// Whether this page was opened for an agent and is drawn beside its chat, which brings its own frame: no pop-out, and no
 /// strip of tabs while its agent has the one.
+/// Makes the page one opened for the tab `for_tab`, told it is `placed` there.
+#[cfg(test)]
+pub fn set_opened_for_test(for_tab: &str, placed: &str) {
+    agent(|agent| (agent.opened_for, agent.placed) = (for_tab.to_owned(), placed.to_owned()));
+}
+
 pub fn opened_for() -> bool {
     agent(|agent| !agent.opened_for.is_empty())
 }
@@ -577,6 +598,20 @@ fn caller(op: &Value) -> (String, String) {
     (key, name)
 }
 
+/// The browser profile a caller (or a page's `group` args) names, if it names one.
+pub fn profile_of(caller: &Value) -> Option<Profile> {
+    let profile = &caller["profile"];
+    Some(Profile { partition: profile["partition"].as_str().filter(|key| !key.is_empty())?.to_owned(), account: profile["account"].as_str().map(str::to_owned) })
+}
+
+/// What an agent's call on a tab the person has taken over is told.
+pub const TAKEN_OVER: &str = "The person has taken over this tab. Wait for them to give it back, or ask them.";
+
+/// Whether the person has taken over the tab a call from `key` works in.
+fn taken_over(key: &str) -> bool {
+    !key.is_empty() && with(|page| page.tabs.target(key).and_then(|id| page.tabs.get(&id).map(|tab| tab.taken_over))).unwrap_or(false)
+}
+
 /// The tab a call from `key` works in, or the answer for one that has no tab yet.
 fn target(key: &str) -> Result<String, String> {
     with(|page| page.tabs.target(key)).ok_or_else(|| NO_TAB.to_owned())
@@ -587,6 +622,7 @@ async fn navigate(op: &Value, key: &str, name: &str) -> Result<Value, String> {
         (Some(url), None) => {
             let url = resolve(url, settings::engine().get()).ok_or("That isn't an address or words to search for.")?;
             let (new_tab, group) = (op["new_tab"] == true, (!key.is_empty()).then_some((key, name)));
+            let profile = profile_of(&op["caller"]);
             with(|page| {
                 let known = if new_tab { None } else { page.tabs.target(key) };
                 match known {
@@ -598,7 +634,7 @@ async fn navigate(op: &Value, key: &str, name: &str) -> Result<Value, String> {
                         }
                         tab
                     }
-                    None => page.tabs.open(group, Some(&url)),
+                    None => page.tabs.open_with(group, Some(&url), profile),
                 }
             })
         }
@@ -715,7 +751,13 @@ fn size_of(op: &Value) -> Option<(f64, f64)> {
 fn reopen_args(tab: &str, extra: Value) -> Value {
     let (url, group) = with(|page| {
         let tab = page.tabs.get(tab);
-        let group = tab.and_then(|tab| Some(json!({ "key": tab.group.as_deref()?, "name": page.tabs.group_name(tab)? })));
+        let group = tab.and_then(|tab| {
+            let mut group = json!({ "key": tab.group.as_deref()?, "name": page.tabs.group_name(tab)? });
+            if let Some(profile) = &tab.profile {
+                group["profile"] = json!({ "partition": profile.partition, "account": profile.account });
+            }
+            Some(group)
+        });
         (tab.map(|tab| tab.url().to_owned()).unwrap_or_default(), group)
     });
     let mut args = json!({ "url": url });
@@ -896,6 +938,10 @@ async fn refs_for(tab: &str, op: &Value) -> Result<Value, String> {
 pub async fn run(op: Value) -> Result<Value, String> {
     let (key, name) = caller(&op);
     let name_of = op["op"].as_str().unwrap_or_default();
+    // The person drives the tab: nothing the agent asks of it runs, only where it stands.
+    if taken_over(&key) && name_of != "status" && !(name_of == "tabs" && op["action"].as_str().unwrap_or("list") == "list") {
+        return Err(TAKEN_OVER.into());
+    }
     if !LOOKS.contains(&name_of) && !(name_of == "tabs" && op["action"].as_str().unwrap_or("list") == "list") {
         went_on(&key);
     }
@@ -2130,5 +2176,37 @@ mod tests {
         assert_eq!(last_command("t1")["detail"], "1.1");
         fail_last("t1", "This needs the Chromium engine: turn it on in Browser settings.");
         assert!(out.borrow().clone().unwrap().unwrap_err().contains("needs the Chromium engine"));
+    }
+
+    /// While the person drives a tab, what its agent asks of it is refused and does nothing; their other tabs and the agent's
+    /// reading of where things stand go on; giving it back lets the agent in again.
+    #[test]
+    fn take_over_pauses_agent_ops() {
+        let calls = record();
+        with(|page| {
+            page.tabs = crate::tabs::Tabs::new(Some("https://mine.com/"), None);
+            let tab = page.tabs.open(Some(("a", "Agent")), Some("https://a.com/"));
+            page.tabs.get_mut(&tab).unwrap().state.url = "https://a.com/".into();
+        });
+        let caller = json!({ "key": "a", "name": "Agent" });
+        let op = |op: Value| {
+            let mut op = op;
+            op["caller"] = caller.clone();
+            run_op(op).borrow().clone()
+        };
+        with(|page| page.tabs.activate("t2"));
+        take_over(true);
+        for asked in [json!({ "op": "navigate", "url": "https://b.com/" }), json!({ "op": "click", "ref": "e1" }), json!({ "op": "eval", "script": "1" }), json!({ "op": "scroll", "y": 10 })] {
+            assert_eq!(op(asked.clone()), Some(Err(TAKEN_OVER.to_owned())), "{asked}");
+        }
+        assert_eq!(with(|page| page.tabs.get("t2").unwrap().commands.len()), 0, "nothing was sent to the view");
+        assert_eq!(with(|page| page.tabs.get("t2").unwrap().start.clone()), "https://a.com/");
+        assert!(calls.borrow().is_empty());
+        assert!(op(json!({ "op": "status" })).is_some_and(|status| status.is_ok()), "where things stand is still answered");
+        // The person's own tabs aren't the agent's: a call with no group works as ever.
+        assert_ne!(run_op(json!({ "op": "tabs", "action": "list" })).borrow().clone(), Some(Err(TAKEN_OVER.to_owned())));
+        take_over(false);
+        assert_ne!(op(json!({ "op": "navigate", "url": "https://b.com/" })), Some(Err(TAKEN_OVER.to_owned())));
+        assert!(with(|page| page.tabs.get("t2").unwrap().commands.len() > 0), "it reached the view again");
     }
 }

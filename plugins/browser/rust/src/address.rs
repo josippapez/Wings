@@ -80,6 +80,25 @@ pub fn resolve(input: &str, engine: Engine) -> Option<String> {
     Some(host_address(input).unwrap_or_else(|| engine.search(input)))
 }
 
+/// Whether `input` names a file on this computer, as an agent gives it to open: a full path or a `file:` address. The
+/// address bar of the person never asks this: it searches for those (`resolve`).
+pub fn is_local_file(input: &str) -> bool {
+    let input = input.trim();
+    input.starts_with('/') || input.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
+/// The `file:` address of the file a tab served by Wings shows (`http://127.0.0.1:<port>/<token>/<path>`), so a tab's address
+/// is its file, never the token that opens it. None for any other address.
+pub fn shown_file(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    let (port, rest) = rest.split_once('/')?;
+    let (token, path) = rest.split_once('/')?;
+    if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) || token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("file:///{path}"))
+}
+
 fn has_web_scheme(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
@@ -200,6 +219,27 @@ mod tests {
     fn what_only_looks_like_a_host_is_searched() {
         for input in ["1.5", "v2.", "a. b.com", "example.com/a b", "foo:bar", "host:99999", "host.com:", "-a.com", "[zz]:1", "user@example.com"] {
             assert!(go(input).unwrap().starts_with("https://duckduckgo.com/?q="), "{input}");
+        }
+    }
+
+    #[test]
+    fn the_address_bar_still_searches_a_file_address_and_only_agents_files_are_local() {
+        assert!(go("file:///Users/me/report/index.html").unwrap().starts_with("https://duckduckgo.com/?q=file%3A"));
+        assert!(go("/Users/me/report/index.html").unwrap().starts_with("https://duckduckgo.com/?q="));
+        for local in ["/a/b.html", " file:///a/b.html", "FILE:///a", "file:/a"] {
+            assert!(is_local_file(local), "{local}");
+        }
+        for other in ["https://a.com/", "a.com/b", "http://127.0.0.1:80/", "", "file", "report.html"] {
+            assert!(!is_local_file(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_served_file_is_shown_as_its_file_address_without_the_token() {
+        let token = "ab".repeat(32);
+        assert_eq!(shown_file(&format!("http://127.0.0.1:5123/{token}/Users/me/a%20b/index.html?x=1")), Some("file:///Users/me/a%20b/index.html?x=1".into()));
+        for other in [format!("http://127.0.0.1:5123/{}/x", "ab".repeat(31)), format!("http://localhost:5123/{token}/x"), format!("https://127.0.0.1:5123/{token}/x"), format!("http://127.0.0.1:x/{token}/x"), "http://127.0.0.1:5123/".into(), "https://a.com/".into()] {
+            assert_eq!(shown_file(&other), None, "{other}");
         }
     }
 

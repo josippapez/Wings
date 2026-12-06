@@ -39,8 +39,11 @@ mod settings;
 mod settings_page;
 #[cfg(feature = "settings")]
 mod site_settings;
+mod profile;
 mod protocol;
 mod start_page;
+#[cfg(feature = "browser")]
+mod pane_chrome;
 #[cfg(feature = "browser")]
 mod tabs;
 mod wait;

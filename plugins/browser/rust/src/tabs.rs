@@ -5,6 +5,7 @@
 //! session id (or its pane), so each agent finds its tab group again and never touches another's or the person's.
 
 use crate::{extension::Staged, history::Entry};
+pub use crate::profile::Profile;
 use serde_json::{Value, json};
 use wings_plugin::ui::WebState;
 
@@ -13,6 +14,11 @@ pub const COMMANDS_KEPT: usize = 16;
 
 pub struct Tab {
     pub id: String,
+    /// The profile its web view keeps its cookies in: none for the person's own tabs and any agent's with no account, which use
+    /// the plugin's store. A window it opens gets the same.
+    pub profile: Option<Profile>,
+    /// The person drives this agent's tab: the agent's calls on it are refused (`agent_page::TAKEN_OVER`). Not saved.
+    pub taken_over: bool,
     /// The key of the group it is in: none for the person's own.
     pub group: Option<String>,
     /// Where the view starts, once.
@@ -64,6 +70,8 @@ impl Tab {
     fn new(id: String, group: Option<String>, url: Option<&str>) -> Self {
         Self {
             id,
+            profile: None,
+            taken_over: false,
             group,
             start: url.unwrap_or_default().to_owned(),
             blank: url.is_none(),
@@ -142,8 +150,13 @@ impl Default for Tabs {
 impl Tabs {
     /// The page's first tab: at `url`, or blank, in `group` (key and name) or the person's own.
     pub fn new(url: Option<&str>, group: Option<(&str, &str)>) -> Self {
+        Self::new_with(url, group, None)
+    }
+
+    /// `new` with a first tab that keeps its cookies in `profile`.
+    pub fn new_with(url: Option<&str>, group: Option<(&str, &str)>, profile: Option<Profile>) -> Self {
         let mut tabs = Self { list: Vec::new(), active: String::new(), groups: Vec::new(), own_active: None, next: 1, token: 0, args_seen: String::new(), closed: Vec::new() };
-        let id = tabs.open(group, url);
+        let id = tabs.open_with(group, url, profile);
         tabs.active = id;
         tabs
     }
@@ -212,12 +225,19 @@ impl Tabs {
     /// A new tab at `url` (blank for none) in `group`, which is made when it isn't there. It becomes the group's tab. The person
     /// sees it when it is their own, when the tab they see shows no web page, or when it is in the group they are looking at.
     pub fn open(&mut self, group: Option<(&str, &str)>, url: Option<&str>) -> String {
+        self.open_with(group, url, None)
+    }
+
+    /// `open` for a tab that keeps its cookies in `profile`.
+    pub fn open_with(&mut self, group: Option<(&str, &str)>, url: Option<&str>, profile: Option<Profile>) -> String {
         let id = format!("t{}", self.next);
         self.next += 1;
         if let Some((key, name)) = group {
             self.ensure_group(key, name);
         }
-        self.list.push(Tab::new(id.clone(), group.map(|(key, _)| key.to_owned()), url));
+        let mut tab = Tab::new(id.clone(), group.map(|(key, _)| key.to_owned()), url);
+        tab.profile = profile;
+        self.list.push(tab);
         match group {
             Some((key, _)) => {
                 if let Some(group) = self.groups.iter_mut().find(|group| group.key == key) {
@@ -241,6 +261,7 @@ impl Tabs {
         self.next += 1;
         let mut tab = Tab::new(id.clone(), group.clone(), Some(url));
         (tab.popup, tab.opened_by) = (popup, Some(opener.to_owned()));
+        tab.profile = self.list[at].profile.clone();
         self.list.insert(at + 1 + after, tab);
         if !background {
             let shown = self.active == opener;
@@ -405,7 +426,7 @@ impl Tabs {
 
     /// What is kept with the Wings tab: the tabs' addresses and titles, the groups and the tab shown.
     pub fn snapshot(&self) -> Value {
-        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.url() }, "title": tab.state.title, "group": tab.group })).collect();
+        let tabs: Vec<Value> = self.list.iter().map(|tab| json!({ "id": tab.id, "url": if tab.blank { "" } else { tab.url() }, "title": tab.state.title, "group": tab.group, "profile": tab.profile.as_ref().map(|profile| json!({ "partition": profile.partition, "account": profile.account })) })).collect();
         let groups: Vec<Value> = self.groups.iter().map(|group| json!({ "key": group.key, "name": group.name, "collapsed": group.collapsed, "active": group.active })).collect();
         json!({ "tabs": tabs, "groups": groups, "active": self.active, "own": self.own_active, "next": self.next, "args": self.args_seen })
     }
@@ -423,6 +444,7 @@ impl Tabs {
             let mut tab = Tab::new(id, kept["group"].as_str().map(str::to_owned), (!url.is_empty()).then_some(url.as_str()));
             tab.state.url = url;
             tab.state.title = text(kept, "title");
+            tab.profile = kept["profile"]["partition"].as_str().map(|partition| Profile { partition: partition.to_owned(), account: kept["profile"]["account"].as_str().map(str::to_owned) });
             list.push(tab);
         }
         if list.is_empty() {
