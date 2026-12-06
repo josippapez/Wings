@@ -20,8 +20,9 @@ fn chip(profile: &Profile) -> Node {
         .child(text(format!("{} profile", profile.label())).prop("size", "tiny").prop("weight", "medium"))
 }
 
-/// The address row: a lock for https, the address, the profile chip and Reload (Stop while it loads).
-pub fn address_row(tab: &Tab) -> Node {
+/// The address row: a lock for https, the address, the profile chip, the downloads button once the page has downloaded
+/// something, and Reload (Stop while it loads).
+pub fn address_row(tab: &Tab, downloads: Option<Node>) -> Node {
     let url = tab.url();
     let secure = url.starts_with("https://");
     let reload = if tab.state.loading {
@@ -37,6 +38,7 @@ pub fn address_row(tab: &Tab) -> Node {
         .maybe(secure.then(|| icon(24, 2.0, &icons::LOCK).prop("size", 12)))
         .child(address)
         .maybe(tab.profile.as_ref().map(chip))
+        .maybe(downloads)
         .child(reload)])
     .prop("compact", true);
     // In a bar, which sets it in from the page's sides as the toolbar is.

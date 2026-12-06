@@ -756,7 +756,8 @@ fn popup_opened(opener: &str, popup: WebPopup) {
     }
 }
 
-/// A view of `tab` told how a download goes: a new one the person started opens the list under the page. One `rerouted`
+/// A view of `tab` told how a download goes: a new one the person started opens the list under the page, and so does one in
+/// a page drawn in its chat's pane, where the person watches Claude's tab and has no toolbar to ask for the list. One `rerouted`
 /// (Wings handed it to this view as the one that started it is gone) is kept only if the page heard of it before, so a
 /// download is never put in another tab's or agent's list.
 fn downloaded(tab: &str, event: WebDownload, rerouted: bool) {
@@ -765,7 +766,7 @@ fn downloaded(tab: &str, event: WebDownload, rerouted: bool) {
             return;
         }
         let (group, imported) = page.tabs.get(tab).map_or((None, false), |tab| (tab.group.clone(), tab.state.imported));
-        if page.downloads.heard(tab, group.as_deref(), imported, event) && group.is_none() {
+        if page.downloads.heard(tab, group.as_deref(), imported, event) && (group.is_none() || agent_page::in_pane()) {
             page.downloads.open = true;
         }
     });
@@ -1033,7 +1034,7 @@ fn view() -> Vec<Node> {
         let pane = agent_page::in_pane() && !tab.blank;
         let top = [
             (!pane && !(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
-            Some(if pane { pane_chrome::address_row(tab) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
+            Some(if pane { pane_chrome::address_row(tab, downloads_button(&page)) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
             state.auth.as_deref().map(|site| inset("auth", notice("info", format!("{site} asks for a name and a password: answer in the sheet over this window.")))),
             state.error.as_deref().filter(|_| state.certificate.is_none()).map(|error| inset("error", notice("danger", error))),
@@ -1663,6 +1664,29 @@ mod tests {
         assert!(handlers.call(hide["props"]["onClick"].as_str().unwrap(), &Value::Null));
         let (tree, _) = wings_plugin::ui::export(view());
         assert!(!tree.to_string().contains("Done · 2.6 MB") && button_named(&tree, "Downloads").is_some());
+    }
+
+    /// In a chat's pane there is no toolbar, so a download there (a zip the person clicked in Claude's tab, or one the page
+    /// refused to start by itself) opens the list and the address row has the button for it: it was done silently before.
+    #[test]
+    fn a_download_in_a_chats_pane_shows_in_the_list_and_the_address_row_has_its_button() {
+        only(None);
+        let tab = with(|page| page.tabs.open(Some(("ses-a", "A")), Some("https://staging.acme.dev/cart")));
+        with(|page| page.tabs.get_mut(&tab).unwrap().state = loaded("https://staging.acme.dev/cart", "Cart"));
+        with(|page| page.tabs.activate(&tab));
+        agent_page::set_opened_for_test("tab-7", "pane");
+        let (on_download, handlers) = view_handler(&tab, "onDownload");
+        let blocked = json!({ "id": 3, "url": "blob:https://staging.acme.dev/1", "name": "project.zip", "path": "", "state": "blocked", "received": 0, "total": null, "error": downloads_blocked() });
+        assert!(handlers.call(&on_download, &blocked));
+        let (tree, _) = wings_plugin::ui::export(view());
+        let now = tree.to_string();
+        assert!(now.contains("Downloads · 1") && now.contains("project.zip") && now.contains("Click on the page"), "the list shows why: {now}");
+        assert!(button_named(&tree, "Downloads").is_some(), "the address row has the button: {now}");
+        assert!(with(|page| page.downloads.open));
+    }
+
+    fn downloads_blocked() -> &'static str {
+        "The page tried to download more files by itself. Click on the page, then start the download again."
     }
 
     /// An agent's tab downloading doesn't put the list in front of the person.
