@@ -89,10 +89,17 @@ fn cut(el: &Value, most: usize, seen: &mut usize) -> Value {
 }
 
 /// The plugins' status lines, as one quiet line in the header with all of them on hover. Over the message box they sat
-/// where you type. None with none.
-pub fn status_chip(c: &Chat) -> Option<Node> {
+/// where you type. In a header short of room (`icon`) a plug says they are there, and its hover says what. None with none.
+pub fn status_chip(c: &Chat, icon: bool) -> Option<Node> {
     let status: Vec<String> = c.session.mods.status.iter().map(|(plugin, said)| format!("{plugin} · {said}")).collect();
-    (!status.is_empty()).then(|| stack().prop("maxWidth", 240).child(muted(status.join("   ")).prop("size", "small").prop("truncate", true).prop("title", status.join("\n"))).key("mods-status"))
+    if status.is_empty() {
+        return None;
+    }
+    let chip = match icon {
+        true => Node::new("Badge").prop("variant", "ghost").child(wings_plugin::ui::icon(24, 2.0, &crate::tool_pictures::PLUG).prop("size", 14).prop("tone", "muted")).prop("title", status.join("\n")),
+        false => stack().prop("maxWidth", 240).child(muted(status.join("   ")).prop("size", "small").prop("truncate", true).prop("title", status.join("\n"))),
+    };
+    Some(chip.key("mods-status"))
 }
 
 /// The band and the toasts, over the message box. None with nothing to show.

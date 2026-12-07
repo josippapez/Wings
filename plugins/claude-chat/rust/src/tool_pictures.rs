@@ -50,7 +50,7 @@ const FOLDER: [&str; 1] = ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-
 const GIT_BRANCH: [&str; 3] = ["M15 6a9 9 0 0 0-9 9V3", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0"];
 const GLOBE: [&str; 3] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "M2 12h20", "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"];
 const POINTER: [&str; 2] = ["M12.586 12.586 19 19", "M3.688 3.037a.497.497 0 0 0-.651.651l6.5 15.998a.501.501 0 0 0 .947-.062l1.569-6.083a2 2 0 0 1 1.448-1.479l6.124-1.579a.5.5 0 0 0 .063-.947z"];
-const PLUG: [&str; 4] = ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"];
+pub(crate) const PLUG: [&str; 4] = ["M12 22v-5", "M9 8V2", "M15 8V2", "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"];
 
 /// The tools whose rows and cards are drawn elsewhere, each in its own way: helpers, the checklist, skills and the rest.
 const DRAWN_ELSEWHERE: [&str; 21] = [

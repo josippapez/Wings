@@ -393,9 +393,9 @@ fn a_key_in_the_message_box_leaves_the_page_alone_unless_the_box_fills_or_emptie
 fn the_header_keeps_to_icons_in_a_narrow_tab() {
     chat::with(|c| {
         c.narrow = None;
-        assert!(!header_tight(c));
+        assert_eq!(header_drops(c), 0);
         c.narrow = Some(true);
-        assert!(header_tight(c));
+        assert_eq!(header_drops(c), 3);
         c.narrow = None;
     });
 }
@@ -1881,6 +1881,68 @@ mod panes {
             measured(c)
         });
         assert!(crowded >= 1_100 && crowded > plain, "{plain} then {crowded}");
+    }
+
+    /// The page is `width` points wide: every split that measures it hears so, as the app tells each one whose width crosses
+    /// its `collapseBelow`. The docked columns' splits measure what the conversation leaves, so they are left out.
+    fn measured_at(width: u64) {
+        fn walk(node: &serde_json::Value, found: &mut Vec<(u64, String)>) {
+            let props = &node["props"];
+            if node["type"] == "Split" && props["dock"] != true {
+                if let (Some(below), Some(handler)) = (props["collapseBelow"].as_u64(), props["onNarrow"].as_str()) {
+                    found.push((below, handler.to_owned()));
+                }
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                walk(child, found);
+            }
+        }
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let mut found = Vec::new();
+        walk(&tree[0], &mut found);
+        for (below, handler) in found {
+            assert!(handlers.call(&handler, &json!({ "narrow": width < below })));
+        }
+    }
+
+    /// Short of room, the header drops its least needed words first: the plugins' status, then the branch, and only then the
+    /// strip's. It dropped them all at once, the checklist's and the helpers' words with them, where only the status and the
+    /// branch were too wide.
+    #[test]
+    fn a_header_short_of_room_drops_the_status_and_the_branch_before_the_strips_words() {
+        reset();
+        with_todos();
+        with_helper();
+        chat::with(|c| {
+            c.folder = "shop".into();
+            c.branch = Some("feature/1972-round-the-discount-once-per-order".into());
+            c.session.mods.status.insert("feedback".into(), "46 open · 3 high · 12 new this week".into());
+        });
+        let [full, chip, branch] = chat::with(|c| crate::view::head_at(c));
+        assert!(full > chip && chip > branch, "{full} {chip} {branch}");
+        let header_text = || chat::with(|c| tree_json(header(c)).to_string());
+        let said = |header: &str, words: &str| header.contains(&format!("\"text\":\"{words}\""));
+        // In words, not only in a hover.
+        let shows_branch = |header: &str| header.contains("\"text\":\"feature/1972");
+        let shows_status = |header: &str| header.contains("\"text\":\"feedback · 46 open");
+        // Between the steps: the status and the branch are icons, the strip keeps its words.
+        measured_at(u64::from(branch + (chip - branch) / 2));
+        let mid = header_text();
+        assert!(said(&mid, "2 of 3") && said(&mid, "1 helper"), "the strip keeps its words: {mid}");
+        assert!(!shows_status(&mid) && !shows_branch(&mid), "the status and the branch are icons: {mid}");
+        assert!(mid.contains("\"type\":\"Badge\"") && mid.contains("\"label\":\"Switch branch\""), "both still there, as icons: {mid}");
+        // Between the full header and the first step only the status is an icon.
+        measured_at(u64::from(chip + (full - chip) / 2));
+        let wider = header_text();
+        assert!(shows_branch(&wider) && !shows_status(&wider) && said(&wider, "2 of 3"), "{wider}");
+        // Narrower than every step, all of it keeps to icons and counts, and wide enough, all is spelled out.
+        measured_at(u64::from(branch - 1));
+        let narrow = header_text();
+        assert!(said(&narrow, "2/3") && !said(&narrow, "1 helper") && !shows_branch(&narrow), "{narrow}");
+        measured_at(u64::from(full));
+        let wide = header_text();
+        assert!(shows_status(&wide) && shows_branch(&wide) && said(&wide, "2 of 3"), "{wide}");
+        chat::with(|c| (c.narrow, c.head_narrow) = (None, [None; 2]));
     }
 
     /// The Live stack: what brings it in, what it holds and where its cards lead. Claude Code's lines go through

@@ -142,6 +142,10 @@ pub struct Chat {
     /// Whether the tab is narrower than the side panel and the conversation need side by side, as the page's split says: None
     /// until it has measured. Then the panel floats over the conversation, and Escape or a press outside puts it away.
     pub narrow: Option<bool>,
+    /// Whether the page is narrower than the header needs with the plugins' status as an icon, then with the branch as one
+    /// too (`view::head_at`), as the page's splits say: None until they have measured. Between them the header drops its
+    /// least needed words first, and only below both does the strip keep to icons.
+    pub head_narrow: [Option<bool>; 2],
     /// Whether the tab is too narrow for the terminals Claude opened to dock beside the conversation (`view::DOCK_REST` plus the column's width): None
     /// until the page has measured, which draws them under it as a narrow tab does.
     pub dock_narrow: Option<bool>,
@@ -307,6 +311,7 @@ thread_local! {
         help: None,
         forked_from: None,
         narrow: None,
+        head_narrow: [None; 2],
         dock_narrow: None,
         dock_width: None,
         inset: false,
@@ -2126,6 +2131,10 @@ pub fn set_narrow(narrow: bool, inset: bool) {
     });
 }
 
+/// A split under the page's outer one says whether the page is narrower than the header's `tier` (`view::head_at`).
+pub fn set_head_narrow(tier: usize, narrow: bool) {
+    with(|c| c.head_narrow[tier] = Some(narrow));
+}
 
 /// The docked column's edge was let go at `width` points: the tab keeps it for its next start.
 pub fn set_dock_width(width: u32) {

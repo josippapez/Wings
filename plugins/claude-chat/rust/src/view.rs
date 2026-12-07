@@ -200,7 +200,7 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
             .child(Node::new("Slot").prop("name", "start").child(docked))
             .child(Node::new("Slot").prop("name", "end").children(beside))
     };
-    let main = vec![crate::ring::floating(c, docked)];
+    let main = vec![crate::ring::floating(c, head_steps(c, docked))];
     // No page toolbar: the tab and the project's header over it already name the place, so the card starts with a
     // header as a terminal pane's does. The dialogs, which the app draws over the whole page, and the past
     // sessions, which open over it all as Wings' own sheet, come after.
@@ -278,12 +278,31 @@ pub fn live_in_side(c: &Chat) -> usize {
 }
 
 /// How wide the page is at least for the header's words: the title, the changes, the checklist and the helpers spelled out,
-/// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it keeps to icons and counts.
+/// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it drops its words step by step
+/// (`header_drops`), down to icons and counts.
 pub(crate) const HEAD_FULL: u32 = 900;
 
-/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `head_full`.
-fn header_tight(c: &Chat) -> bool {
-    c.narrow == Some(true) || c.pane_narrow == Some(true)
+/// How many of the header's words have dropped to icons, the least needed first, in a page narrower than `head_full`:
+/// 1 the plugins' status, 2 the branch too, 3 the strip as well, with the ring's numbers cut to the chat's own. The ring
+/// itself always stays. The page's splits measure each step's width (`head_at`); until they have, a narrow page drops all.
+fn header_drops(c: &Chat) -> u8 {
+    if c.pane_narrow == Some(true) {
+        return 3;
+    }
+    if c.narrow != Some(true) {
+        return 0;
+    }
+    match c.head_narrow {
+        [Some(false), _] => 1,
+        [_, Some(false)] => 2,
+        _ => 3,
+    }
+}
+
+/// The header's buttons with `drops` of their words dropped (`header_drops`).
+fn header_actions(c: &Chat, drops: u8) -> Node {
+    let tight = drops >= 3;
+    actions(c, drops, crate::pane::strip(c, tight), crate::branch::header_button(c, drops >= 2), crate::ring::trigger(c, tight))
 }
 
 /// Room the header keeps for the status dot and the title with its folder, and for Wings' "Open in" at the row's end.
@@ -293,9 +312,31 @@ const TITLE_ROOM: f64 = 330.0;
 /// it. Going by the page alone, a header with a long branch, a plugin's status line and the usage numbers kept its words
 /// at 1,100 points, and its buttons drew over each other.
 pub(crate) fn head_full(c: &Chat) -> u32 {
-    let (strip, switcher, ring) = (crate::pane::strip(c, false), crate::branch::header_button(c, false), crate::ring::trigger(c, false));
-    let actions = actions(c, false, strip, switcher, ring);
-    (wide(&wings_plugin::ui::tree_json(actions)) + TITLE_ROOM).max(f64::from(HEAD_FULL)).ceil() as u32
+    head_at(c)[0]
+}
+
+/// How wide the page is at least for the header with none, one and two of its words dropped (`header_drops`). Each keeps
+/// the room `HEAD_FULL` gives the whole header over its estimate, so a step is never tighter than the full header was.
+pub(crate) fn head_at(c: &Chat) -> [u32; 3] {
+    let need = |drops: u8| wide(&wings_plugin::ui::tree_json(header_actions(c, drops))) + TITLE_ROOM;
+    let full = need(0);
+    let slack = (f64::from(HEAD_FULL) - full).max(0.0);
+    [full + slack, need(1) + slack, need(2) + slack].map(|width| width.ceil() as u32)
+}
+
+/// `main` under the splits that measure the page against the header's steps (`head_at`), so the header drops its words one
+/// step at a time. The page's outer split (`ring::floating`) measures `head_full`. Each draws `main` alone: it holds nothing
+/// else.
+fn head_steps(c: &Chat, main: Node) -> Node {
+    let [_, chip, branch] = head_at(c);
+    [(1, branch), (0, chip)].into_iter().fold(main, |main, (step, width)| {
+        Node::new("Split")
+            .prop("side", "end")
+            .prop("collapseBelow", width)
+            .on("onNarrow", move |payload| chat::set_head_narrow(step, payload["narrow"].as_bool().unwrap_or(true)))
+            .child(Node::new("Slot").prop("name", "start").child(main))
+            .key(if step == 0 { "head-step-chip" } else { "head-step-branch" })
+    })
 }
 
 /// About how many points `node` takes in a row: its words at the header's small size, its icons, and the padding and gaps
@@ -309,6 +350,8 @@ fn wide(node: &serde_json::Value) -> f64 {
         "#text" => node["text"].as_str().unwrap_or_default().chars().count() as f64 * 7.0,
         "Svg" => props["size"].as_f64().unwrap_or(16.0),
         "Dot" => 8.0,
+        // A pill: its padding round what it holds.
+        "Badge" => sum + between(4.0) + 12.0,
         // Only the trigger shows in the row; the rows open under it.
         "Menu" => children.first().map_or(0.0, wide),
         "Button" if props["size"] == "icon-sm" => 28.0,
@@ -323,7 +366,7 @@ fn wide(node: &serde_json::Value) -> f64 {
 }
 
 /// The header's buttons, right of the title.
-fn actions(c: &Chat, tight: bool, strip: Option<Node>, switcher: Option<Node>, ring: Option<Node>) -> Node {
+fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, ring: Option<Node>) -> Node {
     // A line between the strip and the ring and one before the menu, each only with something on both sides: with no ring
     // two lines stood side by side.
     let account = ring.is_some() || switcher.is_some();
@@ -333,7 +376,7 @@ fn actions(c: &Chat, tight: bool, strip: Option<Node>, switcher: Option<Node>, r
         .prop("align", "center")
         // Only a Claude Code update shows here; the version itself is a row of the menu.
         .maybe(crate::claude_version::pill(true))
-        .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
+        .maybe(crate::mods_view::status_chip(c, drops >= 1))
         .maybe(remote_button(c))
         // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
         .maybe(strip)
@@ -349,9 +392,9 @@ fn header(c: &Chat) -> Node {
     // The folder and branch, muted beside the title and in its hover.
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
-    let tight = header_tight(c);
+    let drops = header_drops(c);
     // With a branch the switcher's button, left of the ring, names it, so the muted text is the folder only.
-    let switcher = crate::branch::header_button(c, tight);
+    let switcher = crate::branch::header_button(c, drops >= 2);
     let place_text = if switcher.is_some() { (!c.folder.is_empty()).then(|| c.folder.clone()) } else { place.clone() };
     let title = row()
         .prop("gap", "m")
@@ -366,7 +409,7 @@ fn header(c: &Chat) -> Node {
     // The board's header: the status dot, the title with its place beside it, then the strip of panes, the account ring and the
     // "…" menu. The version, the view mode, search, Past sessions and New chat are rows of that menu (their shortcuts stay on the
     // rows); Remote Control shows only while it is on or turning on, as its state matters.
-    let actions = actions(c, tight, crate::pane::strip(c, tight), switcher, crate::ring::trigger(c, tight));
+    let actions = actions(c, drops, crate::pane::strip(c, drops >= 3), switcher, crate::ring::trigger(c, drops >= 3));
     Node::new("Bar").prop("variant", "slim").child(row().prop("gap", "m").prop("align", "center").child(title).child(actions))
 }
 
