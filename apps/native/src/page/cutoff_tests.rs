@@ -195,3 +195,50 @@ fn a_button_squeezed_narrower_than_its_label_is_flagged() {
     let cuts = cut_off(json!({ "id": 1, "type": "Stack", "props": { "width": 30 }, "children": [button(2, "Sign in to GitHub")] }), 640.0);
     assert!(names(&cuts, "Sign in to GitHub"), "{cuts:#?}");
 }
+
+/// A docked column opens by sliding in from the right edge, the pane it holds wiped in at its full width: the check, run
+/// mid-slide, said the chat's docked terminal card ran past its column's left edge, at a different place each run.
+#[test]
+fn a_docked_column_wiped_in_as_it_opens_is_never_cut_off() {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let root = Root::new();
+    let host = Arc::new(PluginHost::new(root.config("fixture")));
+    app.update(|cx| cx.set_global(Hosted { _host: host.clone(), _root: root }));
+    let mut opened = false;
+    let source = fake::page("page", move |event| {
+        opened |= matches!(event, Some(("3:onClick", _)));
+        let end = match opened {
+            true => vec![json!({ "id": 10, "type": "Card", "children": [button(11, "Open in a tab"), text(13, "Docked.")] })],
+            false => Vec::new(),
+        };
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+            "props": { "defaultSize": 420, "side": "end", "dock": true }, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [button(3, "Open"), text(900, "Drawn.")] },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+    });
+    let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(1000.0), px(400.0)));
+    let mut window = app.open_window_with_options(
+        WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+        move |_, cx| PageView::in_plugin(&host, &source, cx),
+    );
+    let settle = |app: &mut TestApp, window: &mut gpui::TestAppWindow<PageView>, words: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !window.read(|view, _| view.text().contains(words)) {
+            assert!(Instant::now() < deadline, "the page never showed {words:?}");
+            app.run_until_parked();
+            window.draw();
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(&mut app, &mut window, "Drawn.");
+    assert!(window.read(|view, _| view.press("Open", 0)));
+    settle(&mut app, &mut window, "Docked.");
+    // Partway in: the column is narrower than the card it wipes in.
+    app.advance_clock(crate::ui::motion::SLIDE / 3);
+    app.run_until_parked();
+    window.draw();
+    let handle: AnyWindowHandle = window.handle().into();
+    let cuts = app.update(|cx| cx.update_window(handle, |_, window, cx| cutoff::check(window, cx))).expect("the window is open");
+    assert!(cuts.is_empty(), "{cuts:#?}");
+}

@@ -2669,8 +2669,8 @@ esac"##,
             }
             until(&mut cx, expected);
             // The Live pane slides in when it comes by itself, and the prompt rail beside it comes once it is in: the page shows
-            // the pane's text as it starts.
-            if name == "workflow" || name.starts_with("live") {
+            // the pane's text as it starts. The docked terminal's column slides in too, and was shot partway, 10 points narrow.
+            if name == "workflow" || name.starts_with("live") || name.starts_with("terminal") {
                 wait(&mut cx, window, Duration::from_millis(1500));
             }
             // A diagram is laid out and drawn on a thread of its own, in real time: give it that, then let the page draw it.

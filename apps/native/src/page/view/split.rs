@@ -134,6 +134,9 @@ impl PageView {
                         .flex()
                         .justify_end()
                         .when(moving, |clip| clip.overflow_hidden())
+                        // The wipe cuts off the pane's left side on purpose while the column opens or closes: the screenshots'
+                        // check, run mid-slide, said the chat's terminal card ran past its column's left edge.
+                        .children(moving.then(ui::cutoff::clips_on_purpose).flatten())
                         .child(
                             div()
                                 .h_full()
