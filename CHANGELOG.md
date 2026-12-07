@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.190 · 2026-12-07
+
+- **Text with a tooltip wraps beside its button**: a plugin's growing text with a tooltip no longer pushes the button next to it past its card in a narrow sidebar or popover.
+- **Session providers**: a `tasks` item can say what it reads as while it runs (`active`), an empty list clears the checklist, and `usage` can say when the prompt cache goes cold (`cache_until`).
+- **Claude accounts 0.8.0**: remove an account you don't use. It asks first, moves the projects that use it back to the default account and puts its folder in the Trash. The not-signed-in warning wraps beside Sign in instead of running off the card, and Start buttons add the account's name when two accounts are signed in with the same email.
+- **Claude chat 0.92.2**: the checklist and the usage rings draw from the shared session format, as a step towards one chat for every coding agent. Nothing changes on screen.
+
 ## 0.2.189 · 2026-12-07
 
 - **The open agent stands out in the sidebar**: its row takes its project's color, a light tint with an edge in that color, in Dark and Light, instead of a dark well on the dark sidebar.
