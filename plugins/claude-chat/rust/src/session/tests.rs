@@ -1233,7 +1233,8 @@ fn the_counters_follow_usage_lines_and_the_finished_turn_keeps_its_tokens_and_it
     session.hear(&json!({ "type": "stream_event", "event": { "type": "message_delta", "usage": { "output_tokens": 1_500 } } }));
     session.hear(&json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "id": "m1", "role": "assistant", "content": [{ "type": "text", "text": "hi" }], "usage": { "output_tokens": 1_500 } } }));
     assert_eq!(session.meter.tokens(), 1_500);
-    assert_eq!(session.meter.cache(1_000 + 60_000).as_deref(), Some("Cache warm · 4m left"));
+    let cache = |session: &Session, now: u64| session.conversation.usage.cache_until.map(|until| crate::spend::cache_line(until, now));
+    assert_eq!(cache(&session, 1_000 + 60_000).as_deref(), Some("Cache warm · 4m left"));
     session.hear(&json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_9", "usage": { "total_tokens": 10, "tool_uses": 3, "duration_ms": 4_000 } }));
     assert_eq!(session.meter.agents["toolu_9"].tool_uses, 3);
     session.cost = 1.0;
@@ -1249,8 +1250,9 @@ fn a_resumed_transcript_times_the_cache_from_its_last_message_not_from_when_it_w
     let mut session = Session::default();
     session.now = 1_800_000_000_000;
     session.hear(&json!({ "type": "assistant", "timestamp": "2026-11-18T18:42:42.764Z", "message": { "id": "m1", "role": "assistant", "content": [], "usage": { "output_tokens": 5, "cache_creation": { "ephemeral_1h_input_tokens": 40, "ephemeral_5m_input_tokens": 0 } } } }));
-    assert!(session.meter.hour);
-    assert_eq!(session.meter.cache(session.now).as_deref(), Some("Cache expired"));
+    let until = session.conversation.usage.cache_until.expect("the cache's end");
+    assert_eq!(until - crate::spend::CACHE_1H, wings_plugin::format::parse_time("2026-11-18T18:42:42.764Z").unwrap() as u64, "an hour from the message");
+    assert_eq!(crate::spend::cache_line(until, session.now), "Cache expired");
 }
 
 #[test]
@@ -2368,6 +2370,11 @@ fn each_message_asks_the_context_window_again_so_a_smaller_window_reaches_the_me
     assert!(asks.iter().any(|ask| ask["request_id"] == CONTEXT && ask["request"]["subtype"] == "get_context_usage"), "{sent}");
     session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": CONTEXT, "response": { "totalTokens": 387_644, "maxTokens": 420_392 } } }));
     assert_eq!(session.context, Some((387_644, 420_392)));
+    assert_eq!(session.conversation.usage.context, Some(wings_plugin::session_provider::ContextUsage { used: 387_644, window: 420_392 }), "the view's");
+    // A message then says how full the window is, in the window the answer gave.
+    session.hear(&json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "id": "m1", "role": "assistant", "content": [], "usage": { "input_tokens": 10, "cache_read_input_tokens": 1_000, "output_tokens": 90 } } }));
+    assert_eq!(session.context, Some((1_100, 420_392)));
+    assert_eq!(session.conversation.usage.context, Some(wings_plugin::session_provider::ContextUsage { used: 1_100, window: 420_392 }));
 }
 
 #[test]

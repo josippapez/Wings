@@ -73,6 +73,13 @@ pub struct Frames {
     turn_open: bool,
     /// The person asked to stop the turn, which then ends as interrupted, not failed.
     stopping: bool,
+    /// The prompt cache's clock, which the requests restart.
+    cache: crate::spend::CacheClock,
+    /// How many tokens the context window holds, once Claude Code has said it: each message then says how full it is.
+    window: Option<u64>,
+    /// The context and the cache's end last sent, so a message that changes neither sends no `usage`.
+    context: Option<wire::ContextUsage>,
+    cache_until: Option<u64>,
 }
 
 impl Frames {
@@ -166,7 +173,25 @@ impl Frames {
             }
             Event::Limits(windows) | Event::LimitsRead(windows) | Event::UsageView(Ok((_, windows))) => limits(windows),
             Event::ContextView(Ok(Some(detail))) => {
-                vec![wire::Event::Usage(wire::Usage { context: Some(wire::ContextUsage { used: detail.used, window: detail.most }), ..Default::default() })]
+                self.window = Some(detail.most);
+                self.usage(Some(wire::ContextUsage { used: detail.used, window: detail.most }))
+            }
+            Event::ContextRead { used, most } => {
+                self.window = Some(*most);
+                self.usage(Some(wire::ContextUsage { used: *used, window: *most }))
+            }
+            Event::Assistant { usage, at: when, .. } => {
+                // A transcript says when each message was; a live line is the request being heard, which `RequestSent`
+                // already timed.
+                match when {
+                    Some(when) => self.cache.requested_at(*when as u64, usage),
+                    None if self.cache.requested == 0 => self.cache.requested_at(now, usage),
+                    None => self.cache.note_cache(usage),
+                }
+                // What the window holds now: everything sent in, cached or not, and what came out.
+                let used: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|key| usage[*key].as_u64()).sum();
+                let context = self.window.filter(|_| used > 0).map(|window| wire::ContextUsage { used, window });
+                self.usage(context)
             }
             Event::Permission(asked) => {
                 self.open.push(asked.request.clone());
@@ -205,9 +230,11 @@ impl Frames {
                     usage: cost_total.map(|cost| wire::Usage { cost: Some(cost), ..Default::default() }),
                 }]
             }
-            Event::RequestSent { id, .. } => {
+            // The request has gone out, which restarts the prompt cache's clock.
+            Event::RequestSent { id, usage } => {
                 (self.streaming, self.writing) = (id.clone().map(|id| (id, 0)), None);
-                Vec::new()
+                self.cache.requested_at(now, usage);
+                self.usage(None)
             }
             Event::BlockStarted(block) => {
                 let Some((message, started)) = &mut self.streaming else {
@@ -384,6 +411,20 @@ impl Frames {
             _ => return Vec::new(),
         }
         vec![wire::Event::Tasks(self.checklist.clone())]
+    }
+}
+
+impl Frames {
+    /// A `usage` frame with `context` and the cache's end, as far as either changed since the last one said them.
+    fn usage(&mut self, context: Option<wire::ContextUsage>) -> Vec<wire::Event> {
+        let context = context.filter(|context| self.context != Some(*context));
+        let cache_until = self.cache.until().filter(|until| self.cache_until != Some(*until));
+        if context.is_none() && cache_until.is_none() {
+            return Vec::new();
+        }
+        self.context = context.or(self.context);
+        self.cache_until = cache_until.or(self.cache_until);
+        vec![wire::Event::Usage(wire::Usage { context, cache_until, ..Default::default() })]
     }
 }
 

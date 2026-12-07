@@ -144,7 +144,7 @@ impl LimitWait {
 
     /// When the hit limit resets (ms): what Claude Code said, else the limits the chat shows (`("5h", percent, resets)`)
     /// for a window used up.
-    pub fn resets_at(&self, limits: &[(&'static str, u64, Option<f64>)]) -> Option<f64> {
+    pub fn resets_at(&self, limits: &[(&str, u64, Option<f64>)]) -> Option<f64> {
         let hit = self.hit.as_ref()?;
         hit.resets_at.or_else(|| {
             let label = match hit.window.as_deref()? {
@@ -158,7 +158,7 @@ impl LimitWait {
 
     /// The reset (ms) the tab keeps for when the chat starts again, armed or not: Claude Code's transcript has no line that
     /// says a limit was hit, so a restarted chat knows of it only from this.
-    pub fn kept(&self, limits: &[(&'static str, u64, Option<f64>)]) -> Option<f64> {
+    pub fn kept(&self, limits: &[(&str, u64, Option<f64>)]) -> Option<f64> {
         self.armed.or_else(|| self.resets_at(limits))
     }
 
@@ -245,7 +245,7 @@ pub struct Card {
 
 impl LimitWait {
     /// The card to show at `now` (ms), when a limit was hit.
-    pub fn card(&self, now: f64, limits: &[(&'static str, u64, Option<f64>)]) -> Option<Card> {
+    pub fn card(&self, now: f64, limits: &[(&str, u64, Option<f64>)]) -> Option<Card> {
         let hit = self.hit.as_ref()?;
         let resets_at = self.resets_at(limits);
         let phase = match (self.armed, self.skipped, resets_at) {

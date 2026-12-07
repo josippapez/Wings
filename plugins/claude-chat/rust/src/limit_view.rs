@@ -14,7 +14,7 @@ use crate::{
 /// The card, while a limit is hit and Claude isn't working on something else.
 pub fn card(c: &Chat) -> Option<Node> {
     let now = host::now();
-    let card = c.session.limit.card(now, &c.session.limits)?;
+    let card = c.session.limit.card(now, &crate::ring::limits_of(c))?;
     if c.session.working && card.phase != Phase::Armed {
         return None;
     }

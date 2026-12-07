@@ -92,9 +92,6 @@ pub struct Meter {
     think: u64,
     /// How far each subagent has got, by the id of the call that started it.
     pub agents: HashMap<String, AgentProgress>,
-    /// When the last request was sent (ms), and whether it wrote a one-hour cache. 0: none heard yet.
-    pub requested: u64,
-    pub hour: bool,
     /// The credential is an API key, which bills per token.
     pub per_token: bool,
 }
@@ -137,6 +134,23 @@ impl Meter {
         spend
     }
 
+    /// `task_progress`: how far the subagent of the call `call` has got. A line that lacks its kind, its last tool or its
+    /// status leaves what the last line said.
+    pub fn progress(&mut self, call: &str, now: AgentProgress) {
+        let before = self.agents.remove(call).unwrap_or_default();
+        self.agents.insert(call.to_owned(), AgentProgress { kind: now.kind.or(before.kind), last_tool: now.last_tool.or(before.last_tool), summary: now.summary.or(before.summary), ..now });
+    }
+}
+
+/// The prompt cache's clock, which the session's frames say as when it goes cold (`usage.cache_until`).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CacheClock {
+    /// When the last request was sent (ms), and whether it wrote a one-hour cache. 0: none heard yet.
+    pub requested: u64,
+    pub hour: bool,
+}
+
+impl CacheClock {
     /// A request was sent at `at` (ms) with this `usage`: the cache clock restarts, and the lifetime is the one it wrote.
     pub fn requested_at(&mut self, at: u64, usage: &Value) {
         self.requested = at;
@@ -153,16 +167,9 @@ impl Meter {
         }
     }
 
-    /// `task_progress`: how far the subagent of the call `call` has got. A line that lacks its kind, its last tool or its
-    /// status leaves what the last line said.
-    pub fn progress(&mut self, call: &str, now: AgentProgress) {
-        let before = self.agents.remove(call).unwrap_or_default();
-        self.agents.insert(call.to_owned(), AgentProgress { kind: now.kind.or(before.kind), last_tool: now.last_tool.or(before.last_tool), summary: now.summary.or(before.summary), ..now });
-    }
-
-    /// "Cache warm · 3m left" or "Cache expired", None before any request.
-    pub fn cache(&self, now: u64) -> Option<String> {
-        cache_line(self.requested, self.hour, now)
+    /// When the cache goes cold (ms), None before any request.
+    pub fn until(&self) -> Option<u64> {
+        (self.requested > 0).then(|| self.requested + if self.hour { CACHE_1H } else { CACHE_5M })
     }
 }
 
@@ -210,19 +217,14 @@ pub fn worked(time: &str, spend: &Spend, per_token: bool) -> (String, Option<Str
     (line, hover)
 }
 
-/// The prompt cache's clock from the last request at `requested` (ms): "Cache warm · 3m left" counting down, "Cache
-/// expired" after its lifetime. None when no request was heard.
-pub fn cache_line(requested: u64, hour: bool, now: u64) -> Option<String> {
-    if requested == 0 {
-        return None;
-    }
-    let ttl = if hour { CACHE_1H } else { CACHE_5M };
-    let left = ttl.saturating_sub(now.saturating_sub(requested));
-    Some(match left {
+/// The prompt cache's clock, from when it goes cold (`until`, ms): "Cache warm · 3m left" counting down, "Cache expired"
+/// after.
+pub fn cache_line(until: u64, now: u64) -> String {
+    match until.saturating_sub(now) {
         0 => "Cache expired".to_owned(),
         1..60_000 => "Cache warm · <1m left".to_owned(),
-        _ => format!("Cache warm · {}m left", left.div_ceil(60_000)),
-    })
+        left => format!("Cache warm · {}m left", left.div_ceil(60_000)),
+    }
 }
 
 /// Whether an `init`'s `apiKeySource` is a key billed per token.
@@ -304,19 +306,20 @@ mod tests {
 
     #[test]
     fn the_cache_clock_counts_down_from_the_last_request_and_expires() {
-        assert_eq!(cache_line(0, false, 10_000), None);
+        assert_eq!(CacheClock::default().until(), None);
         let at = 1_000_000;
-        assert_eq!(cache_line(at, false, at + 1_000).as_deref(), Some("Cache warm · 5m left"));
-        assert_eq!(cache_line(at, false, at + 2 * 60_000).as_deref(), Some("Cache warm · 3m left"));
-        assert_eq!(cache_line(at, false, at + 4 * 60_000 + 30_000).as_deref(), Some("Cache warm · <1m left"));
-        assert_eq!(cache_line(at, false, at + CACHE_5M).as_deref(), Some("Cache expired"));
-        assert_eq!(cache_line(at, true, at + CACHE_5M).as_deref(), Some("Cache warm · 55m left"));
-        assert_eq!(cache_line(at, true, at + CACHE_1H + 1).as_deref(), Some("Cache expired"));
+        let line = |hour: bool, now: u64| cache_line(CacheClock { requested: at, hour }.until().unwrap(), now);
+        assert_eq!(line(false, at + 1_000), "Cache warm · 5m left");
+        assert_eq!(line(false, at + 2 * 60_000), "Cache warm · 3m left");
+        assert_eq!(line(false, at + 4 * 60_000 + 30_000), "Cache warm · <1m left");
+        assert_eq!(line(false, at + CACHE_5M), "Cache expired");
+        assert_eq!(line(true, at + CACHE_5M), "Cache warm · 55m left");
+        assert_eq!(line(true, at + CACHE_1H + 1), "Cache expired");
     }
 
     #[test]
     fn the_cache_lifetime_follows_what_the_request_wrote() {
-        let mut meter = Meter::default();
+        let mut meter = CacheClock::default();
         meter.requested_at(5, &json!({ "cache_creation": { "ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 0 } }));
         assert!(!meter.hour);
         meter.requested_at(6, &json!({ "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 } }));

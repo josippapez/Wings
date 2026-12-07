@@ -1884,8 +1884,9 @@ fn usage_row(c: &Chat) -> Option<Node> {
     // While Claude Code is still to say them, the segments show a dash, which the numbers replace when they come.
     let waiting = c.input.is_some();
     let now = wings_plugin::host::now();
-    let cache = c.session.meter.cache(now as u64);
-    if let Some((used, most)) = c.session.context {
+    let cache = crate::ring::cache(c, now as u64);
+    let limits = crate::ring::limits_of(c);
+    if let Some(wire::ContextUsage { used, window: most }) = c.session.conversation.usage.context {
         let percent = used * 100 / most.max(1);
         let tip = match &cache {
             Some(warm) => format!("Context is {percent}% full · {warm}. The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm"),
@@ -1895,23 +1896,25 @@ fn usage_row(c: &Chat) -> Option<Node> {
     } else if waiting {
         segments.push(usage_pill("Context", None, (70, 90), "info", None, None, "Context, while Claude Code is still to say it".into(), Panel::Context));
     }
-    for (label, used, resets) in &c.session.limits {
-        let (name, long, hue) = if *label == "5h" { ("5-hour", "The 5-hour limit", "success") } else { ("Week", "The weekly limit", "warn") };
+    for &(label, used, resets) in &limits {
+        let (name, long, hue) = if label == "5h" { ("5-hour", "The 5-hour limit", "success") } else { ("Week", "The weekly limit", "warn") };
         let mut tip = match resets {
-            Some(ms) if *label == "5h" => format!("{long} is {used}% used · resets {}", clock(*ms)),
-            Some(ms) => format!("{long} is {used}% used · resets {} {}", WEEKDAYS[local(*ms as i64).weekday as usize % 7], clock(*ms)),
+            Some(ms) if label == "5h" => format!("{long} is {used}% used · resets {}", clock(ms)),
+            Some(ms) => format!("{long} is {used}% used · resets {} {}", WEEKDAYS[local(ms as i64).weekday as usize % 7], clock(ms)),
             None => format!("{long} is {used}% used"),
         };
         // Whether the rate so far runs the limit out before the reset: a tick on the ring where an even pace would be, and the
         // tone, from the poll's numbers, so nothing redraws for it between polls.
-        let window = if *label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
-        let paced = pace::pace(*used as f64, *resets, window, now);
+        let window = if label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
+        let paced = pace::pace(used as f64, resets, window, now);
         if let Some(paced) = &paced {
             tip = format!("{tip}. {}", paced.say());
         }
-        segments.push(usage_pill(name, Some(*used), (80, 95), hue, resets.map(|ms| until(ms, now)), paced, tip, Panel::Usage));
+        segments.push(usage_pill(name, Some(used), (80, 95), hue, resets.map(|ms| until(ms, now)), paced, tip, Panel::Usage));
     }
-    if waiting && !c.session.limits_answered && c.session.limits.is_empty() {
+    // Whether Claude Code has answered the chat's own request for the limits stays the session's: an answer with none
+    // sends no `usage` frame.
+    if waiting && !c.session.limits_answered && limits.is_empty() {
         for (name, hue) in [("5-hour", "success"), ("Week", "warn")] {
             segments.push(usage_pill(name, None, (80, 95), hue, None, None, format!("The {name} limit, while Claude Code is still to say it"), Panel::Usage));
         }

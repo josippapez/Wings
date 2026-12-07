@@ -694,6 +694,9 @@ pub struct Usage {
     pub cost: Option<f64>,
     /// Plan limits, as Claude's five-hour and weekly windows.
     pub limits: Vec<Limit>,
+    /// When the prompt cache goes cold, in ms since 1970: until then the next message reads what it holds, cheaper and
+    /// quicker.
+    pub cache_until: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -740,6 +743,7 @@ impl Usage {
         put(&mut out, "tokens", self.tokens.map(|t| json!({ "last": t.last, "total": t.total })));
         put(&mut out, "cost", self.cost);
         put_list(&mut out, "limits", &self.limits, Limit::to_json, false);
+        put(&mut out, "cache_until", self.cache_until);
         out
     }
 
@@ -752,6 +756,7 @@ impl Usage {
             tokens: pair("tokens", "last", "total").map(|(last, total)| TokenUsage { last, total }),
             cost: value.get("cost").and_then(Value::as_f64),
             limits: list(value, "limits", Limit::from_json),
+            cache_until: number(value, "cache_until"),
         })
     }
 }
@@ -1350,6 +1355,7 @@ mod tests {
             tokens: Some(TokenUsage { last: 3, total: 30 }),
             cost: Some(0.5),
             limits: vec![Limit { label: "5h".into(), used: 0.25, resets_at: Some(99) }],
+            cache_until: Some(300_000),
         }
     }
 
@@ -1479,7 +1485,7 @@ mod tests {
         assert_eq!(
             json,
             json!({ "session": "s1", "seq": 7, "turn": "t1", "type": "usage", "context": { "used": 10, "window": 200 },
-                "tokens": { "last": 3, "total": 30 }, "cost": 0.5, "limits": [{ "label": "5h", "used": 0.25, "resets_at": 99 }] })
+                "tokens": { "last": 3, "total": 30 }, "cost": 0.5, "limits": [{ "label": "5h", "used": 0.25, "resets_at": 99 }], "cache_until": 300_000 })
         );
     }
 

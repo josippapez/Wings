@@ -145,14 +145,24 @@ impl Conversation {
     }
 
     fn merge(&mut self, usage: &wire::Usage) {
-        let wire::Usage { context, tokens, cost, limits } = usage;
+        let wire::Usage { context, tokens, cost, limits, cache_until } = usage;
         self.usage.context = context.or(self.usage.context);
         self.usage.tokens = tokens.or(self.usage.tokens);
         self.usage.cost = cost.or(self.usage.cost);
+        self.usage.cache_until = cache_until.or(self.usage.cache_until);
         for limit in limits {
             self.usage.limits.retain(|kept| kept.label != limit.label);
             self.usage.limits.push(limit.clone());
         }
+    }
+}
+
+#[cfg(test)]
+impl Conversation {
+    /// Sets the context `(used, window)` and the limits `(label, percent used, resets at)` as a provider's frames would.
+    pub fn set_usage(&mut self, context: Option<(u64, u64)>, limits: &[(&str, u64, Option<u64>)]) {
+        self.usage.context = context.map(|(used, window)| wire::ContextUsage { used, window });
+        self.usage.limits = limits.iter().map(|&(label, used, resets_at)| wire::Limit { label: label.into(), used: used as f64, resets_at }).collect();
     }
 }
 

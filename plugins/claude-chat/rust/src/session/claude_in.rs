@@ -293,6 +293,7 @@ impl Session {
                 self.context_view = detail;
             }
             Event::ContextView(Err(why)) => self.view_error = Some(why),
+            Event::ContextRead { used, most } => self.context = Some((used, most)),
             Event::RevertCheck { uuid, check } => {
                 if let Some(rewind) = self.rewind.as_mut().filter(|rewind| rewind.uuid == uuid) {
                     rewind.check = Some(check);
@@ -328,24 +329,14 @@ impl Session {
                     writing.push(&part);
                 }
             }
-            // The request has gone out, which restarts the prompt cache's clock; the message's usage so far follows in
-            // `UsageUpdate`.
-            Event::RequestSent { id, usage } => {
-                self.meter.requested_at(self.now, usage);
-                self.meter.message(id.as_deref(), usage);
-            }
+            // The request has gone out; the message's usage so far follows in `UsageUpdate`. The prompt cache's clock it
+            // restarts is the frames' (`Frames::cache`).
+            Event::RequestSent { id, usage } => self.meter.message(id.as_deref(), usage),
             Event::UsageUpdate(usage) => self.meter.update(usage),
             Event::TextDelta(text) => self.live.push_str(&text),
-            Event::Assistant { id, model, usage, at } => {
+            Event::Assistant { id, model, usage, .. } => {
                 self.suggestion = None;
                 self.status = None;
-                // A transcript says when each message was; a live line is the request being heard, which `RequestSent`
-                // already timed.
-                match at {
-                    Some(at) => self.meter.requested_at(at as u64, usage),
-                    None if self.meter.requested == 0 => self.meter.requested_at(self.now, usage),
-                    None => self.meter.note_cache(usage),
-                }
                 self.meter.message(id.as_deref(), usage);
                 if let Some(model) = model {
                     self.reported_model = Some(model);
@@ -574,11 +565,6 @@ impl Session {
             }
             // It is answered after `initialize` and the init line, which still say the mode Claude Code started in.
             START_MODE if response["subtype"] == "success" => self.mode = self.start_mode.clone().or(self.mode.take()),
-            CONTEXT => {
-                if let (Some(used), Some(most)) = (answer["totalTokens"].as_u64(), answer["maxTokens"].as_u64()) {
-                    self.context = Some((used, most));
-                }
-            }
             // Your settings, merged as Claude Code reads them: the model and effort the chat shows until you pick
             // others, as a terminal's Claude starts on them.
             SETTINGS => {
@@ -1163,6 +1149,7 @@ fn reply(response: &Value) -> Vec<Event<'_>> {
         // A reload brings the commands as they are now: a plugin's skills come and go with it.
         plugins::RELOAD if response["subtype"] == "success" => events.push(Event::Commands(commands(&answer["commands"]))),
         USAGE => return vec![Event::LimitsRead(windows(&answer["rate_limits"]))],
+        CONTEXT => return answer["totalTokens"].as_u64().zip(answer["maxTokens"].as_u64()).map(|(used, most)| Event::ContextRead { used, most }).into_iter().collect(),
         USAGE_VIEW => return vec![Event::UsageView(view().map(|answer| (Usage::parse(answer), windows(&answer["rate_limits"]))))],
         CONTEXT_VIEW => return vec![Event::ContextView(view().map(ContextDetail::parse))],
         REWIND_FILES => return vec![Event::Reverted { what: Revert::Files, failed: (answer["canRewind"] != true).then(why), target: None, prefill: None }],

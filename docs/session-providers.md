@@ -24,7 +24,7 @@ one per session. Unknown `type`s and unknown item `kind`s are skipped, so a newe
 | `request.opened` | `request`: `id`, `kind` (`permission` \| `question` \| `plan` \| `form`), `item?` (the tool call it is about), `title`, `detail?`, `options[]`, `questions[]?` (`{id, header?, text, options[{label, description?}], multiple}`), `feedback` (true: a typed reason can go with the answer) |
 | `request.closed` | `id`, `outcome`: `answered` \| `cancelled` \| `expired`, `option?` |
 | `tasks` | `items[]`: `id`, `text`, `status` (`pending` \| `running` \| `done` \| `cancelled`), `active?` (what it reads as while it runs, like "Running the tests"). The whole list each time; an empty list clears it. |
-| `usage` | `context?` `{used, window}`, `tokens?` `{last, total}`, `cost?` (USD), `limits[]?` `{label, used (percent, 0 to 100), resets_at}` |
+| `usage` | `context?` `{used, window}`, `tokens?` `{last, total}`, `cost?` (USD), `limits[]?` `{label, used (percent, 0 to 100), resets_at}`, `cache_until?` (ms since 1970: when the prompt cache goes cold) |
 | `notice` | `level` (`info` \| `warning` \| `error`), `text`, `retry_at?` |
 | `suggestion` | `text?`: what the person might say next |
 | `turn.done` | `status`: `completed` \| `interrupted` \| `failed`, `error?`, `duration_ms`, `usage?` |

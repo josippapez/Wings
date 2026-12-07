@@ -5,7 +5,8 @@ line 4
 line 5
 line 6
 line 7
-  {"item":{"at":1795190715186,"id":"msg_011ChETw2LGj64SypDhFqpPh/0","kind":"assistant_message","status":"done","text":"ok"},"seq":1,"session":"","type":"item.updated"}
+  {"cache_until":1795194315186,"seq":1,"session":"","type":"usage"}
+  {"item":{"at":1795190715186,"id":"msg_011ChETw2LGj64SypDhFqpPh/0","kind":"assistant_message","status":"done","text":"ok"},"seq":2,"session":"","type":"item.updated"}
 line 8
 line 9
 line 10

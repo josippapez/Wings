@@ -502,8 +502,8 @@ fn the_worked_line_under_a_turn_has_tokens_and_cost_only_for_an_api_key_and_the_
         assert!(page_text(c).contains("Worked for 14s · 12.3k tokens · $0.04"));
         // Counted down from the last request, by the host's clock.
         wings_plugin::host::testing::set_now(1_000_000.0);
-        c.session.meter.requested_at(1_000_000 - 2 * 60_000, &serde_json::json!({}));
-        c.session.context = Some((80, 100));
+        c.session.conversation.set_usage(Some((80, 100)), &[]);
+        c.session.conversation.usage.cache_until = Some(1_000_000 - 2 * 60_000 + crate::spend::CACHE_5M);
         let side = page_text(c);
         assert!(side.contains("Cache warm · 3m left"), "the ring's tooltip: {side}");
         wings_plugin::host::testing::set_now(1_000_000.0 + 4.0 * 60_000.0);
@@ -1404,6 +1404,54 @@ fn bench_a_checklist_page() {
     chat::with(|c| (c.session = Session::default(), c.until = None, c.pane = None));
 }
 
+/// Times the page of a long session that reports its context, limits and cache with every message, with the usage popover
+/// shut and open, and reading that session back. `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_usage_page() {
+    let usage = serde_json::json!({ "input_tokens": 12, "cache_read_input_tokens": 40_000, "cache_creation": { "ephemeral_5m_input_tokens": 300 }, "output_tokens": 800 });
+    let turn = |n: usize| {
+        let at = |k: usize| format!("2026-11-18T10:{:02}:{:02}Z", n / 60 % 60, k * 10 + n % 6);
+        vec![
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": format!("Prompt {n}") }, "timestamp": at(0) }),
+            serde_json::json!({ "type": "assistant", "message": { "id": format!("a{n}"), "content": [{ "type": "text", "text": format!("Answer {n}") }], "usage": usage }, "timestamp": at(1) }),
+            serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": { "unifiedWindows": { "five_hour": { "utilization": (n % 100) as f64 / 100.0, "resetsAt": 1_795_012_199.0 }, "seven_day": { "utilization": 0.3, "resetsAt": 1_795_363_199.0 } } } }),
+        ]
+    };
+    let context = serde_json::json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::CONTEXT, "response": { "totalTokens": 41_000, "maxTokens": 200_000 } } });
+    let lines: Vec<serde_json::Value> = std::iter::once(context).chain((0..4_000).flat_map(turn)).collect();
+    let n = 20;
+    let mut read = std::time::Duration::MAX;
+    for _ in 0..n {
+        let mut session = Session::default();
+        let t = std::time::Instant::now();
+        lines.iter().for_each(|line| session.take_in(line));
+        read = read.min(t.elapsed());
+    }
+    println!("[measure] fastest read-back of {} lines: {read:?}", lines.len());
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        lines.iter().for_each(|line| c.session.take_in(line));
+        c.shown = PAGE;
+        c.until = None;
+        c.usage_in_ring = true;
+    });
+    for open in [false, true] {
+        chat::with(|c| c.usage_open = open);
+        let mut built = std::time::Duration::MAX;
+        for _ in 0..150 {
+            let t = std::time::Instant::now();
+            std::hint::black_box(view());
+            built = built.min(t.elapsed());
+        }
+        let shown = wings_plugin::ui::tree_json(chat::with(|c| chat_page(c))).to_string();
+        assert!(shown.contains("wk 30%"), "the numbers are drawn");
+        println!("[measure] popover open {open}: fastest page build {built:?}");
+    }
+    chat::with(|c| (c.session = Session::default(), c.until = None, c.usage_open = false, c.usage_in_ring = false));
+}
+
 /// What Claude shares with `SendUserFile` is its own block with the caption, the pictures and a card for the other files,
 /// and it is not one of the run's calls.
 #[test]
@@ -1755,8 +1803,7 @@ mod panes {
         reset();
         chat::with(|c| {
             c.accounts = vec![account(None, "me@work.test", true), account(Some("home"), "me@home.test", false)];
-            c.session.context = Some((34_000, 100_000));
-            c.session.limits = vec![("5h", 12, Some(1_000_000.0)), ("7d", 61, Some(1_000_000.0))];
+            c.session.conversation.set_usage(Some((34_000, 100_000)), &[("5h", 12, Some(1_000_000)), ("7d", 61, Some(1_000_000))]);
         });
         assert!(has("Account and limits"));
         assert!(!chat::with(|c| page_text(c)).contains("This week"), "closed until clicked");
@@ -1777,8 +1824,7 @@ mod panes {
         reset();
         chat::with(|c| {
             c.accounts = vec![account(None, "me@work.test", true)];
-            c.session.context = Some((34_000, 100_000));
-            c.session.limits = vec![("5h", 12, Some(1_000_000.0)), ("7d", 61, Some(1_000_000.0))];
+            c.session.conversation.set_usage(Some((34_000, 100_000)), &[("5h", 12, Some(1_000_000)), ("7d", 61, Some(1_000_000))]);
             c.usage_in_ring = on;
             c.narrow = narrow.then_some(true);
         });
@@ -2657,7 +2703,7 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
         c.session.working = false;
         c.branch = Some("main".into());
         c.usage_open = false;
-        c.session.context = Some((50, 100));
+        c.session.conversation.set_usage(Some((50, 100)), &[]);
     });
     let (end, closes) = chat::with(|c| float_end(c));
     assert!(!end.contains("Switch branch") && !closes, "shut: nothing floats");
@@ -2674,7 +2720,7 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     let (end, _) = chat::with(|c| float_end(c));
     assert!(end.contains("Switch branch") && !end.contains("Where it goes"));
     crate::branch::close();
-    chat::with(|c| c.session.context = None);
+    chat::with(|c| c.session.conversation.set_usage(None, &[]));
 }
 
 /// The branch is a button in the header's title row: its name in a wide header, the icon alone in one that keeps to icons.

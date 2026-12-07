@@ -33,12 +33,25 @@ const ACCOUNT: [&str; 3] = ["M18 20a6 6 0 0 0-12 0", "M8 10a4 4 0 1 0 8 0a4 4 0 
 
 /// How full this chat's context is, from 0 to 100, once Claude Code has said it.
 fn context(c: &Chat) -> Option<u64> {
-    c.session.context.map(|(used, most)| (used * 100 / most.max(1)).min(100))
+    c.session.conversation.usage.context.map(|context| (context.used * 100 / context.window.max(1)).min(100))
+}
+
+/// The plan's limits as the chat shows them, from the conversation's usage: (label, percent used, when it resets in ms),
+/// the five-hour window first.
+pub fn limits_of(c: &Chat) -> Vec<(&str, u64, Option<f64>)> {
+    let mut limits: Vec<_> = c.session.conversation.usage.limits.iter().map(|limit| (limit.label.as_str(), limit.used.round() as u64, limit.resets_at.map(|at| at as f64))).collect();
+    limits.sort_by_key(|(label, ..)| *label != "5h");
+    limits
+}
+
+/// The prompt cache's clock at `now` (ms): "Cache warm · 3m left" or "Cache expired", None before any request.
+pub fn cache(c: &Chat, now: u64) -> Option<String> {
+    c.session.conversation.usage.cache_until.map(|until| crate::spend::cache_line(until, now))
 }
 
 /// Whether the ring has anything to say: an account or a number.
 fn has_content(c: &Chat) -> bool {
-    !c.accounts.is_empty() || context(c).is_some() || !c.session.limits.is_empty()
+    !c.accounts.is_empty() || context(c).is_some() || !c.session.conversation.usage.limits.is_empty()
 }
 
 pub fn toggle() {
@@ -83,7 +96,7 @@ pub fn trigger(c: &Chat, tight: bool) -> Option<Node> {
     let rings = rings(c);
     // The prompt cache keeps what Claude has read, so the next message is cheaper and quicker while it is warm: counted down
     // from the last request by the host's clock, which the chat redraws for while Wings is in front.
-    let cache = c.session.meter.cache(host::now() as u64);
+    let cache = cache(c, host::now() as u64);
     let title = title(&rings, cache);
     let numbers = c.usage_in_ring.then(|| numbers(c, tight)).filter(|said| !said.is_empty());
     Some(
@@ -113,8 +126,8 @@ fn level(percent: u64, (warn, danger): (u64, u64)) -> &'static str {
 fn rings(c: &Chat) -> Vec<(&'static str, u64, &'static str)> {
     let mut rings: Vec<(&'static str, u64, &'static str)> = context(c).map(|p| ("this chat", p, level(p, (70, 90)))).into_iter().collect();
     for want_five_hours in [true, false] {
-        if let Some((_, used, _)) = c.session.limits.iter().find(|(label, ..)| (*label == "5h") == want_five_hours) {
-            rings.push((if want_five_hours { "next 5 hours" } else { "this week" }, *used, level(*used, (80, 95))));
+        if let Some((_, used, _)) = limits_of(c).into_iter().find(|(label, ..)| (*label == "5h") == want_five_hours) {
+            rings.push((if want_five_hours { "next 5 hours" } else { "this week" }, used, level(used, (80, 95))));
         }
     }
     rings
@@ -138,8 +151,8 @@ fn title(rings: &[(&str, u64, &str)], cache: Option<String>) -> String {
 fn numbers(c: &Chat, tight: bool) -> String {
     let mut parts: Vec<String> = context(c).map(|p| format!("{p}%")).into_iter().collect();
     if !tight {
-        for (label, used, _) in &c.session.limits {
-            parts.push(format!("{} {used}%", if *label == "5h" { "5h" } else { "wk" }));
+        for (label, used, _) in limits_of(c) {
+            parts.push(format!("{} {used}%", if label == "5h" { "5h" } else { "wk" }));
         }
     }
     parts.join(" · ")
@@ -290,20 +303,20 @@ fn limits(c: &Chat) -> Vec<Node> {
         bars.push(gauge("This chat", percent as f64, (70, 90), Some("How much Claude can keep in mind".into())).key("limit-chat"));
     }
     let now = host::now();
-    for (label, used, resets) in &c.session.limits {
-        let (name, note) = match (*label == "5h", resets) {
-            (true, Some(ms)) => ("Next 5 hours", format!("Resets at {}", clock(*ms))),
+    for (label, used, resets) in limits_of(c) {
+        let (name, note) = match (label == "5h", resets) {
+            (true, Some(ms)) => ("Next 5 hours", format!("Resets at {}", clock(ms))),
             (true, None) => ("Next 5 hours", "Resets in a few hours".to_owned()),
-            (false, Some(ms)) => ("This week", format!("Resets {}", WEEKDAYS[local(*ms as i64).weekday as usize % 7])),
+            (false, Some(ms)) => ("This week", format!("Resets {}", WEEKDAYS[local(ms as i64).weekday as usize % 7])),
             (false, None) => ("This week", "Resets once a week".to_owned()),
         };
         // Whether the rate so far runs the limit out before the reset, said after when it resets.
-        let window = if *label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
-        let note = match pace::pace(*used as f64, *resets, window, now).filter(|paced| paced.tone().is_some()) {
+        let window = if label == "5h" { pace::FIVE_HOUR_MS } else { pace::SEVEN_DAY_MS };
+        let note = match pace::pace(used as f64, resets, window, now).filter(|paced| paced.tone().is_some()) {
             Some(paced) => format!("{note}. {}", paced.say()),
             None => note,
         };
-        bars.push(gauge(name, *used as f64, (80, 95), Some(note)).key(format!("limit-{label}")));
+        bars.push(gauge(name, used as f64, (80, 95), Some(note)).key(format!("limit-{label}")));
     }
     if bars.is_empty() {
         bars.push(muted("Claude Code hasn't said how much is used yet.").prop("size", "small").key("limits-wait"));
@@ -361,9 +374,8 @@ mod tests {
     #[test]
     fn the_rings_and_the_tooltip_follow_what_is_known_in_the_order_of_the_popover() {
         let (rings, said) = chat::with(|c| {
-            c.session.context = Some((184_000, 200_000));
             // The week first: the rings still go 5 hours, then week.
-            c.session.limits = vec![("7d", 8, None), ("5h", 85, None)];
+            c.session.conversation.set_usage(Some((184_000, 200_000)), &[("7d", 8, None), ("5h", 85, None)]);
             let rings = rings(c);
             let said = title(&rings, Some("cache warm for 4m".into()));
             (rings, said)

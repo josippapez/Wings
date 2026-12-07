@@ -135,6 +135,8 @@ pub enum Event<'a> {
     /// The answer to the Usage dialog's request: what it shows (none when the answer had no usage in it) and the windows,
     /// or what the agent said when it failed.
     UsageView(Result<(Option<Usage>, Vec<Window>), String>),
+    /// The answer to the request for how full the context window is: the tokens in it and how many it holds.
+    ContextRead { used: u64, most: u64 },
     /// The answer to the Context dialog's request: what it shows (none when the answer had no context in it), or what the
     /// agent said when it failed.
     ContextView(Result<Option<ContextDetail>, String>),
