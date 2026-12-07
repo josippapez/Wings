@@ -673,6 +673,48 @@ fn in_chat_the_sections_of_every_project_are_listed_and_each_can_be_hidden_and_s
     assert!(window.read(|w, _| w.own_hidden_sections(&rows.two).is_empty()));
 }
 
+/// A chat plugin that lists one chat under every project, as the real one reads every project's chats.
+fn chatter() -> String {
+    use crate::page::runtime::fake::{self, Cx, Hear};
+    fake::script("main", || {
+        |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            let Hear::Deliver("projects", _, text) = hear else { return };
+            let projects: serde_json::Value = serde_json::from_str(text).unwrap();
+            for project in projects.as_array().unwrap() {
+                let name = project["name"].as_str().unwrap();
+                let rows = json!([{ "id": format!("chat-{name}"), "label": "A chat", "open": { "view": "chat" } }]);
+                cx.call("setProjectSection", json!({ "projectId": project["id"], "sectionId": "chats", "rows": rows }));
+            }
+        }
+    })
+}
+
+#[test]
+fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
+    let rows = Rows::new();
+    rows.data.install_script(
+        "claude-chat",
+        json!({ "contributes": {
+            "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
+            "projectSections": [{ "id": "chats", "title": "Chats" }],
+        } }),
+        &chatter(),
+        &[("chat", &fake::idle("page"))],
+        "chatter-scope",
+    );
+    let (app, mut window) = rows.open(true);
+    let (one, two) = (rows.one.clone(), rows.two.clone());
+    super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
+        w.sections.rows(&one, "claude-chat:chats").is_some() && w.sections.rows(&two, "claude-chat:chats").is_some()
+    });
+    set_view(&mut window, View::Chat);
+    redraw(&mut window);
+    let key = "claude-chat:chats".to_owned();
+    assert!(chat_sections(&window, &rows.one).contains(&key));
+    assert!(chat_sections(&window, &rows.two).contains(&key), "the project that is not open lists no chats");
+    assert!(spot("section-row:chat-two").is_some(), "its chat isn't drawn");
+}
+
 #[test]
 fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
     let (_app, mut window) = open_config(|config| {

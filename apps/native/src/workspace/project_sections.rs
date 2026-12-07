@@ -313,10 +313,10 @@ impl Workspace {
             let last = !order
                 .get(at + 1)
                 .is_some_and(|&next| self.projects[next].child);
-            // The Chat view lists the chats of the project you are in only; the other sections it counts under every project.
-            let elsewhere = self.prefs.preview_views && self.view() == super::views::View::Chat && !self.current_project_group(index);
+            // Every project lists its chats and counts its other sections, not only the one you are in: the chat plugin
+            // reads every project's chats anyway, and hiding them made a project's chats appear only once you went to it.
             if let (true, Some(project)) = (last, project) {
-                let groups = self.section_groups(project, elsewhere);
+                let groups = self.section_groups(project);
                 // With the views preview on, a project with terminals listed or rows hidden has its list to draw even
                 // with no plugin section to show.
                 if !groups.is_empty() || self.has_view_rows(project) {
@@ -327,11 +327,10 @@ impl Workspace {
         slots
     }
 
-    fn section_groups(&self, project: &Path, elsewhere: bool) -> Vec<Group> {
+    fn section_groups(&self, project: &Path) -> Vec<Group> {
         let mut groups = self.plugin_section_groups(project);
         // The Chat view lists the chats first, then the counts.
         if self.prefs.preview_views && self.view() == super::views::View::Chat {
-            groups.retain(|group| !elsewhere || group.key != section_key("claude-chat", "chats"));
             groups.sort_by_key(|group| group.key != section_key("claude-chat", "chats"));
         }
         groups
