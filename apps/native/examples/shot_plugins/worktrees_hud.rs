@@ -92,9 +92,10 @@ pub(super) fn worktrees(out: PathBuf) {
 
 /// The HUD's sidebar, which is written in Rust (`plugins/hud/rust`): two Claude sessions on two accounts, with the
 /// second one's pane selected, then no session at all.
-/// Claude accounts' sidebar and popover over two accounts, the second signed out.
+/// Claude accounts' sidebar and popover over three accounts: the project's own signed out, and two signed in with the same
+/// email.
 pub(super) fn claude_accounts(out: PathBuf) {
-    unsafe { std::env::set_var("SHOT_SIGNED_OUT", "work") };
+    unsafe { std::env::set_var("SHOT_SIGNED_OUT", "personal") };
     let manifest = serde_json::from_str(include_str!("../../../../plugins/claude-accounts/wings-plugin.json")).unwrap();
     let root = out.join("fixture-claude-accounts");
     let _ = std::fs::remove_dir_all(&root);
@@ -104,11 +105,12 @@ pub(super) fn claude_accounts(out: PathBuf) {
         Access { plugin: wings_plugins::manifest::Plugin { manifest, dir: root.clone(), icon_svg: None }, builtin: false, env: std::sync::Arc::new(FixtureEnv(root.clone())) },
     );
     let project = root.to_string_lossy().into_owned();
-    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project }]);
+    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "wings".into(), parent_id: None, path: project }]);
     host.publish_project(Some(&root));
     let mut cx = app();
-    for width in [1000.0, 640.0] {
-        for (frame, expected) in [("sidebar", "Not signed in"), ("popover", "is not signed in")] {
+    // 320 is the width the sidebar panel and the popover really have.
+    for width in [1000.0, 640.0, 320.0] {
+        for (frame, expected) in [("sidebar", "Not signed in"), ("popover", "Not signed in")] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../plugins/claude-accounts/dist/native/{frame}.wasm"));
             let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, path.canonicalize().expect("build the claude-accounts plugin first").display());
             let handle = cx.open_offscreen_window(size(px(width), px(700.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
@@ -126,6 +128,12 @@ pub(super) fn claude_accounts(out: PathBuf) {
                 assert!(handle.read_with(&cx, |view, _| view.press("Sign out", 0)).unwrap(), "no Sign out button");
                 wait(&mut cx, window, Duration::from_millis(300));
                 save(&mut cx, window, out.join(format!("claude-accounts-sign-out-{width}.png")));
+                // The "Remove work?" card, with the "Sign out?" one closed.
+                assert!(handle.read_with(&cx, |view, _| view.press("Cancel", 0)).unwrap(), "no Cancel button");
+                wait(&mut cx, window, Duration::from_millis(300));
+                assert!(handle.read_with(&cx, |view, _| view.press("Remove", 0)).unwrap(), "no Remove button");
+                wait(&mut cx, window, Duration::from_millis(300));
+                save(&mut cx, window, out.join(format!("claude-accounts-remove-{width}.png")));
             }
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }

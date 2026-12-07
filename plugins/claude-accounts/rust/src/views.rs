@@ -1,7 +1,7 @@
 //! The cards the sidebar and the popover draw from `State`.
 
 use crate::{
-    accounts::{Account, Loaded, Project, account_label, name_problem, sign_in_label, start_label},
+    accounts::{Account, Loaded, Project, account_label, distinct_start_label, name_problem, sign_in_label},
     actions::{self, CHANGED, DEFAULT},
     state::{State, set_project, with},
 };
@@ -181,11 +181,11 @@ fn start_claude(project: &Project, data: &Loaded, s: &State) -> Option<Node> {
     let start = s.action("start");
     let buttons = others.into_iter().map(|account| {
         let key = account.name.clone().unwrap_or_default();
-        let label = start_label(account);
+        let label = distinct_start_label(account, &data.accounts);
         let (project, name) = (project.clone(), account.name.clone());
         let busy = start.busy && s.starting.as_deref() == Some(key.as_str());
-        let shown = if account.signed_in { label } else { format!("{label} · not signed in") };
-        button(shown, "secondary", busy, move || spawn(actions::start_claude(project.clone(), name.clone()))).prop("size", "sm").prop("label", start_aria_label(&start_label(account), !account.signed_in)).prop("title", start_title(&start_label(account), !account.signed_in, now.is_none())).key(key)
+        let shown = if account.signed_in { label.clone() } else { format!("{label} · not signed in") };
+        button(shown, "secondary", busy, move || spawn(actions::start_claude(project.clone(), name.clone()))).prop("size", "sm").prop("label", start_aria_label(&label, !account.signed_in)).prop("title", start_title(&label, !account.signed_in, now.is_none())).key(key)
     });
     Some(
         stack()
@@ -220,13 +220,15 @@ fn not_signed_in(account: &Account, cwd: Option<&str>, place: &str, message: Str
     }
     stack()
         .prop("gap", "xs")
-        .child(row().child(small(text(message)).prop("tone", "warn").prop("grow", true).prop("title", account.dir.as_str())).child(sign_in))
+        // No tooltip on the words: Wings 0.2.189 sets a text with one in a box that won't narrow, which pushed the button
+        // past the card's edge.
+        .child(row().child(small(text(message)).prop("tone", "warn").prop("grow", true)).child(sign_in))
         .maybe(action.error.map(|error| notice("danger", error)))
 }
 
 /// Who is signed in to `account`, with a Sign out button that asks first. `cwd` is the project folder to run it in, if
 /// there is one.
-fn signed_in(account: &Account, cwd: Option<&str>, s: &State) -> Node {
+fn signed_in(account: &Account, label: String, cwd: Option<&str>, s: &State) -> Node {
     let key = account.name.clone().unwrap_or_else(|| DEFAULT.into());
     let action = s.action(&actions::sign_out_key(account.name.as_deref()));
     let asking = s.signing_out.as_deref() == Some(key.as_str());
@@ -241,7 +243,7 @@ fn signed_in(account: &Account, cwd: Option<&str>, s: &State) -> Node {
     let ask = (asking && cwd.is_some()).then(|| {
         let (name, folder) = (account.name.clone(), cwd.unwrap_or_default().to_owned());
         confirm(
-            format!("Sign out of {}?", start_label(account)),
+            format!("Sign out of {label}?"),
             [small(muted("New Claude sessions on this account won't use your plan until you sign in again. Its settings and history stay."))],
             [actions(
                 Some(button("Cancel", "ghost", false, || with(|s| s.signing_out = None))),
@@ -265,7 +267,7 @@ fn account_list(data: &Loaded, s: &State) -> Node {
         let name = account.name.as_deref();
         let here = now.is_some() && now == Some(name);
         let who = if account.signed_in {
-            signed_in(account, sign_in_dir(data, s), s)
+            signed_in(account, distinct_start_label(account, &data.accounts), sign_in_dir(data, s), s)
         } else {
             not_signed_in(account, sign_in_dir(data, s), "list", sign_in_label(account), s)
         };
@@ -274,11 +276,49 @@ fn account_list(data: &Loaded, s: &State) -> Node {
             .key(name.unwrap_or(DEFAULT))
             .prop("gap", "xs")
             .prop("grow", true)
-            .child(row().child(title(name.unwrap_or("Default")).prop("truncate", true)).maybe(here.then(|| badge("This project", Some("info")).prop("size", "sm"))))
+            .child(
+                row()
+                    .prop("align", "center")
+                    .child(row().prop("grow", true).child(title(name.unwrap_or("Default")).prop("truncate", true)).maybe(here.then(|| badge("This project", Some("info")).prop("size", "sm"))))
+                    .maybe(name.map(|name| remove_button(name, s))),
+            )
             .child(who)
             .child(small(muted(used)).prop("clamp", true).prop("title", users.join(", ")))
+            .maybe(account.name.as_ref().filter(|name| s.removing.as_ref() == Some(*name)).map(|name| remove_confirm(name, &account.dir, &users, s)))
             .maybe(name.map(|name| share_setup(name, account.shares_setup, s)))
     }))
+}
+
+/// The ghost button that opens the "Remove?" card of the named account, or closes it.
+fn remove_button(name: &str, s: &State) -> Node {
+    let asking = s.removing.as_deref() == Some(name);
+    let owned = name.to_owned();
+    button("Remove", "ghost", false, move || with(|s| s.removing = if asking { None } else { Some(owned.clone()) }))
+        .prop("size", "xs")
+        .prop("aria-expanded", asking)
+        .prop("title", format!("Remove the account {name} from Wings"))
+}
+
+/// What removing the named account does, asked before it is done: `users` are the projects that use it.
+fn remove_confirm(name: &str, dir: &str, users: &[&str], s: &State) -> Node {
+    let action = s.action(&actions::remove_key(name));
+    let moved = match users {
+        [] => String::new(),
+        [one] => format!("{one} goes back to the default account. "),
+        many => format!("{} go back to the default account. ", many.join(", ")),
+    };
+    let (owned, folder) = (name.to_owned(), dir.to_owned());
+    stack().prop("gap", "xs").child(confirm(
+        format!("Remove {name}?"),
+        [small(muted(format!(
+            "{moved}Its folder, {dir}, goes to the Trash with its sign-in, settings and history."
+        )))],
+        [actions(
+            Some(button("Cancel", "ghost", false, || with(|s| s.removing = None))),
+            [button("Remove", "destructive", action.busy, move || spawn(actions::remove_account(owned.clone(), folder.clone())))],
+        )],
+    ))
+    .maybe(action.error.map(|error| notice("danger", error)))
 }
 
 /// Whether a named account uses the default account's settings, plugins, skills and rules.

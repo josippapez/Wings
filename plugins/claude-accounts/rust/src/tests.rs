@@ -1,5 +1,5 @@
 use crate::{
-    accounts::{Account, Loaded, Project, account_label, load, name_problem, sign_in_label, start_label},
+    accounts::{Account, Loaded, Project, account_label, distinct_start_label, load, name_problem, sign_in_label, start_label},
     actions,
     state::{set_project, with},
     views::{self, form_problem, start_aria_label, start_title},
@@ -427,4 +427,117 @@ fn an_account_you_signed_out_here_is_not_told_about() {
     assert!(newly_signed_out(&mut told, &[account(None, None, true), account(Some("work"), None, false)]).is_empty());
     signed_out_here(&mut told, &Value::Null);
     assert!(newly_signed_out(&mut told, &[account(None, None, false)]).is_empty(), "the default account too");
+}
+
+#[test]
+fn accounts_signed_in_with_one_email_are_told_apart_by_their_names() {
+    let (default, work, other) = (account(None, Some("ada@example.com"), true), account(Some("work"), Some("ada@example.com"), true), account(Some("client-a"), Some("ada@acme.example"), true));
+    let all = [default.clone(), work.clone(), other.clone()];
+    assert_eq!(distinct_start_label(&default, &all), "ada@example.com (default)");
+    assert_eq!(distinct_start_label(&work, &all), "ada@example.com (work)");
+    assert_eq!(distinct_start_label(&other, &all), "ada@acme.example", "an email nobody else has stays alone");
+}
+
+/// The labels of the sidebar's "Start Claude as" buttons, with `api` on screen (it uses the default account) and the
+/// work account signed in with the default's email.
+#[test]
+fn start_buttons_name_the_account_when_two_share_an_email() {
+    testing::answer(|method, _| {
+        Ok(match method {
+            "claudeAccounts" => json!({
+                "accounts": [
+                    { "name": null, "dir": "/home/ada/.claude", "email": "ada@example.com", "signedIn": true },
+                    { "name": "work", "dir": "/home/ada/.claude-work", "email": "ada@example.com", "signedIn": true },
+                    { "name": "private", "dir": "/home/ada/.claude-private", "email": "ada@example.com", "signedIn": true },
+                ],
+                "projects": { "/p/api": "private" },
+            }),
+            "projects" => json!([{ "id": "/p/api", "name": "api", "path": "/p/api" }]),
+            _ => Value::Null,
+        })
+    });
+    block_on(actions::reload());
+    with(|s| s.project = Some(Some(Project { id: "/p/api".into(), name: "api".into(), path: "/p/api".into() })));
+    let tree = json!({ "children": wings_plugin::ui::export(views::sidebar()).0 }).to_string();
+    for label in ["ada@example.com (default)", "ada@example.com (work)"] {
+        assert!(tree.contains(&format!(r#""text":"{label}""#)), "{label} in {tree}");
+    }
+    assert!(tree.contains("Start Claude as ada@example.com (work)"), "the screen reader and the tooltip say it too");
+}
+
+#[test]
+fn the_sign_in_warning_has_no_tooltip_that_keeps_it_from_wrapping() {
+    wings(None);
+    block_on(actions::reload());
+    with(|s| s.project = Some(Some(web())));
+    let tree = json!({ "children": wings_plugin::ui::export(views::sidebar()).0 });
+    let mut texts = vec![];
+    nodes(&tree, "Text", &mut texts);
+    let warnings: Vec<&&Value> = texts.iter().filter(|t| t["props"]["tone"] == "warn").collect();
+    assert!(!warnings.is_empty());
+    for warning in warnings {
+        assert!(warning["props"]["title"].is_null(), "a text that grows with a title doesn't narrow in Wings 0.2.189: {warning}");
+    }
+}
+
+#[test]
+fn only_named_accounts_have_remove_and_it_asks_first() {
+    let tree = sidebar_tree(None);
+    let mut found = vec![];
+    buttons(&tree, "Remove", &mut found);
+    assert_eq!(found.len(), 2, "work and client-a, never the default account: {found:?}");
+    assert_eq!(count(&tree, "Confirm"), 0);
+
+    with(|s| s.removing = Some("work".into()));
+    let tree = json!({ "children": wings_plugin::ui::export(views::sidebar()).0 });
+    with(|s| s.removing = None);
+    assert_eq!(count(&tree, "Confirm"), 1);
+    let text = tree.to_string();
+    assert!(text.contains("Remove work?") && text.contains("web goes back to the default account") && text.contains("/home/ada/.claude-work, goes to the Trash"), "{text}");
+    let mut found = vec![];
+    buttons(&tree, "Remove", &mut found);
+    assert_eq!(found.iter().filter(|b| b["props"]["variant"] == "destructive").count(), 1, "{found:?}");
+}
+
+#[test]
+fn removing_an_account_gives_its_projects_the_default_then_trashes_its_folder() {
+    let calls = wings(None);
+    block_on(actions::reload());
+    calls.borrow_mut().clear();
+    with(|s| s.removing = Some("work".into()));
+    block_on(actions::remove_account("work".into(), "/home/ada/.claude-work".into()));
+    let order: Vec<String> = calls.borrow().iter().map(|(m, _)| m.clone()).filter(|m| m != "projects").collect();
+    assert_eq!(order, ["setClaudeAccount", "exec", "claudeAccounts"]);
+    assert_eq!(made(&calls, "setClaudeAccount"), [json!({ "projectId": "/p/web", "name": null })]);
+    let ran = made(&calls, "exec");
+    assert_eq!((ran[0]["program"].clone(), ran[0]["args"].clone()), (json!("trash"), json!(["/home/ada/.claude-work"])), "{ran:?}");
+    with(|s| {
+        assert!(s.removing.is_none(), "the card closes");
+        assert!(s.action("remove:work").error.is_none());
+    });
+}
+
+#[test]
+fn removing_never_moves_a_folder_that_is_not_the_accounts_own() {
+    let calls = wings(None);
+    block_on(actions::reload());
+    calls.borrow_mut().clear();
+    for dir in ["/home/ada/.claude", "/home/ada/.claude-work/..", "", "~/.claude-work"] {
+        block_on(actions::remove_account("work".into(), dir.into()));
+    }
+    assert!(calls.borrow().is_empty(), "{:?}", calls.borrow());
+    with(|s| assert!(s.action("remove:work").error.is_some()));
+}
+
+#[test]
+fn a_folder_that_will_not_go_to_the_trash_says_why() {
+    wings(None);
+    block_on(actions::reload());
+    testing::answer(|method, _| Ok(if method == "exec" { json!({ "code": 1, "stdout": "", "stderr": "Operation not permitted\n" }) } else { Value::Null }));
+    with(|s| s.removing = Some("client-a".into()));
+    block_on(actions::remove_account("client-a".into(), "/home/ada/.claude-client-a".into()));
+    with(|s| {
+        assert_eq!(s.action("remove:client-a").error.as_deref(), Some("Operation not permitted"));
+        assert_eq!(s.removing.as_deref(), Some("client-a"), "the card stays open with why");
+    });
 }

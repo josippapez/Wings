@@ -167,6 +167,38 @@ pub async fn sign_out(name: Option<String>, cwd: String) {
     }
 }
 
+/// The key of the action that removes the account named `name`.
+pub fn remove_key(name: &str) -> String {
+    format!("remove:{name}")
+}
+
+/// Removes the named account: each project set to it goes back to the default account, then its folder, `dir` as Wings
+/// listed it, goes to the Trash with its sign-in, settings and history, so it can still be put back from there. A
+/// folder that isn't `~/.claude-<name>` is refused, so the default account's or anything else is never moved.
+pub async fn remove_account(name: String, dir: String) {
+    let worked = act(&remove_key(&name), async {
+        if !dir.starts_with('/') || !dir.ends_with(&format!("/.claude-{name}")) {
+            return Err(format!("Wings didn't list {name}'s folder as ~/.claude-{name}, so it was left alone."));
+        }
+        let projects: Vec<String> = with(|s| s.data.as_ref().map(|data| data.assigned.iter().filter(|(_, n)| **n == name).map(|(id, _)| id.clone()).collect()))
+            .unwrap_or_default();
+        for project in projects {
+            set_account(&project, None).await?;
+        }
+        let out = host::exec("trash", &[dir.as_str()]).await?;
+        if out["code"] != 0 {
+            changed().await;
+            return Err(why_not(&out, "The account's folder couldn't be moved to the Trash"));
+        }
+        changed().await;
+        Ok(())
+    })
+    .await;
+    if worked {
+        with(|s| s.removing = None);
+    }
+}
+
 /// Closes the form that adds an account, empty.
 pub fn close_form() {
     with(|s| {

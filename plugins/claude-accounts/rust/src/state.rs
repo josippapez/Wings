@@ -37,6 +37,8 @@ pub struct State {
     pub starting: Option<String>,
     /// The account whose "Sign out?" card is open, by its name or `DEFAULT`.
     pub signing_out: Option<String>,
+    /// The named account whose "Remove?" card is open.
+    pub removing: Option<String>,
     pub actions: HashMap<String, Action>,
 }
 

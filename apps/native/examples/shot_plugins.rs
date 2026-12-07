@@ -225,6 +225,19 @@ impl Env for FixtureEnv {
         // `$SHOT_SIGNED_OUT` names the account the Claude accounts scene shows as signed out.
         let signed_out = std::env::var("SHOT_SIGNED_OUT").ok();
         let account = |name: Option<&str>, email: &str| Account { name: name.map(String::from), dir: String::new(), email: Some(email.into()), signed_in: signed_out.as_deref() != name, auth_method: None, shares_setup: false };
+        // With it, a third account, `personal`, which the project uses, and `work` signed in with the default's email.
+        if signed_out.as_deref() == Some("personal") {
+            // Each with its folder, which the page shows as a tooltip on its sign-in line.
+            let with_dir = |mut account: Account, dir: &str| {
+                account.dir = format!("/Users/me/{dir}");
+                account
+            };
+            let mut personal = with_dir(account(Some("personal"), ""), ".claude-personal");
+            personal.email = None;
+            let accounts = vec![with_dir(account(None, "me@example.com"), ".claude"), with_dir(account(Some("work"), "me@example.com"), ".claude-work"), personal];
+            let projects = [(self.0.to_string_lossy().into_owned(), "personal".to_owned())].into_iter().collect();
+            return Ok(Accounts { accounts, projects });
+        }
         Ok(Accounts { accounts: vec![account(None, "me@example.com"), account(Some("work"), "me@work.example.com")], projects: Default::default() })
     }
     // Two dev servers in the pane the Browser scene publishes, which no other scene has.

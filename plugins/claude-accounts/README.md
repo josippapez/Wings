@@ -18,7 +18,7 @@ Each signed-in account in the list has a Sign out button, for when you signed in
 
 ## Start Claude as another account
 
-Under the picker, Start Claude as has a button for each account the project doesn't use. It opens a new terminal in the project running `claude` as that account, and leaves the project's own account as it is. An account that isn't signed in says so on its button. Handy for a quick session on your other account without switching the project and back.
+Under the picker, Start Claude as has a button for each account the project doesn't use. It opens a new terminal in the project running `claude` as that account, and leaves the project's own account as it is. An account that isn't signed in says so on its button. Two accounts signed in with the same email show their names after it, like `me@example.com (work)`. Handy for a quick session on your other account without switching the project and back.
 
 ## Use my default setup
 
@@ -35,3 +35,7 @@ The list refreshes when Wings comes to the front and when the popover opens, so 
 Turn it on in Plugins, under Browse. It asks for the Claude accounts permission, to run `claude auth login` and `claude auth logout`, and to open `claude` in a terminal.
 
 The crate in `rust/` has one feature for each frame the manifest names (`main`, `sidebar`, `popover`). `sh build-rust.sh claude-accounts` in `plugins/` builds them into `dist/native/`. `cargo test` in `rust/` runs the tests.
+
+## Remove an account
+
+Each named account in the list has a Remove button (the default account, `~/.claude`, has none). It asks first and says what happens: the projects that use the account go back to the default account, and its folder, `~/.claude-<name>`, goes to the Trash with its sign-in, settings and history, so you can still put it back from there. It runs macOS's `trash` command through Wings.

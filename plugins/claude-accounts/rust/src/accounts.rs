@@ -61,6 +61,14 @@ pub fn start_label(account: &Account) -> String {
     account.email.clone().or_else(|| account.name.clone()).unwrap_or_else(|| "Default".into())
 }
 
+/// `start_label`, unless another of `all` has the same one (two accounts signed in with one email): then `account_label`,
+/// which adds the account's name.
+pub fn distinct_start_label(account: &Account, all: &[Account]) -> String {
+    let label = start_label(account);
+    let shared = all.iter().any(|other| other.name != account.name && start_label(other) == label);
+    if shared { account_label(account) } else { label }
+}
+
 /// What the account list says under a name: who it is, or that nobody is signed in (with who it was, as the config still names them).
 pub fn sign_in_label(account: &Account) -> String {
     if account.signed_in {
