@@ -139,7 +139,8 @@ impl PageView {
         // The box round it narrows and grows as the text would, or a title cut short with a tooltip ran its whole
         // length under the buttons beside it, as Claude chat's header title did in a narrow tab.
         let element = div()
-            .when(text.truncate || code, |el| el.min_w_0())
+            // A growing text wraps, so its box may narrow below the text's whole line too.
+            .when(text.truncate || code || text.grow, |el| el.min_w_0())
             .when(text.grow, |el| el.flex_1())
             // The box is what shares the row's width, so it keeps its own as the text does: with a tooltip, the name still shrank first.
             .when(text.shrink_last, |mut el| {

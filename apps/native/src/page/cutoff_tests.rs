@@ -196,6 +196,17 @@ fn a_button_squeezed_narrower_than_its_label_is_flagged() {
     assert!(names(&cuts, "Sign in to GitHub"), "{cuts:#?}");
 }
 
+/// A growing text with a tooltip beside a button: its tooltip's box held out for the text's whole line, so Claude
+/// accounts' "Sign in" ran past the sidebar card's edge instead of the warning wrapping.
+#[test]
+fn a_growing_text_with_a_tooltip_wraps_beside_its_button() {
+    let warning = "Not signed in. New Claude sessions here won't use your plan until you sign in.";
+    let text = json!({ "id": 3, "type": "Text", "props": { "grow": true, "title": "/Users/me/.claude-personal" },
+        "children": [{ "id": 4, "type": "#text", "text": warning }] });
+    let cuts = cut_off(json!({ "id": 1, "type": "Row", "children": [text, button(5, "Sign in")] }), 320.0);
+    assert!(!names(&cuts, "Sign in"), "{cuts:#?}");
+}
+
 /// A docked column opens by sliding in from the right edge, the pane it holds wiped in at its full width: the check, run
 /// mid-slide, said the chat's docked terminal card ran past its column's left edge, at a different place each run.
 #[test]
