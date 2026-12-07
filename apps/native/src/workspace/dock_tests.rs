@@ -540,3 +540,39 @@ fn a_plugin_without_a_status_is_listed_and_can_be_pinned() {
     redraw(&mut window);
     assert!(spot("dock-chip:usage").is_some(), "pinned");
 }
+
+/// Cyclops sends no status, so its pinned icon has no card; pointing at it shows the popover page its sidebar declares,
+/// as the title bar button does.
+#[test]
+fn a_pinned_plugin_without_a_status_shows_its_popover_page_when_you_point_at_its_icon() {
+    let data = Data::temp();
+    data.install_script(
+        "timer",
+        json!({ "contributes": { "sidebars": [{ "id": "tracker", "title": "Cyclops", "page": "dist/sidebar.html", "icon": "clock",
+            "popover": { "page": "dist/popover.html", "width": 360, "height": 240 } }] } }),
+        &fake::script("main", || |_: &mut Cx<'_>, _: Hear<'_>| {}),
+        &[("sidebar", &text_page("In the sidebar")), ("popover", &text_page("In the popover"))],
+        "timer-scope",
+    );
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the plugin never started", |w| w.plugins.len() == 1);
+    window.update(|w, window, cx| {
+        w.set_preview_views(true, window, cx);
+        w.prefs.dock_pins = Some(vec!["timer".to_owned()]);
+    });
+    redraw(&mut window);
+    let key = ("timer".to_owned(), "tracker".to_owned());
+    let chip = spot("dock-chip:timer").expect("a pinned plugin with no status still has its icon");
+    window.simulate_mouse_move(chip.center());
+    window.draw();
+    app.advance_clock(std::time::Duration::from_millis(310));
+    app.run_until_parked();
+    window.draw();
+    window.read(|w, _| assert_eq!(w.plugin_ui.popover.open.as_ref(), Some(&key), "the popover never showed"));
+    // Away from the icon and the card, it goes.
+    window.simulate_mouse_move(gpui::point(gpui::px(900.0), gpui::px(10.0)));
+    window.draw();
+    app.advance_clock(std::time::Duration::from_millis(250));
+    app.run_until_parked();
+    window.read(|w, _| assert_eq!(w.plugin_ui.popover.open, None));
+}

@@ -37,7 +37,7 @@ pub(in crate::workspace) struct HoverPopover {
     /// The pages loaded, shown or kept hidden until they unload, with their size in points.
     pub(in crate::workspace) pages: HashMap<(String, String), PopoverPage>,
     /// Popovers a manifest declares that have no native build.
-    pub(super) missing: HashSet<(String, String)>,
+    pub(in crate::workspace) missing: HashSet<(String, String)>,
     /// The sidebar the pointer was last on, and whether it is over its button and over its popover.
     pub(in crate::workspace) hovered: Option<(String, String)>,
     over: [bool; 2],
@@ -64,7 +64,7 @@ impl HoverPopover {
 
 impl Workspace {
     /// The popover page of the sidebar `key` under its button, while it is shown or on its way out.
-    pub(super) fn popover_card(&self, key: &(String, String), cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::workspace) fn popover_card(&self, key: &(String, String), cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = self.plugin_ui.popover.open.as_ref() == Some(key);
         let phase = self.popover_phase(format!("plugin-popover-{}-{}", key.0, key.1), shown, cx)?;
         let (page, (width, height)) = self.plugin_ui.popover.pages.get(key)?;

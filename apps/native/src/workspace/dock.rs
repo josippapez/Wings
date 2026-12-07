@@ -455,6 +455,10 @@ impl Workspace {
         let focus = self.plugin_ui.dock.focus.get(&id).map(|(handle, _)| handle.clone());
         let open = self.dock_page_shown(&id);
         let lit = open || self.plugin_ui.dock.card() == Some(id.as_str());
+        // A plugin with no status has no card; its sidebar's popover page (Cyclops' timers) shows in its place, as it
+        // does under the title bar button.
+        let popover = std::ptr::eq(shown.status, &NO_STATUS).then(|| self.dock_popover_key(shown.installed)).flatten();
+        let popover_card = popover.as_ref().and_then(|key| self.popover_card(key, cx));
         div()
             .id(SharedString::from(format!("dock-chip-{id}")))
             .role(Role::Button)
@@ -474,10 +478,16 @@ impl Workspace {
             .when_some(focus, |chip, focus| chip.track_focus(&focus))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| this.dock_hover(hover.clone(), false, *over, cx)))
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                this.dock_hover(hover.clone(), false, *over, cx);
+                if let Some(key) = popover.clone() {
+                    this.hover_popover(key, false, *over, window, cx);
+                }
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dock_open(&click, window, cx);
             }))
+            .children(popover_card)
             .children(ui::spot({
                 let id = id.clone();
                 move || format!("dock-chip:{id}")
@@ -495,6 +505,14 @@ impl Workspace {
                 dot.map(|color| div().absolute().top(px(1.0)).right(px(1.0)).child(ui::dot(color)))
             })
             .into_any_element()
+    }
+
+    /// The sidebar of the plugin whose popover page its chip shows while you point at it, if it declares one that has a
+    /// native build.
+    fn dock_popover_key(&self, installed: &Installed) -> Option<(String, String)> {
+        let declared = installed.plugin.manifest.contributes.sidebars.iter().find(|declared| declared.popover.is_some())?;
+        let key = (installed.id.clone(), declared.id.clone());
+        (!self.plugin_ui.popover.missing.contains(&key)).then_some(key)
     }
 
     /// What the plugin said, over the line.
