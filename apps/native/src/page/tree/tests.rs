@@ -2036,3 +2036,39 @@ fn a_buttons_join_names_its_half_of_a_split_button() {
         .collect();
     assert_eq!(joins, [Some(Join::Start), Some(Join::End), None]);
 }
+
+/// The removed and added bands of one change, even in two columns, have the words that changed marked past their gutters;
+/// a band with no partner, or a `pair` naming two removed bands, has none.
+#[test]
+fn the_two_bands_of_a_change_have_their_changed_words_marked() {
+    let band = |id: u64, tone: &str, code: &str, pair: &str| json!({"id":id,"type":"Code","props":{"code":code,"tone":tone,"pair":pair,"gutter":6}});
+    let column = |child: Value| json!({"id":0,"type":"Stack","props":{},"children":[child]});
+    let parsed = tree(json!([
+        {"id":1,"type":"Row","props":{},"children":[
+            column(band(2, "danger", "1   − let a = first(x);\n2   − same line", "c1")),
+            column(band(3, "success", "  1 + let a = second(x);\n", "c1")),
+        ]},
+        band(4, "danger", "3   − let b = first(y);", "alone"),
+        band(5, "danger", "4   − let c = 1;", "two"),
+        band(6, "danger", "5   − let c = 2;", "two"),
+    ]))
+    .unwrap();
+    let mut codes = Vec::new();
+    fn find<'a>(nodes: &'a [Node], into: &mut Vec<&'a Code>) {
+        for node in nodes {
+            match node {
+                Node::Code(code) => into.push(code),
+                node => node.parts().into_iter().for_each(|part| find(part, into)),
+            }
+        }
+    }
+    find(&parsed.children, &mut codes);
+    let words = |code: &Code| -> Vec<Vec<String>> {
+        code.text.split('\n').zip(code.changed.iter().chain(std::iter::repeat(&Vec::new()))).map(|(line, words)| words.iter().map(|word| line[word.clone()].to_owned()).collect()).collect()
+    };
+    assert_eq!(words(codes[0]), [vec!["first".to_owned()], vec![]]);
+    assert_eq!(words(codes[1]), [vec!["second".to_owned()], vec![]], "the empty line under it pads the column");
+    for unpaired in &codes[2..] {
+        assert!(unpaired.changed.iter().all(Vec::is_empty), "{:?}", unpaired.text);
+    }
+}

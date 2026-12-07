@@ -11,6 +11,7 @@ mod input;
 mod rows;
 mod state;
 use helpers::*;
+pub use helpers::{on_mark, word_mark};
 
 use super::{
     Update, View,

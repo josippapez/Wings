@@ -28,7 +28,7 @@ pub(super) fn colors(kind: DiffLineKind) -> (&'static str, u32, u32) {
 }
 
 /// The ground of a changed line's words that changed.
-pub(super) fn word_mark(kind: DiffLineKind) -> u32 {
+pub fn word_mark(kind: DiffLineKind) -> u32 {
     match kind {
         DiffLineKind::Deleted => 0xf2786a5c,
         _ => 0x7dd3a74d,
@@ -36,7 +36,7 @@ pub(super) fn word_mark(kind: DiffLineKind) -> u32 {
 }
 
 /// A syntax colour on a changed word's ground: the greys of comments and punctuation are too dim there.
-pub(super) fn on_mark(color: u32) -> u32 {
+pub fn on_mark(color: u32) -> u32 {
     if crate::theme::is_light() {
         return color;
     }

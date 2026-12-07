@@ -247,6 +247,16 @@ pub fn number_width(hunks: &[Vec<Line>]) -> usize {
     if biggest == 0 { 0 } else { biggest.to_string().len() }
 }
 
+/// How many characters `block_text` puts before each line's text: its numbers, its `+`, `−` or space, and a space.
+pub fn gutter(numbers: Numbers, width: usize) -> usize {
+    let numbers = match (width, numbers) {
+        (0, _) => 0,
+        (_, Numbers::Both) => 2 * (width + 1),
+        _ => width + 1,
+    };
+    numbers + 2
+}
+
 /// The text of a block of `lines`, one to a line: its numbers (when `width` is not 0), a `+`, `−` or space, and the line.
 /// The numbers are in the text the colours read, as the block wraps a long line under its own start and a column of its
 /// own would not wrap with it. `pad` lines or more: shorter blocks end in empty lines, so two sides of a row are as tall.

@@ -1881,7 +1881,8 @@ impl Tree {
             return Err(TreeError::Invalid("no root".into()));
         }
         let mut walk = Walk { nodes: 0 };
-        let children = walk.children(root.children, 0)?;
+        let mut children = walk.children(root.children, 0)?;
+        code::mark_changed(&mut children);
         // A page that is one `Page` with a toolbar draws that toolbar edge to edge whether or not the plugin asked
         // for `fill`: the shell's own padding put its title 14 points further in than the other pages' and stopped its
         // hairline short of the edges. The `Page` pads its body by itself.

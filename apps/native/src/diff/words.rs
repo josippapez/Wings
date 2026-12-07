@@ -11,7 +11,7 @@ use super::{
 /// The most word pairs compared in one line, and in one file: past them only what two lines start and end with alike is
 /// taken as unchanged. A patch is plugin input, and a file of long lines would take minutes.
 const LINE_PAIRS: usize = 250_000;
-const FILE_PAIRS: usize = 20_000_000;
+pub const FILE_PAIRS: usize = 20_000_000;
 /// Two lines with less than this much of them alike are different lines, not one line changed: more of it for a line that
 /// isn't in the other's place, which is looked for this far.
 const ALIKE: f32 = 0.35;
@@ -44,17 +44,39 @@ fn hunk_words(lines: &[DiffLine], budget: &mut usize) -> Vec<Vec<Range<usize>>> 
 
 /// The words of one run of removed lines and the added ones after it.
 fn run_words(lines: &[DiffLine], (removed, added): &(Vec<usize>, Vec<usize>), marks: &mut [Vec<Range<usize>>], budget: &mut usize) {
-    let mut next = 0;
-    for (at, &old) in removed.iter().enumerate() {
-        for (place, &new) in added.iter().enumerate().skip(next).take(REACH) {
+    let text = |at: &Vec<usize>| at.iter().map(|&line| lines[line].text.as_str()).collect::<Vec<_>>();
+    for (old, new, a, b) in run_pairs(&text(removed), &text(added), budget) {
+        (marks[removed[old]], marks[added[new]]) = (a, b);
+    }
+}
+
+/// The changed byte ranges of each of `removed` lines and of each of the `added` lines after them, as a hunk's are: for
+/// two runs of a diff's lines a page sends as two bands. `budget` is the word pairs left to compare, `FILE_PAIRS` for a
+/// page's whole tree.
+pub fn runs(removed: &[&str], added: &[&str], budget: &mut usize) -> (Vec<Vec<Range<usize>>>, Vec<Vec<Range<usize>>>) {
+    let mut marks = (vec![Vec::new(); removed.len()], vec![Vec::new(); added.len()]);
+    for (old, new, a, b) in run_pairs(removed, added, budget) {
+        (marks.0[old], marks.1[new]) = (a, b);
+    }
+    marks
+}
+
+/// Which removed line pairs with which added one, by their places in the two runs, and the changed ranges of each.
+type Paired = (usize, usize, Vec<Range<usize>>, Vec<Range<usize>>);
+
+fn run_pairs(removed: &[&str], added: &[&str], budget: &mut usize) -> Vec<Paired> {
+    let (mut next, mut out) = (0, Vec::new());
+    for (at, old) in removed.iter().enumerate() {
+        for (place, new) in added.iter().enumerate().skip(next).take(REACH) {
             let alike = if place == at { ALIKE } else { MOVED_ALIKE };
-            if let Some((a, b)) = pair(&lines[old].text, &lines[new].text, alike, budget) {
-                (marks[old], marks[new]) = (a, b);
+            if let Some((a, b)) = pair(old, new, alike, budget) {
+                out.push((at, place, a, b));
                 next = place + 1;
                 break;
             }
         }
     }
+    out
 }
 
 /// The line's words, its runs of space, and its other characters one by one, as byte ranges.

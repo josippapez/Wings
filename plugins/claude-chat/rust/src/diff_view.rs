@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wings_plugin::{
     format::plural,
     host,
-    markdown::highlighted_code,
+    markdown::{diff_band, highlighted_code},
     task,
     ui::{Node, button, card, muted, row, stack},
 };
@@ -107,7 +107,7 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
             parts.push(muted("⋯").prop("size", "small").key(format!("gap-{h}")));
         }
         for (g, group) in diff_preview::groups(take).iter().enumerate() {
-            parts.push(group_node(group, language, width, look.split, all).key(format!("h{h}-g{g}")));
+            parts.push(group_node(group, language, width, look.split, all, &format!("{}-h{h}-g{g}", pair_name(key))).key(format!("h{h}-g{g}")));
         }
     }
     let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
@@ -121,18 +121,28 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
     if all { block.prop("variant", "well") } else { block }
 }
 
-/// One block of lines as a band in the tone of what it holds: red for removed, green for added, none for the rest.
-fn band(lines: &[&Line], numbers: Numbers, width: usize, pad: usize, language: &str, tone: Option<&str>) -> Node {
-    let code = highlighted_code(&diff_preview::block_text(lines, numbers, width, pad), language);
+/// A short name for the diff `key`, for its changes' `pair`s: Wings keeps a `pair` of 64 characters at most, and a key holds
+/// the file's path.
+fn pair_name(key: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// One block of lines as a band in the tone of what it holds: red for removed, green for added, none for the rest. The
+/// removed and added bands of one change share `pair`, for Wings to mark the words that changed between them.
+fn band(lines: &[&Line], numbers: Numbers, width: usize, pad: usize, language: &str, tone: Option<(&str, &str)>) -> Node {
+    let text = diff_preview::block_text(lines, numbers, width, pad);
     match tone {
-        Some(tone) => code.prop("tone", tone),
-        None => code.prop("variant", "band"),
+        Some((tone, pair)) => diff_band(&text, language, tone, pair, diff_preview::gutter(numbers, width)),
+        None => highlighted_code(&text, language).prop("variant", "band"),
     }
 }
 
-fn group_node(group: &Group, language: &str, width: usize, split: bool, single: bool) -> Node {
+fn group_node(group: &Group, language: &str, width: usize, split: bool, single: bool, pair: &str) -> Node {
     // One column: a run of unchanged lines, or the removed run and then the added one, each with both numbers.
-    let one = |lines: &[&Line], tone: Option<&str>| band(lines, if single { Numbers::Single } else { Numbers::Both }, width, 0, language, tone);
+    let one = |lines: &[&Line], tone: Option<&str>| band(lines, if single { Numbers::Single } else { Numbers::Both }, width, 0, language, tone.map(|tone| (tone, pair)));
     // Two columns of the same width, side by side.
     let two = |left: Node, right: Node| row().prop("gap", "xs").prop("align", "start").child(stack().prop("grow", true).child(left)).child(stack().prop("grow", true).child(right));
     match (group, split) {
@@ -142,7 +152,7 @@ fn group_node(group: &Group, language: &str, width: usize, split: bool, single: 
         (Group::Change { old, new }, true) => {
             let tall = old.len().max(new.len());
             // A side with nothing on it is left empty, so the other side's band is the only tint.
-            let side = |lines: &[&Line], numbers, tone| if lines.is_empty() { stack() } else { band(lines, numbers, width, tall, language, Some(tone)) };
+            let side = |lines: &[&Line], numbers, tone| if lines.is_empty() { stack() } else { band(lines, numbers, width, tall, language, Some((tone, pair))) };
             two(side(old, Numbers::Old, "danger"), side(new, Numbers::New, "success"))
         }
     }
@@ -234,6 +244,33 @@ mod tests {
         });
     }
     use super::*;
+
+    /// The removed and added bands of a change share a `pair`, in one column and side by side, with a `gutter` as long as
+    /// what each line has before its text, so Wings marks the words that changed between them.
+    #[test]
+    fn the_two_bands_of_a_change_share_a_pair_past_their_gutters() {
+        fn bands(node: &Value, out: &mut Vec<Value>) {
+            if node["type"] == "Code" && node["props"]["tone"].is_string() {
+                out.push(node["props"].clone());
+            }
+            node["children"].as_array().into_iter().flatten().for_each(|kid| bands(kid, out));
+        }
+        let line = |kind, old, new, text: &str| Line { kind, old, new, text: text.into() };
+        let hunk = vec![line(Kind::Context, Some(9), Some(9), "same"), line(Kind::Removed, Some(10), None, "let a = first(x);"), line(Kind::Added, None, Some(10), "let a = second(x);")];
+        for split in [false, true] {
+            let mut found = Vec::new();
+            bands(&wings_plugin::ui::tree_json(full(&format!("pane-diff-/{}/a.rs", "folder/".repeat(20)), "rs", std::slice::from_ref(&hunk), Look { split, toggle: false })), &mut found);
+            assert_eq!(found.iter().map(|props| props["tone"].as_str().unwrap()).collect::<Vec<_>>(), ["danger", "success"], "split {split}");
+            let pair = found[0]["pair"].as_str().expect("a pair");
+            assert!(pair.chars().count() <= 64, "Wings drops a longer pair: {pair}");
+            assert_eq!(found[1]["pair"], pair, "split {split}");
+            for props in &found {
+                let first = props["code"].as_str().unwrap().lines().next().unwrap();
+                let gutter = props["gutter"].as_u64().unwrap() as usize;
+                assert!(first.chars().skip(gutter).collect::<String>().starts_with("let a = "), "{first:?} past {gutter}");
+            }
+        }
+    }
 
     #[test]
     fn the_choice_is_offered_and_kept_at_any_width() {

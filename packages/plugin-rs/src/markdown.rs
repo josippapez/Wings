@@ -455,6 +455,16 @@ pub fn highlighted_code(code: &str, language: &str) -> Node {
     Node::new("Code").prop("code", code).prop("language", language)
 }
 
+/// `code` as one band of a change in a diff, from `highlighted_code`: `tone` `"danger"` for the lines taken out, drawn as a
+/// red band, and `"success"` for the lines put in after them, a green one. The two bands of one change share `pair`, a
+/// name no other change on the page has, wherever they sit (one under the other, or side by side), and Wings marks the
+/// words that changed between their lines as its diff viewer does. The first `gutter` characters of each line (its numbers
+/// and `+` or `−`) are left out when the lines are compared. A band of unchanged lines between them is `highlighted_code`
+/// with `variant: "band"`. An older Wings draws the bands with no words marked; the marks need Wings 0.2.188.
+pub fn diff_band(code: &str, language: &str, tone: &str, pair: &str, gutter: usize) -> Node {
+    highlighted_code(code, language).prop("tone", tone).prop("pair", pair).prop("gutter", gutter)
+}
+
 /// A diagram Wings draws from its source: `kind` is `"mermaid"` (flowcharts, sequence, class, state, ER, gantt and pie
 /// diagrams). The app lays it out and draws it in its own colours, with a "Show source" fold under it, and shows the source
 /// as code with a note when it can't be drawn. An older Wings leaves the node out, so a plugin that uses it, or the

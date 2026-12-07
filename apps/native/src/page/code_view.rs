@@ -110,6 +110,27 @@ fn runs(text: &str, found: &Highlighted) -> Vec<(Range<usize>, u32, bool)> {
     out
 }
 
+/// A line's colour `runs` as its highlights, with its changed `words` on `ground` in the colours the diff viewer gives them
+/// there. The runs are cut where a word starts and ends, so no stretch overlaps another, as `StyledText` takes them.
+fn styled(runs: &[(Range<usize>, u32, bool)], words: &[Range<usize>], ground: u32) -> Vec<(Range<usize>, HighlightStyle)> {
+    let style = |color: Option<u32>, italic: bool, marked: bool| HighlightStyle {
+        color: color.map(|color| rgb(highlight::drawn(if marked { crate::diff::viewer::on_mark(color) } else { color })).into()),
+        font_style: italic.then_some(FontStyle::Italic),
+        background_color: marked.then(|| rgba(ground).into()),
+        ..Default::default()
+    };
+    let mut cuts: Vec<usize> = runs.iter().map(|run| &run.0).chain(words).flat_map(|range| [range.start, range.end]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter_map(|cut| {
+            let run = runs.iter().find(|(range, ..)| range.start <= cut[0] && cut[1] <= range.end);
+            let marked = words.iter().any(|word| word.start <= cut[0] && cut[1] <= word.end);
+            (run.is_some() || marked).then(|| (cut[0]..cut[1], style(run.map(|run| run.1), run.is_some_and(|run| run.2), marked)))
+        })
+        .collect()
+}
+
 impl PageView {
     pub(super) fn code(&self, code: &tree::Code, cx: &mut Context<Self>) -> AnyElement {
         let found = code
@@ -122,18 +143,11 @@ impl PageView {
         } else {
             code.text.as_str()
         };
-        let colours: Vec<(Range<usize>, HighlightStyle)> = found.map_or_else(Vec::new, |found| {
-            runs(text, &found)
-                .into_iter()
-                .map(|(range, color, italic)| {
-                    let style = HighlightStyle {
-                        color: Some(rgb(highlight::drawn(color)).into()),
-                        font_style: italic.then_some(FontStyle::Italic),
-                        ..Default::default()
-                    };
-                    (range, style)
-                })
-                .collect()
+        let colours = found.map_or_else(Vec::new, |found| runs(text, &found));
+        // The ground of a changed word, as the diff viewer's: red in a removed band, green in an added one.
+        let ground = crate::diff::viewer::word_mark(match code.tone {
+            Some(tree::Tone::Danger) => crate::diff::patch::DiffLineKind::Deleted,
+            _ => crate::diff::patch::DiffLineKind::Added,
         });
         let id = code.id;
         let size = px(scaled(12.0));
@@ -149,13 +163,21 @@ impl PageView {
             let columns: usize = line[..lead].chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
             let from = start + lead;
             let shown = if lead == line.len() { " " } else { &line[lead..] };
-            let colours = colours
+            let line_colours: Vec<_> = colours
                 .iter()
-                .filter_map(|(range, style)| {
+                .filter_map(|(range, color, italic)| {
                     let (a, b) = (range.start.max(from), range.end.min(start + line.len()));
-                    (a < b).then(|| (a - from..b - from, *style))
+                    (a < b).then(|| (a - from..b - from, *color, *italic))
                 })
                 .collect();
+            let words: Vec<Range<usize>> = code
+                .changed
+                .get(at)
+                .into_iter()
+                .flatten()
+                .filter_map(|word| (word.start.max(lead) < word.end).then(|| word.start.max(lead) - lead..word.end - lead))
+                .collect();
+            let colours = styled(&line_colours, &words, ground);
             let line_id = super::selection_view::line_id(id, at);
             let marks = with_selection(with_found(colours, shown), self.selection_in(line_id, shown));
             let styled = StyledText::new(shown.to_owned()).with_highlights(marks);
@@ -315,6 +337,19 @@ mod tests {
                 .map(|run| run.1)
         };
         assert!(at("let").is_some() && at("1").is_some() && at("let") != at("1"));
+    }
+
+    /// A changed word is on the diff viewer's ground for it, cut out of the colour run it is in; the rest keeps its colour.
+    #[test]
+    fn a_changed_word_is_drawn_on_its_ground() {
+        let ground = crate::diff::viewer::word_mark(crate::diff::patch::DiffLineKind::Deleted);
+        let drawn = styled(&[(0..10, 0x569cd6, false)], &[4..9], ground);
+        let grounds: Vec<_> = drawn.iter().map(|(range, style)| (range.clone(), style.background_color)).collect();
+        assert_eq!(grounds, [(0..4, None), (4..9, Some(rgba(ground).into())), (9..10, None)]);
+        assert!(drawn.iter().all(|(_, style)| style.color.is_some()));
+        // Plain text that changed has its ground and the plain colour.
+        assert_eq!(styled(&[], &[2..3], ground).iter().map(|(range, style)| (range.clone(), style.color)).collect::<Vec<_>>(), [(2..3, None)]);
+        assert!(styled(&[], &[], ground).is_empty());
     }
 
     #[test]

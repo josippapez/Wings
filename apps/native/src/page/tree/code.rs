@@ -1,14 +1,18 @@
 //! The `Code` a page sends: lines of code in one box. The page names the language and the app colours the lines, so a
 //! page ships no highlighter and a block of thousands of lines is one node.
 
+use std::{collections::HashMap, ops::Range};
+
 use serde_json::{Map, Value};
 
-use super::{Tone, str_prop};
+use super::{Node, Tone, str_prop};
 
 /// The most characters of code one node keeps. The tree as a whole is held to `MAX_JSON_BYTES`.
 pub const MAX_CHARS: usize = 400_000;
 /// The longest language name kept, in characters.
 const LANGUAGE_CHARS: usize = 40;
+/// The longest `pair` kept, in characters.
+const PAIR_CHARS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Code {
@@ -25,6 +29,14 @@ pub struct Code {
     /// `scroll: true`: a long line stays on one line and the block scrolls sideways, in place of wrapping under its first
     /// character as the lines of a diff or a tool's output do.
     pub scroll: bool,
+    /// `pair`: a `"danger"` band and a `"success"` band with the same `pair` are the removed and added lines of one change,
+    /// whose changed words are marked as the diff viewer marks them.
+    pub pair: Option<String>,
+    /// `gutter`: how many characters each line starts with that aren't its code (its numbers and `+` or `−`), left out
+    /// when the two bands' lines are compared.
+    pub gutter: usize,
+    /// The changed byte ranges of each line, filled in for the two bands of a `pair` once the whole tree is parsed.
+    pub changed: Vec<Vec<Range<usize>>>,
 }
 
 pub(super) fn parse(id: u64, props: &Map<String, Value>, tone: Option<Tone>) -> Code {
@@ -49,7 +61,63 @@ pub(super) fn parse(id: u64, props: &Map<String, Value>, tone: Option<Tone>) -> 
         tone: tone.filter(|tone| *tone != Tone::Muted),
         band: str_prop(props, "variant") == Some("band"),
         scroll: props.get("scroll").and_then(Value::as_bool).unwrap_or(false),
+        pair: str_prop(props, "pair").filter(|pair| !pair.is_empty() && pair.chars().count() <= PAIR_CHARS).map(str::to_owned),
+        gutter: props.get("gutter").and_then(Value::as_u64).map_or(0, |gutter| gutter.min(MAX_CHARS as u64) as usize),
+        changed: Vec::new(),
     }
+}
+
+/// Marks the changed words of each removed band in `nodes` and the added band that has its `pair`, once for the tree, so a
+/// render only reads them. A `pair` that doesn't name one band of each is left plain.
+pub(super) fn mark_changed(nodes: &mut [Node]) {
+    fn bands<'a>(nodes: &'a mut [Node], into: &mut Vec<&'a mut Code>) {
+        for node in nodes {
+            match node {
+                Node::Code(code) => {
+                    if code.pair.is_some() && matches!(code.tone, Some(Tone::Danger | Tone::Success)) {
+                        into.push(code);
+                    }
+                }
+                node => node.parts_mut().into_iter().for_each(|part| bands(part, into)),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    bands(nodes, &mut found);
+    let mut pairs: HashMap<String, (Vec<&mut Code>, Vec<&mut Code>)> = HashMap::new();
+    for code in found {
+        let pair = pairs.entry(code.pair.clone().unwrap_or_default()).or_default();
+        match code.tone {
+            Some(Tone::Danger) => pair.0.push(code),
+            _ => pair.1.push(code),
+        }
+    }
+    let mut budget = crate::diff::words::FILE_PAIRS;
+    for (mut removed, mut added) in pairs.into_values() {
+        let ([old], [new]) = (removed.as_mut_slice(), added.as_mut_slice()) else {
+            continue;
+        };
+        let (old_lines, new_lines) = (code_lines(old), code_lines(new));
+        fn text<'a>(lines: &[(usize, &'a str)]) -> Vec<&'a str> {
+            lines.iter().map(|(_, code)| *code).collect()
+        }
+        let (a, b) = crate::diff::words::runs(&text(&old_lines), &text(&new_lines), &mut budget);
+        let shifted = |lines: &[(usize, &str)], words: Vec<Vec<Range<usize>>>| {
+            lines.iter().zip(words).map(|((at, _), words)| words.into_iter().map(|word| at + word.start..at + word.end).collect()).collect()
+        };
+        (old.changed, new.changed) = (shifted(&old_lines, a), shifted(&new_lines, b));
+    }
+}
+
+/// Each line of `code` past its gutter, and where in the line that starts: a line shorter than its gutter has no code.
+fn code_lines(code: &Code) -> Vec<(usize, &str)> {
+    code.text
+        .split('\n')
+        .map(|line| {
+            let at = line.char_indices().nth(code.gutter).map_or(line.len(), |(at, _)| at);
+            (at, &line[at..])
+        })
+        .collect()
 }
 
 #[cfg(test)]
