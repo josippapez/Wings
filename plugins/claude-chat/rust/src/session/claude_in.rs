@@ -9,8 +9,30 @@ use crate::spend::AgentProgress;
 use event::Block;
 
 impl Session {
-    /// Takes in one line Claude Code printed, or one transcript entry.
-    pub fn hear(&mut self, line: &Value) {
+    /// Takes in one line Claude Code printed, and says what it changed that the chat acts on, with what built up since the
+    /// line before (`Heard`).
+    pub fn hear(&mut self, line: &Value) -> Heard {
+        let before = self.id.clone();
+        let was_working = self.working;
+        let limit_before = self.limit.kept(&self.limits);
+        self.take_in(line);
+        let said = Heard::of_line(line, self.now);
+        Heard {
+            named: self.id.clone().filter(|id| Some(id) != before.as_ref()),
+            ended: was_working && !self.working,
+            limit_changed: self.limit.kept(&self.limits) != limit_before,
+            usage_answered: std::mem::take(&mut self.usage_heard),
+            files: std::mem::take(&mut self.files_touched) || said.files,
+            restored: self.restored.take(),
+            cleared: std::mem::take(&mut self.cleared),
+            alerts: std::mem::take(&mut self.alerts),
+            ..said
+        }
+    }
+
+    /// Takes in one line Claude Code printed, or one transcript entry, leaving what the chat acts on for the next `hear`:
+    /// a transcript read back is no news.
+    pub fn take_in(&mut self, line: &Value) {
         if let Some(id) = line["session_id"].as_str().filter(|id| self.announced.as_deref() != Some(*id)) {
             self.announced = Some(id.to_owned());
         }
@@ -491,13 +513,13 @@ impl Session {
     /// print it, so a live chat named its tab and its Agents row after the first message.
     pub fn hear_titles(&mut self, entries: &[Value]) {
         for entry in entries.iter().filter(|entry| matches!(entry["type"].as_str(), Some("ai-title" | "custom-title"))) {
-            self.hear(entry);
+            self.take_in(entry);
         }
     }
 
     pub fn hear_handbacks(&mut self, entries: &[Value]) {
         for entry in entries.iter().filter(|entry| entry["origin"]["handback"] == true || entry["attachment"]["origin"]["handback"] == true) {
-            self.hear(entry);
+            self.take_in(entry);
         }
     }
 

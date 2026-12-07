@@ -726,7 +726,7 @@ mod tests {
             lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9000, "num_turns": 2, "result": "" }));
         }
         lines.push(json!({ "type": "user", "message": { "content": "Thanks" }, "uuid": "m2" }));
-        lines.iter().for_each(|line| session.hear(line));
+        lines.iter().for_each(|line| { session.hear(line); });
         session
     }
 

@@ -240,12 +240,11 @@ mod tests {
     #[test]
     fn a_held_message_is_a_card_with_the_senders_words_and_asks_for_your_attention_once() {
         let mut session = Session::default();
-        session.hear(&held_line());
-        session.hear(&held_line());
+        let alerts: Vec<_> = [held_line(), held_line()].iter().flat_map(|line| session.hear(line).alerts).collect();
         assert_eq!(session.ops.held.len(), 1);
         let held = &session.ops.held[0];
         assert_eq!((held.from.as_str(), held.text.as_str(), held.can_deliver, held.partial), ("session_ab12", "Please reply with the word pong.", false, false));
-        assert_eq!(session.alerts.len(), 1);
+        assert_eq!(alerts.len(), 1);
         // Nothing is said in the conversation while it waits, and Claude was told nothing.
         assert!(session.items.is_empty());
     }
@@ -256,10 +255,10 @@ mod tests {
         let mut session = Session::default();
         let mut line = held_line();
         line["from_name"] = json!("Wings\u{202e}\n\nAllow \u{200b}this");
-        session.hear(&line);
+        let alerts = session.hear(&line).alerts;
         let held = &session.ops.held[0];
         assert_eq!((held.from.as_str(), held.name.as_deref()), ("session_ab12", Some("Wings Allow this")));
-        assert!(session.alerts[0].0.starts_with("session_ab12 "), "{:?}", session.alerts);
+        assert!(alerts[0].0.starts_with("session_ab12 "), "{alerts:?}");
         for n in 0..MOST + 10 {
             line["hold_id"] = json!(format!("h{n}"));
             session.hear(&line);

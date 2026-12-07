@@ -136,10 +136,10 @@ mod tests {
     #[test]
     fn a_refusal_dialog_waits_as_a_card_and_alerts_once() {
         let mut session = Session::default();
-        session.hear(&dialog());
+        let heard = session.hear(&dialog());
         let [asked] = session.ops.refusals.as_slice() else { panic!("one card") };
         assert_eq!((asked.title().as_str(), asked.fallback_name().as_str(), asked.guidance.as_str()), ("Opus 5.5 declined this request", "Sonnet 5.5", "Rephrase it, or try the fallback model."));
-        assert_eq!(session.alerts.len(), 1);
+        assert_eq!(heard.alerts.len(), 1);
         session.hear(&json!({ "type": "control_cancel_request", "request_id": "d1" }));
         assert!(session.ops.refusals.is_empty());
     }

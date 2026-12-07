@@ -372,9 +372,9 @@ mod tests {
     fn each_fable_button_answers_in_the_shape_claude_code_reads() {
         for (choice, result) in [(Choice::Consent, "consent"), (Choice::SwitchDefault, "switch_default"), (Choice::RequestAdmin, "request_admin")] {
             let mut session = Session::default();
-            session.hear(&fable());
+            let heard = session.hear(&fable());
             assert_eq!(session.ops.consents.len(), 1);
-            assert_eq!(session.alerts.len(), 1);
+            assert_eq!(heard.alerts.len(), 1);
             let line = sent(&session.answer_dialog("d1", choice).unwrap());
             assert_eq!(line["response"]["request_id"], "d1");
             assert_eq!(line["response"]["response"], json!({ "behavior": "completed", "result": result }));
@@ -391,10 +391,10 @@ mod tests {
     fn an_auto_mode_notice_waits_as_a_card_and_answers_each_way() {
         let payload = json!({ "gatewayHost": "gw.example.com", "title": "We're changing auto mode", "paragraphs": ["It no longer charges.", "  ", "Ask your gateway."], "helpUrl": "https://example.com/help" });
         let mut session = Session::default();
-        session.hear(&request(AUTO_KIND, payload.clone()));
+        let heard = session.hear(&request(AUTO_KIND, payload.clone()));
         let [asked] = session.ops.fallbacks.as_slice() else { panic!("one card") };
         assert_eq!((asked.title.as_str(), asked.paragraphs.len(), asked.help_url.as_deref()), ("We're changing auto mode", 2, Some("https://example.com/help")));
-        assert_eq!(session.alerts.len(), 1);
+        assert_eq!(heard.alerts.len(), 1);
         for (choice, expected) in [(Choice::Continue, json!({ "behavior": "completed", "result": "continue" })), (Choice::Interrupt, json!({ "behavior": "completed", "result": "interrupt" })), (Choice::Cancel, json!({ "behavior": "cancelled" }))] {
             if session.ops.fallbacks.is_empty() {
                 session.hear(&request(AUTO_KIND, payload.clone()));

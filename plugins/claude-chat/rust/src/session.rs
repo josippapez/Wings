@@ -1594,6 +1594,7 @@ mod claude_in;
 mod claude_out;
 mod command;
 mod event;
+mod heard;
 
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};
@@ -1601,6 +1602,7 @@ use claude_out::uuid;
 #[cfg(test)]
 pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Revert, Window};
+pub(crate) use heard::Heard;
 
 #[cfg(test)]
 mod golden_tests;

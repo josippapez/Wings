@@ -386,9 +386,9 @@ mod tests {
         session.hear(&json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "dev" }] }));
         session.hear(&json!({ "type": "assistant", "parent_tool_use_id": "agent1", "message": { "content": [{ "type": "text", "text": "sub" }] } }));
         assert!(!session.items.is_empty() && !session.todos.is_empty() && !session.tasks.is_empty() && !session.subagents.is_empty() && !session.prompts.is_empty());
-        session.hear(&serde_json::from_str(LINES.lines().find(|line| line.contains("conversation_reset")).unwrap()).unwrap());
+        let heard = session.hear(&serde_json::from_str(LINES.lines().find(|line| line.contains("conversation_reset")).unwrap()).unwrap());
         assert!(session.items.is_empty() && session.todos.is_empty() && session.tasks.is_empty() && session.subagents.is_empty() && session.prompts.is_empty());
-        assert_eq!((session.id.as_deref(), session.title.as_deref(), session.cleared), (Some("11111111-2222-4333-8444-555555555555"), None, true));
+        assert_eq!((session.id.as_deref(), session.title.as_deref(), heard.cleared), (Some("11111111-2222-4333-8444-555555555555"), None, true));
         // What Claude Code said about itself stays.
         assert_eq!(session.model.as_deref(), Some("claude-haiku-5-5"));
     }

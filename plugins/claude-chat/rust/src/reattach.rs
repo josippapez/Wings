@@ -238,13 +238,13 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
     .filter(|_| !dropped);
     let history = &entries[..cut.unwrap_or(entries.len())];
     session.read_back(entries);
-    history.iter().for_each(|entry| session.hear(entry));
+    history.iter().for_each(|entry| session.take_in(entry));
     let shown: HashSet<&str> = match cut {
         Some(_) => HashSet::new(),
         None => entries.iter().filter_map(|entry| entry["uuid"].as_str()).collect(),
     };
     if let Some(note) = note {
-        note.lasting.iter().for_each(|line| session.hear(line));
+        note.lasting.iter().for_each(|line| session.take_in(line));
         if note.model.is_some() {
             session.model.clone_from(&note.model);
         }
@@ -267,7 +267,7 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
         let new = at >= turn && said(line).is_none_or(|uuid| !shown.contains(uuid)) && (cut.is_some() || line["type"] != "stream_event");
         if new || lasting(line).is_some() {
             let heard = as_heard(session, line);
-            session.hear(heard.as_ref().unwrap_or(line));
+            session.take_in(heard.as_ref().unwrap_or(line));
         }
         track.take(session, line);
     }

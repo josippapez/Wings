@@ -513,17 +513,16 @@ fn you_are_told_once_a_turn_when_claude_needs_you_and_not_when_it_finishes() {
     let ask = |id: &str| json!({ "type": "control_request", "request_id": id, "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm x" } } });
     let mut session = Session::default();
     session.send("clean up", &[], 1, 1);
-    session.hear(&ask("r1"));
-    session.hear(&ask("r2"));
-    assert_eq!(session.alerts, [("Claude needs you: Bash".to_owned(), "rm x".to_owned())]);
-    session.alerts.clear();
-    session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "\nDone, x is gone.\nAnything else?" }] } }));
-    session.hear(&json!({ "type": "result", "subtype": "success", "is_error": false }));
-    session.hear(&json!({ "type": "result", "subtype": "success", "is_error": false }));
-    assert!(session.alerts.is_empty(), "a turn that ends needs nothing of you");
+    let alerts = |session: &mut Session, lines: &[Value]| lines.iter().flat_map(|line| session.hear(line).alerts).collect::<Vec<_>>();
+    assert_eq!(alerts(&mut session, &[ask("r1"), ask("r2")]), [("Claude needs you: Bash".to_owned(), "rm x".to_owned())]);
+    let ended = [
+        json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "\nDone, x is gone.\nAnything else?" }] } }),
+        json!({ "type": "result", "subtype": "success", "is_error": false }),
+        json!({ "type": "result", "subtype": "success", "is_error": false }),
+    ];
+    assert!(alerts(&mut session, &ended).is_empty(), "a turn that ends needs nothing of you");
     // The next turn's question tells you again.
-    session.hear(&ask("r3"));
-    assert_eq!(session.alerts.len(), 1);
+    assert_eq!(alerts(&mut session, &[ask("r3")]).len(), 1);
 }
 
 fn asked(extra: Value) -> Session {
@@ -836,12 +835,12 @@ fn a_cancel_request_withdraws_the_card() {
     assert_eq!(session.allow("r1", false), None, "nothing left to answer");
 }
 
-fn tool_call(session: &mut Session, id: &str, name: &str, input: Value) {
-    session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }));
+fn tool_call(session: &mut Session, id: &str, name: &str, input: Value) -> Heard {
+    session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }))
 }
 
-fn tool_result(session: &mut Session, id: &str, content: &str, error: bool) {
-    session.hear(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": error }] } }));
+fn tool_result(session: &mut Session, id: &str, content: &str, error: bool) -> Heard {
+    session.hear(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": error }] } }))
 }
 
 /// How long a call ran is the time between its message and its result, which Claude Code 2.1.332 stamps on the
@@ -958,14 +957,11 @@ fn messages_you_sent_while_claude_worked_come_back_from_the_transcript() {
 #[test]
 fn a_call_that_can_change_files_asks_for_the_changes_to_be_counted_again_as_it_ends() {
     let mut session = Session::default();
-    tool_call(&mut session, "r1", "Read", json!({ "file_path": "/a/b.rs" }));
-    tool_result(&mut session, "r1", "fn main() {}", false);
-    assert!(!session.files_touched, "a read changes nothing");
+    assert!(!tool_call(&mut session, "r1", "Read", json!({ "file_path": "/a/b.rs" })).files);
+    assert!(!tool_result(&mut session, "r1", "fn main() {}", false).files, "a read changes nothing");
     for (id, name) in [("e1", "Edit"), ("w1", "Write"), ("b1", "Bash"), ("t1", "Agent")] {
-        tool_call(&mut session, id, name, json!({}));
-        assert!(!session.files_touched, "not before {name} has ended");
-        tool_result(&mut session, id, "done", false);
-        assert!(std::mem::take(&mut session.files_touched), "{name}");
+        assert!(!tool_call(&mut session, id, name, json!({})).files, "not before {name} has ended");
+        assert!(tool_result(&mut session, id, "done", false).files, "{name}");
     }
 }
 
@@ -1117,19 +1113,18 @@ fn answers_about_usage_and_a_restore_of_the_code_flag_what_the_chat_does_next() 
     // Each tells the chat to report the plan's usage to Wings, failed or not; a restore of the code, to ask git again.
     let refused = |id: &str| json!({ "type": "control_response", "response": { "subtype": "error", "request_id": id, "error": "no" } });
     for line in [answered_with(USAGE, json!({})), answered_with(USAGE_VIEW, json!({})), refused(USAGE_VIEW)] {
-        let mut session = Session::default();
-        session.hear(&line);
-        assert!(session.usage_heard && !session.files_touched, "{line}");
+        let heard = Session::default().hear(&line);
+        assert!(heard.usage_answered && !heard.files, "{line}");
     }
     for line in [answered_with(REWIND_FILES, json!({ "canRewind": true })), refused(REWIND_FILES)] {
-        let mut session = Session::default();
-        session.hear(&line);
-        assert!(session.files_touched && !session.usage_heard, "{line}");
+        let heard = Session::default().hear(&line);
+        assert!(heard.files && !heard.usage_answered, "{line}");
     }
     let mut session = Session::default();
-    session.hear(&answered_with(CONTEXT_VIEW, json!({})));
-    session.hear(&answered_with(REWIND_CONVERSATION, json!({ "rewound": true })));
-    assert!(!session.usage_heard && !session.files_touched);
+    for line in [answered_with(CONTEXT_VIEW, json!({})), answered_with(REWIND_CONVERSATION, json!({ "rewound": true }))] {
+        let heard = session.hear(&line);
+        assert!(!heard.usage_answered && !heard.files, "{line}");
+    }
 }
 
 #[test]
@@ -1715,11 +1710,11 @@ fn a_restored_conversation_drops_the_message_and_after_and_gives_it_back_to_send
     // As Claude Code 2.1.327 answered the two, in the order sent.
     session.hear(&answered_with("rewind-files", json!({ "canRewind": true, "skippedLinks": 0 })));
     assert_eq!(session.rewind.as_ref().unwrap().waiting, [REWIND_CONVERSATION]);
-    session.hear(&answered_with("rewind-conversation", json!({ "rewound": true, "targetMessageUuid": second,
+    let heard = session.hear(&answered_with("rewind-conversation", json!({ "rewound": true, "targetMessageUuid": second,
         "prefillText": "Change one to two", "precedingAssistantUuid": "5cc4bf2b-6279-4085-9a7b-75fa1de128b9" })));
     assert_eq!(session.items, [Item::User("Write notes.txt with one".into()), Item::Text("OK".into())]);
     assert_eq!(session.prompts.len(), 1);
-    assert_eq!(session.restored.as_deref(), Some("Change one to two"));
+    assert_eq!(heard.restored.as_deref(), Some("Change one to two"));
     assert!(session.rewind.is_none(), "done, so closed");
 }
 
@@ -1729,11 +1724,11 @@ fn a_refused_restore_says_why_and_keeps_the_dialog_open() {
     session.open_rewind(&first).unwrap();
     session.restore(Restore::Conversation).unwrap();
     // As Claude Code 2.1.327 refused one that named no message as seen.
-    session.hear(&answered_with("rewind-conversation", json!({ "rewound": false, "prefillText": null, "precedingAssistantUuid": null, "error": "stale target", "reason": "stale_target" })));
+    let heard = session.hear(&answered_with("rewind-conversation", json!({ "rewound": false, "prefillText": null, "precedingAssistantUuid": null, "error": "stale target", "reason": "stale_target" })));
     let rewind = session.rewind.as_ref().unwrap();
     assert_eq!((rewind.error.as_deref(), rewind.waiting.is_empty()), (Some("Couldn't restore the conversation: stale target"), true));
     assert_eq!(session.items.len(), 4);
-    assert_eq!(session.restored, None);
+    assert_eq!(heard.restored, None);
     // Closed before the answer, a failure shows in the conversation.
     session.rewind = None;
     session.hear(&json!({ "type": "control_response", "response": { "subtype": "error", "request_id": "rewind-files", "error": "Failed to rewind: EACCES" } }));
@@ -2009,12 +2004,12 @@ fn a_background_agent_woken_by_send_message_runs_again_under_the_call_that_start
             json!({ "type": "system", "subtype": "task_started", "task_id": "ag1", "run_id": run, "tool_use_id": call, "description": "tiny", "is_backgrounded": true, "task_type": "local_agent" }),
         ]
     };
-    lines("toolu_first", "run-1").iter().for_each(|line| session.hear(line));
+    lines("toolu_first", "run-1").iter().for_each(|line| { session.hear(line); });
     session.hear(&json!({ "type": "system", "subtype": "task_notification", "task_id": "ag1", "tool_use_id": "toolu_first", "status": "completed", "summary": "hi" }));
     session.hear(&json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [] }));
     assert_eq!(session.tasks[0].ended.as_deref(), Some("completed"));
     session.now = 50_000;
-    lines("toolu_send", "run-2").iter().for_each(|line| session.hear(line));
+    lines("toolu_send", "run-2").iter().for_each(|line| { session.hear(line); });
     assert_eq!((session.tasks[0].call.as_str(), session.tasks[0].ended.as_deref(), session.tasks[0].started), ("toolu_first", None, 50_000));
     session.hear(&json!({ "type": "system", "subtype": "task_progress", "task_id": "ag1", "tool_use_id": "toolu_send", "usage": { "total_tokens": 900, "tool_uses": 3, "duration_ms": 4_000 } }));
     assert_eq!(session.meter.agents["toolu_first"].tool_uses, 3);

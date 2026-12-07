@@ -25,7 +25,7 @@ use crate::{
     mentions::{self, Files},
     plugins, prefs,
     composer::{self, Escape},
-    session::{self, SlashCommand, Draft, Item, Restore, Session},
+    session::{self, SlashCommand, Draft, Heard, Item, Restore, Session},
     usage::Panel,
 };
 
@@ -605,7 +605,7 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
                     if c.run == run {
                         let read = entries.as_array().map(Vec::as_slice).unwrap_or_default();
                         c.session.read_back(read);
-                        read.iter().for_each(|entry| c.session.hear(entry));
+                        read.iter().for_each(|entry| c.session.take_in(entry));
                         // The process that ran a call with no result here is gone.
                         c.session.stop_replayed();
                     }
@@ -916,18 +916,15 @@ fn why(exit: &Value) -> String {
 
 /// One line Claude Code printed, from the start `run`. The tab keeps the session's id once Claude Code names it.
 pub(crate) fn hear(run: u32, line: &Value) {
-    let (named, alerts, ended, limit_changed, usage_answer) = with(|c| {
+    let heard = with(|c| {
         if c.run != run {
-            return (None, Vec::new(), false, false, false);
+            return None;
         }
-        let before = c.session.id.clone();
-        let was_working = c.session.working;
-        let limit_before = c.session.limit.kept(&c.session.limits);
         c.session.now = host::now() as u64;
         let edited = c.session.edits.files().len();
         let stacked = crate::live_stack::things(c);
         let ran = crate::live_stack::busy(c);
-        c.session.hear(line);
+        let mut heard = c.session.hear(line);
         crate::live_stack::arrive(c, &stacked, ran);
         // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
         let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
@@ -937,15 +934,14 @@ pub(crate) fn hear(run: u32, line: &Value) {
         if made {
             load_files(run, c.cwd.clone());
         }
-        let limit_changed = c.session.limit.kept(&c.session.limits) != limit_before;
         // A rewound conversation gives the message it went back before to the message box, to edit and send again.
-        if let Some(said) = c.session.restored.take() {
+        if let Some(said) = heard.restored.take() {
             c.draft = said;
             let shown = c.session.items.len();
             c.open_steps.retain(|first| *first < shown);
         }
         // A cleared conversation takes what the page kept of it along: which folds were open, what was half answered.
-        if std::mem::take(&mut c.session.cleared) {
+        if heard.cleared {
             c.shown = PAGE;
             c.until = None;
             c.open_steps.clear();
@@ -961,10 +957,11 @@ pub(crate) fn hear(run: u32, line: &Value) {
                 c.session.mods.redraw(crate::mods::SPINNER);
             }
         }
-        let named = c.session.id.clone().filter(|id| Some(id) != before.as_ref());
-        let usage_answer = std::mem::take(&mut c.session.usage_heard);
-        (named, std::mem::take(&mut c.session.alerts), was_working && !c.session.working, limit_changed, usage_answer)
+        Some(heard)
     });
+    // A line of a run replaced since is heard for what it says of the plan and the transcript only.
+    let Heard { named, ended, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, .. } =
+        heard.unwrap_or_else(|| Heard::of_line(line, host::now() as u64));
     if limit_changed {
         save_tab();
     }
@@ -979,11 +976,11 @@ pub(crate) fn hear(run: u32, line: &Value) {
     crate::subagent_relay::heard(line);
     // Claude Code says how much of the plan is used with its replies: Wings keeps it for the sidebar and the plan limit's
     // note, and asks Anthropic less.
-    if line["type"] == "rate_limit_event" || usage_answer {
+    if plan_used || usage_answered {
         report_usage();
     }
     // Past the share you picked, the setting stops the turn as Stop does.
-    if line["type"] == "rate_limit_event" {
+    if plan_used {
         let stopping = with(|c| {
             if c.run != run || !c.session.working {
                 return false;
@@ -1019,15 +1016,14 @@ pub(crate) fn hear(run: u32, line: &Value) {
     for (id, asked) in with(|c| if c.run == run { std::mem::take(&mut c.session.mods.asks) } else { Vec::new() }) {
         write(move |c, _| Some(crate::mods_view::answer_ask(c, &id, &asked)));
     }
-    if line["type"] == "system" && line["subtype"] == "ui_toast" {
-        let shown = line["timeout_ms"].as_u64().unwrap_or(4_000).min(60_000) as u32;
+    if let Some(shown) = toast_ms {
         task::spawn(async move {
             host::sleep(shown + 50).await;
             with(|c| c.session.mods.expire(host::now() as u64));
         });
     }
     // A notification a mod booked for later is raised when its time comes.
-    if let Some(wait) = crate::mods::notify_wait(line, host::now() as u64) {
+    if let Some(wait) = notify_in {
         task::spawn(async move {
             host::sleep((wait + 50).min(u64::from(u32::MAX)) as u32).await;
             let alerts = with(|c| {
@@ -1055,7 +1051,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
     }
     // The sidebar's Chats list reads sessions from their transcripts, which Claude Code has written by the end of a turn,
     // and by a rename.
-    if ended || (line["type"] == "system" && line["subtype"] == "session_title_changed") {
+    if ended || renamed {
         messages::tell(crate::SESSION_SAVED, &Value::Null);
     }
     // A subagent's hand-back is a line of the transcript that Claude Code may not print: the end of a turn reads the
@@ -1065,8 +1061,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         read_title(run);
     }
     // Files change in a turn, as each edit, command or subagent ends, and when the code is rewound.
-    let touched = with(|c| c.run == run && std::mem::take(&mut c.session.files_touched));
-    if touched || line["type"] == "result" {
+    if files {
         if let Some(cwd) = with(|c| (c.run == run).then(|| c.cwd.clone())) {
             load_git(run, cwd);
         }

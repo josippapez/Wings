@@ -349,7 +349,7 @@ impl Heard {
             return;
         }
         let Some(said) = passed_on(entry) else {
-            return session.hear(entry);
+            return session.take_in(entry);
         };
         // Word for word, or with the pictures' paths after it.
         let after_yours = |yours: &String| said.strip_prefix(yours.as_str()).is_some_and(|rest| rest.starts_with(char::is_whitespace));
@@ -360,7 +360,7 @@ impl Heard {
         shown.insert("type".into(), "user".into());
         shown.insert("uuid".into(), entry["uuid"].clone());
         shown.insert("message".into(), json!({ "role": "user", "content": said }));
-        session.hear(&Value::Object(shown));
+        session.take_in(&Value::Object(shown));
     }
 }
 

@@ -736,9 +736,9 @@ mod tests {
         let mut session = crate::session::Session::default();
         let now = probe_line("ui_notify", 2)["at"].as_u64().unwrap() - 5_000;
         session.now = now;
-        session.hear(&probe_line("ui_notify", 0));
+        let heard = session.hear(&probe_line("ui_notify", 0));
         assert_eq!(session.items, [crate::session::Item::Notice("Mod wings-probe2 \u{b7} Probe: probe ready".into())]);
-        assert_eq!(session.alerts, [("Mod wings-probe2 \u{b7} Probe".to_owned(), "probe ready".to_owned())]);
+        assert_eq!(heard.alerts, [("Mod wings-probe2 \u{b7} Probe".to_owned(), "probe ready".to_owned())]);
         // The same key again changes the notice rather than adding another.
         session.hear(&probe_line("ui_notify", 0));
         assert_eq!(session.items.len(), 1);
