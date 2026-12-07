@@ -465,7 +465,7 @@ fn changes_body(c: &Chat) -> Parts {
             } else {
                 let (kept, hidden) = cap_lines(hunks, left);
                 left -= total - hidden;
-                section = section.child(diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &kept, Look { split: false, toggle: false }));
+                section = section.child(diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &kept, Look { split: c.diff_split, toggle: false }));
                 if hidden > 0 {
                     section = section.child(muted(format!("{} more, open in the diff viewer", plural(hidden, "line"))).prop("size", "small"));
                 }
@@ -486,11 +486,16 @@ fn changes_body(c: &Chat) -> Parts {
         }
         (None, false) => None,
     };
+    // The pane follows the Diff layout setting, with one switch for all its files rather than one above each.
+    let split = c.diff_split;
+    let name = if split { "One column" } else { "Side by side" };
+    let layout = button(name, "ghost", false, move || drop(crate::prefs::diff_split().set(!split))).prop("size", "sm").prop("label", name).key("pane-layout");
     let footer = row()
             .prop("gap", "s")
             .prop("align", "center")
             .key("pane-foot")
             .child(row().prop("gap", "s").prop("align", "baseline").prop("grow", true).child(muted(format!("{} ·", plural(turn.files.len(), "file"))).prop("size", "small")).child(edits_view::counts(turn.added, turn.removed)))
+            .child(layout)
             .maybe(undo);
     ("Changes".to_owned(), subtitle, body, Some(footer))
 }

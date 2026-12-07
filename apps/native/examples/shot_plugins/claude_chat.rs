@@ -1647,6 +1647,7 @@ esac"##,
         ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower;wait:800;dragedge:1176,160"), "Undo all"),
         ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
         ("pane-changes-narrow", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower"), "Undo all"),
+        ("pane-changes-split", panes_session.clone(), None, Some("press:Changes;wait:500;ensure:Side by side"), "One column"),
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
@@ -2368,6 +2369,8 @@ esac"##,
             &[1280.0]
         } else if ["pane-live", "pane-live-done"].contains(&name) {
             &[1280.0, 1000.0]
+        } else if name == "pane-changes-split" {
+            &[1280.0, 1000.0, 640.0]
         } else if name == "pane-changes-narrow" {
             // Changes opens as wide as the page allows; its button narrows it. It is there only where the pane and the
             // conversation both fit, so 640 has none to press.

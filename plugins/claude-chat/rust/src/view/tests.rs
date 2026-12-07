@@ -1623,6 +1623,25 @@ mod panes {
     }
 
     #[test]
+    fn the_changes_pane_follows_the_side_by_side_setting_and_switches_it() {
+        reset();
+        let edit = json!({ "tool_use_result": { "filePath": "/shop/f.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-let a = 1;", "+let a = 2;"] }] } });
+        chat::with(|c| c.session.edits.heard(&edit, 1));
+        crate::pane::open_changes(None);
+        // Side by side puts a change's removed and added bands in one row; one column stacks them.
+        let side_by_side = || {
+            let tree = chat::with(|c| tree_json(chat_page(c)));
+            let band = |node: &serde_json::Value, tone: &str| find_node(node, &|n| n["type"] == "Code" && n["props"]["tone"] == tone).is_some();
+            find_node(&tree, &|node| node["type"] == "Row" && node["children"].as_array().is_some_and(|kids| kids.len() == 2 && band(&kids[0], "danger") && band(&kids[1], "success"))).is_some()
+        };
+        chat::with(|c| c.diff_split = true);
+        assert!(side_by_side(), "the pane follows the setting");
+        chat::with(|c| c.diff_split = false);
+        assert!(!side_by_side());
+        assert!(has("Side by side"), "the pane has its own switch");
+    }
+
+    #[test]
     fn the_changes_cards_review_opens_the_changes_pane() {
         reset();
         with_changes();
