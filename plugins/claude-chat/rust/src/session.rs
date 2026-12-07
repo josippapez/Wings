@@ -1609,4 +1609,6 @@ pub(crate) use heard::Heard;
 #[cfg(test)]
 mod golden_tests;
 #[cfg(test)]
+mod parity_tests;
+#[cfg(test)]
 mod tests;

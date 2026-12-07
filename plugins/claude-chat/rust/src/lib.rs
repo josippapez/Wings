@@ -43,6 +43,9 @@ mod live_tools;
 mod tool_pictures;
 mod composer;
 mod commands;
+// Test-only until the view draws from it.
+#[cfg(test)]
+mod conversation;
 mod menu_reload;
 #[cfg(any(feature = "chat", test))]
 mod copy;

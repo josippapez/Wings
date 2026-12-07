@@ -69,6 +69,10 @@ pub struct Frames {
     creating: Vec<(String, String)>,
     /// The requests open.
     open: Vec<String>,
+    /// A turn is open: from its first request to its end.
+    turn_open: bool,
+    /// The person asked to stop the turn, which then ends as interrupted, not failed.
+    stopping: bool,
 }
 
 impl Frames {
@@ -83,15 +87,30 @@ impl Frames {
         if !line["parent_tool_use_id"].is_null() {
             return Vec::new();
         }
+        // Every turn starts with this status, also one a finished background task starts by itself (as `Session` reads it).
+        let mut said = Vec::new();
+        if line["type"] == "system" && line["subtype"] == "status" && line["status"] == "requesting" && !std::mem::replace(&mut self.turn_open, true) {
+            said.extend(self.frames(vec![wire::Event::TurnStarted]));
+        }
         let mut blocks = std::mem::take(&mut self.blocks);
         let events = claude_in::events(line, &mut blocks);
         self.blocks = blocks;
-        events.iter().flat_map(|event| self.event(event, now)).collect()
+        said.extend(events.iter().flat_map(|event| self.event(event, now)));
+        said
+    }
+
+    /// The chat asked Claude Code to stop the turn: its end is an interrupted turn.
+    pub fn interrupt(&mut self) {
+        self.stopping = true;
     }
 
     /// The frames one event makes.
     pub fn event(&mut self, event: &Event, now: u64) -> Vec<wire::Frame> {
         let said = self.said(event, now);
+        self.frames(said)
+    }
+
+    fn frames(&mut self, said: Vec<wire::Event>) -> Vec<wire::Frame> {
         said.into_iter()
             .map(|event| {
                 self.seq += 1;
@@ -120,7 +139,10 @@ impl Frames {
             Event::Suggestion(text) => vec![wire::Event::Suggestion { text: text.clone() }],
             Event::State(state) => {
                 let state = match state.as_str() {
-                    "idle" => SessionState::Idle,
+                    "idle" => {
+                        self.turn_open = false;
+                        SessionState::Idle
+                    }
                     "running" => SessionState::Working,
                     "requires_action" => SessionState::WaitingApproval,
                     _ => return Vec::new(),
@@ -157,10 +179,12 @@ impl Frames {
                 None => Vec::new(),
             },
             Event::TurnDone { failed, said, took_ms, cost_total, .. } => {
-                (self.streaming, self.writing) = (None, None);
-                let error = failed.then(|| said.clone().filter(|said| !said.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into()));
+                (self.streaming, self.writing, self.turn_open) = (None, None, false);
+                // A stopped turn ends as an error, with Claude Code's diagnostics as its text, which say nothing to you.
+                let stopped = std::mem::take(&mut self.stopping);
+                let error = (*failed && !stopped).then(|| said.clone().filter(|said| !said.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into()));
                 vec![wire::Event::TurnDone {
-                    status: if *failed { TurnStatus::Failed } else { TurnStatus::Completed },
+                    status: if stopped { TurnStatus::Interrupted } else if *failed { TurnStatus::Failed } else { TurnStatus::Completed },
                     error,
                     duration_ms: took_ms.unwrap_or(0.0) as u64,
                     usage: cost_total.map(|cost| wire::Usage { cost: Some(cost), ..Default::default() }),

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use wings_plugin::session_provider::{Effect, Event as Wire, Frame, ItemBody, ItemStatus, RequestKind, TaskStatus};
+use wings_plugin::session_provider::{Effect, Event as Wire, Frame, ItemBody, ItemStatus, RequestKind, TaskStatus, TurnStatus};
 
 use super::{Frames, describe};
 
@@ -141,6 +141,25 @@ fn the_checklist_follows_the_calls_that_change_it() {
             vec![entry("Fix", TaskStatus::Running), entry("Test", TaskStatus::Pending)],
         ]
     );
+}
+
+/// A turn starts at its first request, once however many it makes, and one you stopped ends interrupted, not failed.
+#[test]
+fn a_turn_starts_once_and_a_stopped_one_ends_interrupted() {
+    let requesting = json!({ "type": "system", "subtype": "status", "status": "requesting" });
+    let failed = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["[ede_diagnostic] stop_reason=null"] });
+    let mut provider = Frames::new("/work");
+    let mut events = |line: &Value| provider.line(line, 0).into_iter().map(|frame| frame.event).collect::<Vec<_>>();
+    assert_eq!(events(&requesting), [Wire::TurnStarted]);
+    assert!(events(&requesting).is_empty());
+    let ended = |events: Vec<Wire>| match &events[..] {
+        [Wire::TurnDone { status, error, .. }] => (*status, error.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(ended(events(&failed)), (TurnStatus::Failed, Some("[ede_diagnostic] stop_reason=null".into())));
+    assert_eq!(events(&requesting), [Wire::TurnStarted]);
+    provider.interrupt();
+    assert_eq!(ended(provider.line(&failed, 0).into_iter().map(|frame| frame.event).collect()), (TurnStatus::Interrupted, None));
 }
 
 #[test]
