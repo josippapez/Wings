@@ -1122,7 +1122,7 @@ pub fn card_body(look: &Look, tool: &Tool) -> Vec<Node> {
                 }
                 nodes.push(row().prop("gap", "s").prop("wrap", true).children(chips).key("counts"));
             } else if let Some(code) = exit.filter(|code| *code != 0) {
-                nodes.push(chip(format!("exit {code}"), Some("danger")));
+                nodes.push(row().child(chip(format!("exit {code}"), Some("danger"))).key("counts"));
             }
             nodes.extend(names.iter().map(|name| mono(name.as_str(), "danger").key(format!("failed-{name}"))));
         }
@@ -1148,8 +1148,9 @@ pub fn card_body(look: &Look, tool: &Tool) -> Vec<Node> {
             }
         }
         Outcome::Ran { exit, lines } => {
-            nodes.push(chip(format!("exit {exit}"), Some(if *exit == 0 { "success" } else { "danger" })).key("exit"));
-            nodes.push(muted(if *lines == 0 { "No output".to_owned() } else { plural(*lines, "line") + " of output" }).prop("size", "small").key("said"));
+            // In a row: alone in the column the badge stretched its whole width.
+            let said = muted(if *lines == 0 { "No output".to_owned() } else { plural(*lines, "line") + " of output" }).prop("size", "small");
+            nodes.push(row().prop("gap", "s").prop("align", "center").child(chip(format!("exit {exit}"), Some(if *exit == 0 { "success" } else { "danger" }))).child(said).key("exit"));
         }
         Outcome::Commit { hash, message, branch, files, added, removed } => {
             nodes.push(row().prop("gap", "s").prop("align", "center").child(chip(hash.as_str(), Some("info"))).child(text(message.as_str()).prop("size", "small").prop("truncate", true).prop("grow", true)).key("commit"));
@@ -1302,6 +1303,19 @@ mod tests {
         assert_eq!(classify_command("python3 -c 'print(1)'").1, "python3 · inline");
         assert_eq!(classify_command("git -C /x commit -m hi").0, Kind::Git);
         assert_eq!(classify_command("git -C /x commit -m hi").1, "commit");
+    }
+
+    /// A badge alone in the card's column stretched its whole width: each sits in a row, as wide as its label.
+    #[test]
+    fn an_exit_badge_sits_in_a_row_never_alone_in_the_column() {
+        let ran = look(&bash("curl -s localhost:3000", Some(("ok\nfine", false))), "/r").unwrap();
+        let tests = look(&bash("pnpm test", Some(("Exit code 2\nsomething broke", true))), "/r").unwrap();
+        assert!(matches!(tests.outcome, Outcome::Tests { parsed: false, exit: Some(2), .. }), "{:?}", tests.outcome);
+        for look in [ran, tests] {
+            let tool = bash("x", None);
+            let types: Vec<String> = card_body(&look, &tool).into_iter().map(|node| wings_plugin::ui::tree_json(node)["type"].as_str().unwrap_or_default().to_owned()).collect();
+            assert!(!types.iter().any(|kind| kind == "Badge"), "{:?}: {types:?}", look.outcome);
+        }
     }
 
     #[test]
