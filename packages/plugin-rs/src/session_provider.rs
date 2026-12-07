@@ -667,15 +667,19 @@ pub struct Task {
     pub id: String,
     pub text: String,
     pub status: TaskStatus,
+    /// What it reads as while it runs, like "Running the tests", when the agent words it apart from `text`.
+    pub active: Option<String>,
 }
 
 impl Task {
     pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "text": self.text, "status": self.status.as_str() })
+        let mut out = json!({ "id": self.id, "text": self.text, "status": self.status.as_str() });
+        put(&mut out, "active", self.active.clone());
+        out
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
-        Some(Self { id: text(value, "id")?, text: text(value, "text")?, status: wire(value, "status", TaskStatus::parse)? })
+        Some(Self { id: text(value, "id")?, text: text(value, "text")?, status: wire(value, "status", TaskStatus::parse)?, active: text(value, "active") })
     }
 }
 
@@ -1459,13 +1463,13 @@ mod tests {
     #[test]
     fn tasks_frame_round_trips() {
         let json = round_trip(frame(Event::Tasks(vec![
-            Task { id: "1".into(), text: "a".into(), status: TaskStatus::Running },
-            Task { id: "2".into(), text: "b".into(), status: TaskStatus::Cancelled },
+            Task { id: "1".into(), text: "a".into(), status: TaskStatus::Running, active: Some("doing a".into()) },
+            Task { id: "2".into(), text: "b".into(), status: TaskStatus::Cancelled, active: None },
         ])));
         assert_eq!(
             json,
             json!({ "session": "s1", "seq": 7, "turn": "t1", "type": "tasks",
-                "items": [{ "id": "1", "text": "a", "status": "running" }, { "id": "2", "text": "b", "status": "cancelled" }] })
+                "items": [{ "id": "1", "text": "a", "status": "running", "active": "doing a" }, { "id": "2", "text": "b", "status": "cancelled" }] })
         );
     }
 
@@ -1662,7 +1666,7 @@ mod tests {
         let snapshot = Snapshot {
             items: vec![item(ItemBody::Compaction { summary: None })],
             status: SessionState::Working,
-            tasks: vec![Task { id: "1".into(), text: "a".into(), status: TaskStatus::Done }],
+            tasks: vec![Task { id: "1".into(), text: "a".into(), status: TaskStatus::Done, active: None }],
             requests: vec![request()],
             seq: 40,
         };

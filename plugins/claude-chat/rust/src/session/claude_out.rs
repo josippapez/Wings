@@ -140,6 +140,8 @@ impl Session {
     /// as the next turn once this one has stopped. `cancel_queued` would drop them, which is not what Stop is for here.
     pub fn interrupt(&mut self, n: u32) -> String {
         self.stopping = true;
+        #[cfg(any(feature = "chat", test))]
+        self.frames.interrupt();
         encode(&Command::Interrupt { n })
     }
 

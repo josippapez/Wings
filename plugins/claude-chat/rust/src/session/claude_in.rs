@@ -56,7 +56,14 @@ impl Session {
             self.list_subagent_blocks(line["parent_tool_use_id"].as_str());
             return;
         }
-        self.hear_own(line);
+        // What the line says is read once, for the session and for its frames: reading it again would keep its pictures
+        // for Wings twice.
+        let events = events(line, &mut self.blocks);
+        #[cfg(any(feature = "chat", test))]
+        for frame in self.frames.heard(line, &events, self.now) {
+            self.conversation.frame(frame);
+        }
+        self.hear_events(line, events);
         // The rows a mod places follow a message by its uuid.
         self.mods.note_message(line, self.items.len());
     }
@@ -90,6 +97,12 @@ impl Session {
     }
 
     pub(super) fn hear_own(&mut self, line: &Value) {
+        let events = events(line, &mut self.blocks);
+        self.hear_events(line, events);
+    }
+
+    /// Takes in one of its own lines, whose `events` were read from it.
+    fn hear_events(&mut self, line: &Value, events: Vec<Event>) {
         // Every turn starts with this status, also one a finished background task starts by itself, and Claude Code prints
         // none outside a turn. Its `init` line comes with it, but the chat's own scenes print that one to start a session.
         if line["type"] == "system" && line["subtype"] == "status" && line["status"] == "requesting" {
@@ -109,7 +122,7 @@ impl Session {
             self.alerts.extend(said);
             return;
         }
-        for event in events(line, &mut self.blocks) {
+        for event in events {
             self.apply(event);
         }
     }

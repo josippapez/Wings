@@ -23,7 +23,7 @@ one per session. Unknown `type`s and unknown item `kind`s are skipped, so a newe
 | `item.delta` | `id`, `field` (`text` \| `output` \| `thinking`), `offset`, `chunk` |
 | `request.opened` | `request`: `id`, `kind` (`permission` \| `question` \| `plan` \| `form`), `item?` (the tool call it is about), `title`, `detail?`, `options[]`, `questions[]?` (`{id, header?, text, options[{label, description?}], multiple}`), `feedback` (true: a typed reason can go with the answer) |
 | `request.closed` | `id`, `outcome`: `answered` \| `cancelled` \| `expired`, `option?` |
-| `tasks` | `items[]`: `id`, `text`, `status` (`pending` \| `running` \| `done` \| `cancelled`). The whole list each time. |
+| `tasks` | `items[]`: `id`, `text`, `status` (`pending` \| `running` \| `done` \| `cancelled`), `active?` (what it reads as while it runs, like "Running the tests"). The whole list each time; an empty list clears it. |
 | `usage` | `context?` `{used, window}`, `tokens?` `{last, total}`, `cost?` (USD), `limits[]?` `{label, used (percent, 0 to 100), resets_at}` |
 | `notice` | `level` (`info` \| `warning` \| `error`), `text`, `retry_at?` |
 | `suggestion` | `text?`: what the person might say next |

@@ -7,6 +7,7 @@
 
 use wings_plugin::{
     format::plural,
+    session_provider::TaskStatus,
     ui::{Node, button, card, icon, icon_button, icons, muted, row, stack, tab_view, text},
 };
 
@@ -16,7 +17,7 @@ use crate::{
     diff_view::{self, Look},
     edits::relative,
     edits_view,
-    session::{Item, Progress, Tool},
+    session::{Item, Tool},
     view,
 };
 
@@ -102,7 +103,7 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
     match pane {
         Pane::Live => crate::live_stack::count(c) > 0,
         Pane::Changes => chat::changes(c).is_some(),
-        Pane::Tasks => !c.session.todos.is_empty(),
+        Pane::Tasks => !c.session.conversation.tasks.is_empty(),
         Pane::Helpers => !helpers(c).is_empty(),
         Pane::Blocked => crate::blocked::any(c),
         Pane::Session => !view::session_sections(c).is_empty(),
@@ -281,9 +282,9 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         face.push(edits_view::counts(turn.added, turn.removed));
         buttons.push(pane_button(c, Pane::Changes, "pane-changes", "Changes", &format!("Review the changes: {words}"), face));
     }
-    let todos = &c.session.todos;
+    let todos = &c.session.conversation.tasks;
     if !todos.is_empty() {
-        let done = todos.iter().filter(|todo| todo.progress == Progress::Done).count();
+        let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
         let said = if tight { format!("{done}/{}", todos.len()) } else { format!("{done} of {}", todos.len()) };
         let all_done = done == todos.len();
         let check = icon(24, 2.0, &TASKS).prop("size", 14);
@@ -501,11 +502,11 @@ fn changes_body(c: &Chat) -> Parts {
 }
 
 fn tasks_body(c: &Chat) -> Parts {
-    let todos = &c.session.todos;
-    let done = todos.iter().filter(|todo| todo.progress == Progress::Done).count();
+    let todos = &c.session.conversation.tasks;
+    let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
     let working = c.session.working;
     // What is left comes first in a long list, as the checklist above the message box did; the header counts what is done.
-    let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.progress != Progress::Done).collect() } else { todos.iter().collect() };
+    let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
     let rows: Vec<Node> = shown.iter().take(TODOS_LISTED).map(|todo| view::todo_line(todo, working)).collect();
     let more = (shown.len() > TODOS_LISTED).then(|| muted(format!("{} more", plural(shown.len() - TODOS_LISTED, "item"))).prop("size", "small"));
     // Plain rows: the pane is already the raised card, and a second one inside it drew a second border.

@@ -9,6 +9,7 @@ use wings_plugin::{
     local_time::local,
     markdown::markdown,
     pace,
+    session_provider::{self as wire, TaskStatus},
     ui::{
         Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, muted,
         notice, row, select, slot, spinner, stack, text, text_input,
@@ -21,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, PLAN_APPROVALS, Progress, Report, Session, Task, Todo, Tool, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, PLAN_APPROVALS, Report, Session, Task, Tool, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -1370,23 +1371,23 @@ const TODOS_SHOWN: usize = 12;
 /// Claude's checklist, a raised card at the top of the message box's own column, so it keeps the gap the queue card and the
 /// box have between them: how many are done, folded to that line when you fold it.
 fn todo_card(c: &Chat) -> Option<Node> {
-    let todos = &c.session.todos;
+    let todos = &c.session.conversation.tasks;
     if todos.is_empty() {
         return None;
     }
-    let done = todos.iter().filter(|todo| todo.progress == Progress::Done).count();
+    let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
     let folded = c.todos_folded;
     let working = c.session.working;
-    let active = todos.iter().find(|todo| todo.progress == Progress::Active);
+    let active = todos.iter().find(|todo| todo.status == TaskStatus::Running);
     // Its count on the left, what is under way beside it once folded, and Hide or Show on the right.
     let mut head = row().prop("gap", "s").prop("align", "center").child(text(format!("{done} of {} done", todos.len())).prop("weight", "medium"));
-    let doing = active.filter(|_| folded).map(|todo| text(todo.active.as_str()).prop("tone", "muted").prop("size", "small").prop("truncate", true).prop("shimmer", working));
+    let doing = active.filter(|_| folded).map(|todo| text(running_words(todo)).prop("tone", "muted").prop("size", "small").prop("truncate", true).prop("shimmer", working));
     head = head.child(stack().prop("grow", true).maybe(doing));
     head = head.child(button(if folded { "Show" } else { "Hide" }, "ghost", false, chat::toggle_todos).prop("size", "sm"));
     let mut list = card().prop("variant", "raised").child(head);
     if !folded {
         // A long list shows what is left first; the header still counts what is done.
-        let shown: Vec<&Todo> = if todos.len() > TODOS_SHOWN { todos.iter().filter(|todo| todo.progress != Progress::Done).collect() } else { todos.iter().collect() };
+        let shown: Vec<&wire::Task> = if todos.len() > TODOS_SHOWN { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
         let rows = shown.iter().take(TODOS_SHOWN).map(|todo| todo_line(todo, working));
         let more = (shown.len() > TODOS_SHOWN).then(|| muted(format!("{} more", plural(shown.len() - TODOS_SHOWN, "item"))));
         list = list.child(stack().prop("gap", "none").children(rows).maybe(more));
@@ -1395,13 +1396,20 @@ fn todo_card(c: &Chat) -> Option<Node> {
 }
 
 /// One checklist line: done is muted with a check, the one in progress shimmers while Claude works.
-pub(crate) fn todo_line(todo: &Todo, working: bool) -> Node {
+pub(crate) fn todo_line(todo: &wire::Task, working: bool) -> Node {
     let line = row().prop("gap", "s").prop("align", "baseline").key(todo.id.as_str());
-    match todo.progress {
-        Progress::Done => line.child(text("✓").prop("tone", "success").prop("size", "small")).child(muted(todo.text.as_str()).prop("size", "small")),
-        Progress::Active => line.child(text("●").prop("tone", "info").prop("size", "small")).child(text(todo.active.as_str()).prop("size", "small").prop("weight", "medium").prop("shimmer", working)),
-        Progress::Pending => line.child(muted("○").prop("size", "small")).child(text(todo.text.as_str()).prop("size", "small")),
+    match todo.status {
+        TaskStatus::Done => line.child(text("✓").prop("tone", "success").prop("size", "small")).child(muted(todo.text.as_str()).prop("size", "small")),
+        TaskStatus::Running => line.child(text("●").prop("tone", "info").prop("size", "small")).child(text(running_words(todo)).prop("size", "small").prop("weight", "medium").prop("shimmer", working)),
+        TaskStatus::Pending => line.child(muted("○").prop("size", "small")).child(text(todo.text.as_str()).prop("size", "small")),
+        // Claude Code drops a task rather than cancel it; another agent's cancelled one is muted, with a cross.
+        TaskStatus::Cancelled => line.child(muted("✕").prop("size", "small")).child(muted(todo.text.as_str()).prop("size", "small")),
     }
+}
+
+/// What a checklist line reads as while it runs: its own wording for that, else its text.
+fn running_words(todo: &wire::Task) -> &str {
+    todo.active.as_deref().unwrap_or(&todo.text)
 }
 
 /// What Claude thought before it answered, folded under "Thought for 12s" until you open it.

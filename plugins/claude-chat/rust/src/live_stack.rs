@@ -8,6 +8,7 @@
 
 use wings_plugin::{
     format::{plural, truncate},
+    session_provider::TaskStatus,
     ui::{Entry, Node, card, entry, icon, muted, row, stack, text},
 };
 
@@ -16,7 +17,7 @@ use crate::{
     edits::relative,
     edits_view,
     pane::{self, Pane},
-    session::{Progress, Tool},
+    session::Tool,
     view,
 };
 
@@ -38,7 +39,7 @@ pub fn things(c: &Chat) -> Vec<Pane> {
         .into_iter()
         .filter(|pane| match pane {
             Pane::Blocked => crate::blocked::any(c),
-            Pane::Tasks => !c.session.todos.is_empty(),
+            Pane::Tasks => !c.session.conversation.tasks.is_empty(),
             Pane::Helpers => !pane::helpers(c).is_empty(),
             _ => chat::changes(c).is_some(),
         })
@@ -111,8 +112,8 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
     let (key, title, icon_paths, summary, tone): (&str, &str, &[&str], String, Option<&str>) = match pane {
         Pane::Blocked => ("blocked", "Blocked by auto mode", &pane::SHIELD, if crate::blocked::waiting(c) > 0 { "just now" } else { "allowed" }.to_owned(), Some("warn")),
         Pane::Tasks => {
-            let todos = &c.session.todos;
-            let done = todos.iter().filter(|todo| todo.progress == Progress::Done).count();
+            let todos = &c.session.conversation.tasks;
+            let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
             ("tasks", "Tasks", &pane::TASKS, format!("{done} of {}", todos.len()), None)
         }
         Pane::Helpers => {
@@ -174,8 +175,8 @@ fn rows_of(c: &Chat, pane: Pane) -> Vec<Node> {
     match pane {
         Pane::Blocked => crate::blocked::live_rows(c),
         Pane::Tasks => {
-            let todos = &c.session.todos;
-            let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.progress != Progress::Done).collect() } else { todos.iter().collect() };
+            let todos = &c.session.conversation.tasks;
+            let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
             let mut rows: Vec<Node> = shown.iter().take(TODOS_LISTED).map(|todo| view::todo_line(todo, c.session.working)).collect();
             if shown.len() > TODOS_LISTED {
                 rows.push(muted(format!("{} more", plural(shown.len() - TODOS_LISTED, "item"))).prop("size", "small"));

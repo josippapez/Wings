@@ -58,15 +58,15 @@ pub struct Frames {
     anchor: Option<String>,
     unnamed: u64,
     named: HashSet<String>,
-    /// The calls so far, whole, to send again with their output.
+    /// The calls waiting for their output, whole, to send again with it.
     calls: HashMap<String, wire::Item>,
     /// The message streaming now, and how many of its blocks have started.
     streaming: Option<(String, usize)>,
     /// The text block streaming now, and how many bytes of it came.
     writing: Option<(String, u64)>,
     checklist: Vec<wire::Task>,
-    /// TaskCreate calls waiting for the number their output gives: (call, text).
-    creating: Vec<(String, String)>,
+    /// TaskCreate calls waiting for the number their output gives: (call, text, what it reads as while it runs).
+    creating: Vec<(String, String, Option<String>)>,
     /// The requests open.
     open: Vec<String>,
     /// A turn is open: from its first request to its end.
@@ -87,14 +87,29 @@ impl Frames {
         if !line["parent_tool_use_id"].is_null() {
             return Vec::new();
         }
+        let mut blocks = std::mem::take(&mut self.blocks);
+        let events = claude_in::events(line, &mut blocks);
+        self.blocks = blocks;
+        self.heard(line, &events, now)
+    }
+
+    /// The frames one of the session's own lines makes, from the `events` read from it (`claude_in::events`), as the
+    /// session that reads them both shares them.
+    pub fn heard(&mut self, line: &Value, events: &[Event], now: u64) -> Vec<wire::Frame> {
+        // `/clear`, `/new` and `/reset` start the conversation over as a new session: its checklist is gone.
+        if line["type"] == "conversation_reset" {
+            let Some(id) = line["new_conversation_id"].as_str() else {
+                return Vec::new();
+            };
+            self.session = id.to_owned();
+            (self.checklist, self.creating) = (Vec::new(), Vec::new());
+            return self.frames(vec![wire::Event::Tasks(Vec::new())]);
+        }
         // Every turn starts with this status, also one a finished background task starts by itself (as `Session` reads it).
         let mut said = Vec::new();
         if line["type"] == "system" && line["subtype"] == "status" && line["status"] == "requesting" && !std::mem::replace(&mut self.turn_open, true) {
             said.extend(self.frames(vec![wire::Event::TurnStarted]));
         }
-        let mut blocks = std::mem::take(&mut self.blocks);
-        let events = claude_in::events(line, &mut blocks);
-        self.blocks = blocks;
         said.extend(events.iter().flat_map(|event| self.event(event, now)));
         said
     }
@@ -240,20 +255,21 @@ impl Frames {
             }
             Event::ToolOutput { id, output, failed, .. } => {
                 let mut said = Vec::new();
-                if let Some(item) = self.calls.get_mut(id) {
+                // A call's output ends it: it isn't kept past that, which kept every call's input and output twice.
+                if let Some(mut item) = self.calls.remove(id) {
                     item.status = if *failed { ItemStatus::Failed } else { ItemStatus::Done };
                     if let ItemBody::Tool { output: out, exit_code: code, action, .. } = &mut item.body {
                         *out = Some(output.clone());
                         *code = (*action == ToolAction::Run).then(|| exit_code(output).map(i64::from)).flatten();
                     }
-                    said.push(wire::Event::ItemUpdated(item.clone()));
+                    said.push(wire::Event::ItemUpdated(item));
                 }
                 // "Task #3 created successfully: ..."
-                if let Some(at) = self.creating.iter().position(|(call, _)| call == id) {
-                    let (_, text) = self.creating.remove(at);
+                if let Some(at) = self.creating.iter().position(|(call, ..)| call == id) {
+                    let (_, text, active) = self.creating.remove(at);
                     let number = output.strip_prefix("Task #").and_then(|rest| rest.split_whitespace().next());
                     if let (Some(number), false) = (number, failed) {
-                        self.checklist.push(wire::Task { id: number.to_owned(), text, status: TaskStatus::Pending });
+                        self.checklist.push(wire::Task { id: number.to_owned(), text, status: TaskStatus::Pending, active });
                         said.push(wire::Event::Tasks(self.checklist.clone()));
                     }
                 }
@@ -329,12 +345,19 @@ impl Frames {
                 self.checklist = todos
                     .iter()
                     .enumerate()
-                    .filter_map(|(n, todo)| Some(wire::Task { id: (n + 1).to_string(), text: todo["content"].as_str()?.to_owned(), status: status(todo["status"].as_str().unwrap_or_default()) }))
+                    .filter_map(|(n, todo)| {
+                        Some(wire::Task {
+                            id: (n + 1).to_string(),
+                            text: todo["content"].as_str()?.to_owned(),
+                            status: status(todo["status"].as_str().unwrap_or_default()),
+                            active: todo["activeForm"].as_str().map(str::to_owned),
+                        })
+                    })
                     .collect();
             }
             "TaskCreate" => {
                 if let Some(subject) = text("subject") {
-                    self.creating.push((id.to_owned(), subject));
+                    self.creating.push((id.to_owned(), subject, text("activeForm")));
                 }
                 return Vec::new();
             }
@@ -352,6 +375,9 @@ impl Frames {
                     }
                     if let Some(subject) = text("subject") {
                         entry.text = subject;
+                    }
+                    if let Some(active) = text("activeForm") {
+                        entry.active = Some(active);
                     }
                 }
             }

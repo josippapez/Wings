@@ -152,8 +152,7 @@ fn of_conversation(c: &Conversation) -> View {
                             ItemStatus::Pending | ItemStatus::Running => "running",
                             status => status.as_str(),
                         },
-                        // The most of a call's output the view keeps.
-                        output: output.as_deref().map(|output| cut(output, OUTPUT_KEPT)),
+                        output: output.clone(),
                         pictures: 0,
                     },
                     ItemBody::Subagent { name, session, summary } => Row::Report { from: session.clone(), name: name.clone(), text: summary.clone().unwrap_or_default(), note: None },
@@ -174,7 +173,7 @@ fn of_conversation(c: &Conversation) -> View {
     View {
         rows,
         requests: c.requests.iter().map(|request| Asking(request.id.clone(), request.kind.as_str(), request.title.clone())).collect(),
-        tasks: c.tasks.iter().map(|task| Todo(task.id.clone(), task.text.clone(), task.status.as_str(), None)).collect(),
+        tasks: c.tasks.iter().map(|task| Todo(task.id.clone(), task.text.clone(), task.status.as_str(), task.active.clone().filter(|active| *active != task.text))).collect(),
         limits,
         context: c.usage.context.map(|context| (context.used, context.window)),
         cost: c.usage.cost,
@@ -241,13 +240,15 @@ impl Pair {
         self.session.hear(line);
         for frame in self.provider.line(line, 0) {
             // As the chat would get it: through its JSON.
-            self.conversation.frame(&Frame::from_json(&frame.to_json()).expect("a frame reads back"));
+            self.conversation.frame(Frame::from_json(&frame.to_json()).expect("a frame reads back"));
         }
         self.compare();
     }
 
     fn compare(&mut self) {
         self.step += 1;
+        // The conversation the session keeps for the view, from the events it read, is the one its lines' frames make.
+        assert_eq!(of_conversation(&self.session.conversation), of_conversation(&self.conversation), "line {}: the session's own conversation", self.step);
         for difference in differences(&of_session(&self.session), &of_conversation(&self.conversation)) {
             if !self.seen.contains(&difference) {
                 self.said.push(format!("line {}: {difference}", self.step));
@@ -279,10 +280,11 @@ enum Gap {
     /// A message sent from this chat shows when sent; Claude Code echoes it only with `--replay-user-messages`, which no
     /// frame follows (`Echo`), so no item says it; and sending opens the turn in the session before Claude Code says so.
     Sent,
-    /// The checklist's "while running" wording (`activeForm`) has no field in a task.
-    ActiveForm,
     /// The compact boundary is read raw by `notices.rs`; a `compaction` item could say it, but not its token counts.
     Compaction,
+    /// `/clear` has no frame of its own: the conversation keeps the rows the session dropped (its checklist goes with an
+    /// empty `tasks` frame).
+    Cleared,
 }
 
 fn feed(stream: &str) -> Pair {
@@ -372,10 +374,32 @@ fn asking_a_checklist_and_a_stopped_turn() {
         &[
             (Gap::Sent, r#"line 1: row only in session: User { text: "count to 400", pictures: 0 }"#),
             (Gap::Sent, "line 1: working: session true, conversation false"),
-            (Gap::ActiveForm, r#"line 3: task only in session: Todo("1", "Read", "done", Some("Reading"))"#),
-            (Gap::ActiveForm, r#"line 3: task only in session: Todo("2", "Fix", "running", Some("Fixing"))"#),
-            (Gap::ActiveForm, r#"line 3: task only in conversation: Todo("1", "Read", "done", None)"#),
-            (Gap::ActiveForm, r#"line 3: task only in conversation: Todo("2", "Fix", "running", None)"#),
+        ],
+    );
+}
+
+/// `/clear` empties the checklist, with a task's "while running" wording and one TaskCreate made, on both sides.
+#[test]
+fn a_clear_empties_the_checklist() {
+    let call = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+    let mut pair = Pair::new();
+    for line in [
+        call("c1", "TodoWrite", json!({ "todos": [{ "content": "Fix", "activeForm": "Fixing", "status": "in_progress" }] })),
+        call("c2", "TaskCreate", json!({ "subject": "Test", "activeForm": "Testing" })),
+        json!({ "type": "user", "uuid": "u-c2", "message": { "content": [{ "type": "tool_result", "tool_use_id": "c2", "content": "Task #2 created successfully: Test" }] } }),
+        call("c3", "TaskUpdate", json!({ "taskId": "2", "status": "in_progress", "activeForm": "Testing it" })),
+    ] {
+        pair.hear(&line);
+    }
+    assert_eq!(of_conversation(&pair.conversation).tasks, vec![Todo("1".into(), "Fix".into(), "running", Some("Fixing".into())), Todo("2".into(), "Test".into(), "running", Some("Testing it".into()))]);
+    pair.hear(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" }));
+    assert!(pair.conversation.tasks.is_empty());
+    pair.expect(
+        "a_clear_empties_the_checklist",
+        &[
+            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c1", name: "TodoWrite", title: "", status: "running", output: None, pictures: 0 }"#),
+            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c2", name: "TaskCreate", title: "Testing", status: "done", output: Some("Task #2 created successfully: Test"), pictures: 0 }"#),
+            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c3", name: "TaskUpdate", title: "Testing it", status: "running", output: None, pictures: 0 }"#),
         ],
     );
 }

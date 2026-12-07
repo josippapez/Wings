@@ -1,7 +1,10 @@
 //! A conversation as the chat will draw any provider's session: folded from `wings.session.v1` frames alone, with no word
-//! of Claude Code's. Test-only for now: the parity tests (`session/parity_tests.rs`) hold it against `Session` until the
-//! view's surfaces move onto it, one at a time.
+//! of Claude Code's. The chat keeps one beside its `Session` (`Session::conversation`) and its surfaces move onto it one
+//! at a time, the checklist first; the parity tests (`session/parity_tests.rs`) hold the two together meanwhile.
 
+use std::collections::HashMap;
+
+use crate::session::{OUTPUT_KEPT, cut};
 use wings_plugin::session_provider::{self as wire, DeltaField, ItemBody, ItemStatus, NoticeLevel, SessionState, TurnStatus};
 
 /// One row of the conversation, in the order the frames made them.
@@ -36,56 +39,60 @@ pub struct Conversation {
     pub suggestion: Option<String>,
     /// The last `seq` taken in; a frame at or below it is a replay.
     seq: u64,
+    /// Where each item is in `entries`, by id: a long session read back looked each one up along all the rows before it.
+    at: HashMap<String, usize>,
 }
 
 impl Conversation {
     /// Takes in one frame. A replayed one (its `seq` already seen) changes nothing.
-    pub fn frame(&mut self, frame: &wire::Frame) {
+    pub fn frame(&mut self, frame: wire::Frame) {
         if frame.seq <= self.seq {
             return;
         }
         self.seq = frame.seq;
-        self.session = frame.session.clone();
-        match &frame.event {
-            wire::Event::SessionStarted { model, mode, .. } => (self.model, self.mode) = (Some(model.clone()), Some(mode.clone())),
+        self.session = frame.session;
+        match frame.event {
+            wire::Event::SessionStarted { model, mode, .. } => (self.model, self.mode) = (Some(model), Some(mode)),
             wire::Event::SessionTitle { title, chosen } => {
-                if *chosen || !self.titled {
-                    self.title = Some(title.clone());
+                if chosen || !self.titled {
+                    self.title = Some(title);
                 }
                 self.titled |= chosen;
             }
             wire::Event::SessionStatus { state, .. } => {
-                self.state = Some(*state);
-                if *state == SessionState::Idle {
+                self.state = Some(state);
+                if state == SessionState::Idle {
                     self.turn_open = false;
                 }
             }
             wire::Event::TurnStarted => self.turn_open = true,
             wire::Event::ItemUpdated(item) => match self.at(&item.id) {
-                Some(at) => self.entries[at] = Entry::Item(item.clone()),
-                None => self.entries.push(Entry::Item(item.clone())),
+                Some(at) => self.entries[at] = Entry::Item(kept(item)),
+                None => self.push(item),
             },
-            wire::Event::ItemDelta { id, field, offset, chunk } => self.delta(id, *field, *offset as usize, chunk),
+            wire::Event::ItemDelta { id, field, offset, chunk } => self.delta(&id, field, offset as usize, &chunk),
             wire::Event::RequestOpened(request) => {
                 self.requests.retain(|open| open.id != request.id);
-                self.requests.push(request.clone());
+                self.requests.push(request);
             }
-            wire::Event::RequestClosed { id, .. } => self.requests.retain(|open| open.id != *id),
-            wire::Event::Tasks(tasks) => self.tasks = tasks.clone(),
-            wire::Event::Usage(usage) => self.merge(usage),
-            wire::Event::Notice { level, text, .. } => self.entries.push(Entry::Notice { level: *level, text: text.clone() }),
-            wire::Event::Suggestion { text } => self.suggestion = text.clone(),
+            wire::Event::RequestClosed { id, .. } => self.requests.retain(|open| open.id != id),
+            wire::Event::Tasks(tasks) => self.tasks = tasks,
+            wire::Event::Usage(usage) => self.merge(&usage),
+            wire::Event::Notice { level, text, .. } => self.entries.push(Entry::Notice { level, text }),
+            wire::Event::Suggestion { text } => self.suggestion = text,
             wire::Event::TurnDone { status, error, duration_ms, usage } => {
                 self.turn_open = false;
                 if let Some(usage) = usage {
-                    self.merge(usage);
+                    self.merge(&usage);
                 }
                 // An error the reply just before it already says is shown once, as the error.
                 let said = |entry: &Entry| matches!(entry, Entry::Item(wire::Item { body: ItemBody::AssistantMessage { text, .. }, .. }) if Some(text.trim()) == error.as_deref().map(str::trim));
-                if *status == TurnStatus::Failed && self.entries.last().is_some_and(said) {
-                    self.entries.pop();
+                if status == TurnStatus::Failed && self.entries.last().is_some_and(said) {
+                    if let Some(Entry::Item(item)) = self.entries.pop() {
+                        self.at.remove(&item.id);
+                    }
                 }
-                self.entries.push(Entry::TurnEnded { status: *status, error: error.clone(), duration_ms: *duration_ms });
+                self.entries.push(Entry::TurnEnded { status, error, duration_ms });
             }
         }
     }
@@ -96,7 +103,13 @@ impl Conversation {
     }
 
     fn at(&self, id: &str) -> Option<usize> {
-        self.entries.iter().position(|entry| matches!(entry, Entry::Item(item) if item.id == id))
+        self.at.get(id).copied()
+    }
+
+    fn push(&mut self, item: wire::Item) {
+        let item = kept(item);
+        self.at.insert(item.id.clone(), self.entries.len());
+        self.entries.push(Entry::Item(item));
     }
 
     /// More of an item's text at `offset` (UTF-8 bytes): what was there from the offset on is replaced, so a delta sent
@@ -111,7 +124,7 @@ impl Conversation {
                     // Output goes to a call, which comes whole first.
                     DeltaField::Output => return,
                 };
-                self.entries.push(Entry::Item(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body }));
+                self.push(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body });
                 self.entries.len() - 1
             }
         };
@@ -125,6 +138,9 @@ impl Conversation {
         if offset <= text.len() && text.is_char_boundary(offset) {
             text.truncate(offset);
             text.push_str(chunk);
+            if field == DeltaField::Output && text.len() > OUTPUT_KEPT {
+                *text = cut(text, OUTPUT_KEPT);
+            }
         }
     }
 
@@ -137,5 +153,54 @@ impl Conversation {
             self.usage.limits.retain(|kept| kept.label != limit.label);
             self.usage.limits.push(limit.clone());
         }
+    }
+}
+
+/// An item as the chat keeps it: a call's output cut as `Session` cuts it, so a long output isn't kept whole a second time.
+fn kept(mut item: wire::Item) -> wire::Item {
+    if let ItemBody::Tool { output: Some(output), .. } = &mut item.body {
+        if output.len() > OUTPUT_KEPT {
+            *output = cut(output, OUTPUT_KEPT);
+        }
+    }
+    item
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wings_plugin::session_provider::ToolAction;
+
+    use super::*;
+
+    fn frame(seq: u64, event: wire::Event) -> wire::Frame {
+        wire::Frame { session: "s".into(), seq, turn: None, event }
+    }
+
+    fn output(c: &Conversation) -> String {
+        match &c.entries[0] {
+            Entry::Item(wire::Item { body: ItemBody::Tool { output, .. }, .. }) => output.clone().unwrap_or_default(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A call's output past what `Session` keeps is kept cut, whole or streamed.
+    #[test]
+    fn a_tool_output_over_the_limit_is_kept_cut() {
+        let long = "x".repeat(OUTPUT_KEPT + 500);
+        let tool = |output: Option<String>| wire::Item {
+            id: "t1".into(),
+            status: ItemStatus::Done,
+            parent: None,
+            at: 0,
+            body: ItemBody::Tool { name: "Bash".into(), action: ToolAction::Run, title: "ls".into(), input: json!({}), output, exit_code: None, summary: None },
+        };
+        let mut whole = Conversation::default();
+        whole.frame(frame(1, wire::Event::ItemUpdated(tool(Some(long.clone())))));
+        assert_eq!(output(&whole), cut(&long, OUTPUT_KEPT));
+        let mut streamed = Conversation::default();
+        streamed.frame(frame(1, wire::Event::ItemUpdated(tool(None))));
+        streamed.frame(frame(2, wire::Event::ItemDelta { id: "t1".into(), field: DeltaField::Output, offset: 0, chunk: long.clone() }));
+        assert_eq!(output(&streamed), cut(&long, OUTPUT_KEPT));
     }
 }

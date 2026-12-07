@@ -1352,6 +1352,58 @@ fn bench_a_streamed_delta_in_a_long_session() {
     chat::with(|c| (c.session.items.clear(), c.session.live.clear(), c.until = None));
 }
 
+/// Times the page of a long session with a checklist, and reading that session back as a reopened chat does.
+/// `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_checklist_page() {
+    let call = |id: String, name: &str, input: serde_json::Value| serde_json::json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+    let result = |id: String, said: String| serde_json::json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": said }] } });
+    let steps = |n: usize| {
+        let todos: Vec<serde_json::Value> = (0..6)
+            .map(|k| serde_json::json!({ "content": format!("Step {k} of turn {n}"), "activeForm": format!("Doing step {k} of turn {n}"), "status": if k < 2 { "completed" } else if k == 2 { "in_progress" } else { "pending" } }))
+            .collect();
+        vec![
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": format!("Prompt {n}") } }),
+            call(format!("w{n}"), "TodoWrite", serde_json::json!({ "todos": todos })),
+            result(format!("w{n}"), "Todos have been modified successfully.".into()),
+            call(format!("b{n}"), "Bash", serde_json::json!({ "command": format!("ls {n}") })),
+            result(format!("b{n}"), "ok\n".repeat(400)),
+            serde_json::json!({ "type": "assistant", "message": { "id": format!("a{n}"), "content": [{ "type": "text", "text": format!("Answer {n}") }] } }),
+        ]
+    };
+    let lines: Vec<serde_json::Value> = (0..2_000).flat_map(steps).collect();
+    let n = 20;
+    let mut read = std::time::Duration::MAX;
+    for _ in 0..n {
+        let mut session = Session::default();
+        let t = std::time::Instant::now();
+        lines.iter().for_each(|line| session.take_in(line));
+        read = read.min(t.elapsed());
+    }
+    println!("[measure] fastest read-back of {} lines: {read:?}", lines.len());
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        lines.iter().for_each(|line| c.session.take_in(line));
+        c.session.working = true;
+        c.shown = PAGE;
+        c.until = None;
+    });
+    for pane in [None, Some(crate::pane::Pane::Tasks), Some(crate::pane::Pane::Live)] {
+        chat::with(|c| c.pane = pane);
+        let mut built = std::time::Duration::MAX;
+        for _ in 0..150 {
+            let t = std::time::Instant::now();
+            std::hint::black_box(view());
+            built = built.min(t.elapsed());
+        }
+        let nodes = chat::with(|c| chat_page(c).count());
+        println!("[measure] {pane:?}: fastest page build {built:?}, {nodes} nodes in the page");
+    }
+    chat::with(|c| (c.session = Session::default(), c.until = None, c.pane = None));
+}
+
 /// What Claude shares with `SendUserFile` is its own block with the caption, the pictures and a card for the other files,
 /// and it is not one of the run's calls.
 #[test]
@@ -1501,7 +1553,7 @@ mod panes {
     use wings_plugin::{host::AccountChoice, ui::tree_json};
 
     use super::*;
-    use crate::{pane::{self, Pane}, session::{Progress, Todo}};
+    use crate::pane::{self, Pane};
 
     fn find<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
         if matches!(node["type"].as_str(), Some("Button" | "ListRow" | "ListButton")) && node["props"]["label"] == label {
@@ -1545,9 +1597,14 @@ mod panes {
         chat::with(|c| c.session.edits.heard_counts(18, 6));
     }
 
+    /// Claude's checklist, as its TodoWrite call says it.
+    fn checklist(todos: Value) {
+        chat::with(|c| c.session.hear(&json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "todos", "name": "TodoWrite", "input": { "todos": todos } }] } })));
+    }
+
     fn with_todos() {
-        let todo = |id: &str, progress| Todo { id: id.into(), text: format!("Step {id}"), active: format!("Doing step {id}"), progress };
-        chat::with(|c| c.session.todos = vec![todo("1", Progress::Done), todo("2", Progress::Done), todo("3", Progress::Pending)]);
+        let todo = |id: &str, status: &str| json!({ "content": format!("Step {id}"), "activeForm": format!("Doing step {id}"), "status": status });
+        checklist(json!([todo("1", "completed"), todo("2", "completed"), todo("3", "pending")]));
     }
 
     fn with_helper() {
@@ -1659,8 +1716,21 @@ mod panes {
         reset();
         with_todos();
         click("Tasks");
-        chat::with(|c| c.session.todos.clear());
+        checklist(json!([]));
         assert!(chat::with(|c| pane::open(c)).is_none());
+        assert!(!has("Tasks"));
+    }
+
+    /// The checklist is drawn from the session's frames: the one under way reads as its "while running" wording, and
+    /// `/clear` takes the checklist away.
+    #[test]
+    fn the_checklist_reads_its_running_wording_and_goes_with_a_clear() {
+        reset();
+        checklist(json!([{ "content": "Write the test", "activeForm": "Writing the test", "status": "in_progress" }, { "content": "Run it", "status": "pending" }]));
+        click("Tasks");
+        let page = chat::with(|c| page_text(c));
+        assert!(page.contains("Writing the test") && page.contains("Run it") && !page.contains("\"Write the test\""), "{page}");
+        chat::with(|c| c.session.hear(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" })));
         assert!(!has("Tasks"));
     }
 

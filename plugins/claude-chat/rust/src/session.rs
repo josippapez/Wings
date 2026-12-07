@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// The most of a tool's output the chat keeps. A whole file read or a long build log is more than anyone reads in a card.
-const OUTPUT_KEPT: usize = 4000;
+pub(crate) const OUTPUT_KEPT: usize = 4000;
 /// The most of a tool's input shown as its one-line summary.
 const SUMMARY_KEPT: usize = 200;
 /// The most of what a tool would do that a permission card shows, and of the reason. Past the first, the card can't be
@@ -733,6 +733,12 @@ pub struct Session {
     pub meter: Meter,
     /// Claude's checklist as it stands now.
     pub todos: Vec<Todo>,
+    /// The session as its `wings.session.v1` frames make it, from the same lines: the view's surfaces draw from it as they
+    /// move onto it, the checklist first.
+    #[cfg(any(feature = "chat", test))]
+    frames: frames::Frames,
+    #[cfg(any(feature = "chat", test))]
+    pub conversation: crate::conversation::Conversation,
     /// TaskCreate calls waiting for their result, which names the task's number: the call's id, its subject and its
     /// active form.
     creating: Vec<(String, String, String)>,
@@ -1583,7 +1589,7 @@ fn texts(parts: &[Value]) -> Vec<String> {
 }
 
 /// At most `max` bytes of `text`, cut at a character, with `…` where it was cut.
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
