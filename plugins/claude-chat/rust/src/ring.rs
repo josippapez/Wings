@@ -175,7 +175,7 @@ pub fn floating(c: &Chat, main: Node) -> Node {
     // The branch list floats here too, under the header, while the usage popover is shut.
     let branches = (!usage).then(|| crate::branch::panel(c)).flatten();
     let open = usage || branches.is_some();
-    // It spans the page, so it also tells the chat when the page is too narrow for the header's words (`view::HEAD_FULL`):
+    // It spans the page, so it also tells the chat when the page is too narrow for the header's words (`view::head_full`):
     // the header then keeps to icons and counts, where its buttons squeezed and drew over each other. Pinned, so the card
     // still opens in a narrow page.
     let split = Node::new("Split")
@@ -183,7 +183,7 @@ pub fn floating(c: &Chat, main: Node) -> Node {
         .prop("side", "end")
         .prop("float", true)
         .prop("pinned", true)
-        .prop("collapseBelow", crate::view::HEAD_FULL)
+        .prop("collapseBelow", crate::view::head_full(c))
         .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), false));
     // A press outside and Escape close it, so the handler is only there while it is open: it covers the page.
     let split = if open { split.on("onClose", |_| {

@@ -2114,7 +2114,7 @@ pub fn toggle_output(id: &str) {
     });
 }
 
-/// The page's outer split says whether the page is narrower than `view::HEAD_FULL`, so the header and the composer's buttons
+/// The page's outer split says whether the page is narrower than `view::head_full`, so the header and the composer's buttons
 /// keep to icons, and whether it has room to set the conversation in beside the panel (`inset`, only while it asked).
 pub fn set_narrow(narrow: bool, inset: bool) {
     with(|c| {

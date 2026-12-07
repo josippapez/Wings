@@ -1829,7 +1829,8 @@ mod panes {
         let header_text = || chat::with(|c| tree_json(header(c)).to_string());
         assert!(header_text().contains("1 helper"), "{}", header_text());
         let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
-        let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["collapseBelow"] == crate::view::HEAD_FULL).expect("a split that measures the page");
+        let full = chat::with(|c| crate::view::head_full(c));
+        let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["collapseBelow"] == full).expect("a split that measures the page");
         assert_eq!(split["props"]["pinned"], true, "the usage card still opens in a narrow page");
         assert!(handlers.call(split["props"]["onNarrow"].as_str().expect("its handler"), &json!({ "narrow": true })));
         let tight = header_text();
@@ -1837,6 +1838,27 @@ mod panes {
         let said = |words: &str| tight.contains(&format!("\"text\":\"{words}\""));
         assert!(!said("1 helper") && !said("2 of 3"), "icons and counts: {tight}");
         assert!(said("2/3") && said("1"), "{tight}");
+    }
+
+    /// A long branch, a plugin's status line and the usage numbers beside the strip: the header kept its words at 1,100 points
+    /// and its buttons drew over each other. The page now goes to icons where all of them don't fit.
+    #[test]
+    fn a_crowded_header_keeps_to_icons_where_its_words_do_not_fit() {
+        reset();
+        with_todos();
+        with_helper();
+        let measured = |c: &Chat| {
+            let tree = tree_json(chat_page(c));
+            find_node(&tree, &|node| node["type"] == "Split" && node["props"]["onNarrow"].is_string() && node["props"]["float"] == true).expect("the split that measures the page")["props"]["collapseBelow"].as_u64().unwrap()
+        };
+        let plain = chat::with(|c| measured(c));
+        let crowded = chat::with(|c| {
+            c.folder = "shop".into();
+            c.branch = Some("feature/1972-round-the-discount-once-per-order".into());
+            c.session.mods.status.insert("feedback".into(), "46 open · 3 high · 12 new this week".into());
+            measured(c)
+        });
+        assert!(crowded >= 1_100 && crowded > plain, "{plain} then {crowded}");
     }
 
     /// The Live stack: what brings it in, what it holds and where its cards lead. Claude Code's lines go through

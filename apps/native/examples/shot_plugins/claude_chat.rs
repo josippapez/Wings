@@ -141,9 +141,11 @@ for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer#
     );
     // `git` answers the branch switcher's reads and its switch from `$CHAT_BRANCHES`, a made-up list of refs, when a scene sets it:
     // the folder is on main, and a switch is refused as git refuses one with changes in the way. Else it is the Mac's own git.
+    // `$CHAT_HEAD`, when a scene sets it, is the branch the folder is on.
     script(
         bin.join("git"),
-        r##"if [ -n "$CHAT_BRANCHES" ]; then case "$1" in
+        r##"if [ -n "$CHAT_HEAD" ] && [ "$1 $2" = "rev-parse --abbrev-ref" ]; then echo "$CHAT_HEAD"; exit 0; fi
+if [ -n "$CHAT_BRANCHES" ]; then case "$1" in
 rev-parse) echo main; exit 0;;
 for-each-ref) cat "$CHAT_BRANCHES"; exit 0;;
 switch) printf 'error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/checkout.ts\nPlease commit your changes or stash them before you switch branches.\nAborting\n' >&2; exit 1;;
@@ -1058,6 +1060,13 @@ esac"##,
         lines.splice(at..at, more);
         lines
     };
+    // Every button the header can hold at once, on a long branch, with a plugin's status line and the usage numbers: the
+    // buttons drew over each other in a page 1,100 points wide.
+    let crowded = {
+        let mut lines = panes_session.clone();
+        lines.insert(1, json!({ "type": "system", "subtype": "ui_status", "plugin": "feedback", "text": "46 open · 3 high · 12 new this week" }));
+        lines
+    };
     // The Live pane mid-run: a call auto mode blocked that waits, a checklist at 2 of 4, one helper at work and one done, and
     // the two files Claude changed. `live_done` has everything finished, for the folded cards.
     let live_run = |tasks_done: usize, helper_running: bool| {
@@ -1673,6 +1682,7 @@ esac"##,
         ("pane-tasks-usage", live_mid.clone(), None, Some("press:Tasks;press:Account and limits"), "Where it goes"),
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
+        ("header-crowded", crowded.clone(), None, None, "Review"),
         ("ring-numbers-open", panes_session.clone(), None, Some("press:Account and limits"), "Show numbers in the top row"),
         // The header's concentric rings (this chat, the next 5 hours, the week): all three low, the chat's at its limit, and the
         // limits' own warn and danger tones; with the numbers beside them, and the popover whose bars they match.
@@ -2147,7 +2157,7 @@ esac"##,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
             "panel-rail" => &railed,
-            "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" => &ring_numbers,
+            "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
@@ -2318,6 +2328,7 @@ esac"##,
             std::env::set_var("CHAT_PR", if name.starts_with("pull-request") { pull.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_AUTO", if name == "pull-request-auto" { "1" } else { "" });
             std::env::set_var("CHAT_BRANCHES", if name == "branch-switch" { branches.as_os_str() } else { std::ffi::OsStr::new("") });
+            std::env::set_var("CHAT_HEAD", if name == "header-crowded" { "feature/1972-round-the-discount-once-per-order" } else { "" });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);
             std::env::set_var("CHAT_ANSWERS", &answers);
@@ -2331,6 +2342,8 @@ esac"##,
             &[1000.0, 640.0]
         } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "terminal-usage", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
+        } else if name == "header-crowded" {
+            &[1100.0, 1000.0, 900.0, 640.0]
         } else if name == "live-button-idle" {
             // Put away with the close button, which a narrow page has none of: 640 is the render of live-button-open.
             &[1000.0]
@@ -2705,7 +2718,7 @@ esac"##,
         std::fs::create_dir_all(&answers).unwrap();
         // SAFETY: the pages of the scenes before are closed, so nothing reads these while they change.
         unsafe {
-            for empty in ["CHAT_DRIP", "CHAT_ISSUES", "CHAT_BRANCHES", "CHAT_EXIT", "CHAT_STDERR"] {
+            for empty in ["CHAT_DRIP", "CHAT_ISSUES", "CHAT_BRANCHES", "CHAT_HEAD", "CHAT_EXIT", "CHAT_STDERR"] {
                 std::env::set_var(empty, "");
             }
             std::env::set_var("CHAT_FIXTURE", &fixture);

@@ -281,9 +281,67 @@ pub fn live_in_side(c: &Chat) -> usize {
 /// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it keeps to icons and counts.
 pub(crate) const HEAD_FULL: u32 = 900;
 
-/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `HEAD_FULL`.
+/// Whether the header keeps to icons, with no version and no account name: in a page narrower than `head_full`.
 fn header_tight(c: &Chat) -> bool {
     c.narrow == Some(true) || c.pane_narrow == Some(true)
+}
+
+/// Room the header keeps for the status dot and the title with its folder, and for Wings' "Open in" at the row's end.
+const TITLE_ROOM: f64 = 330.0;
+
+/// How wide the page is at least for the header with every word spelled out: `HEAD_FULL`, or more when its buttons need
+/// it. Going by the page alone, a header with a long branch, a plugin's status line and the usage numbers kept its words
+/// at 1,100 points, and its buttons drew over each other.
+pub(crate) fn head_full(c: &Chat) -> u32 {
+    let (strip, switcher, ring) = (crate::pane::strip(c, false), crate::branch::header_button(c, false), crate::ring::trigger(c, false));
+    let actions = actions(c, false, strip, switcher, ring);
+    (wide(&wings_plugin::ui::tree_json(actions)) + TITLE_ROOM).max(f64::from(HEAD_FULL)).ceil() as u32
+}
+
+/// About how many points `node` takes in a row: its words at the header's small size, its icons, and the padding and gaps
+/// of the buttons and rows round them. An estimate, a little over rather than under, for `head_full`.
+fn wide(node: &serde_json::Value) -> f64 {
+    let props = &node["props"];
+    let children = node["children"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let sum: f64 = children.iter().map(wide).sum();
+    let between = |gap: f64| gap * children.len().saturating_sub(1) as f64;
+    match node["type"].as_str().unwrap_or_default() {
+        "#text" => node["text"].as_str().unwrap_or_default().chars().count() as f64 * 7.0,
+        "Svg" => props["size"].as_f64().unwrap_or(16.0),
+        "Dot" => 8.0,
+        // Only the trigger shows in the row; the rows open under it.
+        "Menu" => children.first().map_or(0.0, wide),
+        "Button" if props["size"] == "icon-sm" => 28.0,
+        "Button" => sum + between(4.0) + 18.0,
+        "Row" => sum + between(match props["gap"].as_str() { Some("xs") => 2.0, Some("s") => 4.0, Some("m") => 8.0, Some("l") => 12.0, _ => 0.0 }),
+        "Stack" => {
+            let most = children.iter().map(wide).fold(0.0, f64::max);
+            props["maxWidth"].as_f64().map_or(most, |max| most.min(max))
+        }
+        _ => sum,
+    }
+}
+
+/// The header's buttons, right of the title.
+fn actions(c: &Chat, tight: bool, strip: Option<Node>, switcher: Option<Node>, ring: Option<Node>) -> Node {
+    // A line between the strip and the ring and one before the menu, each only with something on both sides: with no ring
+    // two lines stood side by side.
+    let account = ring.is_some() || switcher.is_some();
+    let (between, before_menu) = (strip.is_some() && account, strip.is_some() || account);
+    row()
+        .prop("gap", "xs")
+        .prop("align", "center")
+        // Only a Claude Code update shows here; the version itself is a row of the menu.
+        .maybe(crate::claude_version::pill(true))
+        .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
+        .maybe(remote_button(c))
+        // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
+        .maybe(strip)
+        .maybe(between.then(hairline))
+        .maybe(switcher)
+        .maybe(ring)
+        .maybe(before_menu.then(hairline))
+        .child(more_menu(c))
 }
 
 fn header(c: &Chat) -> Node {
@@ -308,25 +366,7 @@ fn header(c: &Chat) -> Node {
     // The board's header: the status dot, the title with its place beside it, then the strip of panes, the account ring and the
     // "…" menu. The version, the view mode, search, Past sessions and New chat are rows of that menu (their shortcuts stay on the
     // rows); Remote Control shows only while it is on or turning on, as its state matters.
-    // A line between the strip and the ring and one before the menu, each only with something on both sides: with no ring
-    // two lines stood side by side.
-    let (strip, ring) = (crate::pane::strip(c, tight), crate::ring::trigger(c, tight));
-    let account = ring.is_some() || switcher.is_some();
-    let (between, before_menu) = (strip.is_some() && account, strip.is_some() || account);
-    let actions = row()
-        .prop("gap", "xs")
-        .prop("align", "center")
-        // Only a Claude Code update shows here; the version itself is a row of the menu.
-        .maybe(crate::claude_version::pill(true))
-        .maybe((!tight).then(|| crate::mods_view::status_chip(c)).flatten())
-        .maybe(remote_button(c))
-        // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.
-        .maybe(strip)
-        .maybe(between.then(hairline))
-        .maybe(switcher)
-        .maybe(ring)
-        .maybe(before_menu.then(hairline))
-        .child(more_menu(c));
+    let actions = actions(c, tight, crate::pane::strip(c, tight), switcher, crate::ring::trigger(c, tight));
     Node::new("Bar").prop("variant", "slim").child(row().prop("gap", "m").prop("align", "center").child(title).child(actions))
 }
 
