@@ -2,6 +2,21 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.188 · 2026-12-07
+
+- **Each project has a color**: it's given when you add the project, shown as a tile on its row and a mark on its agents' rows, and the current project's card takes it, so you can tell which one you're in.
+- **The Chat view lists every project's chats**, not only the chats of the project you're in.
+- **A plugin with no status shows its hover card** when you point at its chip in the sidebar, like Cyclops, with its actions.
+- **Pictures zoom and pan**: a plugin's picture can zoom by scroll, pinch, keys, buttons and a double-click, pan by dragging, and show a map of where you are. Zooming never redraws the page. Copy, Save and Open come with it. A dialog can fill the page.
+- **Diffs mark the words that changed**: a plugin's removed and added lines of one change get the same word marks as the sidebar's diff viewer.
+- **Claude chat 0.92.0**:
+  - **Picture viewer**: it opens full-window on the picture you click, with every picture in the chat in a strip, arrows, and ← and →. Zoom and pan need this Wings.
+  - **Changed words**: the Changes pane and edit cards mark the words that changed.
+  - **Changes**: the pane opens as wide as the page allows.
+  - **Header**: a crowded header turns the plugin status into an icon first, then the branch, then the other labels, so nothing overlaps.
+  - **Accounts**: the account list picks up a sign-in or sign-out each time you open it.
+  - **Cards keep their text inside**: an approval in a subagent, a refused command's Live card and a command's exit badge stay inside their cards.
+
 ## 0.2.187 · 2026-12-06
 
 - **Five more chat backgrounds**: Sunrise, a warm glow rising from below the composer. Low mist, smoke along the bottom only. Marble, thin veins like polished stone. Terraces, contour steps filled a shade deeper each. Ember pixels, Ember haze's glows in big dithered pixels. Muted text keeps 4.5:1 contrast on each, in Light and Dark.
