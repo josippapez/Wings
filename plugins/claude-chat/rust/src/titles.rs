@@ -120,32 +120,33 @@ impl Naming {
         Some(ask(SUGGEST, Request::SuggestTitle { about }))
     }
 
-    /// An answer to a rename or a suggestion: whether it was one. A name taken sets `title` (and holds it against the
-    /// one Claude Code makes up); a refusal is an error in the conversation.
-    pub fn answered(&mut self, id: &str, response: &Value, title: &mut Option<String>, titled: &mut bool, items: &mut Vec<Item>) -> bool {
+    /// An answer to a suggestion: whether it was one. A name taken fills the dialog's box; a refusal is an error there.
+    pub fn answered(&mut self, id: &str, response: &Value) -> bool {
+        if id != SUGGEST {
+            return false;
+        }
         let failed = response["subtype"] == "error";
         let why = || response["error"].as_str().or(response["response"]["error"].as_str()).unwrap_or("Claude Code didn't say why.").to_owned();
-        if id == SUGGEST {
-            self.suggesting = None;
-            match response["response"]["title"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
-                Some(name) if !failed => self.draft = name.to_owned(),
-                _ if failed => self.error = Some(format!("Couldn't suggest a name: {}", why())),
-                _ => self.error = Some("Claude Code had no name to suggest.".to_owned()),
-            }
-            return true;
+        self.suggesting = None;
+        match response["response"]["title"].as_str().map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) if !failed => self.draft = name.to_owned(),
+            _ if failed => self.error = Some(format!("Couldn't suggest a name: {}", why())),
+            _ => self.error = Some("Claude Code had no name to suggest.".to_owned()),
         }
-        let Some(n) = id.strip_prefix(RENAME).and_then(|n| n.parse::<u32>().ok()) else {
-            return false;
-        };
+        true
+    }
+
+    /// The answer to the rename request `n`: a name taken sets `title` (and holds it against the one Claude Code makes up);
+    /// a refusal, `failed` with why, is an error in the conversation.
+    pub fn renamed(&mut self, n: u32, failed: Option<String>, title: &mut Option<String>, titled: &mut bool, items: &mut Vec<Item>) {
         if let Some((_, name)) = self.renaming.take().filter(|(asked, _)| *asked == n) {
-            if failed {
-                items.push(Item::Error(format!("Couldn't rename the session: {}", why())));
+            if let Some(why) = failed {
+                items.push(Item::Error(format!("Couldn't rename the session: {why}")));
             } else {
                 *title = Some(name);
                 *titled = true;
             }
         }
-        true
     }
 }
 
@@ -193,8 +194,7 @@ mod tests {
         assert_eq!(sent["request"], json!({ "subtype": "rename_session", "title": "Fix the login", "source": "host", "session_id": "s1" }));
         assert!(!naming.open);
         let (mut title, mut titled, mut items) = (Some("Old name".to_owned()), false, Vec::new());
-        let ok = json!({ "subtype": "success", "request_id": "rename-session-3" });
-        assert!(naming.answered("rename-session-3", &ok, &mut title, &mut titled, &mut items));
+        naming.renamed(3, None, &mut title, &mut titled, &mut items);
         assert_eq!((title.as_deref(), titled, items.len()), (Some("Fix the login"), true, 0));
     }
 
@@ -209,11 +209,10 @@ mod tests {
         let line: Value = serde_json::from_str(&naming.rename(2, None).unwrap()).unwrap();
         assert!(line["request"].get("session_id").is_none());
         let (mut title, mut titled, mut items) = (Some("Old".to_owned()), false, Vec::new());
-        let refused = json!({ "subtype": "error", "request_id": "rename-session-2", "error": "rename_session is not supported in this context" });
-        assert!(naming.answered("rename-session-2", &refused, &mut title, &mut titled, &mut items));
+        naming.renamed(2, Some("rename_session is not supported in this context".into()), &mut title, &mut titled, &mut items);
         assert_eq!((title.as_deref(), titled), (Some("Old"), false));
         assert_eq!(items, [Item::Error("Couldn't rename the session: rename_session is not supported in this context".into())]);
-        assert!(!naming.answered("get-usage", &refused, &mut title, &mut titled, &mut items));
+        assert!(!naming.answered("get-usage", &json!({ "subtype": "error" })));
     }
 
     #[test]
@@ -225,15 +224,13 @@ mod tests {
         assert_eq!(line["request_id"], SUGGEST);
         assert_eq!(line["request"], json!({ "subtype": "generate_session_title", "description": "Fix the flaky login test" }));
         assert!(naming.suggesting.is_some() && naming.suggest("again").is_none(), "one ask at a time");
-        let (mut title, mut titled, mut items) = (None, false, Vec::new());
         let answer = json!({ "subtype": "success", "request_id": SUGGEST, "response": { "title": " Fix flaky login test " } });
-        assert!(naming.answered(SUGGEST, &answer, &mut title, &mut titled, &mut items));
-        assert_eq!((naming.draft.as_str(), naming.suggesting, title.clone()), ("Fix flaky login test", None, None));
+        assert!(naming.answered(SUGGEST, &answer));
+        assert_eq!((naming.draft.as_str(), naming.suggesting), ("Fix flaky login test", None));
         // No title is said in the dialog, not in the conversation.
         naming.suggest("x");
         let empty = json!({ "subtype": "success", "request_id": SUGGEST, "response": { "title": null } });
-        naming.answered(SUGGEST, &empty, &mut title, &mut titled, &mut items);
+        naming.answered(SUGGEST, &empty);
         assert_eq!(naming.error.as_deref(), Some("Claude Code had no name to suggest."));
-        assert!(items.is_empty());
     }
 }

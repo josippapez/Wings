@@ -1,0 +1,73 @@
+line 1
+  Started { id: Some("1fccd556-e115-4d47-9a08-f291a83a5457"), model: Some("claude-haiku-5-5"), mode: Some("default"), per_token: false, effort_rewrites_cache: None }
+line 2
+line 3
+  RequestSent { id: Some("msg_011ChABATLXvZdtuDDmaKZwR"), usage: Object {"cache_creation": Object {"ephemeral_1h_input_tokens": Number(22864), "ephemeral_5m_input_tokens": Number(0)}, "cache_creation_input_tokens": Number(22864), "cache_read_input_tokens": Number(19955), "inference_geo": String("global"), "input_tokens": Number(2), "output_tokens": Number(20), "service_tier": String("standard"), "speed": String("standard")} }
+line 4
+  BlockStarted(Tool("Bash"))
+line 5
+  ToolInput("")
+line 6
+  ToolInput("{\"command\": \"ls")
+line 7
+  ToolInput("\", \"description\": \"List")
+line 8
+  ToolInput(" files in current")
+line 9
+  ToolInput(" directory")
+line 10
+  ToolInput("\"}")
+line 11
+  Assistant { id: Some("msg_011ChABATLXvZdtuDDmaKZwR"), model: Some("claude-haiku-5-5"), usage: Null, at: Some(1794994979599.0) }
+  ToolStarted { id: "toolu_01PQFGJCuZRyDiWjCATE1ktf", name: "Bash", input: Object {"command": String("ls"), "description": String("List files in current directory")}, at: Some(1794994979599.0) }
+line 12
+  BlockStopped
+line 13
+  UsageUpdate(Object {"cache_creation_input_tokens": Number(22864), "cache_read_input_tokens": Number(19955), "input_tokens": Number(2), "iterations": Array [Object {"cache_creation": Object {"ephemeral_1h_input_tokens": Number(22864), "ephemeral_5m_input_tokens": Number(0)}, "cache_creation_input_tokens": Number(22864), "cache_read_input_tokens": Number(19955), "input_tokens": Number(2), "output_tokens": Number(74), "type": String("message")}], "output_tokens": Number(74), "output_tokens_details": Object {"thinking_tokens": Number(0)}})
+line 14
+line 15
+  Limits([])
+line 16
+  UserMessage { content: Array [Object {"content": String("err.txt\nout.jsonl\nprobe-file.txt"), "is_error": Bool(false), "tool_use_id": String("toolu_01PQFGJCuZRyDiWjCATE1ktf"), "type": String("tool_result")}], uuid: Some("68bee2ba-07c3-4c6d-9a66-0d2292543c58"), parent: None, line: Object {"message": Object {"content": Array [Object {"content": String("err.txt\nout.jsonl\nprobe-file.txt"), "is_error": Bool(false), "tool_use_id": String("toolu_01PQFGJCuZRyDiWjCATE1ktf"), "type": String("tool_result")}], "role": String("user")}, "parent_tool_use_id": Null, "session_id": String("1fccd556-e115-4d47-9a08-f291a83a5457"), "timestamp": String("2026-11-18T09:43:01.376Z"), "tool_result_meta": Array [Object {"id": String("toolu_01PQFGJCuZRyDiWjCATE1ktf"), "permission_decision": Object {"decision": String("accept"), "reason_type": String("subcommandResults"), "source": String("config")}}], "type": String("user"), "uuid": String("68bee2ba-07c3-4c6d-9a66-0d2292543c58")} }
+  ToolOutput { id: "toolu_01PQFGJCuZRyDiWjCATE1ktf", output: "err.txt\nout.jsonl\nprobe-file.txt", images: [], failed: false, at: Some(1794994981376.0) }
+line 17
+line 18
+  RequestSent { id: Some("msg_011ChABAidYE9VoxUV6NqBbL"), usage: Object {"cache_creation": Object {"ephemeral_1h_input_tokens": Number(3143), "ephemeral_5m_input_tokens": Number(0)}, "cache_creation_input_tokens": Number(3143), "cache_read_input_tokens": Number(42819), "inference_geo": String("global"), "input_tokens": Number(2), "output_tokens": Number(6), "service_tier": String("standard"), "speed": String("standard")} }
+line 19
+  BlockStarted(Thinking)
+line 20
+  Thinking { tokens: 50 }
+line 21
+line 22
+line 23
+  Thinking { tokens: 288 }
+line 24
+line 25
+  Assistant { id: Some("msg_011ChABAidYE9VoxUV6NqBbL"), model: Some("claude-haiku-5-5"), usage: Null, at: Some(1794994983181.0) }
+  Thought { text: "" }
+line 26
+  BlockStopped
+line 27
+  BlockStarted(Text)
+line 28
+  TextDelta("There are ")
+line 29
+  TextDelta("3 files:")
+line 30
+  TextDelta("\n\n- `err.txt`")
+line 31
+  TextDelta("\n- `out.json")
+line 32
+  TextDelta("l`\n- `probe-")
+line 33
+  TextDelta("file.txt`")
+line 34
+  Assistant { id: Some("msg_011ChABAidYE9VoxUV6NqBbL"), model: Some("claude-haiku-5-5"), usage: Null, at: Some(1794994983279.0) }
+  Said { text: "There are 3 files:\n\n- `err.txt`\n- `out.jsonl`\n- `probe-file.txt`", at: Some(1794994983279.0) }
+line 35
+  BlockStopped
+line 36
+  UsageUpdate(Object {"cache_creation_input_tokens": Number(3143), "cache_read_input_tokens": Number(42819), "input_tokens": Number(2), "iterations": Array [Object {"cache_creation": Object {"ephemeral_1h_input_tokens": Number(3143), "ephemeral_5m_input_tokens": Number(0)}, "cache_creation_input_tokens": Number(3143), "cache_read_input_tokens": Number(42819), "input_tokens": Number(2), "output_tokens": Number(204), "type": String("message")}], "output_tokens": Number(204), "output_tokens_details": Object {"thinking_tokens": Number(166)}})
+line 37
+line 38
+  TurnDone { failed: false, said: Some("There are 3 files:\n\n- `err.txt`\n- `out.jsonl`\n- `probe-file.txt`"), retryable: false, credential_ends: None, answered: [], usage: Null, cost_total: Some(0.00596854), took_ms: None }

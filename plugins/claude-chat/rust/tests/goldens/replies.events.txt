@@ -1,0 +1,27 @@
+line 1
+  Models([Model { value: "default", name: "Default", efforts: ["low", "high"], resolved: "claude-opus-5-5", fast: true, description: "Opus 5.5", overflow: false }, Model { value: "haiku", name: "Haiku", efforts: [], resolved: "claude-haiku-5-5", fast: false, description: "Fast", overflow: false }])
+  Commands([SlashCommand { name: "review", description: "Review a pull request", hint: "<pr>", aliases: [], plugin: false, builtin: false, terminal: false }])
+  Extension { id: "initialize", response: Object {"request_id": String("initialize"), "response": Object {"commands": Array [Object {"argumentHint": String("<pr>"), "description": String("Review a pull request"), "name": String("review")}], "current_permission_mode": String("default"), "models": Array [Object {"description": String("Opus 5.5"), "displayName": String("Default"), "resolvedModel": String("claude-opus-5-5"), "supportedEffortLevels": Array [String("low"), String("high")], "supportsFastMode": Bool(true), "value": String("default")}, Object {"description": String("Fast"), "displayName": String("Haiku"), "resolvedModel": String("claude-haiku-5-5"), "value": String("haiku")}]}, "subtype": String("success")} }
+line 2
+  Commands([SlashCommand { name: "toolbox:files", description: "Open files", hint: "", aliases: [], plugin: false, builtin: false, terminal: false }])
+  Extension { id: "plugins-reload", response: Object {"request_id": String("plugins-reload"), "response": Object {"commands": Array [Object {"description": String("Open files"), "name": String("toolbox:files")}]}, "subtype": String("success")} }
+line 3
+  LimitsRead([Window { label: "5h", used: 41.6, resets: Some(1795012199562.698) }, Window { label: "week", used: 13.0, resets: Some(1795363199562.716) }])
+line 4
+  ContextView(Ok(Some(ContextDetail { model: "claude-opus-5-5", used: 41000, most: 200000, categories: [] })))
+line 5
+  UsageView(Err("Claude Code is busy"))
+line 6
+  RevertCheck { uuid: "u1", check: Ok(Check { files: ["a.rs", "b.rs"], added: 4, removed: 1 }) }
+line 7
+  RevertCheck { uuid: "u2", check: Err("No checkpoint") }
+line 8
+  Reverted { what: Files, failed: Some("File changed"), target: None, prefill: None }
+line 9
+  Reverted { what: Conversation, failed: None, target: Some("u1"), prefill: Some("again") }
+line 10
+  Renamed { request: 1, failed: None }
+line 11
+  Renamed { request: 2, failed: Some("Not supported") }
+line 12
+  Extension { id: "settings", response: Object {"request_id": String("settings"), "response": Object {"applied": Object {"effort": String("high"), "model": String("claude-opus-5-5")}, "effective": Object {"effortLevel": String("high"), "model": String("opus")}}, "subtype": String("success")} }

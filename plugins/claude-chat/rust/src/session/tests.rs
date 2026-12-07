@@ -1113,6 +1113,26 @@ fn a_usage_answer_without_credits_or_a_scan_shows_neither_and_an_error_says_why(
 }
 
 #[test]
+fn answers_about_usage_and_a_restore_of_the_code_flag_what_the_chat_does_next() {
+    // Each tells the chat to report the plan's usage to Wings, failed or not; a restore of the code, to ask git again.
+    let refused = |id: &str| json!({ "type": "control_response", "response": { "subtype": "error", "request_id": id, "error": "no" } });
+    for line in [answered_with(USAGE, json!({})), answered_with(USAGE_VIEW, json!({})), refused(USAGE_VIEW)] {
+        let mut session = Session::default();
+        session.hear(&line);
+        assert!(session.usage_heard && !session.files_touched, "{line}");
+    }
+    for line in [answered_with(REWIND_FILES, json!({ "canRewind": true })), refused(REWIND_FILES)] {
+        let mut session = Session::default();
+        session.hear(&line);
+        assert!(session.files_touched && !session.usage_heard, "{line}");
+    }
+    let mut session = Session::default();
+    session.hear(&answered_with(CONTEXT_VIEW, json!({})));
+    session.hear(&answered_with(REWIND_CONVERSATION, json!({ "rewound": true })));
+    assert!(!session.usage_heard && !session.files_touched);
+}
+
+#[test]
 fn the_context_answer_becomes_its_categories_without_the_deferred_ones() {
     let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": CONTEXT_VIEW, "response": {
         "model": "claude-opus-5-5", "totalTokens": 41_000, "maxTokens": 200_000,

@@ -916,9 +916,9 @@ fn why(exit: &Value) -> String {
 
 /// One line Claude Code printed, from the start `run`. The tab keeps the session's id once Claude Code names it.
 pub(crate) fn hear(run: u32, line: &Value) {
-    let (named, alerts, ended, limit_changed) = with(|c| {
+    let (named, alerts, ended, limit_changed, usage_answer) = with(|c| {
         if c.run != run {
-            return (None, Vec::new(), false, false);
+            return (None, Vec::new(), false, false, false);
         }
         let before = c.session.id.clone();
         let was_working = c.session.working;
@@ -962,7 +962,8 @@ pub(crate) fn hear(run: u32, line: &Value) {
             }
         }
         let named = c.session.id.clone().filter(|id| Some(id) != before.as_ref());
-        (named, std::mem::take(&mut c.session.alerts), was_working && !c.session.working, limit_changed)
+        let usage_answer = std::mem::take(&mut c.session.usage_heard);
+        (named, std::mem::take(&mut c.session.alerts), was_working && !c.session.working, limit_changed, usage_answer)
     });
     if limit_changed {
         save_tab();
@@ -978,7 +979,6 @@ pub(crate) fn hear(run: u32, line: &Value) {
     crate::subagent_relay::heard(line);
     // Claude Code says how much of the plan is used with its replies: Wings keeps it for the sidebar and the plan limit's
     // note, and asks Anthropic less.
-    let usage_answer = line["type"] == "control_response" && matches!(line["response"]["request_id"].as_str(), Some(session::USAGE | session::USAGE_VIEW));
     if line["type"] == "rate_limit_event" || usage_answer {
         report_usage();
     }
@@ -1066,7 +1066,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
     }
     // Files change in a turn, as each edit, command or subagent ends, and when the code is rewound.
     let touched = with(|c| c.run == run && std::mem::take(&mut c.session.files_touched));
-    if touched || line["type"] == "result" || line["response"]["request_id"] == session::REWIND_FILES {
+    if touched || line["type"] == "result" {
         if let Some(cwd) = with(|c| (c.run == run).then(|| c.cwd.clone())) {
             load_git(run, cwd);
         }

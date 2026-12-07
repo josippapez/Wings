@@ -1,0 +1,55 @@
+(
+    (
+        [
+            Tool(
+                Tool {
+                    id: "toolu_01PQFGJCuZRyDiWjCATE1ktf",
+                    name: "Bash",
+                    summary: "ls",
+                    output: Some(
+                        (
+                            "err.txt\nout.jsonl\nprobe-file.txt",
+                            false,
+                        ),
+                    ),
+                    detail: Command(
+                        "ls",
+                    ),
+                    input: Input {
+                        whole: "",
+                        fields: [
+                            (
+                                "description",
+                                "List files in current directory",
+                            ),
+                        ],
+                    },
+                    images: [],
+                },
+            ),
+            Text(
+                "There are 3 files:\n\n- `err.txt`\n- `out.jsonl`\n- `probe-file.txt`",
+            ),
+        ],
+        None,
+        false,
+        Some(
+            "default",
+        ),
+        [],
+        [],
+    ),
+    (
+        [],
+        false,
+        None,
+        None,
+        None,
+        None,
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)

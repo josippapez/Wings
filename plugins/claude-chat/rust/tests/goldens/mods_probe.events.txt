@@ -1,0 +1,17 @@
+line 1
+line 2
+line 3
+line 4
+line 5
+line 6
+  Echo { uuid: "85559a10-a0e3-42ee-8636-819264f817a7", text: Some("Reply with the single word ok") }
+line 7
+  Assistant { id: Some("msg_011ChETw2LGj64SypDhFqpPh"), model: Some("claude-haiku-5-5"), usage: Object {"cache_creation": Object {"ephemeral_1h_input_tokens": Number(19925), "ephemeral_5m_input_tokens": Number(0)}, "cache_creation_input_tokens": Number(19925), "cache_read_input_tokens": Number(27588), "inference_geo": String("global"), "input_tokens": Number(2), "output_tokens": Number(4), "service_tier": String("standard"), "speed": String("standard")}, at: Some(1795190715186.0) }
+  Said { text: "ok", at: Some(1795190715186.0) }
+line 8
+line 9
+  Extension { id: "ui-render-placed:a81e9185-81e8-4552-8b15-3c2069971038-1", response: Object {"request_id": String("ui-render-placed:a81e9185-81e8-4552-8b15-3c2069971038-1"), "response": Object {"drawn_by": Array [String("wings-probe2")], "hooked": Bool(true), "props": Object {}, "rewritten": Bool(false), "tree": Object {"children": Array [Object {"children": Array [String("placed "), String("undefined")], "type": String("Text")}, Object {"press": Object {"handle": Number(44491901), "plugin": String("wings-probe2")}, "props": Object {"key": String("q"), "placeholder": String("type")}, "type": String("Input")}, Object {"children": Array [Object {"children": Array [String("Indexing"), String(" "), Object {"children": Array [String("40%")], "props": Object {"dimColor": Bool(true)}, "type": String("Text")}], "type": String("Text")}, Object {"children": Array [Object {"props": Object {"backgroundColor": String("suggestion"), "height": Number(0.3), "width": String("40%")}, "type": String("Box")}], "props": Object {"backgroundColor": String("userMessageBackground"), "height": Number(0.3), "width": String("100%")}, "type": String("Box")}], "props": Object {"flexDirection": String("column"), "width": String("100%")}, "type": String("Box")}, Object {"children": Array [String("Waiting"), String(" "), Object {"children": Array [String("Running…")], "props": Object {"dimColor": Bool(true)}, "type": String("Text")}], "type": String("Text")}, Object {"press": Object {"handle": Number(44491902), "plugin": String("wings-probe2")}, "props": Object {"key": String("md"), "text": String("see [docs](https://example.com/a) and [other](https://example.org/b)")}, "type": String("Markdown")}], "part": Object {"plugin": String("wings-probe2")}, "props": Object {"flexDirection": String("column")}, "type": String("Box")}}, "subtype": String("success")} }
+line 10
+  Extension { id: "ui-input-1", response: Object {"request_id": String("ui-input-1"), "response": Object {"element": String("q"), "handled": Bool(true), "value": String("abc")}, "subtype": String("success")} }
+line 11
+  Extension { id: "ui-press-1", response: Object {"request_id": String("ui-press-1"), "response": Object {"element": String("md"), "handled": Bool(true)}, "subtype": String("success")} }

@@ -1,0 +1,12 @@
+{"type":"control_response","response":{"subtype":"success","request_id":"initialize","response":{"models":[{"value":"default","displayName":"Default","description":"Opus 5.5","supportedEffortLevels":["low","high"],"resolvedModel":"claude-opus-5-5","supportsFastMode":true},{"value":"haiku","displayName":"Haiku","description":"Fast","resolvedModel":"claude-haiku-5-5"}],"commands":[{"name":"review","description":"Review a pull request","argumentHint":"<pr>"}],"current_permission_mode":"default"}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"plugins-reload","response":{"commands":[{"name":"toolbox:files","description":"Open files"}]}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"rate_limits":{"five_hour":{"utilization":41.6,"resets_at":"2026-11-18T14:29:59.562698+00:00"},"seven_day":{"utilization":13,"resets_at":"2026-11-22T15:59:59.562716+00:00"}}}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"context-view","response":{"totalTokens":41000,"maxTokens":200000,"model":"claude-opus-5-5","categories":[{"name":"Messages","tokens":30000}]}}}
+{"type":"control_response","response":{"subtype":"error","request_id":"usage-view","error":"Claude Code is busy"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"rewind-check-u1","response":{"canRewind":true,"filesChanged":["a.rs","b.rs"],"insertions":4,"deletions":1}}}
+{"type":"control_response","response":{"subtype":"error","request_id":"rewind-check-u2","error":"No checkpoint"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"rewind-files","response":{"canRewind":false,"error":"File changed"}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"rewind-conversation","response":{"rewound":true,"targetMessageUuid":"u1","prefillText":"again"}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"rename-session-1"}}
+{"type":"control_response","response":{"subtype":"error","request_id":"rename-session-2","error":"Not supported"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"settings","response":{"effective":{"model":"opus","effortLevel":"high"},"applied":{"model":"claude-opus-5-5","effort":"high"}}}}

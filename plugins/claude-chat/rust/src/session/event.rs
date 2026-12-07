@@ -4,17 +4,19 @@
 //!
 //! Where the chat reads Claude Code's own shape of something that has no neutral one yet, the event carries it as a
 //! field and says so: `usage` (the token counts of Claude's API), a tool call's `input`, the `line` of a user message
-//! (read for a tool result's structured data), and `Reply`, the answer to one of the chat's own requests.
+//! (read for a tool result's structured data), and `Extension`, the answer to a request only Claude Code has.
 
 use std::borrow::Cow;
 
 use serde_json::Value;
 
+use super::{Check, Model, SlashCommand};
 use crate::{
     dialogs::{AutoFallback, Consent},
     elicitation::Elicitation,
     refusal::Refusal,
     spend::AgentProgress,
+    usage::{ContextDetail, Usage},
 };
 
 /// A limit's window: its label (`5h`, `week`), the percent used, and when it resets (milliseconds).
@@ -55,6 +57,13 @@ pub enum Block {
     /// A tool call, by name.
     Tool(String),
     Other,
+}
+
+/// What a rewind restores.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Revert {
+    Files,
+    Conversation,
 }
 
 #[derive(Debug)]
@@ -102,9 +111,28 @@ pub enum Event<'a> {
         cost_total: Option<f64>,
         took_ms: Option<f64>,
     },
-    /// The reply to one of the chat's own requests (`Command`s that ask something): Claude Code's `control_response`,
-    /// whole, which each of the chat's parts reads for the request it made.
-    Reply(&'a Value),
+    /// `models`: the models the agent offers.
+    Models(Vec<Model>),
+    /// `commands`: the slash commands the agent has, whole.
+    Commands(Vec<SlashCommand>),
+    /// The answer to the request for usage: how much of the plan's windows is used, which may be none.
+    LimitsRead(Vec<Window>),
+    /// The answer to the Usage dialog's request: what it shows (none when the answer had no usage in it) and the windows,
+    /// or what the agent said when it failed.
+    UsageView(Result<(Option<Usage>, Vec<Window>), String>),
+    /// The answer to the Context dialog's request: what it shows (none when the answer had no context in it), or what the
+    /// agent said when it failed.
+    ContextView(Result<Option<ContextDetail>, String>),
+    /// What restoring the code before your message `uuid` would change, from the dry run, or why it can't.
+    RevertCheck { uuid: String, check: Result<Check, String> },
+    /// The rewind dialog's request to restore `what` came back: `failed` with why, or it worked. `target` is the message
+    /// the conversation was cut before and `prefill` its text to send again, when the agent says.
+    Reverted { what: Revert, failed: Option<String>, target: Option<String>, prefill: Option<String> },
+    /// The agent took or refused (`failed`, with why) the name asked for by the rename request `request`.
+    Renamed { request: u32, failed: Option<String> },
+    /// The answer to a request only Claude Code has, which the parts of the chat that made it read for themselves: its
+    /// `control_response`, whole.
+    Extension { id: String, response: &'a Value },
     /// A block of a message starts to arrive.
     BlockStarted(Block),
     /// The block that was arriving is complete.

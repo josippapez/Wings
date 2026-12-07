@@ -1,0 +1,4 @@
+line 1
+  Failure("/boom failed: Shell command failed for pattern \"!`false`\":")
+line 2
+  Echo { uuid: "cf8990f0-4fd0-423f-832e-5ec0f300d8f5", text: Some("<command-name>/boom</command-name>\n            <command-message>boom</command-message>\n            <command-args>now</command-args>") }

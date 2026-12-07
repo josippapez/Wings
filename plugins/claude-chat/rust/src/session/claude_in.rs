@@ -226,7 +226,50 @@ impl Session {
                 // turn can end with more than one result line.
                 self.asked_you = false;
             }
-            Event::Reply(response) => self.answered(response),
+            Event::Models(models) => self.models = models,
+            Event::Commands(commands) => self.commands = commands,
+            Event::LimitsRead(windows) => {
+                self.limits_answered = true;
+                self.usage_heard = true;
+                for Window { label, used, resets } in windows {
+                    self.set_limit(label, used, resets);
+                }
+            }
+            Event::UsageView(answer) => {
+                self.usage_heard = true;
+                match answer {
+                    Ok((usage, windows)) => {
+                        self.view_error = usage.is_none().then(|| "Claude Code's answer had no usage in it.".to_owned());
+                        self.usage_view = usage;
+                        // The panel beside the dialog shows the same fresh numbers.
+                        for Window { label, used, resets } in windows {
+                            self.set_limit(label, used, resets);
+                        }
+                    }
+                    Err(why) => self.view_error = Some(why),
+                }
+            }
+            Event::ContextView(Ok(detail)) => {
+                // The side panel's meter follows what the dialog says, so the two never disagree.
+                if let Some(detail) = &detail {
+                    self.context = Some((detail.used, detail.most));
+                }
+                self.view_error = detail.is_none().then(|| "Claude Code's answer had no context in it.".to_owned());
+                self.context_view = detail;
+            }
+            Event::ContextView(Err(why)) => self.view_error = Some(why),
+            Event::RevertCheck { uuid, check } => {
+                if let Some(rewind) = self.rewind.as_mut().filter(|rewind| rewind.uuid == uuid) {
+                    rewind.check = Some(check);
+                }
+            }
+            Event::Reverted { what, failed, target, prefill } => {
+                // The chat asks git again after a restore of the code, whether or not it went through.
+                self.files_touched |= what == Revert::Files;
+                self.reverted(what, failed, target, prefill);
+            }
+            Event::Renamed { request, failed } => self.naming.renamed(request, failed, &mut self.title, &mut self.titled, &mut self.items),
+            Event::Extension { id, response } => self.extension(&id, response),
             Event::BlockStarted(block) => {
                 self.status = None;
                 self.writing = match &block {
@@ -468,14 +511,9 @@ impl Session {
         self.push_done(Item::Report(Report { from, name, text, note, call }), at);
     }
 
-    /// Claude Code's answer to one of the chat's requests.
-    pub(super) fn answered(&mut self, response: &Value) {
+    /// Claude Code's answer to one of its own requests, which no neutral event stands for.
+    fn extension(&mut self, id: &str, response: &Value) {
         let answer = &response["response"];
-        let id = response["request_id"].as_str().unwrap_or_default();
-        // A reload brings the commands as they are now: a plugin's skills come and go with it.
-        if id == plugins::RELOAD && response["subtype"] == "success" {
-            self.commands = commands(&answer["commands"]);
-        }
         if let Some(refused) = crate::remote::answered(&mut self.remote, id, response) {
             self.items.extend(refused.map(Item::Notice));
             return;
@@ -483,7 +521,6 @@ impl Session {
         if self.plugins.answered(id, response)
             || self.ops.answered(id, response, &mut self.items)
             || crate::held::answered(self, id, response)
-            || self.answered_rewind(id, response)
             || self.edits.answered(id, response, &self.prompts, &mut self.items)
             || self.answered_task(id, response)
             || self.setup.answered(id, response)
@@ -491,47 +528,13 @@ impl Session {
             || self.plans.answered(id, response)
             || self.cmds.answered(id, response)
             || self.mods.answered(id, response)
-            || self.naming.answered(id, response, &mut self.title, &mut self.titled, &mut self.items)
+            || self.naming.answered(id, response)
         {
             return;
         }
-        if response["subtype"] == "error" && (id == USAGE_VIEW || id == CONTEXT_VIEW) {
-            self.view_error = Some(response["error"].as_str().unwrap_or("Claude Code didn't answer.").to_owned());
-            return;
-        }
         match id {
-            USAGE_VIEW => {
-                self.usage_view = Usage::parse(answer);
-                self.view_error = self.usage_view.is_none().then(|| "Claude Code's answer had no usage in it.".to_owned());
-                // The panel beside the dialog shows the same fresh numbers.
-                self.take_limits(&answer["rate_limits"]);
-            }
-            CONTEXT_VIEW => {
-                self.context_view = ContextDetail::parse(answer);
-                // The side panel's meter follows what the dialog says, so the two never disagree.
-                if let Some(detail) = &self.context_view {
-                    self.context = Some((detail.used, detail.most));
-                }
-                self.view_error = self.context_view.is_none().then(|| "Claude Code's answer had no context in it.".to_owned());
-            }
             INITIALIZE => {
-                let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
-                self.models = answer["models"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|model| Model {
-                        value: text(model, "value"),
-                        name: text(model, "displayName"),
-                        efforts: model["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
-                        resolved: text(model, "resolvedModel"),
-                        fast: model["supportsFastMode"] == true,
-                        description: text(model, "description"),
-                        overflow: model["overflow"] == true,
-                    })
-                    .collect();
                 self.options.initialized(answer);
-                self.commands = commands(&answer["commands"]);
                 self.mode = answer["current_permission_mode"].as_str().map(str::to_owned).or(self.mode.take());
             }
             // It is answered after `initialize` and the init line, which still say the mode Claude Code started in.
@@ -566,10 +569,6 @@ impl Session {
                     }
                     self.applied_effort = Some((model.to_owned(), effort));
                 }
-            }
-            USAGE => {
-                self.limits_answered = true;
-                self.take_limits(&answer["rate_limits"]);
             }
             _ => {}
         }
@@ -733,43 +732,32 @@ impl Session {
         }
     }
 
-    /// Claude Code's answer to the rewind dialog's requests. False for any other.
-    pub(super) fn answered_rewind(&mut self, id: &str, response: &Value) -> bool {
-        let answer = &response["response"];
-        let why = || answer["error"].as_str().or(response["error"].as_str()).unwrap_or("Claude Code didn't say why.").to_owned();
-        if let Some(uuid) = id.strip_prefix(REWIND_CHECK) {
-            if let Some(rewind) = self.rewind.as_mut().filter(|rewind| rewind.uuid == uuid) {
-                rewind.check = Some(match answer["canRewind"] == true {
-                    true => Ok(Check {
-                        files: answer["filesChanged"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
-                        added: answer["insertions"].as_u64().unwrap_or(0),
-                        removed: answer["deletions"].as_u64().unwrap_or(0),
-                    }),
-                    false => Err(why()),
-                });
-            }
-            return true;
-        }
-        let error = match id {
-            REWIND_FILES => (answer["canRewind"] != true).then(|| format!("Couldn't restore the code: {}", why())),
-            REWIND_CONVERSATION => (answer["rewound"] != true).then(|| format!("Couldn't restore the conversation: {}", why())),
-            _ => return false,
+    /// The conversation or the code was restored, or `failed` with why it could not be: the rewind dialog goes on to its
+    /// next request, or closes.
+    fn reverted(&mut self, what: Revert, failed: Option<String>, target: Option<String>, prefill: Option<String>) {
+        let id = match what {
+            Revert::Files => REWIND_FILES,
+            Revert::Conversation => REWIND_CONVERSATION,
         };
-        if id == REWIND_FILES && error.is_none() {
+        let error = failed.map(|why| match what {
+            Revert::Files => format!("Couldn't restore the code: {why}"),
+            Revert::Conversation => format!("Couldn't restore the conversation: {why}"),
+        });
+        if what == Revert::Files && error.is_none() {
             if let Some(rewind) = &self.rewind {
                 self.edits.mark_undone(&self.prompts, &rewind.uuid);
             }
         }
-        if id == REWIND_CONVERSATION && error.is_none() {
+        if what == Revert::Conversation && error.is_none() {
             // Claude Code cut its conversation before the message, and gives its text back to send again.
-            let target = answer["targetMessageUuid"].as_str().or(self.rewind.as_ref().map(|rewind| rewind.uuid.as_str()));
+            let target = target.as_deref().or(self.rewind.as_ref().map(|rewind| rewind.uuid.as_str()));
             let prompt = target.and_then(|target| self.prompts.iter().find(|prompt| prompt.uuid == target)).cloned();
             if let Some(prompt) = prompt {
                 let said = match self.items.get(prompt.at) {
                     Some(Item::User(said) | Item::UserImages(said, _)) => said.clone(),
                     _ => String::new(),
                 };
-                self.restored = Some(answer["prefillText"].as_str().map_or(said, str::to_owned));
+                self.restored = Some(prefill.unwrap_or(said));
                 self.cut(prompt.at);
             }
         }
@@ -788,7 +776,6 @@ impl Session {
         if done {
             self.rewind = None;
         }
-        true
     }
 
     /// Claude Code's answer to a read or a stop of a background task. False for any other request.
@@ -930,7 +917,7 @@ fn message(line: &Value) -> Vec<Event<'_>> {
             }
             events
         }
-        "control_response" => vec![Event::Reply(&line["response"])],
+        "control_response" => reply(&line["response"]),
         "stream_event" => stream(&line["event"]),
         // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
         "assistant" if local_failure(line).is_some() => local_failure(line).map(Event::Failure).into_iter().collect(),
@@ -1052,4 +1039,78 @@ fn agent_progress(line: &Value) -> AgentProgress {
 #[cfg(test)]
 pub(crate) fn progress_of(line: &Value) -> Option<(String, AgentProgress)> {
     line["tool_use_id"].as_str().map(|call| (call.to_owned(), agent_progress(line)))
+}
+
+/// What Claude Code's answer to one of the chat's own requests says, by the request it answers: an event where the
+/// session format has a kind for it, else `Extension` for the parts that made the request.
+fn reply(response: &Value) -> Vec<Event<'_>> {
+    let answer = &response["response"];
+    let id = response["request_id"].as_str().unwrap_or_default();
+    let failed = response["subtype"] == "error";
+    let why = || answer["error"].as_str().or(response["error"].as_str()).unwrap_or("Claude Code didn't say why.").to_owned();
+    // The windows of a `get_usage` answer's `rate_limits` (percent used, ISO reset time). An answer can come without them:
+    // the limits shown stay.
+    let windows = |limits: &Value| {
+        LIMITS.iter().filter_map(|(label, key)| Some(Window { label, used: limits[*key]["utilization"].as_f64()?, resets: limits[*key]["resets_at"].as_str().and_then(parse_time) })).collect::<Vec<_>>()
+    };
+    // A dialog's answer, or what Claude Code said when it failed.
+    let view = || match failed {
+        true => Err(response["error"].as_str().unwrap_or("Claude Code didn't answer.").to_owned()),
+        false => Ok(answer),
+    };
+    let mut events = Vec::new();
+    match id {
+        INITIALIZE => {
+            let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+            events.push(Event::Models(
+                answer["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|model| Model {
+                        value: text(model, "value"),
+                        name: text(model, "displayName"),
+                        efforts: model["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                        resolved: text(model, "resolvedModel"),
+                        fast: model["supportsFastMode"] == true,
+                        description: text(model, "description"),
+                        overflow: model["overflow"] == true,
+                    })
+                    .collect(),
+            ));
+            events.push(Event::Commands(commands(&answer["commands"])));
+        }
+        // A reload brings the commands as they are now: a plugin's skills come and go with it.
+        plugins::RELOAD if response["subtype"] == "success" => events.push(Event::Commands(commands(&answer["commands"]))),
+        USAGE => return vec![Event::LimitsRead(windows(&answer["rate_limits"]))],
+        USAGE_VIEW => return vec![Event::UsageView(view().map(|answer| (Usage::parse(answer), windows(&answer["rate_limits"]))))],
+        CONTEXT_VIEW => return vec![Event::ContextView(view().map(ContextDetail::parse))],
+        REWIND_FILES => return vec![Event::Reverted { what: Revert::Files, failed: (answer["canRewind"] != true).then(why), target: None, prefill: None }],
+        REWIND_CONVERSATION => {
+            return vec![Event::Reverted {
+                what: Revert::Conversation,
+                failed: (answer["rewound"] != true).then(why),
+                target: answer["targetMessageUuid"].as_str().map(str::to_owned),
+                prefill: answer["prefillText"].as_str().map(str::to_owned),
+            }];
+        }
+        _ => {}
+    }
+    if let Some(uuid) = id.strip_prefix(REWIND_CHECK) {
+        let check = match answer["canRewind"] == true {
+            true => Ok(Check {
+                files: answer["filesChanged"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                added: answer["insertions"].as_u64().unwrap_or(0),
+                removed: answer["deletions"].as_u64().unwrap_or(0),
+            }),
+            false => Err(why()),
+        };
+        return vec![Event::RevertCheck { uuid: uuid.to_owned(), check }];
+    }
+    if let Some(request) = id.strip_prefix(crate::titles::RENAME).and_then(|n| n.parse::<u32>().ok()) {
+        let why = response["error"].as_str().or(answer["error"].as_str()).unwrap_or("Claude Code didn't say why.").to_owned();
+        return vec![Event::Renamed { request, failed: failed.then_some(why) }];
+    }
+    events.push(Event::Extension { id: id.to_owned(), response });
+    events
 }

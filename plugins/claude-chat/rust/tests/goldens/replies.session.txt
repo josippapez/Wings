@@ -1,0 +1,90 @@
+(
+    (
+        [
+            Error(
+                "Couldn't restore the code: File changed",
+            ),
+        ],
+        None,
+        false,
+        Some(
+            "default",
+        ),
+        [
+            Model {
+                value: "default",
+                name: "Default",
+                efforts: [
+                    "low",
+                    "high",
+                ],
+                resolved: "claude-opus-5-5",
+                fast: true,
+                description: "Opus 5.5",
+                overflow: false,
+            },
+            Model {
+                value: "haiku",
+                name: "Haiku",
+                efforts: [],
+                resolved: "claude-haiku-5-5",
+                fast: false,
+                description: "Fast",
+                overflow: false,
+            },
+        ],
+        [
+            SlashCommand {
+                name: "toolbox:files",
+                description: "Open files",
+                hint: "",
+                aliases: [],
+                plugin: false,
+                builtin: false,
+                terminal: false,
+            },
+        ],
+    ),
+    (
+        [
+            (
+                "5h",
+                42,
+                Some(
+                    1795012199562.698,
+                ),
+            ),
+            (
+                "week",
+                13,
+                Some(
+                    1795363199562.716,
+                ),
+            ),
+        ],
+        true,
+        Some(
+            (
+                41000,
+                200000,
+            ),
+        ),
+        None,
+        Some(
+            ContextDetail {
+                model: "claude-opus-5-5",
+                used: 41000,
+                most: 200000,
+                categories: [],
+            },
+        ),
+        Some(
+            "Claude Code is busy",
+        ),
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)

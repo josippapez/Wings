@@ -1,0 +1,9 @@
+line 1
+  Assistant { id: None, model: None, usage: Null, at: None }
+  ToolStarted { id: "toolu_01Img", name: "Read", input: Object {"file_path": String("/tmp/shot.png")}, at: None }
+line 2
+  UserMessage { content: Array [Object {"content": Array [Object {"source": Object {"data": String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGO4o6FBU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEUJhC7iQqksAAAAAElFTkSuQmCC"), "media_type": String("image/png"), "type": String("base64")}, "type": String("image")}], "tool_use_id": String("toolu_01Img"), "type": String("tool_result")}], uuid: Some("u1"), parent: None, line: Object {"message": Object {"content": Array [Object {"content": Array [Object {"source": Object {"data": String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGO4o6FBU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEUJhC7iQqksAAAAAElFTkSuQmCC"), "media_type": String("image/png"), "type": String("base64")}, "type": String("image")}], "tool_use_id": String("toolu_01Img"), "type": String("tool_result")}], "role": String("user")}, "parent_tool_use_id": Null, "session_id": String("s1"), "tool_use_result": Object {"file": Object {"base64": String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGO4o6FBU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEUJhC7iQqksAAAAAElFTkSuQmCC"), "dimensions": Object {"displayHeight": Number(24), "displayWidth": Number(32), "originalHeight": Number(24), "originalWidth": Number(32)}, "originalSize": Number(93), "type": String("image/png")}, "type": String("image")}, "type": String("user"), "uuid": String("u1")} }
+  ToolOutput { id: "toolu_01Img", output: "", images: ["p4136a2af2fe3e0b2"], failed: false, at: None }
+line 3
+  Assistant { id: None, model: None, usage: Null, at: None }
+  Said { text: "Red.", at: None }

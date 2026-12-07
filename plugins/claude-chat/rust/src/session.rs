@@ -702,8 +702,11 @@ pub struct Session {
     /// Wings can't set, so this is worked out from the turn's own lines (`settle`). A turn can start with no message of
     /// yours, when a background task ends, and a message sent while one runs starts the next at once.
     pub working: bool,
-    /// A call that can change files (an edit, a command, a subagent) ended since the chat last counted the changes.
+    /// A call that can change files (an edit, a command, a subagent) ended, or the code was restored, since the chat last
+    /// counted the changes.
     pub files_touched: bool,
+    /// Claude Code answered a request for the plan's usage since the chat last reported it to Wings.
+    pub usage_heard: bool,
     /// Between a turn's first `requesting` status and its `result`.
     turn_open: bool,
     /// The uuids of messages Claude Code has queued or started and not yet finished, from `command_lifecycle`.
@@ -1265,16 +1268,6 @@ pub fn summary(tool: &str, input: &Value) -> String {
 
 impl Session {
     /// Shows `used` percent of the limit `label`, the 5-hour one first.
-    /// The windows of a `get_usage` answer's `rate_limits` (percent used, ISO reset time). An answer can come without them:
-    /// the limits shown stay.
-    fn take_limits(&mut self, limits: &Value) {
-        for (label, key) in LIMITS {
-            if let Some(used) = limits[key]["utilization"].as_f64() {
-                self.set_limit(label, used, limits[key]["resets_at"].as_str().and_then(parse_time));
-            }
-        }
-    }
-
     fn set_limit(&mut self, label: &'static str, used: f64, resets: Option<f64>) {
         self.limits.retain(|(shown, ..)| *shown != label);
         self.limits.push((label, used.round() as u64, resets));
@@ -1607,7 +1600,9 @@ pub(crate) use command::{Command, Flag, Mcp, Request, Ui};
 use claude_out::uuid;
 #[cfg(test)]
 pub(crate) use claude_in::progress_of;
-use event::{Event, LiveTask, Permission, Window};
+use event::{Event, LiveTask, Permission, Revert, Window};
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod tests;

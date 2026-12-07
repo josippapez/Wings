@@ -1,0 +1,30 @@
+(
+    (
+        [
+            Notice(
+                "Mod wings-probe2 · Probe: probe ready",
+            ),
+            Text(
+                "ok",
+            ),
+        ],
+        None,
+        false,
+        None,
+        [],
+        [],
+    ),
+    (
+        [],
+        false,
+        None,
+        None,
+        None,
+        None,
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)

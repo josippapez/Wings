@@ -1,0 +1,27 @@
+(
+    (
+        [
+            Error(
+                "/boom failed: Shell command failed for pattern \"!`false`\":",
+            ),
+        ],
+        None,
+        false,
+        None,
+        [],
+        [],
+    ),
+    (
+        [],
+        false,
+        None,
+        None,
+        None,
+        None,
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)

@@ -1,0 +1,139 @@
+(
+    (
+        [],
+        None,
+        false,
+        None,
+        [],
+        [],
+    ),
+    (
+        [
+            (
+                "5h",
+                3,
+                Some(
+                    1795012199562.698,
+                ),
+            ),
+            (
+                "week",
+                13,
+                Some(
+                    1795363199562.716,
+                ),
+            ),
+        ],
+        false,
+        None,
+        Some(
+            Usage {
+                plan: Some(
+                    "max",
+                ),
+                windows: [
+                    Window {
+                        name: "Current session",
+                        used: 3,
+                        resets: "2026-11-18T14:29:59.562698+00:00",
+                    },
+                    Window {
+                        name: "Current week (all models)",
+                        used: 13,
+                        resets: "2026-11-22T15:59:59.562716+00:00",
+                    },
+                    Window {
+                        name: "Current week (Fable)",
+                        used: 0,
+                        resets: "2026-11-22T15:59:59.562880+00:00",
+                    },
+                ],
+                credits: Some(
+                    Credits {
+                        spent: 11.74,
+                        limit: Some(
+                            200.0,
+                        ),
+                        currency: "EUR",
+                        used: Some(
+                            6,
+                        ),
+                        on: true,
+                    },
+                ),
+                day: Some(
+                    Share {
+                        tips: [
+                            (
+                                70,
+                                "See what fills your context",
+                                "run /context",
+                            ),
+                            (
+                                37,
+                                "Review sessions active over many hours",
+                                "whole sessions with requests in 8 or more separate hours",
+                            ),
+                        ],
+                        skills: [
+                            (
+                                "release-notes",
+                                4,
+                            ),
+                        ],
+                        plugins: [
+                            (
+                                "toolbox",
+                                11,
+                            ),
+                        ],
+                        mcp_servers: [
+                            (
+                                "files",
+                                6,
+                            ),
+                        ],
+                        agents: [
+                            (
+                                "general-purpose",
+                                13,
+                            ),
+                        ],
+                    },
+                ),
+                week: Some(
+                    Share {
+                        tips: [],
+                        skills: [
+                            (
+                                "release-notes",
+                                7,
+                            ),
+                        ],
+                        plugins: [],
+                        mcp_servers: [],
+                        agents: [],
+                    },
+                ),
+                totals: Totals {
+                    cost: 1.2345,
+                    api_ms: 84200,
+                    wall_ms: 612000,
+                    added: 120,
+                    removed: 31,
+                    input: 1500,
+                    output: 10500,
+                    cache_read: 410000,
+                    cache_write: 57000,
+                },
+            },
+        ),
+        None,
+        None,
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)

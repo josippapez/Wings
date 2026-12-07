@@ -1,0 +1,50 @@
+(
+    (
+        [
+            Tool(
+                Tool {
+                    id: "toolu_01Img",
+                    name: "Read",
+                    summary: "/tmp/shot.png",
+                    output: Some(
+                        (
+                            "",
+                            false,
+                        ),
+                    ),
+                    detail: Read(
+                        None,
+                    ),
+                    input: Input {
+                        whole: "",
+                        fields: [],
+                    },
+                    images: [
+                        "p4136a2af2fe3e0b2",
+                    ],
+                },
+            ),
+            Text(
+                "Red.",
+            ),
+        ],
+        None,
+        false,
+        None,
+        [],
+        [],
+    ),
+    (
+        [],
+        false,
+        None,
+        None,
+        None,
+        None,
+    ),
+    (
+        [],
+        None,
+        None,
+    ),
+)
