@@ -181,11 +181,13 @@ pub(in crate::workspace) struct ProjectSnap {
     name: String,
     branch: Option<String>,
     child: bool,
+    /// Its tile's color (`project_color`).
+    color: u32,
 }
 
 impl ProjectSnap {
-    pub(in crate::workspace) fn new(name: &str, branch: Option<String>, child: bool) -> Self {
-        Self { name: name.to_owned(), branch, child }
+    pub(in crate::workspace) fn new(name: &str, branch: Option<String>, child: bool, color: u32) -> Self {
+        Self { name: name.to_owned(), branch, child, color }
     }
 }
 
@@ -285,7 +287,7 @@ impl Workspace {
         }
     }
 
-    /// A project that went: its icon, name and branch, as its row has them.
+    /// A project that went: its tile or icon, name and branch, as its row has them.
     pub(in crate::workspace) fn project_ghost(&self, snap: &ProjectSnap, cx: &mut Context<Self>) -> AnyElement {
         let scale = Scale::of(cx);
         div()
@@ -296,7 +298,11 @@ impl Workspace {
             .py(px(3.0))
             .pl(px(if snap.child { 24.0 } else { 8.0 }))
             .pr(px(32.0))
-            .child(super::view::project_icon(snap.child))
+            .child(if snap.child {
+                super::view::project_icon(true)
+            } else {
+                super::project_color::tile(&snap.name, snap.color, 18.0).into_any_element()
+            })
             .child(
                 div()
                     .flex()

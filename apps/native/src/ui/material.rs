@@ -161,6 +161,23 @@ fn raised_card_drop<E: Styled>(el: E, ground: Option<gpui::Rgba>, (y, blur, spre
     ])
 }
 
+/// The current project's card: `raised_card`'s drop with a fill and border lit in the project's `color` (0xRRGGBB),
+/// so the project you're in stands out from the others in the sidebar.
+pub fn project_card<E: Styled>(el: E, color: u32) -> E {
+    let tint = |alpha: f32| Hsla::from(rgb(color).alpha(alpha));
+    if light() {
+        return el.border_1().border_color(tint(0.75)).bg(tint(0.1)).shadow(vec![
+            shadow(1.0, 2.0, 0.0, ink(0.05), false),
+            shadow(6.0, 16.0, -8.0, ink(0.09), false),
+        ]);
+    }
+    el.border_1().border_color(tint(0.5)).bg(tint(0.1)).shadow(vec![
+        shadow(1.0, 0.0, 0.0, white(0.025), true),
+        shadow(1.0, 2.0, 0.0, black(0.14), false),
+        shadow(6.0, 16.0, -8.0, black(0.22), false),
+    ])
+}
+
 /// A row pointed at, or focused by the keyboard: the raised fill at half strength and its lit top edge, no drop, so a
 /// list of them stays quiet. The one place rows get their hover: for `.hover(...)`, `.focus_visible(...)`,
 /// `.group_hover(...)`.

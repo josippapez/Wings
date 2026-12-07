@@ -20,6 +20,7 @@ pub(super) use nav_rows::{Look, NAV_GAP, NAV_ROW, nav_row, nav_row_tipped, row_h
 pub(super) use text::{Scale, SidebarText, TEXT_SIZES, snap_text, text_size};
 mod text;
 mod order;
+pub(super) mod project_color;
 mod peek;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;

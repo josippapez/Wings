@@ -166,7 +166,7 @@ impl Workspace {
         drop(state);
         let clip = self.side.scroll.bounds();
         let top = span.top + f32::from(self.side.scroll.offset().y);
-        let card = crate::ui::material::raised_card(div().absolute(), Some(gpui::rgba(theme::glass())))
+        let card = crate::ui::material::project_card(div().absolute(), self.project_color(&self.config.project))
             .left(px(span.left) - clip.left())
             .top(px(top) - clip.top())
             .w(px(span.width))

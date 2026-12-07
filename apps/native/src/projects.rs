@@ -29,6 +29,8 @@ pub struct ProjectEntry {
     pub branch: Option<String>,
     /// When the project was added, in ms since the epoch.
     pub added: Option<u64>,
+    /// Its color in the list (`Space::color`); none for a worktree, or the folder the app was opened in before it is listed.
+    pub color: Option<u8>,
 }
 
 /// The native app's projects, shared by the sidebar and the plugins' host calls.
@@ -327,6 +329,7 @@ fn entry(space: &Space, child: bool) -> ProjectEntry {
         pinned: space.pinned,
         branch: branch(Path::new(&space.path)),
         added: space.added_at,
+        color: space.color,
     }
 }
 

@@ -161,6 +161,7 @@ mod tests {
             pinned,
             branch: None,
             added: Some(added),
+            color: None,
         }
     }
 

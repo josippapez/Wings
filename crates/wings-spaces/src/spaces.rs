@@ -41,6 +41,10 @@ pub struct Space {
     /// other one waits behind its tool search. Unset means the tools Wings and its plugins mark by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always_load: Option<Vec<String>>,
+    /// Which of the app's `COLORS` project colors marks this project, so you can tell it from the others at a glance.
+    /// Given when it is added, or when the list loads for a project from before; a worktree uses its project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -65,7 +69,30 @@ impl SpaceStore {
     /// Loads the projects you added. Wings keeps its own list; it never fills it from other apps' data.
     pub fn load(file: PathBuf) -> Self {
         let saved = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
-        Self { file: Some(file), spaces: saved.unwrap_or_default() }
+        let mut store = Self { file: Some(file), spaces: saved.unwrap_or_default() };
+        if store.give_colors() {
+            store.save();
+        }
+        store
+    }
+
+    /// Gives each project without a color the one fewest projects have, the first of those on a tie, in the list's
+    /// order, so the first `COLORS` projects all differ. Says whether it gave any.
+    fn give_colors(&mut self) -> bool {
+        let mut given = false;
+        for at in 0..self.spaces.len() {
+            if self.spaces[at].parent.is_some() || self.spaces[at].color.is_some() {
+                continue;
+            }
+            let mut used = [0usize; COLORS as usize];
+            for color in self.spaces.iter().filter(|s| s.parent.is_none()).filter_map(|s| s.color) {
+                used[usize::from(color % COLORS)] += 1;
+            }
+            let fewest = (0..COLORS).min_by_key(|&color| used[usize::from(color)]).unwrap_or(0);
+            self.spaces[at].color = Some(fewest);
+            given = true;
+        }
+        given
     }
 
     /// An empty list that is never written anywhere.
@@ -77,10 +104,10 @@ impl SpaceStore {
         if let Some(existing) = self.spaces.iter().find(|s| s.path == path) {
             return existing.clone();
         }
-        let space = new_space(path);
-        self.spaces.push(space.clone());
+        self.spaces.push(new_space(path));
+        self.give_colors();
         self.save();
-        space
+        self.spaces[self.spaces.len() - 1].clone()
     }
 
     /// Adds a worktree Wings made, shown under `parent`.
@@ -254,6 +281,9 @@ pub fn worktree_setup(spaces: &[Space], id: &str) -> Option<WorktreeSetup> {
     })
 }
 
+/// How many project colors the app has (`Space::color`).
+pub const COLORS: u8 = 8;
+
 pub fn new_space(path: &str) -> Space {
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
     // The path is unique per space, so it doubles as a stable id.
@@ -269,6 +299,7 @@ pub fn new_space(path: &str) -> Space {
         worktree_setup: None,
         claude_account: None,
         always_load: None,
+        color: None,
     }
 }
 
@@ -409,6 +440,27 @@ mod tests {
         store.set_pinned("/x/proj", true);
         let loaded = SpaceStore::load(file.clone());
         assert_eq!((loaded.spaces[0].added_at, loaded.spaces[0].pinned), (added.added_at, true));
+        let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn the_first_projects_each_get_their_own_color_and_old_lists_get_theirs_on_load() {
+        let mut store = SpaceStore::in_memory();
+        let colors: Vec<_> = (0..COLORS).map(|n| store.add(&format!("/x/p{n}")).color).collect();
+        assert_eq!(colors, (0..COLORS).map(Some).collect::<Vec<_>>());
+        // The ninth shares the first color; a worktree takes none of its own.
+        assert_eq!(store.add("/x/p8").color, Some(0));
+        assert_eq!(store.add_worktree("/x/p0-fix", "/x/p0").color, None);
+        // A removed project's color is the next one given.
+        store.remove("/x/p3");
+        assert_eq!(store.add("/x/new").color, Some(3));
+
+        let file = std::env::temp_dir().join(format!("wings-spaces-colors-{}.json", std::process::id()));
+        fs::write(&file, r#"[{"id":"/a","name":"a","path":"/a","color":2},{"id":"/b","name":"b","path":"/b"},{"id":"/c","name":"c","path":"/c"}]"#).unwrap();
+        let loaded = SpaceStore::load(file.clone());
+        assert_eq!(loaded.spaces.iter().map(|s| s.color).collect::<Vec<_>>(), [Some(2), Some(0), Some(1)]);
+        // Saved, so they stay put.
+        assert_eq!(SpaceStore::load(file.clone()).spaces[2].color, Some(1));
         let _ = fs::remove_file(&file);
     }
 

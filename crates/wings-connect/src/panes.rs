@@ -884,7 +884,7 @@ mod tests {
     }
 
     fn space(id: &str, name: &str, path: &str) -> Space {
-        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None }
+        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None }
     }
 
     fn row(id: &str, space_id: &str, cwd: &str) -> PaneRow {

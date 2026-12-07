@@ -265,7 +265,7 @@ impl Workspace {
         let snap = |index: usize| {
             let entry = &self.projects[index];
             let branch = self.side.git.status.get(&entry.path).and_then(|status| status.branch.clone()).or_else(|| entry.branch.clone());
-            (entry.path.clone(), ProjectSnap::new(&entry.name, branch, entry.child))
+            (entry.path.clone(), ProjectSnap::new(&entry.name, branch, entry.child, self.project_color(&entry.path)))
         };
         let plan = self.side.arrivals.projects.track(shown.iter().chain(&older).map(|&index| snap(index)).collect(), now);
         if plan.fresh {
@@ -471,20 +471,25 @@ impl Workspace {
         let unread = self.project_unread(&entry.path);
         let states = self.project_agents(&entry.path);
         let agents = states.len();
-        let glyph = match agents::roll_up(states) {
+        let rolled = agents::roll_up(states);
+        let dot = |state| ui::status_dot_slot(state, format!("project-{}", entry.path.display()));
+        // A project shows its colored tile, with its agents' state beside their count; a worktree shows that state in
+        // place of its branch icon.
+        let glyph = match rolled {
+            _ if !entry.child => {
+                super::project_color::tile(&entry.name, self.project_color(&entry.path), 18.0).into_any_element()
+            }
             Some(state) => div()
                 .size(px(16.0))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(ui::status_dot_slot(
-                    state,
-                    format!("project-{}", entry.path.display()),
-                ))
+                .child(dot(state))
                 .into_any_element(),
-            None => project_icon(entry.child),
+            None => project_icon(true),
         };
+        let beside_count = rolled.filter(|_| !entry.child).map(dot);
         let status = self.side.git.status.get(&entry.path);
         let branch = status
             .and_then(|status| status.branch.clone())
@@ -631,8 +636,12 @@ impl Workspace {
                             div()
                                 .when(agents > 0, |slot| {
                                     slot.px(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
                                         .text_size(scale.px(11.0))
                                         .text_color(rgb(theme::muted_foreground()))
+                                        .children(beside_count)
                                         .child(agents.to_string())
                                 })
                                 .when(agents == 0 && pinned, |slot| {

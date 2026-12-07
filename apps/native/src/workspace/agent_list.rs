@@ -171,6 +171,7 @@ impl Workspace {
         let unread = self.agent_unread(key, agent.state);
         let model = self.known_agent_model(agent.session_id.as_deref()).or_else(|| model_flag(&agent.args));
         let path = PathBuf::from(&agent.space_id);
+        let tint = matches!(at, At::Pane(_)).then(|| self.project_color(&path));
         let account = match at {
             At::Pane(pane) => self.agent_accounts.get(&pane).cloned(),
             At::Loose(_) => agent
@@ -233,6 +234,7 @@ impl Workspace {
                 name: name_text.into_any_element(),
                 meta: agent_metadata(scale, format!("agent-age-{id}"), model, since),
                 project: project.to_string(),
+                tint,
                 dot: crate::ui::status_dot_slot(agent.state, slot).into_any_element(),
                 status: status(agent),
                 // The account stays on the status line, so a long name keeps its own; a sidebar too narrow for it
@@ -289,6 +291,7 @@ impl Workspace {
         let scale = Scale::of(cx);
         let card = shape == Shape::Card;
         let project = self.tab_agent_project(&path);
+        let tint = Some(self.project_color(&path));
         let shown = self.shown.active == Active::Plugin(tab) && self.config.project == path;
         let blocked = state == AgentState::Blocked;
         let unread = self.agent_unread(AgentKey::Tab(tab), state);
@@ -327,6 +330,7 @@ impl Workspace {
                 name: name_text.into_any_element(),
                 meta: agent_metadata(scale, format!("tab-agent-age-{tab}"), model, self.tab_agent_since(tab)),
                 project: project.to_string(),
+                tint,
                 dot: crate::ui::status_dot_slot(state, format!("tab-agent-{tab}")).into_any_element(),
                 status,
                 account: None,
@@ -715,6 +719,8 @@ struct RowLines {
     /// Model and age, at the end of the name line.
     meta: Div,
     project: String,
+    /// The project's color (`project_color`), marked before its name; none for a one-off terminal's agent.
+    tint: Option<u32>,
     dot: AnyElement,
     status: String,
     /// The badge at the end of the status line, when there is room for it.
@@ -725,7 +731,7 @@ struct RowLines {
 
 /// The two or three lines beside the icon: name and metadata, project and state, and the summary.
 fn row_lines(parts: RowLines) -> Div {
-    let RowLines { scale, name, meta, project, dot, status, account, summary } = parts;
+    let RowLines { scale, name, meta, project, tint, dot, status, account, summary } = parts;
     div()
         .min_w_0()
         .flex_1()
@@ -741,6 +747,7 @@ fn row_lines(parts: RowLines) -> Div {
                 .text_size(scale.px(11.0))
                 .line_height(scale.px(16.0))
                 .text_color(rgb(theme::muted_foreground()))
+                .children(tint.map(|color| div().size(px(8.0)).flex_none().rounded(px(2.0)).bg(rgb(color))))
                 .child(div().min_w_0().truncate().child(project))
                 .child(dot)
                 .child(div().min_w_0().truncate().child(status))

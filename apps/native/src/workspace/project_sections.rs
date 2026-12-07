@@ -274,7 +274,7 @@ impl Workspace {
                         // Held off the card's right edge, as the rows are off its left, so a lit row doesn't touch it.
                         rows.push(div().pr(px(8.0)).child(self.project_sections(project, groups, cx)).into_any_element());
                     }
-                    // A raised card under the project's rows. While it slides from
+                    // A card under the project's rows, lit in its color. While it slides from
                     // the project shown before (`sidebar::highlight`), a view under the sidebar draws it.
                     let now = cx.background_executor().now();
                     let sliding = self.docked() && self.side.highlight.borrow().hides(now);
@@ -283,9 +283,9 @@ impl Workspace {
                         .rounded(px(theme::RADIUS))
                         .when(!sliding, |card| {
                             // A layer of its own, so the card's border doesn't move its rows by a point.
-                            card.child(ui::material::raised_card(
+                            card.child(ui::material::project_card(
                                 div().absolute().top_0().left_0().size_full().rounded(px(theme::RADIUS)),
-                                Some(gpui::rgba(theme::glass())),
+                                self.project_color(&self.config.project),
                             ))
                         })
                         .children(ui::spot(|| "current-project-card".into()))
