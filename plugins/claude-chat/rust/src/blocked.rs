@@ -121,15 +121,24 @@ pub fn allowed(text: &str) -> Option<(String, String)> {
 
 #[cfg(feature = "chat")]
 /// Your approval in the conversation: a check, what you allowed, and the command or address in a chip of its own, cut to
-/// one line with the whole in its hover.
+/// one line with the whole in its hover. A subagent's goes on a line under, as in the Live card: in the line, a long name
+/// ran it and the chip past the card's edge.
 pub fn allowed_row(what: &str, said: &str) -> Node {
+    let (what, agent) = match what.split_once(" in the subagent “") {
+        Some((what, agent)) => (what, Some(agent.trim_end_matches('”'))),
+        None => (what, None),
+    };
     let lead = text("✓").prop("tone", "success");
-    let line = muted(format!("You allowed {what}")).prop("size", "small");
+    let line = muted(format!("You allowed {what}")).prop("size", "small").prop("truncate", true).prop("shrink", "last").prop("title", format!("You allowed {what}"));
     let chip = (!said.is_empty()).then(|| {
         let first = said.lines().next().unwrap_or_default();
         crate::view::inset(text(first).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", said))
     });
-    row().prop("gap", "s").prop("align", "center").child(lead).child(line).maybe(chip)
+    let head = row().prop("gap", "s").prop("align", "center").child(lead).child(line).maybe(chip);
+    match agent {
+        Some(agent) => stack().prop("gap", "xs").child(head).child(muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.to_owned())),
+        None => head,
+    }
 }
 
 #[cfg(feature = "chat")]

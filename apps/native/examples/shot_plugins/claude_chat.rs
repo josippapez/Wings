@@ -1249,7 +1249,8 @@ esac"##,
     // each is drawn alone. The one that failed after them stays a line of its own.
     let notice_run = {
         let mut lines = vec![init.clone(), user("Run the checks for every package in the background.")];
-        let approval = |said: &str| user(&format!("Auto mode blocked this command in the subagent “Audit the discount code”:\n\n```\n{said}\n```\n\nI meant it and approve it: go ahead and retry it."));
+        // A long subagent name, which ran the line past the card's edge.
+        let approval = |said: &str| user(&format!("Auto mode blocked this command in the subagent “Audit the discount code rules on every checkout path and add the missing tests”:\n\n```\n{said}\n```\n\nI meant it and approve it: go ahead and retry it."));
         let names = ["lint", "types", "unit tests", "build web", "build api", "e2e", "bundle size", "docs", "migrations"];
         let task_of = |n: usize, name: &str| json!({ "task_id": format!("bg{n}"), "run_id": format!("run-{n}"), "task_type": "local_bash", "description": name });
         for (n, name) in names.iter().enumerate() {
