@@ -24,12 +24,30 @@ thread_local! {
 /// plugin's one store, so the id comes from the picture, as Wings names a transcript's: ids counted from 1 in each tab
 /// had a chat's first picture replace the first picture of every other chat.
 pub fn keep(data: &str) -> String {
+    let id = id(data);
+    if id != GONE {
+        PENDING.with(|pending| pending.borrow_mut().push((id.clone(), data.to_owned())));
+    }
+    id
+}
+
+/// The id `keep` gives the picture `data`, without keeping it.
+fn id(data: &str) -> String {
     if data.len() > MOST {
         return GONE.to_owned();
     }
-    let id = format!("p{:016x}", fnv(data.as_bytes()));
-    PENDING.with(|pending| pending.borrow_mut().push((id.clone(), data.to_owned())));
-    id
+    format!("p{:016x}", fnv(data.as_bytes()))
+}
+
+/// The id `of_block` gives the picture in an `image` content block, without keeping it: for what reads a block the session
+/// has already kept (`session/frames.rs`).
+pub fn id_of_block(block: &Value) -> Option<String> {
+    let source = &block["source"];
+    match source["type"].as_str()? {
+        "base64" => Some(source["data"].as_str().map_or_else(|| GONE.to_owned(), id)),
+        "registered" => source["id"].as_str().map(str::to_owned),
+        _ => Some(GONE.to_owned()),
+    }
 }
 
 /// The id of the picture in an `image` content block: its base64 is kept for Wings, and one a transcript read already

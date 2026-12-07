@@ -18,7 +18,7 @@ impl Session {
         let uuid = uuid(stamp, n);
         self.prompts.push(Prompt { at: self.items.len(), uuid: uuid.clone(), parent: None });
         let ids = self.keep_pictures(images);
-        self.items.push(sent_item(text.to_owned(), ids));
+        self.push_sent(&uuid, sent_item(text.to_owned(), ids), true);
         self.turn_open = true;
         self.working = true;
         self.suggestion = None;

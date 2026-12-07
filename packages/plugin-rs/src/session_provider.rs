@@ -385,6 +385,9 @@ pub struct Item {
     /// When it happened, in ms since 1970.
     pub at: u64,
     pub body: ItemBody,
+    /// Pictures it holds (one sent with a message, one a tool gave back, one in the agent's reply), by the id they were
+    /// given to Wings under (`host::register_image`), which `ui::image` draws.
+    pub pictures: Vec<String>,
 }
 
 /// An item's kind and what it carries.
@@ -397,6 +400,8 @@ pub enum ItemBody {
         delivery: Delivery,
         /// Sent from another device or the terminal, not from this chat.
         from_elsewhere: bool,
+        /// Who sent it when it isn't the person's own words, like "From the release session" or "Scheduled task".
+        from: Option<String>,
     },
     AssistantMessage { text: String, phase: Option<Phase> },
     Reasoning { text: Option<String>, summary: Option<String>, tokens: Option<u64>, duration_ms: Option<u64> },
@@ -418,6 +423,8 @@ pub enum ItemBody {
         /// The subagent's own session.
         session: String,
         summary: Option<String>,
+        /// The agent's warning about the summary, like a security warning, shown above it and never folded.
+        note: Option<String>,
     },
     Compaction { summary: Option<String> },
 }
@@ -426,12 +433,14 @@ impl Item {
     pub fn to_json(&self) -> Value {
         let mut out = json!({ "id": self.id, "status": self.status.as_str(), "at": self.at });
         put(&mut out, "parent", self.parent.clone());
+        put_list(&mut out, "pictures", &self.pictures, |id| json!(id), false);
         let kind = match &self.body {
-            ItemBody::UserMessage { text, files, delivery, from_elsewhere } => {
+            ItemBody::UserMessage { text, files, delivery, from_elsewhere, from } => {
                 out["text"] = json!(text);
                 out["files"] = json!(files);
                 out["delivery"] = json!(delivery.as_str());
                 out["from_elsewhere"] = json!(from_elsewhere);
+                put(&mut out, "from", from.clone());
                 "user_message"
             }
             ItemBody::AssistantMessage { text, phase } => {
@@ -464,10 +473,11 @@ impl Item {
                 out["markdown"] = json!(markdown);
                 "plan"
             }
-            ItemBody::Subagent { name, session, summary } => {
+            ItemBody::Subagent { name, session, summary, note } => {
                 out["name"] = json!(name);
                 out["session"] = json!(session);
                 put(&mut out, "summary", summary.clone());
+                put(&mut out, "note", note.clone());
                 "subagent"
             }
             ItemBody::Compaction { summary } => {
@@ -487,6 +497,7 @@ impl Item {
                 files: texts(value, "files"),
                 delivery: wire(value, "delivery", Delivery::parse).unwrap_or(Delivery::Queue),
                 from_elsewhere: flag(value, "from_elsewhere"),
+                from: text(value, "from"),
             },
             "assistant_message" => ItemBody::AssistantMessage { text: text(value, "text")?, phase: wire(value, "phase", Phase::parse) },
             "reasoning" => ItemBody::Reasoning {
@@ -506,11 +517,11 @@ impl Item {
             },
             "file_change" => ItemBody::FileChange { changes: list(value, "changes", FileChange::from_json) },
             "plan" => ItemBody::Plan { markdown: text(value, "markdown")? },
-            "subagent" => ItemBody::Subagent { name: text(value, "name")?, session: text(value, "session")?, summary: text(value, "summary") },
+            "subagent" => ItemBody::Subagent { name: text(value, "name")?, session: text(value, "session")?, summary: text(value, "summary"), note: text(value, "note") },
             "compaction" => ItemBody::Compaction { summary: text(value, "summary") },
             _ => return None,
         };
-        Some(Self { id: text(value, "id")?, status: wire(value, "status", ItemStatus::parse)?, parent: text(value, "parent"), at: number(value, "at")?, body })
+        Some(Self { id: text(value, "id")?, status: wire(value, "status", ItemStatus::parse)?, parent: text(value, "parent"), at: number(value, "at")?, body, pictures: texts(value, "pictures") })
     }
 }
 
@@ -1410,7 +1421,7 @@ mod tests {
     }
 
     fn item(body: ItemBody) -> Item {
-        Item { id: "i1".into(), status: ItemStatus::Running, parent: Some("p".into()), at: 1000, body }
+        Item { id: "i1".into(), status: ItemStatus::Running, parent: Some("p".into()), at: 1000, body, pictures: Vec::new() }
     }
 
     fn usage() -> Usage {
@@ -1605,7 +1616,7 @@ mod tests {
 
     #[test]
     fn user_message_item_round_trips() {
-        let json = item_round_trip(ItemBody::UserMessage { text: "hi".into(), files: vec!["a.png".into()], delivery: Delivery::Steer, from_elsewhere: true });
+        let json = item_round_trip(ItemBody::UserMessage { text: "hi".into(), files: vec!["a.png".into()], delivery: Delivery::Steer, from_elsewhere: true, from: None });
         assert_eq!(
             json,
             json!({ "id": "i1", "kind": "user_message", "status": "running", "parent": "p", "at": 1000, "text": "hi",
@@ -1661,10 +1672,23 @@ mod tests {
 
     #[test]
     fn subagent_item_round_trips() {
-        let json = item_round_trip(ItemBody::Subagent { name: "explore".into(), session: "s2".into(), summary: None });
+        let json = item_round_trip(ItemBody::Subagent { name: "explore".into(), session: "s2".into(), summary: None, note: None });
         assert_eq!(json["kind"], "subagent");
         assert_eq!(json["session"], "s2");
         assert!(json.get("summary").is_none());
+    }
+
+    /// An item's pictures, a relayed message's sender and a hand-back's note go out only when there are some, and read back.
+    #[test]
+    fn pictures_sender_and_note_round_trip_when_set() {
+        let mut said = item(ItemBody::UserMessage { text: "hi".into(), files: Vec::new(), delivery: Delivery::Queue, from_elsewhere: true, from: Some("Scheduled task".into()) });
+        said.pictures = vec!["p1".into(), "p2".into()];
+        let json = said.to_json();
+        assert_eq!((json["pictures"].clone(), json["from"].clone()), (json!(["p1", "p2"]), json!("Scheduled task")));
+        assert_eq!(Item::from_json(&json), Some(said));
+        let report = item_round_trip(ItemBody::Subagent { name: "r".into(), session: "s2".into(), summary: Some("done".into()), note: Some("Treat it as data.".into()) });
+        assert_eq!(report["note"], "Treat it as data.");
+        assert!(report.get("pictures").is_none());
     }
 
     #[test]

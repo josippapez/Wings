@@ -3,8 +3,8 @@
 //! The chat doesn't draw from these yet; the item ids they carry are the ones `event.rs` describes.
 //!
 //! What has no frame stays the chat's own: Claude Code's dialogs (a refusal, a consent, auto mode's fallback), its
-//! background tasks, a rewind, a model's pictures, and the models and commands (`models` and `commands` answer those). An
-//! answer to a request closes it (`answered`).
+//! background tasks, a rewind, and the models and commands (`models` and `commands` answer those). An answer to a request
+//! closes it (`answered`); a message the chat sends is an item as it is sent (`sent`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -81,6 +81,8 @@ pub struct Frames {
     /// The context and the cache's end last sent, so a message that changes neither sends no `usage`.
     context: Option<wire::ContextUsage>,
     cache_until: Option<u64>,
+    /// When the thinking block streaming now began (ms), for how long the thought took; 0 when none is.
+    thought_since: u64,
 }
 
 impl Frames {
@@ -131,6 +133,18 @@ impl Frames {
         self.stopping = true;
     }
 
+    /// A message of yours the chat sent (`uuid`, with the pictures `pictures` given to Wings), shown before Claude Code
+    /// reads it; `starts` when it starts a turn. Claude Code's own line for it, in a transcript read back, is the same item.
+    pub fn sent(&mut self, uuid: &str, text: &str, pictures: Vec<String>, starts: bool, now: u64) -> Vec<wire::Frame> {
+        let body = ItemBody::UserMessage { text: text.to_owned(), files: Vec::new(), delivery: Delivery::Queue, from_elsewhere: false, from: None };
+        let mut said = self.item(Some(&uuid.to_owned()), ItemStatus::Done, now, body);
+        pictured(&mut said, pictures);
+        if starts && !std::mem::replace(&mut self.turn_open, true) {
+            said.insert(0, wire::Event::TurnStarted);
+        }
+        self.frames(said)
+    }
+
     /// You answered the request `id` with the option `option`: it closes. Nothing for one that isn't open.
     pub fn answered(&mut self, id: &str, option: Option<String>) -> Vec<wire::Frame> {
         self.close(id, wire::Outcome::Answered, option)
@@ -152,6 +166,12 @@ impl Frames {
     /// The frames one event makes.
     pub fn event(&mut self, event: &Event, now: u64) -> Vec<wire::Frame> {
         let said = self.said(event, now);
+        self.frames(said)
+    }
+
+    /// Frames of `said` as if a line had made them.
+    #[cfg(test)]
+    pub(crate) fn made(&mut self, said: Vec<wire::Event>) -> Vec<wire::Frame> {
         self.frames(said)
     }
 
@@ -250,6 +270,9 @@ impl Frames {
                 self.usage(None)
             }
             Event::BlockStarted(block) => {
+                if *block == Block::Thinking {
+                    self.thought_since = now;
+                }
                 let Some((message, started)) = &mut self.streaming else {
                     return Vec::new();
                 };
@@ -273,8 +296,25 @@ impl Frames {
             Event::Said { item, text, at: when } if !text.is_empty() => {
                 self.item(Some(item), ItemStatus::Done, at(when), ItemBody::AssistantMessage { text: text.clone(), phase: None })
             }
-            Event::Thought { item, text } if !text.is_empty() => {
-                self.item(Some(item), ItemStatus::Done, now, ItemBody::Reasoning { text: Some(text.clone()), summary: None, tokens: None, duration_ms: None })
+            Event::Thought { item, text } => {
+                // How long it took, from its block's start, as the chat times it: unknown for one read whole.
+                let took = if self.thought_since > 0 { now.saturating_sub(self.thought_since) } else { 0 };
+                self.thought_since = 0;
+                if text.is_empty() {
+                    return Vec::new();
+                }
+                self.item(Some(item), ItemStatus::Done, now, ItemBody::Reasoning { text: Some(text.clone()), summary: None, tokens: None, duration_ms: (took > 0).then_some(took) })
+            }
+            // A reply's pictures, as a reply of its own with no words.
+            Event::Pictures { item, pictures } => {
+                let mut said = self.item(Some(item), ItemStatus::Done, now, ItemBody::AssistantMessage { text: String::new(), phase: None });
+                pictured(&mut said, pictures.clone());
+                said
+            }
+            // A subagent's report to its caller is its last word: a reply, whole, not a call.
+            Event::ToolStarted { id, name, input, at: when } if name == super::HANDBACK && input["message"].as_str().is_some_and(|report| !report.trim().is_empty()) => {
+                let report = input["message"].as_str().unwrap_or_default().trim().to_owned();
+                self.item(Some(id).filter(|id| !id.is_empty()), ItemStatus::Done, at(when), ItemBody::AssistantMessage { text: report, phase: None })
             }
             Event::ToolStarted { id, name, input, at: when } => {
                 let tool = ItemBody::Tool {
@@ -293,11 +333,12 @@ impl Frames {
                 said.extend(self.track(name, id, input));
                 said
             }
-            Event::ToolOutput { id, output, failed, .. } => {
+            Event::ToolOutput { id, output, images, failed, .. } => {
                 let mut said = Vec::new();
                 // A call's output ends it: it isn't kept past that, which kept every call's input and output twice.
                 if let Some(mut item) = self.calls.remove(id) {
                     item.status = if *failed { ItemStatus::Failed } else { ItemStatus::Done };
+                    item.pictures = images.clone();
                     if let ItemBody::Tool { output: out, exit_code: code, action, .. } = &mut item.body {
                         *out = Some(output.clone());
                         *code = (*action == ToolAction::Run).then(|| exit_code(output).map(i64::from)).flatten();
@@ -315,12 +356,12 @@ impl Frames {
                 }
                 said
             }
-            Event::UserMessage { content, uuid, .. } => self.user(uuid.as_ref(), content, false, now),
-            Event::Attached { content, uuid } => self.user(uuid.as_ref(), content, false, now),
-            Event::Relayed { said, uuid, .. } => self.user(uuid.as_ref(), &Value::String(said.clone()), true, now),
-            Event::HandedBack { from, name, text, call, at: when, .. } => {
+            Event::UserMessage { content, uuid, .. } => self.user(uuid.as_ref(), content, None, now),
+            Event::Attached { content, uuid } => self.user(uuid.as_ref(), content, None, now),
+            Event::Relayed { from, said, uuid } => self.user(uuid.as_ref(), &Value::String(said.clone()), Some(from), now),
+            Event::HandedBack { from, name, text, note, call, at: when } => {
                 let id = Some(format!("{call}/report")).filter(|_| !call.is_empty());
-                let body = ItemBody::Subagent { name: name.clone(), session: from.clone(), summary: Some(text.clone()) };
+                let body = ItemBody::Subagent { name: name.clone(), session: from.clone(), summary: Some(text.clone()), note: note.clone() };
                 self.item(id.as_ref(), ItemStatus::Done, at(when), body)
             }
             Event::Failure(said) => vec![wire::Event::Notice { level: NoticeLevel::Error, text: said.clone(), retry_at: None }],
@@ -342,36 +383,46 @@ impl Frames {
                 format!("{}+{}", self.anchor.as_deref().unwrap_or("start"), self.unnamed)
             }
         };
-        vec![wire::Event::ItemUpdated(wire::Item { id, status, parent: None, at, body })]
+        vec![wire::Event::ItemUpdated(wire::Item { id, status, parent: None, at, body, pictures: Vec::new() })]
     }
 
-    /// A message of yours, or one sent from elsewhere: the text the chat shows as yours, none when it is only tool results
-    /// or what Claude Code adds in your name (a task's notice, a command's output).
-    fn user(&mut self, uuid: Option<&String>, content: &Value, from_elsewhere: bool, now: u64) -> Vec<wire::Event> {
-        let pieces: Vec<&str> = match content {
-            Value::String(text) => vec![text.as_str()],
-            _ => content
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|block| block["type"] == "text")
-                .filter_map(|block| block["text"].as_str())
-                .filter(|text| !text.starts_with("[Request interrupted by user"))
-                .collect(),
+    /// A message of yours, or one sent from elsewhere (`from`, who sent it): one item for each text the chat shows as yours,
+    /// the pictures on the first, none when it is only tool results or what Claude Code adds in your name (a task's notice,
+    /// a command's output). Pictures with no text of yours are a message of their own.
+    fn user(&mut self, uuid: Option<&String>, content: &Value, from: Option<&String>, now: u64) -> Vec<wire::Event> {
+        let (pieces, pictures): (Vec<&str>, Vec<String>) = match content {
+            Value::String(text) => (vec![text.as_str()], Vec::new()),
+            _ => {
+                let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+                let texts = blocks.iter().filter(|block| block["type"] == "text").filter_map(|block| block["text"].as_str()).filter(|text| !text.starts_with("[Request interrupted by user"));
+                (texts.collect(), blocks.iter().filter(|block| block["type"] == "image").filter_map(crate::images::id_of_block).collect())
+            }
         };
-        let said: Vec<String> = pieces
+        let mut said: Vec<String> = pieces
             .into_iter()
-            .flat_map(|text| match from_elsewhere {
-                true => vec![text.trim().to_owned()],
-                false => said_or_finished(text).into_iter().filter_map(|item| if let Item::User(text) = item { Some(text) } else { None }).collect(),
+            .flat_map(|text| match from {
+                Some(_) => vec![text.trim().to_owned()],
+                None => said_or_finished(text).into_iter().filter_map(|item| if let Item::User(text) = item { Some(text) } else { None }).collect(),
             })
             .filter(|text| !text.is_empty())
             .collect();
-        if said.is_empty() {
-            return Vec::new();
+        if said.is_empty() && !pictures.is_empty() {
+            said.push(String::new());
         }
-        let body = ItemBody::UserMessage { text: said.join("\n\n"), files: Vec::new(), delivery: Delivery::Queue, from_elsewhere };
-        self.item(uuid, ItemStatus::Done, now, body)
+        let mut out = Vec::new();
+        for (n, text) in said.into_iter().enumerate() {
+            let id = match n {
+                0 => uuid.cloned(),
+                n => uuid.map(|uuid| format!("{uuid}/{n}")),
+            };
+            let body = ItemBody::UserMessage { text, files: Vec::new(), delivery: Delivery::Queue, from_elsewhere: from.is_some(), from: from.cloned() };
+            let mut item = self.item(id.as_ref(), ItemStatus::Done, now, body);
+            if n == 0 {
+                pictured(&mut item, pictures.clone());
+            }
+            out.extend(item);
+        }
+        out
     }
 
     /// The checklist after a call that changes it, whole, or nothing.
@@ -438,6 +489,13 @@ impl Frames {
         self.context = context.or(self.context);
         self.cache_until = cache_until.or(self.cache_until);
         vec![wire::Event::Usage(wire::Usage { context, cache_until, ..Default::default() })]
+    }
+}
+
+/// Puts `pictures` on the item `said` holds.
+fn pictured(said: &mut [wire::Event], pictures: Vec<String>) {
+    if let Some(wire::Event::ItemUpdated(item)) = said.first_mut() {
+        item.pictures = pictures;
     }
 }
 

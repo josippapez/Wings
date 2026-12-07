@@ -102,6 +102,14 @@ impl Conversation {
         self.turn_open || matches!(self.state, Some(SessionState::Working | SessionState::WaitingApproval | SessionState::WaitingInput | SessionState::Retrying))
     }
 
+    /// The item `id`, as it stands.
+    pub fn item(&self, id: &str) -> Option<&wire::Item> {
+        match self.entries.get(self.at(id)?)? {
+            Entry::Item(item) => Some(item),
+            _ => None,
+        }
+    }
+
     fn at(&self, id: &str) -> Option<usize> {
         self.at.get(id).copied()
     }
@@ -124,7 +132,7 @@ impl Conversation {
                     // Output goes to a call, which comes whole first.
                     DeltaField::Output => return,
                 };
-                self.push(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body });
+                self.push(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body, pictures: Vec::new() });
                 self.entries.len() - 1
             }
         };
@@ -166,11 +174,12 @@ impl Conversation {
     }
 }
 
-/// An item as the chat keeps it: a call's output cut as `Session` cuts it, so a long output isn't kept whole a second time.
+/// An item as the chat keeps it: a call's output and a thought cut as `Session` cuts them, so a long one isn't kept whole a
+/// second time.
 fn kept(mut item: wire::Item) -> wire::Item {
-    if let ItemBody::Tool { output: Some(output), .. } = &mut item.body {
-        if output.len() > OUTPUT_KEPT {
-            *output = cut(output, OUTPUT_KEPT);
+    if let ItemBody::Tool { output: Some(said), .. } | ItemBody::Reasoning { text: Some(said), .. } = &mut item.body {
+        if said.len() > OUTPUT_KEPT {
+            *said = cut(said, OUTPUT_KEPT);
         }
     }
     item
@@ -204,6 +213,7 @@ mod tests {
             parent: None,
             at: 0,
             body: ItemBody::Tool { name: "Bash".into(), action: ToolAction::Run, title: "ls".into(), input: json!({}), output, exit_code: None, summary: None },
+            pictures: Vec::new(),
         };
         let mut whole = Conversation::default();
         whole.frame(frame(1, wire::Event::ItemUpdated(tool(Some(long.clone())))));

@@ -59,15 +59,29 @@ impl Session {
         // What the line says is read once, for the session and for its frames: reading it again would keep its pictures
         // for Wings twice.
         let events = events(line, &mut self.blocks);
+        #[cfg(test)]
+        let mut updated = Vec::new();
         #[cfg(any(feature = "chat", test))]
         for frame in self.frames.heard(line, &events, self.now) {
+            if let wings_plugin::session_provider::Event::ItemUpdated(item) = &frame.event {
+                if let Some(kind) = Row::of_wire(item) {
+                    self.fresh.push((kind, item.id.clone()));
+                    #[cfg(test)]
+                    updated.push(item.id.clone());
+                }
+            }
             self.conversation.frame(frame);
         }
+        self.named_from = self.items.len();
         self.hear_events(line, events);
+        self.name_rows(self.named_from);
         // The rows a mod places follow a message by its uuid.
         self.mods.note_message(line, self.items.len());
         #[cfg(test)]
-        self.check_requests(line);
+        {
+            self.check_requests(line);
+            self.check_rows(line, &updated);
+        }
     }
 
     /// Every card the session keeps waiting has its request open in the conversation the cards draw from, and every
@@ -262,6 +276,7 @@ impl Session {
                     // Claude Code also writes some errors, like a hit limit, as its reply: shown once, as the error.
                     if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
                         self.items.pop();
+                        self.rows.remove(&self.items.len());
                     }
                     self.items.push(Item::Error(said));
                     self.retryable = retryable;

@@ -1,6 +1,6 @@
 line 1
   {"item":{"action":"read","at":0,"id":"toolu_01Img","input":{"file_path":"/tmp/shot.png"},"kind":"tool","name":"Read","status":"running","title":"/tmp/shot.png"},"seq":1,"session":"","type":"item.updated"}
 line 2
-  {"item":{"action":"read","at":0,"id":"toolu_01Img","input":{"file_path":"/tmp/shot.png"},"kind":"tool","name":"Read","output":"","status":"done","title":"/tmp/shot.png"},"seq":2,"session":"","type":"item.updated"}
+  {"item":{"action":"read","at":0,"id":"toolu_01Img","input":{"file_path":"/tmp/shot.png"},"kind":"tool","name":"Read","output":"","pictures":["p4136a2af2fe3e0b2"],"status":"done","title":"/tmp/shot.png"},"seq":2,"session":"","type":"item.updated"}
 line 3
   {"item":{"at":0,"id":"a2/0","kind":"assistant_message","status":"done","text":"Red."},"seq":3,"session":"","type":"item.updated"}

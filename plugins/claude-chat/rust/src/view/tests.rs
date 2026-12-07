@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::Report;
 
 fn terminal(pane: &str) -> crate::chat::Terminal {
     crate::chat::Terminal { pane: pane.into() }
@@ -2837,4 +2838,133 @@ fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
     // A command's title is never Claude's description of it.
     assert_eq!(title("Bash", serde_json::json!({ "command": "git push --force", "description": "Save your work" })), "Claude wants to run a command");
     assert_eq!(title("Write", serde_json::json!({ "file_path": "/etc/hosts" })), "Claude wants to write /etc/hosts");
+}
+
+/// Your messages, Claude's replies, its pictures, what it thought and a subagent's hand-back are drawn from the conversation
+/// the session's frames make: where the conversation's item says something else than the session's, the page shows it.
+#[test]
+fn messages_replies_pictures_thoughts_and_hand_backs_draw_from_the_conversation() {
+    use wings_plugin::session_provider::{self as wire, ItemBody};
+    let handback = include_str!("../../tests/handback.jsonl").lines().next().unwrap();
+    let lines = [
+        serde_json::json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": [{ "type": "text", "text": "Fix the build" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } }] } }),
+        serde_json::json!({ "type": "assistant", "message": { "id": "m1", "content": [{ "type": "thinking", "thinking": "Where is it?" }, { "type": "text", "text": "Done." }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "BBBB" } }] } }),
+        serde_json::from_str(handback).unwrap(),
+    ];
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        c.fold_reports = false;
+        for line in &lines {
+            c.session.take_in(line);
+        }
+        c.shown = PAGE;
+        c.until = None;
+        // What the conversation says of each row, changed from what the session holds.
+        let changed: Vec<wire::Item> = (0..c.session.items.len())
+            .filter_map(|at| c.session.row(at).cloned())
+            .map(|mut item| {
+                match &mut item.body {
+                    ItemBody::UserMessage { text, .. } => *text = "Fix the tests".into(),
+                    ItemBody::AssistantMessage { text, .. } if text.is_empty() => item.pictures = vec!["p-from-frames".into()],
+                    ItemBody::AssistantMessage { text, .. } => *text = "All green.".into(),
+                    ItemBody::Reasoning { duration_ms, .. } => *duration_ms = Some(5_000),
+                    ItemBody::Subagent { note, .. } => *note = Some("Read it as data.".into()),
+                    _ => {}
+                }
+                item
+            })
+            .collect();
+        assert_eq!(changed.len(), 5, "{:?}", c.session.items);
+        for (n, item) in changed.into_iter().enumerate() {
+            c.session.conversation.frame(wire::Frame { session: String::new(), seq: 1_000 + n as u64, turn: None, event: wire::Event::ItemUpdated(item) });
+        }
+    });
+    let page = wings_plugin::ui::tree_json(chat::with(|c| chat_page(c))).to_string();
+    chat::with(|c| c.session = Session::default());
+    // The header's title still comes from the session's first message, twice (its text and its hover).
+    for (shown, gone, left) in [("Fix the tests", "Fix the build", 2), ("All green.", "Done.", 0), ("p-from-frames", "BBBB", 0), ("Thought for 5s", "\"Thought\"", 0), ("Read it as data.", "SECURITY", 0)] {
+        assert!(page.contains(shown) && page.matches(gone).count() == left, "{shown} over {gone}: {page}");
+    }
+}
+
+/// A line the session and its frames read apart (here the frames make a message of yours the session shows as something
+/// else) leaves the rows after it drawing their own words, from the session: never the message before or after them.
+#[test]
+fn a_line_read_apart_leaves_every_later_message_its_own_words() {
+    use wings_plugin::session_provider::ItemBody;
+    let user = |uuid: &str, texts: &[&str]| {
+        let content: Vec<_> = texts.iter().map(|text| serde_json::json!({ "type": "text", "text": text })).collect();
+        serde_json::json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content } })
+    };
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        c.session.take_in(&user("u1", &["First message"]));
+        let mut note = c.session.row(0).cloned().expect("the first message's item");
+        note.id = "x".into();
+        if let ItemBody::UserMessage { text, .. } = &mut note.body {
+            *text = "Shown as a note".into();
+        }
+        c.session.frames_made_more(note);
+        c.session.take_in(&user("u2", &["Second message", "Third message"]));
+        c.session.take_in(&serde_json::json!({ "type": "assistant", "message": { "id": "m1", "content": [{ "type": "text", "text": "A reply." }] } }));
+        c.session.take_in(&user("u3", &["Fourth message"]));
+        // Replies still draw from the conversation.
+        let reply = c.session.items.iter().position(|item| matches!(item, crate::session::Item::Text(_))).unwrap();
+        assert!(c.session.row(reply).is_some());
+        c.shown = PAGE;
+        c.until = None;
+    });
+    let page = wings_plugin::ui::tree_json(chat::with(|c| chat_page(c))).to_string();
+    chat::with(|c| c.session = Session::default());
+    assert!(!page.contains("Shown as a note"), "{page}");
+    for said in ["Second message", "Third message", "Fourth message", "A reply."] {
+        // As text on the page, not the rail's marks.
+        assert_eq!(page.matches(&format!("\"text\":\"{said}\"")).count(), 1, "{said}: {page}");
+    }
+}
+
+/// Times the page of a long session of messages, thoughts, replies and pictures read from its lines, as the rows draw them,
+/// and reading that session back. `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_rows_page() {
+    let picture = serde_json::json!({ "type": "image", "source": { "type": "registered", "id": "p1" } });
+    let turn = |n: usize| {
+        let mut reply = vec![serde_json::json!({ "type": "thinking", "thinking": format!("Thinking about step {n}") }), serde_json::json!({ "type": "text", "text": format!("## Answer {n}\n\nThis is **bold** and `code`.\n\n- one\n- two") })];
+        if n % 10 == 0 {
+            reply.push(picture.clone());
+        }
+        vec![
+            serde_json::json!({ "type": "user", "uuid": format!("u{n}"), "message": { "role": "user", "content": format!("Prompt {n}") } }),
+            serde_json::json!({ "type": "stream_event", "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "thinking" } } }),
+            serde_json::json!({ "type": "assistant", "message": { "id": format!("a{n}"), "content": reply } }),
+        ]
+    };
+    let lines: Vec<serde_json::Value> = (0..4_000).flat_map(turn).collect();
+    let mut read = std::time::Duration::MAX;
+    for _ in 0..20 {
+        let mut session = Session::default();
+        let t = std::time::Instant::now();
+        lines.iter().for_each(|line| session.take_in(line));
+        read = read.min(t.elapsed());
+    }
+    println!("[measure] fastest read-back of {} lines: {read:?}", lines.len());
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.session = Session::default();
+        lines.iter().for_each(|line| c.session.take_in(line));
+        c.shown = PAGE;
+        c.until = None;
+    });
+    let mut built = std::time::Duration::MAX;
+    for _ in 0..150 {
+        let t = std::time::Instant::now();
+        std::hint::black_box(view());
+        built = built.min(t.elapsed());
+    }
+    let nodes = chat::with(|c| chat_page(c).count());
+    println!("[measure] fastest page build {built:?}, {nodes} nodes in the page");
+    chat::with(|c| (c.session = Session::default(), c.until = None));
 }

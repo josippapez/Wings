@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Report, Session, Task, Tool, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Session, Task, Tool, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -721,9 +721,9 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
 pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option<Node> {
     let items = &c.session.items;
     let parts: Vec<RunPart> = (start..end)
-        .filter_map(|at| match &items[at] {
-            Item::Tool(tool) => Some(RunPart::Call(tool)),
-            Item::Thought(said, ms) => Some(RunPart::Thought(at, said, *ms)),
+        .filter_map(|at| match (&items[at], shown(at, &items[at], c)) {
+            (Item::Tool(tool), _) => Some(RunPart::Call(tool)),
+            (_, Some(Shown::Thought(said, ms))) => Some(RunPart::Thought(at, said, ms)),
             _ => None,
         })
         .collect();
@@ -751,7 +751,7 @@ pub(crate) fn window(c: &Chat, end: usize, from: usize) -> (Vec<Block>, bool) {
         if spent + size > budget {
             // The newest item always shows, as plain text when it is too big to lay out.
             if blocks.is_empty() {
-                blocks.push(Block { node: plain(start, &c.session.items[start]), edited: None, ..block });
+                blocks.push(Block { node: plain(start, &c.session.items[start], c), edited: None, ..block });
             }
             return (blocks, true);
         }
@@ -891,12 +891,49 @@ fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
 }
 
 /// An item too big to lay out, as one plain text.
-fn plain(at: usize, item: &Item) -> Node {
-    let said = match item {
-        Item::Text(said) | Item::User(said) | Item::UserImages(said, _) | Item::Error(said) => truncate(said, 20_000),
+fn plain(at: usize, item: &Item, c: &Chat) -> Node {
+    let said = match (shown(at, item, c), item) {
+        (Some(Shown::Reply(said) | Shown::Message { said, .. }), _) => truncate(said, 20_000),
+        (_, Item::Error(said)) => truncate(said, 20_000),
         _ => "This is too long to show here.".to_owned(),
     };
     text(said).key(at.to_string())
+}
+
+/// A message or a reply of the conversation as it is drawn: from the conversation's item for it, where the session has one
+/// (`Session::row`: every one the stream adds to a chat's own session), else from the session's item (a subagent's, whose
+/// lines make no frames yet, or one a test put in by hand).
+pub(crate) enum Shown<'a> {
+    /// A message of yours, its pictures, and whether it is one with pictures.
+    Message { said: &'a str, pictures: &'a [String], pictured: bool },
+    Reply(&'a str),
+    Pictures(&'a [String]),
+    Thought(&'a str, u64),
+    Report { from: &'a str, name: &'a str, text: &'a str, note: Option<&'a str> },
+}
+
+pub(crate) fn shown<'a>(at: usize, item: &'a Item, c: &'a Chat) -> Option<Shown<'a>> {
+    // Only for the session's own item at `at`: a message drawn as one that isn't in it (one on its way) has no row.
+    let own = c.session.items.get(at).is_some_and(|kept| std::ptr::eq(kept, item));
+    if let Some(row) = c.session.row(at).filter(|_| own) {
+        return Some(match &row.body {
+            wire::ItemBody::UserMessage { text, .. } => Shown::Message { said: text, pictures: &row.pictures, pictured: !row.pictures.is_empty() },
+            wire::ItemBody::AssistantMessage { text, .. } if text.is_empty() && !row.pictures.is_empty() => Shown::Pictures(&row.pictures),
+            wire::ItemBody::AssistantMessage { text, .. } => Shown::Reply(text),
+            wire::ItemBody::Reasoning { text, duration_ms, .. } => Shown::Thought(text.as_deref().unwrap_or_default(), duration_ms.unwrap_or(0)),
+            wire::ItemBody::Subagent { name, session, summary, note } => Shown::Report { from: session, name, text: summary.as_deref().unwrap_or_default(), note: note.as_deref() },
+            _ => return None,
+        });
+    }
+    Some(match item {
+        Item::User(said) => Shown::Message { said, pictures: &[], pictured: false },
+        Item::UserImages(said, pictures) => Shown::Message { said, pictures, pictured: true },
+        Item::Text(said) => Shown::Reply(said),
+        Item::Images(pictures) => Shown::Pictures(pictures),
+        Item::Thought(said, ms) => Shown::Thought(said, *ms),
+        Item::Report(report) => Shown::Report { from: &report.from, name: &report.name, text: &report.text, note: report.note.as_deref() },
+        _ => return None,
+    })
 }
 
 /// A message of yours longer than this many characters shows its start, with a button for the rest.
@@ -967,58 +1004,61 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
     // What a mod made of a message of yours or Claude's: its own tree in its place, or its words reworded.
     let (drawn, reworded) = if own { crate::mods_view::message(c, at, item) } else { (None, None) };
     let said_now = |said: &str| reworded.clone().unwrap_or_else(|| said.to_owned());
-    let node = match item {
-        Item::User(_) if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
-        Item::User(said) => {
+    let node = match (shown(at, item, c), item) {
+        (Some(Shown::Message { pictured: false, .. }), _) if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
+        (Some(Shown::Message { said, pictured: false, .. }), _) => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));
             bubble(card().prop("variant", "raised").child(message_text(at, &reworded.clone().unwrap_or_else(|| typed.to_owned()), c)).maybe(note), rewind())
         }
-        Item::UserImages(said, pictures) => {
+        (Some(Shown::Message { said, pictures, .. }), _) => {
             let card = card().prop("variant", "raised").maybe(thumbs(pictures, "Attached picture"));
             bubble(if said.is_empty() { card } else { card.child(message_text(at, said, c)) }, rewind())
         }
-        Item::Images(pictures) => thumbs(pictures, "Picture").unwrap_or_else(stack),
+        (Some(Shown::Pictures(pictures)), _) => thumbs(pictures, "Picture").unwrap_or_else(stack),
         // A subagent's replies sit in its own list, which the Copy buttons' indexes don't name.
-        Item::Text(_) if own && drawn.is_some() => drawn.unwrap_or_else(stack),
-        Item::Text(said) if own => crate::status_view::reply(at, &said_now(said), c),
+        (Some(Shown::Reply(_)), _) if own && drawn.is_some() => drawn.unwrap_or_else(stack),
+        (Some(Shown::Reply(said)), _) if own => crate::status_view::reply(at, &said_now(said), c),
         // Words that name something in Wings, like an issue key, open it there.
-        Item::Text(said) => crate::edits_view::prose(said, c),
-        Item::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
-        Item::Notice(said) => crate::blocked::notice(at, said, c),
-        Item::Allowed(what, said) => crate::blocked::allowed_row(what, said),
-        Item::Thought(said, ms) => thought(at, said, *ms, crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")))),
-        Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c)?,
-        Item::Error(said) => {
-            let line = crate::signin::error_line(said, at + 1 == c.session.items.len(), c);
-            match crate::retry::button(at, c) {
-                Some(retry) => stack().prop("gap", "s").child(line).child(retry),
-                None => line,
+        (Some(Shown::Reply(said)), _) => crate::edits_view::prose(said, c),
+        (Some(Shown::Thought(said, ms)), _) => thought(at, said, ms, crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")))),
+        (Some(Shown::Report { from, name, text, note }), _) => report_node(at, from, name, text, note, c),
+        (_, item) => match item {
+            Item::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
+            Item::Notice(said) => crate::blocked::notice(at, said, c),
+            Item::Allowed(what, said) => crate::blocked::allowed_row(what, said),
+            Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c)?,
+            Item::Error(said) => {
+                let line = crate::signin::error_line(said, at + 1 == c.session.items.len(), c);
+                match crate::retry::button(at, c) {
+                    Some(retry) => stack().prop("gap", "s").child(line).child(retry),
+                    None => line,
+                }
             }
-        }
-        Item::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
-        Item::Stopped => muted("Stopped"),
-        Item::Worked(ms, spend) => {
-            // The cost shows when an API key pays per token; on a subscription it is only in the hover.
-            let (said, hover) = crate::spend::worked(&took(*ms), spend, c.session.meter.per_token);
-            let line = muted(said).prop("size", "small");
-            let line = match hover {
-                Some(hover) => line.prop("title", hover),
-                None => line,
-            };
-            // Copy, Bookmark and the time are one footer row at the foot of the turn.
-            if own { crate::status_view::turn_footer(at, line, c) } else { line }
-        }
-        Item::Note(title, body) => note(at, title, body, crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&format!("note-{at}")))),
-        Item::Finished(done) => finished(at, done, c),
-        Item::Report(report) => report_node(at, report, c),
-        Item::Tool(tool) => match &tool.detail {
-            Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
-            Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
-            Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
-            _ => return None,
+            Item::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
+            Item::Stopped => muted("Stopped"),
+            Item::Worked(ms, spend) => {
+                // The cost shows when an API key pays per token; on a subscription it is only in the hover.
+                let (said, hover) = crate::spend::worked(&took(*ms), spend, c.session.meter.per_token);
+                let line = muted(said).prop("size", "small");
+                let line = match hover {
+                    Some(hover) => line.prop("title", hover),
+                    None => line,
+                };
+                // Copy, Bookmark and the time are one footer row at the foot of the turn.
+                if own { crate::status_view::turn_footer(at, line, c) } else { line }
+            }
+            Item::Note(title, body) => note(at, title, body, crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&format!("note-{at}")))),
+            Item::Finished(done) => finished(at, done, c),
+            Item::Tool(tool) => match &tool.detail {
+                Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+                Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
+                Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
+                _ => return None,
+            },
+            // Drawn above, as `shown` has them.
+            Item::User(_) | Item::UserImages(..) | Item::Text(_) | Item::Images(_) | Item::Thought(..) | Item::Report(_) | Item::Ask(_) => return None,
         },
-        Item::Ask(_) => return None,
     };
     Some(node.key(at.to_string()))
 }
@@ -1462,18 +1502,18 @@ fn finished(at: usize, done: &Finished, c: &Chat) -> Node {
 
 /// A subagent's report to this chat: who it is from with an Open button for its tab, Claude Code's warning above it when
 /// it flagged one (never folded), and the report as a reply, whole. With the setting on, it starts as its first line.
-fn report_node(at: usize, report: &Report, c: &Chat) -> Node {
-    let id = if report.from.is_empty() { String::new() } else { c.session.agents.call_of(&report.from).unwrap_or(report.from.as_str()).to_owned() };
+fn report_node(at: usize, from: &str, name: &str, said: &str, note: Option<&str>, c: &Chat) -> Node {
+    let id = if from.is_empty() { String::new() } else { c.session.agents.call_of(from).unwrap_or(from).to_owned() };
     let target = crate::subagents::target(&c.session, &id);
-    let who = target.map(|(_, title)| title).filter(|title| !title.is_empty()).or_else(|| Some(report.name.clone()).filter(|name| !name.is_empty())).unwrap_or_else(|| "a subagent".to_owned());
+    let who = target.map(|(_, title)| title).filter(|title| !title.is_empty()).or_else(|| Some(name.to_owned()).filter(|name| !name.is_empty())).unwrap_or_else(|| "a subagent".to_owned());
     let open = crate::subagent_relay::can_open(c, &id).then(|| button("Open", "outline", false, move || crate::tasks_view::open_subagent(&id)).prop("title", "Its transcript").prop("size", "sm"));
     let head = row().prop("gap", "s").prop("align", "center").child(text("↩").prop("tone", "muted")).child(text(format!("Report from {who}")).prop("weight", "medium").prop("size", "small")).maybe(open);
     let key = format!("report-{at}");
     let opened = prefs::is_open(!c.fold_reports, c.open_outputs.contains(&key));
-    let first = report.text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
-    let (summary, body) = if opened { ("Report".to_owned(), crate::status_view::reply(at, &report.text, c)) } else { (truncate(first, 160), stack()) };
+    let first = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
+    let (summary, body) = if opened { ("Report".to_owned(), crate::status_view::reply(at, said, c)) } else { (truncate(first, 160), stack()) };
     let fold = row().child(disclosure(summary, body).prop("open", opened).on("onOpenChange", move |_| chat::toggle_output(&key)));
-    stack().prop("gap", "xs").maybe(report.note.as_deref().map(|note| notice("warn", note))).child(head).child(fold)
+    stack().prop("gap", "xs").maybe(note.map(|note| notice("warn", note))).child(head).child(fold)
 }
 
 /// The card for a question of Claude's, as the conversation has the request open: a tool to allow, questions to answer,

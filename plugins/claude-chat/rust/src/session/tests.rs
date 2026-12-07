@@ -418,7 +418,7 @@ fn send_now_cancels_and_sends_again_to_be_read_at_once_in_one_write() {
 fn a_queued_message_moves_into_the_conversation_when_claude_echoes_it_and_only_once() {
     let mut session = Session::default();
     session.send("count to 400", &[], 1, 1);
-    session.queue("then say done", Vec::new(), 1, 1);
+    session.queue("then say done", Vec::new(), 1, 2);
     let uuid = session.queued[0].uuid.clone();
     // The echo of the first message, sent while Claude was idle, is on the page already.
     session.hear(&json!({ "type": "user", "isReplay": true, "uuid": "x", "message": { "role": "user", "content": "count to 400" } }));
@@ -934,7 +934,7 @@ fn a_session_read_back_is_named_as_claude_code_titled_it_and_your_own_title_wins
 fn messages_you_sent_while_claude_worked_come_back_from_the_transcript() {
     let mut session = Session::default();
     let queued = |prompt: Value, mode: &str, origin: Value| {
-        json!({ "type": "attachment", "uuid": "u", "attachment": { "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": origin } })
+        json!({ "type": "attachment", "uuid": format!("u-{prompt}"), "attachment": { "type": "queued_command", "prompt": prompt, "commandMode": mode, "origin": origin } })
     };
     session.hear(&queued(json!("ANd we are missing when the subagents finish"), "prompt", Value::Null));
     session.hear(&queued(json!("see this"), "prompt", json!({ "kind": "human" })));

@@ -35,17 +35,18 @@ An option is `{ id, label, effect, warning? }`, `effect` one of `allow_once`, `a
 ### Items
 
 Every item: `id`, `kind`, `status` (`pending` \| `running` \| `done` \| `failed` \| `stopped`), `parent?` (the item it
-belongs to, as a subagent's calls), `at` (ms).
+belongs to, as a subagent's calls), `at` (ms), `pictures[]?` (the ids of the pictures it holds, as given to Wings with
+`host::register_image`: one sent with a message, one a tool gave back, one in the agent's reply).
 
 | kind | fields |
 |---|---|
-| `user_message` | `text`, `files[]`, `delivery`, `from_elsewhere` (sent from another device or the terminal) |
-| `assistant_message` | `text`, `phase?` (`commentary` \| `answer`) |
+| `user_message` | `text`, `files[]`, `delivery`, `from_elsewhere` (sent from another device or the terminal), `from?` (who sent it when it isn't the person's own words, like "From the release session" or "Scheduled task"). Each text the person sent is an item of its own. |
+| `assistant_message` | `text`, `phase?` (`commentary` \| `answer`). Pictures in a reply with no words are one with an empty `text`. |
 | `reasoning` | `text?`, `summary?`, `tokens?`, `duration_ms?` |
 | `tool` | `name`, `action` (`read` \| `edit` \| `run` \| `search` \| `fetch` \| `web` \| `mcp` \| `other`), `title`, `input` (the provider's JSON), `output?`, `exit_code?`, `summary?` |
 | `file_change` | `changes[]`: `path`, `change` (`add` \| `edit` \| `delete` \| `rename`), `patch`, `added`, `removed` |
 | `plan` | `markdown` (a proposed plan; approving it is a `plan` request) |
-| `subagent` | `name`, `session` (its own session id), `summary?` |
+| `subagent` | `name`, `session` (its own session id), `summary?`, `note?` (the agent's warning about the summary, shown above it) |
 | `compaction` | `summary?` |
 
 ## Calls
