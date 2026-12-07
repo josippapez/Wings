@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.189 · 2026-12-07
+
+- **The open agent stands out in the sidebar**: its row takes its project's color, a light tint with an edge in that color, in Dark and Light, instead of a dark well on the dark sidebar.
+- **Pictures take the arrow keys as they open**: a zooming picture in a dialog has the keyboard at once and after each switch, with no click first.
+- **Rows that scroll sideways**: a plugin's row can stay on one line, scroll sideways and bring a chosen item into view.
+- **Claude chat 0.92.1**: the picture viewer switches with ← and → as soon as it opens, and its strip of pictures is one line that scrolls and keeps the current one in view, however many the chat holds. The Changes pane shows diffs side by side when that's your Diff layout setting, and its footer switches between Side by side and One column for all its files. Needs Wings 0.2.189.
+
 ## 0.2.188 · 2026-12-07
 
 - **Each project has a color**: it's given when you add the project, shown as a tile on its row and a mark on its agents' rows, and the current project's card takes it, so you can tell which one you're in.
