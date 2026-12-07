@@ -204,7 +204,7 @@ impl Workspace {
             _ => None,
         };
         let name_text = row_name(scale, name, unread, format!("agent-unread:{id}"));
-        let row = row_frame(("agent", id), label, card, focused, blocked)
+        let row = row_frame(("agent", id), label, card, focused.then(|| tint.unwrap_or_else(theme::info)), blocked)
             .relative()
             .children(crate::ui::spot(move || format!("agent-row:{id}")))
             .on_click(cx.listener(move |this, _, window, cx| match at {
@@ -304,7 +304,7 @@ impl Workspace {
         let (glyph, color) = glyph(AgentKind::Claude);
         let name_text = row_name(scale, agent.name, unread, format!("tab-agent-unread:{tab}"));
         let line2 = self.card_place(&project, Some(&path));
-        let row = row_frame(("tab-agent", tab), label, card, shown, blocked)
+        let row = row_frame(("tab-agent", tab), label, card, shown.then_some(self.project_color(&path)), blocked)
             .relative()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.switch_project(path.clone(), window, cx);
@@ -473,7 +473,8 @@ impl Workspace {
         };
         let resuming = phase == Phase::Resuming;
         let slim = shape == Shape::Card;
-        let row = row_frame_with(("agent", pane), format!("{name}, {project}, {status}"), if slim { 4.0 } else { 6.0 }, 0, slim, focused == Some(pane), false)
+        let here = (focused == Some(pane)).then(|| self.project_color(&path));
+        let row = row_frame_with(("agent", pane), format!("{name}, {project}, {status}"), if slim { 4.0 } else { 6.0 }, 0, here, false)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go_to_pane(path.clone(), pane, window, cx)
             }));
@@ -652,21 +653,17 @@ fn glyph(kind: AgentKind) -> (Icon, u32) {
     }
 }
 
-/// The row of the open tab: a raised card at the foot of the sidebar, a sunk well among a project card's rows.
-fn here<E: gpui::Styled>(row: E, card: bool) -> E {
-    if card { crate::ui::material::raised_card(row, Some(gpui::rgba(crate::theme::glass()))) } else { crate::ui::material::sunk(row) }
-}
-
 /// The button every sidebar row is: laid out, padded, in the open row's look or a hover, and in the blocked colour
-/// when the agent needs you. The caller adds what makes the row its own (clicks, spots).
+/// when the agent needs you. `here` is the open row's project color. The caller adds what makes the row its own
+/// (clicks, spots).
 fn row_frame(
     id: impl Into<gpui::ElementId>,
     label: String,
     card: bool,
-    here: bool,
+    here: Option<u32>,
     blocked: bool,
 ) -> gpui::Stateful<Div> {
-    row_frame_with(id, label, if card { 8.0 } else { 6.0 }, if card { HAIRLINE } else { 0 }, card, here, blocked)
+    row_frame_with(id, label, if card { 8.0 } else { 6.0 }, if card { HAIRLINE } else { 0 }, here, blocked)
 }
 
 /// `row_frame` with its padding and border given, for the slim row, which is tighter and has no hairline.
@@ -675,8 +672,7 @@ fn row_frame_with(
     label: String,
     py: f32,
     border: u32,
-    card: bool,
-    here_row: bool,
+    here: Option<u32>,
     blocked: bool,
 ) -> gpui::Stateful<Div> {
     div()
@@ -692,8 +688,8 @@ fn row_frame_with(
         .border_color(rgba(border))
         .rounded(px(theme::RADIUS))
         .cursor_pointer()
-        .when(here_row, |row| here(row, card))
-        .when(!here_row && !blocked, |row| row.hover(|style| crate::ui::material::hovered(style)))
+        .when_some(here, crate::ui::material::row_current)
+        .when(here.is_none() && !blocked, |row| row.hover(|style| crate::ui::material::hovered(style)))
         .when(blocked, |row| row.bg(rgba(blocked_row())).hover(|style| style.bg(rgba(blocked_row_hover()))))
 }
 
@@ -864,5 +860,33 @@ mod tests {
     #[test]
     fn a_pane_waiting_for_a_drive_names_it_as_one() {
         assert_eq!(super::Phase::Mounting("encrypted".into()).label(), "waiting for the drive “encrypted”");
+    }
+
+    /// The open agent's row was a sunk well, dark on the dark sidebar, and didn't read as chosen. It is lit in its
+    /// project's color: a fill lighter than the sidebar's ground and an edge in that color, in Dark and in Light.
+    #[test]
+    fn the_open_row_is_lit_in_its_projects_color() {
+        use crate::theme::{self, Theme};
+        use gpui::{Hsla, Styled, rgb};
+        let color = 0x8fb4ff;
+        let lightness = |c: gpui::Rgba| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        for which in [Theme::Wings, Theme::Light] {
+            theme::set(which, false);
+            let mut row = super::row_frame("row", "row".into(), false, Some(color), false);
+            let style = row.style();
+            let fill = style.background.as_ref().and_then(|fill| fill.color()?.as_solid()).expect("a solid fill");
+            let fill = gpui::Rgba::from(fill);
+            let ground = gpui::rgb(theme::glass() >> 8);
+            let laid = gpui::Rgba {
+                r: fill.r * fill.a + ground.r * (1.0 - fill.a),
+                g: fill.g * fill.a + ground.g * (1.0 - fill.a),
+                b: fill.b * fill.a + ground.b * (1.0 - fill.a),
+                a: 1.0,
+            };
+            assert!(lightness(laid) > lightness(ground), "{which:?}: the open row is darker than the sidebar: {laid:?} on {ground:?}");
+            let edge = style.border_color.expect("an edge");
+            assert!((edge.h - Hsla::from(rgb(color)).h).abs() < 0.01 && edge.a >= 0.5, "{which:?}: the edge isn't the project's color: {edge:?}");
+        }
+        theme::set(Theme::Wings, true);
     }
 }

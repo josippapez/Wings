@@ -178,6 +178,20 @@ pub fn project_card<E: Styled>(el: E, color: u32) -> E {
     ])
 }
 
+/// The sidebar row of the agent or chat that is open: a fill and edge in `color` (its project's, 0xRRGGBB), so it reads
+/// as chosen on the sidebar's ground, where the sunk well it had was dark on dark. The fill is light enough that muted
+/// text keeps 4.5:1 on it for every project color in every theme; `hovered` stays neutral, so the two never look alike.
+pub fn row_current<E: Styled>(el: E, color: u32) -> E {
+    if light() {
+        return el
+            .border_color(Hsla::from(rgb(color)))
+            .bg(over((color, 0.10), (0xffffff, 1.0)))
+            .shadow(vec![shadow(1.0, 1.0, 0.0, ink(0.05), false), shadow(1.0, 3.0, 0.0, ink(0.08), false)]);
+    }
+    let tint = |alpha: f32| Hsla::from(rgb(color).alpha(alpha));
+    el.border_color(tint(0.8)).bg(tint(0.12)).shadow(vec![shadow(1.0, 0.0, 0.0, white(LIP), true)])
+}
+
 /// A row pointed at, or focused by the keyboard: the raised fill at half strength and its lit top edge, no drop, so a
 /// list of them stays quiet. The one place rows get their hover: for `.hover(...)`, `.focus_visible(...)`,
 /// `.group_hover(...)`.
