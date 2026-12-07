@@ -1,5 +1,5 @@
 use super::{State, first_prompt, new_chat, resume, typed, with};
-use crate::{commands, session::Command};
+use crate::{commands, session::SlashCommand};
 use crate::fork::Launch;
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
@@ -116,8 +116,8 @@ fn picking_a_built_in_from_the_slash_list_opens_it_and_any_other_command_is_fill
     with(|c| assert!(c.plugins.is_none() && c.draft == "/review "));
 }
 
-fn command(name: &str) -> Command {
-    Command { name: name.into(), ..Command::default() }
+fn command(name: &str) -> SlashCommand {
+    SlashCommand { name: name.into(), ..SlashCommand::default() }
 }
 
 fn mid_names() -> Vec<String> {
@@ -720,7 +720,7 @@ fn a_bare_slash_command_opens_the_chats_screen_and_sends_nothing() {
     assert!(shown.contains("Model and effort"));
     with(|c| (c.model_dialog, c.fork_ask, c.session.cmds.copy) = (false, false, None));
     // With words after it, a command Claude Code lists goes to it: it takes a model's name in -p.
-    with(|c| c.session.commands = vec![Command { name: "model".into(), builtin: true, ..Command::default() }]);
+    with(|c| c.session.commands = vec![SlashCommand { name: "model".into(), builtin: true, ..SlashCommand::default() }]);
     with(|c| c.draft = "/model opus".into());
     send();
     wings_plugin::task::block_on(async {});

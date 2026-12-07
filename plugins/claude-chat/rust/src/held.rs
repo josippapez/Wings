@@ -10,7 +10,7 @@
 use serde_json::{Value, json};
 use wings_plugin::format::truncate;
 
-use crate::session::{Item, Session, request};
+use crate::session::{Item, Request, Session, ask};
 
 /// How much of what the sender is called is kept, and how many held messages a chat keeps: Claude Code says no limit.
 const NAME_KEPT: usize = 80;
@@ -51,7 +51,7 @@ const TEXT_KEPT: usize = 800;
 /// The opening request: from now on a held message comes with the sender's words, and one held for another permission mode
 /// waits for you instead of expiring.
 pub fn opening() -> String {
-    request(PEER, json!({ "subtype": "set_peer_delivery", "shows_held_messages": true }))
+    ask(PEER, Request::PeerDelivery)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -200,11 +200,7 @@ impl Session {
             return None;
         }
         held.answering = true;
-        let mut body = json!({ "subtype": "decide_held_peer_message", "hold_id": hold, "decision": if decision == Decision::Deny { "drop" } else { "deliver" } });
-        if let Some(always) = always {
-            body["always"] = always;
-        }
-        Some(request(&format!("{ANSWER}{hold}"), body))
+        Some(ask(&format!("{ANSWER}{hold}"), Request::DecideHeld { hold: hold.to_owned(), deliver: decision != Decision::Deny, always }))
     }
 }
 

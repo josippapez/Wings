@@ -1416,7 +1416,7 @@ fn a_command_with_a_plugin_key_waits_for_the_turns_end_and_no_other_does() {
 
 #[test]
 fn a_plugins_skills_are_the_commands_named_after_it() {
-    let commands = |names: &[&str]| names.iter().map(|name| Command { name: (*name).into(), ..Command::default() }).collect::<Vec<_>>();
+    let commands = |names: &[&str]| names.iter().map(|name| SlashCommand { name: (*name).into(), ..SlashCommand::default() }).collect::<Vec<_>>();
     let all = commands(&["toolbox:lint", "toolbox:format", "toolbox-extra:x", "review", "release-notes:write"]);
     assert_eq!([plugins::skills(&all, "toolbox"), plugins::skills(&all, "release-notes"), plugins::skills(&all, "lint-guard")], [2, 1, 0]);
 }
@@ -2356,7 +2356,7 @@ fn each_message_asks_the_context_window_again_so_a_smaller_window_reaches_the_me
 }
 
 #[test]
-fn a_line_becomes_the_events_it_says_and_a_kind_without_one_comes_through_whole() {
+fn a_line_becomes_the_events_it_says_and_a_kind_the_chat_does_not_show_has_none() {
     let one = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     let init = one(r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5","permissionMode":"plan","apiKeySource":"none","per_turn_effort_active":true}"#);
     assert!(matches!(&events(&init)[..], [Event::Started { id: Some(id), mode: Some(mode), per_token: false, effort_rewrites_cache: Some(false), .. }] if id == "s1" && mode == "plan"));
@@ -2370,7 +2370,8 @@ fn a_line_becomes_the_events_it_says_and_a_kind_without_one_comes_through_whole(
     let ask = one(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"c1","suppress_always_allow_rule":true,"permission_suggestions":[{"x":1}]}}"#);
     assert!(matches!(&events(&ask)[..], [Event::Permission(Permission { request, call: Some(call), tool, rules, .. })] if request == "r1" && call == "c1" && tool == "Bash" && rules.is_empty()));
     let message = one(r#"{"type":"assistant","message":{"content":[]}}"#);
-    assert!(matches!(&events(&message)[..], [Event::Line(_)]));
+    assert!(matches!(&events(&message)[..], [Event::Assistant { .. }]));
+    assert!(events(&one(r#"{"type":"mystery"}"#)).is_empty());
 }
 
 #[test]

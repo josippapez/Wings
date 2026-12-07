@@ -1,7 +1,12 @@
 //! Reading Claude Code: the lines `claude -p --output-format stream-json` prints, and the entries of a transcript read
 //! back, into the session the chat shows.
 
+use std::borrow::Cow;
+
 use super::*;
+use crate::dialogs::{AutoFallback, Consent};
+use crate::spend::AgentProgress;
+use event::Block;
 
 impl Session {
     /// Takes in one line Claude Code printed, or one transcript entry.
@@ -84,173 +89,6 @@ impl Session {
         }
         for event in events(line) {
             self.apply(event);
-        }
-    }
-
-    /// Takes in what `events` left as a `Line`: the kinds of line no `Event` stands for yet.
-    fn apply_line(&mut self, line: &Value) {
-        match line["type"].as_str().unwrap_or_default() {
-            // A subagent's report to this chat. Claude Code adds it in the session's name (`isMeta` in the transcript), and it
-            // is read before the arms that skip such lines.
-            "user" if line["origin"]["handback"] == true => self.handed_back(&line["origin"], line["timestamp"].as_str().and_then(parse_time)),
-            // The same report when it came while Claude worked: the transcript keeps it as an attachment of that turn.
-            "attachment" if line["attachment"]["type"] == "queued_command" && line["attachment"]["origin"]["handback"] == true => self.handed_back(&line["attachment"]["origin"], line["timestamp"].as_str().and_then(parse_time)),
-            // A message you sent while Claude worked, or a task's notice, as a session read back has it: the transcript
-            // keeps it as an attachment of the turn that read it, not as a message. What another agent sent stays out.
-            // A prompt that came from somewhere else than you (a peer session, a channel, a scheduled task) is shown with its
-            // sender named, in a transcript as an attachment of the turn that read it.
-            "attachment" if line["attachment"]["type"] == "queued_command" && sent_by(&line["attachment"], &line["attachment"]["prompt"]).is_some() => {
-                self.items.extend(sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Item::Note(from, said)));
-            }
-            "attachment" if line["attachment"]["type"] == "queued_command" => {
-                let queued = &line["attachment"];
-                let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
-                match queued["commandMode"].as_str() {
-                    Some("prompt") if yours => self.user(&queued["prompt"], None),
-                    Some("task-notification") => self.user(&queued["prompt"], None),
-                    _ => {}
-                }
-            }
-            "user" if sent_by(line, &line["message"]["content"]).is_some() => {
-                self.items.extend(sent_by(line, &line["message"]["content"]).map(|(from, said)| Item::Note(from, said)));
-            }
-            "system" if line["subtype"] == "task_progress" => {
-                // A resumed agent's progress comes under the call that woke it, but its row is under the call that started it.
-                let first = self.tasks.iter().find(|task| line["task_id"] == task.id.as_str()).map(|task| task.call.clone()).filter(|call| !call.is_empty());
-                match first {
-                    Some(call) => {
-                        let mut line = line.clone();
-                        line["tool_use_id"] = call.into();
-                        self.meter.progress(&line);
-                    }
-                    None => self.meter.progress(line),
-                }
-            }
-            // A task's end, from its update and its notice, whichever comes first.
-            "system" if line["subtype"] == "task_started" => {
-                // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
-                // After a restart only the transcript knows that call.
-                let id = line["task_id"].as_str().unwrap_or_default();
-                let call = self.agents.call_of(id).or(line["tool_use_id"].as_str()).unwrap_or_default().to_owned();
-                if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id && task.call.is_empty()) {
-                    task.call = call;
-                }
-            }
-            "system" if line["subtype"] == "task_updated" || line["subtype"] == "task_notification" => {
-                let status = line["patch"]["status"].as_str().or(line["status"].as_str()).filter(|status| ["completed", "failed", "stopped", "killed"].contains(status));
-                if let (Some(task), Some(status)) = (self.tasks.iter_mut().find(|task| line["task_id"] == task.id.as_str()), status) {
-                    task.ended = Some(status.to_owned());
-                    task.ended_at = self.now;
-                    task.stopping = false;
-                }
-                if line["subtype"] == "task_notification" {
-                    self.task_finished(line);
-                }
-            }
-            "control_response" => self.answered(&line["response"]),
-            "stream_event" => self.stream(&line["event"]),
-            // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
-            "assistant" if local_failure(line).is_some() => {
-                self.items.extend(local_failure(line).map(Item::Error));
-            }
-            "assistant" => {
-                self.suggestion = None;
-                self.status = None;
-                // A transcript says when each message was; a live line is the request being heard, which `message_start`
-                // already timed.
-                let usage = &line["message"]["usage"];
-                match line["timestamp"].as_str().and_then(parse_time) {
-                    Some(at) => self.meter.requested_at(at as u64, usage),
-                    None if self.meter.requested == 0 => self.meter.requested_at(self.now, usage),
-                    None => self.meter.note_cache(usage),
-                }
-                self.meter.message(line["message"]["id"].as_str(), usage);
-                self.assistant(&line["message"], line["timestamp"].as_str().and_then(parse_time));
-            }
-            // After a rewind Claude Code leaves the dropped entries in the transcript and says what it cut after them.
-            "last-prompt" if line["rewound"] == true => {
-                let cut = line["cutUuid"].as_str().and_then(|uuid| self.prompts.iter().find(|prompt| prompt.uuid == uuid)).map(|prompt| prompt.at);
-                if let Some(at) = cut {
-                    self.cut(at);
-                }
-            }
-            // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`. The ones sent
-            // while it was idle are on the page already.
-            // What a `!` command printed, which waits for your next message and shows as one shell row.
-            "user" if line["isReplay"] == true && line["message"]["content"].as_str().is_some_and(|text| self.shell.heard(text)) => {
-                self.shell_row(line["message"]["content"].as_str().unwrap_or_default());
-            }
-            "user" if line["isReplay"] == true => self.echoed(line["uuid"].as_str().unwrap_or_default()),
-            // What Claude Code adds in a turn on its own, like a skill's text once the Skill tool loads it (`isSynthetic` as it
-            // prints it, `isMeta` in the transcript), isn't yours to see as a message.
-            "user" if (line["isMeta"] != true && line["isSynthetic"] != true) || (line["isMeta"] == true && unmarked(&line["message"]["content"]).is_some()) => {
-                let parent = line["parentUuid"].as_str();
-                // In a transcript, an entry that follows what one of your messages followed took its place: the
-                // conversation was rewound to before that message, which Claude Code leaves in the file.
-                let replaced = parent.and_then(|parent| self.prompts.iter().find(|prompt| prompt.parent.as_deref() == Some(parent))).map(|prompt| prompt.at);
-                if let Some(at) = replaced {
-                    self.cut(at);
-                }
-                let first = self.items.len();
-                self.mods.tool_answered(line);
-                self.user(&unmarked(&line["message"]["content"]).unwrap_or_else(|| line["message"]["content"].clone()), line["timestamp"].as_str().and_then(parse_time));
-                crate::scheduled::answered(self, line);
-                self.served_skill(line);
-                let said = (first..self.items.len()).find(|at| matches!(self.items[*at], Item::User(_) | Item::UserImages(..)));
-                if let (Some(at), Some(uuid)) = (said, line["uuid"].as_str()) {
-                    self.prompts.push(Prompt { at, uuid: uuid.to_owned(), parent: parent.map(str::to_owned) });
-                }
-            }
-            // A model on usage credits, or auto mode's billed classifier: the other kinds the chat declares. A refusal is
-            // an `Event::Refusal`.
-            "control_request" if line["request"]["subtype"] == "request_user_dialog" => {
-                self.ask_dialog(line);
-            }
-            "result" => {
-                self.status = None;
-                self.writing = None;
-                self.retryable = false;
-                if let Some(ends) = line["credential_expires_at"].as_str().and_then(wings_plugin::format::parse_time) {
-                    self.login_ends = Some(ends);
-                }
-                // With `session_state_changed` its `idle` ends the turn, else the result does. The messages it answered are
-                // done, whether or not their `completed` line comes.
-                self.turn_open = self.reports_state && self.turn_open;
-                if let Some(answered) = line["user_message_uuids"].as_array() {
-                    self.lifecycle.retain(|known| !answered.iter().any(|uuid| uuid == known.as_str()));
-                }
-                self.settle();
-                self.live.clear();
-                // The turn's own spend: its usage as the result says it, else what its messages added up to, and its share of
-                // the session's running cost.
-                let counted = self.meter.end_turn();
-                let mut spend = Some(Spend::of(&line["usage"])).filter(|spend| spend.output > 0).unwrap_or(counted);
-                spend.cost = line["total_cost_usd"].as_f64().map(|total| total - self.cost).filter(|cost| *cost > 0.0);
-                self.cost = line["total_cost_usd"].as_f64().unwrap_or(self.cost);
-                // A stopped turn ends as an error, with Claude Code's diagnostics as its text.
-                if std::mem::take(&mut self.stopping) {
-                    self.items.push(Item::Stopped);
-                } else if line["is_error"] == true || line["subtype"].as_str().is_some_and(|s| s != "success") {
-                    let said = line["result"].as_str().map(str::to_owned).or_else(|| line["errors"].as_array().map(|e| texts(e).join("\n")));
-                    let said = said.filter(|s| !s.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into());
-                    // Claude Code also writes some errors, like a hit limit, as its reply: shown once, as the error.
-                    if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
-                        self.items.pop();
-                    }
-                    self.items.push(Item::Error(said));
-                    self.retryable = crate::retry::retryable(line);
-                } else {
-                    // As Claude Code timed the turn. A result of no turns, like one for a background task answered along
-                    // with another, did no work of its own.
-                    if let Some(ms) = line["duration_ms"].as_f64().filter(|_| line["num_turns"] != 0) {
-                        self.items.push(Item::Worked(ms as u64, spend));
-                    }
-                }
-                // A question in the next turn tells you again. "Finished" waits for the next turn's own output: a
-                // turn can end with more than one result line.
-                self.asked_you = false;
-            }
-            _ => {}
         }
     }
 
@@ -347,7 +185,194 @@ impl Session {
                 }
                 self.ops.refusals.push(asked);
             }
-            Event::Line(line) => self.apply_line(line),
+            Event::Consent(asked) => self.ask_consent(asked),
+            Event::Fallback(asked) => self.ask_fallback(asked),
+            Event::TurnDone { failed, said, retryable, credential_ends, answered, usage, cost_total, took_ms } => {
+                self.status = None;
+                self.writing = None;
+                self.retryable = false;
+                if let Some(ends) = credential_ends {
+                    self.login_ends = Some(ends);
+                }
+                // With `session_state_changed` its `idle` ends the turn, else the result does. The messages it answered are
+                // done, whether or not their `completed` line comes.
+                self.turn_open = self.reports_state && self.turn_open;
+                self.lifecycle.retain(|known| !answered.iter().any(|uuid| uuid == known));
+                self.settle();
+                self.live.clear();
+                // The turn's own spend: its usage as the result says it, else what its messages added up to, and its share of
+                // the session's running cost.
+                let counted = self.meter.end_turn();
+                let mut spend = Some(Spend::of(usage)).filter(|spend| spend.output > 0).unwrap_or(counted);
+                spend.cost = cost_total.map(|total| total - self.cost).filter(|cost| *cost > 0.0);
+                self.cost = cost_total.unwrap_or(self.cost);
+                // A stopped turn ends as an error, with Claude Code's diagnostics as its text.
+                if std::mem::take(&mut self.stopping) {
+                    self.items.push(Item::Stopped);
+                } else if failed {
+                    let said = said.filter(|s| !s.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into());
+                    // Claude Code also writes some errors, like a hit limit, as its reply: shown once, as the error.
+                    if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
+                        self.items.pop();
+                    }
+                    self.items.push(Item::Error(said));
+                    self.retryable = retryable;
+                } else if let Some(ms) = took_ms {
+                    // As Claude Code timed the turn. A result of no turns, like one for a background task answered along
+                    // with another, did no work of its own.
+                    self.items.push(Item::Worked(ms as u64, spend));
+                }
+                // A question in the next turn tells you again. "Finished" waits for the next turn's own output: a
+                // turn can end with more than one result line.
+                self.asked_you = false;
+            }
+            Event::Reply(response) => self.answered(response),
+            Event::BlockStarted(block) => {
+                self.status = None;
+                self.writing = match &block {
+                    Block::Tool(name) => Some(Writing { tool: name.clone(), ..Default::default() }),
+                    _ => None,
+                };
+                self.thinking = block == Block::Thinking;
+                if self.thinking {
+                    self.thought_since = self.now;
+                }
+                if block == Block::Text {
+                    self.live.clear();
+                }
+            }
+            Event::BlockStopped => {
+                self.thinking = false;
+                self.writing = None;
+            }
+            Event::ToolInput(part) => {
+                if let Some(writing) = &mut self.writing {
+                    writing.push(&part);
+                }
+            }
+            // The request has gone out, which restarts the prompt cache's clock; the message's usage so far follows in
+            // `UsageUpdate`.
+            Event::RequestSent { id, usage } => {
+                self.meter.requested_at(self.now, usage);
+                self.meter.message(id.as_deref(), usage);
+            }
+            Event::UsageUpdate(usage) => self.meter.update(usage),
+            Event::TextDelta(text) => self.live.push_str(&text),
+            Event::Assistant { id, model, usage, at } => {
+                self.suggestion = None;
+                self.status = None;
+                // A transcript says when each message was; a live line is the request being heard, which `RequestSent`
+                // already timed.
+                match at {
+                    Some(at) => self.meter.requested_at(at as u64, usage),
+                    None if self.meter.requested == 0 => self.meter.requested_at(self.now, usage),
+                    None => self.meter.note_cache(usage),
+                }
+                self.meter.message(id.as_deref(), usage);
+                if let Some(model) = model {
+                    self.reported_model = Some(model);
+                }
+                // What the window holds now: everything sent in, cached or not, and what came out.
+                let used: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|key| usage[*key].as_u64()).sum();
+                if let Some((_, most)) = self.context.filter(|_| used > 0) {
+                    self.context = Some((used, most));
+                }
+            }
+            Event::Said { text, at } => {
+                self.live.clear();
+                if !text.is_empty() {
+                    self.artifacts.said(&text, self.items.len());
+                    self.push_done(Item::Text(text), at);
+                }
+            }
+            Event::Thought { text } => {
+                if !text.is_empty() {
+                    let took = if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 };
+                    self.items.push(Item::Thought(cut(&text, OUTPUT_KEPT), took));
+                }
+                self.thought_since = 0;
+            }
+            Event::ToolStarted { id, name, input, at } => {
+                self.track(&name, &id, input);
+                self.artifacts.called(&name, &id, input, self.items.len());
+                self.mods.tool_called(&id, input);
+                // A command in the background answers at once, so what it took is not when its answer came.
+                if let (Some(at), false) = (at, input["run_in_background"] == true) {
+                    self.called.insert(id.clone(), at);
+                }
+                // A subagent's report to its caller is its last word: whole, as a reply, where a call's one-line
+                // summary cut it to 200 characters.
+                if name == HANDBACK
+                    && let Some(report) = input["message"].as_str().map(str::trim).filter(|report| !report.is_empty())
+                {
+                    self.push_done(Item::Text(report.to_owned()), at);
+                    return;
+                }
+                self.items.push(Item::Tool(Tool { id, summary: summary(&name, input), detail: detail(&name, input), input: input_of(&name, input), name, output: None, images: Vec::new() }));
+            }
+            Event::Pictures(pictures) => self.items.push(Item::Images(pictures)),
+            Event::ToolOutput { id, output, images, failed, at } => self.tool_output(&id, &output, images, failed, at),
+            Event::UserMessage { content, uuid, parent, line } => {
+                // In a transcript, an entry that follows what one of your messages followed took its place: the
+                // conversation was rewound to before that message, which Claude Code leaves in the file.
+                let replaced = parent.as_deref().and_then(|parent| self.prompts.iter().find(|prompt| prompt.parent.as_deref() == Some(parent))).map(|prompt| prompt.at);
+                if let Some(at) = replaced {
+                    self.cut(at);
+                }
+                let first = self.items.len();
+                self.mods.tool_answered(line);
+                self.user(&content);
+                crate::scheduled::answered(self, line);
+                self.served_skill(line);
+                let said = (first..self.items.len()).find(|at| matches!(self.items[*at], Item::User(_) | Item::UserImages(..)));
+                if let (Some(at), Some(uuid)) = (said, uuid) {
+                    self.prompts.push(Prompt { at, uuid, parent });
+                }
+            }
+            Event::Attached { content } => self.user(content),
+            // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`. The ones sent
+            // while it was idle are on the page already. What a `!` command printed waits for your next message and shows
+            // as one shell row.
+            Event::Echo { uuid, text } => match text {
+                Some(text) if self.shell.heard(&text) => {
+                    self.shell_row(&text);
+                }
+                _ => self.echoed(&uuid),
+            },
+            Event::Relayed { from, said } => self.items.push(Item::Note(from, said)),
+            Event::HandedBack { from, name, text, note, call, at } => self.handed_back(from, name, text, note, call, at),
+            Event::Failure(said) => self.items.push(Item::Error(said)),
+            // After a rewind Claude Code leaves the dropped entries in the transcript and says what it cut after them.
+            Event::Rewound { uuid } => {
+                let cut = self.prompts.iter().find(|prompt| prompt.uuid == uuid).map(|prompt| prompt.at);
+                if let Some(at) = cut {
+                    self.cut(at);
+                }
+            }
+            Event::TaskStarted { task, call } => {
+                // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
+                // After a restart only the transcript knows that call.
+                let call = self.agents.call_of(&task).or(call.as_deref()).unwrap_or_default().to_owned();
+                if let Some(task) = self.tasks.iter_mut().find(|known| known.id == task && known.call.is_empty()) {
+                    task.call = call;
+                }
+            }
+            Event::TaskProgress { task, call, progress } => {
+                // A resumed agent's progress comes under the call that woke it, but its row is under the call that started it.
+                let first = self.tasks.iter().find(|known| task.as_deref() == Some(known.id.as_str())).map(|known| known.call.clone()).filter(|call| !call.is_empty());
+                if let Some(call) = first.or(call) {
+                    self.meter.progress(&call, progress);
+                }
+            }
+            // A task's end, from its update and its notice, whichever comes first.
+            Event::TaskEnded { task, status } => {
+                if let Some(task) = self.tasks.iter_mut().find(|known| known.id == task) {
+                    task.ended = Some(status);
+                    task.ended_at = self.now;
+                    task.stopping = false;
+                }
+            }
+            Event::TaskNotice { task, status, summary, report, call } => self.task_finished(&task, status, &summary, report, call.as_deref()),
         }
     }
 
@@ -400,18 +425,17 @@ impl Session {
 
     /// The line for a background task's notice in the stream, with how long it ran, and a note for you when you are
     /// elsewhere. Only tasks heard of in the live set count: a command that ran in the foreground sends a notice too.
-    pub(super) fn task_finished(&mut self, line: &Value) {
-        let (Some(status), Some(task)) = (line["status"].as_str(), self.tasks.iter().find(|task| line["task_id"] == task.id.as_str())) else {
+    pub(super) fn task_finished(&mut self, id: &str, status: String, summary: &str, report: bool, call: Option<&str>) {
+        let Some(task) = self.tasks.iter().find(|task| task.id == id) else {
             return;
         };
-        let summary = line["summary"].as_str().unwrap_or_default();
-        let report = if line["summary_is_report"] == true || status != "completed" { summary } else { "" };
+        let report = if report || status != "completed" { summary } else { "" };
         let finished = Finished {
             task: task.id.clone(),
-            call: line["tool_use_id"].as_str().unwrap_or(task.call.as_str()).to_owned(),
+            call: call.unwrap_or(task.call.as_str()).to_owned(),
             kind: task_kind(&task.kind),
             description: task.description.clone(),
-            status: status.to_owned(),
+            status,
             took: Some(self.now.saturating_sub(task.started)).filter(|_| task.started > 0),
             report: cut(report, OUTPUT_KEPT),
         };
@@ -435,20 +459,13 @@ impl Session {
     }
 
     /// A subagent's hand-back as an item of its own, once: the live line and the transcript's entry for the same call are one.
-    pub(super) fn handed_back(&mut self, origin: &Value, at: Option<f64>) {
-        let text = origin["handbackReportText"].as_str().map(str::trim).unwrap_or_default();
-        if text.is_empty() {
-            return;
-        }
-        let call = origin["handbackToolUseId"].as_str().unwrap_or_default();
-        let key = if call.is_empty() { text } else { call };
+    pub(super) fn handed_back(&mut self, from: String, name: String, text: String, note: Option<String>, call: String, at: Option<f64>) {
+        let key = if call.is_empty() { &text } else { &call };
         if self.reports_seen.iter().any(|seen| seen == key) {
             return;
         }
         self.reports_seen.push(key.to_owned());
-        let note = origin["handbackNote"].as_str().map(str::trim).filter(|note| !note.is_empty()).map(str::to_owned);
-        let text_of = |key: &str| origin[key].as_str().unwrap_or_default().to_owned();
-        self.push_done(Item::Report(Report { from: text_of("from"), name: text_of("name"), text: text.to_owned(), note, call: call.to_owned() }), at);
+        self.push_done(Item::Report(Report { from, name, text, note, call }), at);
     }
 
     /// Claude Code's answer to one of the chat's requests.
@@ -558,101 +575,40 @@ impl Session {
         }
     }
 
-    pub(super) fn stream(&mut self, event: &Value) {
-        match event["type"].as_str().unwrap_or_default() {
-            "content_block_start" => {
-                self.status = None;
-                self.writing = (event["content_block"]["type"] == "tool_use").then(|| Writing { tool: event["content_block"]["name"].as_str().unwrap_or(UNNAMED).to_owned(), ..Default::default() });
-                self.thinking = event["content_block"]["type"] == "thinking";
-                if self.thinking {
-                    self.thought_since = self.now;
-                }
-                if event["content_block"]["type"] == "text" {
-                    self.live.clear();
-                }
+    /// What the call `id` printed.
+    fn tool_output(&mut self, id: &str, output: &str, shots: Vec<String>, failed: bool, at: Option<f64>) {
+        let now = self.items.len();
+        let tool = self.items.iter_mut().rev().find_map(|item| match item {
+            Item::Tool(tool) if tool.id == id => Some(tool),
+            _ => None,
+        });
+        let mut refusal = None;
+        if let Some(tool) = tool {
+            tool.output = Some((cut(output, OUTPUT_KEPT), failed));
+            if !failed {
+                self.artifacts.answered(&tool.name, id, output, now);
             }
-            "content_block_stop" => {
-                self.thinking = false;
-                self.writing = None;
+            refusal = failed.then(|| crate::refused::of(tool, output)).flatten();
+            if let (Some(end), Some(start)) = (at, self.called.remove(id)) {
+                self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);
             }
-            "content_block_delta" if event["delta"]["type"] == "input_json_delta" => {
-                if let Some(writing) = &mut self.writing {
-                    writing.push(event["delta"]["partial_json"].as_str().unwrap_or_default());
-                }
-            }
-            // The request has gone out, which restarts the prompt cache's clock; the message's usage so far follows in
-            // `message_delta`.
-            "message_start" => {
-                let message = &event["message"];
-                self.meter.requested_at(self.now, &message["usage"]);
-                self.meter.message(message["id"].as_str(), &message["usage"]);
-            }
-            "message_delta" => self.meter.update(&event["usage"]),
-            "content_block_delta" if event["delta"]["type"] == "text_delta" => {
-                self.live.push_str(event["delta"]["text"].as_str().unwrap_or_default());
-            }
-            _ => {}
+            tool.images = shots;
+            self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "Task" | "Agent");
         }
-    }
-
-    pub(super) fn assistant(&mut self, message: &Value, at: Option<f64>) {
-        if let Some(model) = message["model"].as_str() {
-            self.reported_model = Some(model.to_owned());
+        if let Some(refusal) = refusal {
+            crate::refused::keep(self, refusal);
         }
-        // What the window holds now: everything sent in, cached or not, and what came out.
-        let usage = &message["usage"];
-        let used: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|key| usage[*key].as_u64()).sum();
-        if let Some((_, most)) = self.context.filter(|_| used > 0) {
-            self.context = Some((used, most));
-        }
-        for block in message["content"].as_array().into_iter().flatten() {
-            match block["type"].as_str().unwrap_or_default() {
-                "text" => {
-                    self.live.clear();
-                    let text = block["text"].as_str().unwrap_or_default().trim();
-                    if !text.is_empty() {
-                        self.artifacts.said(text, self.items.len());
-                        self.push_done(Item::Text(text.to_owned()), at);
-                    }
-                }
-                "thinking" => {
-                    let text = block["thinking"].as_str().unwrap_or_default().trim();
-                    if !text.is_empty() {
-                        let took = if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 };
-                        self.items.push(Item::Thought(cut(text, OUTPUT_KEPT), took));
-                    }
-                    self.thought_since = 0;
-                }
-                "tool_use" => {
-                    // A gateway can send a call with no name, which Claude Code answers with an error.
-                    let name = block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned();
-                    let id = block["id"].as_str().unwrap_or_default().to_owned();
-                    self.track(&name, &id, &block["input"]);
-                    self.artifacts.called(&name, &id, &block["input"], self.items.len());
-                    self.mods.tool_called(&id, &block["input"]);
-                    // A command in the background answers at once, so what it took is not when its answer came.
-                    if let (Some(at), false) = (at, block["input"]["run_in_background"] == true) {
-                        self.called.insert(id.clone(), at);
-                    }
-                    // A subagent's report to its caller is its last word: whole, as a reply, where a call's one-line
-                    // summary cut it to 200 characters.
-                    if name == HANDBACK
-                        && let Some(report) = block["input"]["message"].as_str().map(str::trim).filter(|report| !report.is_empty())
-                    {
-                        self.push_done(Item::Text(report.to_owned()), at);
-                        continue;
-                    }
-                    self.items.push(Item::Tool(Tool { id, summary: summary(&name, &block["input"]), detail: detail(&name, &block["input"]), input: input_of(&name, &block["input"]), name, output: None, images: Vec::new() }));
-                }
-                "image" => {
-                    self.items.push(Item::Images(images::of_block(block).into_iter().collect()));
-                }
-                _ => {}
+        if let Some(at) = self.creating.iter().position(|(call, ..)| call == id) {
+            let (_, text, active) = self.creating.remove(at);
+            // "Task #3 created successfully: ..."
+            let number = output.strip_prefix("Task #").and_then(|rest| rest.split_whitespace().next());
+            if let (Some(number), false) = (number, failed) {
+                self.todos.push(Todo { id: number.to_owned(), text, active, progress: Progress::Pending });
             }
         }
     }
 
-    pub(super) fn user(&mut self, content: &Value, at: Option<f64>) {
+    pub(super) fn user(&mut self, content: &Value) {
         if let Some(text) = content.as_str() {
             if self.shell_row(text) {
                 return;
@@ -670,46 +626,6 @@ impl Session {
                     let text = block["text"].as_str().unwrap_or_default();
                     if !self.shell_row(text) {
                         self.items.extend(said_or_finished(text));
-                    }
-                }
-                "tool_result" => {
-                    let id = block["tool_use_id"].as_str().unwrap_or_default();
-                    let output = match &block["content"] {
-                        Value::String(text) => text.clone(),
-                        Value::Array(parts) => texts(parts).join("\n"),
-                        _ => String::new(),
-                    };
-                    let output = unwrapped(&output).to_owned();
-                    // A Read of an image, a screenshot or an MCP tool gives pictures back as image blocks.
-                    let shots: Vec<String> = block["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").take(images::PER_RESULT).filter_map(images::of_block).collect();
-                    let now = self.items.len();
-                    let tool = self.items.iter_mut().rev().find_map(|item| match item {
-                        Item::Tool(tool) if tool.id == id => Some(tool),
-                        _ => None,
-                    });
-                    let mut refusal = None;
-                    if let Some(tool) = tool {
-                        tool.output = Some((cut(&output, OUTPUT_KEPT), block["is_error"] == true));
-                        if block["is_error"] != true {
-                            self.artifacts.answered(&tool.name, id, &output, now);
-                        }
-                        refusal = (block["is_error"] == true).then(|| crate::refused::of(tool, &output)).flatten();
-                        if let (Some(end), Some(start)) = (at, self.called.remove(id)) {
-                            self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);
-                        }
-                        tool.images = shots;
-                        self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "Task" | "Agent");
-                    }
-                    if let Some(refusal) = refusal {
-                        crate::refused::keep(self, refusal);
-                    }
-                    if let Some(at) = self.creating.iter().position(|(call, ..)| call == id) {
-                        let (_, text, active) = self.creating.remove(at);
-                        // "Task #3 created successfully: ..."
-                        let number = output.strip_prefix("Task #").and_then(|rest| rest.split_whitespace().next());
-                        if let (Some(number), false) = (number, block["is_error"] == true) {
-                            self.todos.push(Todo { id: number.to_owned(), text, active, progress: Progress::Pending });
-                        }
                     }
                 }
                 _ => {}
@@ -953,10 +869,187 @@ pub(super) fn events(line: &Value) -> Vec<Event<'_>> {
         // An MCP server asks you for details or to open a link, and Claude Code waits for the answer.
         ("control_request", _) if line["request"]["subtype"] == "elicitation" => Elicitation::parse(line).map(Event::Elicitation).into_iter().collect(),
         // A refusal Claude Code can try again on another model asks what to do: retry, edit the message or give up.
+        // A model on usage credits, or auto mode's billed classifier: the other kinds the chat declares.
         ("control_request", _) if line["request"]["subtype"] == "request_user_dialog" => match crate::refusal::Refusal::parse(line) {
             Some(asked) => vec![Event::Refusal(asked)],
-            None => vec![Event::Line(line)],
+            None => match (Consent::parse(line), AutoFallback::parse(line)) {
+                (Some(asked), _) => vec![Event::Consent(asked)],
+                (None, Some(asked)) => vec![Event::Fallback(asked)],
+                (None, None) => Vec::new(),
+            },
         },
-        _ => vec![Event::Line(line)],
+        _ => message(line),
     }
+}
+
+/// The events in a line of the conversation itself: messages, their blocks, results, a task's course, the replies to the
+/// chat's own requests. A line of any other kind says nothing the chat shows, and has none.
+fn message(line: &Value) -> Vec<Event<'_>> {
+    let at = || line["timestamp"].as_str().and_then(parse_time);
+    let queued = line["attachment"]["type"] == "queued_command";
+    match line["type"].as_str().unwrap_or_default() {
+        // A subagent's report to this chat. Claude Code adds it in the session's name (`isMeta` in the transcript), and it
+        // is read before the arms that skip such lines.
+        "user" if line["origin"]["handback"] == true => handed_back(&line["origin"], at()),
+        // The same report when it came while Claude worked: the transcript keeps it as an attachment of that turn.
+        "attachment" if queued && line["attachment"]["origin"]["handback"] == true => handed_back(&line["attachment"]["origin"], at()),
+        // A message you sent while Claude worked, or a task's notice, as a session read back has it: the transcript
+        // keeps it as an attachment of the turn that read it, not as a message. What another agent sent stays out.
+        // A prompt that came from somewhere else than you (a peer session, a channel, a scheduled task) is shown with its
+        // sender named, in a transcript as an attachment of the turn that read it.
+        "attachment" if queued && sent_by(&line["attachment"], &line["attachment"]["prompt"]).is_some() => {
+            sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Event::Relayed { from, said }).into_iter().collect()
+        }
+        "attachment" if queued => {
+            let queued = &line["attachment"];
+            let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
+            match queued["commandMode"].as_str() {
+                Some("prompt") if yours => vec![Event::Attached { content: &queued["prompt"] }],
+                Some("task-notification") => vec![Event::Attached { content: &queued["prompt"] }],
+                _ => Vec::new(),
+            }
+        }
+        "user" if sent_by(line, &line["message"]["content"]).is_some() => sent_by(line, &line["message"]["content"]).map(|(from, said)| Event::Relayed { from, said }).into_iter().collect(),
+        "system" if line["subtype"] == "task_progress" => vec![Event::TaskProgress { task: line["task_id"].as_str().map(str::to_owned), call: line["tool_use_id"].as_str().map(str::to_owned), progress: agent_progress(line) }],
+        "system" if line["subtype"] == "task_started" => vec![Event::TaskStarted { task: line["task_id"].as_str().unwrap_or_default().to_owned(), call: line["tool_use_id"].as_str().map(str::to_owned) }],
+        "system" if line["subtype"] == "task_updated" || line["subtype"] == "task_notification" => {
+            let task = line["task_id"].as_str();
+            let status = line["patch"]["status"].as_str().or(line["status"].as_str()).filter(|status| ["completed", "failed", "stopped", "killed"].contains(status));
+            let mut events = Vec::new();
+            if let (Some(task), Some(status)) = (task, status) {
+                events.push(Event::TaskEnded { task: task.to_owned(), status: status.to_owned() });
+            }
+            if let (true, Some(task), Some(status)) = (line["subtype"] == "task_notification", task, line["status"].as_str()) {
+                events.push(Event::TaskNotice {
+                    task: task.to_owned(),
+                    status: status.to_owned(),
+                    summary: line["summary"].as_str().unwrap_or_default().to_owned(),
+                    report: line["summary_is_report"] == true,
+                    call: line["tool_use_id"].as_str().map(str::to_owned),
+                });
+            }
+            events
+        }
+        "control_response" => vec![Event::Reply(&line["response"])],
+        "stream_event" => stream(&line["event"]),
+        // A local command that failed, which Claude Code prints as a message of Claude's of the model `<synthetic>`.
+        "assistant" if local_failure(line).is_some() => local_failure(line).map(Event::Failure).into_iter().collect(),
+        "assistant" => {
+            let message = &line["message"];
+            let mut events = vec![Event::Assistant { id: message["id"].as_str().map(str::to_owned), model: message["model"].as_str().map(str::to_owned), usage: &message["usage"], at: at() }];
+            for block in message["content"].as_array().into_iter().flatten() {
+                match block["type"].as_str().unwrap_or_default() {
+                    "text" => events.push(Event::Said { text: block["text"].as_str().unwrap_or_default().trim().to_owned(), at: at() }),
+                    "thinking" => events.push(Event::Thought { text: block["thinking"].as_str().unwrap_or_default().trim().to_owned() }),
+                    "tool_use" => events.push(Event::ToolStarted {
+                        // A gateway can send a call with no name, which Claude Code answers with an error.
+                        name: block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned(),
+                        id: block["id"].as_str().unwrap_or_default().to_owned(),
+                        input: &block["input"],
+                        at: at(),
+                    }),
+                    "image" => events.push(Event::Pictures(images::of_block(block).into_iter().collect())),
+                    _ => {}
+                }
+            }
+            events
+        }
+        "last-prompt" if line["rewound"] == true => line["cutUuid"].as_str().map(|uuid| Event::Rewound { uuid: uuid.to_owned() }).into_iter().collect(),
+        // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`.
+        "user" if line["isReplay"] == true => vec![Event::Echo { uuid: line["uuid"].as_str().unwrap_or_default().to_owned(), text: line["message"]["content"].as_str().map(str::to_owned) }],
+        // What Claude Code adds in a turn on its own, like a skill's text once the Skill tool loads it (`isSynthetic` as it
+        // prints it, `isMeta` in the transcript), isn't yours to see as a message.
+        "user" if (line["isMeta"] != true && line["isSynthetic"] != true) || (line["isMeta"] == true && unmarked(&line["message"]["content"]).is_some()) => {
+            let content = match unmarked(&line["message"]["content"]) {
+                Some(unmarked) => Cow::Owned(unmarked),
+                None => Cow::Borrowed(&line["message"]["content"]),
+            };
+            let mut events = vec![Event::UserMessage { content, uuid: line["uuid"].as_str().map(str::to_owned), parent: line["parentUuid"].as_str().map(str::to_owned), line }];
+            for block in line["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result") {
+                let output = match &block["content"] {
+                    Value::String(text) => text.clone(),
+                    Value::Array(parts) => texts(parts).join("\n"),
+                    _ => String::new(),
+                };
+                events.push(Event::ToolOutput {
+                    id: block["tool_use_id"].as_str().unwrap_or_default().to_owned(),
+                    output: unwrapped(&output).to_owned(),
+                    // A Read of an image, a screenshot or an MCP tool gives pictures back as image blocks.
+                    images: block["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").take(images::PER_RESULT).filter_map(images::of_block).collect(),
+                    failed: block["is_error"] == true,
+                    at: at(),
+                });
+            }
+            events
+        }
+        "result" => vec![Event::TurnDone {
+            failed: line["is_error"] == true || line["subtype"].as_str().is_some_and(|subtype| subtype != "success"),
+            said: line["result"].as_str().map(str::to_owned).or_else(|| line["errors"].as_array().map(|errors| texts(errors).join("\n"))),
+            retryable: crate::retry::retryable(line),
+            credential_ends: line["credential_expires_at"].as_str().and_then(parse_time),
+            answered: line["user_message_uuids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+            usage: &line["usage"],
+            cost_total: line["total_cost_usd"].as_f64(),
+            took_ms: line["duration_ms"].as_f64().filter(|_| line["num_turns"] != 0),
+        }],
+        _ => Vec::new(),
+    }
+}
+
+/// A subagent's report, as the `origin` of the line that carries it says it. None when it has no text.
+fn handed_back(origin: &Value, at: Option<f64>) -> Vec<Event<'_>> {
+    let text = origin["handbackReportText"].as_str().map(str::trim).unwrap_or_default();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let text_of = |key: &str| origin[key].as_str().unwrap_or_default().to_owned();
+    vec![Event::HandedBack {
+        from: text_of("from"),
+        name: text_of("name"),
+        text: text.to_owned(),
+        note: origin["handbackNote"].as_str().map(str::trim).filter(|note| !note.is_empty()).map(str::to_owned),
+        call: text_of("handbackToolUseId"),
+        at,
+    }]
+}
+
+/// The events in one of the stream's partial messages (`stream_event`).
+fn stream(event: &Value) -> Vec<Event<'_>> {
+    match event["type"].as_str().unwrap_or_default() {
+        "content_block_start" => {
+            let block = &event["content_block"];
+            vec![Event::BlockStarted(match block["type"].as_str() {
+                Some("tool_use") => Block::Tool(block["name"].as_str().unwrap_or(UNNAMED).to_owned()),
+                Some("thinking") => Block::Thinking,
+                Some("text") => Block::Text,
+                _ => Block::Other,
+            })]
+        }
+        "content_block_stop" => vec![Event::BlockStopped],
+        "content_block_delta" if event["delta"]["type"] == "input_json_delta" => vec![Event::ToolInput(event["delta"]["partial_json"].as_str().unwrap_or_default().to_owned())],
+        "message_start" => vec![Event::RequestSent { id: event["message"]["id"].as_str().map(str::to_owned), usage: &event["message"]["usage"] }],
+        "message_delta" => vec![Event::UsageUpdate(&event["usage"])],
+        "content_block_delta" if event["delta"]["type"] == "text_delta" => vec![Event::TextDelta(event["delta"]["text"].as_str().unwrap_or_default().to_owned())],
+        _ => Vec::new(),
+    }
+}
+
+/// How far a subagent has got, from a `task_progress` line.
+fn agent_progress(line: &Value) -> AgentProgress {
+    let usage = &line["usage"];
+    let said = |key: &str| line[key].as_str().map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned);
+    AgentProgress {
+        tokens: usage["total_tokens"].as_u64().unwrap_or(0),
+        tool_uses: usage["tool_uses"].as_u64().unwrap_or(0),
+        duration_ms: usage["duration_ms"].as_u64().unwrap_or(0),
+        kind: said("subagent_type"),
+        last_tool: said("last_tool_name"),
+        summary: said("summary"),
+    }
+}
+
+/// The call a `task_progress` line is for and how far its agent has got. None for a line that names no call.
+#[cfg(test)]
+pub(crate) fn progress_of(line: &Value) -> Option<(String, AgentProgress)> {
+    line["tool_use_id"].as_str().map(|call| (call.to_owned(), agent_progress(line)))
 }

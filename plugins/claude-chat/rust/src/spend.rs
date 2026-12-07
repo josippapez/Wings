@@ -153,25 +153,11 @@ impl Meter {
         }
     }
 
-    /// `task_progress`.
-    pub fn progress(&mut self, line: &Value) {
-        let Some(call) = line["tool_use_id"].as_str() else {
-            return;
-        };
-        let usage = &line["usage"];
+    /// `task_progress`: how far the subagent of the call `call` has got. A line that lacks its kind, its last tool or its
+    /// status leaves what the last line said.
+    pub fn progress(&mut self, call: &str, now: AgentProgress) {
         let before = self.agents.remove(call).unwrap_or_default();
-        let said = |key: &str, was: Option<String>| line[key].as_str().map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned).or(was);
-        self.agents.insert(
-            call.to_owned(),
-            AgentProgress {
-                tokens: usage["total_tokens"].as_u64().unwrap_or(0),
-                tool_uses: usage["tool_uses"].as_u64().unwrap_or(0),
-                duration_ms: usage["duration_ms"].as_u64().unwrap_or(0),
-                kind: said("subagent_type", before.kind),
-                last_tool: said("last_tool_name", before.last_tool),
-                summary: said("summary", before.summary),
-            },
-        );
+        self.agents.insert(call.to_owned(), AgentProgress { kind: now.kind.or(before.kind), last_tool: now.last_tool.or(before.last_tool), summary: now.summary.or(before.summary), ..now });
     }
 
     /// "Cache warm · 3m left" or "Cache expired", None before any request.
@@ -247,6 +233,12 @@ pub fn bills_per_token(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn progress(meter: &mut Meter, line: Value) {
+        if let Some((call, now)) = crate::session::progress_of(&line) {
+            meter.progress(&call, now);
+        }
+    }
     use serde_json::json;
 
     #[test]
@@ -280,8 +272,8 @@ mod tests {
     #[test]
     fn task_progress_keeps_the_agent_type_its_last_tool_and_its_status_until_a_line_changes_them() {
         let mut meter = Meter::default();
-        meter.progress(&json!({ "tool_use_id": "t", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading the parser", "usage": { "tool_uses": 2 } }));
-        meter.progress(&json!({ "tool_use_id": "t", "last_tool_name": "Read", "usage": { "tool_uses": 3 } }));
+        progress(&mut meter, json!({ "tool_use_id": "t", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading the parser", "usage": { "tool_uses": 2 } }));
+        progress(&mut meter, json!({ "tool_use_id": "t", "last_tool_name": "Read", "usage": { "tool_uses": 3 } }));
         let seen = &meter.agents["t"];
         assert_eq!((seen.kind.as_deref(), seen.last_tool.as_deref(), seen.summary.as_deref()), (Some("Explore"), Some("Read"), Some("Reading the parser")));
     }
@@ -289,10 +281,10 @@ mod tests {
     #[test]
     fn a_subagent_row_reads_tool_calls_and_time_from_task_progress() {
         let mut meter = Meter::default();
-        meter.progress(&json!({ "type": "system", "subtype": "task_progress", "task_id": "a1", "tool_use_id": "toolu_1", "description": "scan", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }));
+        progress(&mut meter, json!({ "type": "system", "subtype": "task_progress", "task_id": "a1", "tool_use_id": "toolu_1", "description": "scan", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }));
         assert_eq!(meter.agents["toolu_1"], AgentProgress { tokens: 4_200, tool_uses: 7, duration_ms: 12_000, ..Default::default() });
         // A line without a call id names no row.
-        meter.progress(&json!({ "usage": { "tool_uses": 1 } }));
+        progress(&mut meter, json!({ "usage": { "tool_uses": 1 } }));
         assert_eq!(meter.agents.len(), 1);
     }
 

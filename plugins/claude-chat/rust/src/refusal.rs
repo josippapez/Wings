@@ -79,7 +79,7 @@ fn answer_line(request: &str, choice: Choice) -> String {
         Choice::Edit => json!({ "behavior": "completed", "result": "edit_prompt" }),
         Choice::Cancel => json!({ "behavior": "cancelled" }),
     };
-    format!("{}\n", json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }))
+    crate::session::answer(request, response)
 }
 
 impl Session {

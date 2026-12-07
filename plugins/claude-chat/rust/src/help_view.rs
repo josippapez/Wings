@@ -7,7 +7,7 @@ use wings_plugin::ui::{Entry, Node, dialog as panel, entry, muted, search_field,
 use crate::{
     chat::{self, Chat},
     plugins_view::Budget,
-    session::Command,
+    session::SlashCommand,
 };
 
 const WIDTH: u32 = 640;
@@ -15,17 +15,17 @@ const WIDTH: u32 = 640;
 pub fn dialog(c: &Chat) -> Option<Node> {
     let query = c.help.as_deref()?;
     let wanted = query.trim().trim_start_matches('/').to_lowercase();
-    let found = |command: &Command| {
+    let found = |command: &SlashCommand| {
         wanted.is_empty()
             || command.name.to_lowercase().contains(&wanted)
             || command.aliases.iter().any(|alias| alias.to_lowercase().contains(&wanted))
             || command.description.to_lowercase().contains(&wanted)
     };
-    let mut commands: Vec<Command> = crate::builtin::all(&c.session.commands).into_iter().filter(found).collect();
+    let mut commands: Vec<SlashCommand> = crate::builtin::all(&c.session.commands).into_iter().filter(found).collect();
     commands.sort_by(|a, b| a.name.cmp(&b.name));
     let mut budget = Budget::default();
-    let (here, terminal): (Vec<Command>, Vec<Command>) = commands.into_iter().partition(|command| !command.terminal);
-    let mut rows = |list: &[Command]| list.iter().filter_map(|command| budget.take(row(command))).collect::<Vec<Node>>();
+    let (here, terminal): (Vec<SlashCommand>, Vec<SlashCommand>) = commands.into_iter().partition(|command| !command.terminal);
+    let mut rows = |list: &[SlashCommand]| list.iter().filter_map(|command| budget.take(row(command))).collect::<Vec<Node>>();
     let (here_rows, terminal_rows) = (rows(&here), rows(&terminal));
     let sections = [
         (!here.is_empty()).then(|| section(format!("In this chat · {}", here.len()), None, here_rows)),
@@ -41,7 +41,7 @@ pub fn dialog(c: &Chat) -> Option<Node> {
 }
 
 /// A command: its name and what it takes, with its other names, over what it does.
-fn row(command: &Command) -> Node {
+fn row(command: &SlashCommand) -> Node {
     let mut name = format!("/{}", command.name);
     if !command.hint.is_empty() {
         name = format!("{name} {}", command.hint);

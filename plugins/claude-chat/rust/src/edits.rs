@@ -5,9 +5,9 @@
 
 use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::session::{Item, Prompt, Session, request};
+use crate::session::{Item, Prompt, Request, Session, ask};
 
 /// The request Undo makes, apart from the rewind dialog's, so each one's answer is told apart.
 pub const UNDO_FILES: &str = "undo-files";
@@ -99,6 +99,7 @@ impl Edits {
     /// A call's result for a file `/shop/f.rs` with this many lines added and taken out, for the tests that need counts.
     #[cfg(test)]
     pub fn heard_counts(&mut self, added: usize, removed: usize) {
+        use serde_json::json;
         let lines: Vec<String> = (0..added).map(|n| format!("+new {n}")).chain((0..removed).map(|n| format!("-old {n}"))).collect();
         self.heard(&json!({ "tool_use_result": { "filePath": "/shop/f.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": removed, "newStart": 1, "newLines": added, "lines": lines }] } }), 1);
     }
@@ -221,7 +222,7 @@ impl Edits {
         let undo = self.undo.as_mut().filter(|undo| !undo.waiting)?;
         undo.waiting = true;
         undo.error = None;
-        Some(request(UNDO_FILES, json!({ "subtype": "rewind_files", "user_message_id": undo.uuid })))
+        Some(ask(UNDO_FILES, Request::UndoFiles { uuid: undo.uuid.clone() }))
     }
 
     /// Claude Code's answer to Undo. False for any other request.
@@ -507,6 +508,7 @@ fn render(edits: &[&Edited], cwd: &str, gone: &HashSet<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const CWD: &str = "/work/shop";
 

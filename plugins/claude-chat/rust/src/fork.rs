@@ -5,9 +5,7 @@
 //! Each restart answers one click or key, and nothing is written to the Claude Code that is stopped: what the new one is
 //! asked goes with its start. What the buttons do is in `fork_view.rs`.
 
-use serde_json::json;
-
-use crate::session::{Prompt, REWIND_CONVERSATION, request};
+use crate::session::{Command, Prompt, encode};
 
 /// How Claude Code is started in the tab, beyond the session it resumes.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,7 +44,7 @@ pub fn opening(how: &Launch, prompts: &[Prompt]) -> String {
     };
     match prompts.iter().find(|prompt| prompt.uuid == target).zip(prompts.last()) {
         // Claude Code refuses to cut a conversation with messages after the one named that it can't tell you saw.
-        Some((_, last)) => request(REWIND_CONVERSATION, json!({ "subtype": "rewind_conversation", "target_message_uuid": target, "last_seen_user_message_uuid": last.uuid })),
+        Some((_, last)) => encode(&Command::RewindConversation { uuid: target.to_owned(), seen: last.uuid.clone() }),
         None => String::new(),
     }
 }
@@ -94,6 +92,8 @@ pub fn add(dirs: &mut Vec<String>, dir: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::REWIND_CONVERSATION;
+    use serde_json::json;
 
     #[test]
     fn an_agent_goes_on_the_command_line_joined_to_its_flag_and_only_if_it_is_a_name() {

@@ -13,7 +13,7 @@ pub use crate::builtin::Screen;
 use crate::{
     builtin::{Found, Local},
     chat::{self, Chat, State},
-    session::{Command, Item},
+    session::{SlashCommand, Item},
 };
 
 const WIDTH: u32 = 560;
@@ -21,7 +21,7 @@ const WIDTH: u32 = 560;
 const PREVIEW: usize = 12;
 
 /// What a draft opens, when it is exactly one of these commands and no plugin or skill of Claude Code's took the name.
-pub fn find(text: &str, listed: &[Command]) -> Option<Screen> {
+pub fn find(text: &str, listed: &[SlashCommand]) -> Option<Screen> {
     match crate::builtin::recognize(text, listed)? {
         Found::Own(Local::Screen(screen), _) => Some(screen),
         _ => None,
@@ -144,8 +144,8 @@ fn copy(at: usize) {
 mod tests {
     use super::*;
 
-    fn listed(names: &[(&str, bool)]) -> Vec<Command> {
-        names.iter().map(|(name, builtin)| Command { name: (*name).into(), builtin: *builtin, ..Command::default() }).collect()
+    fn listed(names: &[(&str, bool)]) -> Vec<SlashCommand> {
+        names.iter().map(|(name, builtin)| SlashCommand { name: (*name).into(), builtin: *builtin, ..SlashCommand::default() }).collect()
     }
 
     #[test]

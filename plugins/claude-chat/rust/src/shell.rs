@@ -18,11 +18,6 @@ pub fn command(text: &str) -> Option<&str> {
     (!command.is_empty()).then_some(command)
 }
 
-/// The line that has Claude Code run `command`.
-pub fn line(command: &str) -> String {
-    format!("{}\n", json!({ "type": "bash_command", "command": command }))
-}
-
 /// What the commands you ran printed, which Claude has not read yet.
 #[derive(Debug, Default, PartialEq)]
 pub struct Shell {
@@ -82,7 +77,7 @@ mod tests {
         assert_eq!(command("!"), None);
         assert_eq!(command("hello !echo"), None);
         assert_eq!(command("/status"), None);
-        assert_eq!(line("echo hi"), "{\"command\":\"echo hi\",\"type\":\"bash_command\"}\n");
+        assert_eq!(crate::session::shell("echo hi"), "{\"command\":\"echo hi\",\"type\":\"bash_command\"}\n");
     }
 
     #[test]

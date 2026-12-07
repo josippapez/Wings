@@ -1,7 +1,7 @@
 //! What the chat writes to Claude Code: the lines of `claude -p --input-format stream-json`. A `Command` becomes the line
 //! that says it (`encode`); the methods of `Session` keep what the chat shows and build the commands.
 
-use super::command::{Ask, Command, Delivery};
+use super::command::{Ask, Command, Delivery, Flag, Mcp, Request, Ui};
 use super::*;
 
 impl Session {
@@ -252,7 +252,7 @@ pub(super) fn encode_all(commands: impl IntoIterator<Item = Command>) -> String 
 }
 
 /// The line Claude Code reads for `command`.
-pub(super) fn encode(command: &Command) -> String {
+pub(crate) fn encode(command: &Command) -> String {
     match command {
         Command::Send { uuid, text, images, shell, relayed, delivery } => {
             let content = crate::shell::with_context(content(text, images), shell);
@@ -295,7 +295,101 @@ pub(super) fn encode(command: &Command) -> String {
         Command::RewindConversation { uuid, seen } => request(REWIND_CONVERSATION, json!({ "subtype": "rewind_conversation", "target_message_uuid": uuid, "last_seen_user_message_uuid": seen })),
         Command::ReadTask { id } => request(&format!("{TASK_OUTPUT}{id}"), json!({ "subtype": "get_task_output", "task_id": id })),
         Command::StopTask { id } => request(&format!("{TASK_STOP}{id}"), json!({ "subtype": "stop_task", "task_id": id })),
+        Command::Request { id, request: asked } => request(id, asked_of(asked)),
+        Command::Ui { id, ui } => request(id, ui_of(ui)),
+        Command::Answer { request, response } => answer_line(request, response.clone()),
+        Command::Shell { command } => line(&json!({ "type": "bash_command", "command": command })),
         Command::Open { mode, trusted, tools, checklist } => opening(mode.as_deref(), trusted.as_deref(), tools.as_deref(), *checklist),
+    }
+}
+
+/// The body of the control request that says `asked`.
+fn asked_of(asked: &Request) -> Value {
+    match asked {
+        Request::Settings => json!({ "subtype": "get_settings" }),
+        Request::ContextUsage => json!({ "subtype": "get_context_usage" }),
+        Request::McpStatus => json!({ "subtype": "mcp_status" }),
+        Request::SkillsDialog => json!({ "subtype": "get_skills_dialog" }),
+        Request::ReloadSkills => json!({ "subtype": "reload_skills" }),
+        Request::ReloadPlugins => json!({ "subtype": "reload_plugins", "refuse_if_busy": true }),
+        Request::PermissionRules => json!({ "subtype": "list_permission_rules" }),
+        Request::HooksListing => json!({ "subtype": "get_hooks_listing" }),
+        Request::MemoryDialog => json!({ "subtype": "get_memory_dialog" }),
+        Request::Status => json!({ "subtype": "get_status" }),
+        Request::Export => json!({ "subtype": "export_conversation" }),
+        Request::Plan => json!({ "subtype": "get_plan" }),
+        Request::Background { call } => json!({ "subtype": "background_tasks", "tool_use_id": call }),
+        Request::SuggestTitle { about } => json!({ "subtype": "generate_session_title", "description": about }),
+        Request::Rename { title, session } => {
+            let mut asked = json!({ "subtype": "rename_session", "title": title, "source": "host" });
+            if let Some(session) = session {
+                asked["session_id"] = session.as_str().into();
+            }
+            asked
+        }
+        Request::Side { question, history: None } => json!({ "subtype": "side_question", "question": question }),
+        Request::Side { question, history: Some(history) } => json!({ "subtype": "side_question", "question": question, "history": history }),
+        Request::Flag(Flag::Plugins(enabled)) => json!({ "subtype": "apply_flag_settings", "settings": { "enabledPlugins": enabled } }),
+        Request::Flag(Flag::Ultracode(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "ultracode": on } }),
+        Request::Flag(Flag::Fast(on)) => json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } }),
+        Request::Flag(Flag::OutputStyle(name)) => json!({ "subtype": "apply_flag_settings", "settings": { "outputStyle": name } }),
+        Request::Server { name, act: Mcp::Toggle(on) } => json!({ "subtype": "mcp_toggle", "serverName": name, "enabled": on }),
+        Request::Server { name, act: Mcp::Reconnect } => json!({ "subtype": "mcp_reconnect", "serverName": name }),
+        Request::Server { name, act: Mcp::SignIn } => json!({ "subtype": "mcp_authenticate", "serverName": name }),
+        Request::Server { name, act: Mcp::SignOut } => json!({ "subtype": "mcp_clear_auth", "serverName": name }),
+        Request::PeerDelivery => json!({ "subtype": "set_peer_delivery", "shows_held_messages": true }),
+        Request::DecideHeld { hold, deliver, always } => {
+            let mut body = json!({ "subtype": "decide_held_peer_message", "hold_id": hold, "decision": if *deliver { "deliver" } else { "drop" } });
+            if let Some(always) = always {
+                body["always"] = always.clone();
+            }
+            body
+        }
+        Request::Remote { on, name } => {
+            let mut asked = json!({ "subtype": "remote_control", "enabled": on });
+            if let Some(name) = name {
+                asked["name"] = json!(name);
+            }
+            asked
+        }
+        Request::UndoFiles { uuid } => json!({ "subtype": "rewind_files", "user_message_id": uuid }),
+    }
+}
+
+/// The body of the control request that says `ui`, to the surface the chat attached as.
+fn ui_of(ui: &Ui) -> Value {
+    use crate::mods::{CLIENT, SURFACE};
+    match ui {
+        Ui::Attach => json!({
+            "subtype": "ui_attach", "surface": SURFACE, "client_id": CLIENT,
+            "viewport": { "columns": 100, "rows": 40, "isFullscreen": true },
+            "answers": ["ui_prompt_read", "ui_prompt_fill"], "draws": ["Progress"],
+        }),
+        Ui::Render { component, instance, props } => json!({ "subtype": "ui_render", "surface": SURFACE, "client_id": CLIENT, "component": component, "instance_id": instance, "props": props }),
+        Ui::Submit { plugin, handle, value, key } => json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "submit", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT }),
+        Ui::Change { plugin, handle, value, key, again } => {
+            let mut body = json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "change", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT });
+            if let Some((component, instance)) = again {
+                body["component"] = json!(component);
+                body["instance_id"] = json!(instance);
+            }
+            body
+        }
+        Ui::Select { plugin, handle, value, key } => json!({ "subtype": "ui_select", "plugin": plugin, "handle": handle, "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT }),
+        Ui::Press { plugin, handle, key, href, n } => {
+            let press_id = format!("p{n}");
+            let mut body = match href {
+                Some(href) => json!({ "subtype": "ui_press", "plugin": plugin, "handle": handle, "href": href, "surface": SURFACE, "client_id": CLIENT, "press_id": press_id }),
+                None => json!({ "subtype": "ui_press", "plugin": plugin, "handle": handle, "surface": SURFACE, "client_id": CLIENT, "press_id": press_id }),
+            };
+            if let Some(key) = key {
+                body["key"] = json!(key);
+            }
+            body
+        }
+        Ui::Close { pane } => json!({ "subtype": "ui_close", "id": pane, "client_id": CLIENT }),
+        Ui::PaneShow { pane } => json!({ "subtype": "ui_pane_show", "id": pane, "surface": SURFACE, "client_id": CLIENT }),
+        Ui::PaneFocus { pane } => json!({ "subtype": "ui_pane_focus", "id": pane, "surface": SURFACE, "client_id": CLIENT }),
     }
 }
 
@@ -338,7 +432,7 @@ fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, check
 }
 
 /// Claude Code's answer to the question `request`.
-pub(super) fn answer_line(request: &str, response: Value) -> String {
+fn answer_line(request: &str, response: Value) -> String {
     line(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }))
 }
 
@@ -356,6 +450,26 @@ pub(super) fn relay(message: &mut Value, relayed: bool) {
     }
 }
 
+/// The line for the request `asked` of the chat's, answered under `id`.
+pub(crate) fn ask(id: &str, asked: Request) -> String {
+    encode(&Command::Request { id: id.to_owned(), request: asked })
+}
+
+/// The line for a request to the plugins' surface, answered under `id`.
+pub(crate) fn ui(id: &str, ui: Ui) -> String {
+    encode(&Command::Ui { id: id.to_owned(), ui })
+}
+
+/// The line that answers the agent's question `request` with `response`.
+pub(crate) fn answer(request: &str, response: Value) -> String {
+    encode(&Command::Answer { request: request.to_owned(), response })
+}
+
+/// The line that has the agent run `command` in the chat's folder.
+pub(crate) fn shell(command: &str) -> String {
+    encode(&Command::Shell { command: command.to_owned() })
+}
+
 pub(crate) fn cancel(uuid: &str, n: u32) -> String {
     encode(&Command::Cancel { uuid: uuid.to_owned(), n })
 }
@@ -366,6 +480,6 @@ pub(super) fn uuid(stamp: u64, n: u32) -> String {
 }
 
 /// A request of the chat's to Claude Code, answered under `id`.
-pub(crate) fn request(id: &str, request: Value) -> String {
+fn request(id: &str, request: Value) -> String {
     line(&json!({ "type": "control_request", "request_id": id, "request": request }))
 }

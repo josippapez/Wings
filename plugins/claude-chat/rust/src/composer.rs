@@ -4,9 +4,9 @@
 
 use std::cell::RefCell;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::session::{Item, MODES, request};
+use crate::session::{Flag, Item, MODES, Request, ask};
 
 /// Where Up has taken the message box among the prompts you sent: how many back from the newest, and the text it held
 /// before the first Up, which Down brings back after the newest.
@@ -150,7 +150,7 @@ impl Options {
             return None;
         }
         self.ultracode = on;
-        Some(request(&format!("ultracode-{n}"), json!({ "subtype": "apply_flag_settings", "settings": { "ultracode": on } })))
+        Some(ask(&format!("ultracode-{n}"), Request::Flag(Flag::Ultracode(on))))
     }
 
     /// The line that turns fast mode on or off for this session, which the menu then shows. It is a setting of the
@@ -160,7 +160,7 @@ impl Options {
             return None;
         }
         self.fast = on;
-        Some(request(&format!("fast-{n}"), json!({ "subtype": "apply_flag_settings", "settings": { "fastMode": on } })))
+        Some(ask(&format!("fast-{n}"), Request::Flag(Flag::Fast(on))))
     }
 
     /// The line that switches the output style, which Claude Code applies from the next message. None for a name it
@@ -170,7 +170,7 @@ impl Options {
             return None;
         }
         self.style = Some(name.to_owned());
-        Some(request(&format!("style-{n}"), json!({ "subtype": "apply_flag_settings", "settings": { "outputStyle": name } })))
+        Some(ask(&format!("style-{n}"), Request::Flag(Flag::OutputStyle(name.to_owned()))))
     }
 }
 
@@ -187,6 +187,7 @@ pub fn quoted(draft: &str, selected: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_quote_goes_after_what_is_typed_with_a_line_to_write_under_it() {

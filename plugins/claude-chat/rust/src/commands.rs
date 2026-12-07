@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     builtin::{Found, Local},
-    session::{Command, Session, request},
+    session::{Request, Session, SlashCommand, ask},
 };
 
 pub const STATUS: &str = "status-dialog";
@@ -123,7 +123,7 @@ impl Session {
         side.answer = None;
         side.id = format!("{SIDE}{n}");
         let history: Vec<Value> = side.history.iter().map(|(question, response)| json!({ "question": question, "response": response })).collect();
-        Some(request(&side.id, json!({ "subtype": "side_question", "question": asked, "history": history })))
+        Some(ask(&side.id, Request::Side { question: asked.to_owned(), history: Some(history) }))
     }
 
     /// The line that makes the command `text` is, from the Enter that sent it, and its dialog opened. None for a draft
@@ -136,15 +136,15 @@ impl Session {
         Some(match local {
             Local::Status => {
                 self.cmds.status = Some(None);
-                request(STATUS, json!({ "subtype": "get_status" }))
+                ask(STATUS, Request::Status)
             }
             Local::Export => {
                 self.cmds.export = Some(None);
-                request(EXPORT, json!({ "subtype": "export_conversation" }))
+                ask(EXPORT, Request::Export)
             }
             Local::Btw => {
                 let id = format!("{SIDE}{n}");
-                let line = request(&id, json!({ "subtype": "side_question", "question": rest }));
+                let line = ask(&id, Request::Side { question: rest.to_owned(), history: None });
                 self.cmds.side = Some(Side { id, question: rest.to_owned(), answer: None, history: Vec::new(), follow: String::new() });
                 line
             }
@@ -182,9 +182,9 @@ pub fn subtask_ask(task: &str) -> String {
 /// a name that starts with it goes first, so `/p` offers `/plugins` before the many skills with a `p` inside, then an
 /// alias that does (`/reset` finds `/clear`), then a name with it inside. A terminal one is offered for its name or an
 /// alias only, after the ones that run here.
-pub fn menu(listed: &[Command], typed: &str) -> Vec<Command> {
+pub fn menu(listed: &[SlashCommand], typed: &str) -> Vec<SlashCommand> {
     let typed = typed.to_lowercase();
-    let mut matches: Vec<((u8, bool), Command)> = crate::builtin::all(listed)
+    let mut matches: Vec<((u8, bool), SlashCommand)> = crate::builtin::all(listed)
         .into_iter()
         .filter_map(|command| {
             let name = command.name.to_lowercase();
@@ -219,12 +219,12 @@ pub fn mid_active(draft: &str) -> Option<(usize, &str)> {
 /// The commands a mid-message `/query` completes: names that start with it, or whose part after the last `:` does, so
 /// `/deploy` finds `myplugin:deploy-app`. A query with a `/` in it is a path and matches none. An empty query lists every
 /// command, which Tab asks for (`all`); without it nothing matches.
-pub fn mid_menu(listed: &[Command], query: &str, all: bool) -> Vec<Command> {
+pub fn mid_menu(listed: &[SlashCommand], query: &str, all: bool) -> Vec<SlashCommand> {
     if query.contains('/') || (query.is_empty() && !all) {
         return Vec::new();
     }
     let query = query.to_lowercase();
-    let mut matches: Vec<(bool, Command)> = runnable(listed)
+    let mut matches: Vec<(bool, SlashCommand)> = runnable(listed)
         .filter_map(|command| {
             let name = command.name.to_lowercase();
             let full = name.starts_with(&query);
@@ -238,7 +238,7 @@ pub fn mid_menu(listed: &[Command], query: &str, all: bool) -> Vec<Command> {
 
 /// The commands that run in the chat, Claude Code's and its own: what a `/word` partway through a message completes, as
 /// only a command that starts the message runs, and a terminal one runs nowhere here.
-pub fn runnable(listed: &[Command]) -> impl Iterator<Item = Command> {
+pub fn runnable(listed: &[SlashCommand]) -> impl Iterator<Item = SlashCommand> {
     crate::builtin::all(listed).into_iter().filter(|command| !command.terminal)
 }
 
@@ -256,8 +256,8 @@ mod tests {
 
     #[test]
     fn the_menu_puts_the_names_that_start_with_what_was_typed_first() {
-        let skill = |name: &str| Command { name: name.into(), ..Command::default() };
-        let listed: Vec<Command> = (0..10).map(|n| skill(&format!("dev-core:skill-{n}-plan"))).collect();
+        let skill = |name: &str| SlashCommand { name: name.into(), ..SlashCommand::default() };
+        let listed: Vec<SlashCommand> = (0..10).map(|n| skill(&format!("dev-core:skill-{n}-plan"))).collect();
         let names: Vec<String> = menu(&listed, "P").into_iter().map(|command| command.name).collect();
         assert_eq!(names.len(), 8);
         // Then the ones that run only in a terminal, by name, before a name with the letter inside.
@@ -267,8 +267,8 @@ mod tests {
     /// Claude Code lists `/clear` with the aliases `/reset` and `/new`: typing one offers `/clear`.
     #[test]
     fn the_menu_finds_a_command_by_its_alias_and_offers_terminal_ones_with_a_mark() {
-        let clear = Command { name: "clear".into(), aliases: vec!["reset".into(), "new".into()], builtin: true, ..Command::default() };
-        let skill = Command { name: "news-digest".into(), ..Command::default() };
+        let clear = SlashCommand { name: "clear".into(), aliases: vec!["reset".into(), "new".into()], builtin: true, ..SlashCommand::default() };
+        let skill = SlashCommand { name: "news-digest".into(), ..SlashCommand::default() };
         let names = |typed: &str| menu(&[clear.clone(), skill.clone()], typed).into_iter().map(|command| command.name).collect::<Vec<_>>();
         assert_eq!(names("new"), ["news-digest", "clear"]);
         assert_eq!(names("reset"), ["clear"]);
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_slash_word_after_a_space_completes_by_prefix_or_bare_name_and_a_path_matches_nothing() {
-        let skill = |name: &str| Command { name: name.into(), ..Command::default() };
+        let skill = |name: &str| SlashCommand { name: name.into(), ..SlashCommand::default() };
         let listed = [skill("compact"), skill("myplugin:deploy-app"), skill("commit"), skill("review")];
         assert_eq!(mid_active("run the tests, then /com"), Some((20, "com")));
         assert_eq!(mid_active("see\n/x"), Some((4, "x")));
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn the_slash_menu_offers_these_commands_unless_claude_code_lists_them() {
-        let listed = |names: &[&str]| names.iter().map(|name| Command { name: (*name).into(), ..Command::default() }).collect::<Vec<_>>();
+        let listed = |names: &[&str]| names.iter().map(|name| SlashCommand { name: (*name).into(), ..SlashCommand::default() }).collect::<Vec<_>>();
         let own = |names: &[&str]| runnable(&listed(names)).map(|command| command.name).skip(names.len()).collect::<Vec<_>>();
         let every = ["status", "export", "btw", "plan", "remote-control", "plugins", "mcp", "usage", "context", "hooks", "memory", "permissions", "skills", "model", "effort", "rewind", "resume", "fork", "branch", "tasks", "workflows", "copy", "bookmarks", "diff", "add-dir", "subtask", "cd", "help", "login", "release-notes", "exit"];
         assert_eq!(own(&["clear"]), every);

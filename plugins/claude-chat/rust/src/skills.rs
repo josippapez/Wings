@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 use wings_plugin::host;
 
-use crate::session::request;
+use crate::session::{Request, ask};
 
 /// The id of the read that fills the dialog.
 pub const ID: &str = "skills-dialog";
@@ -52,7 +52,7 @@ impl Skills {
     }
 
     pub fn reread(&self) -> String {
-        request(ID, json!({ "subtype": "get_skills_dialog" }))
+        ask(ID, Request::SkillsDialog)
     }
 
     /// Takes in Claude Code's answer to the read. False when it isn't that.

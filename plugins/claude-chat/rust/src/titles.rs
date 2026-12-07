@@ -13,9 +13,9 @@
 //!   `waiting`, `completed`, `review_ready` or `failed` ("blocked" arrives as `need_input` in some paths); `needs_action`
 //!   is empty unless it is `blocked`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::session::{Item, request};
+use crate::session::{Item, Request, ask};
 
 /// The id of a rename request, followed by its number, and of the one that suggests a name.
 pub const RENAME: &str = "rename-session-";
@@ -101,12 +101,9 @@ impl Naming {
         }
         self.open = false;
         self.suggesting = None;
-        let mut asked = json!({ "subtype": "rename_session", "title": title, "source": "host" });
-        if let Some(session) = session {
-            asked["session_id"] = session.into();
-        }
+        let asked = Request::Rename { title: title.clone(), session: session.map(str::to_owned) };
         self.renaming = Some((n, title));
-        Some(request(&format!("{RENAME}{n}"), asked))
+        Some(ask(&format!("{RENAME}{n}"), asked))
     }
 
     /// The request that asks Claude Code for a name from the start of the conversation, without naming the session: the
@@ -120,7 +117,7 @@ impl Naming {
         self.suggesting = Some(self.asked);
         self.error = None;
         let about: String = about.chars().take(ABOUT_KEPT).collect();
-        Some(request(SUGGEST, json!({ "subtype": "generate_session_title", "description": about })))
+        Some(ask(SUGGEST, Request::SuggestTitle { about }))
     }
 
     /// An answer to a rename or a suggestion: whether it was one. A name taken sets `title` (and holds it against the
@@ -155,6 +152,7 @@ impl Naming {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn summary(category: &str, detail: &str, needs: &str) -> TurnSummary {
         TurnSummary { category: category.into(), detail: detail.into(), needs_action: needs.into() }

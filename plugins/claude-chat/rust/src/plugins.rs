@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use wings_plugin::format::truncate;
 
-use crate::session::{Command, request};
+use crate::session::{Flag, Mcp, Request, SlashCommand, ask};
 
 /// The ids of the dialog's requests, and the start of a toggle's, which a number ends.
 pub const SETTINGS: &str = "plugins-settings";
@@ -329,7 +329,7 @@ impl Plugins {
     /// The requests that fill the dialog: your settings, for the plugins, and the servers' status. Both only read.
     pub fn ask(&mut self) -> String {
         (self.error, self.auth) = (None, None);
-        [request(SETTINGS, json!({ "subtype": "get_settings" })), request(SERVERS, json!({ "subtype": "mcp_status" }))].concat()
+        [ask(SETTINGS, Request::Settings), ask(SERVERS, Request::McpStatus)].concat()
     }
 
     /// The one request that turns the plugin `id` on or off in this chat, the `n`th write. None when it is so already,
@@ -342,7 +342,7 @@ impl Plugins {
         plugin.on = on;
         self.set.insert(id.to_owned(), on);
         self.unapplied = true;
-        Some(request(&request_id, json!({ "subtype": "apply_flag_settings", "settings": { "enabledPlugins": self.set } })))
+        Some(ask(&request_id, Request::Flag(Flag::Plugins(json!(self.set)))))
     }
 
     /// The one request that turns the server `name` on or off, for this project, the `n`th write. None when it is so
@@ -352,7 +352,7 @@ impl Plugins {
         let request_id = format!("{SERVER_TOGGLE}{n}");
         self.pending.push((request_id.clone(), Undo::Server { name: name.to_owned(), status: server.status.clone() }));
         server.status = if on { "pending" } else { "disabled" }.to_owned();
-        Some(request(&request_id, json!({ "subtype": "mcp_toggle", "serverName": name, "enabled": on })))
+        Some(ask(&request_id, Request::Server { name: name.to_owned(), act: Mcp::Toggle(on) }))
     }
 
     /// The one request that reconnects the server `name`, which failed, the `n`th write. None for a server that didn't fail.
@@ -361,7 +361,7 @@ impl Plugins {
         let request_id = format!("{SERVER_RECONNECT}{n}");
         self.pending.push((request_id.clone(), Undo::Server { name: name.to_owned(), status: server.status.clone() }));
         server.status = "pending".to_owned();
-        Some(request(&request_id, json!({ "subtype": "mcp_reconnect", "serverName": name })))
+        Some(ask(&request_id, Request::Server { name: name.to_owned(), act: Mcp::Reconnect }))
     }
 
     /// Starts watching the servers after a reconnect or a turn on: Claude Code answers those before the server has
@@ -379,7 +379,7 @@ impl Plugins {
 
     /// The request that reads the servers again for watch `generation`. None when that watch is over.
     pub fn recheck(&self, generation: u32) -> Option<String> {
-        self.wants(generation).then(|| request(SERVERS, json!({ "subtype": "mcp_status" })))
+        self.wants(generation).then(|| ask(SERVERS, Request::McpStatus))
     }
 
     /// Watch `generation` ends, with the servers read or not: what is still connecting keeps the "Refresh" hint.
@@ -396,7 +396,7 @@ impl Plugins {
         let request_id = format!("{SERVER_AUTH}{n}");
         self.pending.push((request_id.clone(), Undo::Auth { name: name.to_owned() }));
         (self.error, self.auth) = (None, None);
-        Some(request(&request_id, json!({ "subtype": "mcp_authenticate", "serverName": name })))
+        Some(ask(&request_id, Request::Server { name: name.to_owned(), act: Mcp::SignIn }))
     }
 
     /// The one request that signs the connected server `name` out, the `n`th write. None for any other server.
@@ -405,7 +405,7 @@ impl Plugins {
         let request_id = format!("{SERVER_SIGN_OUT}{n}");
         self.pending.push((request_id.clone(), Undo::Server { name: name.to_owned(), status: server.status.clone() }));
         server.status = "needs-auth".to_owned();
-        Some(request(&request_id, json!({ "subtype": "mcp_clear_auth", "serverName": name })))
+        Some(ask(&request_id, Request::Server { name: name.to_owned(), act: Mcp::SignOut }))
     }
 
     /// Takes in Claude Code's answer to the sign-in of `name`: the page to open, or none when it needs none.
@@ -422,13 +422,13 @@ impl Plugins {
     /// runs would change under it.
     pub fn reload(&mut self) -> String {
         self.error = None;
-        request(RELOAD, json!({ "subtype": "reload_plugins", "refuse_if_busy": true }))
+        ask(RELOAD, Request::ReloadPlugins)
     }
 
     /// What follows an install: the plugins reload to load it, and your settings are read again for the list.
     pub fn after_install(&mut self) -> String {
         self.unapplied = true;
-        [self.reload(), request(SETTINGS, json!({ "subtype": "get_settings" }))].concat()
+        [self.reload(), ask(SETTINGS, Request::Settings)].concat()
     }
 
     /// Takes in Claude Code's answer `response` to the request `id`. False when it isn't the dialog's.
@@ -499,7 +499,7 @@ impl Plugins {
 }
 
 /// How many of `commands` the plugin `name` brings: its skills and commands, which Claude Code names `<plugin>:<name>`.
-pub fn skills(commands: &[Command], name: &str) -> usize {
+pub fn skills(commands: &[SlashCommand], name: &str) -> usize {
     commands.iter().filter(|command| command.name.strip_prefix(name).is_some_and(|rest| rest.starts_with(':'))).count()
 }
 

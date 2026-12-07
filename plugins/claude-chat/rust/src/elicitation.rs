@@ -246,7 +246,7 @@ fn answer_line(request: &str, action: Action, content: Option<Value>) -> String 
     if let Some(content) = content {
         response["content"] = content;
     }
-    format!("{}\n", json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }))
+    crate::session::answer(request, response)
 }
 
 impl Session {

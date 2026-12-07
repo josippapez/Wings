@@ -2,9 +2,9 @@
 //! Claude Code turns it on and off on a `remote_control` request, as the Desktop app's and VS Code's `/remote-control`
 //! do, and answers with the session's link.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::session::request;
+use crate::session::{Request, ask};
 
 /// The id of the chat's requests to turn Remote Control on or off.
 pub const REQUEST: &str = "remote-control";
@@ -23,11 +23,7 @@ pub enum Remote {
 /// The line that turns it on, under `name` when given, else the chat's own title on claude.ai.
 pub fn connect(remote: &mut Remote, name: Option<&str>) -> String {
     *remote = Remote::Connecting;
-    let mut asked = json!({ "subtype": "remote_control", "enabled": true });
-    if let Some(name) = name {
-        asked["name"] = json!(name);
-    }
-    request(REQUEST, asked)
+    ask(REQUEST, Request::Remote { on: true, name: name.map(str::to_owned) })
 }
 
 /// The line that turns it off. The chat goes on here.
@@ -35,7 +31,7 @@ pub fn disconnect(remote: &mut Remote) -> String {
     if let Remote::On(url) = remote {
         *remote = Remote::Disconnecting(std::mem::take(url));
     }
-    request(REQUEST, json!({ "subtype": "remote_control", "enabled": false }))
+    ask(REQUEST, Request::Remote { on: false, name: None })
 }
 
 /// Claude Code's answer to one of these requests, with what to tell you when it refused. None for any other answer.
@@ -63,6 +59,7 @@ pub fn answered(remote: &mut Remote, id: &str, response: &Value) -> Option<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn success(response: Value) -> Value {
         json!({ "subtype": "success", "request_id": REQUEST, "response": response })

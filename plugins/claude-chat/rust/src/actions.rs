@@ -8,11 +8,11 @@
 
 use std::collections::HashSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     elicitation::Elicitation,
-    session::{Item, Session, Task, request},
+    session::{Item, Request, Session, Task, ask},
 };
 
 /// The id of the request that moves a command to the background, followed by the call's id.
@@ -62,7 +62,7 @@ impl Session {
         if !running || !self.ops.moving.insert(id.to_owned()) {
             return None;
         }
-        Some(request(&format!("{BACKGROUND}{id}"), json!({ "subtype": "background_tasks", "tool_use_id": id })))
+        Some(ask(&format!("{BACKGROUND}{id}"), Request::Background { call: id.to_owned() }))
     }
 }
 
@@ -118,6 +118,7 @@ pub fn relayed_note(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::session::Tool;
 
     fn session_running(name: &str, output: Option<(String, bool)>) -> Session {

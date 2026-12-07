@@ -582,7 +582,7 @@ pub struct Model {
 
 /// A slash command, as `initialize` lists it.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Command {
+pub struct SlashCommand {
     pub name: String,
     pub description: String,
     pub hint: String,
@@ -596,7 +596,7 @@ pub struct Command {
     pub terminal: bool,
 }
 
-impl Command {
+impl SlashCommand {
     /// Whether `/name` runs it, by its name or one of its aliases.
     pub fn answers(&self, name: &str) -> bool {
         self.name == name || self.aliases.iter().any(|alias| alias == name)
@@ -686,7 +686,7 @@ pub struct Session {
     /// The mode the opening input asked for, which `mode` shows once Claude Code has accepted it.
     pub start_mode: Option<String>,
     pub models: Vec<Model>,
-    pub commands: Vec<Command>,
+    pub commands: Vec<SlashCommand>,
     /// The tokens in the context window after the last message, and how many it holds.
     pub context: Option<(u64, u64)>,
     /// What the usage and context views show, once Claude Code has answered, or why it couldn't.
@@ -1055,12 +1055,12 @@ fn is_plugin(command: &Value) -> bool {
 }
 
 /// The slash commands `initialize` or a reload of the plugins lists.
-pub(crate) fn commands(list: &Value) -> Vec<Command> {
+pub(crate) fn commands(list: &Value) -> Vec<SlashCommand> {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
     list.as_array()
         .into_iter()
         .flatten()
-        .map(|command| Command {
+        .map(|command| SlashCommand {
             name: text(command, "name"),
             description: text(command, "description"),
             hint: text(command, "argumentHint"),
@@ -1602,8 +1602,11 @@ mod claude_out;
 mod command;
 mod event;
 
-pub(crate) use claude_out::{cancel, request};
+pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
+pub(crate) use command::{Command, Flag, Mcp, Request, Ui};
 use claude_out::uuid;
+#[cfg(test)]
+pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Window};
 
 #[cfg(test)]

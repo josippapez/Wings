@@ -8,7 +8,7 @@
 //! through the same code) and from the question it asks. Claude Code's `get_plan` request, which answers with the
 //! plan file of the session, refreshes the newest.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use wings_plugin::format::truncate;
 
 use crate::{
@@ -104,7 +104,7 @@ impl Plans {
             return None;
         }
         self.note = None;
-        Some(crate::session::request(REFRESH, json!({ "subtype": "get_plan" })))
+        Some(crate::session::ask(REFRESH, crate::session::Request::Plan))
     }
 
     /// Claude Code's answer to `get_plan` (`{ exists, content?, path? }`): the plan file replaces the text of the newest plan,
@@ -304,6 +304,7 @@ pub fn count(comments: &[Comment]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use crate::session::{Detail, Tool};
 
     fn tool(id: &str, output: Option<(&str, bool)>) -> Item {

@@ -11,7 +11,7 @@
 
 use crate::{
     plugins::Show,
-    session::Command,
+    session::SlashCommand,
     setup::Which,
     terminal_commands::{COMMANDS as TERMINAL, Terminal},
     usage::Panel,
@@ -137,7 +137,7 @@ pub enum Found<'a> {
 
 /// The names that run the same command as `name`: those of Claude Code's listed command that answers to it, else of its
 /// terminal one, else `name` alone.
-fn names<'a>(name: &'a str, listed: &'a [Command]) -> Vec<&'a str> {
+fn names<'a>(name: &'a str, listed: &'a [SlashCommand]) -> Vec<&'a str> {
     if let Some(command) = listed.iter().find(|command| command.answers(name)) {
         return std::iter::once(command.name.as_str()).chain(command.aliases.iter().map(String::as_str)).collect();
     }
@@ -152,13 +152,13 @@ fn terminal(name: &str) -> Option<&'static Terminal> {
 }
 
 /// The row of `TABLE` that `/name` runs.
-fn own(name: &str, listed: &[Command]) -> Option<&'static (&'static str, &'static str, &'static str, Local)> {
+fn own(name: &str, listed: &[SlashCommand]) -> Option<&'static (&'static str, &'static str, &'static str, Local)> {
     let names = names(name, listed);
     TABLE.iter().find(|(own, ..)| names.contains(own))
 }
 
 /// What the draft `text` is, when it is a `/name` the chat answers itself rather than sends.
-pub fn recognize<'a>(text: &'a str, listed: &[Command]) -> Option<Found<'a>> {
+pub fn recognize<'a>(text: &'a str, listed: &[SlashCommand]) -> Option<Found<'a>> {
     let typed = text.trim().strip_prefix('/')?;
     let (name, rest) = typed.split_once(char::is_whitespace).map_or((typed, ""), |(name, rest)| (name, rest.trim()));
     if name.is_empty() || name.contains('/') {
@@ -190,7 +190,7 @@ fn with_number(local: Local, rest: &str) -> Local {
 }
 
 /// What the dialogs and panels of the table open, when the draft is exactly one of them.
-pub fn find(text: &str, listed: &[Command]) -> Option<Local> {
+pub fn find(text: &str, listed: &[SlashCommand]) -> Option<Local> {
     match recognize(text, listed)? {
         Found::Own(local @ (Local::Panel(_) | Local::Dialog(_) | Local::Setup(_) | Local::Skills), _) => Some(local),
         _ => None,
@@ -200,7 +200,7 @@ pub fn find(text: &str, listed: &[Command]) -> Option<Local> {
 /// Whether picking `name` in the slash menu runs it at once, as Enter on the typed name does: a command the chat answers
 /// alone, and a terminal one, which says so. The rest are filled in for what you write after them: a task, a name, a
 /// folder, or what a skill takes.
-pub fn runs_bare(name: &str, listed: &[Command]) -> bool {
+pub fn runs_bare(name: &str, listed: &[SlashCommand]) -> bool {
     match recognize(&format!("/{name}"), listed) {
         Some(Found::Own(local, _)) => !matches!(local, Local::Plan | Local::RemoteControl | Local::AddDir | Local::Cd),
         Some(Found::Terminal(_)) => true,
@@ -220,22 +220,22 @@ pub fn note(found: &Found) -> Option<String> {
 
 /// Every command, for the slash menu and `/help`: Claude Code's as it lists them, then the chat's own it doesn't list,
 /// each with the other names Claude Code gives it, then its terminal ones that neither has.
-pub fn all(listed: &[Command]) -> Vec<Command> {
+pub fn all(listed: &[SlashCommand]) -> Vec<SlashCommand> {
     let aliases = |name: &str| names(name, listed).into_iter().filter(|other| *other != name).map(str::to_owned).collect();
-    let own = TABLE.iter().filter(|(name, ..)| listed.iter().all(|command| command.name != *name)).map(|(name, description, hint, _)| Command {
+    let own = TABLE.iter().filter(|(name, ..)| listed.iter().all(|command| command.name != *name)).map(|(name, description, hint, _)| SlashCommand {
         name: (*name).to_owned(),
         description: (*description).to_owned(),
         hint: (*hint).to_owned(),
         aliases: aliases(name),
-        ..Command::default()
+        ..SlashCommand::default()
     });
-    let terminal = TERMINAL.iter().filter(|found| listed.iter().all(|command| !command.answers(found.name)) && own_of(found).is_none()).map(|found| Command {
+    let terminal = TERMINAL.iter().filter(|found| listed.iter().all(|command| !command.answers(found.name)) && own_of(found).is_none()).map(|found| SlashCommand {
         name: found.name.to_owned(),
         description: found.description.to_owned(),
         hint: found.hint.to_owned(),
         aliases: found.aliases.iter().map(|alias| (*alias).to_owned()).collect(),
         terminal: true,
-        ..Command::default()
+        ..SlashCommand::default()
     });
     listed.iter().cloned().chain(own).chain(terminal).collect()
 }
@@ -249,8 +249,8 @@ fn own_of(found: &Terminal) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    fn listed(names: &[(&str, bool)]) -> Vec<Command> {
-        names.iter().map(|(name, builtin)| Command { name: (*name).into(), builtin: *builtin, ..Command::default() }).collect()
+    fn listed(names: &[(&str, bool)]) -> Vec<SlashCommand> {
+        names.iter().map(|(name, builtin)| SlashCommand { name: (*name).into(), builtin: *builtin, ..SlashCommand::default() }).collect()
     }
 
     #[test]

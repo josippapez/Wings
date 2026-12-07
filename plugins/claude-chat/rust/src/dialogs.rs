@@ -63,7 +63,7 @@ fn answer_line(request: &str, choice: Choice) -> String {
         Some(result) => json!({ "behavior": "completed", "result": result }),
         None => json!({ "behavior": "cancelled" }),
     };
-    format!("{}\n", json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }))
+    crate::session::answer(request, response)
 }
 
 /// The dialog of `kind` in a `control_request` line, with its request id and payload. None for another kind.
@@ -293,24 +293,24 @@ impl Session {
         self.ops.fallbacks.retain(|asked| asked.request != request);
     }
 
-    /// Keeps the dialog `line` asks, when it is one of these kinds, with an alert the first time something asks you. False
-    /// for any other kind.
-    pub fn ask_dialog(&mut self, line: &Value) -> bool {
-        let (title, said) = if let Some(asked) = Consent::parse(line) {
-            let said = (asked.title(), asked.body());
-            self.ops.consents.push(asked);
-            said
-        } else if let Some(asked) = AutoFallback::parse(line) {
-            let said = (asked.title.clone(), asked.paragraphs.first().cloned().unwrap_or_default());
-            self.ops.fallbacks.push(asked);
-            said
-        } else {
-            return false;
-        };
+    /// Keeps the consent `asked`, with an alert the first time something asks you.
+    pub fn ask_consent(&mut self, asked: Consent) {
+        let said = (asked.title(), asked.body());
+        self.ops.consents.push(asked);
+        self.alert_dialog(said);
+    }
+
+    /// Keeps the fallback `asked`, with an alert the first time something asks you.
+    pub fn ask_fallback(&mut self, asked: AutoFallback) {
+        let said = (asked.title.clone(), asked.paragraphs.first().cloned().unwrap_or_default());
+        self.ops.fallbacks.push(asked);
+        self.alert_dialog(said);
+    }
+
+    fn alert_dialog(&mut self, (title, said): (String, String)) {
         if !std::mem::replace(&mut self.asked_you, true) {
             self.alerts.push((title, wings_plugin::format::truncate(&said, 200)));
         }
-        true
     }
 }
 

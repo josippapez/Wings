@@ -25,7 +25,7 @@ use crate::{
     mentions::{self, Files},
     plugins, prefs,
     composer::{self, Escape},
-    session::{self, Command, Draft, Item, Restore, Session},
+    session::{self, SlashCommand, Draft, Item, Restore, Session},
     usage::Panel,
 };
 
@@ -1301,7 +1301,7 @@ pub fn send() {
                 c.help = Some(query);
                 c.draft.clear();
             });
-            return write(|_, _| Some(session::request(RELOAD_SKILLS, json!({ "subtype": "reload_skills" }))));
+            return write(|_, _| Some(session::ask(RELOAD_SKILLS, session::Request::ReloadSkills)));
         }
         _ => {}
     }
@@ -1339,7 +1339,7 @@ pub fn send() {
             if let Some(command) = crate::shell::command(&text) {
                 c.draft.clear();
                 composer::forget();
-                return Some(crate::shell::line(command));
+                return Some(session::shell(command));
             }
             // /status, /export and /btw open a dialog, and /plan sets the mode and sends its task, all in this one write.
             if let Some(line) = c.session.typed_command(&text, host::now() as u64, n) {
@@ -1774,7 +1774,7 @@ pub fn insert_command(name: &str) {
 
 /// The commands whose name holds what the draft has after its `/`, while that is one word: Claude Code's, and the ones the
 /// chat answers itself that it doesn't list.
-pub fn command_matches(c: &Chat) -> Vec<Command> {
+pub fn command_matches(c: &Chat) -> Vec<SlashCommand> {
     let Some(typed) = c.draft.strip_prefix('/').filter(|typed| !typed.contains(char::is_whitespace)) else {
         return Vec::new();
     };
@@ -1786,7 +1786,7 @@ pub fn command_matches(c: &Chat) -> Vec<Command> {
 }
 
 /// The commands the `/word` partway through the draft completes (`commands::mid_menu`), with where the word starts.
-pub fn mid_matches(c: &Chat) -> Option<(usize, Vec<Command>)> {
+pub fn mid_matches(c: &Chat) -> Option<(usize, Vec<SlashCommand>)> {
     let (start, query) = commands::mid_active(&c.draft)?;
     Some((start, commands::mid_menu(&c.session.commands, query, c.slash_all)))
 }
@@ -2082,7 +2082,7 @@ pub fn typed(value: &str) -> bool {
     // Opening the slash menu has Claude Code look for skills on disk again: the menu shows its list at once and changes
     // in place when the new one comes (`commands_changed`).
     if with(|c| c.menu_reload.typed(&c.draft, host::now() as u64)) {
-        write(|_, _| Some(session::request(RELOAD_SKILLS, json!({ "subtype": "reload_skills" }))));
+        write(|_, _| Some(session::ask(RELOAD_SKILLS, session::Request::ReloadSkills)));
     }
     let after = with(|c| drawn_from(c).zip(Some(c.session.suggestion.clone())));
     before.is_none() || before != after

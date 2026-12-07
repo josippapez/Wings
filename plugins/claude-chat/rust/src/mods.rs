@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Value, json};
 
-use crate::session::request;
+use crate::session::{Ui, ui};
 
 /// The surface the chat draws as: Claude Code Desktop's elements, but `Client`, which runs a plugin's own code.
 pub const SURFACE: &str = "desktop";
@@ -175,27 +175,23 @@ pub struct Mods {
 /// The request that attaches the chat as a surface, among those it opens with. A docked layout, so a pane a plugin opens
 /// unasked is a sidebar, as the chat's side panel is. The chat answers a plugin's read and fill of the message box.
 pub fn attach() -> String {
-    let viewport = json!({ "columns": 100, "rows": 40, "isFullscreen": true });
-    request(ATTACH, json!({ "subtype": "ui_attach", "surface": SURFACE, "client_id": CLIENT, "viewport": viewport, "answers": ["ui_prompt_read", "ui_prompt_fill"], "draws": ["Progress"] }))
+    ui(ATTACH, Ui::Attach)
 }
 
 /// The request for a tool call's row (`ToolUse`) or its result (`ToolResult`), kept under `key`, with the props Claude
 /// Code's own row reads.
 pub fn render_row(key: &str, component: &str, call: &str, props: Value, n: u32) -> String {
-    request(
-        &format!("{RENDER}{key}-{n}"),
-        json!({ "subtype": "ui_render", "surface": SURFACE, "client_id": CLIENT, "component": component, "instance_id": call, "props": props }),
-    )
+    ui(&format!("{RENDER}{key}-{n}"), Ui::Render { component: component.to_owned(), instance: call.to_owned(), props })
 }
 
 /// The request for the rows mods add to a right-click menu on what `props` names: a `link` or `code`.
 pub fn render_menu(props: Value, n: u32) -> String {
-    request(&format!("{RENDER}{MENU}-{n}"), json!({ "subtype": "ui_render", "surface": SURFACE, "client_id": CLIENT, "component": "ContextMenu", "instance_id": MENU, "props": props }))
+    ui(&format!("{RENDER}{MENU}-{n}"), Ui::Render { component: "ContextMenu".to_owned(), instance: MENU.to_owned(), props })
 }
 
 /// The answer to Claude Code's request `id`.
 pub fn answer(id: &str, response: Value) -> String {
-    format!("{}\n", json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } }))
+    crate::session::answer(id, response)
 }
 
 /// `value` with each text longer than `KEPT` cut to it.
@@ -218,30 +214,22 @@ pub fn render(instance: &str, n: u32) -> String {
         THEME => ("Theme", json!({})),
         _ => ("Pane", json!({})),
     };
-    request(
-        &format!("{RENDER}{instance}-{n}"),
-        json!({ "subtype": "ui_render", "surface": SURFACE, "client_id": CLIENT, "component": component, "instance_id": instance, "props": props }),
-    )
+    ui(&format!("{RENDER}{instance}-{n}"), Ui::Render { component: component.to_owned(), instance: instance.to_owned(), props })
 }
 
 /// The request that submits what you typed in a mod's field, numbered `n`, from its `press` and its key.
 pub fn input(instance: &str, press: &Value, key: &str, value: &str, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    let body = json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "submit", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT });
-    Some(request(&format!("{INPUT}{instance}-{n}"), body))
+    Some(ui(&format!("{INPUT}{instance}-{n}"), Ui::Submit { plugin: plugin.to_owned(), handle, value: value.to_owned(), key: key.to_owned() }))
 }
 
 /// The request that tells a mod what is in its field as you type (`kind` `change`), numbered `n`. Claude Code runs the
 /// mod's `onInput` and answers `{ handled, element, value }`.
 pub fn input_change(instance: &str, press: &Value, key: &str, value: &str, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    let mut body = json!({ "subtype": "ui_input", "plugin": plugin, "handle": handle, "kind": "change", "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT });
     // A redraw after each edit retires the field's handle: with its component and instance Claude Code finds the field again.
-    if let Some(component) = component_of(instance) {
-        body["component"] = json!(component);
-        body["instance_id"] = json!(instance.strip_prefix(PLACED).unwrap_or(instance));
-    }
-    Some(request(&format!("{INPUT}{instance}-{n}"), body))
+    let again = component_of(instance).map(|component| (component.to_owned(), instance.strip_prefix(PLACED).unwrap_or(instance).to_owned()));
+    Some(ui(&format!("{INPUT}{instance}-{n}"), Ui::Change { plugin: plugin.to_owned(), handle, value: value.to_owned(), key: key.to_owned(), again }))
 }
 
 /// The component a tree of the chat's key was asked for as, for the fields of a pane, the band and a placed row.
@@ -258,45 +246,36 @@ fn component_of(instance: &str) -> Option<&'static str> {
 /// The request that picks `value` in a mod's dropdown, numbered `n`.
 pub fn select(instance: &str, press: &Value, key: &str, value: &str, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    let body = json!({ "subtype": "ui_select", "plugin": plugin, "handle": handle, "value": value, "key": key, "surface": SURFACE, "client_id": CLIENT });
-    Some(request(&format!("{SELECT}{instance}-{n}"), body))
+    Some(ui(&format!("{SELECT}{instance}-{n}"), Ui::Select { plugin: plugin.to_owned(), handle, value: value.to_owned(), key: key.to_owned() }))
 }
 
 /// The request that tells Claude Code you closed pane `id` in Wings, numbered `n`: it runs the plugin's close, which may
 /// keep the pane open, and the roster that follows says whether it closed.
 pub fn close(id: &str, n: u32) -> String {
-    request(&format!("{CLOSE}{n}"), json!({ "subtype": "ui_close", "id": id, "client_id": CLIENT }))
+    ui(&format!("{CLOSE}{n}"), Ui::Close { pane: id.to_owned() })
 }
 
 /// The request that tells Claude Code you picked pane `id` and Wings shows it, numbered `n`.
 pub fn pane_show(id: &str, n: u32) -> String {
-    request(&format!("{PANE}show-{n}"), json!({ "subtype": "ui_pane_show", "id": id, "surface": SURFACE, "client_id": CLIENT }))
+    ui(&format!("{PANE}show-{n}"), Ui::PaneShow { pane: id.to_owned() })
 }
 
 /// The request that tells Claude Code which pane holds the keyboard, numbered `n`: `id` once Wings focused it, which also
 /// settles a standing focus request, and null where it refused one.
 pub fn pane_focus(id: Option<&str>, n: u32) -> String {
-    request(&format!("{PANE}focus-{n}"), json!({ "subtype": "ui_pane_focus", "id": id, "surface": SURFACE, "client_id": CLIENT }))
+    ui(&format!("{PANE}focus-{n}"), Ui::PaneFocus { pane: id.map(str::to_owned) })
 }
 
 /// The request that presses a link of a mod's `Markdown` (`href` as the text wrote it), numbered `n`.
 pub fn press_link(instance: &str, press: &Value, key: Option<&str>, href: &str, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    let mut body = json!({ "subtype": "ui_press", "plugin": plugin, "handle": handle, "href": href, "surface": SURFACE, "client_id": CLIENT, "press_id": format!("p{n}") });
-    if let Some(key) = key {
-        body["key"] = json!(key);
-    }
-    Some(request(&format!("{PRESS}{instance}-{n}"), body))
+    Some(ui(&format!("{PRESS}{instance}-{n}"), Ui::Press { plugin: plugin.to_owned(), handle, key: key.map(str::to_owned), href: Some(href.to_owned()), n }))
 }
 
 /// The request that presses a button of `instance`'s tree, numbered `n`, from its `press` and its key.
 pub fn press(instance: &str, press: &Value, key: Option<&str>, n: u32) -> Option<String> {
     let (plugin, handle) = (press["plugin"].as_str()?, press["handle"].as_u64()?);
-    let mut body = json!({ "subtype": "ui_press", "plugin": plugin, "handle": handle, "surface": SURFACE, "client_id": CLIENT, "press_id": format!("p{n}") });
-    if let Some(key) = key {
-        body["key"] = json!(key);
-    }
-    Some(request(&format!("{PRESS}{instance}-{n}"), body))
+    Some(ui(&format!("{PRESS}{instance}-{n}"), Ui::Press { plugin: plugin.to_owned(), handle, key: key.map(str::to_owned), href: None, n }))
 }
 
 impl Mods {

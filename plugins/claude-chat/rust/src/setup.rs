@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 use wings_plugin::host;
 
-use crate::session::{MODES, request};
+use crate::session::{MODES, Request, ask};
 
 /// The ids of the dialogs' reads.
 pub const HOOKS: &str = "hooks-listing";
@@ -199,9 +199,9 @@ impl Edit {
     /// The read that lists what it changed again.
     pub fn reread(&self) -> String {
         match self {
-            Edit::AddRule { .. } | Edit::RemoveRule { .. } => request(RULES, json!({ "subtype": "list_permission_rules" })),
-            Edit::RemoveHook { .. } => request(HOOKS, json!({ "subtype": "get_hooks_listing" })),
-            Edit::Memory { .. } => request(MEMORY, json!({ "subtype": "get_memory_dialog" })),
+            Edit::AddRule { .. } | Edit::RemoveRule { .. } => ask(RULES, Request::PermissionRules),
+            Edit::RemoveHook { .. } => ask(HOOKS, Request::HooksListing),
+            Edit::Memory { .. } => ask(MEMORY, Request::MemoryDialog),
         }
     }
 }
@@ -299,7 +299,7 @@ pub struct Setup {
 
 /// The reads that fill the memory dialog again, after a file it lists changed.
 pub fn reread_memory() -> String {
-    [request(MEMORY, json!({ "subtype": "get_memory_dialog" })), request(SIZES, json!({ "subtype": "get_context_usage" }))].concat()
+    [ask(MEMORY, Request::MemoryDialog), ask(SIZES, Request::ContextUsage)].concat()
 }
 
 impl Setup {
@@ -311,7 +311,7 @@ impl Setup {
         match which {
             Which::Hooks => {
                 self.hooks = None;
-                [request(HOOKS, json!({ "subtype": "get_hooks_listing" })), request(FOLDER, json!({ "subtype": "get_memory_dialog" }))].concat()
+                [ask(HOOKS, Request::HooksListing), ask(FOLDER, Request::MemoryDialog)].concat()
             }
             Which::Memory => {
                 (self.memory, self.sizes, self.copied) = (None, Vec::new(), None);
@@ -321,9 +321,9 @@ impl Setup {
                 (self.rules, self.mode, self.behavior) = (None, None, "allow".into());
                 self.query.clear();
                 [
-                    request(RULES, json!({ "subtype": "list_permission_rules" })),
-                    request(MODE, json!({ "subtype": "get_settings" })),
-                    request(FOLDER, json!({ "subtype": "get_memory_dialog" })),
+                    ask(RULES, Request::PermissionRules),
+                    ask(MODE, Request::Settings),
+                    ask(FOLDER, Request::MemoryDialog),
                 ]
                 .concat()
             }
