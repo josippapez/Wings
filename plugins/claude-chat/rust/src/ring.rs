@@ -44,7 +44,31 @@ fn has_content(c: &Chat) -> bool {
 pub fn toggle() {
     // One floating card at a time: opening the usage popover closes the branch list.
     crate::branch::close();
-    chat::with(|c| c.usage_open = !c.usage_open);
+    if chat::with(|c| {
+        c.usage_open = !c.usage_open;
+        c.usage_open
+    }) {
+        reload_accounts();
+    }
+}
+
+/// Reads the accounts again as the popover opens: a sign-in or sign-out in Wings' settings, the Claude accounts plugin or
+/// a terminal tells an open chat nothing, and the list was only read when the chat started. The account the chat runs under
+/// stays the one ticked, since signing in or out doesn't move it; asking which it is again could copy its transcript.
+fn reload_accounts() {
+    let run = chat::with(|c| c.run);
+    wings_plugin::task::spawn(async move {
+        let Ok(mut accounts) = host::accounts().await else { return };
+        chat::with(|c| {
+            if c.run != run {
+                return;
+            }
+            for account in &mut accounts {
+                account.current = c.accounts.iter().any(|known| known.current && known.name == account.name);
+            }
+            c.accounts = accounts;
+        });
+    });
 }
 
 pub fn close() {
@@ -348,5 +372,34 @@ mod tests {
         assert_eq!(said, "This chat 92% · next 5 hours 85% · this week 8% · cache warm for 4m. Your account and limits");
         assert_eq!(title(&[], None), "Your account and limits");
         assert_eq!(title(&rings[1..2], None), "Next 5 hours 85%. Your account and limits");
+    }
+
+    #[test]
+    fn opening_the_popover_shows_an_account_signed_in_since_the_chat_started() {
+        use wings_plugin::host::AccountChoice;
+        chat::with(|c| {
+            c.usage_open = false;
+            c.accounts = vec![AccountChoice { name: Some("work".into()), email: None, signed_in: false, current: true }];
+        });
+        // Signed in elsewhere since: Wings lists the account with its email, and another one beside it.
+        host::testing::answer(|method, _| match method {
+            "claudeAccountChoices" => Ok(serde_json::json!([
+                { "name": null, "email": "me@home.example", "signedIn": true },
+                { "name": "work", "email": "me@work.example", "signedIn": true },
+            ])),
+            _ => Ok(serde_json::Value::Null),
+        });
+        toggle();
+        host::testing::settle();
+        let accounts = chat::with(|c| c.accounts.clone());
+        assert_eq!(
+            accounts,
+            [
+                AccountChoice { name: None, email: Some("me@home.example".into()), signed_in: true, current: false },
+                AccountChoice { name: Some("work".into()), email: Some("me@work.example".into()), signed_in: true, current: true },
+            ]
+        );
+        let shown = wings_plugin::ui::tree_json(chat::with(|c| popover(c))).to_string();
+        assert!(shown.contains("me@work.example") && shown.contains("me@home.example"), "{shown}");
     }
 }
