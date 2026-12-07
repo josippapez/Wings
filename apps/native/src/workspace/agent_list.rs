@@ -749,14 +749,15 @@ fn row_lines(parts: RowLines) -> Div {
                 .child(div().min_w_0().truncate().child(status))
                 .children(account),
         )
-        // The desktop's `text-muted-foreground/70`: what the agent just did, from Settings' model.
+        // What the agent just did, from Settings' model, in the full muted colour: at 70% it read 3.7:1 in Dark and 2.7:1
+        // in Light, under the 4.5:1 small text needs.
         .children(summary.map(|(summary, spot)| {
             div()
                 .min_w_0()
                 .truncate()
                 .text_size(scale.px(11.0))
                 .line_height(scale.px(16.0))
-                .text_color(rgba(theme::muted_foreground() << 8 | 0xb3))
+                .text_color(rgb(theme::muted_foreground()))
                 .children(spot.and_then(|spot| crate::ui::spot(move || spot)))
                 .child(summary)
         }))
