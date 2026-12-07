@@ -63,6 +63,9 @@ pub const WIDE: u32 = 640;
 /// How wide a browser tab in the pane starts: a page needs room to be read. The split narrows it to leave the conversation
 /// `CHAT_LEAST`.
 pub const BROWSER: u32 = 900;
+/// How wide the Changes pane starts: more than any page, so the split gives it all but the conversation's `CHAT_LEAST`.
+/// Diffs read far better wide.
+pub const FULL: u32 = 4000;
 /// The least the conversation keeps beside the pane. The page has no room for both under `CHAT_LEAST` plus the pane.
 pub const CHAT_LEAST: u32 = 360;
 /// The widest and narrowest the pane's dragged edge can set it.
@@ -119,14 +122,30 @@ pub fn helpers(c: &Chat) -> Vec<&Tool> {
 pub fn width_of(c: &Chat) -> u32 {
     match open(c) {
         Some(Pane::Tab(_)) => c.tab_width.unwrap_or(BROWSER),
+        Some(Pane::Changes) => c.changes_width.unwrap_or(FULL),
         _ => c.pane_width.unwrap_or(NARROW),
     }
-    .clamp(MIN, MAX)
+    .clamp(MIN, widest(c))
 }
 
-/// Where the pane's width is kept: a browser tab keeps its own.
+/// The widest the open pane can be set: Changes has no cap but the page's.
+fn widest(c: &Chat) -> u32 {
+    if open(c) == Some(Pane::Changes) { FULL } else { MAX }
+}
+
+/// Where the pane's width is kept: a browser tab and Changes keep their own.
 fn width_slot(c: &mut Chat) -> &mut Option<u32> {
-    if matches!(open(c), Some(Pane::Tab(_))) { &mut c.tab_width } else { &mut c.pane_width }
+    match open(c) {
+        Some(Pane::Tab(_)) => &mut c.tab_width,
+        Some(Pane::Changes) => &mut c.changes_width,
+        _ => &mut c.pane_width,
+    }
+}
+
+/// Whether the open pane gives way to leave the conversation its least instead of taking the page's place: a browser tab
+/// and Changes, which start wider than most pages have room for.
+pub fn gives_way(c: &Chat) -> bool {
+    matches!(open(c), Some(Pane::Tab(_) | Pane::Changes))
 }
 
 /// Whether the pane is the widened one.
@@ -187,10 +206,14 @@ pub fn close() {
     });
 }
 
-/// The widen button: 400 and 640 points.
+/// The widen button: 400 and 640 points, a browser tab's 900 and Changes' whole page.
 pub fn widen() {
     chat::with(|c| {
-        let wide = if matches!(open(c), Some(Pane::Tab(_))) { BROWSER } else { WIDE };
+        let wide = match open(c) {
+            Some(Pane::Tab(_)) => BROWSER,
+            Some(Pane::Changes) => FULL,
+            _ => WIDE,
+        };
         let to = if widened(c) { NARROW } else { wide };
         *width_slot(c) = Some(to);
     });
@@ -198,7 +221,10 @@ pub fn widen() {
 
 /// The pane's dragged edge was let go at `size`.
 pub fn resized(size: u32) {
-    chat::with(|c| *width_slot(c) = Some(size.clamp(MIN, MAX)));
+    chat::with(|c| {
+        let widest = widest(c);
+        *width_slot(c) = Some(size.clamp(MIN, widest));
+    });
 }
 
 /// The split round the pane says whether the page is too narrow for it beside the conversation.

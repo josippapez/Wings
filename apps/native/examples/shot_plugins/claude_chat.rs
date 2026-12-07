@@ -1644,9 +1644,9 @@ esac"##,
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Close"), "Review"),
         ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Undo all"),
-        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:800;dragedge:1176,160"), "Undo all"),
+        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower;wait:800;dragedge:1176,160"), "Undo all"),
         ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
-        ("pane-changes-wide", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane wider"), "Undo all"),
+        ("pane-changes-narrow", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower"), "Undo all"),
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
@@ -2369,8 +2369,9 @@ esac"##,
             &[1280.0]
         } else if ["pane-live", "pane-live-done"].contains(&name) {
             &[1280.0, 1000.0]
-        } else if name == "pane-changes-wide" {
-            // The widen button is there only where the pane and the conversation both fit, so 640 has none to press.
+        } else if name == "pane-changes-narrow" {
+            // Changes opens as wide as the page allows; its button narrows it. It is there only where the pane and the
+            // conversation both fit, so 640 has none to press.
             &[1280.0, 1000.0]
         } else if name == "pane-drag" {
             &[1600.0]

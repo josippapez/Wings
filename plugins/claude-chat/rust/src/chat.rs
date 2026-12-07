@@ -173,6 +173,8 @@ pub struct Chat {
     pub pane_width: Option<u32>,
     /// The same for a browser tab in the pane, which starts far wider than the other panes (`pane::BROWSER`).
     pub tab_width: Option<u32>,
+    /// The same for the Changes pane, which starts as wide as the page allows (`pane::FULL`).
+    pub changes_width: Option<u32>,
     /// The file the Changes pane shows, by its place among the session's changed files.
     pub pane_file: usize,
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
@@ -318,6 +320,7 @@ thread_local! {
         pane: None,
         pane_width: None,
         tab_width: None,
+        changes_width: None,
         pane_file: 0,
         pane_narrow: None,
         live_came: false,

@@ -172,9 +172,9 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         // Every pane is a card with its own edge (Claude's browser too): a line beside it read as a second border.
         .prop("hairline", false)
         // Closed, the pane is judged by its usual width, so a widened one doesn't make a roomy page's header keep to icons.
-        // A browser tab is wide but gives way: it narrows to leave the conversation its least, and takes the page's place only
-        // where even the usual pane wouldn't fit.
-        .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open && !matches!(crate::pane::open(c), Some(crate::pane::Pane::Tab(_))) { size } else { crate::pane::NARROW })
+        // A browser tab and Changes are wide but give way: they narrow to leave the conversation its least, and take the
+        // page's place only where even the usual pane wouldn't fit.
+        .prop("collapseBelow", crate::pane::CHAT_LEAST + if pane_open && !crate::pane::gives_way(c) { size } else { crate::pane::NARROW })
         // The edge is dragged by the app, which tells the page once, when it is let go.
         .prop("minSize", crate::pane::MIN)
         .prop("minRest", crate::pane::CHAT_LEAST)

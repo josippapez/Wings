@@ -1534,6 +1534,7 @@ mod panes {
     fn reset() {
         chat::with(|c| {
             (c.pane, c.pane_width, c.pane_file, c.pane_narrow, c.usage_open) = (None, None, 0, None, false);
+            c.changes_width = None;
             c.accounts.clear();
             c.cwd = "/shop".into();
             c.session = Session::default();
@@ -1598,6 +1599,27 @@ mod panes {
         assert_eq!(chat::with(|c| pane::width_of(c)), 640);
         click("Make the pane narrower");
         assert_eq!(chat::with(|c| pane::width_of(c)), 400);
+    }
+
+    /// Diffs read far better wide: Changes opens as wide as the page allows, and keeps a width of its own.
+    #[test]
+    fn changes_opens_as_wide_as_the_page_allows_and_keeps_its_own_width() {
+        reset();
+        with_changes();
+        with_todos();
+        crate::pane::open_changes(None);
+        assert_eq!(chat::with(|c| pane::width_of(c)), pane::FULL, "every way in opens it whole");
+        click("Make the pane narrower");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 400);
+        pane::resized(1_400);
+        assert_eq!(chat::with(|c| pane::width_of(c)), 1_400, "no 1,000 cap for Changes");
+        click("Tasks");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 400, "the other panes keep theirs");
+        click("Changes");
+        assert_eq!(chat::with(|c| pane::width_of(c)), 1_400);
+        let tree = chat::with(|c| tree_json(chat_page(c)));
+        let docked = find_node(&tree, &|node| node["type"] == "Split" && node["props"]["dock"] == true && node["props"]["minRest"] == pane::CHAT_LEAST).expect("the pane's split");
+        assert_eq!(docked["props"]["collapseBelow"], pane::CHAT_LEAST + pane::NARROW, "it gives way to the conversation, as a browser tab does");
     }
 
     #[test]
