@@ -667,6 +667,42 @@ esac"##,
             "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": screen } }] }] } }),
         text("The third bar is a fraction of the first because the cart reloads and its counter starts again, as the checkout screen shows."),
     ]);
+    // A long chat of 35 pictures: four messages of eight charts each, a screenshot a Read gave back, then two more charts.
+    // Each chart's bars stand another height, so each is a picture of its own.
+    let many_pictures = {
+        let chart_n = |n: u32| {
+            png(480, 300, &|x, y| {
+                let bar = [(60..140, 40 + n * 6 % 180, [217, 119, 87, 255]), (190..270, 200 - n * 5 % 160, [156, 192, 255, 255]), (320..400, 30 + n * 11 % 200, [125, 211, 167, 255])]
+                    .into_iter()
+                    .find(|(across, high, _)| across.contains(&x) && y + high >= 270 && y < 270);
+                match bar {
+                    Some((.., color)) => color,
+                    None if (270..272).contains(&y) => [157, 151, 143, 255],
+                    None => [24, 22, 30, 255],
+                }
+            })
+        };
+        let attach = |from: u32, count: u32, words: &str| {
+            let mut content: Vec<serde_json::Value> = (from..from + count)
+                .map(|n| json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": chart_n(n) } }))
+                .collect();
+            content.push(json!({ "type": "text", "text": words }));
+            json!({ "type": "user", "message": { "role": "user", "content": content } })
+        };
+        let mut items = vec![init.clone()];
+        for week in 0..4 {
+            items.push(attach(week * 8, 8, &format!("Here are week {}'s charts.", week + 1)));
+            items.push(text("Noted. The second bar drops each day."));
+        }
+        items.extend([
+            tool("v1", "Read", json!({ "file_path": "/work/shop/shots/checkout.png" })),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "v1",
+                "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": screen } }] }] } }),
+            attach(40, 2, "And the two from today."),
+            text("The third bar is a fraction of the first because the cart reloads and its counter starts again, as the checkout screen shows."),
+        ]);
+        opened(items)
+    };
     // Claude shares two screenshots and two files with SendUserFile: the pictures inline, the files as cards.
     let shared_dir = out.join("fixture-shared-files");
     std::fs::create_dir_all(&shared_dir).unwrap();
@@ -1871,6 +1907,8 @@ esac"##,
         ("picture-verbose", pictures.clone(), None, None, "its counter starts again"),
         // A click on a thumbnail opens the viewer over the chat on it, fitted, with every picture of the chat in its strip.
         ("picture-open", pictures.clone(), None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
+        // 35 pictures, opened on the 33rd: the strip under it is one line, scrolled to it, with the arrows at its ends.
+        ("picture-many", many_pictures, None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
         // Zoomed to 200% in the viewer: the map in its corner shows what of it is in view.
         ("picture-zoomed", pictures, None, Some("row:Read 1 file;image:Picture from the tool;zoom:2"), "its counter starts again"),
         // A compaction leaves a divider with the tokens before and after, and a request Claude Code retries is the status line.

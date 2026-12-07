@@ -406,7 +406,8 @@ impl PageView {
         window.focused(cx).is_some_and(|focused| self.holds(&focused, cx))
     }
 
-    /// What can hold the keyboard in the page: its fields, menus, chips, action rows, dialog and sheets, or its tab.
+    /// What can hold the keyboard in the page: its fields, menus, chips, action rows, zooming pictures, dialog and sheets, or
+    /// its tab.
     /// Compared by handle, as a window that hasn't drawn yet can't say what holds what.
     fn holds(&self, focused: &gpui::FocusHandle, cx: &gpui::App) -> bool {
         let focused = focused.clone();
@@ -419,6 +420,7 @@ impl PageView {
             || self.sheet_focus.borrow().values().any(|handle| *handle == focused)
             || self.chip_focus.borrow().values().any(|handle| *handle == focused)
             || self.actions_focus.borrow().values().any(|handle| *handle == focused)
+            || self.zooms.borrow().values().any(|zoomed| *zoomed.focus_handle() == focused)
     }
 
     pub(super) fn toggle_disclosure(&mut self, id: u64, cx: &mut Context<Self>) {

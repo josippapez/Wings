@@ -1,5 +1,6 @@
 //! A page's boxes: stacks, rows, toolbars, empty states, cards and list items.
 use super::*;
+use crate::ui::behaviors::{Reveal, RevealExt};
 
 impl PageView {
     /// `card`'s children, and whether one of them is a `showOnHover` button.
@@ -251,7 +252,7 @@ impl PageView {
     }
 
     pub(super) fn row(&self, row: &tree::Row, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let line = div()
             .min_w_0()
             .flex()
             .gap(px(gap(row.gap)))
@@ -288,8 +289,50 @@ impl PageView {
                         other => self.node(other, cx),
                     })
                     .collect(),
+                // Kept whole on its line: what is past its place scrolls into view instead of squeezing.
+                None if row.scroll => self.items(&row.children, cx).into_iter().map(|item| div().flex_none().child(item).into_any_element()).collect(),
                 None => self.items(&row.children, cx),
+            });
+        if row.scroll { self.sideways_row(row, line, cx) } else { line.into_any_element() }
+    }
+
+    /// A `scroll` row: `line` in a box that scrolls sideways, which a wheel up or down over it moves too, and which brings
+    /// its `reveal`th child into view each time that changes.
+    fn sideways_row(&self, row: &tree::Row, line: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let scroll = {
+            let mut rows = self.row_scrolls.borrow_mut();
+            let state = rows.entry(row.id).or_default();
+            if let Some(at) = row.reveal.filter(|at| state.revealed != Some(*at) && *at < row.children.len()) {
+                // A scroll asked for before the row has a width goes nowhere: the page is drawn once more, which scrolls it.
+                if state.scroll.bounds().size.width > px(0.0) || state.waited {
+                    state.scroll.reveal(at, Reveal::Nearest);
+                    state.revealed = Some(at);
+                } else {
+                    state.waited = true;
+                    let this = cx.entity();
+                    cx.defer(move |cx| this.update(cx, |_, cx| cx.notify()));
+                }
+            }
+            state.scroll.clone()
+        };
+        line.id(ElementId::NamedInteger("page-row-scroll".into(), row.id))
+            .overflow_x_scroll()
+            .track_scroll(&scroll)
+            .on_scroll({
+                let scroll = scroll.clone();
+                cx.listener(move |_, event: &gpui::ScrollEvent, _, cx| {
+                    let delta = event.delta.pixel_delta(px(24.0));
+                    let room = scroll.max_offset().x;
+                    if room <= px(0.0) || delta.y.abs() <= delta.x.abs() {
+                        return;
+                    }
+                    let offset = scroll.offset();
+                    scroll.set_offset(point((offset.x + delta.y).clamp(-room, px(0.0)), offset.y));
+                    cx.stop_propagation();
+                    cx.notify();
+                })
             })
+            .children(ui::cutoff::clips_on_purpose())
             .into_any_element()
     }
 

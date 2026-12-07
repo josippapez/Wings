@@ -51,7 +51,7 @@ fn stack(id: u64, gap: Gap, children: Vec<Node>) -> Stack {
 }
 
 fn row(id: u64, grow: bool, children: Vec<Node>) -> Row {
-    Row { id, gap: Gap::S, align: Align::Center, justify: Justify::Start, wrap: false, grow, children }
+    Row { id, gap: Gap::S, align: Align::Center, justify: Justify::Start, wrap: false, grow, scroll: false, reveal: None, children }
 }
 
 /// `ListRow`: a row of a list with a `lead` slot (an icon or mark), a `title`, a `detail` under it and `trailing` at its

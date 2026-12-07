@@ -146,6 +146,15 @@ fn scaled(size: f32) -> f32 {
     size * TEXT_SCALE.with(Cell::get)
 }
 
+/// A `scroll` row: where it is scrolled sideways, the child it last brought into view, and whether it was drawn once
+/// more to have a width to scroll in.
+#[derive(Default)]
+struct RowScroll {
+    scroll: gpui::ScrollHandle,
+    revealed: Option<usize>,
+    waited: bool,
+}
+
 /// A `Scroll` that follows its end: where it is scrolled, and what `onReachStart` needs to know of the last frame.
 #[derive(Default)]
 struct FollowScroll {
@@ -318,6 +327,8 @@ pub struct PageView {
     chip_focus: RefCell<HashMap<(u64, String), gpui::FocusHandle>>,
     /// Where each `TabStrip` is scrolled, by node id.
     tab_strips: RefCell<HashMap<u64, tab_strip_view::TabStripState>>,
+    /// Where each `scroll` row is scrolled sideways, by node id.
+    row_scrolls: RefCell<HashMap<u64, RowScroll>>,
     /// What the page last threw, shown under it until it renders again.
     error: Option<SharedString>,
     /// The page has stopped: nothing in it answers a click until it is started again, which happens by itself

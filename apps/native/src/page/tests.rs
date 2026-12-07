@@ -3816,6 +3816,116 @@ fn dialog_by_itself() -> String {
     fake::source("page", || Box::new(Later))
 }
 
+/// A page like Claude chat's: a message box, a picture that opens a full-window viewer of it, and in the viewer a zooming
+/// picture whose ← and → the page hears and answers with the next picture.
+fn picture_viewer() -> String {
+    let png = |width: u32, height: u32| {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(width, height, image::Rgba([90, 120, 200, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        bytes
+    };
+    super::images::register_bytes("fixture", "viewer-a", png(800, 600)).unwrap();
+    super::images::register_bytes("fixture", "viewer-b", png(600, 800)).unwrap();
+    let (mut open, mut keys) = (false, Vec::<String>::new());
+    fake::page("page", move |event| {
+        match event {
+            Some(("3:onClick", _)) => open = true,
+            Some(("6:onClose", _)) => open = false,
+            Some(("12:onKeyDown", payload)) => keys.push(payload["key"].as_str().unwrap_or_default().to_owned()),
+            _ => {}
+        }
+        let mut body = vec![
+            json!({ "id": 3, "type": "Button", "props": { "onClick": "3:onClick" }, "children": [text_node(4, "Open")] }),
+            json!({ "id": 5, "type": "TextInput", "props": { "label": "Message", "onChange": "5:change" } }),
+        ];
+        if open {
+            let src = if keys.len() % 2 == 0 { "viewer-a" } else { "viewer-b" };
+            body.push(json!({ "id": 6, "type": "Dialog", "props": { "title": "Picture", "fill": true, "onClose": "6:onClose" }, "children": [
+                { "id": 12, "type": "Image", "props": { "src": src, "label": "Picture", "zoom": true, "onKeyDown": "12:onKeyDown" } },
+                text(13, 14, format!("Heard [{}].", keys.join(", ")))] }));
+        }
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": body }] }] })
+    })
+}
+
+/// The viewer opened from a page where you were typing takes the keyboard itself: ← and → reach the page right away, with
+/// no click in it first, and again after every picture it steps to. It asked whether its dialog had the keyboard, but
+/// the dialog takes it only after the draw it opens in, so the keyboard stayed in the message box.
+#[test]
+fn a_picture_viewer_takes_the_arrow_keys_as_it_opens_and_after_each_step() {
+    let (app, mut window) = open(picture_viewer());
+    settle(&app, &mut window, shows("Open"));
+    // You were typing in the message box.
+    let message = window.update(|view, window, cx| {
+        let message = view.input_focus("Message", cx).expect("the message box is drawn");
+        window.focus(&message, cx);
+        message
+    });
+    window.draw();
+    assert!(window.update(|_, window, _| message.is_focused(window)));
+    click(&mut window, OPEN_BUTTON);
+    settle(&app, &mut window, shows("Heard []."));
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    // No click in the viewer: the picture has the keyboard, and → reaches the page.
+    assert!(window.update(|view, window, _| view.zoom_has_keyboard(12, window)), "the picture didn't take the keyboard as it opened");
+    key(&mut window, "right");
+    settle(&app, &mut window, shows("Heard [ArrowRight]."));
+    // The page showed the next picture: it has the keyboard still, and ← and → go on reaching the page.
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    key(&mut window, "left");
+    settle(&app, &mut window, shows("Heard [ArrowRight, ArrowLeft]."));
+    key(&mut window, "right");
+    settle(&app, &mut window, shows("Heard [ArrowRight, ArrowLeft, ArrowRight]."));
+    // Escape still closes it, and the keyboard goes back to the message box.
+    key(&mut window, "escape");
+    settle(&app, &mut window, |view| !view.text().contains("Heard ["));
+    app.run_until_parked();
+    window.draw();
+    assert!(window.update(|_, window, _| message.is_focused(window)), "the keyboard didn't go back to the message box");
+}
+
+/// 37 pictures' strip as Claude chat's viewer draws it: one line, scrolled sideways to the one shown near its end.
+fn picture_strip() -> String {
+    fake::page("page", move |_| {
+        let thumbs: Vec<Value> = (0..37)
+            .map(|at| json!({ "id": 100 + at, "type": "Button", "props": { "onClick": format!("{}:onClick", 100 + at) }, "children": [text_node(200 + at, &format!("Picture {at}"))] }))
+            .collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": [
+                text(3, 4, "Strip".into()),
+                { "id": 5, "type": "Row", "props": { "gap": "s", "scroll": true, "wrap": true, "reveal": 33 }, "children": thumbs }] }] }] })
+    })
+}
+
+/// A `scroll` row is one line, however many it holds, that scrolls sideways to its `reveal`th child: a viewer's strip of
+/// 37 pictures wrapped onto four rows that covered the foot of the picture.
+#[test]
+fn a_scroll_row_is_one_line_scrolled_to_the_child_it_reveals() {
+    let (app, mut window) = open(picture_strip());
+    settle(&app, &mut window, shows("Strip"));
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    let (shown, items, offset) = window.read(|view, _| view.row_scrolled(5)).expect("the row scrolls sideways");
+    assert_eq!(items.len(), 37);
+    assert!(items.iter().all(|item| item.top() == items[0].top()), "it wrapped: {items:?}");
+    assert!(offset < 0.0, "it never scrolled to the 34th: {offset}");
+    // The children's bounds are where they lie before the scroll, which moves them by `offset`.
+    let (left, right) = (items[33].left() + px(offset), items[33].right() + px(offset));
+    assert!(left >= shown.left() - px(0.5) && right <= shown.right() + px(0.5), "the 34th {:?} by {offset} isn't in {shown:?}", items[33]);
+}
+
+
 /// A page can't pull the keyboard away from what you type in elsewhere, like a terminal, by opening a dialog or a field
 /// that asks for focus: it would read what you typed for that.
 #[test]

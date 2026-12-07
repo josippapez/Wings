@@ -97,6 +97,8 @@ mod tests {
             justify: Default::default(),
             wrap: false,
             grow: false,
+            scroll: false,
+            reveal: None,
             children: cells.iter().map(|words| text(words)).collect(),
         })
     }

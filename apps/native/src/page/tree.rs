@@ -350,6 +350,12 @@ pub struct Row {
     pub justify: Justify,
     pub wrap: bool,
     pub grow: bool,
+    /// `scroll: true`: one line that scrolls sideways when it is wider than its place, never wrapping, and a wheel up or
+    /// down over it moves it sideways too. A strip of thumbnails.
+    pub scroll: bool,
+    /// `reveal: index`, with `scroll`: the `index`th child is scrolled as little as brings it into view whenever the index
+    /// changes, as a strip's current thumbnail is.
+    pub reveal: Option<usize>,
     pub children: Vec<Node>,
 }
 
@@ -2369,8 +2375,10 @@ impl Walk {
                 gap: choice(&props, "gap"),
                 align: choice(&props, "align"),
                 justify: choice(&props, "justify"),
-                wrap: on("wrap"),
+                wrap: on("wrap") && !on("scroll"),
                 grow: on("grow"),
+                scroll: on("scroll"),
+                reveal: on("scroll").then(|| props.get("reveal").and_then(Value::as_u64).and_then(|at| usize::try_from(at).ok())).flatten(),
                 children: parts(children),
             }),
             "Text" => Node::Text(Text {

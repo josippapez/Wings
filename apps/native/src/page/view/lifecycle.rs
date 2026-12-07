@@ -420,6 +420,7 @@ impl PageView {
             zooms: RefCell::default(),
             chip_focus: RefCell::new(HashMap::new()),
             tab_strips: RefCell::new(HashMap::new()),
+            row_scrolls: RefCell::default(),
             error,
             source,
             shown: Cell::new(None),

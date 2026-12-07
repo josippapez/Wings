@@ -116,6 +116,11 @@ impl Zoomed {
         }
     }
 
+    /// What holds the keyboard while the picture has it.
+    pub(super) fn focus_handle(&self) -> &gpui::FocusHandle {
+        &self.focus
+    }
+
     fn room(&self) -> (f32, f32) {
         let size = self.stage.get().size;
         (f32::from(size.width).max(1.0), f32::from(size.height).max(1.0))
@@ -318,15 +323,18 @@ impl PageView {
         let id = picture.id;
         let name = format!("zoom-{}-{id}", cx.entity_id());
         let plugin = self.source.plugin().to_owned();
-        let dialog_focus = self.dialog_focus.clone();
-        // Lays the box out where the layer draws it, takes the keyboard from the dialog it opened in, and follows a drag
-        // past the box's edges.
+        let page = cx.weak_entity();
+        // Lays the box out where the layer draws it, takes the keyboard where the page may take it, and follows a drag past
+        // the box's edges.
         let stage_watch = canvas(
             {
                 let zoomed = zoomed.clone();
                 move |bounds, window, cx| {
                     zoomed.stage.set(bounds);
-                    if zoomed.take_focus.take() && (dialog_focus.is_focused(window) || window.focused(cx).is_none()) {
+                    // As its dialog opens, the keyboard is still where it was (the message box you clicked the picture from):
+                    // the dialog takes it only after this draw. So this asks what the dialog asked, whether the page may take
+                    // it, and takes it after the dialog does. Asking whether the dialog had it already never was true then.
+                    if zoomed.take_focus.take() && page.upgrade().is_some_and(|page| page.read(cx).may_take_keyboard(window, cx)) {
                         let focus = zoomed.focus.clone();
                         window.defer(cx, move |window, cx| window.focus(&focus, cx));
                     }

@@ -187,6 +187,15 @@ impl PageView {
 
     /// Where the select `id` was last drawn, which its menu opens beside.
     #[cfg(all(test, feature = "test-support"))]
+    /// Where the `scroll` row `id` laid out, as last drawn: its box, each child's box in it, and how far it is scrolled
+    /// sideways (0 or less).
+    pub(in super::super) fn row_scrolled(&self, id: u64) -> Option<(gpui::Bounds<Pixels>, Vec<gpui::Bounds<Pixels>>, f32)> {
+        let rows = self.row_scrolls.borrow();
+        let scroll = &rows.get(&id)?.scroll;
+        let items = (0..).map_while(|at| scroll.bounds_for_item(at)).collect();
+        Some((scroll.bounds(), items, f32::from(scroll.offset().x)))
+    }
+
     pub(in super::super) fn select_box(&self, id: u64) -> Option<gpui::Bounds<Pixels>> {
         self.select_bounds.get(&id).map(|(bounds, _)| *bounds)
     }

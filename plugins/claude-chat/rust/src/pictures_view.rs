@@ -95,7 +95,8 @@ pub fn key(key: &str) {
 }
 
 /// The picture you opened, over the whole chat: it zooms and moves in Wings, the arrows and ← → step through every
-/// picture of the chat, the strip under it shows them all, and Escape, a click outside and the close button close it.
+/// picture of the chat, the strip under it shows them all on one line that scrolls to the one shown, with the arrows at
+/// its ends, and Escape, a click outside and the close button close it.
 pub fn dialog_of(c: &Chat) -> Option<Node> {
     let (all, at) = viewed(c)?;
     let shown = &all[at];
@@ -118,7 +119,9 @@ pub fn dialog_of(c: &Chat) -> Option<Node> {
             .prop("align", "center")
             .prop("justify", "center")
             .child(icon_button("Previous picture", &icons::CHEVRON_LEFT, || step(-1)).tooltip("Previous picture (←)").disabled(at == 0))
-            .child(row().prop("gap", "s").prop("align", "center").prop("wrap", true).prop("justify", "center").children(thumbs))
+            // One line that scrolls sideways, kept on the one shown, however many pictures the chat has: 37 wrapped onto
+            // four rows that covered the foot of the picture.
+            .child(row().prop("gap", "s").prop("align", "center").prop("scroll", true).prop("reveal", at).children(thumbs))
             .child(icon_button("Next picture", &icons::CHEVRON_RIGHT, || step(1)).tooltip("Next picture (→)").disabled(at + 1 == all.len()))
     });
     Some(fill_dialog(&named, chat::close_picture).child(picture).maybe(strip))
@@ -197,6 +200,12 @@ mod tests {
         // ← from the page's picture shows the first.
         assert!(handlers.call(picture["props"]["onKeyDown"].as_str().unwrap(), &json!({ "key": "ArrowLeft" })));
         assert_eq!(shown().as_deref(), Some("pa"));
+        // The strip is one line that scrolls sideways to the one shown, between the arrows.
+        let strip = &dialog["children"][1];
+        let line = &strip["children"][1];
+        assert_eq!((line["props"]["scroll"].as_bool(), line["props"]["wrap"].as_bool()), (Some(true), None), "{line}");
+        assert_eq!(line["props"]["reveal"], 1);
+        assert_eq!(line["children"].as_array().map(Vec::len), Some(2));
         // A subagent's picture, not in this chat, shows alone with no strip.
         chat::with(|c| c.picture = Some("elsewhere".into()));
         let alone = chat::with(|c| wings_plugin::ui::tree_json(dialog_of(c).unwrap()));
