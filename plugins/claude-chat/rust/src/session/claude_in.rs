@@ -66,6 +66,19 @@ impl Session {
         self.hear_events(line, events);
         // The rows a mod places follow a message by its uuid.
         self.mods.note_message(line, self.items.len());
+        #[cfg(test)]
+        self.check_requests(line);
+    }
+
+    /// Every card the session keeps waiting has its request open in the conversation the cards draw from, and every
+    /// request open there has its card: a card the conversation lacked wouldn't be drawn, and the turn would wait on it.
+    #[cfg(test)]
+    pub(crate) fn check_requests(&self, line: &Value) {
+        let mut waiting: Vec<&str> = self.items.iter().filter_map(|item| if let Item::Ask(Ask { request, answer: None, .. }) = item { Some(request.as_str()) } else { None }).collect();
+        waiting.extend(self.ops.elicitations.iter().map(|asked| asked.request.as_str()));
+        let mut open: Vec<&str> = self.conversation.requests.iter().map(|request| request.id.as_str()).collect();
+        (waiting.sort(), open.sort());
+        assert_eq!(waiting, open, "the cards waiting and the requests open differ after {line}");
     }
 
     /// Lists the blocks the subagent that call `parent` started hit, read from its failed results, in Recently blocked

@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, PLAN_APPROVALS, Report, Session, Task, Tool, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Report, Session, Task, Tool, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -947,7 +947,7 @@ fn message_text(at: usize, said: &str, c: &Chat) -> Node {
 /// Claude is waiting on you, or on a tool it started.
 /// A card waits for your answer, so the status line would only repeat it.
 fn asking(c: &Chat) -> bool {
-    c.session.items.iter().any(|item| matches!(item, Item::Ask(Ask { answer: None, .. }))) || !c.session.ops.elicitations.is_empty() || !c.session.ops.refusals.is_empty() || !c.session.ops.consents.is_empty() || !c.session.ops.fallbacks.is_empty()
+    !c.session.conversation.requests.is_empty() || !c.session.ops.refusals.is_empty() || !c.session.ops.consents.is_empty() || !c.session.ops.fallbacks.is_empty()
 }
 
 /// Your message on the right, as chat apps show it, and never wider than the column less a margin on its left: a long one
@@ -988,7 +988,7 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         Item::Notice(said) => crate::blocked::notice(at, said, c),
         Item::Allowed(what, said) => crate::blocked::allowed_row(what, said),
         Item::Thought(said, ms) => thought(at, said, *ms, crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")))),
-        Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c),
+        Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c)?,
         Item::Error(said) => {
             let line = crate::signin::error_line(said, at + 1 == c.session.items.len(), c);
             match crate::retry::button(at, c) {
@@ -1476,19 +1476,31 @@ fn report_node(at: usize, report: &Report, c: &Chat) -> Node {
     stack().prop("gap", "xs").maybe(report.note.as_deref().map(|note| notice("warn", note))).child(head).child(fold)
 }
 
-/// The card for a question of Claude's: a tool to allow, questions to answer, or a plan to approve.
-fn ask_node(ask: &Ask, c: &Chat) -> Node {
+/// The card for a question of Claude's, as the conversation has the request open: a tool to allow, questions to answer,
+/// or a plan to approve. None once it is closed.
+fn ask_node(ask: &Ask, c: &Chat) -> Option<Node> {
+    let request = c.session.conversation.requests.iter().find(|open| open.id == ask.request)?;
     let none = Draft::default();
-    let draft = c.drafts.get(&ask.request).unwrap_or(&none);
-    match ask.tool.as_str() {
+    let draft = c.drafts.get(&request.id).unwrap_or(&none);
+    Some(match request.kind {
         // What mods add to the dialog shows above it.
-        "AskUserQuestion" if ask.input["questions"].as_array().is_some_and(|questions| !questions.is_empty()) => match crate::mods_view::question(c, &ask.request) {
-            Some(added) => stack().prop("gap", "s").child(added).child(questions_node(ask, draft)),
-            None => questions_node(ask, draft),
+        wire::RequestKind::Question => match crate::mods_view::question(c, &request.id) {
+            Some(added) => stack().prop("gap", "s").child(added).child(questions_node(request, draft)),
+            None => questions_node(request, draft),
         },
-        "ExitPlanMode" if ask.input["plan"].as_str().is_some() => plan_node(ask, draft, c),
-        _ => permission_node(ask, draft, c),
-    }
+        wire::RequestKind::Plan => plan_node(request, draft, c),
+        _ => permission_node(request, ask, draft, c),
+    })
+}
+
+/// The request's option that does `effect`, if it offers one.
+fn option_of(request: &wire::Request, effect: wire::Effect) -> Option<&wire::RequestOption> {
+    request.options.iter().find(|option| option.effect == effect)
+}
+
+/// A title with the paths under the chat's folder read from it, as the chat shows paths.
+fn from_folder(title: &str, cwd: &str) -> String {
+    title.replace(&format!(" {}/", cwd.trim_end_matches('/')), " ")
 }
 
 /// The text field for what Claude should hear along with a no.
@@ -1505,17 +1517,12 @@ const LONG_DETAIL: usize = 16_000;
 const ALWAYS_ALLOW_KEYS: &str = "cmd-shift-enter";
 
 /// The proposed text as a field to change. Enter adds a line, so only the buttons allow.
-fn edit_field(ask: &Ask, value: &str) -> Node {
-    let request = ask.request.clone();
-    let label = match ask.tool.as_str() {
-        "Bash" => "Command",
-        "Write" => "File content",
-        _ => "New text",
-    };
+fn edit_field(id: &str, edit: &wire::EditField, value: &str) -> Node {
+    let request = id.to_owned();
     Node::new("Textarea")
-        .prop("label", label)
+        .prop("label", edit.label.as_str())
         .prop("variant", "bare")
-        .prop("rows", if ask.tool == "Bash" { 3 } else { 8 })
+        .prop("rows", edit.lines)
         .prop("autoFocus", true)
         .prop("value", value)
         .on("onChange", move |event| {
@@ -1523,16 +1530,22 @@ fn edit_field(ask: &Ask, value: &str) -> Node {
             chat::edit_proposal_text(&request, said);
             wings_plugin::ui::unchanged();
         })
-        .key(format!("edit-{}", ask.request))
+        .key(format!("edit-{id}"))
 }
 
-fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
-    let (deny, once, always) = (ask.request.clone(), ask.request.clone(), ask.request.clone());
-    // A reason Claude Code marks as a warning stands out; any other is a quiet line.
-    let mut body: Vec<Node> = ask.reason.iter().map(|why| if ask.caution { notice("warn", why.as_str()) } else { muted(why.as_str()) }).collect();
+/// A tool call to allow, from the request: its title, why it asks, what it does, and its options by what they do. The diff
+/// of an edit against the file on disk is the chat's own reading (`ask.preview`).
+fn permission_node(request: &wire::Request, ask: &Ask, draft: &Draft, c: &Chat) -> Node {
+    let (deny, once, always) = (request.id.clone(), request.id.clone(), request.id.clone());
+    // A reason the agent marks as a warning stands out; any other is a quiet line.
+    let mut body: Vec<Node> = request.reason.iter().map(|why| if request.caution { notice("warn", why.as_str()) } else { muted(why.as_str()) }).collect();
     // An edit or a write that was read against its file shows as a diff, with the lines round it.
     let diff = crate::diff_view::ask_diff(ask);
-    let editing = draft.edit.as_deref().filter(|_| crate::session::edit_key(&ask.tool).is_some());
+    let editing = draft.edit.as_deref().filter(|_| request.edit.is_some());
+    // What is past the most the chat keeps is cut, and then can't be allowed here.
+    let whole = request.detail.as_deref().unwrap_or_default();
+    let cut_short = whole.len() > crate::session::ASK_KEPT;
+    let detail = if cut_short { std::borrow::Cow::Owned(crate::session::cut(whole, crate::session::ASK_KEPT)) } else { std::borrow::Cow::Borrowed(whole) };
     match diff {
         // While you edit, the field holds the proposed text, and the diff of Claude's version waits above it.
         _ if editing.is_some() => {
@@ -1540,33 +1553,38 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
                 body.push(wings_plugin::ui::text(crate::session::ask_head(&ask.tool, &ask.input)).prop("mono", true).prop("size", "small"));
                 let _ = preview;
             }
-            body.push(edit_field(ask, editing.unwrap_or_default()));
+            if let Some(edit) = &request.edit {
+                body.push(edit_field(&request.id, edit, editing.unwrap_or_default()));
+            }
         }
         Some(preview) => body.extend(crate::diff_view::ask_body(ask, preview, crate::diff_view::look(c))),
         // Past what a line of text reads well, the detail is one `Code` node, which holds far more than a text.
-        None if ask.detail.len() > LONG_DETAIL => body.push(wings_plugin::markdown::highlighted_code(ask.detail.as_str(), "")),
-        None => body.push(text(ask.detail.as_str()).prop("mono", true).prop("size", "small")),
+        None if detail.len() > LONG_DETAIL => body.push(wings_plugin::markdown::highlighted_code(&detail, "")),
+        None => body.push(text(&*detail).prop("mono", true).prop("size", "small")),
     }
     // A diff holds the whole change, so an ask whose text was cut is still one to allow when it shows as one.
-    let cut_short = ask.cut_short && diff.is_none();
+    let cut_short = cut_short && diff.is_none();
     if cut_short {
         body.push(text("This is too long to show here in full, so it can't be allowed here. Open the session in the terminal to read it.").prop("tone", "warn"));
     }
-    body.push(feedback_field(&ask.request, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
+    if request.feedback {
+        body.push(feedback_field(&request.id, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
+    }
     // The board's card: an amber dot and the title, the body, then "Don't allow" and "Allow" at the right, with what else a
     // person can pick (Always allow, Edit) in a menu on the chevron beside Allow.
     let more: Vec<Node> = [
-        (!ask.suggestions.is_empty()).then(|| menu_item("Always allow", move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS)),
-        crate::session::edit_key(&ask.tool).map(|_| {
-            let request = ask.request.clone();
+        option_of(request, wire::Effect::AllowAlways).map(|option| menu_item(&option.label, move || chat::allow(&always, true)).prop("disabled", cut_short).shortcut(ALWAYS_ALLOW_KEYS)),
+        request.edit.as_ref().map(|_| {
+            let id = request.id.clone();
             let on = editing.is_some();
-            menu_item(if on { "Cancel edit" } else { "Edit" }, move || chat::edit_proposal(&request, !on))
+            menu_item(if on { "Cancel edit" } else { "Edit" }, move || chat::edit_proposal(&id, !on))
         }),
     ]
     .into_iter()
     .flatten()
     .collect();
-    let allow = button("Allow", "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short).key("allow");
+    let label = |effect, or: &'static str| option_of(request, effect).map_or(or, |option| option.label.as_str());
+    let allow = button(label(wire::Effect::AllowOnce, "Allow"), "default", false, move || chat::allow(&once, false)).prop("disabled", cut_short).key("allow");
     // With a menu, Allow and its chevron are one split button, as on the board.
     let allow: Node = if more.is_empty() {
         allow
@@ -1585,37 +1603,22 @@ fn permission_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
         .prop("align", "center")
         .prop("justify", "end")
         .prop("grow", true)
-        .child(button("Don't allow", "ghost", false, move || chat::deny(&deny)).key("deny"))
+        .child(button(label(wire::Effect::Deny, "Don't allow"), "ghost", false, move || chat::deny(&deny)).key("deny"))
         .child(allow);
+    let asked = request.at.unwrap_or(0);
     let title = row()
         .prop("gap", "s")
         .prop("align", "center")
         .prop("grow", true)
         .child(Node::new("Dot").prop("tone", "warn"))
-        .child(text(ask_title(ask, &c.cwd)).prop("weight", "strong").prop("grow", true))
-        .children((ask.asked > 0).then(|| muted("Waiting").prop("size", "small").prop("since", ask.asked)));
+        .child(text(from_folder(&request.title, &c.cwd)).prop("weight", "strong").prop("grow", true))
+        .children((asked > 0).then(|| muted("Waiting").prop("size", "small").prop("since", asked)));
     // A permission prompt's edge is the warning colour.
     Node::new("Confirm")
         .prop("tone", "warn")
         .child(Node::new("Slot").prop("name", "title").child(title))
         .child(Node::new("Slot").prop("name", "body").children(body))
         .child(Node::new("Slot").prop("name", "actions").child(actions))
-}
-
-/// A permission card's title in plain words, from the tool and its input. Never from Claude's description of a command,
-/// which could say something else than the command does.
-fn ask_title(ask: &Ask, cwd: &str) -> String {
-    let file = |key: &str| ask.input[key].as_str().map(|path| crate::edits::relative(cwd, path).to_owned());
-    let on_file = |verb: &str, key: &str| file(key).map_or_else(|| format!("Claude wants to {verb} a file"), |path| format!("Claude wants to {verb} {path}"));
-    match ask.tool.as_str() {
-        "Bash" => "Claude wants to run a command".into(),
-        "Edit" | "MultiEdit" => on_file("edit", "file_path"),
-        "NotebookEdit" => on_file("edit", "notebook_path"),
-        "Write" => on_file("write", "file_path"),
-        "WebFetch" => "Claude wants to open a web page".into(),
-        "WebSearch" => "Claude wants to search the web".into(),
-        tool => format!("Allow {tool}?"),
-    }
 }
 
 /// Lucide's `circle` and `square` outlines (the same 18-point size in a 24-point box), with the dot a picked round mark
@@ -1638,15 +1641,15 @@ fn choice_mark(multi: bool, picked: bool) -> Node {
 
 /// The questions with their options, and a field for another answer each. Several are asked one at a time, as Claude
 /// Code's own menu does: Next once one is answered, and picking the one answer of a question moves on.
-fn questions_node(ask: &Ask, draft: &Draft) -> Node {
-    let questions = ask.input["questions"].as_array().map(Vec::as_slice).unwrap_or_default();
+fn questions_node(request: &wire::Request, draft: &Draft) -> Node {
+    let questions = &request.questions;
     let count = questions.len();
     let step = draft.step.min(count.saturating_sub(1));
     let last = step + 1 >= count;
     let mut body = Vec::new();
     for (q, question) in questions.iter().enumerate().filter(|(q, _)| count < 2 || *q == step) {
-        let multi = question["multiSelect"] == true;
-        let options = question["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let multi = question.multiple;
+        let options = question.options.as_slice();
         // One row an option, as Claude Code's own menu lists them: a mark, the label, and the whole description under it
         // in muted text, so every row's words start at one x. A round mark is one answer, a box is several.
         let advance = count > 1 && !multi && !last;
@@ -1654,12 +1657,12 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
             .iter()
             .enumerate()
             .map(|(o, option)| {
-                let request = ask.request.clone();
+                let request = request.id.clone();
                 let words = stack()
                     .prop("gap", "xs")
                     .prop("grow", true)
-                    .child(crate::code_words::inline(option["label"].as_str().unwrap_or_default()).prop("weight", "medium"))
-                    .maybe(option["description"].as_str().filter(|said| !said.is_empty()).map(|said| crate::code_words::inline(said).prop("tone", "muted").prop("size", "small")));
+                    .child(crate::code_words::inline(&option.label).prop("weight", "medium"))
+                    .maybe(option.description.as_deref().filter(|said| !said.is_empty()).map(|said| crate::code_words::inline(said).prop("tone", "muted").prop("size", "small")));
                 let line = row().prop("gap", "m").prop("align", "start").child(choice_mark(multi, draft.is_picked(q, o))).child(words);
                 list_button([line], move || {
                     chat::edit(&request, |draft| {
@@ -1674,12 +1677,12 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
             .collect();
         // "Something else" is the last option: picked, it opens a text field under it. Enter goes on to the next question,
         // or on the last sends the answers once every question has one.
-        let (toggle, request, sent) = (ask.request.clone(), ask.request.clone(), ask.request.clone());
+        let (toggle, field_request, sent) = (request.id.clone(), request.id.clone(), request.id.clone());
         let other_picked = draft.other_picked(q);
         let other_line = row().prop("gap", "m").prop("align", "center").child(choice_mark(multi, other_picked)).child(text("Something else").prop("weight", "medium").prop("grow", true));
         rows.push(list_button([other_line], move || chat::edit(&toggle, |draft| draft.toggle_other(q, multi))).key(format!("{q}-other")));
         if other_picked {
-            let field = text_input("Other", draft.other(q), move |said| chat::edit(&request, |draft| draft.set_other(q, said, multi)))
+            let field = text_input("Other", draft.other(q), move |said| chat::edit(&field_request, |draft| draft.set_other(q, said, multi)))
                 .prop("placeholder", "Type your answer")
                 .prop("autoFocus", true)
                 .prop("grow", true)
@@ -1702,36 +1705,38 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
             rows.push(row().key(format!("other-row-{q}")).child(stack().prop("width", 24)).child(field));
         }
         // The preview of the option last clicked, as Claude Code shows the focused one, and a field for notes with the answer.
-        let preview = draft.previewed(q, options).and_then(|o| crate::session::option_preview(&options[o])).map(|preview| {
+        let preview = draft.previewed(q, options).and_then(|o| options[o].preview.as_deref()).map(|preview| {
             let shown = markdown(preview);
             let shown = if shown.count() > BUDGET / 8 { text(truncate(preview, 8_000)) } else { shown };
             card().prop("variant", "raised").key(format!("preview-{q}")).child(shown)
         });
-        let notes_request = ask.request.clone();
+        let notes_request = request.id.clone();
         let notes = text_input("Notes", draft.notes(q), move |said| chat::edit(&notes_request, |draft| draft.set_notes(q, said)))
             .prop("placeholder", "Notes for Claude (optional)")
             .key(format!("notes-{q}"));
         // The header is quiet context over the question, not a chip that reads as a button.
-        let header = question["header"].as_str().filter(|header| !header.is_empty()).map(|header| muted(header.to_uppercase()).prop("size", "small").prop("weight", "medium"));
+        let header = question.header.as_deref().filter(|header| !header.is_empty()).map(|header| muted(header.to_uppercase()).prop("size", "small").prop("weight", "medium"));
         body.push(
             stack()
                 .prop("gap", "m")
                 .key(format!("q-{q}"))
-                .child(stack().prop("gap", "xs").maybe(header).child(crate::code_words::inline(question["question"].as_str().unwrap_or_default()).prop("weight", "strong")))
+                .child(stack().prop("gap", "xs").maybe(header).child(crate::code_words::inline(&question.text).prop("weight", "strong")))
                 .child(list().children(rows))
                 .maybe(preview)
                 .child(notes),
         );
     }
-    let ready = draft.answers(&ask.input["questions"]).is_some();
-    let (skip, submit, back, next) = (ask.request.clone(), ask.request.clone(), ask.request.clone(), ask.request.clone());
-    let title = if count > 1 { format!("Claude has {count} questions · {} of {count}", step + 1) } else { "Claude has a question".to_owned() };
-    let mut actions = vec![button("Skip", "outline", false, move || chat::skip(&skip))];
+    // Each question has an answer: a choice picked or words typed.
+    let ready = (0..count).all(|q| draft.has_answer(q));
+    let (skip, submit, back, next) = (request.id.clone(), request.id.clone(), request.id.clone(), request.id.clone());
+    let title = if count > 1 { format!("Claude has {count} questions · {} of {count}", step + 1) } else { request.title.clone() };
+    let label = |effect, or: &'static str| option_of(request, effect).map_or(or, |option| option.label.as_str());
+    let mut actions = vec![button(label(wire::Effect::Deny, "Skip"), "outline", false, move || chat::skip(&skip))];
     if count > 1 && step > 0 {
         actions.push(button("Back", "outline", false, move || chat::edit(&back, |draft| draft.step = step - 1)));
     }
     if last {
-        actions.push(button("Submit", "default", false, move || chat::submit(&submit)).prop("disabled", !ready));
+        actions.push(button(label(wire::Effect::AllowOnce, "Submit"), "default", false, move || chat::submit(&submit)).prop("disabled", !ready));
     } else {
         actions.push(button("Next", "default", false, move || chat::edit(&next, |draft| draft.step = step + 1)).prop("disabled", !draft.has_answer(step)));
     }
@@ -1739,14 +1744,16 @@ fn questions_node(ask: &Ask, draft: &Draft) -> Node {
 }
 
 /// The plan as Markdown, to approve, or to send back with what to change.
-fn plan_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
-    let plan = ask.input["plan"].as_str().unwrap_or_default();
+fn plan_node(request: &wire::Request, draft: &Draft, c: &Chat) -> Node {
+    let plan = request.detail.as_deref().unwrap_or_default();
     let shown = markdown(plan);
     let shown = if shown.count() > BUDGET / 4 { text(truncate(plan, 20_000)) } else { shown };
-    let keep = ask.request.clone();
-    let approvals = PLAN_APPROVALS.iter().map(|(label, mode, variant)| {
-        let request = ask.request.clone();
-        button(*label, variant, false, move || chat::approve_plan(&request, mode)).key(*mode)
+    let keep = request.id.clone();
+    // Each way to go ahead, by the option's id; the one that lets the most through is the solid one.
+    let approvals = request.options.iter().filter(|option| option.effect != wire::Effect::Deny).map(|option| {
+        let (id, mode) = (request.id.clone(), option.id.clone());
+        let variant = if option.effect == wire::Effect::AllowSession { "default" } else { "secondary" };
+        button(option.label.as_str(), variant, false, move || chat::approve_plan(&id, &mode)).key(option.id.as_str())
     });
     let actions = row()
         .prop("gap", "s")
@@ -1757,9 +1764,9 @@ fn plan_node(ask: &Ask, draft: &Draft, c: &Chat) -> Node {
     card().prop("variant", "raised").child(
         stack()
             .prop("gap", "m")
-            .child(row().prop("gap", "s").prop("align", "center").child(text("Claude's plan").prop("weight", "strong").prop("grow", true)).maybe(crate::plan_doc_view::card_link(c, plan)))
+            .child(row().prop("gap", "s").prop("align", "center").child(text(request.title.as_str()).prop("weight", "strong").prop("grow", true)).maybe(crate::plan_doc_view::card_link(c, plan)))
             .child(shown)
-            .child(feedback_field(&ask.request, draft, "What to change", "What to change in the plan, to keep planning"))
+            .children(request.feedback.then(|| feedback_field(&request.id, draft, "What to change", "What to change in the plan, to keep planning")))
             .child(actions),
     )
 }

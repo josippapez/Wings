@@ -2,6 +2,7 @@
 //! that says it (`encode`); the methods of `Session` keep what the chat shows and build the commands.
 
 use super::command::{Ask, Command, Delivery, Flag, Mcp, Request, Ui};
+use wings_plugin::session_provider::Effect;
 use super::*;
 
 impl Session {
@@ -161,6 +162,7 @@ impl Session {
             input[key] = Value::String(text.to_owned());
         }
         let rules = if always { ask.suggestions.clone() } else { Vec::new() };
+        self.answered(request, Some(if always { Effect::AllowAlways } else { Effect::AllowOnce }), None);
         Some(encode(&Command::Allow { request: request.to_owned(), input, rules }))
     }
 
@@ -168,6 +170,7 @@ impl Session {
     pub fn deny(&mut self, request: &str, message: &str) -> Option<String> {
         let ask = self.pending(request)?;
         ask.answer = Some(false);
+        self.answered(request, Some(Effect::Deny), None);
         let message = Some(message.trim()).filter(|message| !message.is_empty()).unwrap_or("The user said no to this in the chat.");
         Some(encode(&Command::Deny { request: request.to_owned(), message: message.to_owned() }))
     }
@@ -184,11 +187,15 @@ impl Session {
         if !annotations.is_empty() {
             input["annotations"] = Value::Object(annotations);
         }
+        self.answered(request, Some(Effect::AllowOnce), None);
         Some(encode(&Command::Allow { request: request.to_owned(), input, rules: Vec::new() }))
     }
 
     /// The lines that approve the plan of `request` and switch to `mode`: both in one write, as one click makes them.
     pub fn approve_plan(&mut self, request: &str, mode: &str, n: u32) -> Option<String> {
+        // Closed with the mode it goes on in, which names its option, before `allow` would close it as allowed once.
+        self.pending(request)?;
+        self.answered(request, None, Some(mode));
         let allow = self.allow(request, false)?;
         Some(allow + &self.set_mode(mode, n))
     }

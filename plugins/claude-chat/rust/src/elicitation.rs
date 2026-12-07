@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
-use wings_plugin::format::truncate;
+use wings_plugin::{format::truncate, session_provider::Effect};
 
 use crate::session::{Item, Session};
 
@@ -258,6 +258,12 @@ impl Session {
         let content = self.ops.elicitations[at].answer_content(action).ok()?;
         let asked = self.ops.elicitations.remove(at);
         self.items.push(asked.note(action, content.as_ref()));
+        let effect = match action {
+            Action::Accept => Effect::AllowOnce,
+            Action::Decline => Effect::Deny,
+            Action::Cancel => Effect::Other,
+        };
+        self.answered(request, Some(effect), None);
         Some(answer_line(request, action, content))
     }
 

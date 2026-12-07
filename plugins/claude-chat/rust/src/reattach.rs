@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::session::{self, Ask, Item, Queued, Session};
+use wings_plugin::session_provider::Effect;
 
 /// Of what Claude Code prints, the answers to the chat's opening requests and the lines that say how the session stands,
 /// by kind, the last of each of which a page that takes it over hears once Wings let go of the lines before.
@@ -175,6 +176,7 @@ impl Track {
         if let Some(id) = asked(line) {
             if let (Some(yes), Some(ask)) = (self.answers.remove(id), ask_mut(session, id)) {
                 ask.answer = Some(yes);
+                session.answered(id, Some(if yes { Effect::AllowOnce } else { Effect::Deny }), None);
             }
             self.asked.push(id.to_owned());
         }
@@ -279,7 +281,8 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
             };
             let went_on = lines[at + 1..].iter().any(|later| later["type"] == "user" || later["status"] == "requesting");
             if let Some(ask) = ask_mut(session, id).filter(|_| went_on) {
-                ask.answer.get_or_insert(true);
+                let yes = *ask.answer.get_or_insert(true);
+                session.answered(id, Some(if yes { Effect::AllowOnce } else { Effect::Deny }), None);
             }
         }
     }
@@ -717,6 +720,8 @@ mod tests {
         rebuild(&mut after, &before.entries, Note::read(&before.note).as_ref(), &before.kept, false);
         let answers: Vec<_> = after.items.iter().filter_map(|item| match item { Item::Ask(ask) => Some((ask.request.as_str(), ask.answer)), _ => None }).collect();
         assert_eq!(answers, [("r1", Some(true)), ("r2", None)]);
+        let open: Vec<&str> = after.conversation.requests.iter().map(|request| request.id.as_str()).collect();
+        assert_eq!(open, ["r2"], "the card of the one answered is closed in the conversation too");
         assert!(after.alerts.is_empty(), "the page before told you already");
     }
 
@@ -737,6 +742,7 @@ mod tests {
         assert_eq!(users, 2, "each message once");
         let answers: Vec<_> = after.items.iter().filter_map(|item| match item { Item::Ask(ask) => Some((ask.request.as_str(), ask.answer)), _ => None }).collect();
         assert_eq!(answers, [("r1", Some(true)), ("r2", None)], "a question the turn went on past was answered");
+        assert_eq!(after.conversation.requests.iter().map(|request| request.id.as_str()).collect::<Vec<_>>(), ["r2"]);
         assert!(after.working);
     }
 

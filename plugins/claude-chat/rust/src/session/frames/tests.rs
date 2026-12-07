@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use wings_plugin::session_provider::{Effect, Event as Wire, Frame, ItemBody, ItemStatus, RequestKind, TaskStatus, TurnStatus};
+use wings_plugin::session_provider::{Effect, Event as Wire, FieldInput, Frame, ItemBody, ItemStatus, Outcome, RequestKind, TaskStatus, TurnStatus};
 
 use super::{Frames, describe};
 
@@ -100,7 +100,8 @@ fn a_permission_opens_a_request_and_its_cancel_closes_it() {
     };
     let effects = |request: &wings_plugin::session_provider::Request| request.options.iter().map(|option| option.effect).collect::<Vec<_>>();
     let run = opened(ask("Bash", json!({ "command": "rm -rf build" }), json!([{ "rule": 1 }])));
-    assert_eq!((run.kind, run.item.as_deref(), run.title.as_str()), (RequestKind::Permission, Some("c1"), "rm -rf build"));
+    assert_eq!((run.kind, run.item.as_deref(), run.title.as_str()), (RequestKind::Permission, Some("c1"), "Claude wants to run a command"));
+    assert_eq!(run.edit.as_ref().map(|edit| (edit.key.as_str(), edit.label.as_str(), edit.lines)), Some(("command", "Command", 3)));
     assert_eq!(effects(&run), [Effect::Deny, Effect::AllowOnce, Effect::AllowAlways]);
     assert_eq!(effects(&opened(ask("Bash", json!({ "command": "ls" }), json!([])))), [Effect::Deny, Effect::AllowOnce]);
     let question = opened(ask("AskUserQuestion", json!({ "questions": [{ "question": "Which?", "header": "Pick", "multiSelect": true, "options": [{ "label": "A" }] }] }), json!([])));
@@ -112,6 +113,40 @@ fn a_permission_opens_a_request_and_its_cancel_closes_it() {
     assert!(matches!(&sent[1].event, Wire::RequestClosed { id, .. } if id == "r1"));
     // A cancel for a request no frame opened says nothing.
     assert!(frames(&[cancel]).is_empty());
+}
+
+/// An MCP server's form goes out with its fields as questions (the choices with the values the answer carries), a link as
+/// `url`, and one the chat can't show with why as a warning and no option that goes ahead; an answer closes it once, and a
+/// `/clear` closes the calls still waiting to be allowed.
+#[test]
+fn a_form_its_answer_and_a_clear_close_as_requests() {
+    let elicit = |request: Value| json!({ "type": "control_request", "request_id": "e1", "request": request });
+    let opened = |line: Value| match frames(&[line]).remove(0).event {
+        Wire::RequestOpened(request) => request,
+        other => panic!("{other:?}"),
+    };
+    let form = opened(elicit(json!({ "subtype": "elicitation", "mcp_server_name": "shop", "message": "Pick one.", "mode": "form",
+        "requested_schema": { "type": "object", "properties": { "flavour": { "type": "string", "title": "Flavour", "enum": ["vanilla"], "enumNames": ["Vanilla"] }, "scoops": { "type": "integer", "title": "Scoops", "description": "How many" } }, "required": ["flavour"] } })));
+    assert_eq!((form.kind, form.title.as_str(), form.detail.as_deref()), (RequestKind::Form, "Request from shop", Some("Pick one.")));
+    assert_eq!(form.options.iter().map(|option| (option.label.as_str(), option.effect)).collect::<Vec<_>>(), [("Cancel", Effect::Other), ("Decline", Effect::Deny), ("Submit", Effect::AllowOnce)]);
+    let (flavour, scoops) = (&form.questions[0], &form.questions[1]);
+    assert_eq!((flavour.id.as_str(), flavour.required, flavour.options[0].label.as_str(), flavour.options[0].value.as_deref()), ("flavour", true, "Vanilla", Some("vanilla")));
+    assert_eq!((scoops.input, scoops.description.as_deref(), scoops.required), (Some(FieldInput::Integer), Some("How many"), false));
+    let link = opened(elicit(json!({ "subtype": "elicitation", "mcp_server_name": "shop", "message": "Sign in.", "mode": "url", "url": "https://shop.test/in" })));
+    assert_eq!((link.url.as_deref(), link.options.last().map(|option| option.label.as_str())), (Some("https://shop.test/in"), Some("Open and continue")));
+    let odd = opened(elicit(json!({ "subtype": "elicitation", "mcp_server_name": "shop", "message": "?", "mode": "telepathy" })));
+    assert!(odd.caution && odd.reason.is_some() && odd.options.iter().all(|option| option.effect != Effect::AllowOnce), "{odd:?}");
+    let mut provider = Frames::new("/work");
+    provider.line(&elicit(json!({ "subtype": "elicitation", "mcp_server_name": "shop", "message": "Pick one.", "mode": "url", "url": "https://shop.test/in" })), 0);
+    let closed = provider.answered("e1", Some("accept".into()));
+    assert!(matches!(&closed[..], [Frame { event: Wire::RequestClosed { id, outcome: Outcome::Answered, option: Some(option) }, .. }] if id == "e1" && option == "accept"), "{closed:?}");
+    assert!(provider.answered("e1", None).is_empty(), "closed once");
+    // A `/clear` takes the calls it asked to allow with it, as the session drops their cards; a server's form waits on.
+    provider.line(&elicit(json!({ "subtype": "elicitation", "mcp_server_name": "shop", "message": "Again.", "mode": "url", "url": "https://shop.test/in" })), 0);
+    provider.line(&json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" } } }), 0);
+    let cleared = provider.line(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" }), 0);
+    let closed: Vec<&str> = cleared.iter().filter_map(|frame| if let Wire::RequestClosed { id, outcome: Outcome::Cancelled, .. } = &frame.event { Some(id.as_str()) } else { None }).collect();
+    assert_eq!(closed, ["r1"], "{cleared:?}");
 }
 
 /// The checklist goes out whole each time a call changes it; a created task once its output gives its number.

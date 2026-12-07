@@ -100,16 +100,17 @@ fn of_session(s: &Session) -> View {
     }
     let asks = s.items.iter().filter_map(|item| match item {
         Item::Ask(ask) if ask.answer.is_none() => {
-            let kind = match ask.tool.as_str() {
-                "AskUserQuestion" => "question",
-                "ExitPlanMode" => "plan",
-                _ => "permission",
+            // The card's heading, as `view.rs` drew it from the session.
+            let (kind, title) = match ask.tool.as_str() {
+                "AskUserQuestion" => ("question", "Claude has a question".to_owned()),
+                "ExitPlanMode" => ("plan", "Claude's plan".to_owned()),
+                _ => ("permission", super::frames::ask_title(&ask.tool, &ask.input)),
             };
-            Some(Asking(ask.request.clone(), kind, ask.summary.clone()))
+            Some(Asking(ask.request.clone(), kind, title))
         }
         _ => None,
     });
-    let forms = s.ops.elicitations.iter().map(|asked| Asking(asked.request.clone(), "form", format!("{} asks", asked.server)));
+    let forms = s.ops.elicitations.iter().map(|asked| Asking(asked.request.clone(), "form", format!("Request from {}", asked.server)));
     let mut limits: Vec<_> = s.limits.iter().map(|(label, used, resets)| (label.to_string(), *used, resets.map(|at| at as u64))).collect();
     limits.sort();
     View {
@@ -249,6 +250,12 @@ impl Pair {
         self.step += 1;
         // The conversation the session keeps for the view, from the events it read, is the one its lines' frames make.
         assert_eq!(of_conversation(&self.session.conversation), of_conversation(&self.conversation), "line {}: the session's own conversation", self.step);
+        // Never a known gap: a card the session waits on that the conversation has no request for isn't drawn.
+        let session_requests = of_session(&self.session).requests;
+        let mut waiting: Vec<&str> = session_requests.iter().map(|Asking(id, ..)| id.as_str()).collect();
+        let mut open: Vec<&str> = self.conversation.requests.iter().map(|request| request.id.as_str()).collect();
+        (waiting.sort(), open.sort());
+        assert_eq!(waiting, open, "line {}: the cards waiting and the requests open", self.step);
         for difference in differences(&of_session(&self.session), &of_conversation(&self.conversation)) {
             if !self.seen.contains(&difference) {
                 self.said.push(format!("line {}: {difference}", self.step));

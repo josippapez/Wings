@@ -956,3 +956,107 @@ fn a_file_claude_makes_in_the_folder_has_git_list_the_files_again_once() {
     wings_plugin::task::block_on(async {});
     assert_eq!(listed(), 1);
 }
+
+/// The page's button that reads `label`.
+fn find(node: &Value, label: &str) -> Option<Value> {
+    if node["type"] == "Button" && node["children"].as_array().is_some_and(|children| children.iter().any(|child| child["type"] == "#text" && child["text"] == label)) {
+        return Some(node.clone());
+    }
+    node["children"].as_array()?.iter().find_map(|child| find(child, label))
+}
+
+/// Clicks the page's button that reads `label`.
+fn click(label: &str) {
+    let (tree, handlers) = with(|c| wings_plugin::ui::export(vec![crate::view::chat_page(c)]));
+    let clicked = find(&tree[0], label).unwrap_or_else(|| panic!("{label} in {tree}"));
+    assert!(handlers.call(clicked["props"]["onClick"].as_str().unwrap(), &json!({})), "{label}");
+}
+
+/// A page that takes over a Claude Code that waits on a command to allow and a question, from the note the page before
+/// kept or from the lines alone, draws both cards, and each answered sends its answer and closes its request.
+#[test]
+fn a_chat_reopened_while_a_permission_and_a_question_wait_draws_both_and_answers_each() {
+    use crate::reattach::{Note, Track, rebuild};
+    let printed = [
+        json!({ "type": "system", "subtype": "init", "session_id": "s1", "model": "claude-opus-5-5" }),
+        json!({ "type": "user", "isReplay": true, "uuid": "u1", "message": { "role": "user", "content": "Clean up" }, "parent_tool_use_id": null }),
+        json!({ "type": "system", "subtype": "status", "status": "requesting" }),
+        json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm -rf dist" } } }),
+        json!({ "type": "control_request", "request_id": "r2", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": { "questions": [{ "question": "Which?", "multiSelect": false, "options": [{ "label": "A" }, { "label": "B" }] }] } } }),
+    ];
+    for noted in [true, false] {
+        let mut before = crate::session::Session::default();
+        let (mut track, mut note) = (Track::default(), Value::Null);
+        for line in &printed {
+            before.hear(line);
+            if let Some((said, _)) = track.heard(&mut before, line) {
+                note = said;
+            }
+        }
+        let mut after = crate::session::Session::default();
+        let kept = if noted { Note::read(&note) } else { None };
+        rebuild(&mut after, &[], kept.as_ref(), &printed, false);
+        let calls = recording();
+        with(|c| {
+            c.session = after;
+            c.drafts.clear();
+        });
+        let shown = with(|c| wings_plugin::ui::tree_json(crate::view::chat_page(c)).to_string());
+        assert!(shown.contains("Claude wants to run a command") && shown.contains("Which?"), "noted {noted}: both cards: {shown}");
+        click("Allow");
+        assert!(written(&calls).join("").contains("\"behavior\":\"allow\""), "noted {noted}");
+        assert_eq!(with(|c| c.session.conversation.requests.iter().map(|request| request.id.clone()).collect::<Vec<_>>()), ["r2"]);
+        with(|c| c.drafts.entry("r2".into()).or_default().toggle(0, 0, false));
+        click("Submit");
+        assert!(written(&calls).join("").contains("\"answers\":{\"Which?\":\"A\"}"), "noted {noted}");
+        assert!(with(|c| c.session.conversation.requests.is_empty()), "noted {noted}");
+    }
+    with(|c| (c.session = crate::session::Session::default(), c.drafts.clear()));
+}
+
+/// Each option of each request card, clicked, sends Claude Code what it sent when the cards drew from the session, and
+/// closes the request in the conversation the cards draw from.
+#[test]
+fn each_option_of_a_request_card_sends_its_answer_and_closes_the_request() {
+    let rules = json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
+    let ask = |tool: &str, input: Value| json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": input, "permission_suggestions": rules } });
+    let form = json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "elicitation", "mcp_server_name": "shop", "message": "Pick one.", "mode": "form",
+        "requested_schema": { "type": "object", "properties": { "flavour": { "type": "string", "title": "Flavour" } } } } });
+    let question = json!({ "questions": [{ "question": "Which?", "multiSelect": false, "options": [{ "label": "A" }, { "label": "B" }] }] });
+    let plan = json!({ "plan": "## Plan" });
+    let cases: Vec<(Value, &str, &[&str])> = vec![
+        (ask("Bash", json!({ "command": "ls" })), "Allow", &["\"behavior\":\"allow\"", "\"updatedInput\":{\"command\":\"ls\"}"]),
+        (ask("Bash", json!({ "command": "ls" })), "Always allow", &["\"behavior\":\"allow\"", "\"updatedPermissions\":[{"]),
+        (ask("Bash", json!({ "command": "ls" })), "Don't allow", &["\"behavior\":\"deny\"", "The user said no to this in the chat."]),
+        (ask("AskUserQuestion", question.clone()), "Submit", &["\"behavior\":\"allow\"", "\"answers\":{\"Which?\":\"B\"}"]),
+        (ask("AskUserQuestion", question), "Skip", &["\"behavior\":\"deny\"", "skipped these questions"]),
+        (ask("ExitPlanMode", plan.clone()), "Approve and auto-accept edits", &["\"behavior\":\"allow\"", "\"mode\":\"acceptEdits\""]),
+        (ask("ExitPlanMode", plan.clone()), "Approve", &["\"behavior\":\"allow\"", "\"mode\":\"default\""]),
+        (ask("ExitPlanMode", plan), "Keep planning", &["\"behavior\":\"deny\"", "keep planning"]),
+        (form.clone(), "Submit", &["\"action\":\"accept\"", "\"content\":{\"flavour\":\"mint\"}"]),
+        (form.clone(), "Decline", &["\"action\":\"decline\""]),
+        (form, "Cancel", &["\"action\":\"cancel\""]),
+    ];
+    for (line, label, sends) in cases {
+        let calls = recording();
+        with(|c| {
+            c.session = crate::session::Session::default();
+            c.drafts.clear();
+            // A form shows at the foot of a conversation that has begun.
+            c.session.take_in(&json!({ "type": "user", "message": { "role": "user", "content": "Go on" } }));
+            c.session.take_in(&line);
+            // An answer picked and a field filled, where the card needs one before it sends.
+            c.drafts.entry("r1".into()).or_default().toggle(0, 1, false);
+            c.session.edit_elicitation("r1", "flavour", "mint".into());
+        });
+        assert_eq!(with(|c| c.session.conversation.requests.len()), 1, "{label}");
+        click(label);
+        let sent = written(&calls).join("");
+        for said in sends {
+            assert!(sent.contains(said), "{label} sends {said}: {sent}");
+        }
+        assert!(with(|c| c.session.conversation.requests.is_empty()), "{label} closes the request");
+    }
+    with(|c| (c.session = crate::session::Session::default(), c.drafts.clear()));
+}

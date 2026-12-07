@@ -788,8 +788,8 @@ fn answers_go_back_with_the_preview_picked_and_your_notes_as_annotations() {
 
 #[test]
 fn the_option_you_clicked_last_is_the_one_whose_preview_shows() {
-    let options = json!([{ "label": "A", "preview": "a" }, { "label": "B" }, { "label": "C", "preview": "c" }]);
-    let options = options.as_array().unwrap();
+    let option = |label: &str, preview: Option<&str>| wings_plugin::session_provider::QuestionOption { label: label.into(), description: None, preview: preview.map(str::to_owned), value: None };
+    let options = &[option("A", Some("a")), option("B", None), option("C", Some("c"))];
     let mut draft = Draft::default();
     assert_eq!(draft.previewed(0, options), Some(0), "the first with a preview before any click");
     draft.toggle(0, 2, false);
@@ -2483,4 +2483,29 @@ fn a_user_message_carries_the_structured_result_beside_it() {
     }
     let plain = json!({ "type": "user", "uuid": "u2", "message": { "content": "hi" } });
     assert!(matches!(&events(&plain, &mut Blocks::default())[0], Event::UserMessage { result: Value::Null, replayed: false, .. }));
+}
+
+/// A card that waited in the part of the conversation a rewind cuts goes with it, from the conversation the cards draw from
+/// too: the session's check after every line (`check_requests`) holds the two together.
+#[test]
+fn a_rewind_past_a_waiting_card_closes_its_request() {
+    let mut session = Session::default();
+    session.take_in(&json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": "Clean up" } }));
+    session.take_in(&json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm -rf dist" } } }));
+    assert_eq!(session.conversation.requests.len(), 1);
+    session.take_in(&json!({ "type": "last-prompt", "rewound": true, "cutUuid": "u1" }));
+    assert!(session.items.is_empty() && session.conversation.requests.is_empty(), "{:?}", session.conversation.requests);
+}
+
+/// `/clear` drops the calls waiting to be allowed, from the session and from the conversation alike; what an MCP server
+/// asks waits on in both.
+#[test]
+fn a_clear_drops_the_waiting_calls_and_keeps_a_servers_form() {
+    let mut session = Session::default();
+    session.take_in(&json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": "Order" } }));
+    session.take_in(&json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" } } }));
+    session.take_in(&json!({ "type": "control_request", "request_id": "e1", "request": { "subtype": "elicitation", "mcp_server_name": "shop", "message": "Sign in.", "mode": "url", "url": "https://shop.test/in" } }));
+    session.take_in(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" }));
+    assert_eq!(session.conversation.requests.iter().map(|request| request.id.as_str()).collect::<Vec<_>>(), ["e1"]);
+    assert_eq!(session.ops.elicitations.len(), 1);
 }

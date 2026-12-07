@@ -556,6 +556,37 @@ pub struct Request {
     pub questions: Vec<Question>,
     /// A typed reason can go with the answer.
     pub feedback: bool,
+    /// Why the agent asks, in its own words, like "Edits outside src need your say".
+    pub reason: Option<String>,
+    /// The reason is a warning: a safety check stands behind it, or only the person can approve it.
+    pub caution: bool,
+    /// When it was asked, in ms since 1970, which the card counts its wait from.
+    pub at: Option<u64>,
+    /// The field of the tool call's input the person can change before allowing it; the answer carries the input changed.
+    pub edit: Option<EditField>,
+    /// The link a `Form` request asks the person to open, in place of questions.
+    pub url: Option<String>,
+}
+
+/// A field of a tool call's input to change before allowing it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct EditField {
+    /// The input's key, like `command`.
+    pub key: String,
+    /// What the field is called on the card, like "Command".
+    pub label: String,
+    /// How many lines the field shows.
+    pub lines: u64,
+}
+
+impl EditField {
+    pub fn to_json(&self) -> Value {
+        json!({ "key": self.key, "label": self.label, "lines": self.lines })
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        Some(Self { key: text(value, "key")?, label: text(value, "label")?, lines: number(value, "lines").unwrap_or(1) })
+    }
 }
 
 impl Request {
@@ -565,6 +596,11 @@ impl Request {
         put(&mut out, "detail", self.detail.clone());
         put_list(&mut out, "options", &self.options, RequestOption::to_json, true);
         put_list(&mut out, "questions", &self.questions, Question::to_json, false);
+        put(&mut out, "reason", self.reason.clone());
+        put(&mut out, "caution", self.caution.then_some(true));
+        put(&mut out, "at", self.at);
+        put(&mut out, "edit", self.edit.as_ref().map(EditField::to_json));
+        put(&mut out, "url", self.url.clone());
         out
     }
 
@@ -578,6 +614,11 @@ impl Request {
             options: list(value, "options", RequestOption::from_json),
             questions: list(value, "questions", Question::from_json),
             feedback: flag(value, "feedback"),
+            reason: text(value, "reason"),
+            caution: flag(value, "caution"),
+            at: number(value, "at"),
+            edit: value.get("edit").and_then(EditField::from_json),
+            url: text(value, "url"),
         })
     }
 }
@@ -621,6 +662,17 @@ pub struct Question {
     pub options: Vec<QuestionOption>,
     /// More than one choice can be picked.
     pub multiple: bool,
+    /// What a form's field says under it.
+    pub description: Option<String>,
+    /// A form's field that must be filled.
+    pub required: bool,
+    /// What a form's field takes, when it has no choices; free text when none.
+    pub input: Option<FieldInput>,
+}
+
+wire_enum! {
+    /// What a form's field takes.
+    FieldInput { Text = "text", Number = "number", Integer = "integer", Boolean = "boolean" }
 }
 
 /// A choice of a `Question`.
@@ -628,17 +680,23 @@ pub struct Question {
 pub struct QuestionOption {
     pub label: String,
     pub description: Option<String>,
+    /// What shows of it while it is the one looked at, as Markdown: a mockup, a code sample.
+    pub preview: Option<String>,
+    /// What the answer carries for it, when that isn't its label (a form's choice).
+    pub value: Option<String>,
 }
 
 impl QuestionOption {
     pub fn to_json(&self) -> Value {
         let mut out = json!({ "label": self.label });
         put(&mut out, "description", self.description.clone());
+        put(&mut out, "preview", self.preview.clone());
+        put(&mut out, "value", self.value.clone());
         out
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
-        Some(Self { label: text(value, "label")?, description: text(value, "description") })
+        Some(Self { label: text(value, "label")?, description: text(value, "description"), preview: text(value, "preview"), value: text(value, "value") })
     }
 }
 
@@ -647,6 +705,9 @@ impl Question {
         let mut out = json!({ "id": self.id, "text": self.text, "multiple": self.multiple });
         put(&mut out, "header", self.header.clone());
         put_list(&mut out, "options", &self.options, QuestionOption::to_json, false);
+        put(&mut out, "description", self.description.clone());
+        put(&mut out, "required", self.required.then_some(true));
+        put(&mut out, "input", self.input.map(|input| input.as_str()));
         out
     }
 
@@ -657,6 +718,9 @@ impl Question {
             text: text(value, "text")?,
             options: list(value, "options", QuestionOption::from_json),
             multiple: flag(value, "multiple"),
+            description: text(value, "description"),
+            required: flag(value, "required"),
+            input: wire(value, "input", FieldInput::parse),
         })
     }
 }
@@ -1374,10 +1438,18 @@ mod tests {
                 id: "q".into(),
                 header: Some("Pick".into()),
                 text: "Which?".into(),
-                options: vec![QuestionOption { label: "One".into(), description: Some("first".into()) }],
+                options: vec![QuestionOption { label: "One".into(), description: Some("first".into()), preview: Some("`one`".into()), value: Some("1".into()) }],
                 multiple: true,
+                description: Some("Any".into()),
+                required: true,
+                input: Some(FieldInput::Integer),
             }],
             feedback: true,
+            reason: Some("Outside the folder".into()),
+            caution: true,
+            at: Some(42),
+            edit: Some(EditField { key: "command".into(), label: "Command".into(), lines: 3 }),
+            url: Some("https://example.com".into()),
         }
     }
 
@@ -1455,6 +1527,10 @@ mod tests {
         assert_eq!(json["request"]["options"][1]["effect"], "deny_and_stop");
         assert_eq!(json["request"]["options"][1]["warning"], "careful");
         assert_eq!(json["request"]["feedback"], true);
+        assert_eq!(json["request"]["edit"], json!({ "key": "command", "label": "Command", "lines": 3 }));
+        assert_eq!((json["request"]["caution"].clone(), json["request"]["at"].clone()), (json!(true), json!(42)));
+        assert_eq!(json["request"]["questions"][0]["input"], "integer");
+        assert_eq!(json["request"]["questions"][0]["options"][0]["value"], "1");
     }
 
     #[test]

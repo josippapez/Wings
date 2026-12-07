@@ -3,20 +3,21 @@
 //! The chat doesn't draw from these yet; the item ids they carry are the ones `event.rs` describes.
 //!
 //! What has no frame stays the chat's own: Claude Code's dialogs (a refusal, a consent, auto mode's fallback), its
-//! background tasks, a rewind, a model's pictures, the models and commands (`models` and `commands` answer those), and the
-//! answers to its own requests.
+//! background tasks, a rewind, a model's pictures, and the models and commands (`models` and `commands` answer those). An
+//! answer to a request closes it (`answered`).
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use wings_plugin::session_provider::{
-    self as wire, Capabilities, DeltaField, Delivery, Describe, Effect, ItemBody, ItemStatus, NoticeLevel, RequestKind, RequestOption, SessionState,
+    self as wire, Capabilities, DeltaField, Delivery, Describe, Effect, FieldInput, ItemBody, ItemStatus, NoticeLevel, RequestKind, RequestOption, SessionState,
     TaskStatus, ToolAction, TurnIds, TurnStatus,
 };
 
 use super::claude_in::{self, Blocks};
 use super::event::{Block, Event, Permission, Window};
-use super::{Item, PLAN_APPROVALS, Progress, ask_detail, exit_code, progress, said_or_finished, summary};
+use super::{Item, PLAN_APPROVALS, Progress, ask_detail, edit_key, exit_code, option_preview, progress, said_or_finished, summary};
+use crate::elicitation::{Elicitation, Field, Input, Kind as ElicitKind};
 
 /// Who Claude Code is to the chat, and what it can do. `version` is the Claude Code the chats run.
 pub fn describe(version: &str) -> Describe {
@@ -67,8 +68,8 @@ pub struct Frames {
     checklist: Vec<wire::Task>,
     /// TaskCreate calls waiting for the number their output gives: (call, text, what it reads as while it runs).
     creating: Vec<(String, String, Option<String>)>,
-    /// The requests open.
-    open: Vec<String>,
+    /// The requests open, and whether each is an MCP server's form.
+    open: Vec<(String, bool)>,
     /// A turn is open: from its first request to its end.
     turn_open: bool,
     /// The person asked to stop the turn, which then ends as interrupted, not failed.
@@ -110,7 +111,11 @@ impl Frames {
             };
             self.session = id.to_owned();
             (self.checklist, self.creating) = (Vec::new(), Vec::new());
-            return self.frames(vec![wire::Event::Tasks(Vec::new())]);
+            // The calls it asked to allow are gone with it; what an MCP server asks waits on.
+            let (forms, asks): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open).into_iter().partition(|(_, form)| *form);
+            self.open = forms;
+            let closed = asks.into_iter().map(|(id, _)| wire::Event::RequestClosed { id, outcome: wire::Outcome::Cancelled, option: None });
+            return self.frames(closed.chain([wire::Event::Tasks(Vec::new())]).collect());
         }
         // Every turn starts with this status, also one a finished background task starts by itself (as `Session` reads it).
         let mut said = Vec::new();
@@ -124,6 +129,24 @@ impl Frames {
     /// The chat asked Claude Code to stop the turn: its end is an interrupted turn.
     pub fn interrupt(&mut self) {
         self.stopping = true;
+    }
+
+    /// You answered the request `id` with the option `option`: it closes. Nothing for one that isn't open.
+    pub fn answered(&mut self, id: &str, option: Option<String>) -> Vec<wire::Frame> {
+        self.close(id, wire::Outcome::Answered, option)
+    }
+
+    /// The request `id` went with the part of the conversation that was cut (a rewind): it closes, unanswered.
+    pub fn withdrawn(&mut self, id: &str) -> Vec<wire::Frame> {
+        self.close(id, wire::Outcome::Cancelled, None)
+    }
+
+    fn close(&mut self, id: &str, outcome: wire::Outcome, option: Option<String>) -> Vec<wire::Frame> {
+        let Some(at) = self.open.iter().position(|(open, _)| open == id) else {
+            return Vec::new();
+        };
+        self.open.remove(at);
+        self.frames(vec![wire::Event::RequestClosed { id: id.to_owned(), outcome, option }])
     }
 
     /// The frames one event makes.
@@ -194,24 +217,14 @@ impl Frames {
                 self.usage(context)
             }
             Event::Permission(asked) => {
-                self.open.push(asked.request.clone());
-                vec![wire::Event::RequestOpened(request(asked))]
+                self.open.push((asked.request.clone(), false));
+                vec![wire::Event::RequestOpened(request(asked, now))]
             }
             Event::Elicitation(asked) => {
-                self.open.push(asked.request.clone());
-                let option = |id: &str, label: &str, effect| RequestOption { id: id.into(), label: label.into(), effect, warning: None };
-                vec![wire::Event::RequestOpened(wire::Request {
-                    id: asked.request.clone(),
-                    kind: RequestKind::Form,
-                    item: None,
-                    title: format!("{} asks", asked.server),
-                    detail: Some(asked.message.clone()),
-                    options: vec![option("decline", "Decline", Effect::Deny), option("accept", "Accept", Effect::AllowOnce)],
-                    questions: Vec::new(),
-                    feedback: false,
-                })]
+                self.open.push((asked.request.clone(), true));
+                vec![wire::Event::RequestOpened(form(asked, now))]
             }
-            Event::Cancelled { request } => match self.open.iter().position(|open| open == request) {
+            Event::Cancelled { request } => match self.open.iter().position(|(open, _)| open == request) {
                 Some(at) => {
                     self.open.remove(at);
                     vec![wire::Event::RequestClosed { id: request.clone(), outcome: wire::Outcome::Cancelled, option: None }]
@@ -460,20 +473,37 @@ fn action(tool: &str) -> ToolAction {
     }
 }
 
+fn option(id: &str, label: &str, effect: Effect) -> RequestOption {
+    RequestOption { id: id.into(), label: label.into(), effect, warning: None }
+}
+
 /// The request a tool call that waits for you opens: a question, a plan to approve, or a call to allow, with the answers
 /// the chat's card offers, in its order.
-fn request(asked: &Permission) -> wire::Request {
-    let Permission { request, call, tool, input, rules, .. } = asked;
-    let option = |id: &str, label: &str, effect| RequestOption { id: id.into(), label: label.into(), effect, warning: None };
+fn request(asked: &Permission, now: u64) -> wire::Request {
+    let Permission { request, call, tool, input, rules, reason, caution } = asked;
     let base = wire::Request {
         id: request.clone(),
         kind: RequestKind::Permission,
         item: call.clone(),
-        title: Some(summary(tool, input)).filter(|title| !title.is_empty()).unwrap_or_else(|| tool.clone()),
+        title: ask_title(tool, input),
         detail: Some(ask_detail(tool, input)),
         options: Vec::new(),
         questions: Vec::new(),
         feedback: true,
+        reason: reason.clone(),
+        caution: *caution,
+        at: Some(now),
+        edit: edit_key(tool).map(|key| wire::EditField {
+            key: key.into(),
+            label: match tool.as_str() {
+                "Bash" => "Command",
+                "Write" => "File content",
+                _ => "New text",
+            }
+            .into(),
+            lines: if tool == "Bash" { 3 } else { 8 },
+        }),
+        url: None,
     };
     let questions = input["questions"].as_array().filter(|questions| !questions.is_empty());
     match tool.as_str() {
@@ -494,9 +524,18 @@ fn request(asked: &Permission) -> wire::Request {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(|choice| Some(wire::QuestionOption { label: choice["label"].as_str()?.to_owned(), description: choice["description"].as_str().map(str::to_owned) }))
+                        // Every one, so a choice is the same place in the list as in Claude Code's.
+                        .map(|choice| wire::QuestionOption {
+                            label: choice["label"].as_str().unwrap_or_default().to_owned(),
+                            description: choice["description"].as_str().map(str::to_owned),
+                            preview: option_preview(choice).map(str::to_owned),
+                            value: None,
+                        })
                         .collect(),
                     multiple: question["multiSelect"] == true,
+                    description: None,
+                    required: false,
+                    input: None,
                 })
                 .collect(),
             feedback: false,
@@ -526,6 +565,66 @@ fn request(asked: &Permission) -> wire::Request {
                 .collect(),
             ..base
         },
+    }
+}
+
+/// A permission card's title in plain words, from the tool and its input. Never from Claude's description of a command,
+/// which could say something else than the command does. A path is whole: the chat shows it from its folder.
+pub(super) fn ask_title(tool: &str, input: &Value) -> String {
+    let on_file = |verb: &str, key: &str| input[key].as_str().map_or_else(|| format!("Claude wants to {verb} a file"), |path| format!("Claude wants to {verb} {path}"));
+    match tool {
+        "Bash" => "Claude wants to run a command".into(),
+        "Edit" | "MultiEdit" => on_file("edit", "file_path"),
+        "NotebookEdit" => on_file("edit", "notebook_path"),
+        "Write" => on_file("write", "file_path"),
+        "WebFetch" => "Claude wants to open a web page".into(),
+        "WebSearch" => "Claude wants to search the web".into(),
+        tool => format!("Allow {tool}?"),
+    }
+}
+
+/// What an MCP server asks: its form's fields as questions, or the link to open, with Cancel, Decline and the answer that
+/// goes ahead. One the chat can't show says why, as a warning, and can only be declined or cancelled.
+fn form(asked: &Elicitation, now: u64) -> wire::Request {
+    let (questions, url, why, go) = match &asked.kind {
+        ElicitKind::Form(fields) => (fields.iter().map(field).collect(), None, None, Some("Submit")),
+        ElicitKind::Url(url) => (Vec::new(), Some(url.clone()), None, Some("Open and continue")),
+        ElicitKind::Other(why) => (Vec::new(), None, Some(why.clone()), None),
+    };
+    wire::Request {
+        id: asked.request.clone(),
+        kind: RequestKind::Form,
+        item: None,
+        title: format!("Request from {}", asked.server),
+        detail: Some(asked.message.clone()),
+        options: [Some(option("cancel", "Cancel", Effect::Other)), Some(option("decline", "Decline", Effect::Deny)), go.map(|go| option("accept", go, Effect::AllowOnce))].into_iter().flatten().collect(),
+        questions,
+        feedback: false,
+        caution: why.is_some(),
+        reason: why,
+        at: Some(now),
+        edit: None,
+        url,
+    }
+}
+
+/// A field of a server's form as a question: its choices by the label shown, with the value the answer carries.
+fn field(field: &Field) -> wire::Question {
+    let (input, options) = match &field.input {
+        Input::Text => (Some(FieldInput::Text), Vec::new()),
+        Input::Number { whole } => (Some(if *whole { FieldInput::Integer } else { FieldInput::Number }), Vec::new()),
+        Input::Bool => (Some(FieldInput::Boolean), Vec::new()),
+        Input::Choice(choices) => (None, choices.iter().map(|(value, label)| wire::QuestionOption { label: label.clone(), description: None, preview: None, value: Some(value.clone()) }).collect()),
+    };
+    wire::Question {
+        id: field.key.clone(),
+        header: None,
+        text: field.title.clone(),
+        options,
+        multiple: false,
+        description: Some(field.description.clone()).filter(|said| !said.is_empty()),
+        required: field.required,
+        input,
     }
 }
 

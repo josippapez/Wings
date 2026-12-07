@@ -27,7 +27,7 @@ const SUMMARY_KEPT: usize = 200;
 /// The most of what a tool would do that a permission card shows, and of the reason. Past the first, the card can't be
 /// allowed: you would approve what you can't read. It is what one `Code` node holds in Wings (400,000 characters: bytes
 /// here, so never more), so a long Write or script is read whole.
-const ASK_KEPT: usize = 400_000;
+pub(crate) const ASK_KEPT: usize = 400_000;
 const REASON_KEPT: usize = 300;
 /// The most lines of an edit's diff the chat keeps, and the most of a written file's start.
 const DIFF_KEPT: usize = 40;
@@ -504,8 +504,8 @@ impl Draft {
     /// The option of `question` whose preview shows: the one you clicked last (None when it has no preview, so another's
     /// isn't shown for it), before any click the first with a preview. None for a question that has none (`preview` is
     /// only sent when Claude Code asked for previews).
-    pub fn previewed(&self, question: usize, options: &[Value]) -> Option<usize> {
-        let has = |o: &usize| options.get(*o).is_some_and(|option| option_preview(option).is_some());
+    pub fn previewed(&self, question: usize, options: &[wings_plugin::session_provider::QuestionOption]) -> Option<usize> {
+        let has = |o: &usize| options.get(*o).is_some_and(|option| option.preview.is_some());
         match self.focus.get(&question) {
             Some(o) => Some(*o).filter(has),
             None => (0..options.len()).find(has),
@@ -903,6 +903,15 @@ impl Session {
     }
 
     pub(crate) fn cut(&mut self, at: usize) {
+        // A card that waited in what is cut goes with it.
+        #[cfg(any(feature = "chat", test))]
+        for item in self.items.iter().skip(at) {
+            if let Item::Ask(Ask { request, answer: None, .. }) = item {
+                for frame in self.frames.withdrawn(request) {
+                    self.conversation.frame(frame);
+                }
+            }
+        }
         self.items.truncate(at);
         self.done.retain(|of, _| *of < at);
         self.prompts.retain(|prompt| prompt.at < at);
@@ -1012,6 +1021,20 @@ impl Session {
             Item::Ask(ask) if ask.request == request && ask.answer.is_none() => Some(ask),
             _ => None,
         })
+    }
+
+    /// You answered the request `request`, with the option the conversation knows by `effect` or else `option`: the
+    /// conversation closes it.
+    pub(crate) fn answered(&mut self, request: &str, effect: Option<wings_plugin::session_provider::Effect>, option: Option<&str>) {
+        #[cfg(any(feature = "chat", test))]
+        {
+            let known = self.conversation.requests.iter().find(|open| open.id == request).and_then(|open| open.options.iter().find(|known| Some(known.effect) == effect)).map(|known| known.id.clone());
+            for frame in self.frames.answered(request, known.or(option.map(str::to_owned))) {
+                self.conversation.frame(frame);
+            }
+        }
+        #[cfg(not(any(feature = "chat", test)))]
+        let _ = (request, effect, option);
     }
 
     /// The text of the question `request` that you can edit before allowing it. None for a tool whose card has no such field.

@@ -11,15 +11,28 @@ fn shows(c: &Chat) -> (usize, usize) {
     (window.last().map_or(end, |block| block.start), end)
 }
 
+/// A session that heard Claude Code ask to run `tool` with `input` as the request `r1`, with what else the request says.
+fn asked(tool: &str, input: serde_json::Value, extra: serde_json::Value) -> Session {
+    let mut request = serde_json::json!({ "subtype": "can_use_tool", "tool_name": tool, "input": input });
+    request.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    let mut session = Session::default();
+    session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": request }));
+    session
+}
+
+/// The permission card of the request `asked` opened, as the page draws it.
+fn permission_card(session: &Session) -> String {
+    let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
+    chat::with(|c| wings_plugin::ui::tree_json(permission_node(&session.conversation.requests[0], ask, &Draft::default(), c)).to_string())
+}
+
 #[test]
 fn a_permission_card_for_a_long_write_is_read_whole_and_can_be_allowed() {
     let content = "let x = 1;\n".repeat(3_000);
-    let input = serde_json::json!({ "tool_name": "Write", "input": { "file_path": "/a/b.rs", "content": content } });
-    let mut session = Session::default();
-    session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Write", "input": input["input"].clone() } }));
+    let session = asked("Write", serde_json::json!({ "file_path": "/a/b.rs", "content": content }), serde_json::json!({}));
     let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
     assert!(ask.detail.len() > 30_000 && !ask.cut_short, "36,000 characters are kept whole");
-    let drawn = chat::with(|c| wings_plugin::ui::tree_json(permission_node(ask, &Draft::default(), c)).to_string());
+    let drawn = permission_card(&session);
     assert!(drawn.contains("\"Code\""), "a long detail is one code node");
     assert!(!drawn.contains("too long to show"), "{}", &drawn[..300]);
     assert!(!drawn.contains("\"disabled\":true"));
@@ -28,14 +41,7 @@ fn a_permission_card_for_a_long_write_is_read_whole_and_can_be_allowed() {
 /// Always allow has a key where Claude Code offers the rule, a caution reason is a warning, and a plain one is not.
 #[test]
 fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
-    let drawn = |request: serde_json::Value| {
-        let mut session = Session::default();
-        let mut base = serde_json::json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm -rf $(pwd)" } });
-        base.as_object_mut().unwrap().extend(request.as_object().unwrap().clone());
-        session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": base }));
-        let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
-        chat::with(|c| wings_plugin::ui::tree_json(permission_node(ask, &Draft::default(), c)).to_string())
-    };
+    let drawn = |request: serde_json::Value| permission_card(&asked("Bash", serde_json::json!({ "command": "rm -rf $(pwd)" }), request));
     let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
     let offered = drawn(serde_json::json!({ "permission_suggestions": rules, "decision_reason": "Runs a nested command", "decision_reason_type": "safetyCheck" }));
     assert_eq!(offered.matches("\"shortcut\":\"cmd-shift-enter\"").count(), 1, "{offered}");
@@ -73,8 +79,7 @@ fn a_permission_card_counts_its_wait_and_joins_allow_to_its_menu() {
     session.now = 1_800_000_000_000;
     let rules = serde_json::json!([{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }]);
     session.hear(&serde_json::json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" }, "permission_suggestions": rules } }));
-    let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
-    let drawn = chat::with(|c| wings_plugin::ui::tree_json(permission_node(ask, &Draft::default(), c)).to_string());
+    let drawn = permission_card(&session);
     assert!(drawn.contains("\"since\":1800000000000") && drawn.contains("\"text\":\"Waiting\""), "{drawn}");
     assert!(drawn.contains("\"join\":\"start\"") && drawn.contains("\"join\":\"end\"") && drawn.contains("More ways to allow"), "{drawn}");
 }
@@ -86,16 +91,16 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
     let bubble = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &Item::User(said.into()), c, true).unwrap()).to_string());
     assert!(bubble.contains("\"mono\":true") && bubble.contains("\"Code\"") && bubble.contains("ls -la"), "{bubble}");
     let input = serde_json::json!({ "questions": [{ "question": "Use `dayjs`?", "options": [{ "label": "`dayjs`", "description": "Smaller than `moment`" }] }] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
-    let card = wings_plugin::ui::tree_json(questions_node(&ask, &Draft::default())).to_string();
+    let session = asked("AskUserQuestion", input, serde_json::json!({}));
+    let card = wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], &Draft::default())).to_string();
     assert_eq!(card.matches("\"mono\":true").count(), 3, "{card}");
 }
 
 #[test]
 fn a_question_shows_the_preview_of_the_option_clicked_and_a_notes_field() {
     let input = serde_json::json!({ "questions": [{ "question": "Which layout?", "options": [{ "label": "Sidebar", "preview": "SIDEPREVIEW" }, { "label": "Top", "preview": "TOPPREVIEW" }] }] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
-    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
+    let session = asked("AskUserQuestion", input, serde_json::json!({}));
+    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft)).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
     assert!(first.contains("SIDEPREVIEW") && !first.contains("TOPPREVIEW") && first.contains("Notes"), "{first}");
@@ -110,8 +115,8 @@ fn several_questions_are_asked_one_at_a_time() {
         { "question": "Which library?", "options": [{ "label": "dayjs" }, { "label": "date-fns" }] },
         { "question": "Which formats?", "multiSelect": true, "options": [{ "label": "ISO" }] },
     ] });
-    let ask = Ask { request: "q1".into(), tool: "AskUserQuestion".into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
-    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&ask, draft)).to_string();
+    let session = asked("AskUserQuestion", input, serde_json::json!({}));
+    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft)).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
     assert!(first.contains("1 of 2") && first.contains("Which library?") && !first.contains("Which formats?") && first.contains("Next"));
@@ -120,8 +125,8 @@ fn several_questions_are_asked_one_at_a_time() {
     draft.step = 1;
     let second = shown(&draft);
     assert!(second.contains("2 of 2") && second.contains("Which formats?") && !second.contains("Which library?") && second.contains("Back") && second.contains("Submit"));
-    let one = Ask { input: serde_json::json!({ "questions": [{ "question": "Which library?", "options": [{ "label": "dayjs" }] }] }), ..ask };
-    let alone = wings_plugin::ui::tree_json(questions_node(&one, &Draft::default())).to_string();
+    let one = asked("AskUserQuestion", serde_json::json!({ "questions": [{ "question": "Which library?", "options": [{ "label": "dayjs" }] }] }), serde_json::json!({}));
+    let alone = wings_plugin::ui::tree_json(questions_node(&one.conversation.requests[0], &Draft::default())).to_string();
     assert!(alone.contains("Claude has a question") && !alone.contains("Next"));
 }
 
@@ -1452,6 +1457,51 @@ fn bench_a_usage_page() {
     chat::with(|c| (c.session = Session::default(), c.until = None, c.usage_open = false, c.usage_in_ring = false));
 }
 
+/// Times the page of a session with a request card open at its foot: a command to allow, two questions, a plan, and an MCP
+/// server's form. `--ignored --nocapture` prints it.
+#[test]
+#[ignore]
+fn bench_a_request_page() {
+    let turn = |n: usize| {
+        vec![
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": format!("Prompt {n}") } }),
+            serde_json::json!({ "type": "assistant", "message": { "id": format!("a{n}"), "content": [{ "type": "text", "text": format!("Answer {n}") }] } }),
+        ]
+    };
+    let ask = |tool: &str, input: serde_json::Value| serde_json::json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": tool, "input": input, "decision_reason": "Not allowed yet",
+        "permission_suggestions": [{ "type": "addRules", "rules": [{ "toolName": "Bash" }], "behavior": "allow", "destination": "session" }] } });
+    let option = |n: usize| serde_json::json!({ "label": format!("Option {n}"), "description": format!("What option {n} does") });
+    let cards = [
+        ("permission", ask("Bash", serde_json::json!({ "command": "cargo test --workspace" })), "Claude wants to run a command"),
+        ("question", ask("AskUserQuestion", serde_json::json!({ "questions": [
+            { "question": "Which one?", "header": "Pick", "multiSelect": false, "options": (0..4).map(option).collect::<Vec<_>>() },
+            { "question": "Which ones?", "header": "Many", "multiSelect": true, "options": (0..4).map(option).collect::<Vec<_>>() }] })), "Something else"),
+        ("plan", ask("ExitPlanMode", serde_json::json!({ "plan": "## Plan\n\n1. One\n2. Two\n3. Three" })), "Keep planning"),
+        ("form", serde_json::json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "elicitation", "mcp_server_name": "shop", "message": "Pick a flavour.", "mode": "form",
+            "requested_schema": { "type": "object", "properties": { "flavour": { "type": "string", "title": "Flavour", "enum": ["vanilla", "mint"] }, "scoops": { "type": "integer", "title": "Scoops" } }, "required": ["flavour"] } } }), "Request from shop"),
+    ];
+    for (name, card, shows) in cards {
+        chat::with(|c| {
+            c.state = chat::State::Running;
+            c.session = Session::default();
+            (0..2_000).flat_map(turn).for_each(|line| c.session.take_in(&line));
+            c.session.take_in(&card);
+            c.shown = PAGE;
+            c.until = None;
+        });
+        let shown = wings_plugin::ui::tree_json(chat::with(|c| chat_page(c))).to_string();
+        assert!(shown.contains(shows), "the {name} card is drawn");
+        let mut built = std::time::Duration::MAX;
+        for _ in 0..300 {
+            let t = std::time::Instant::now();
+            std::hint::black_box(view());
+            built = built.min(t.elapsed());
+        }
+        println!("[measure] {name} card open: fastest page build {built:?}");
+    }
+    chat::with(|c| (c.session = Session::default(), c.until = None));
+}
+
 /// What Claude shares with `SendUserFile` is its own block with the caption, the pictures and a card for the other files,
 /// and it is not one of the run's calls.
 #[test]
@@ -2779,12 +2829,12 @@ fn a_run_of_calls_is_a_summary_row_with_a_check_its_duration_and_a_trailing_chev
 
 #[test]
 fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
-    let ask = |tool: &str, input: serde_json::Value| Ask { request: "r1".into(), tool: tool.into(), summary: String::new(), detail: String::new(), cut_short: false, reason: None, caution: false, suggestions: Vec::new(), input, preview: Default::default(), asked: 0, answer: None };
-    let edit = ask("Edit", serde_json::json!({ "file_path": "/repo/src/checkout.ts" }));
-    assert_eq!(ask_title(&edit, "/repo"), "Claude wants to edit src/checkout.ts");
+    let title = |tool: &str, input: serde_json::Value| {
+        let session = asked(tool, input, serde_json::json!({}));
+        from_folder(&session.conversation.requests[0].title, "/repo")
+    };
+    assert_eq!(title("Edit", serde_json::json!({ "file_path": "/repo/src/checkout.ts" })), "Claude wants to edit src/checkout.ts");
     // A command's title is never Claude's description of it.
-    let bash = ask("Bash", serde_json::json!({ "command": "git push --force", "description": "Save your work" }));
-    assert_eq!(ask_title(&bash, "/repo"), "Claude wants to run a command");
-    let outside = ask("Write", serde_json::json!({ "file_path": "/etc/hosts" }));
-    assert_eq!(ask_title(&outside, "/repo"), "Claude wants to write /etc/hosts");
+    assert_eq!(title("Bash", serde_json::json!({ "command": "git push --force", "description": "Save your work" })), "Claude wants to run a command");
+    assert_eq!(title("Write", serde_json::json!({ "file_path": "/etc/hosts" })), "Claude wants to write /etc/hosts");
 }
