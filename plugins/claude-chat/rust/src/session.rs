@@ -637,6 +637,8 @@ pub const TASK_STOP: &str = "task-stop-";
 pub struct Session {
     /// When each reply of Claude's and each report was done (ms since the epoch), by its place in `items`.
     done: HashMap<usize, u64>,
+    /// Where the agent's message is that the blocks heard belong to, for their items' ids.
+    blocks: claude_in::Blocks,
     /// What auto mode blocked in this chat, for "Allow and retry" (`blocked.rs`).
     pub blocked: Vec<crate::blocked::Blocked>,
     /// Every call Claude Code refused on this session, for the side panel's Blocked (`refused.rs`).
@@ -1276,12 +1278,11 @@ impl Session {
 
     /// Notes a Skill call whose result says an MCP server served the skill: `tool_use_result` as Claude Code prints it,
     /// `toolUseResult` in a transcript.
-    fn served_skill(&mut self, line: &Value) {
-        let result = if line["tool_use_result"].is_object() { &line["tool_use_result"] } else { &line["toolUseResult"] };
+    fn served_skill(&mut self, content: &Value, result: &Value) {
         if result["fromMcpServer"] != true {
             return;
         }
-        let ids = line["message"]["content"].as_array().into_iter().flatten().filter_map(|block| block["tool_use_id"].as_str());
+        let ids = content.as_array().into_iter().flatten().filter_map(|block| block["tool_use_id"].as_str());
         let skills: Vec<String> = ids.filter(|id| self.items.iter().any(|item| matches!(item, Item::Tool(tool) if tool.id == *id && tool.name == "Skill"))).map(str::to_owned).collect();
         self.mcp_skills.extend(skills);
     }

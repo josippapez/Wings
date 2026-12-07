@@ -96,9 +96,10 @@ fn span(seconds: u64) -> String {
     }
 }
 
-/// A tool result is heard: `line` is the user message that holds it.
-pub fn answered(session: &mut Session, line: &Value) {
-    let Some(block) = line["message"]["content"].as_array().and_then(|blocks| blocks.iter().find(|block| block["type"] == "tool_result")) else {
+/// A tool result is heard: `content` is the user message that holds it, `result` the structured result beside it
+/// (`replayed` from a transcript).
+pub fn answered(session: &mut Session, content: &Value, result: &Value, replayed: bool) {
+    let Some(block) = content.as_array().and_then(|blocks| blocks.iter().find(|block| block["type"] == "tool_result")) else {
         return;
     };
     let id = block["tool_use_id"].as_str().unwrap_or_default();
@@ -109,9 +110,8 @@ pub fn answered(session: &mut Session, line: &Value) {
         return;
     };
     let call = session.scheduled.calls.iter().position(|(call, _)| call == id).map(|at| session.scheduled.calls.remove(at).1).unwrap_or(Value::Null);
-    let result = &line["tool_use_result"];
-    // A refused or failed call changed nothing.
-    if block["is_error"] == true || !result.is_object() {
+    // A refused or failed call changed nothing, and a replayed one is of a session that has none of its jobs left.
+    if block["is_error"] == true || replayed || !result.is_object() {
         for job in &mut session.scheduled.jobs {
             job.stopping = false;
         }

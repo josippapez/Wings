@@ -492,14 +492,15 @@ impl Mods {
         self.tool_inputs.insert(call.to_owned(), trimmed(input));
     }
 
-    /// Keeps a tool call's result from the line that carries it (`tool_use_result`).
-    pub fn tool_answered(&mut self, line: &Value) {
-        if !line["tool_use_result"].is_object() {
+    /// Keeps a tool call's structured result, from the message whose `content` answers it, as Claude Code printed it live
+    /// (not `replayed` from a transcript).
+    pub fn tool_answered(&mut self, content: &Value, result: &Value, replayed: bool) {
+        if replayed || !result.is_object() {
             return;
         }
-        let call = line["message"]["content"].as_array().into_iter().flatten().find_map(|block| block["tool_use_id"].as_str());
+        let call = content.as_array().into_iter().flatten().find_map(|block| block["tool_use_id"].as_str());
         if let Some(call) = call {
-            self.tool_results.insert(call.to_owned(), trimmed(&line["tool_use_result"]));
+            self.tool_results.insert(call.to_owned(), trimmed(result));
         }
     }
 
@@ -628,7 +629,7 @@ mod tests {
         // What a mod reads of a call is cut short where it is long.
         mods.tool_called("t1", &json!({ "command": "ls", "content": "x".repeat(10_000) }));
         assert_eq!(mods.tool_inputs["t1"]["content"].as_str().unwrap().len(), KEPT);
-        mods.tool_answered(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1" }] }, "tool_use_result": { "stdout": "ok" } }));
+        mods.tool_answered(&json!([{ "type": "tool_result", "tool_use_id": "t1" }]), &json!({ "stdout": "ok" }), false);
         assert_eq!(mods.tool_results["t1"], json!({ "stdout": "ok" }));
     }
 

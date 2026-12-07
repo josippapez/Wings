@@ -3,8 +3,13 @@
 //! shows them. A line no kind here stands for is not an event: the chat ignores it.
 //!
 //! Where the chat reads Claude Code's own shape of something that has no neutral one yet, the event carries it as a
-//! field and says so: `usage` (the token counts of Claude's API), a tool call's `input`, the `line` of a user message
-//! (read for a tool result's structured data), and `Extension`, the answer to a request only Claude Code has.
+//! field and says so: `usage` (the token counts of Claude's API), a tool call's `input`, the structured `result` Claude
+//! Code adds beside a tool's answer, and `Extension`, the answer to a request only Claude Code has.
+//!
+//! Each event that makes an item of the conversation names it by an id that stays the same however the provider's lines
+//! came: a block of the agent's message is `<message id>/<block index>` (`item`), a tool call is its call id, a message of
+//! yours its `uuid`. Claude Code prints each block of a message as a line of its own, live and in a transcript alike, so
+//! the index counts the message's blocks across its lines (`claude_in::Blocks`).
 
 use std::borrow::Cow;
 
@@ -148,20 +153,24 @@ pub enum Event<'a> {
     /// A message of the agent's, whole: the model that wrote it, its id and `usage` (Claude's own shape), and `at` when it
     /// was written when a transcript says. Its blocks follow as `Said`, `Thought`, `ToolStarted` and `Pictures`.
     Assistant { id: Option<String>, model: Option<String>, usage: &'a Value, at: Option<f64> },
-    /// A block of text the agent wrote.
-    Said { text: String, at: Option<f64> },
-    /// A block of the agent's thinking.
-    Thought { text: String },
-    /// `tool.started`: a call, by its id and tool name. `input` is the tool's arguments as Claude Code names them: the
-    /// tool pictures and the checklist read it.
+    /// A block of text the agent wrote, the item `item`.
+    Said { item: String, text: String, at: Option<f64> },
+    /// A block of the agent's thinking, the item `item`.
+    Thought { item: String, text: String },
+    /// `tool.started`: a call, by its id and tool name; the id is its item's. `input` is the tool's arguments as Claude
+    /// Code names them: the tool pictures and the checklist read it.
     ToolStarted { id: String, name: String, input: &'a Value, at: Option<f64> },
-    /// Pictures the agent's message holds.
-    Pictures(Vec<String>),
+    /// Pictures the agent's message holds, the item `item`.
+    Pictures { item: String, pictures: Vec<String> },
     /// `tool.output` and `tool.done`: what the call `id` printed, its `images` (up to the most the chat shows) and whether it
     /// `failed`; `at` is when, when a transcript says.
     ToolOutput { id: String, output: String, images: Vec<String>, failed: bool, at: Option<f64> },
-    /// `user.message`: a message of yours as the conversation holds it. `uuid` and `parent` name it and what it followed. `line` is Claude Code's whole line, which the readers of a tool call's `tool_use_result` take.
-    UserMessage { content: Cow<'a, Value>, uuid: Option<String>, parent: Option<String>, line: &'a Value },
+    /// `user.message`: a message of yours as the conversation holds it. `uuid` names it (its item) and `parent` what it
+    /// followed. When it answers tool calls (its `tool_result` blocks), `result` is the structured result Claude Code adds
+    /// beside them in its own shape, read by the chat's readers of particular tools; `replayed` when it came from a
+    /// transcript (`toolUseResult` there, `tool_use_result` on the stream), which a session started again has no live
+    /// state behind.
+    UserMessage { content: Cow<'a, Value>, uuid: Option<String>, parent: Option<String>, result: &'a Value, replayed: bool },
     /// A message of yours or a task's notice that a session read back holds as an attachment of the turn that read it.
     Attached { content: &'a Value },
     /// The agent read one of your messages again (`uuid`); `text` when it is what a `!` command printed.

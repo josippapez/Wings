@@ -109,7 +109,7 @@ impl Session {
             self.alerts.extend(said);
             return;
         }
-        for event in events(line) {
+        for event in events(line, &mut self.blocks) {
             self.apply(event);
         }
     }
@@ -343,14 +343,14 @@ impl Session {
                     self.context = Some((used, most));
                 }
             }
-            Event::Said { text, at } => {
+            Event::Said { text, at, .. } => {
                 self.live.clear();
                 if !text.is_empty() {
                     self.artifacts.said(&text, self.items.len());
                     self.push_done(Item::Text(text), at);
                 }
             }
-            Event::Thought { text } => {
+            Event::Thought { text, .. } => {
                 if !text.is_empty() {
                     let took = if self.thought_since > 0 { self.now.saturating_sub(self.thought_since) } else { 0 };
                     self.items.push(Item::Thought(cut(&text, OUTPUT_KEPT), took));
@@ -375,9 +375,9 @@ impl Session {
                 }
                 self.items.push(Item::Tool(Tool { id, summary: summary(&name, input), detail: detail(&name, input), input: input_of(&name, input), name, output: None, images: Vec::new() }));
             }
-            Event::Pictures(pictures) => self.items.push(Item::Images(pictures)),
+            Event::Pictures { pictures, .. } => self.items.push(Item::Images(pictures)),
             Event::ToolOutput { id, output, images, failed, at } => self.tool_output(&id, &output, images, failed, at),
-            Event::UserMessage { content, uuid, parent, line } => {
+            Event::UserMessage { content, uuid, parent, result, replayed } => {
                 // In a transcript, an entry that follows what one of your messages followed took its place: the
                 // conversation was rewound to before that message, which Claude Code leaves in the file.
                 let replaced = parent.as_deref().and_then(|parent| self.prompts.iter().find(|prompt| prompt.parent.as_deref() == Some(parent))).map(|prompt| prompt.at);
@@ -385,10 +385,10 @@ impl Session {
                     self.cut(at);
                 }
                 let first = self.items.len();
-                self.mods.tool_answered(line);
+                self.mods.tool_answered(&content, result, replayed);
                 self.user(&content);
-                crate::scheduled::answered(self, line);
-                self.served_skill(line);
+                crate::scheduled::answered(self, &content, result, replayed);
+                self.served_skill(&content, result);
                 let said = (first..self.items.len()).find(|at| matches!(self.items[*at], Item::User(_) | Item::UserImages(..)));
                 if let (Some(at), Some(uuid)) = (said, uuid) {
                     self.prompts.push(Prompt { at, uuid, parent });
@@ -823,9 +823,44 @@ impl Session {
     }
 }
 
+/// Where the agent's message is that its blocks belong to, for their items' ids. Claude Code prints each block of a
+/// message as a line of its own (all with the message's id, live and in a transcript alike), so a block's index is how
+/// many blocks of its message came before it, on any line.
+#[derive(Debug, Default)]
+pub(super) struct Blocks {
+    /// The message whose blocks come now: its id, else its line's uuid.
+    message: String,
+    /// How many of its blocks came so far.
+    seen: usize,
+    /// Messages that named neither, which only lines written by hand are.
+    unnamed: u64,
+}
+
+impl Blocks {
+    /// An agent's message's line came: `id` its message id, else `uuid` its line's. A new message counts from 0.
+    fn message(&mut self, id: Option<&str>, uuid: Option<&str>) {
+        let message = match id.or(uuid) {
+            Some(named) => named.to_owned(),
+            None => {
+                self.unnamed += 1;
+                format!("#{}", self.unnamed)
+            }
+        };
+        if message != self.message {
+            (self.message, self.seen) = (message, 0);
+        }
+    }
+
+    /// The item id of the message's next block: `<message>/<index>`.
+    fn next(&mut self) -> String {
+        self.seen += 1;
+        format!("{}/{}", self.message, self.seen - 1)
+    }
+}
+
 /// The events in one line Claude Code printed, or one transcript entry: what its kinds that an `Event` stands for say, in
-/// the order the chat takes them, else the line itself.
-pub(super) fn events(line: &Value) -> Vec<Event<'_>> {
+/// the order the chat takes them, else the line itself. `blocks` is where the agent's message is, read on.
+pub(super) fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
     let text = |key: &str| line[key].as_str().unwrap_or_default().to_owned();
     let subtype = line["subtype"].as_str().unwrap_or_default();
     match (line["type"].as_str().unwrap_or_default(), subtype) {
@@ -887,13 +922,13 @@ pub(super) fn events(line: &Value) -> Vec<Event<'_>> {
                 (None, None) => Vec::new(),
             },
         },
-        _ => message(line),
+        _ => message(line, blocks),
     }
 }
 
 /// The events in a line of the conversation itself: messages, their blocks, results, a task's course, the replies to the
 /// chat's own requests. A line of any other kind says nothing the chat shows, and has none.
-fn message(line: &Value) -> Vec<Event<'_>> {
+fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
     let at = || line["timestamp"].as_str().and_then(parse_time);
     let queued = line["attachment"]["type"] == "queued_command";
     match line["type"].as_str().unwrap_or_default() {
@@ -946,10 +981,14 @@ fn message(line: &Value) -> Vec<Event<'_>> {
         "assistant" => {
             let message = &line["message"];
             let mut events = vec![Event::Assistant { id: message["id"].as_str().map(str::to_owned), model: message["model"].as_str().map(str::to_owned), usage: &message["usage"], at: at() }];
+            blocks.message(message["id"].as_str(), line["uuid"].as_str());
             for block in message["content"].as_array().into_iter().flatten() {
+                // Every block takes its place in the message, also one the chat doesn't show.
+                let item = blocks.next();
                 match block["type"].as_str().unwrap_or_default() {
-                    "text" => events.push(Event::Said { text: block["text"].as_str().unwrap_or_default().trim().to_owned(), at: at() }),
-                    "thinking" => events.push(Event::Thought { text: block["thinking"].as_str().unwrap_or_default().trim().to_owned() }),
+                    "text" => events.push(Event::Said { item, text: block["text"].as_str().unwrap_or_default().trim().to_owned(), at: at() }),
+                    "thinking" => events.push(Event::Thought { item, text: block["thinking"].as_str().unwrap_or_default().trim().to_owned() }),
+                    // A call is its own item, by its call id.
                     "tool_use" => events.push(Event::ToolStarted {
                         // A gateway can send a call with no name, which Claude Code answers with an error.
                         name: block["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(UNNAMED).to_owned(),
@@ -957,7 +996,7 @@ fn message(line: &Value) -> Vec<Event<'_>> {
                         input: &block["input"],
                         at: at(),
                     }),
-                    "image" => events.push(Event::Pictures(images::of_block(block).into_iter().collect())),
+                    "image" => events.push(Event::Pictures { item, pictures: images::of_block(block).into_iter().collect() }),
                     _ => {}
                 }
             }
@@ -973,7 +1012,12 @@ fn message(line: &Value) -> Vec<Event<'_>> {
                 Some(unmarked) => Cow::Owned(unmarked),
                 None => Cow::Borrowed(&line["message"]["content"]),
             };
-            let mut events = vec![Event::UserMessage { content, uuid: line["uuid"].as_str().map(str::to_owned), parent: line["parentUuid"].as_str().map(str::to_owned), line }];
+            // Claude Code prints a tool's structured result as `tool_use_result`, and a transcript keeps it as `toolUseResult`.
+            let (result, replayed) = match &line["tool_use_result"] {
+                live if live.is_object() => (live, false),
+                _ => (&line["toolUseResult"], line["toolUseResult"].is_object()),
+            };
+            let mut events = vec![Event::UserMessage { content, uuid: line["uuid"].as_str().map(str::to_owned), parent: line["parentUuid"].as_str().map(str::to_owned), result, replayed }];
             for block in line["message"]["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_result") {
                 let output = match &block["content"] {
                     Value::String(text) => text.clone(),

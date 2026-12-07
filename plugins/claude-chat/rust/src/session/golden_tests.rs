@@ -22,10 +22,11 @@ fn check(name: &str, got: &str) {
 fn golden(fixture: &str, stream: &str) {
     let mut session = Session::default();
     let mut events = String::new();
+    let mut blocks = claude_in::Blocks::default();
     for (at, line) in stream.lines().filter(|line| !line.trim().is_empty()).enumerate() {
         let line: Value = serde_json::from_str(line).unwrap();
         events.push_str(&format!("line {}\n", at + 1));
-        for event in claude_in::events(&line) {
+        for event in claude_in::events(&line, &mut blocks) {
             events.push_str(&format!("  {event:?}\n"));
         }
         session.hear(&line);

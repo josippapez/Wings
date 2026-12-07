@@ -1,6 +1,6 @@
 use super::*;
 use crate::plugins::Show;
-use claude_in::events;
+use claude_in::{Blocks, events};
 
 /// A turn as Claude Code 2.1.327 printed it, trimmed to the lines the chat reads and a few it skips.
 const TURN: &str = include_str!("../../tests/turn.jsonl");
@@ -2374,19 +2374,19 @@ fn each_message_asks_the_context_window_again_so_a_smaller_window_reaches_the_me
 fn a_line_becomes_the_events_it_says_and_a_kind_the_chat_does_not_show_has_none() {
     let one = |text: &str| serde_json::from_str::<Value>(text).unwrap();
     let init = one(r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5","permissionMode":"plan","apiKeySource":"none","per_turn_effort_active":true}"#);
-    assert!(matches!(&events(&init)[..], [Event::Started { id: Some(id), mode: Some(mode), per_token: false, effort_rewrites_cache: Some(false), .. }] if id == "s1" && mode == "plan"));
+    assert!(matches!(&events(&init, &mut Blocks::default())[..], [Event::Started { id: Some(id), mode: Some(mode), per_token: false, effort_rewrites_cache: Some(false), .. }] if id == "s1" && mode == "plan"));
     let title = one(r#"{"type":"custom-title","customTitle":"  Mine "}"#);
-    assert!(matches!(&events(&title)[..], [Event::Title { text, chosen: true }] if text == "Mine"));
-    assert!(events(&one(r#"{"type":"ai-title","aiTitle":" "}"#)).is_empty());
+    assert!(matches!(&events(&title, &mut Blocks::default())[..], [Event::Title { text, chosen: true }] if text == "Mine"));
+    assert!(events(&one(r#"{"type":"ai-title","aiTitle":" "}"#), &mut Blocks::default()).is_empty());
     let limits = one(r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":10}}}}"#);
-    assert!(matches!(&events(&limits)[..], [Event::Limits(windows)] if windows == &[Window { label: "5h", used: 50.0, resets: Some(10_000.0) }]));
+    assert!(matches!(&events(&limits, &mut Blocks::default())[..], [Event::Limits(windows)] if windows == &[Window { label: "5h", used: 50.0, resets: Some(10_000.0) }]));
     let tasks = one(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1","task_type":"shell","description":"build"},{"description":"no id"}]}"#);
-    assert!(matches!(&events(&tasks)[..], [Event::Tasks(live)] if live == &[LiveTask { id: "t1".into(), kind: "shell".into(), description: "build".into(), ambient: false }]));
+    assert!(matches!(&events(&tasks, &mut Blocks::default())[..], [Event::Tasks(live)] if live == &[LiveTask { id: "t1".into(), kind: "shell".into(), description: "build".into(), ambient: false }]));
     let ask = one(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"c1","suppress_always_allow_rule":true,"permission_suggestions":[{"x":1}]}}"#);
-    assert!(matches!(&events(&ask)[..], [Event::Permission(Permission { request, call: Some(call), tool, rules, .. })] if request == "r1" && call == "c1" && tool == "Bash" && rules.is_empty()));
+    assert!(matches!(&events(&ask, &mut Blocks::default())[..], [Event::Permission(Permission { request, call: Some(call), tool, rules, .. })] if request == "r1" && call == "c1" && tool == "Bash" && rules.is_empty()));
     let message = one(r#"{"type":"assistant","message":{"content":[]}}"#);
-    assert!(matches!(&events(&message)[..], [Event::Assistant { .. }]));
-    assert!(events(&one(r#"{"type":"mystery"}"#)).is_empty());
+    assert!(matches!(&events(&message, &mut Blocks::default())[..], [Event::Assistant { .. }]));
+    assert!(events(&one(r#"{"type":"mystery"}"#), &mut Blocks::default()).is_empty());
 }
 
 #[test]
@@ -2407,4 +2407,73 @@ fn a_command_becomes_the_line_claude_code_reads() {
     assert_eq!(deny["response"]["response"]["message"], "no");
     let model = one(command::Command::SetModel { model: "opus".into(), n: 4 });
     assert_eq!((model["request_id"].as_str(), model["request"]["subtype"].as_str()), (Some("model-4"), Some("set_model")));
+}
+
+/// The item ids the events of `lines` name, in order: the agent's blocks, its calls and your messages.
+fn item_ids(lines: &[Value]) -> Vec<String> {
+    let mut blocks = Blocks::default();
+    let mut ids = Vec::new();
+    for line in lines {
+        for event in events(line, &mut blocks) {
+            match event {
+                Event::Said { item, .. } | Event::Thought { item, .. } | Event::Pictures { item, .. } => ids.push(item),
+                Event::ToolStarted { id, .. } => ids.push(id),
+                Event::UserMessage { uuid: Some(uuid), .. } => ids.push(uuid),
+                _ => {}
+            }
+        }
+    }
+    ids
+}
+
+#[test]
+fn a_blocks_item_id_is_its_message_and_its_place_in_it_on_any_line() {
+    let line = |uuid: &str, id: &str, content: Value| json!({ "type": "assistant", "uuid": uuid, "message": { "id": id, "content": content } });
+    let thought = json!({ "type": "thinking", "thinking": "hm" });
+    let said = json!({ "type": "text", "text": "Done." });
+    let call = json!({ "type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {} });
+    let answer = json!({ "type": "user", "uuid": "u2", "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "ok" }] } });
+    // Claude Code prints a block a line, with a result between, as it does live and in a transcript.
+    let split = [line("a1", "m1", json!([thought])), line("a2", "m1", json!([call])), answer.clone(), line("a3", "m1", json!([said])), line("a4", "m2", json!([said]))];
+    assert_eq!(item_ids(&split), ["m1/0", "toolu_1", "u2", "m1/2", "m2/0"]);
+    // The same message in one line names its blocks the same.
+    let whole = [line("a1", "m1", json!([thought, call, said])), answer, line("a4", "m2", json!([said]))];
+    assert_eq!(item_ids(&whole), ["m1/0", "toolu_1", "m1/2", "u2", "m2/0"]);
+    // A message with no id is named by its line.
+    assert_eq!(item_ids(&[json!({ "type": "assistant", "uuid": "a9", "message": { "content": [said, said] } })]), ["a9/0", "a9/1"]);
+}
+
+/// The ids don't depend on how the turn came: the live stream with its partial messages and status lines, or the
+/// transcript a resumed session reads back, which keeps the conversation's own entries.
+#[test]
+fn a_replayed_turn_names_its_items_as_the_live_one_did() {
+    let live: Vec<Value> = include_str!("../../tests/turn.jsonl").lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect();
+    let transcript: Vec<Value> = live
+        .iter()
+        .filter(|line| line["type"] == "assistant" || line["type"] == "user")
+        .map(|line| {
+            let mut entry = line.clone();
+            if let Some(result) = entry.as_object_mut().and_then(|entry| entry.remove("tool_use_result")) {
+                entry["toolUseResult"] = result;
+            }
+            entry
+        })
+        .collect();
+    let ids = item_ids(&live);
+    assert_eq!(ids, ["toolu_01PQFGJCuZRyDiWjCATE1ktf", "68bee2ba-07c3-4c6d-9a66-0d2292543c58", "msg_011ChABAidYE9VoxUV6NqBbL/0", "msg_011ChABAidYE9VoxUV6NqBbL/1"]);
+    assert_eq!(item_ids(&transcript), ids);
+}
+
+/// A tool's structured result goes with the message that answers it, as live or read back from a transcript.
+#[test]
+fn a_user_message_carries_the_structured_result_beside_it() {
+    let content = json!([{ "type": "tool_result", "tool_use_id": "c1", "content": "ok" }]);
+    for (key, replayed) in [("tool_use_result", false), ("toolUseResult", true)] {
+        let mut line = json!({ "type": "user", "uuid": "u1", "message": { "content": content } });
+        line[key] = json!({ "id": "j1" });
+        let heard = events(&line, &mut Blocks::default());
+        assert!(matches!(&heard[0], Event::UserMessage { result, replayed: was, .. } if result["id"] == "j1" && *was == replayed), "{key}");
+    }
+    let plain = json!({ "type": "user", "uuid": "u2", "message": { "content": "hi" } });
+    assert!(matches!(&events(&plain, &mut Blocks::default())[0], Event::UserMessage { result: Value::Null, replayed: false, .. }));
 }
