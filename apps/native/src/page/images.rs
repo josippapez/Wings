@@ -158,6 +158,13 @@ pub fn register_bytes(plugin: &str, id: &str, bytes: Vec<u8>) -> Result<(), Stri
     store().lock().unwrap().add(plugin, id, bytes)
 }
 
+/// The bytes `plugin` registered under `id`, as it sent them, and their kind: for a copy or a file of the picture.
+pub fn original(plugin: &str, id: &str) -> Option<(Arc<[u8]>, ImageFormat)> {
+    let inner = store().lock().unwrap();
+    let (hash, _) = inner.names.get(&(plugin.to_owned(), id.to_owned()))?;
+    inner.entries.get(hash).map(|entry| (entry.bytes.clone(), entry.format))
+}
+
 mod decode {
     use std::sync::mpsc;
 

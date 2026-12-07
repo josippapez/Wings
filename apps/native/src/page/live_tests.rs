@@ -469,3 +469,98 @@ fn a_pulsing_line_under_a_floating_pane_does_not_draw_over_it() {
         assert_eq!(in_layer, pulses, "pane open: {open}");
     }
 }
+
+/// A zooming picture zooms, moves and starts over in the window's layer it is drawn in: the wheel, a pinch, the keys and
+/// a drag draw that layer and never the page, which drew a whole chat at each step of a wheel. Another picture, which the
+/// page sends after → went to it, starts fitted.
+#[test]
+fn a_zooming_picture_zooms_and_moves_without_drawing_its_page() {
+    use gpui::{MouseButton, MouseMoveEvent, PinchEvent, point, px};
+    use super::tree;
+    let png = |width: u32, height: u32| {
+        let mut bytes = Vec::new();
+        image::RgbaImage::from_pixel(width, height, image::Rgba([90, 120, 200, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        bytes
+    };
+    super::images::register_bytes("fixture", "zoom-a", png(1200, 2400)).unwrap();
+    super::images::register_bytes("fixture", "zoom-b", png(600, 400)).unwrap();
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let root = Root::new();
+    let host = Arc::new(PluginHost::new(root.config("fixture")));
+    app.update(|cx| cx.set_global(Hosted { _host: host.clone(), _root: root }));
+    let source = fake::page("page", move |heard| {
+        let src = if heard.is_some_and(|(_, payload)| payload["key"] == "ArrowRight") { "zoom-b" } else { "zoom-a" };
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Page", "props": { "flush": true }, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "body" }, "children": [
+                { "id": 3, "type": "Image", "props": { "src": src, "label": "Picture", "zoom": true, "onKeyDown": "3:onKeyDown" } }
+            ] }] }] })
+    });
+    let mut window = app.open_window(move |_, cx| Tab {
+        page: cx.new(|cx| PageView::in_plugin(&host, &source, cx).in_card()),
+        layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| live::Layer::new(kind))),
+        drawn: 0,
+    });
+    window.update(|_, window, _| window.activate_window());
+    let zoom = |window: &TestAppWindow<Tab>| window.read(|tab, cx| tab.page.read(cx).zoom_of(3));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !zoom(&window).is_some_and(|(_, stage, ready)| ready && stage.size.height > px(100.0)) {
+        assert!(Instant::now() < deadline, "the picture never came in");
+        app.run_until_parked();
+        window.draw();
+        thread::sleep(Duration::from_millis(5));
+    }
+    app.advance_clock(crate::ui::motion::RISE * 2);
+    app.run_until_parked();
+    window.draw();
+    let (fitted, stage, _) = zoom(&window).unwrap();
+    assert!(fitted.fitted(), "it starts fitted");
+    let middle = stage.center();
+    let drawn = |window: &TestAppWindow<Tab>| window.read(|tab, cx| (tab.page.read(cx).renders(), tab.drawn));
+    // The pointer comes in first: what it is on draws as it arrives, whatever is there.
+    window.simulate_mouse_move(middle);
+    app.run_until_parked();
+    window.draw();
+    let (pages, frames) = drawn(&window);
+    // The wheel, a pinch and a drag.
+    for _ in 0..5 {
+        window.simulate_scroll(middle, point(px(0.0), px(60.0)));
+    }
+    window.simulate_event(PinchEvent { position: middle, delta: 0.2, ..Default::default() });
+    let before_drag = zoom(&window).unwrap().0;
+    window.simulate_mouse_down(middle, MouseButton::Left);
+    window.simulate_event(MouseMoveEvent { position: point(middle.x, middle.y + px(120.0)), modifiers: Default::default(), pressed_button: Some(MouseButton::Left) });
+    window.simulate_mouse_up(point(middle.x, middle.y + px(120.0)), MouseButton::Left);
+    app.run_until_parked();
+    window.draw();
+    let (zoomed, _, _) = zoom(&window).unwrap();
+    let (pages, frames) = (drawn(&window).0 - pages, drawn(&window).1 - frames);
+    eprintln!("[measure] 5 wheel steps, a pinch and a drag: the page rendered {pages} times, the window drew {frames}");
+    assert!(zoomed.scale.is_some_and(|scale| scale > 1.0), "it zoomed: {zoomed:?}");
+    assert!(zoomed.pan.1 > before_drag.pan.1 + 100.0, "the drag moved it down: {zoomed:?} from {before_drag:?}");
+    assert_eq!(pages, 0, "a zoom drew its page {pages} times");
+    assert!(frames >= 1, "the layer never drew the zoom");
+    // The keys, once the window takes keys (GPUI draws every view again as input turns from the pointer to the keys).
+    window.simulate_keystrokes("x");
+    app.run_until_parked();
+    window.draw();
+    let (pages, scale) = (drawn(&window).0, zoomed.scale);
+    window.simulate_keystrokes("= = - =");
+    app.run_until_parked();
+    window.draw();
+    let pages = drawn(&window).0 - pages;
+    eprintln!("[measure] 4 zoom keys: the page rendered {pages} times");
+    assert_eq!(zoom(&window).unwrap().0.scale, scale.map(|scale| scale * tree::ZOOM_STEP * tree::ZOOM_STEP), "+ + − + zoomed in twice");
+    assert_eq!(pages, 0, "a zoom key drew its page {pages} times");
+    // → goes to the page, which sends the next picture: it starts fitted.
+    window.simulate_keystrokes("right");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !window.read(|tab, cx| tab.page.read(cx).zoom_of(3)).is_some_and(|(zoom, _, ready)| ready && zoom.fitted()) {
+        assert!(Instant::now() < deadline, "the next picture never started fitted");
+        app.run_until_parked();
+        window.draw();
+        thread::sleep(Duration::from_millis(5));
+    }
+}

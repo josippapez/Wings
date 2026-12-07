@@ -313,6 +313,8 @@ pub struct PageView {
     /// The size of the page's area a `Dialog` covers, as last drawn: less than the window's where sidebars share it.
     dialog_area: Cell<Option<(f32, f32)>>,
     images_waiting: RefCell<HashSet<u64>>,
+    /// Each zooming picture's zoom and box, by node id (`picture_view::Zoomed`).
+    zooms: RefCell<HashMap<u64, Rc<picture_view::Zoomed>>>,
     chip_focus: RefCell<HashMap<(u64, String), gpui::FocusHandle>>,
     /// Where each `TabStrip` is scrolled, by node id.
     tab_strips: RefCell<HashMap<u64, tab_strip_view::TabStripState>>,

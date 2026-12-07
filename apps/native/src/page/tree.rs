@@ -19,7 +19,7 @@ mod svg;
 mod tab_strip;
 pub use code::Code;
 pub use diagram::Diagram;
-pub use picture::{Picture, room_in as picture_room, valid_id as valid_image_id};
+pub use picture::{Picture, ZOOM_STEP, Zoom, room_in as picture_room, valid_id as valid_image_id};
 pub use prompt_rail::PromptRail;
 pub use sunburst::{Geometry, Hit, Sunburst, Wedge};
 pub use svg::Svg;
@@ -1393,6 +1393,9 @@ pub struct Dialog {
     pub title: String,
     /// How wide the panel is, in points, at most: in a narrower page it narrows with it.
     pub width: f32,
+    /// `fill: true`: the panel covers the page but its margins, and what it holds fills it in place of scrolling, as a
+    /// picture viewer does.
+    pub fill: bool,
     pub on_close: Option<String>,
     pub children: Vec<Node>,
 }
@@ -2661,6 +2664,7 @@ impl Walk {
                 width: number(&props, "width")
                     .unwrap_or(560.0)
                     .clamp(280.0, 1_000.0) as f32,
+                fill: on("fill"),
                 on_close: handler("onClose"),
                 children: parts(children),
             }),

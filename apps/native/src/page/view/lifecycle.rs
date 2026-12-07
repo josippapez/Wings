@@ -417,6 +417,7 @@ impl PageView {
             viewport: Cell::new((0.0, 0.0, 1.0)),
             dialog_area: Cell::new(None),
             images_waiting: RefCell::default(),
+            zooms: RefCell::default(),
             chip_focus: RefCell::new(HashMap::new()),
             tab_strips: RefCell::new(HashMap::new()),
             error,

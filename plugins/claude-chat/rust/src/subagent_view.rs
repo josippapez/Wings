@@ -297,7 +297,7 @@ mod tests {
             c.picture = Some("pic-1".into());
             let tree = wings_plugin::ui::tree_json(page(c, &Tab { session: "s".into(), ..Tab::default() })).to_string();
             c.picture = None;
-            assert!(tree.contains("\"Dialog\"") && tree.contains("Picture, enlarged"), "{tree}");
+            assert!(tree.contains("\"Dialog\"") && tree.contains("\"src\":\"pic-1\",\"zoom\":true"), "{tree}");
         });
     }
 

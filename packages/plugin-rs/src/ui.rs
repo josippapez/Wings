@@ -426,6 +426,12 @@ pub fn dialog(title: &str, width: u32, on_close: impl Fn() + 'static) -> Node {
     Node::new("Dialog").prop("title", title).prop("width", width).on("onClose", move |_| on_close())
 }
 
+/// A `dialog` that covers the page but its margins (`fill`, Wings 0.2.188), what it holds filling it in place of
+/// scrolling: for a viewer, as a `zoom_image` over the rest of its parts. An older Wings draws a dialog 1000 points wide.
+pub fn fill_dialog(title: &str, on_close: impl Fn() + 'static) -> Node {
+    dialog(title, 1_000, on_close).prop("fill", true)
+}
+
 /// What a page shows when it has nothing to list.
 pub fn empty(title: &str, description: &str) -> Node {
     Node::new("Empty").child(Node::new("Slot").prop("name", "title").text(title)).child(Node::new("Slot").prop("name", "description").text(description))
@@ -670,6 +676,17 @@ pub fn icon(size: u8, stroke: f64, paths: &[&str]) -> Node {
 /// longer keeps shows as a small note.
 pub fn image(id: &str, label: &str, max_width: u32, max_height: u32) -> Node {
     Node::new("Image").prop("src", id).prop("label", label).prop("maxWidth", max_width).prop("maxHeight", max_height)
+}
+
+/// A picture registered with `host::register_image`, to look at closely (`zoom`, Wings 0.2.188): it fills what holds it,
+/// fitted, under a bar with its size, the zoom (−, the percentage, +, Fit, 100%) and Copy, Save to Downloads and Open. The
+/// wheel, a pinch, the keys + − 0 1 and a double click zoom it, a drag moves it while it is larger than its box, and a
+/// map in its corner shows what of it is in view. Wings does all of that itself and never sends the page a step; it
+/// starts fitted again when `id` changes. With the keyboard on it, ← and → go to `onKeyDown` as `{ "key": "ArrowLeft" }`
+/// or `"ArrowRight"`, to switch pictures. Give it a box with a height, as a `fill_dialog`. An older Wings draws it as
+/// `image` fitted to the window.
+pub fn zoom_image(id: &str, label: &str) -> Node {
+    image(id, label, 1_800, 1_800).prop("fitWindow", true).prop("zoom", true)
 }
 
 pub struct Choice {

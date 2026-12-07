@@ -34,8 +34,9 @@ impl PageView {
             ElementId::NamedInteger("page-dialog".into(), id),
             dialog.title.clone(),
             &self.dialog_focus,
-            dialog.width,
-            None,
+            // One that fills the page is as wide and as tall as the backdrop leaves it.
+            if dialog.fill { 100_000.0 } else { dialog.width },
+            dialog.fill.then_some(100_000.0),
         );
         let (on_backdrop, on_button, on_escape) =
             (dialog.on_close.clone(), dialog.on_close.clone(), dialog.on_close.clone());
@@ -77,7 +78,7 @@ impl PageView {
             .min_h_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll();
+            .when(!dialog.fill, |body| body.overflow_y_scroll());
         let (window_w, window_h, _) = self.viewport.get();
         let area = self.dialog_area.get().unwrap_or((window_w, window_h));
         let room = DIALOG_ROOM.with(|cell| cell.replace(Some(tree::picture_room(area, dialog.width))));
@@ -85,13 +86,13 @@ impl PageView {
         // so the last row met the panel's edge.
         let body = body.child(
             div()
-                .flex_none()
+                .map(|held| if dialog.fill { held.flex_1().min_h_0() } else { held.flex_none() })
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .px(px(24.0))
                 .pt(px(4.0))
-                .pb(px(28.0))
+                .pb(px(if dialog.fill { 16.0 } else { 28.0 }))
                 .children(self.nodes(&dialog.children, cx)),
         );
         DIALOG_ROOM.with(|cell| cell.set(room));
