@@ -88,7 +88,10 @@ fn head(look: &Look, tone: &str, shimmer: bool, end: Node) -> Node {
         .prop("align", "center")
         .child(tile(icon(24, 2.0, look.icon()).prop("size", 13).prop("tone", tone)))
         .child(text(look.name.as_str()).prop("weight", "strong").prop("size", "small").prop("shimmer", shimmer))
-        .child(text(look.target.as_str()).prop("mono", look.code_target()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true).prop("title", look.target.as_str()))
+        // The target starts at its whole width and an empty box takes the room left, so a long end (a refusal's words) shares
+        // the shrinking with it: a growing target started at nothing and lost all its room to the end, its "…" over the end.
+        .child(text(look.target.as_str()).prop("mono", look.code_target()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("title", look.target.as_str()))
+        .child(stack().prop("grow", true))
         .child(end)
 }
 
@@ -129,7 +132,9 @@ fn card_of(c: &Chat, tool: &Tool, look: &Look) -> Node {
             (true, Some(ran)) => Some(format!("{} · {ran}", said.split(" · ").next().unwrap_or_default())).filter(|_| !said.is_empty()).or(Some(ran)),
             (_, ran) => ran,
         };
-        row().prop("gap", "s").prop("align", "center").child(ended(bad)).maybe(words.map(|words| muted(words).prop("size", "small").prop("tone", if bad { "danger" } else { "muted" })))
+        // A failure's words can be a long sentence (auto mode's refusal): cut short, with the whole in its hover, or the text
+        // kept its whole line and ran past the card's edge while the target beside it shrank to nothing.
+        row().prop("gap", "s").prop("align", "center").child(ended(bad)).maybe(words.map(|words| muted(words.as_str()).prop("size", "small").prop("tone", if bad { "danger" } else { "muted" }).prop("truncate", true).prop("title", words.as_str())))
     };
     let body = if running { pictures::running_body(look, tool) } else { pictures::card_body(look, tool) };
     let mut inside = stack().prop("gap", "m").child(head(look, if bad { "danger" } else { "muted" }, false, end));
