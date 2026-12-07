@@ -1595,6 +1595,7 @@ mod claude_in;
 mod claude_out;
 mod command;
 mod event;
+mod frames;
 mod heard;
 
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};

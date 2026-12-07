@@ -10,6 +10,16 @@
 //! came: a block of the agent's message is `<message id>/<block index>` (`item`), a tool call is its call id, a message of
 //! yours its `uuid`. Claude Code prints each block of a message as a line of its own, live and in a transcript alike, so
 //! the index counts the message's blocks across its lines (`claude_in::Blocks`).
+//!
+//! The rest, as `frames.rs` sends them as `wings.session.v1` items: a message relayed from elsewhere and one a transcript
+//! keeps as an attachment are their line's `uuid`; a subagent's hand-back is `<call>/report`, after the call that handed
+//! it back, so its live line and the transcript's entry are one item. Text streamed before its message comes whole is
+//! the block it becomes, `<message_start's id>/<blocks started since>` (the count `Blocks` keeps), with its offset in
+//! UTF-8 bytes. What the chat adds on its own (a notice, an error, a turn's end, a stop, a divider) is no item: it goes
+//! out as a `notice` or `turn.done` frame, which has no id. A source with no id at all (a line written by hand, a user
+//! line without a `uuid`) is named after the last item before it that has one, `<that id>+<n>` for the nth since it, or
+//! `start+<n>` before any; an item sent again doesn't move that anchor. All of these depend only on the lines and their
+//! order, so a session read back names its items as the live one did.
 
 use std::borrow::Cow;
 
@@ -171,12 +181,13 @@ pub enum Event<'a> {
     /// transcript (`toolUseResult` there, `tool_use_result` on the stream), which a session started again has no live
     /// state behind.
     UserMessage { content: Cow<'a, Value>, uuid: Option<String>, parent: Option<String>, result: &'a Value, replayed: bool },
-    /// A message of yours or a task's notice that a session read back holds as an attachment of the turn that read it.
-    Attached { content: &'a Value },
+    /// A message of yours or a task's notice that a session read back holds as an attachment of the turn that read it;
+    /// `uuid` names the attachment's entry (its item).
+    Attached { content: &'a Value, uuid: Option<String> },
     /// The agent read one of your messages again (`uuid`); `text` when it is what a `!` command printed.
     Echo { uuid: String, text: Option<String> },
-    /// Text another session or a channel sent, from `from`.
-    Relayed { from: String, said: String },
+    /// Text another session or a channel sent, from `from`; `uuid` names the line that carried it (its item).
+    Relayed { from: String, said: String, uuid: Option<String> },
     /// A subagent's report to this chat, once per call.
     HandedBack { from: String, name: String, text: String, note: Option<String>, call: String, at: Option<f64> },
     /// A command that failed.

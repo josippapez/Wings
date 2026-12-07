@@ -394,7 +394,7 @@ impl Session {
                     self.prompts.push(Prompt { at, uuid, parent });
                 }
             }
-            Event::Attached { content } => self.user(content),
+            Event::Attached { content, .. } => self.user(content),
             // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`. The ones sent
             // while it was idle are on the page already. What a `!` command printed waits for your next message and shows
             // as one shell row.
@@ -404,7 +404,7 @@ impl Session {
                 }
                 _ => self.echoed(&uuid),
             },
-            Event::Relayed { from, said } => self.items.push(Item::Note(from, said)),
+            Event::Relayed { from, said, .. } => self.items.push(Item::Note(from, said)),
             Event::HandedBack { from, name, text, note, call, at } => self.handed_back(from, name, text, note, call, at),
             Event::Failure(said) => self.items.push(Item::Error(said)),
             // After a rewind Claude Code leaves the dropped entries in the transcript and says what it cut after them.
@@ -931,6 +931,7 @@ pub(super) fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>>
 fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
     let at = || line["timestamp"].as_str().and_then(parse_time);
     let queued = line["attachment"]["type"] == "queued_command";
+    let uuid = || line["uuid"].as_str().map(str::to_owned);
     match line["type"].as_str().unwrap_or_default() {
         // A subagent's report to this chat. Claude Code adds it in the session's name (`isMeta` in the transcript), and it
         // is read before the arms that skip such lines.
@@ -942,18 +943,18 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         // A prompt that came from somewhere else than you (a peer session, a channel, a scheduled task) is shown with its
         // sender named, in a transcript as an attachment of the turn that read it.
         "attachment" if queued && sent_by(&line["attachment"], &line["attachment"]["prompt"]).is_some() => {
-            sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Event::Relayed { from, said }).into_iter().collect()
+            sent_by(&line["attachment"], &line["attachment"]["prompt"]).map(|(from, said)| Event::Relayed { from, said, uuid: uuid() }).into_iter().collect()
         }
         "attachment" if queued => {
             let queued = &line["attachment"];
             let yours = matches!(queued["origin"]["kind"].as_str(), None | Some("human"));
             match queued["commandMode"].as_str() {
-                Some("prompt") if yours => vec![Event::Attached { content: &queued["prompt"] }],
-                Some("task-notification") => vec![Event::Attached { content: &queued["prompt"] }],
+                Some("prompt") if yours => vec![Event::Attached { content: &queued["prompt"], uuid: uuid() }],
+                Some("task-notification") => vec![Event::Attached { content: &queued["prompt"], uuid: uuid() }],
                 _ => Vec::new(),
             }
         }
-        "user" if sent_by(line, &line["message"]["content"]).is_some() => sent_by(line, &line["message"]["content"]).map(|(from, said)| Event::Relayed { from, said }).into_iter().collect(),
+        "user" if sent_by(line, &line["message"]["content"]).is_some() => sent_by(line, &line["message"]["content"]).map(|(from, said)| Event::Relayed { from, said, uuid: uuid() }).into_iter().collect(),
         "system" if line["subtype"] == "task_progress" => vec![Event::TaskProgress { task: line["task_id"].as_str().map(str::to_owned), call: line["tool_use_id"].as_str().map(str::to_owned), progress: agent_progress(line) }],
         "system" if line["subtype"] == "task_started" => vec![Event::TaskStarted { task: line["task_id"].as_str().unwrap_or_default().to_owned(), call: line["tool_use_id"].as_str().map(str::to_owned) }],
         "system" if line["subtype"] == "task_updated" || line["subtype"] == "task_notification" => {

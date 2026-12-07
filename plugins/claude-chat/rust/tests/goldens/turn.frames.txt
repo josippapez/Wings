@@ -1,0 +1,49 @@
+line 1
+  {"folder":"/work","mode":"default","model":"claude-haiku-5-5","seq":1,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"session.started"}
+line 2
+line 3
+line 4
+line 5
+line 6
+line 7
+line 8
+line 9
+line 10
+line 11
+  {"item":{"action":"run","at":1794994979599,"id":"toolu_01PQFGJCuZRyDiWjCATE1ktf","input":{"command":"ls","description":"List files in current directory"},"kind":"tool","name":"Bash","status":"running","title":"ls"},"seq":2,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.updated"}
+line 12
+line 13
+line 14
+line 15
+line 16
+  {"item":{"action":"run","at":1794994979599,"id":"toolu_01PQFGJCuZRyDiWjCATE1ktf","input":{"command":"ls","description":"List files in current directory"},"kind":"tool","name":"Bash","output":"err.txt\nout.jsonl\nprobe-file.txt","status":"done","title":"ls"},"seq":3,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.updated"}
+line 17
+line 18
+line 19
+line 20
+line 21
+line 22
+line 23
+line 24
+line 25
+line 26
+line 27
+line 28
+  {"chunk":"There are ","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":0,"seq":4,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 29
+  {"chunk":"3 files:","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":10,"seq":5,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 30
+  {"chunk":"\n\n- `err.txt`","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":18,"seq":6,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 31
+  {"chunk":"\n- `out.json","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":31,"seq":7,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 32
+  {"chunk":"l`\n- `probe-","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":43,"seq":8,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 33
+  {"chunk":"file.txt`","field":"text","id":"msg_011ChABAidYE9VoxUV6NqBbL/1","offset":55,"seq":9,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.delta"}
+line 34
+  {"item":{"at":1794994983279,"id":"msg_011ChABAidYE9VoxUV6NqBbL/1","kind":"assistant_message","status":"done","text":"There are 3 files:\n\n- `err.txt`\n- `out.jsonl`\n- `probe-file.txt`"},"seq":10,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","type":"item.updated"}
+line 35
+line 36
+line 37
+line 38
+  {"duration_ms":0,"seq":11,"session":"1fccd556-e115-4d47-9a08-f291a83a5457","status":"completed","type":"turn.done","usage":{"cost":0.00596854}}

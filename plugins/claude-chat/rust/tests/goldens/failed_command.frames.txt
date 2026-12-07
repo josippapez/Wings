@@ -1,0 +1,3 @@
+line 1
+  {"level":"error","seq":1,"session":"","text":"/boom failed: Shell command failed for pattern \"!`false`\":","type":"notice"}
+line 2

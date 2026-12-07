@@ -1,0 +1,442 @@
+//! Claude Code's session as `wings.session.v1` frames (`wings_plugin::session_provider`), the words the chat will draw any
+//! provider's sessions from: what its lines say (`claude_in::events`) as the frames a provider streams, and `describe`.
+//! The chat doesn't draw from these yet; the item ids they carry are the ones `event.rs` describes.
+//!
+//! What has no frame stays the chat's own: Claude Code's dialogs (a refusal, a consent, auto mode's fallback), its
+//! background tasks, a rewind, a model's pictures, the models and commands (`models` and `commands` answer those), and the
+//! answers to its own requests.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+use wings_plugin::session_provider::{
+    self as wire, Capabilities, DeltaField, Delivery, Describe, Effect, ItemBody, ItemStatus, NoticeLevel, RequestKind, RequestOption, SessionState,
+    TaskStatus, ToolAction, TurnIds, TurnStatus,
+};
+
+use super::claude_in::{self, Blocks};
+use super::event::{Block, Event, Permission, Window};
+use super::{Item, PLAN_APPROVALS, Progress, ask_detail, exit_code, progress, said_or_finished, summary};
+
+/// Who Claude Code is to the chat, and what it can do. `version` is the Claude Code the chats run.
+pub fn describe(version: &str) -> Describe {
+    Describe {
+        id: "claude".into(),
+        name: "Claude Code".into(),
+        icon: "claude".into(),
+        version: version.into(),
+        capabilities: Capabilities {
+            fork: true,
+            // A message sent while it works is read at its next step.
+            steer: true,
+            resume: true,
+            compact: true,
+            revert: true,
+            questions: true,
+            plans: true,
+            edit_before_allow: true,
+            limits: true,
+            cost: true,
+            transcript: true,
+            // A call's output comes whole, with its result.
+            streams_tool_output: false,
+            turn_ids: TurnIds::None,
+        },
+    }
+}
+
+/// Turns a Claude Code session's lines into frames, in order. One per session: it counts `seq`, names the items with no
+/// id of their own, and keeps what an item sent again whole needs (a call's input, the checklist).
+#[derive(Debug, Default)]
+pub struct Frames {
+    folder: String,
+    /// The session's id, once Claude Code says it.
+    session: String,
+    seq: u64,
+    blocks: Blocks,
+    /// The last item that had an id of its own, which one with none is named after, and how many came since it.
+    anchor: Option<String>,
+    unnamed: u64,
+    named: HashSet<String>,
+    /// The calls so far, whole, to send again with their output.
+    calls: HashMap<String, wire::Item>,
+    /// The message streaming now, and how many of its blocks have started.
+    streaming: Option<(String, usize)>,
+    /// The text block streaming now, and how many bytes of it came.
+    writing: Option<(String, u64)>,
+    checklist: Vec<wire::Task>,
+    /// TaskCreate calls waiting for the number their output gives: (call, text).
+    creating: Vec<(String, String)>,
+    /// The requests open.
+    open: Vec<String>,
+}
+
+impl Frames {
+    /// The frames of a session that runs in `folder`.
+    pub fn new(folder: &str) -> Self {
+        Self { folder: folder.to_owned(), ..Self::default() }
+    }
+
+    /// The frames one line Claude Code printed, or one transcript entry, makes; `now` is when it came (ms), for an item a
+    /// transcript gives no time. A subagent's own lines belong to its session, not this one.
+    pub fn line(&mut self, line: &Value, now: u64) -> Vec<wire::Frame> {
+        if !line["parent_tool_use_id"].is_null() {
+            return Vec::new();
+        }
+        let mut blocks = std::mem::take(&mut self.blocks);
+        let events = claude_in::events(line, &mut blocks);
+        self.blocks = blocks;
+        events.iter().flat_map(|event| self.event(event, now)).collect()
+    }
+
+    /// The frames one event makes.
+    pub fn event(&mut self, event: &Event, now: u64) -> Vec<wire::Frame> {
+        let said = self.said(event, now);
+        said.into_iter()
+            .map(|event| {
+                self.seq += 1;
+                wire::Frame { session: self.session.clone(), seq: self.seq, turn: None, event }
+            })
+            .collect()
+    }
+
+    fn said(&mut self, event: &Event, now: u64) -> Vec<wire::Event> {
+        let at = |at: &Option<f64>| at.map_or(now, |at| at as u64);
+        match event {
+            Event::Started { id, model, mode, .. } => {
+                if let Some(id) = id {
+                    self.session = id.clone();
+                }
+                vec![wire::Event::SessionStarted {
+                    folder: self.folder.clone(),
+                    branch: None,
+                    model: model.clone().unwrap_or_default(),
+                    mode: mode.clone().unwrap_or_else(|| "default".into()),
+                    account: None,
+                    parent: None,
+                }]
+            }
+            Event::Title { text, chosen } => vec![wire::Event::SessionTitle { title: text.clone(), chosen: *chosen }],
+            Event::Suggestion(text) => vec![wire::Event::Suggestion { text: text.clone() }],
+            Event::State(state) => {
+                let state = match state.as_str() {
+                    "idle" => SessionState::Idle,
+                    "running" => SessionState::Working,
+                    "requires_action" => SessionState::WaitingApproval,
+                    _ => return Vec::new(),
+                };
+                vec![wire::Event::SessionStatus { state, detail: None, retry_at: None }]
+            }
+            Event::Limits(windows) | Event::LimitsRead(windows) | Event::UsageView(Ok((_, windows))) => limits(windows),
+            Event::ContextView(Ok(Some(detail))) => {
+                vec![wire::Event::Usage(wire::Usage { context: Some(wire::ContextUsage { used: detail.used, window: detail.most }), ..Default::default() })]
+            }
+            Event::Permission(asked) => {
+                self.open.push(asked.request.clone());
+                vec![wire::Event::RequestOpened(request(asked))]
+            }
+            Event::Elicitation(asked) => {
+                self.open.push(asked.request.clone());
+                let option = |id: &str, label: &str, effect| RequestOption { id: id.into(), label: label.into(), effect, warning: None };
+                vec![wire::Event::RequestOpened(wire::Request {
+                    id: asked.request.clone(),
+                    kind: RequestKind::Form,
+                    item: None,
+                    title: format!("{} asks", asked.server),
+                    detail: Some(asked.message.clone()),
+                    options: vec![option("decline", "Decline", Effect::Deny), option("accept", "Accept", Effect::AllowOnce)],
+                    questions: Vec::new(),
+                    feedback: false,
+                })]
+            }
+            Event::Cancelled { request } => match self.open.iter().position(|open| open == request) {
+                Some(at) => {
+                    self.open.remove(at);
+                    vec![wire::Event::RequestClosed { id: request.clone(), outcome: wire::Outcome::Cancelled, option: None }]
+                }
+                None => Vec::new(),
+            },
+            Event::TurnDone { failed, said, took_ms, cost_total, .. } => {
+                (self.streaming, self.writing) = (None, None);
+                let error = failed.then(|| said.clone().filter(|said| !said.is_empty()).unwrap_or_else(|| "The turn ended with an error.".into()));
+                vec![wire::Event::TurnDone {
+                    status: if *failed { TurnStatus::Failed } else { TurnStatus::Completed },
+                    error,
+                    duration_ms: took_ms.unwrap_or(0.0) as u64,
+                    usage: cost_total.map(|cost| wire::Usage { cost: Some(cost), ..Default::default() }),
+                }]
+            }
+            Event::RequestSent { id, .. } => {
+                (self.streaming, self.writing) = (id.clone().map(|id| (id, 0)), None);
+                Vec::new()
+            }
+            Event::BlockStarted(block) => {
+                let Some((message, started)) = &mut self.streaming else {
+                    return Vec::new();
+                };
+                let item = format!("{message}/{started}");
+                *started += 1;
+                self.writing = (*block == Block::Text).then_some((item, 0));
+                Vec::new()
+            }
+            Event::BlockStopped => {
+                self.writing = None;
+                Vec::new()
+            }
+            Event::TextDelta(chunk) => match &mut self.writing {
+                Some((item, offset)) => {
+                    let delta = wire::Event::ItemDelta { id: item.clone(), field: DeltaField::Text, offset: *offset, chunk: chunk.clone() };
+                    *offset += chunk.len() as u64;
+                    vec![delta]
+                }
+                None => Vec::new(),
+            },
+            Event::Said { item, text, at: when } if !text.is_empty() => {
+                self.item(Some(item), ItemStatus::Done, at(when), ItemBody::AssistantMessage { text: text.clone(), phase: None })
+            }
+            Event::Thought { item, text } if !text.is_empty() => {
+                self.item(Some(item), ItemStatus::Done, now, ItemBody::Reasoning { text: Some(text.clone()), summary: None, tokens: None, duration_ms: None })
+            }
+            Event::ToolStarted { id, name, input, at: when } => {
+                let tool = ItemBody::Tool {
+                    name: name.clone(),
+                    action: action(name),
+                    title: summary(name, input),
+                    input: (*input).clone(),
+                    output: None,
+                    exit_code: None,
+                    summary: None,
+                };
+                let mut said = self.item(Some(id).filter(|id| !id.is_empty()), ItemStatus::Running, at(when), tool);
+                if let Some(wire::Event::ItemUpdated(item)) = said.first() {
+                    self.calls.insert(item.id.clone(), item.clone());
+                }
+                said.extend(self.track(name, id, input));
+                said
+            }
+            Event::ToolOutput { id, output, failed, .. } => {
+                let mut said = Vec::new();
+                if let Some(item) = self.calls.get_mut(id) {
+                    item.status = if *failed { ItemStatus::Failed } else { ItemStatus::Done };
+                    if let ItemBody::Tool { output: out, exit_code: code, action, .. } = &mut item.body {
+                        *out = Some(output.clone());
+                        *code = (*action == ToolAction::Run).then(|| exit_code(output).map(i64::from)).flatten();
+                    }
+                    said.push(wire::Event::ItemUpdated(item.clone()));
+                }
+                // "Task #3 created successfully: ..."
+                if let Some(at) = self.creating.iter().position(|(call, _)| call == id) {
+                    let (_, text) = self.creating.remove(at);
+                    let number = output.strip_prefix("Task #").and_then(|rest| rest.split_whitespace().next());
+                    if let (Some(number), false) = (number, failed) {
+                        self.checklist.push(wire::Task { id: number.to_owned(), text, status: TaskStatus::Pending });
+                        said.push(wire::Event::Tasks(self.checklist.clone()));
+                    }
+                }
+                said
+            }
+            Event::UserMessage { content, uuid, .. } => self.user(uuid.as_ref(), content, false, now),
+            Event::Attached { content, uuid } => self.user(uuid.as_ref(), content, false, now),
+            Event::Relayed { said, uuid, .. } => self.user(uuid.as_ref(), &Value::String(said.clone()), true, now),
+            Event::HandedBack { from, name, text, call, at: when, .. } => {
+                let id = Some(format!("{call}/report")).filter(|_| !call.is_empty());
+                let body = ItemBody::Subagent { name: name.clone(), session: from.clone(), summary: Some(text.clone()) };
+                self.item(id.as_ref(), ItemStatus::Done, at(when), body)
+            }
+            Event::Failure(said) => vec![wire::Event::Notice { level: NoticeLevel::Error, text: said.clone(), retry_at: None }],
+            _ => Vec::new(),
+        }
+    }
+
+    /// An item, by its own id, or named after the last one that had one.
+    fn item(&mut self, id: Option<&String>, status: ItemStatus, at: u64, body: ItemBody) -> Vec<wire::Event> {
+        let id = match id {
+            Some(id) => {
+                if self.named.insert(id.clone()) {
+                    (self.anchor, self.unnamed) = (Some(id.clone()), 0);
+                }
+                id.clone()
+            }
+            None => {
+                self.unnamed += 1;
+                format!("{}+{}", self.anchor.as_deref().unwrap_or("start"), self.unnamed)
+            }
+        };
+        vec![wire::Event::ItemUpdated(wire::Item { id, status, parent: None, at, body })]
+    }
+
+    /// A message of yours, or one sent from elsewhere: the text the chat shows as yours, none when it is only tool results
+    /// or what Claude Code adds in your name (a task's notice, a command's output).
+    fn user(&mut self, uuid: Option<&String>, content: &Value, from_elsewhere: bool, now: u64) -> Vec<wire::Event> {
+        let pieces: Vec<&str> = match content {
+            Value::String(text) => vec![text.as_str()],
+            _ => content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .filter(|text| !text.starts_with("[Request interrupted by user"))
+                .collect(),
+        };
+        let said: Vec<String> = pieces
+            .into_iter()
+            .flat_map(|text| match from_elsewhere {
+                true => vec![text.trim().to_owned()],
+                false => said_or_finished(text).into_iter().filter_map(|item| if let Item::User(text) = item { Some(text) } else { None }).collect(),
+            })
+            .filter(|text| !text.is_empty())
+            .collect();
+        if said.is_empty() {
+            return Vec::new();
+        }
+        let body = ItemBody::UserMessage { text: said.join("\n\n"), files: Vec::new(), delivery: Delivery::Queue, from_elsewhere };
+        self.item(uuid, ItemStatus::Done, now, body)
+    }
+
+    /// The checklist after a call that changes it, whole, or nothing.
+    fn track(&mut self, tool: &str, id: &str, input: &Value) -> Vec<wire::Event> {
+        let text = |key: &str| input[key].as_str().map(str::to_owned);
+        match tool {
+            "TodoWrite" => {
+                let Some(todos) = input["todos"].as_array() else {
+                    return Vec::new();
+                };
+                self.checklist = todos
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(n, todo)| Some(wire::Task { id: (n + 1).to_string(), text: todo["content"].as_str()?.to_owned(), status: status(todo["status"].as_str().unwrap_or_default()) }))
+                    .collect();
+            }
+            "TaskCreate" => {
+                if let Some(subject) = text("subject") {
+                    self.creating.push((id.to_owned(), subject));
+                }
+                return Vec::new();
+            }
+            "TaskUpdate" => {
+                let task = input["taskId"].as_str().map(str::to_owned).or_else(|| input["taskId"].as_u64().map(|n| n.to_string()));
+                let Some(at) = task.and_then(|task| self.checklist.iter().position(|entry| entry.id == task)) else {
+                    return Vec::new();
+                };
+                if input["status"] == "deleted" {
+                    self.checklist.remove(at);
+                } else {
+                    let entry = &mut self.checklist[at];
+                    if let Some(said) = input["status"].as_str() {
+                        entry.status = status(said);
+                    }
+                    if let Some(subject) = text("subject") {
+                        entry.text = subject;
+                    }
+                }
+            }
+            _ => return Vec::new(),
+        }
+        vec![wire::Event::Tasks(self.checklist.clone())]
+    }
+}
+
+/// A `usage` frame with the windows, or none when there are none.
+fn limits(windows: &[Window]) -> Vec<wire::Event> {
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    let limits = windows.iter().map(|window| wire::Limit { label: window.label.into(), used: window.used, resets_at: window.resets.map(|at| at as u64) }).collect();
+    vec![wire::Event::Usage(wire::Usage { limits, ..Default::default() })]
+}
+
+/// A checklist entry's state, from Claude Code's word for it.
+fn status(said: &str) -> TaskStatus {
+    match progress(said) {
+        Progress::Pending => TaskStatus::Pending,
+        Progress::Active => TaskStatus::Running,
+        Progress::Done => TaskStatus::Done,
+    }
+}
+
+/// What a tool of Claude Code's does.
+fn action(tool: &str) -> ToolAction {
+    match tool {
+        "Read" | "NotebookRead" => ToolAction::Read,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ToolAction::Edit,
+        "Bash" | "BashOutput" | "KillShell" => ToolAction::Run,
+        "Grep" | "Glob" => ToolAction::Search,
+        "WebFetch" => ToolAction::Fetch,
+        "WebSearch" => ToolAction::Web,
+        _ if tool.starts_with("mcp__") => ToolAction::Mcp,
+        _ => ToolAction::Other,
+    }
+}
+
+/// The request a tool call that waits for you opens: a question, a plan to approve, or a call to allow, with the answers
+/// the chat's card offers, in its order.
+fn request(asked: &Permission) -> wire::Request {
+    let Permission { request, call, tool, input, rules, .. } = asked;
+    let option = |id: &str, label: &str, effect| RequestOption { id: id.into(), label: label.into(), effect, warning: None };
+    let base = wire::Request {
+        id: request.clone(),
+        kind: RequestKind::Permission,
+        item: call.clone(),
+        title: Some(summary(tool, input)).filter(|title| !title.is_empty()).unwrap_or_else(|| tool.clone()),
+        detail: Some(ask_detail(tool, input)),
+        options: Vec::new(),
+        questions: Vec::new(),
+        feedback: true,
+    };
+    let questions = input["questions"].as_array().filter(|questions| !questions.is_empty());
+    match tool.as_str() {
+        "AskUserQuestion" if questions.is_some() => wire::Request {
+            kind: RequestKind::Question,
+            title: "Claude has a question".into(),
+            detail: None,
+            options: vec![option("skip", "Skip", Effect::Deny), option("submit", "Submit", Effect::AllowOnce)],
+            // Claude Code takes the answers by the question's text.
+            questions: questions
+                .into_iter()
+                .flatten()
+                .map(|question| wire::Question {
+                    id: question["question"].as_str().unwrap_or_default().to_owned(),
+                    header: question["header"].as_str().filter(|header| !header.is_empty()).map(str::to_owned),
+                    text: question["question"].as_str().unwrap_or_default().to_owned(),
+                    options: question["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|choice| Some(wire::QuestionOption { label: choice["label"].as_str()?.to_owned(), description: choice["description"].as_str().map(str::to_owned) }))
+                        .collect(),
+                    multiple: question["multiSelect"] == true,
+                })
+                .collect(),
+            feedback: false,
+            ..base
+        },
+        "ExitPlanMode" if input["plan"].is_string() => wire::Request {
+            kind: RequestKind::Plan,
+            title: "Claude's plan".into(),
+            detail: input["plan"].as_str().map(str::to_owned),
+            // Keep planning, then the approvals, by the mode each goes on in.
+            options: std::iter::once(option("keep", "Keep planning", Effect::Deny))
+                .chain(PLAN_APPROVALS.iter().map(|(label, mode, _)| {
+                    let effect = match *mode {
+                        "default" => Effect::AllowOnce,
+                        "acceptEdits" => Effect::AllowSession,
+                        _ => Effect::Other,
+                    };
+                    option(mode, label, effect)
+                }))
+                .collect(),
+            ..base
+        },
+        _ => wire::Request {
+            options: [Some(option("deny", "Don't allow", Effect::Deny)), Some(option("allow", "Allow", Effect::AllowOnce)), (!rules.is_empty()).then(|| option("always", "Always allow", Effect::AllowAlways))]
+                .into_iter()
+                .flatten()
+                .collect(),
+            ..base
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;
