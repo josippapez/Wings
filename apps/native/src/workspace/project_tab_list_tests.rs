@@ -417,8 +417,15 @@ fn close_pane_never_takes_a_lent_terminal() {
         window.draw();
     }
     use gpui::Focusable as _;
-    window.update(|w, window, cx| w.terminal(pane).unwrap().focus_handle(cx).focus(window, cx));
-    window.draw();
+    // Under a full parallel run the pane may not be drawn yet, and an undrawn pane can't take the keys.
+    for _ in 0..20 {
+        window.update(|w, window, cx| w.terminal(pane).unwrap().focus_handle(cx).focus(window, cx));
+        app.run_until_parked();
+        window.draw();
+        if window.update(|w, window, cx| w.terminal(pane).unwrap().focus_handle(cx).contains_focused(window, cx)) {
+            break;
+        }
+    }
     window.update(|w, window, cx| {
         assert!(w.terminal(pane).unwrap().focus_handle(cx).contains_focused(window, cx), "the lent terminal has the keys");
         assert_eq!(w.focused_page_terminal(window, cx), None);
