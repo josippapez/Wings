@@ -220,6 +220,23 @@ fn a_count_with_no_words_is_the_time_alone() {
     assert!(laid.contains("35m") && !laid.contains('·'), "the time alone: {laid:?}");
 }
 
+/// Claude chat's "Running <a long command> · 2s" cut short beside its Run in background button: the command gives way and
+/// the count shows whole. Cut as one line, the ellipsis took the count.
+#[test]
+fn a_count_cut_short_keeps_its_time() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let words = "Running sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support";
+    let node = json!({ "id": 5, "type": "Stack", "props": { "width": 360 }, "children": [
+        { "id": 6, "type": "Row", "props": { "gap": "s", "align": "center" }, "children": [
+            { "id": 3, "type": "Text", "props": { "tone": "muted", "truncate": true, "since": now - 2_140_300 },
+                "children": [{ "id": 4, "type": "#text", "text": words }] },
+            { "id": 7, "type": "Button", "props": { "onClick": "7:onClick" }, "children": [{ "id": 8, "type": "#text", "text": "Run in background" }] }] }] });
+    let (_app, mut window) = open_tab(node);
+    window.draw();
+    let laid = crate::ui::laid_lines().concat();
+    assert!(laid.contains("35m"), "the count shows: {laid:?}");
+}
+
 /// A chat's reply shows when it was done while it is pointed at, in the layer for that: coming onto one, crossing to the next
 /// and leaving them draw the layer and never the page, which took 60 ms at 400 replies.
 #[test]
