@@ -1683,7 +1683,9 @@ mod tests {
             assert_eq!(wings_plugin::tools::check(&find(tool)["inputSchema"], &sample, "", tool), Ok(()), "{tool}");
         }
         assert_eq!(find("recording")["inputSchema"]["properties"]["action"]["enum"], json!(["start", "status", "stop", "cancel"]));
-        assert_eq!(manifest["minWingsVersion"], "0.2.184");
+        // The new tools need Wings 0.2.184 at least.
+        let least: Vec<u32> = manifest["minWingsVersion"].as_str().unwrap().split('.').map(|part| part.parse().unwrap()).collect();
+        assert!(least >= vec![0, 2, 184], "{least:?}");
         let instructions = manifest["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(instructions.chars().count() <= 500 && instructions.contains("upload") && instructions.contains("recording") && instructions.contains("/tmp") && instructions.contains("demonstrate"), "{instructions}");
         // The tools are checked against their schema before they run, so the schema's own limits match the ones main checks.

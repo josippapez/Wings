@@ -2,6 +2,16 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.197 · 2026-12-08
+
+- **Claude's browser and its chat point to each other**: moved into a tab of its own, the chat's pane says where it went, with Go to tab and Bring it back here, and the tab names its chat, with its state and a Back beside the chat button. While Claude works there, its card says what it's doing, with Watch. Beside the chat, the browser now takes all the room the conversation leaves, so it grows when you hide the sidebar.
+- **Switch tabs from a chat**: click a chat's title to search the project's chats, terminals and pages, see which are working or waiting on you, and switch, open a new chat or terminal, or carry what you typed to Search everything. A dot on the title says another tab is at work. A rail of the tabs down the chat's left edge can be turned on in Claude chat's settings, Appearance.
+- **The Artifacts list names its artifacts**: each row shows the artifact's name, its kind's icon and "Kind · age", also for artifacts published through an artifacts MCP server, which were listed by the end of their link. A deleted artifact leaves the list.
+- **Changes shows what isn't committed**: the Changes button and pane list only Claude's edits that aren't committed yet, with Side by side and Wrap at the pane's top.
+- **Nothing cut off beside a long command**: a long running command's line is cut short beside its Run in background button, and a cut-short line keeps its running time right after the ellipsis.
+- **Plugin pages**: can see their project's tabs and switch to one, open the palette, move a tab they opened into a tab of its own and back, and use a searchable menu with headings, separators, dots and a description under an item. A Stack can scroll sideways as one.
+- **Claude chat 0.93.0** and **Browser 0.13.0** bring the above. They need this Wings. Claude chat's experimental Code Mode switch is gone.
+
 ## 0.2.196 · 2026-12-08
 
 - **Issues' tools are terminal commands**: Claude runs `wings tasks list`, `get`, `create`, `update` and `log` in Bash, so their descriptions, about 8,700 characters, no longer load into every session. Each issue still records the session that touched it.
