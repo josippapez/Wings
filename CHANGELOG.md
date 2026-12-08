@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.194 · 2026-12-08
+
+- **A narrow Browser pane keeps its address readable**: beside a chat, under 380 points wide, the profile and your extensions' buttons move to a line under the address, which they squeezed to a few letters. Wider panes look as before.
+- **Browser 0.12.3**: the address row of a page beside a chat takes that second line. It needs this Wings.
+
 ## 0.2.193 · 2026-12-08
 
 - **An agent's Browser tab has your extensions**: a page Claude opens in the Browser loads the extensions you added there, so when it hands you a sign-in you can fill it with your password manager. They went missing when agent tabs moved to their Claude account's own profile. Each profile keeps its own copy, so unlock a password manager once in it.
