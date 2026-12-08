@@ -179,7 +179,7 @@ impl Workspace {
     }
 
     /// What the Plugins list and the pins hold: the plugins with a status, then every other running plugin with a page to
-    /// open, so a plugin that never sends a status (Cyclops, Sprint board) can still be pinned.
+    /// open, so a plugin that never sends a status (Sprint board) can still be pinned.
     pub(super) fn dock_listed(&self) -> Vec<Shown<'_>> {
         let mut listed = self.dock_shown();
         let quiet: Vec<&Installed> = self.plugins.iter().filter(|installed| Self::dock_main(installed).is_some() && !listed.iter().any(|shown| shown.installed.id == installed.id)).collect();
