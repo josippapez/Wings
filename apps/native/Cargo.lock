@@ -9184,6 +9184,7 @@ dependencies = [
  "futures",
  "global-hotkey",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "hmac 0.12.1",
  "image",

@@ -21,20 +21,38 @@ pub fn shimmer_slot(
     counts: bool,
     words: impl Fn() -> SharedString + 'static,
 ) -> impl IntoElement {
-    line_slot(live::Kind::Pulses, name, Line { words: Rc::new(words), counts, pulses: true })
+    line_slot(live::Kind::Pulses, name, Line { words: Rc::new(words), counts, pulses: true, kept: None })
+}
+
+/// `shimmer_slot` for a line cut short that counts: cut, it keeps `kept()`, the count at its end, whole after the ellipsis.
+pub fn cut_shimmer_slot(
+    name: impl Into<SharedString>,
+    words: impl Fn() -> SharedString + 'static,
+    kept: impl Fn() -> SharedString + 'static,
+) -> impl IntoElement {
+    line_slot(live::Kind::Pulses, name, Line { words: Rc::new(words), counts: true, pulses: true, kept: Some(Rc::new(kept)) })
 }
 
 /// Where a line that counts the time since something started, and doesn't pulse, goes in a view a piece puts on screen:
 /// the window's layer for counting lines draws it again each second, so the view doesn't. A background task's
 /// "Running · 12s" drew its whole page each second.
 pub fn count_slot(name: impl Into<SharedString>, words: impl Fn() -> SharedString + 'static) -> impl IntoElement {
-    line_slot(live::Kind::Counts, name, Line { words: Rc::new(words), counts: true, pulses: false })
+    line_slot(live::Kind::Counts, name, Line { words: Rc::new(words), counts: true, pulses: false, kept: None })
+}
+
+/// `count_slot` for a line cut short: cut, it keeps `kept()`, the count at its end, whole after the ellipsis.
+pub fn cut_count_slot(
+    name: impl Into<SharedString>,
+    words: impl Fn() -> SharedString + 'static,
+    kept: impl Fn() -> SharedString + 'static,
+) -> impl IntoElement {
+    line_slot(live::Kind::Counts, name, Line { words: Rc::new(words), counts: true, pulses: false, kept: Some(Rc::new(kept)) })
 }
 
 /// `count_slot` in a popup of a piece (`live::Kind::Popups`): the layer over the popups draws it, so the popup stays over
 /// what the other layers draw and still counts.
 pub fn popup_count_slot(name: impl Into<SharedString>, words: impl Fn() -> SharedString + 'static) -> impl IntoElement {
-    line_slot(live::Kind::Popups, name, Line { words: Rc::new(words), counts: true, pulses: false })
+    line_slot(live::Kind::Popups, name, Line { words: Rc::new(words), counts: true, pulses: false, kept: None })
 }
 
 fn line_slot(kind: live::Kind, name: impl Into<SharedString>, line: Line) -> impl IntoElement {
@@ -49,6 +67,9 @@ struct Line {
     counts: bool,
     /// It pulses; a line that only counts stands still at full opacity.
     pulses: bool,
+    /// The end of its words it keeps whole when it is cut short, after the ellipsis: its count, which the cut it is drawn
+    /// in names as it was when its view last drew.
+    kept: Option<Rc<dyn Fn() -> SharedString>>,
 }
 
 impl Line {
@@ -72,15 +93,25 @@ impl live::Draw for Line {
         let words = gpui::StyledText::new((self.words)());
         #[cfg(all(test, feature = "test-support"))]
         LAID.with_borrow_mut(|laid| *laid = Some(words.layout().clone()));
+        #[cfg(all(test, feature = "test-support"))]
+        LAID_BY_WORDS.with_borrow_mut(|laid| laid.insert((self.words)(), words.layout().clone()));
         div()
             .size_full()
             .text_color(style.color.opacity(opacity))
             .when(style.text_align == gpui::TextAlign::Right, |line| line.text_right())
+            .when_some(self.kept.as_ref().filter(|_| style.text_overflow.is_some()), |mut line, kept| {
+                line.text_style().text_overflow = Some(gpui::TextOverflow::Truncate(format!("…{}", kept()).into()));
+                line
+            })
             .child(words)
             .into_any_element()
     }
 
     fn width(&self, _: Duration, style: &TextStyle, window: &Window, _: &App) -> Option<Pixels> {
+        // Cut short, it never runs past its slot: its view needn't draw again as its count grows.
+        if self.kept.is_some() {
+            return None;
+        }
         let words = (self.words)();
         let run = style.to_run(words.len());
         Some(window.text_system().shape_line(words, style.font_size.to_pixels(window.rem_size()), &[run], None).width)
@@ -91,6 +122,14 @@ impl live::Draw for Line {
 thread_local! {
     /// The words a layer last laid out, for tests of how they are set.
     static LAID: std::cell::RefCell<Option<gpui::TextLayout>> = const { std::cell::RefCell::new(None) };
+    /// What a layer last laid out for each line, by its whole words.
+    static LAID_BY_WORDS: std::cell::RefCell<std::collections::HashMap<SharedString, gpui::TextLayout>> = Default::default();
+}
+
+/// How the layers last laid out each line: where they drew its words, and where each letter went.
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) fn laid_layouts() -> Vec<gpui::TextLayout> {
+    LAID_BY_WORDS.with_borrow(|laid| laid.values().cloned().collect())
 }
 
 /// The words a layer last laid out, a line each.

@@ -77,8 +77,8 @@ pub use sheet::{
     sheet_header, sheet_list,
 };
 #[cfg(all(test, feature = "test-support"))]
-pub(crate) use shimmer::laid_lines;
-pub use shimmer::{count_slot, popup_count_slot, shimmer, shimmer_slot};
+pub(crate) use shimmer::{laid_layouts, laid_lines};
+pub use shimmer::{count_slot, cut_count_slot, cut_shimmer_slot, popup_count_slot, shimmer, shimmer_slot};
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use status_dot::SPIN_STEP;
 pub use slots::{Piece, bounds_into, clip, cover, drawing_piece, passive_cover, in_piece, start_draw, forget_piece, forget_view, place_view, slot, slot_layer, under, view_placed};

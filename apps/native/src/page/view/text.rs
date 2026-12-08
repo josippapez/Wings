@@ -15,9 +15,6 @@ impl PageView {
         if text.expandable && text.truncate {
             return self.expandable_text(text, drop, cx);
         }
-        if text.truncate && text.since.is_some() && !plain_text(&text.children).is_empty() {
-            return self.counting_cut_short(text, drop, cx);
-        }
         // CSS breaks a line between words, and lets a word wider than its box run over it; GPUI breaks inside a
         // word when it has to. A text that grows in a row, squeezed by the buttons beside it, would come apart a
         // letter or two a line, so it is never narrower than its longest word, as in the desktop. A mono text that
@@ -29,6 +26,10 @@ impl PageView {
         let hovers = self.hover_group.borrow().clone().filter(|_| text.show_on_hover);
         let in_layer = (text.shimmer || text.since.is_some()) && self.spin_in_layer.get();
         let page = cx.entity_id();
+        // Cut short, a line that counts keeps its count whole after the ellipsis: Claude chat's "Running <a long command> ·
+        // 2s" beside Run in background. The ellipsis took the count, and the words cut in a box of their own beside it
+        // left the box's room past their ellipsis, up to 20 points, before the dot.
+        let kept = text.since.filter(|_| text.truncate && !plain_text(&text.children).is_empty());
         let least = ((text.grow || drop.is_some()) && !text.truncate && !code).then(|| {
             let size = match text.size {
                 TextSize::Small => scaled(12.0),
@@ -50,6 +51,11 @@ impl PageView {
             .when_some(least, |el, least| el.min_w(px(least)))
             .when(text.grow, |el| el.flex_1())
             .when(text.truncate, |el| el.truncate())
+            .when_some(kept, |mut el, since| {
+                let kept = counted(&plain_text(&text.children), since);
+                el.text_style().text_overflow = Some(gpui::TextOverflow::Truncate(format!("…{kept}").into()));
+                el
+            })
             // Shrinking is shared by width, so a long folder before a long file name cut both: the name hardly shrinks.
             .when(text.shrink_last, |mut el| {
                 el.style().flex_shrink = Some(0.001);
@@ -110,13 +116,17 @@ impl PageView {
                         }
                     };
                     let name = format!("shimmer-{page}-{}", text.id);
+                    let words = plain_text(&text.children);
+                    let end = move || -> SharedString { counted(&words, since.unwrap_or_default()).into() };
                     el.child(
                         div()
                             .relative()
                             .child(div().text_color(gpui::transparent_black()).child(content))
-                            .map(|el| match text.shimmer {
-                                true => el.child(ui::shimmer_slot(name, since.is_some(), said)),
-                                false => el.child(ui::count_slot(name, said)),
+                            .child(match (text.shimmer, kept.is_some()) {
+                                (true, false) => ui::shimmer_slot(name, since.is_some(), said).into_any_element(),
+                                (false, false) => ui::count_slot(name, said).into_any_element(),
+                                (true, true) => ui::cut_shimmer_slot(name, said, end).into_any_element(),
+                                (false, true) => ui::cut_count_slot(name, said, end).into_any_element(),
                             }),
                     )
                 },
@@ -252,34 +262,6 @@ impl PageView {
             .when(cut || open, |el| {
                 el.child(div().flex_none().h(px(SM_BUTTON_HEIGHT)).flex().items_center().child(toggle))
             })
-            .into_any_element()
-    }
-
-    /// A text cut short that counts the time since something started: its words give way and the count keeps its width.
-    /// Cut as one line, Claude chat's "Running <a long command> · 2s" lost its clock to the ellipsis beside Run in background.
-    fn counting_cut_short(&self, text: &tree::Text, drop: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
-        let words = tree::Text { since: None, ..text.clone() };
-        // Each part moves in its own slot of the window's layer, which is named by its text's id.
-        let kept = |id: u64, children: Vec<Node>, since: Option<i64>| tree::Text {
-            id,
-            truncate: false,
-            grow: false,
-            shrink_last: false,
-            on_click: None,
-            title: None,
-            since,
-            children,
-            ..text.clone()
-        };
-        let dot = kept(text.id | 1 << 63, vec![Node::Str { id: text.id | 1 << 63, text: "\u{a0}·\u{a0}".into() }], None);
-        let count = kept(text.id | 1 << 62, Vec::new(), text.since);
-        div()
-            .flex()
-            .min_w_0()
-            .when_some(drop.filter(|drop| *drop > 0.0), |el, drop| el.pt(px(drop)))
-            .when(text.grow, |el| el.flex_1())
-            .child(self.text_element(&words, None, cx))
-            .child(div().flex_none().flex().child(self.text_element(&dot, None, cx)).child(self.text_element(&count, None, cx)))
             .into_any_element()
     }
 }

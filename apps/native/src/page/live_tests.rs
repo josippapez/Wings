@@ -71,6 +71,8 @@ fn moving() -> Vec<(&'static str, Kind, Value)> {
         ("a working dot", Kind::ViewSpinners, json!({ "id": 3, "type": "Dot", "props": { "state": "working" } })),
         ("a pulsing line", Kind::Pulses, line(json!({ "tone": "muted", "shimmer": true }))),
         ("a pulsing line that counts", Kind::Pulses, line(json!({ "tone": "muted", "shimmer": true, "since": since }))),
+        // Claude chat's working line, which keeps its count after the ellipsis when cut short.
+        ("a pulsing line cut short that counts", Kind::Pulses, line(json!({ "tone": "muted", "shimmer": true, "truncate": true, "since": since }))),
         // A background task's "Running · 12s": it drew its page each second.
         ("a line that counts", Kind::Counts, line(json!({ "tone": "muted", "since": since }))),
     ]
@@ -78,7 +80,11 @@ fn moving() -> Vec<(&'static str, Kind, Value)> {
 
 /// A fill page, as Claude chat's, of `node` and a line to know it is drawn, in a tab, in front, where a line pulses.
 fn open_tab(node: Value) -> (TestApp, TestAppWindow<Tab>) {
-    let mut app = TestApp::new();
+    open_tab_in(TestApp::new(), node)
+}
+
+/// `open_tab` in `app`.
+fn open_tab_in(mut app: TestApp, node: Value) -> (TestApp, TestAppWindow<Tab>) {
     app.background_executor().allow_parking();
     let root = Root::new();
     let host = Arc::new(PluginHost::new(root.config("fixture")));
@@ -235,6 +241,40 @@ fn a_count_cut_short_keeps_its_time() {
     window.draw();
     let laid = crate::ui::laid_lines().concat();
     assert!(laid.contains("35m"), "the count shows: {laid:?}");
+}
+
+/// The working line cut short, set in the app's own fonts: its " · 2s" comes right after the ellipsis, a space apart as in
+/// a line that isn't cut. The words' box took all the room the count left it, and GPUI cut them a letter short of it and
+/// by their letters' widths one at a time, wider than the line it sets: the dot stood up to 20 points after the ellipsis.
+#[test]
+fn a_count_cut_short_follows_its_ellipsis() {
+    let mut app = TestApp::with_text_system(Arc::new(gpui_apple::AppleTextSystem::new()));
+    app.update(|cx| crate::fonts::load(cx));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let words = "Running sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support";
+    let node = json!({ "id": 5, "type": "Stack", "props": { "width": 480 }, "children": [
+        { "id": 6, "type": "Row", "props": { "gap": "s", "align": "center" }, "children": [
+            { "id": 3, "type": "Text", "props": { "tone": "muted", "shimmer": true, "truncate": true, "since": now - 2_000 },
+                "children": [{ "id": 4, "type": "#text", "text": words }] },
+            { "id": 7, "type": "Button", "props": { "onClick": "7:onClick" }, "children": [{ "id": 8, "type": "#text", "text": "Run in background" }] }] }] });
+    let (_app, mut window) = open_tab_in(app, node);
+    window.draw();
+    let laid = crate::ui::laid_layouts();
+    // Where a letter of the lines the layer drew starts, or ends.
+    let at = |letter: char, after: bool| {
+        laid.iter().find_map(|line| {
+            let text = line.wrapped_text();
+            let index = text.find(letter)? + if after { letter.len_utf8() } else { 0 };
+            line.position_for_index(index).map(|point| f32::from(point.x))
+        })
+    };
+    let said: Vec<String> = laid.iter().map(|line| line.wrapped_text()).collect();
+    let (ellipsis, dot) = (at('…', true).expect("the words are cut short"), at('·', false).expect("the count shows"));
+    let space = window.update(|_, window, _| {
+        let style = window.text_style();
+        f32::from(window.text_system().shape_line(" ".into(), style.font_size.to_pixels(window.rem_size()), &[style.to_run(1)], None).width)
+    });
+    assert!(dot - ellipsis <= space + 1.0, "the dot is {} points after the ellipsis, a space is {space}: {said:?}", dot - ellipsis);
 }
 
 /// A chat's reply shows when it was done while it is pointed at, in the layer for that: coming onto one, crossing to the next
