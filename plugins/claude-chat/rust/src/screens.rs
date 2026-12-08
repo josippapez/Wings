@@ -38,13 +38,13 @@ pub fn open(screen: Screen) {
         Screen::Panel(group) => reveal(group),
         Screen::Copy(n) => chat::with(|c| match reply(c, n) {
             Some(_) => c.session.cmds.copy = Some(n),
-            None => c.session.items.push(Item::Notice(if n == 1 { "Claude hasn't replied yet, so there is nothing to copy".into() } else { format!("There is no reply {n} back to copy") })),
+            None => c.session.say(Item::Notice(if n == 1 { "Claude hasn't replied yet, so there is nothing to copy".into() } else { format!("There is no reply {n} back to copy") })),
         }),
     }
 }
 
 fn note(said: &str) {
-    chat::with(|c| c.session.items.push(Item::Notice(said.to_owned())));
+    chat::with(|c| c.session.say(Item::Notice(said.to_owned())));
 }
 
 /// The rewind dialog for your latest message that Claude Code knows by a uuid, which has the files it would restore.

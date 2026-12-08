@@ -1,9 +1,7 @@
-//! Parity: each recorded stream fed to `Session`, as the chat hears it, and as `wings.session.v1` frames (`frames.rs`,
-//! sent through their JSON) to the neutral `Conversation`, compared after every line by what the view draws from each:
-//! the rows in order, the open requests, the checklist, usage, and whether a turn runs.
-//!
-//! Where the two differ for a gap already known, the fixture's list names it (`Gap`) with the difference it makes, so a
-//! gap that closes, or a new difference, fails the test.
+//! Parity: each recorded stream fed to `Session`, as the chat hears it, and the `wings.session.v1` frames it tells its
+//! conversation (`frames.rs` and `rows.rs`), sent through their JSON to a neutral `Conversation`, compared after every
+//! line by what the view draws from each: the rows in order, the open requests, the checklist, usage, and whether a turn
+//! runs. The two hold the same, or the test says where they differ.
 
 use wings_plugin::session_provider::{Frame, ItemBody, ItemStatus, NoticeLevel, TurnStatus};
 
@@ -32,7 +30,6 @@ enum Row {
     Allowed(String, String),
     Plan(String),
     FileChange(usize),
-    Compaction(Option<String>),
 }
 
 /// An open request: its id, kind and title. Where its card goes isn't compared: the session draws it in the rows where
@@ -147,6 +144,7 @@ fn of_conversation(c: &Conversation) -> View {
                     ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Row::Pictures(item.pictures.len()),
                     ItemBody::AssistantMessage { text, .. } => Row::Assistant { text: text.clone(), live: matches!(item.status, ItemStatus::Pending | ItemStatus::Running) },
                     ItemBody::Reasoning { text, duration_ms, .. } => Row::Reasoning { text: cut(text.as_deref().unwrap_or_default(), OUTPUT_KEPT), ms: duration_ms.unwrap_or(0) },
+                    ItemBody::Tool { title, output, by_person: true, .. } => Row::Shell { title: title.clone(), output: output.clone() },
                     ItemBody::Tool { name, title, output, .. } => Row::Tool {
                         id: item.id.clone(),
                         name: name.clone(),
@@ -161,9 +159,21 @@ fn of_conversation(c: &Conversation) -> View {
                     ItemBody::Subagent { name, session, summary, note } => Row::Report { from: session.clone(), name: name.clone(), text: summary.clone().unwrap_or_default(), note: note.clone() },
                     ItemBody::FileChange { changes } => Row::FileChange(changes.len()),
                     ItemBody::Plan { markdown } => Row::Plan(markdown.clone()),
-                    ItemBody::Compaction { summary } => Row::Compaction(summary.clone()),
+                    ItemBody::Compaction { trigger, tokens_before, tokens_after, .. } => Row::Divider(crate::notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after)),
+                    ItemBody::Note { title, text } => Row::Note(title.clone(), text.clone()),
+                    ItemBody::Divider { text } => Row::Divider(text.clone()),
+                    ItemBody::Job { job, title, outcome, .. } => {
+                        let kind = match job.as_str() {
+                            "agent" => "Agent",
+                            "command" => "Command",
+                            "monitor" => "Monitor",
+                            _ => "Task",
+                        };
+                        Row::Finished(Finished { task: String::new(), call: String::new(), kind, description: title.clone(), status: outcome.clone(), took: None, report: String::new() }.title())
+                    }
+                    ItemBody::Allowed { what, detail } => Row::Allowed(what.clone(), detail.clone()),
                 },
-                Entry::Notice { level: NoticeLevel::Error, text } => Row::Error(text.clone()),
+                Entry::Notice { level: NoticeLevel::Error, text, .. } => Row::Error(text.clone()),
                 Entry::Notice { text, .. } => Row::Notice(text.clone()),
                 Entry::TurnEnded { status: TurnStatus::Failed, error, .. } => Row::Error(error.clone().unwrap_or_default()),
                 Entry::TurnEnded { status: TurnStatus::Interrupted, .. } => Row::Stopped,
@@ -223,11 +233,13 @@ fn differences(s: &View, c: &View) -> Vec<String> {
     said
 }
 
-/// The two sides of one chat: the session the chat keeps, and the conversation its frames make.
+/// The two sides of one chat: the session the chat keeps, and a conversation made from the frames it told, read back
+/// from their JSON.
 struct Pair {
     session: Session,
-    provider: frames::Frames,
     conversation: Conversation,
+    /// How many of the session's frames the conversation has.
+    read: usize,
     step: usize,
     /// Each difference once, from the step it first showed.
     seen: Vec<String>,
@@ -236,23 +248,22 @@ struct Pair {
 
 impl Pair {
     fn new() -> Self {
-        Self { session: Session::default(), provider: frames::Frames::new("/work"), conversation: Conversation::default(), step: 0, seen: Vec::new(), said: Vec::new() }
+        Self { session: Session::default(), conversation: Conversation::default(), read: 0, step: 0, seen: Vec::new(), said: Vec::new() }
     }
 
     fn hear(&mut self, line: &Value) {
         self.session.hear(line);
-        for frame in self.provider.line(line, 0) {
-            // As the chat would get it: through its JSON.
-            self.conversation.frame(Frame::from_json(&frame.to_json()).expect("a frame reads back"));
-        }
         self.compare();
     }
 
     fn compare(&mut self) {
         self.step += 1;
-        // The conversation the session keeps for the view, from the events it read, is the one its lines' frames make.
+        for frame in &self.session.told[self.read..] {
+            // As a chat in another plugin would get it: through its JSON.
+            self.conversation.frame(Frame::from_json(&frame.to_json()).expect("a frame reads back"));
+        }
+        self.read = self.session.told.len();
         assert_eq!(of_conversation(&self.session.conversation), of_conversation(&self.conversation), "line {}: the session's own conversation", self.step);
-        // Never a known gap: a card the session waits on that the conversation has no request for isn't drawn.
         let session_requests = of_session(&self.session).requests;
         let mut waiting: Vec<&str> = session_requests.iter().map(|Asking(id, ..)| id.as_str()).collect();
         let mut open: Vec<&str> = self.conversation.requests.iter().map(|request| request.id.as_str()).collect();
@@ -266,27 +277,9 @@ impl Pair {
         }
     }
 
-    fn expect(&self, fixture: &str, known: &[(Gap, &str)]) {
-        let want: Vec<&str> = known.iter().map(|(_, said)| *said).collect();
-        assert!(self.said == want, "{fixture}: the differences changed. Now:\n{:#?}", self.said);
+    fn expect(&self, fixture: &str) {
+        assert!(self.said.is_empty(), "{fixture}: the session and its conversation differ:\n{:#?}", self.said);
     }
-}
-
-/// The differences between `Session` and the frames that are known, by why.
-#[derive(Debug)]
-enum Gap {
-    /// A Claude Code plugin's (mod's) log line is a notice in the session; no frame says it.
-    ModLog,
-    /// Claude Code's `system` notices (an API retry, a model fallback, a notification, a reminder, the away summary) are
-    /// read raw by `notices.rs`; no frame says them.
-    SystemNotice,
-    /// A rewind's failure answers the chat's own request: the contract has no revert call yet.
-    Revert,
-    /// The compact boundary is read raw by `notices.rs`; a `compaction` item could say it, but not its token counts.
-    Compaction,
-    /// `/clear` has no frame of its own: the conversation keeps the rows the session dropped (its checklist goes with an
-    /// empty `tasks` frame).
-    Cleared,
 }
 
 fn feed(stream: &str) -> Pair {
@@ -298,36 +291,29 @@ fn feed(stream: &str) -> Pair {
 }
 
 macro_rules! parity {
-    ($($name:ident: $known:expr;)*) => {$(
+    ($($name:ident)*) => {$(
         #[test]
         fn $name() {
-            feed(include_str!(concat!("../../tests/", stringify!($name), ".jsonl"))).expect(stringify!($name), $known);
+            feed(include_str!(concat!("../../tests/", stringify!($name), ".jsonl"))).expect(stringify!($name));
         }
     )*};
 }
 
 parity! {
-    turn: &[];
-    image_turn: &[];
-    handback: &[];
-    failed_command: &[];
-    plugins: &[];
-    setup: &[];
-    notices: &[
-        (Gap::Compaction, r#"line 3: row only in session: Divider("Compacted · 43k → 16k tokens")"#),
-        (Gap::SystemNotice, r#"line 6: row only in session: Notice("Request timed out")"#),
-        (Gap::SystemNotice, r#"line 7: row only in session: Notice("Opus is busy, so this reply comes from Sonnet")"#),
-        (Gap::SystemNotice, r#"line 8: row only in session: Notice("Fast mode is off for this account")"#),
-        (Gap::SystemNotice, r#"line 9: row only in session: Notice("Reminder: the build is red")"#),
-        (Gap::SystemNotice, r#"line 10: row only in session: Note("While you were away", "You asked for a refactor of the parser. It is half done.")"#),
-    ];
-    mods_probe: &[(Gap::ModLog, r#"line 1: row only in session: Notice("Mod wings-probe2 · Probe: probe ready")"#)];
-    replies: &[(Gap::Revert, r#"line 8: row only in session: Error("Couldn't restore the code: File changed")"#)];
+    turn
+    image_turn
+    handback
+    failed_command
+    plugins
+    setup
+    notices
+    mods_probe
+    replies
 }
 
 #[test]
 fn usage() {
-    feed(include_str!("../../tests/usage.json")).expect("usage", &[]);
+    feed(include_str!("../../tests/usage.json")).expect("usage");
 }
 
 /// What the recordings hold none of: a message sent from the chat, the checklist, a call that asks first, and a turn you
@@ -337,10 +323,6 @@ fn asking_a_checklist_and_a_stopped_turn() {
     let call = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
     let mut pair = Pair::new();
     pair.session.send("count to 400", &[], 1, 1);
-    let sent = pair.session.prompts[0].uuid.clone();
-    for frame in pair.provider.sent(&sent, "count to 400", Vec::new(), true, 0) {
-        pair.conversation.frame(frame);
-    }
     pair.compare();
     for line in [
         json!({ "type": "system", "subtype": "status", "status": "requesting" }),
@@ -353,7 +335,6 @@ fn asking_a_checklist_and_a_stopped_turn() {
         pair.hear(&line);
     }
     pair.session.interrupt(2);
-    pair.provider.interrupt();
     pair.compare();
     for line in [
         json!({ "type": "control_cancel_request", "request_id": "r1" }),
@@ -362,7 +343,7 @@ fn asking_a_checklist_and_a_stopped_turn() {
     ] {
         pair.hear(&line);
     }
-    pair.expect("asking_a_checklist_and_a_stopped_turn", &[]);
+    pair.expect("asking_a_checklist_and_a_stopped_turn");
 }
 
 /// `/clear` empties the checklist, with a task's "while running" wording and one TaskCreate made, on both sides.
@@ -381,12 +362,56 @@ fn a_clear_empties_the_checklist() {
     assert_eq!(of_conversation(&pair.conversation).tasks, vec![Todo("1".into(), "Fix".into(), "running", Some("Fixing".into())), Todo("2".into(), "Test".into(), "running", Some("Testing it".into()))]);
     pair.hear(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" }));
     assert!(pair.conversation.tasks.is_empty());
-    pair.expect(
-        "a_clear_empties_the_checklist",
-        &[
-            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c1", name: "TodoWrite", title: "", status: "running", output: None, pictures: 0 }"#),
-            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c2", name: "TaskCreate", title: "Testing", status: "done", output: Some("Task #2 created successfully: Test"), pictures: 0 }"#),
-            (Gap::Cleared, r#"line 5: row only in conversation: Tool { id: "c3", name: "TaskUpdate", title: "Testing it", status: "running", output: None, pictures: 0 }"#),
-        ],
-    );
+    pair.expect("a_clear_empties_the_checklist");
+}
+
+/// Every kind of row the session makes of its own, beside the messages the frames make, in one stream: a note and the line
+/// where a task ended in one message with your words, a `!` command and what it printed, an action you allowed, a notice
+/// under the call it is about, a round a schedule started, a background command's end, a compaction, errors of the
+/// chat's, a rewind and a fresh start. The conversation holds each in its place, and holds no more after the cuts.
+#[test]
+fn every_row_the_session_makes_is_in_its_place() {
+    let call = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+    let user = |uuid: &str, texts: &[&str]| {
+        let content: Vec<Value> = texts.iter().map(|text| json!({ "type": "text", "text": text })).collect();
+        json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content } })
+    };
+    let mut pair = Pair::new();
+    pair.session.now = 1_795_000_000_000;
+    for line in [
+        user("u1", &["<task-notification><task-id>a1</task-id><tool-use-id>c0</tool-use-id><status>completed</status><summary>Agent \"Survey\" finished</summary><result>Found 3</result></task-notification>", "Go on"]),
+        user("u2", &["<system-reminder>The build is red</system-reminder>", "Fix it"]),
+        user("u3", &["<bash-input>ls</bash-input>"]),
+        user("u4", &["<bash-stdout>a.rs</bash-stdout><bash-stderr></bash-stderr>"]),
+        user("u5", &["Auto mode blocked this command:\n\n```\ngit push\n```\n\nI meant it and approve it: go ahead and retry it."]),
+        call("c1", "Bash", json!({ "command": "rm -rf build" })),
+        json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "c1", "decision_reason_type": "classifier", "decision_reason": "It deletes files" }),
+        json!({ "type": "assistant", "message": { "id": "m-r1", "content": [{ "type": "text", "text": "Done." }] } }),
+        // A round a schedule started, in a turn: no frame says a round runs before its turn does.
+        json!({ "type": "system", "subtype": "status", "status": "requesting" }),
+        json!({ "type": "command_lifecycle", "command_uuid": "l1", "state": "started", "wakeup_source": "cron" }),
+        json!({ "type": "command_lifecycle", "command_uuid": "l1", "state": "completed" }),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 1200, "result": "Done.", "usage": { "input_tokens": 3, "output_tokens": 40 } }),
+        json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "Run the tests" }] }),
+        json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": "toolu_b1", "status": "completed", "summary": "Background command \"Run the tests\" completed (exit code 0)" }),
+        json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 120_000, "post_tokens": 18_000 } }),
+        json!({ "type": "system", "subtype": "api_retry", "attempt": 1, "retry_delay_ms": 500 }),
+        json!({ "type": "system", "subtype": "informational", "content": "Reminder: lunch" }),
+    ] {
+        pair.hear(&line);
+    }
+    pair.session.say(Item::Error("Couldn't attach pictures: too big".into()));
+    pair.compare();
+    // One of yours that a rewind dropped, and the rows after it, go from both.
+    pair.hear(&json!({ "type": "user", "uuid": "u6", "parentUuid": "p5", "message": { "role": "user", "content": "Try another way" } }));
+    pair.hear(&json!({ "type": "assistant", "message": { "id": "m-r2", "content": [{ "type": "text", "text": "Trying." }] } }));
+    pair.hear(&json!({ "type": "user", "uuid": "u7", "parentUuid": "p5", "message": { "role": "user", "content": "Never mind" } }));
+    let kinds: Vec<Row> = of_session(&pair.session).rows;
+    for kind in ["Note", "Finished", "Shell", "Allowed", "Notice", "Divider", "Error", "Worked"] {
+        assert!(kinds.iter().any(|row| format!("{row:?}").starts_with(kind)), "no {kind} row in {kinds:#?}");
+    }
+    assert!(!kinds.contains(&Row::User { text: "Try another way".into(), pictures: 0 }), "{kinds:#?}");
+    pair.hear(&json!({ "type": "conversation_reset", "new_conversation_id": "s2" }));
+    assert!(pair.conversation.entries.is_empty(), "{:#?}", pair.conversation.entries);
+    pair.expect("every_row_the_session_makes_is_in_its_place");
 }

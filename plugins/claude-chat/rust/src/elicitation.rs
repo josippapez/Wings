@@ -257,7 +257,7 @@ impl Session {
         let at = self.ops.elicitations.iter().position(|asked| asked.request == request)?;
         let content = self.ops.elicitations[at].answer_content(action).ok()?;
         let asked = self.ops.elicitations.remove(at);
-        self.items.push(asked.note(action, content.as_ref()));
+        self.say(asked.note(action, content.as_ref()));
         let effect = match action {
             Action::Accept => Effect::AllowOnce,
             Action::Decline => Effect::Deny,

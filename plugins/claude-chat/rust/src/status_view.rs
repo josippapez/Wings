@@ -197,7 +197,7 @@ fn copy_export() {
     };
     chat::with(|c| {
         c.session.cmds.export = None;
-        c.session.items.push(said);
+        c.session.say(said);
     });
 }
 
@@ -325,7 +325,7 @@ fn done_words(at: i64, now: i64) -> String {
 /// Puts `text` on the clipboard, from your click on a Copy button, and marks that button Copied.
 fn copy(key: String, text: &str) {
     if text.len() > COPY_MAX {
-        return chat::with(|c| c.session.items.push(Item::Error(format!("That is too long to copy: Wings copies up to {}.", crate::copy::COPY_MAX_NAME))));
+        return chat::with(|c| c.session.say(Item::Error(format!("That is too long to copy: Wings copies up to {}.", crate::copy::COPY_MAX_NAME))));
     }
     chat::with(|c| c.session.cmds.copied = Some(key.clone()));
     drop(host::copy_text(&text));

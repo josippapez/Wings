@@ -47,7 +47,7 @@ fn set_here(on: bool) {
                 chat::with(|c| c.auto_continue = Choice::of(&answer));
                 if on { limit_view::auto() } else { limit_view::unarm_auto() }
             }
-            Err(error) => chat::with(|c| c.session.items.push(crate::session::Item::Error(format!("Couldn't change whether the chat continues by itself: {error}")))),
+            Err(error) => chat::with(|c| c.session.say(crate::session::Item::Error(format!("Couldn't change whether the chat continues by itself: {error}")))),
         }
     });
 }

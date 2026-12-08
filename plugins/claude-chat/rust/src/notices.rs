@@ -11,6 +11,8 @@ use serde_json::Value;
 use wings_plugin::format::tokens;
 
 use crate::session::{Item, Session};
+#[cfg(any(feature = "chat", test))]
+use wings_plugin::session_provider::ItemBody;
 
 /// The most of a note's text the chat keeps.
 const NOTE_KEPT: usize = 400;
@@ -44,7 +46,12 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
         "compact_boundary" => {
             session.status = None;
             let meta = &line["compact_metadata"];
-            session.items.push(Item::Divider(compacted(meta["trigger"].as_str(), meta["pre_tokens"].as_u64(), meta["post_tokens"].as_u64())));
+            let (trigger, before, after) = (meta["trigger"].as_str(), meta["pre_tokens"].as_u64(), meta["post_tokens"].as_u64());
+            let divider = Item::Divider(compacted(trigger, before, after));
+            #[cfg(any(feature = "chat", test))]
+            session.push_as(divider, ItemBody::Compaction { summary: None, trigger: trigger.map(str::to_owned), tokens_before: before, tokens_after: after });
+            #[cfg(not(any(feature = "chat", test)))]
+            session.items.push(divider);
         }
         "api_retry" => {
             let seconds = line["retry_delay_ms"].as_f64().map_or(0, |ms| (ms / 1000.0).ceil() as u64);
@@ -86,7 +93,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
         // A summary of what happened while you were away, which can run to a paragraph.
         "away_summary" => {
             if let Some(said) = text("content") {
-                session.items.push(Item::Note("While you were away".into(), said.to_owned()));
+                session.say(Item::Note("While you were away".into(), said.to_owned()));
             }
         }
         "session_title_changed" => session.title = text("title").map(str::to_owned),
@@ -134,7 +141,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
                 }
             }
             match at {
-                Some(at) if session.items.get(at + 1) != Some(&Item::Notice(said.clone())) => session.insert_item(at + 1, Item::Notice(said)),
+                Some(at) if session.items.get(at + 1) != Some(&Item::Notice(said.clone())) => session.insert_row(at + 1, Item::Notice(said)),
                 Some(_) => {}
                 None => note(session, Some(said)),
             }
@@ -220,7 +227,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
             };
             let said = format!("{what} because {why}. Free up space on the disk.");
             if session.items.last() != Some(&Item::Error(said.clone())) {
-                session.items.push(Item::Error(said));
+                session.say(Item::Error(said));
             }
         }
         "agents_killed" => note(session, Some("Background agents were stopped".to_owned())),
@@ -242,12 +249,12 @@ fn note(session: &mut Session, said: Option<String>) {
     };
     let said = if said.len() > NOTE_KEPT { format!("{}…", said.chars().take(NOTE_KEPT).collect::<String>()) } else { said };
     if session.items.last() != Some(&Item::Notice(said.clone())) {
-        session.items.push(Item::Notice(said));
+        session.say(Item::Notice(said));
     }
 }
 
 /// The divider for a compaction: "Compacted · 120k → 18k tokens", with "automatically" when Claude Code did it itself.
-fn compacted(trigger: Option<&str>, before: Option<u64>, after: Option<u64>) -> String {
+pub(crate) fn compacted(trigger: Option<&str>, before: Option<u64>, after: Option<u64>) -> String {
     let what = if trigger == Some("auto") { "Compacted automatically" } else { "Compacted" };
     match (before, after) {
         (Some(before), Some(after)) => format!("{what} · {} → {} tokens", tokens(before as f64), tokens(after as f64)),

@@ -106,10 +106,19 @@ impl Frames {
     /// The frames one of the session's own lines makes, from the `events` read from it (`claude_in::events`), as the
     /// session that reads them both shares them.
     pub fn heard(&mut self, line: &Value, events: &[Event], now: u64) -> Vec<wire::Frame> {
+        let (mut said, done) = self.opening(line);
+        if !done {
+            said.extend(events.iter().flat_map(|event| self.event(event, now)));
+        }
+        said
+    }
+
+    /// The frames `line` makes as a whole, before its events, and whether it makes no others.
+    pub fn opening(&mut self, line: &Value) -> (Vec<wire::Frame>, bool) {
         // `/clear`, `/new` and `/reset` start the conversation over as a new session: its checklist is gone.
         if line["type"] == "conversation_reset" {
             let Some(id) = line["new_conversation_id"].as_str() else {
-                return Vec::new();
+                return (Vec::new(), true);
             };
             self.session = id.to_owned();
             (self.checklist, self.creating) = (Vec::new(), Vec::new());
@@ -117,15 +126,90 @@ impl Frames {
             let (forms, asks): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open).into_iter().partition(|(_, form)| *form);
             self.open = forms;
             let closed = asks.into_iter().map(|(id, _)| wire::Event::RequestClosed { id, outcome: wire::Outcome::Cancelled, option: None });
-            return self.frames(closed.chain([wire::Event::Tasks(Vec::new())]).collect());
+            return (self.frames(closed.chain([wire::Event::Tasks(Vec::new())]).collect()), true);
         }
         // Every turn starts with this status, also one a finished background task starts by itself (as `Session` reads it).
         let mut said = Vec::new();
         if line["type"] == "system" && line["subtype"] == "status" && line["status"] == "requesting" && !std::mem::replace(&mut self.turn_open, true) {
             said.extend(self.frames(vec![wire::Event::TurnStarted]));
         }
-        said.extend(events.iter().flat_map(|event| self.event(event, now)));
-        said
+        (said, false)
+    }
+
+    /// A row the session made of its own, as `item` (`id` when it has one already, as a row it changed), placed right after
+    /// the item or notice `after` ("" for the very start), with its id. Nothing for a row no frame says (a card, a turn's
+    /// end, which `turn.done` says).
+    pub fn row(&mut self, item: &Item, id: Option<String>, after: Option<String>, now: u64) -> Option<(String, Vec<wire::Frame>)> {
+        let done = |failed: bool| if failed { ItemStatus::Failed } else { ItemStatus::Done };
+        let (status, body, pictures) = match item {
+            Item::Error(text) | Item::Notice(text) => {
+                let level = if matches!(item, Item::Error(_)) { NoticeLevel::Error } else { NoticeLevel::Info };
+                let id = id.unwrap_or_else(|| format!("notice-{}", self.seq + 1));
+                let frames = self.frames(vec![wire::Event::Notice { level, text: text.clone(), retry_at: None, id: Some(id.clone()), after }]);
+                return Some((id, frames));
+            }
+            Item::User(text) => (ItemStatus::Done, user_body(text), Vec::new()),
+            Item::UserImages(text, pictures) => (ItemStatus::Done, user_body(text), pictures.clone()),
+            Item::Text(text) => (ItemStatus::Done, ItemBody::AssistantMessage { text: text.clone(), phase: None }, Vec::new()),
+            Item::Images(pictures) => (ItemStatus::Done, ItemBody::AssistantMessage { text: String::new(), phase: None }, pictures.clone()),
+            Item::Thought(text, ms) => (ItemStatus::Done, ItemBody::Reasoning { text: Some(text.clone()), summary: None, tokens: None, duration_ms: (*ms > 0).then_some(*ms) }, Vec::new()),
+            Item::Report(report) => (
+                ItemStatus::Done,
+                ItemBody::Subagent { name: report.name.clone(), session: report.from.clone(), summary: Some(report.text.clone()), note: report.note.clone() },
+                Vec::new(),
+            ),
+            Item::Tool(tool) | Item::Shell(tool) => (
+                tool.output.as_ref().map_or(ItemStatus::Running, |(_, failed)| done(*failed)),
+                ItemBody::Tool {
+                    name: tool.name.clone(),
+                    action: if matches!(item, Item::Shell(_)) { ToolAction::Run } else { action(&tool.name) },
+                    title: tool.summary.clone(),
+                    input: Value::Null,
+                    output: tool.output.as_ref().map(|(output, _)| output.clone()),
+                    exit_code: None,
+                    summary: None,
+                    by_person: matches!(item, Item::Shell(_)),
+                },
+                tool.images.clone(),
+            ),
+            Item::Note(title, text) => (ItemStatus::Done, ItemBody::Note { title: title.clone(), text: text.clone() }, Vec::new()),
+            Item::Divider(text) => (ItemStatus::Done, ItemBody::Divider { text: text.clone() }, Vec::new()),
+            Item::Finished(job) => (
+                done(job.failed()),
+                ItemBody::Job {
+                    job: job.kind.to_lowercase(),
+                    title: job.description.clone(),
+                    outcome: job.status.clone(),
+                    duration_ms: job.took,
+                    report: Some(job.report.clone()).filter(|report| !report.is_empty()),
+                    call: Some(job.call.clone()).filter(|call| !call.is_empty()),
+                },
+                Vec::new(),
+            ),
+            Item::Allowed(what, detail) => (ItemStatus::Done, ItemBody::Allowed { what: what.clone(), detail: detail.clone() }, Vec::new()),
+            Item::Ask(_) | Item::Stopped | Item::Worked(..) => return None,
+        };
+        Some(self.placed(id, status, now, body, pictures, after))
+    }
+
+    /// A row the session made of its own that the frames give as an item of their own kind, like a compaction: placed
+    /// right after `after`.
+    pub fn row_as(&mut self, body: ItemBody, after: Option<String>, now: u64) -> (String, Vec<wire::Frame>) {
+        self.placed(None, ItemStatus::Done, now, body, Vec::new(), after)
+    }
+
+    fn placed(&mut self, id: Option<String>, status: ItemStatus, now: u64, body: ItemBody, pictures: Vec<String>, after: Option<String>) -> (String, Vec<wire::Frame>) {
+        let mut said = self.item(id.as_ref(), status, now, body);
+        let mut id = String::new();
+        if let Some(wire::Event::ItemUpdated(item)) = said.first_mut() {
+            (item.pictures, item.after, id) = (pictures, after, item.id.clone());
+        }
+        (id, self.frames(said))
+    }
+
+    /// The conversation was cut back to the item `after`, or to nothing.
+    pub fn cut(&mut self, after: Option<String>) -> Vec<wire::Frame> {
+        self.frames(vec![wire::Event::ItemsCut { after }])
     }
 
     /// The chat asked Claude Code to stop the turn: its end is an interrupted turn.
@@ -169,8 +253,7 @@ impl Frames {
         self.frames(said)
     }
 
-    /// Frames of `said` as if a line had made them.
-    #[cfg(test)]
+    /// Frames of `said`, numbered from the last sent: what an event said (`said`) once the session took it in.
     pub(crate) fn made(&mut self, said: Vec<wire::Event>) -> Vec<wire::Frame> {
         self.frames(said)
     }
@@ -184,7 +267,8 @@ impl Frames {
             .collect()
     }
 
-    fn said(&mut self, event: &Event, now: u64) -> Vec<wire::Event> {
+    /// What one event says, unnumbered.
+    pub(crate) fn said(&mut self, event: &Event, now: u64) -> Vec<wire::Event> {
         let at = |at: &Option<f64>| at.map_or(now, |at| at as u64);
         match event {
             Event::Started { id, model, mode, .. } => {
@@ -261,6 +345,7 @@ impl Frames {
                     error,
                     duration_ms: took_ms.unwrap_or(0.0) as u64,
                     usage: cost_total.map(|cost| wire::Usage { cost: Some(cost), ..Default::default() }),
+                    spend: None,
                 }]
             }
             // The request has gone out, which restarts the prompt cache's clock.
@@ -325,6 +410,7 @@ impl Frames {
                     output: None,
                     exit_code: None,
                     summary: None,
+                    by_person: false,
                 };
                 let mut said = self.item(Some(id).filter(|id| !id.is_empty()), ItemStatus::Running, at(when), tool);
                 if let Some(wire::Event::ItemUpdated(item)) = said.first() {
@@ -364,7 +450,7 @@ impl Frames {
                 let body = ItemBody::Subagent { name: name.clone(), session: from.clone(), summary: Some(text.clone()), note: note.clone() };
                 self.item(id.as_ref(), ItemStatus::Done, at(when), body)
             }
-            Event::Failure(said) => vec![wire::Event::Notice { level: NoticeLevel::Error, text: said.clone(), retry_at: None }],
+            Event::Failure(said) => vec![wire::Event::Notice { level: NoticeLevel::Error, text: said.clone(), retry_at: None, id: None, after: None }],
             _ => Vec::new(),
         }
     }
@@ -383,7 +469,7 @@ impl Frames {
                 format!("{}+{}", self.anchor.as_deref().unwrap_or("start"), self.unnamed)
             }
         };
-        vec![wire::Event::ItemUpdated(wire::Item { id, status, parent: None, at, body, pictures: Vec::new() })]
+        vec![wire::Event::ItemUpdated(wire::Item { id, status, parent: None, at, body, pictures: Vec::new(), after: None })]
     }
 
     /// A message of yours, or one sent from elsewhere (`from`, who sent it): one item for each text the chat shows as yours,
@@ -490,6 +576,11 @@ impl Frames {
         self.cache_until = cache_until.or(self.cache_until);
         vec![wire::Event::Usage(wire::Usage { context, cache_until, ..Default::default() })]
     }
+}
+
+/// A message of the person's own.
+fn user_body(text: &str) -> ItemBody {
+    ItemBody::UserMessage { text: text.to_owned(), files: Vec::new(), delivery: Delivery::Queue, from_elsewhere: false, from: None }
 }
 
 /// Puts `pictures` on the item `said` holds.

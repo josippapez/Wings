@@ -499,7 +499,7 @@ pub fn address_review() {
     task::spawn(async move {
         let said = host::call_tool(REVIEW_TOOL, &json!({ "cwd": cwd })).await;
         with(|p| p.asking = false);
-        let note = |said: String| chat::with(|c| c.session.items.push(crate::session::Item::Notice(said)));
+        let note = |said: String| chat::with(|c| c.session.say(crate::session::Item::Notice(said)));
         match said {
             Ok(answer) if answer["isError"] != true => {
                 let text = answer["text"].as_str().unwrap_or_default();

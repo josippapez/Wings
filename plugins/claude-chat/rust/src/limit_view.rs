@@ -188,7 +188,7 @@ fn say(said: &'static str) {
             if let Err(error) = wrote.await {
                 chat::with(|c| {
                     c.session.working = false;
-                    c.session.items.push(crate::session::Item::Error(format!("Claude Code didn't get the message to continue: {error}")));
+                    c.session.say(crate::session::Item::Error(format!("Claude Code didn't get the message to continue: {error}")));
                 });
                 chat::report_agent();
             }

@@ -1000,7 +1000,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
                 return false;
             };
             c.session.limit_stops.push(stop);
-            c.session.items.push(Item::Notice(said));
+            c.session.say(Item::Notice(said));
             true
         });
         if stopping {
@@ -1209,7 +1209,7 @@ pub(crate) fn write(make: impl FnOnce(&mut Chat, u32) -> Option<String>) {
     };
     task::spawn(async move {
         if let Err(error) = input.write(&line).await {
-            with(|c| c.session.items.push(Item::Error(format!("Claude Code didn't get that: {error}"))));
+            with(|c| c.session.say(Item::Error(format!("Claude Code didn't get that: {error}"))));
         }
     });
     // An answer or a queued message is the page's own to know: kept with Claude Code for the page after an update.
@@ -1264,7 +1264,7 @@ pub fn send() {
             return with(|c| {
                 c.draft.clear();
                 composer::forget();
-                c.session.items.push(Item::Notice(said));
+                c.session.say(Item::Notice(said));
             });
         }
         // /exit ends the session, as in Claude Code: the tab closes, and the Claude Code it runs stops with it.
@@ -1292,7 +1292,7 @@ pub fn send() {
             return with(|c| {
                 c.draft.clear();
                 composer::forget();
-                c.session.items.push(Item::Notice("Say what to hand over: /subtask <task>".to_owned()));
+                c.session.say(Item::Notice("Say what to hand over: /subtask <task>".to_owned()));
             });
         }
         // /diff opens the diff viewer on what changed in the folder.
@@ -1442,7 +1442,7 @@ pub fn attach() {
     task::spawn(async move {
         match picked.await {
             Ok(images) => with(|c| c.images.extend(images)),
-            Err(error) => with(|c| c.session.items.push(Item::Error(format!("Couldn't attach pictures: {error}")))),
+            Err(error) => with(|c| c.session.say(Item::Error(format!("Couldn't attach pictures: {error}")))),
         }
     });
 }
@@ -2031,12 +2031,12 @@ pub fn review_changes() {
     check_edited_files();
     let (patch, cwd, folder) = with(|c| (c.session.edits.all_patch(&c.cwd), c.cwd.clone(), c.folder.clone()));
     if patch.is_empty() {
-        return with(|c| c.session.items.push(Item::Notice("Claude hasn't changed any files in this session".into())));
+        return with(|c| c.session.say(Item::Notice("Claude hasn't changed any files in this session".into())));
     }
     task::spawn(async move {
         match diff::open(json!({ "title": "Changes in this session", "subtitle": folder, "cwd": cwd, "patch": patch, "allowNewComments": true })).await {
             Ok(id) => with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned())),
-            Err(why) => with(|c| c.session.items.push(Item::Error(format!("Couldn't open the changes: {why}")))),
+            Err(why) => with(|c| c.session.say(Item::Error(format!("Couldn't open the changes: {why}")))),
         }
     });
 }

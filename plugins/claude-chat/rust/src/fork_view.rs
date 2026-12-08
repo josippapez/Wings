@@ -152,7 +152,7 @@ pub fn busy(c: &Chat) -> Option<&'static str> {
 /// Tells you in the conversation why something didn't happen.
 fn say(why: impl Into<String>) {
     let why = why.into();
-    chat::with(|c| c.session.items.push(Item::Error(why)));
+    chat::with(|c| c.session.say(Item::Error(why)));
 }
 
 /// Asks before the header's Fork copies the session.
@@ -174,7 +174,7 @@ pub fn fork() {
             }
         }
         if let Some(why) = busy(c) {
-            c.session.items.push(Item::Error(why.into()));
+            c.session.say(Item::Error(why.into()));
             return None;
         }
         c.session.id.clone().map(Ok)
@@ -206,7 +206,7 @@ pub fn fork_from() {
             }
         }
         if let Some(why) = busy(c) {
-            c.session.items.push(Item::Error(why.into()));
+            c.session.say(Item::Error(why.into()));
             return None;
         }
         Some(Ok((c.session.id.clone()?, uuid)))
@@ -284,7 +284,7 @@ pub fn remove_dir(dir: &str) {
 fn restart_with(change: impl FnOnce(&mut Chat)) {
     let resume = chat::with(|c| {
         if let Some(why) = busy(c) {
-            c.session.items.push(Item::Error(why.into()));
+            c.session.say(Item::Error(why.into()));
             return None;
         }
         change(c);

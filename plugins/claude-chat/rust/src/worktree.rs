@@ -142,7 +142,7 @@ pub fn intercept() -> bool {
         }
         match made {
             // The message stays in the box, with what went wrong above it.
-            Err(error) => chat::with(|c| c.session.items.push(Item::Error(format!("Couldn't make a worktree: {error}")))),
+            Err(error) => chat::with(|c| c.session.say(Item::Error(format!("Couldn't make a worktree: {error}")))),
             Ok(path) => {
                 let next = chat::with(|c| {
                     c.folder = basename(&path).to_owned();

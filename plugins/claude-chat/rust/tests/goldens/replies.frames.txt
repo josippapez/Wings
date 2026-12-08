@@ -8,6 +8,7 @@ line 5
 line 6
 line 7
 line 8
+  {"id":"notice-3","level":"error","seq":3,"session":"","text":"Couldn't restore the code: File changed","type":"notice"}
 line 9
 line 10
 line 11

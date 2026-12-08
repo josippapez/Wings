@@ -234,10 +234,52 @@ pub enum Event {
     /// The whole checklist, each time.
     Tasks(Vec<Task>),
     Usage(Usage),
-    Notice { level: NoticeLevel, text: String, retry_at: Option<u64> },
+    Notice {
+        level: NoticeLevel,
+        text: String,
+        retry_at: Option<u64>,
+        /// Names the notice: a later one with the same id takes its place.
+        id: Option<String>,
+        /// The item it is about, which it is drawn right after instead of at the end.
+        after: Option<String>,
+    },
     /// What the person might say next.
     Suggestion { text: Option<String> },
-    TurnDone { status: TurnStatus, error: Option<String>, duration_ms: u64, usage: Option<Usage> },
+    TurnDone {
+        status: TurnStatus,
+        error: Option<String>,
+        duration_ms: u64,
+        usage: Option<Usage>,
+        /// What the turn itself spent.
+        spend: Option<TurnSpend>,
+    },
+    /// The conversation was cut back, as a rewind or a fresh start does: every item and notice after `after` is gone, and
+    /// all of them without it.
+    ItemsCut { after: Option<String> },
+}
+
+/// What one turn spent: its tokens, and its share of the session's cost.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct TurnSpend {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// In US dollars.
+    pub cost: Option<f64>,
+}
+
+impl TurnSpend {
+    pub fn to_json(&self) -> Value {
+        let mut out = json!({ "input": self.input, "output": self.output, "cache_read": self.cache_read, "cache_write": self.cache_write });
+        put(&mut out, "cost", self.cost);
+        out
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let count = |key: &str| number(value, key).unwrap_or(0);
+        Some(Self { input: count("input"), output: count("output"), cache_read: count("cache_read"), cache_write: count("cache_write"), cost: value.get("cost").and_then(Value::as_f64) })
+    }
 }
 
 impl Frame {
@@ -296,22 +338,29 @@ impl Frame {
                 merge(&mut out, usage.to_json());
                 "usage"
             }
-            Event::Notice { level, text, retry_at } => {
+            Event::Notice { level, text, retry_at, id, after } => {
                 out["level"] = json!(level.as_str());
                 out["text"] = json!(text);
                 put(&mut out, "retry_at", *retry_at);
+                put(&mut out, "id", id.clone());
+                put(&mut out, "after", after.clone());
                 "notice"
             }
             Event::Suggestion { text } => {
                 put(&mut out, "text", text.clone());
                 "suggestion"
             }
-            Event::TurnDone { status, error, duration_ms, usage } => {
+            Event::TurnDone { status, error, duration_ms, usage, spend } => {
                 out["status"] = json!(status.as_str());
                 put(&mut out, "error", error.clone());
                 out["duration_ms"] = json!(duration_ms);
                 put(&mut out, "usage", usage.as_ref().map(Usage::to_json));
+                put(&mut out, "spend", spend.as_ref().map(TurnSpend::to_json));
                 "turn.done"
+            }
+            Event::ItemsCut { after } => {
+                put(&mut out, "after", after.clone());
+                "items.cut"
             }
         };
         out["type"] = json!(kind);
@@ -355,6 +404,8 @@ impl Frame {
                 level: wire(value, "level", NoticeLevel::parse)?,
                 text: text(value, "text")?,
                 retry_at: number(value, "retry_at"),
+                id: text(value, "id"),
+                after: text(value, "after"),
             },
             "suggestion" => Event::Suggestion { text: text(value, "text") },
             "turn.done" => Event::TurnDone {
@@ -362,7 +413,9 @@ impl Frame {
                 error: text(value, "error"),
                 duration_ms: number(value, "duration_ms")?,
                 usage: value.get("usage").and_then(Usage::from_json),
+                spend: value.get("spend").and_then(TurnSpend::from_json),
             },
+            "items.cut" => Event::ItemsCut { after: text(value, "after") },
             _ => return None,
         };
         Some(Self { session: text(value, "session")?, seq: number(value, "seq")?, turn: text(value, "turn"), event })
@@ -388,6 +441,8 @@ pub struct Item {
     /// Pictures it holds (one sent with a message, one a tool gave back, one in the agent's reply), by the id they were
     /// given to Wings under (`host::register_image`), which `ui::image` draws.
     pub pictures: Vec<String>,
+    /// The item a new one goes right after, instead of at the end. Only where it first appears.
+    pub after: Option<String>,
 }
 
 /// An item's kind and what it carries.
@@ -414,6 +469,8 @@ pub enum ItemBody {
         output: Option<String>,
         exit_code: Option<i64>,
         summary: Option<String>,
+        /// The person ran it themselves (a shell command from the message box), not the agent.
+        by_person: bool,
     },
     FileChange { changes: Vec<FileChange> },
     /// A proposed plan; approving it is a `RequestKind::Plan` request.
@@ -426,7 +483,34 @@ pub enum ItemBody {
         /// The agent's warning about the summary, like a security warning, shown above it and never folded.
         note: Option<String>,
     },
-    Compaction { summary: Option<String> },
+    Compaction {
+        summary: Option<String>,
+        /// `auto` when the agent compacted by itself, `manual` when the person asked.
+        trigger: Option<String>,
+        /// How many tokens the context held before and after.
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// Something added to the conversation for the person to read under a title, like what a command printed in their name
+    /// or a summary of what happened while they were away.
+    Note { title: String, text: String },
+    /// A line across the conversation, like "Scheduled run · 09:00".
+    Divider { text: String },
+    /// A background job (an agent, a command, a monitor) ended.
+    Job {
+        /// `agent`, `command`, `monitor` or `task`.
+        job: String,
+        title: String,
+        /// The provider's word for how it ended, like `completed` or `failed`.
+        outcome: String,
+        duration_ms: Option<u64>,
+        /// What it reported, shown under its line.
+        report: Option<String>,
+        /// The tool call that started it.
+        call: Option<String>,
+    },
+    /// The person allowed an action the agent's guard blocked: what it was ("this command") and its specifics (the command).
+    Allowed { what: String, detail: String },
 }
 
 impl Item {
@@ -434,6 +518,7 @@ impl Item {
         let mut out = json!({ "id": self.id, "status": self.status.as_str(), "at": self.at });
         put(&mut out, "parent", self.parent.clone());
         put_list(&mut out, "pictures", &self.pictures, |id| json!(id), false);
+        put(&mut out, "after", self.after.clone());
         let kind = match &self.body {
             ItemBody::UserMessage { text, files, delivery, from_elsewhere, from } => {
                 out["text"] = json!(text);
@@ -455,7 +540,7 @@ impl Item {
                 put(&mut out, "duration_ms", *duration_ms);
                 "reasoning"
             }
-            ItemBody::Tool { name, action, title, input, output, exit_code, summary } => {
+            ItemBody::Tool { name, action, title, input, output, exit_code, summary, by_person } => {
                 out["name"] = json!(name);
                 out["action"] = json!(action.as_str());
                 out["title"] = json!(title);
@@ -463,6 +548,7 @@ impl Item {
                 put(&mut out, "output", output.clone());
                 put(&mut out, "exit_code", *exit_code);
                 put(&mut out, "summary", summary.clone());
+                put(&mut out, "by_person", by_person.then_some(true));
                 "tool"
             }
             ItemBody::FileChange { changes } => {
@@ -480,9 +566,35 @@ impl Item {
                 put(&mut out, "note", note.clone());
                 "subagent"
             }
-            ItemBody::Compaction { summary } => {
+            ItemBody::Compaction { summary, trigger, tokens_before, tokens_after } => {
                 put(&mut out, "summary", summary.clone());
+                put(&mut out, "trigger", trigger.clone());
+                put(&mut out, "tokens_before", *tokens_before);
+                put(&mut out, "tokens_after", *tokens_after);
                 "compaction"
+            }
+            ItemBody::Note { title, text } => {
+                out["title"] = json!(title);
+                out["text"] = json!(text);
+                "note"
+            }
+            ItemBody::Divider { text } => {
+                out["text"] = json!(text);
+                "divider"
+            }
+            ItemBody::Job { job, title, outcome, duration_ms, report, call } => {
+                out["job"] = json!(job);
+                out["title"] = json!(title);
+                out["outcome"] = json!(outcome);
+                put(&mut out, "duration_ms", *duration_ms);
+                put(&mut out, "report", report.clone());
+                put(&mut out, "call", call.clone());
+                "job"
+            }
+            ItemBody::Allowed { what, detail } => {
+                out["what"] = json!(what);
+                out["detail"] = json!(detail);
+                "allowed"
             }
         };
         out["kind"] = json!(kind);
@@ -514,14 +626,39 @@ impl Item {
                 output: text(value, "output"),
                 exit_code: value.get("exit_code").and_then(Value::as_i64),
                 summary: text(value, "summary"),
+                by_person: flag(value, "by_person"),
             },
             "file_change" => ItemBody::FileChange { changes: list(value, "changes", FileChange::from_json) },
             "plan" => ItemBody::Plan { markdown: text(value, "markdown")? },
             "subagent" => ItemBody::Subagent { name: text(value, "name")?, session: text(value, "session")?, summary: text(value, "summary"), note: text(value, "note") },
-            "compaction" => ItemBody::Compaction { summary: text(value, "summary") },
+            "compaction" => ItemBody::Compaction {
+                summary: text(value, "summary"),
+                trigger: text(value, "trigger"),
+                tokens_before: number(value, "tokens_before"),
+                tokens_after: number(value, "tokens_after"),
+            },
+            "note" => ItemBody::Note { title: text(value, "title")?, text: text(value, "text")? },
+            "divider" => ItemBody::Divider { text: text(value, "text")? },
+            "job" => ItemBody::Job {
+                job: text(value, "job")?,
+                title: text(value, "title")?,
+                outcome: text(value, "outcome")?,
+                duration_ms: number(value, "duration_ms"),
+                report: text(value, "report"),
+                call: text(value, "call"),
+            },
+            "allowed" => ItemBody::Allowed { what: text(value, "what")?, detail: text(value, "detail").unwrap_or_default() },
             _ => return None,
         };
-        Some(Self { id: text(value, "id")?, status: wire(value, "status", ItemStatus::parse)?, parent: text(value, "parent"), at: number(value, "at")?, body, pictures: texts(value, "pictures") })
+        Some(Self {
+            id: text(value, "id")?,
+            status: wire(value, "status", ItemStatus::parse)?,
+            parent: text(value, "parent"),
+            at: number(value, "at")?,
+            body,
+            pictures: texts(value, "pictures"),
+            after: text(value, "after"),
+        })
     }
 }
 
@@ -1421,7 +1558,7 @@ mod tests {
     }
 
     fn item(body: ItemBody) -> Item {
-        Item { id: "i1".into(), status: ItemStatus::Running, parent: Some("p".into()), at: 1000, body, pictures: Vec::new() }
+        Item { id: "i1".into(), status: ItemStatus::Running, parent: Some("p".into()), at: 1000, body, pictures: Vec::new(), after: None }
     }
 
     fn usage() -> Usage {
@@ -1578,11 +1715,20 @@ mod tests {
 
     #[test]
     fn notice_frame_round_trips() {
-        let json = round_trip(frame(Event::Notice { level: NoticeLevel::Warning, text: "slow".into(), retry_at: Some(3) }));
+        let json = round_trip(frame(Event::Notice { level: NoticeLevel::Warning, text: "slow".into(), retry_at: Some(3), id: None, after: None }));
         assert_eq!(
             json,
             json!({ "session": "s1", "seq": 7, "turn": "t1", "type": "notice", "level": "warning", "text": "slow", "retry_at": 3 })
         );
+        let placed = round_trip(frame(Event::Notice { level: NoticeLevel::Info, text: "ready".into(), retry_at: None, id: Some("n1".into()), after: Some("c3".into()) }));
+        assert_eq!((&placed["id"], &placed["after"]), (&json!("n1"), &json!("c3")));
+    }
+
+    #[test]
+    fn items_cut_frame_round_trips() {
+        let json = round_trip(frame(Event::ItemsCut { after: Some("u2".into()) }));
+        assert_eq!(json, json!({ "session": "s1", "seq": 7, "turn": "t1", "type": "items.cut", "after": "u2" }));
+        assert!(round_trip(frame(Event::ItemsCut { after: None })).get("after").is_none());
     }
 
     #[test]
@@ -1599,11 +1745,13 @@ mod tests {
             error: Some("e".into()),
             duration_ms: 1500,
             usage: Some(Usage { cost: Some(1.0), ..Usage::default() }),
+            spend: Some(TurnSpend { input: 1, output: 2, cache_read: 3, cache_write: 4, cost: Some(0.25) }),
         }));
         assert_eq!(
             json,
             json!({ "session": "s1", "seq": 7, "turn": "t1", "type": "turn.done", "status": "interrupted", "error": "e",
-                "duration_ms": 1500, "usage": { "cost": 1.0 } })
+                "duration_ms": 1500, "usage": { "cost": 1.0 },
+                "spend": { "input": 1, "output": 2, "cache_read": 3, "cache_write": 4, "cost": 0.25 } })
         );
     }
 
@@ -1648,12 +1796,24 @@ mod tests {
             output: Some("a".into()),
             exit_code: Some(1),
             summary: Some("listed".into()),
+            by_person: false,
         });
         assert_eq!(
             json,
             json!({ "id": "i1", "kind": "tool", "status": "running", "parent": "p", "at": 1000, "name": "Bash", "action": "run",
                 "title": "ls", "input": { "command": "ls" }, "output": "a", "exit_code": 1, "summary": "listed" })
         );
+        let mine = item_round_trip(ItemBody::Tool {
+            name: "Shell".into(),
+            action: ToolAction::Run,
+            title: "$ ls".into(),
+            input: Value::Null,
+            output: None,
+            exit_code: None,
+            summary: None,
+            by_person: true,
+        });
+        assert_eq!(mine["by_person"], true);
     }
 
     #[test]
@@ -1693,7 +1853,30 @@ mod tests {
 
     #[test]
     fn compaction_item_round_trips() {
-        assert_eq!(item_round_trip(ItemBody::Compaction { summary: Some("s".into()) })["kind"], "compaction");
+        assert_eq!(item_round_trip(ItemBody::Compaction { summary: Some("s".into()), trigger: None, tokens_before: None, tokens_after: None })["kind"], "compaction");
+        let counted = item_round_trip(ItemBody::Compaction { summary: None, trigger: Some("auto".into()), tokens_before: Some(43_000), tokens_after: Some(16_000) });
+        assert_eq!((&counted["trigger"], &counted["tokens_before"], &counted["tokens_after"]), (&json!("auto"), &json!(43_000), &json!(16_000)));
+    }
+
+    #[test]
+    fn note_divider_job_and_allowed_items_round_trip() {
+        let note = item_round_trip(ItemBody::Note { title: "While you were away".into(), text: "Half done.".into() });
+        assert_eq!((&note["kind"], &note["title"]), (&json!("note"), &json!("While you were away")));
+        assert_eq!(item_round_trip(ItemBody::Divider { text: "Scheduled run · 09:00".into() })["kind"], "divider");
+        let job = item_round_trip(ItemBody::Job {
+            job: "agent".into(),
+            title: "Survey".into(),
+            outcome: "completed".into(),
+            duration_ms: Some(4000),
+            report: Some("Found 3".into()),
+            call: Some("c1".into()),
+        });
+        assert_eq!((&job["kind"], &job["job"], &job["outcome"], &job["call"]), (&json!("job"), &json!("agent"), &json!("completed"), &json!("c1")));
+        let allowed = item_round_trip(ItemBody::Allowed { what: "this command".into(), detail: "git push".into() });
+        assert_eq!((&allowed["kind"], &allowed["detail"]), (&json!("allowed"), &json!("git push")));
+        let mut placed = item(ItemBody::Divider { text: "x".into() });
+        placed.after = Some("i0".into());
+        assert_eq!(Item::from_json(&placed.to_json()), Some(placed));
     }
 
     #[test]
@@ -1742,7 +1925,7 @@ mod tests {
         let done = json!({ "session": "s", "seq": 2, "type": "turn.done", "status": "completed", "duration_ms": 10 });
         assert_eq!(
             Frame::from_json(&done).map(|f| f.event),
-            Some(Event::TurnDone { status: TurnStatus::Completed, error: None, duration_ms: 10, usage: None })
+            Some(Event::TurnDone { status: TurnStatus::Completed, error: None, duration_ms: 10, usage: None, spend: None })
         );
         let opened = json!({ "session": "s", "seq": 3, "type": "request.opened",
             "request": { "id": "r", "kind": "permission", "title": "t", "options": [{ "id": "o", "label": "Ok", "effect": "allow_once" }] } });
@@ -1770,7 +1953,7 @@ mod tests {
         assert_eq!(describe.to_json()["capabilities"]["edit_before_allow"], false);
 
         let snapshot = Snapshot {
-            items: vec![item(ItemBody::Compaction { summary: None })],
+            items: vec![item(ItemBody::Compaction { summary: None, trigger: None, tokens_before: None, tokens_after: None })],
             status: SessionState::Working,
             tasks: vec![Task { id: "1".into(), text: "a".into(), status: TaskStatus::Done, active: None }],
             requests: vec![request()],

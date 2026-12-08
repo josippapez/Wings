@@ -114,7 +114,7 @@ fn confirm_undo() {
 
 /// Tells you in the conversation why something didn't open.
 pub(crate) fn say(why: String) {
-    chat::with(|c| c.session.items.push(Item::Error(why)));
+    chat::with(|c| c.session.say(Item::Error(why)));
 }
 
 /// Opens a file a reply names in your editor, at its line. Where that fails (no editor, or an older Wings), a file the

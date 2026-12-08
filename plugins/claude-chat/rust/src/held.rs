@@ -149,7 +149,7 @@ fn finish(session: &mut Session, id: &str, said: String) {
     let before = session.ops.held.len();
     session.ops.held.retain(|known| known.id != id);
     if session.ops.held.len() != before {
-        session.items.push(Item::Notice(said));
+        session.say(Item::Notice(said));
     }
 }
 
@@ -165,7 +165,7 @@ pub fn answered(session: &mut Session, id: &str, response: &Value) -> bool {
     let from = held.from.clone();
     if response["subtype"] == "error" {
         let why = response["error"].as_str().unwrap_or("Claude Code didn't say why.");
-        session.items.push(Item::Error(format!("Couldn't answer the message from {from}: {why}")));
+        session.say(Item::Error(format!("Couldn't answer the message from {from}: {why}")));
         return true;
     }
     match response["response"]["outcome"].as_str().unwrap_or_default() {
@@ -173,7 +173,7 @@ pub fn answered(session: &mut Session, id: &str, response: &Value) -> bool {
         "not-decidable" => {
             held.can_deliver = false;
             held.always = None;
-            session.items.push(Item::Error(format!("A setting now holds the message from {from}, so it can only be denied.")));
+            session.say(Item::Error(format!("A setting now holds the message from {from}, so it can only be denied.")));
         }
         "delivered" => finish(session, hold, format!("Delivered the message from {from}")),
         "waiting" => finish(session, hold, format!("The message from {from} reaches Claude as soon as there is room")),

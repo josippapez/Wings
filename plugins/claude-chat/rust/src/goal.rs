@@ -69,11 +69,11 @@ fn assistant(session: &mut Session, line: &Value) -> bool {
         if session.goal.as_ref().is_none_or(|goal| goal.condition != condition) {
             session.goal = Some(Goal { condition: condition.to_owned(), since: session.now, checks: 0, reason: None, awaiting: false });
         }
-        session.items.push(Item::Notice(text.to_owned()));
+        session.say(Item::Notice(text.to_owned()));
     } else {
         // "No goal set. Usage: `/goal <condition>`", for a goal that was met or never set.
         session.goal = None;
-        session.items.push(Item::Notice(text.to_owned()));
+        session.say(Item::Notice(text.to_owned()));
     }
     true
 }
@@ -85,7 +85,7 @@ fn failed(session: &mut Session, text: &str) -> bool {
         return false;
     }
     session.goal = None;
-    session.items.push(Item::Notice(text.to_owned()));
+    session.say(Item::Notice(text.to_owned()));
     true
 }
 
@@ -103,7 +103,7 @@ fn feedback(session: &mut Session, line: &Value) -> bool {
     goal.checks += 1;
     goal.awaiting = false;
     goal.reason = Some(reason.clone());
-    session.items.push(Item::Note("Goal not met yet".into(), reason));
+    session.say(Item::Note("Goal not met yet".into(), reason));
     true
 }
 
@@ -111,7 +111,7 @@ fn feedback(session: &mut Session, line: &Value) -> bool {
 fn end(session: &mut Session, said: impl FnOnce(&Goal, u64) -> String) {
     if let Some(goal) = session.goal.take() {
         let took = session.now.saturating_sub(goal.since);
-        session.items.push(Item::Notice(said(&goal, took)));
+        session.say(Item::Notice(said(&goal, took)));
     }
 }
 

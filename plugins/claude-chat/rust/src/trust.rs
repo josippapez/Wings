@@ -172,7 +172,7 @@ fn answer(yes: bool) {
     let next = chat::with(|c| {
         if matches!(c.trust.card, Card::Review) && yes {
             if let Some(why) = crate::fork_view::busy(c) {
-                c.session.items.push(Item::Error(why.into()));
+                c.session.say(Item::Error(why.into()));
                 return Next::Nothing;
             }
         }

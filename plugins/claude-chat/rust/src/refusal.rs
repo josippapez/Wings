@@ -94,7 +94,7 @@ impl Session {
             Choice::Edit => "You chose to edit your message.".to_owned(),
             Choice::Cancel => "You cancelled.".to_owned(),
         };
-        self.items.push(Item::Note(asked.title(), said));
+        self.say(Item::Note(asked.title(), said));
         if choice == Choice::Edit {
             if let Some(prompt) = self.prompts.last().cloned() {
                 if let Some(Item::User(said) | Item::UserImages(said, _)) = self.items.get(prompt.at) {

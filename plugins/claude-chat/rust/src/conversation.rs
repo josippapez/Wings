@@ -7,15 +7,24 @@ use std::collections::HashMap;
 use crate::session::{OUTPUT_KEPT, cut};
 use wings_plugin::session_provider::{self as wire, DeltaField, ItemBody, ItemStatus, NoticeLevel, SessionState, TurnStatus};
 
-/// One row of the conversation, in the order the frames made them.
+/// One row of the conversation, in the order the frames made them, each with an id of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     /// An item, as its last `item.updated` and the deltas since made it.
     Item(wire::Item),
-    /// A `notice`, which has no id.
-    Notice { level: NoticeLevel, text: String },
-    /// Where a turn ended, and how.
-    TurnEnded { status: TurnStatus, error: Option<String>, duration_ms: u64 },
+    /// A `notice`: under its own id, or else one named after its frame.
+    Notice { id: String, level: NoticeLevel, text: String },
+    /// Where a turn ended, and how, named after its frame.
+    TurnEnded { id: String, status: TurnStatus, error: Option<String>, duration_ms: u64, spend: Option<wire::TurnSpend> },
+}
+
+impl Entry {
+    pub fn id(&self) -> &str {
+        match self {
+            Entry::Item(item) => &item.id,
+            Entry::Notice { id, .. } | Entry::TurnEnded { id, .. } => id,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -39,8 +48,10 @@ pub struct Conversation {
     pub suggestion: Option<String>,
     /// The last `seq` taken in; a frame at or below it is a replay.
     seq: u64,
-    /// Where each item is in `entries`, by id: a long session read back looked each one up along all the rows before it.
+    /// Where each entry is in `entries`, by id: a long session read back looked each one up along all the rows before it.
     at: HashMap<String, usize>,
+    /// The ids of the entries made since `take_made`, in the order they were made: the session pairs its rows with them.
+    made: Vec<String>,
 }
 
 impl Conversation {
@@ -67,8 +78,15 @@ impl Conversation {
             }
             wire::Event::TurnStarted => self.turn_open = true,
             wire::Event::ItemUpdated(item) => match self.at(&item.id) {
-                Some(at) => self.entries[at] = Entry::Item(kept(item)),
-                None => self.push(item),
+                Some(at) => {
+                    // An item said whole after its text streamed in is made now, for the row it is.
+                    self.made.push(item.id.clone());
+                    self.entries[at] = Entry::Item(kept(item));
+                }
+                None => {
+                    let after = item.after.clone();
+                    self.place(Entry::Item(kept(item)), after.as_deref());
+                }
             },
             wire::Event::ItemDelta { id, field, offset, chunk } => self.delta(&id, field, offset as usize, &chunk),
             wire::Event::RequestOpened(request) => {
@@ -78,9 +96,20 @@ impl Conversation {
             wire::Event::RequestClosed { id, .. } => self.requests.retain(|open| open.id != id),
             wire::Event::Tasks(tasks) => self.tasks = tasks,
             wire::Event::Usage(usage) => self.merge(&usage),
-            wire::Event::Notice { level, text, .. } => self.entries.push(Entry::Notice { level, text }),
+            wire::Event::Notice { level, text, id, after, .. } => {
+                let id = id.unwrap_or_else(|| format!("notice-{}", self.seq));
+                match self.at(&id) {
+                    Some(at) => self.entries[at] = Entry::Notice { id, level, text },
+                    None => self.place(Entry::Notice { id, level, text }, after.as_deref()),
+                }
+            }
+            wire::Event::ItemsCut { after } => {
+                let keep = after.and_then(|after| self.at(&after)).map_or(0, |at| at + 1);
+                self.entries.truncate(keep);
+                self.index();
+            }
             wire::Event::Suggestion { text } => self.suggestion = text,
-            wire::Event::TurnDone { status, error, duration_ms, usage } => {
+            wire::Event::TurnDone { status, error, duration_ms, usage, spend } => {
                 self.turn_open = false;
                 if let Some(usage) = usage {
                     self.merge(&usage);
@@ -90,9 +119,11 @@ impl Conversation {
                 if status == TurnStatus::Failed && self.entries.last().is_some_and(said) {
                     if let Some(Entry::Item(item)) = self.entries.pop() {
                         self.at.remove(&item.id);
+                        self.made.retain(|made| *made != item.id);
                     }
                 }
-                self.entries.push(Entry::TurnEnded { status, error, duration_ms });
+                let id = format!("turn-{}", self.seq);
+                self.place(Entry::TurnEnded { id, status, error, duration_ms, spend }, None);
             }
         }
     }
@@ -110,14 +141,44 @@ impl Conversation {
         }
     }
 
+    /// The entry `id`, as it stands.
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.entries.get(self.at(id)?)
+    }
+
+    /// The ids of the entries made since this was last asked, in the order they were made.
+    pub fn take_made(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.made)
+    }
+
     fn at(&self, id: &str) -> Option<usize> {
         self.at.get(id).copied()
     }
 
-    fn push(&mut self, item: wire::Item) {
-        let item = kept(item);
-        self.at.insert(item.id.clone(), self.entries.len());
-        self.entries.push(Entry::Item(item));
+    /// Adds a new entry: right after the entry `after` ("" for the very start), or at the end.
+    fn place(&mut self, entry: Entry, after: Option<&str>) {
+        let id = entry.id().to_owned();
+        self.made.push(id.clone());
+        let at = match after {
+            Some("") => Some(0),
+            Some(after) => self.at(after).map(|at| at + 1),
+            None => None,
+        };
+        match at.filter(|at| *at < self.entries.len()) {
+            Some(at) => {
+                self.entries.insert(at, entry);
+                self.index();
+            }
+            None => {
+                self.at.insert(id, self.entries.len());
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    /// Where each entry is, again, after entries moved.
+    fn index(&mut self) {
+        self.at = self.entries.iter().enumerate().map(|(at, entry)| (entry.id().to_owned(), at)).collect();
     }
 
     /// More of an item's text at `offset` (UTF-8 bytes): what was there from the offset on is replaced, so a delta sent
@@ -132,7 +193,7 @@ impl Conversation {
                     // Output goes to a call, which comes whole first.
                     DeltaField::Output => return,
                 };
-                self.push(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body, pictures: Vec::new() });
+                self.place(Entry::Item(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body, pictures: Vec::new(), after: None }), None);
                 self.entries.len() - 1
             }
         };
@@ -212,8 +273,9 @@ mod tests {
             status: ItemStatus::Done,
             parent: None,
             at: 0,
-            body: ItemBody::Tool { name: "Bash".into(), action: ToolAction::Run, title: "ls".into(), input: json!({}), output, exit_code: None, summary: None },
+            body: ItemBody::Tool { name: "Bash".into(), action: ToolAction::Run, title: "ls".into(), input: json!({}), output, exit_code: None, summary: None, by_person: false },
             pictures: Vec::new(),
+            after: None,
         };
         let mut whole = Conversation::default();
         whole.frame(frame(1, wire::Event::ItemUpdated(tool(Some(long.clone())))));

@@ -1,13 +1,20 @@
 line 1
 line 2
 line 3
+  {"item":{"at":0,"id":"start+1","kind":"compaction","status":"done","tokens_after":16224,"tokens_before":42787,"trigger":"manual"},"seq":1,"session":"","type":"item.updated"}
 line 4
 line 5
 line 6
+  {"id":"notice-2","level":"info","seq":2,"session":"","text":"Request timed out","type":"notice"}
 line 7
+  {"id":"notice-3","level":"info","seq":3,"session":"","text":"Opus is busy, so this reply comes from Sonnet","type":"notice"}
 line 8
+  {"id":"notice-4","level":"info","seq":4,"session":"","text":"Fast mode is off for this account","type":"notice"}
 line 9
+  {"id":"notice-5","level":"info","seq":5,"session":"","text":"Reminder: the build is red","type":"notice"}
 line 10
+  {"item":{"at":0,"id":"start+2","kind":"note","status":"done","text":"You asked for a refactor of the parser. It is half done.","title":"While you were away"},"seq":6,"session":"","type":"item.updated"}
 line 11
 line 12
-  {"items":[],"seq":1,"session":"11111111-2222-4333-8444-555555555555","type":"tasks"}
+  {"items":[],"seq":7,"session":"11111111-2222-4333-8444-555555555555","type":"tasks"}
+  {"seq":8,"session":"11111111-2222-4333-8444-555555555555","type":"items.cut"}

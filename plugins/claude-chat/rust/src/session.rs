@@ -739,15 +739,19 @@ pub struct Session {
     frames: frames::Frames,
     #[cfg(any(feature = "chat", test))]
     pub conversation: crate::conversation::Conversation,
-    /// The conversation's item each message and reply of `items` is, by its place there (`Rows`): what the view draws them
-    /// from. Only the session's own, as a subagent's lines make no frames.
+    /// The conversation's entry each row of `items` is, by its place there (`rows.rs`): the messages and replies the view
+    /// draws from it. Only the session's own, as a subagent's lines make no frames.
     rows: HashMap<usize, String>,
-    /// The items the frames of the line being heard made, which the rows it adds take as theirs, in order, by kind, and
-    /// the first place in `items` the line changed.
-    fresh: Vec<(Row, String)>,
-    named_from: usize,
-    /// The kinds of row a line was read apart for (`name_rows`): their rows from then on draw from the session.
-    apart: Vec<Row>,
+    /// One of the session's own lines is being heard: the rows it adds are paired with the entries its frames make when
+    /// each of its parts is read (`Session::pair`).
+    hearing: bool,
+    /// The first place in `items` a cut or a row taken out left for the rows after it, while a line is heard.
+    low: Option<usize>,
+    /// What the turn ending now spent, for its `turn.done`.
+    turn_spend: Option<wings_plugin::session_provider::TurnSpend>,
+    /// Every frame the session told its conversation, in order, which the goldens and the parity tests read.
+    #[cfg(test)]
+    pub(crate) told: Vec<wings_plugin::session_provider::Frame>,
     /// TaskCreate calls waiting for their result, which names the task's number: the call's id, its subject and its
     /// active form.
     creating: Vec<(String, String, String)>,
@@ -831,8 +835,8 @@ impl Session {
             let line = raised.line();
             let old = raised.replaces.and_then(|old| self.items.iter().rposition(|item| *item == Item::Notice(old.clone())));
             match old {
-                Some(at) => self.items[at] = Item::Notice(line),
-                None => self.items.push(Item::Notice(line)),
+                Some(at) => self.replace_row(at, Item::Notice(line)),
+                None => self.say(Item::Notice(line)),
             }
             alerts.push((raised.head, raised.text));
         }
@@ -862,6 +866,7 @@ impl Session {
     /// planned is gone. What Claude Code reports about itself (models, commands, mode, limits) stays.
     pub fn reset(&mut self, id: &str) {
         self.items.clear();
+        self.said_cut(None);
         self.live.clear();
         self.thinking = false;
         self.writing = None;
@@ -877,7 +882,6 @@ impl Session {
         self.blocked.clear();
         self.done.clear();
         self.rows.clear();
-        self.apart.clear();
         self.agents.clear();
         self.tasks.clear();
         self.goal = None;
@@ -900,18 +904,21 @@ impl Session {
     }
 
     /// Adds a message the chat sent, `item`, under `uuid`, and its item in the conversation; `starts` when it starts a turn.
+    /// A note it is shown as (one relayed, an action you allowed) is a row of the session's own.
     pub(crate) fn push_sent(&mut self, uuid: &str, item: Item, starts: bool) {
         #[cfg(any(feature = "chat", test))]
         if let Item::User(text) | Item::UserImages(text, _) = &item {
             let pictures = if let Item::UserImages(_, pictures) = &item { pictures.clone() } else { Vec::new() };
-            for frame in self.frames.sent(uuid, text, pictures, starts, self.now) {
-                self.conversation.frame(frame);
-            }
+            let frames = self.frames.sent(uuid, text, pictures, starts, self.now);
+            self.tell(frames);
+            self.conversation.take_made();
             self.rows.insert(self.items.len(), uuid.to_owned());
+            self.items.push(item);
+            return;
         }
         #[cfg(not(any(feature = "chat", test)))]
         let _ = (uuid, starts);
-        self.items.push(item);
+        self.say(item);
     }
 
     /// The ids of pictures of yours (media type and base64), which Wings is to be given.
@@ -924,7 +931,7 @@ impl Session {
     /// session longer than that has its earlier messages unread, which a conversation starting mid-way would hide.
     pub fn read_back(&mut self, entries: &[Value]) {
         if entries.len() >= HISTORY_ALL as usize {
-            self.items.push(Item::Divider(EARLIER_NOT_LOADED.to_owned()));
+            self.say(Item::Divider(EARLIER_NOT_LOADED.to_owned()));
         }
     }
 
@@ -938,8 +945,10 @@ impl Session {
                 }
             }
         }
+        let after = self.row_before(at);
+        self.said_cut(Some(after).filter(|after| !after.is_empty()));
         self.items.truncate(at);
-        self.named_from = self.named_from.min(at);
+        self.low = Some(self.low.map_or(at, |low| low.min(at)));
         self.done.retain(|of, _| *of < at);
         self.rows.retain(|of, _| *of < at);
         self.prompts.retain(|prompt| prompt.at < at);
@@ -1074,124 +1083,6 @@ impl Session {
         })
     }
 
-}
-
-/// The kinds of `items` the view draws from the conversation (`Session::rows`), each as the conversation has it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Row {
-    /// A message of yours (`User`, `UserImages`): a `user_message` the person sent.
-    User,
-    /// Claude's words (`Text`): an `assistant_message`.
-    Reply,
-    /// Pictures in Claude's reply (`Images`): an `assistant_message` with pictures and no words.
-    Pictures,
-    /// What Claude thought (`Thought`): a `reasoning` item.
-    Thought,
-    /// A subagent's hand-back (`Report`): a `subagent` item.
-    Report,
-}
-
-impl Row {
-    fn of(item: &Item) -> Option<Self> {
-        Some(match item {
-            Item::User(_) | Item::UserImages(..) => Self::User,
-            Item::Text(_) => Self::Reply,
-            Item::Images(_) => Self::Pictures,
-            Item::Thought(..) => Self::Thought,
-            Item::Report(_) => Self::Report,
-            _ => return None,
-        })
-    }
-
-    #[cfg(any(feature = "chat", test))]
-    fn of_wire(item: &wings_plugin::session_provider::Item) -> Option<Self> {
-        use wings_plugin::session_provider::ItemBody;
-        Some(match &item.body {
-            ItemBody::UserMessage { from: None, .. } => Self::User,
-            ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Self::Pictures,
-            ItemBody::AssistantMessage { .. } => Self::Reply,
-            ItemBody::Reasoning { .. } => Self::Thought,
-            ItemBody::Subagent { .. } => Self::Report,
-            _ => return None,
-        })
-    }
-}
-
-impl Session {
-    /// The conversation's item the row at `at` of `items` is drawn from (`Row`), when it is one of them.
-    #[cfg(any(feature = "chat", test))]
-    pub fn row(&self, at: usize) -> Option<&wings_plugin::session_provider::Item> {
-        self.conversation.item(self.rows.get(&at)?)
-    }
-
-    /// The rows the line just heard added, from `from` on, take the items its frames made, in order, by kind.
-    ///
-    /// A row whose item says something else than it does means the session and the frames read the line apart: one made a
-    /// row the other didn't, so this row and every later one of its kind would take another's item. That kind's rows draw
-    /// from the session from then on.
-    fn name_rows(&mut self, from: usize) {
-        if self.fresh.is_empty() {
-            return;
-        }
-        for at in from..self.items.len() {
-            let Some(kind) = Row::of(&self.items[at]).filter(|kind| !self.rows.contains_key(&at) && !self.apart.contains(kind)) else { continue };
-            if let Some(next) = self.fresh.iter().position(|(made, _)| *made == kind) {
-                let (_, id) = self.fresh.remove(next);
-                #[cfg(any(feature = "chat", test))]
-                if !self.conversation.item(&id).is_some_and(|row| agrees(&self.items[at], row)) {
-                    self.apart.push(kind);
-                    continue;
-                }
-                self.rows.insert(at, id);
-            }
-        }
-        self.fresh.clear();
-    }
-
-    /// As if the frames of the next line made `item` too, which no row of the session is: a line the two read apart.
-    #[cfg(test)]
-    pub(crate) fn frames_made_more(&mut self, item: wings_plugin::session_provider::Item) {
-        self.fresh.push((Row::of_wire(&item).expect("a kind of row"), item.id.clone()));
-        for frame in self.frames.made(vec![wings_plugin::session_provider::Event::ItemUpdated(item)]) {
-            self.conversation.frame(frame);
-        }
-    }
-
-    /// Every row `line` added (from `named_from` on) that the view draws from the conversation has its item there, and every
-    /// row whose item the line `updated` says the same: else the view would draw something else than the session holds. A
-    /// row a test put in the session by hand has none.
-    #[cfg(test)]
-    pub(crate) fn check_rows(&self, line: &Value, updated: &[String]) {
-        let new = self.named_from..self.items.len();
-        let mut check: Vec<usize> = new.clone().filter(|at| Row::of(&self.items[*at]).is_some_and(|kind| !self.apart.contains(&kind))).collect();
-        // An item this line changed that an earlier row is drawn from: rare, so the rows are looked through only then.
-        if updated.iter().any(|id| !check.iter().any(|at| self.rows.get(at) == Some(id))) {
-            // Within `items`: a test may empty them by hand.
-            check.extend(self.rows.iter().filter(|(at, id)| **at < self.items.len() && !new.contains(at) && updated.contains(id)).map(|(at, _)| *at));
-        }
-        for at in check {
-            let item = &self.items[at];
-            let row = self.row(at);
-            assert!(row.is_some_and(|row| agrees(item, row)), "row {at} is {item:?} in the session and {row:?} in the conversation after {line}");
-        }
-    }
-}
-
-/// Whether the conversation's `row` says what the session's `item` says: the same kind, words, pictures and hand-back.
-#[cfg(any(feature = "chat", test))]
-fn agrees(item: &Item, row: &wings_plugin::session_provider::Item) -> bool {
-    use wings_plugin::session_provider::ItemBody;
-    match (item, &row.body) {
-        (Item::User(said), ItemBody::UserMessage { text, from: None, .. }) => said == text && row.pictures.is_empty(),
-        (Item::UserImages(said, pictures), ItemBody::UserMessage { text, from: None, .. }) => said == text && *pictures == row.pictures,
-        (Item::Text(said), ItemBody::AssistantMessage { text, .. }) => said == text,
-        (Item::Images(pictures), ItemBody::AssistantMessage { text, .. }) => text.is_empty() && *pictures == row.pictures,
-        (Item::Thought(said, ms), ItemBody::Reasoning { text, duration_ms, .. }) => Some(said) == text.as_ref() && *ms == duration_ms.unwrap_or(0),
-        (Item::Report(report), ItemBody::Subagent { name, session, summary, note }) => {
-            report.from == *session && report.name == *name && Some(&report.text) == summary.as_ref() && report.note == *note
-        }
-        _ => false,
-    }
 }
 
 /// What Claude Code puts before text it was sent as `isSynthetic`, in the transcript, where it files the message as
@@ -1772,6 +1663,7 @@ mod command;
 mod event;
 mod frames;
 mod heard;
+mod rows;
 
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};

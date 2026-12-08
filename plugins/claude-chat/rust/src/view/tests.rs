@@ -2968,3 +2968,21 @@ fn bench_a_rows_page() {
     println!("[measure] fastest page build {built:?}, {nodes} nodes in the page");
     chat::with(|c| (c.session = Session::default(), c.until = None));
 }
+
+/// A message another session or a scheduled task sent is drawn as a note naming who sent it, not as a message of yours, now
+/// that its row is paired with the conversation's message from them.
+#[test]
+fn a_message_from_elsewhere_names_who_sent_it() {
+    chat::with(|c| {
+        c.session = crate::session::Session::default();
+        for line in [
+            serde_json::json!({ "type": "user", "isMeta": true, "uuid": "p1", "origin": { "kind": "peer", "from": "a1b2", "name": "build-bot", "body": "The build is green on main." }, "message": { "role": "user", "content": "The build is green on main." } }),
+            serde_json::json!({ "type": "user", "uuid": "s1", "scheduledTaskId": "t1", "origin": { "kind": "task-notification", "subkind": "scheduled-trigger" }, "message": { "role": "user", "content": "Check the deploy queue." } }),
+        ] {
+            c.session.take_in(&line);
+        }
+        assert!(c.session.row(0).is_some() && c.session.row(1).is_some());
+        let page = page_text(c);
+        assert!(page.contains("From build-bot") && page.contains("Scheduled task"), "{page}");
+    });
+}

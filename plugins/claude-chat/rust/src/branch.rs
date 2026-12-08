@@ -145,7 +145,7 @@ pub fn pick(name: &str) {
             Ok(()) => chat::load_git(run, cwd),
             Err(error) => chat::with(|c| {
                 if c.run == run {
-                    c.session.items.push(Item::Error(format!("Couldn't switch to {name}: {error}")));
+                    c.session.say(Item::Error(format!("Couldn't switch to {name}: {error}")));
                 }
             }),
         }

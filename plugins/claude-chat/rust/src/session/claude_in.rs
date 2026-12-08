@@ -60,27 +60,23 @@ impl Session {
         // for Wings twice.
         let events = events(line, &mut self.blocks);
         #[cfg(test)]
-        let mut updated = Vec::new();
+        let start = self.items.len();
         #[cfg(any(feature = "chat", test))]
-        for frame in self.frames.heard(line, &events, self.now) {
-            if let wings_plugin::session_provider::Event::ItemUpdated(item) = &frame.event {
-                if let Some(kind) = Row::of_wire(item) {
-                    self.fresh.push((kind, item.id.clone()));
-                    #[cfg(test)]
-                    updated.push(item.id.clone());
-                }
-            }
-            self.conversation.frame(frame);
+        {
+            // What was made outside a line (a stray item a test put in) is no row of this one.
+            self.conversation.take_made();
+            let (frames, _) = self.frames.opening(line);
+            self.tell(frames);
         }
-        self.named_from = self.items.len();
+        (self.hearing, self.low) = (true, None);
         self.hear_events(line, events);
-        self.name_rows(self.named_from);
+        self.hearing = false;
         // The rows a mod places follow a message by its uuid.
         self.mods.note_message(line, self.items.len());
         #[cfg(test)]
         {
             self.check_requests(line);
-            self.check_rows(line, &updated);
+            self.check_rows(line, start);
         }
     }
 
@@ -136,10 +132,11 @@ impl Session {
             self.turn_open = true;
             self.settle();
         }
+        let from = self.items.len();
         self.limit.heard(line);
         self.naming.heard(line);
         if notices::hear(self, line) {
-            return;
+            return self.paired(from);
         }
         let mut logged = None;
         if self.mods.hear(line, self.now, &mut logged) {
@@ -147,11 +144,40 @@ impl Session {
             self.items.extend(logged.map(Item::Notice));
             let said = self.show_raised();
             self.alerts.extend(said);
-            return;
+            return self.paired(from);
         }
+        self.paired(from);
         for event in events {
+            let from = self.items.len();
+            // Each part's frames go in with the rows the session makes of it, so the two pair part by part. The session
+            // reads it first: what it sends along the way (a queued message read) comes before the part's own rows.
+            #[cfg(any(feature = "chat", test))]
+            let mut said = if self.hearing { self.frames.said(&event, self.now) } else { Vec::new() };
             self.apply(event);
+            #[cfg(any(feature = "chat", test))]
+            {
+                let spend = self.turn_spend.take();
+                for event in &mut said {
+                    if let wings_plugin::session_provider::Event::TurnDone { spend: spent, .. } = event {
+                        *spent = spend;
+                    }
+                }
+                // Numbered after what the session told while it read the part.
+                let frames = self.frames.made(said);
+                self.tell(frames);
+            }
+            self.paired(from);
         }
+    }
+
+    /// Pairs the rows of one of the session's own lines from `from` on with the entries its frames made.
+    fn paired(&mut self, from: usize) {
+        #[cfg(any(feature = "chat", test))]
+        if self.hearing {
+            self.pair(from);
+        }
+        #[cfg(not(any(feature = "chat", test)))]
+        let _ = from;
     }
 
     /// Shows what an agent told the chat.
@@ -267,6 +293,7 @@ impl Session {
                 let counted = self.meter.end_turn();
                 let mut spend = Some(Spend::of(usage)).filter(|spend| spend.output > 0).unwrap_or(counted);
                 spend.cost = cost_total.map(|total| total - self.cost).filter(|cost| *cost > 0.0);
+                self.turn_spend = Some(wings_plugin::session_provider::TurnSpend { input: spend.input, output: spend.output, cache_read: spend.cache_read, cache_write: spend.cache_write, cost: spend.cost });
                 self.cost = cost_total.unwrap_or(self.cost);
                 // A stopped turn ends as an error, with Claude Code's diagnostics as its text.
                 if std::mem::take(&mut self.stopping) {
@@ -277,6 +304,7 @@ impl Session {
                     if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
                         self.items.pop();
                         self.rows.remove(&self.items.len());
+                        self.low = Some(self.low.map_or(self.items.len(), |low| low.min(self.items.len())));
                     }
                     self.items.push(Item::Error(said));
                     self.retryable = retryable;
@@ -722,8 +750,11 @@ impl Session {
         // As a Bash call's output reads: the exit code first when it failed, then what it printed, unlabelled.
         let exit = failed.then(|| format!("Exit code {code}")).unwrap_or_default();
         let output = [exit.as_str(), stdout, stderr].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
-        if let Some(Item::Shell(shell)) = self.items.iter_mut().rev().find(|item| matches!(item, Item::Shell(Tool { output: None, .. }))) {
-            shell.output = Some((cut(output.trim_end(), OUTPUT_KEPT), failed));
+        if let Some(at) = self.items.iter().rposition(|item| matches!(item, Item::Shell(Tool { output: None, .. }))) {
+            if let Item::Shell(shell) = &mut self.items[at] {
+                shell.output = Some((cut(output.trim_end(), OUTPUT_KEPT), failed));
+            }
+            self.said_again(at);
         }
         true
     }

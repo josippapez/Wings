@@ -917,7 +917,7 @@ pub(crate) fn shown<'a>(at: usize, item: &'a Item, c: &'a Chat) -> Option<Shown<
     let own = c.session.items.get(at).is_some_and(|kept| std::ptr::eq(kept, item));
     if let Some(row) = c.session.row(at).filter(|_| own) {
         return Some(match &row.body {
-            wire::ItemBody::UserMessage { text, .. } => Shown::Message { said: text, pictures: &row.pictures, pictured: !row.pictures.is_empty() },
+            wire::ItemBody::UserMessage { text, from: None, .. } => Shown::Message { said: text, pictures: &row.pictures, pictured: !row.pictures.is_empty() },
             wire::ItemBody::AssistantMessage { text, .. } if text.is_empty() && !row.pictures.is_empty() => Shown::Pictures(&row.pictures),
             wire::ItemBody::AssistantMessage { text, .. } => Shown::Reply(text),
             wire::ItemBody::Reasoning { text, duration_ms, .. } => Shown::Thought(text.as_deref().unwrap_or_default(), duration_ms.unwrap_or(0)),

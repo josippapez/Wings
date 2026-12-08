@@ -25,9 +25,10 @@ one per session. Unknown `type`s and unknown item `kind`s are skipped, so a newe
 | `request.closed` | `id`, `outcome`: `answered` \| `cancelled` \| `expired`, `option?` |
 | `tasks` | `items[]`: `id`, `text`, `status` (`pending` \| `running` \| `done` \| `cancelled`), `active?` (what it reads as while it runs, like "Running the tests"). The whole list each time; an empty list clears it. |
 | `usage` | `context?` `{used, window}`, `tokens?` `{last, total}`, `cost?` (USD), `limits[]?` `{label, used (percent, 0 to 100), resets_at}`, `cache_until?` (ms since 1970: when the prompt cache goes cold) |
-| `notice` | `level` (`info` \| `warning` \| `error`), `text`, `retry_at?` |
+| `notice` | `level` (`info` \| `warning` \| `error`), `text`, `retry_at?`, `id?` (a later notice with the same id takes its place), `after?` (the item it is about: drawn right after it instead of at the end) |
 | `suggestion` | `text?`: what the person might say next |
-| `turn.done` | `status`: `completed` \| `interrupted` \| `failed`, `error?`, `duration_ms`, `usage?` |
+| `turn.done` | `status`: `completed` \| `interrupted` \| `failed`, `error?`, `duration_ms`, `usage?`, `spend?` (what the turn itself spent: `{input, output, cache_read, cache_write, cost?}`, tokens and its share of the cost in USD) |
+| `items.cut` | `after?`: the conversation was cut back (a rewind, a fresh start): every item and notice after this item is gone, and all of them without it |
 
 An option is `{ id, label, effect, warning? }`, `effect` one of `allow_once`, `allow_session`, `allow_always`, `deny`,
 `deny_and_stop`, `other`. The chat draws the options in the order given and keys its buttons on `effect`.
@@ -35,7 +36,7 @@ An option is `{ id, label, effect, warning? }`, `effect` one of `allow_once`, `a
 ### Items
 
 Every item: `id`, `kind`, `status` (`pending` \| `running` \| `done` \| `failed` \| `stopped`), `parent?` (the item it
-belongs to, as a subagent's calls), `at` (ms), `pictures[]?` (the ids of the pictures it holds, as given to Wings with
+belongs to, as a subagent's calls), `at` (ms), `after?` (a new item goes right after this one instead of at the end; `""` puts it at the very start), `pictures[]?` (the ids of the pictures it holds, as given to Wings with
 `host::register_image`: one sent with a message, one a tool gave back, one in the agent's reply).
 
 | kind | fields |
@@ -43,11 +44,15 @@ belongs to, as a subagent's calls), `at` (ms), `pictures[]?` (the ids of the pic
 | `user_message` | `text`, `files[]`, `delivery`, `from_elsewhere` (sent from another device or the terminal), `from?` (who sent it when it isn't the person's own words, like "From the release session" or "Scheduled task"). Each text the person sent is an item of its own. |
 | `assistant_message` | `text`, `phase?` (`commentary` \| `answer`). Pictures in a reply with no words are one with an empty `text`. |
 | `reasoning` | `text?`, `summary?`, `tokens?`, `duration_ms?` |
-| `tool` | `name`, `action` (`read` \| `edit` \| `run` \| `search` \| `fetch` \| `web` \| `mcp` \| `other`), `title`, `input` (the provider's JSON), `output?`, `exit_code?`, `summary?` |
+| `tool` | `name`, `action` (`read` \| `edit` \| `run` \| `search` \| `fetch` \| `web` \| `mcp` \| `other`), `title`, `input` (the provider's JSON), `output?`, `exit_code?`, `summary?`, `by_person?` (true: the person ran it, like a shell command from the message box) |
 | `file_change` | `changes[]`: `path`, `change` (`add` \| `edit` \| `delete` \| `rename`), `patch`, `added`, `removed` |
 | `plan` | `markdown` (a proposed plan; approving it is a `plan` request) |
 | `subagent` | `name`, `session` (its own session id), `summary?`, `note?` (the agent's warning about the summary, shown above it) |
-| `compaction` | `summary?` |
+| `compaction` | `summary?`, `trigger?` (`auto` \| `manual`), `tokens_before?`, `tokens_after?` |
+| `note` | `title`, `text`: something added for the person to read under a title, like what a command printed in their name or a summary of what happened while they were away |
+| `divider` | `text`: a line across the conversation, like "Scheduled run · 09:00" |
+| `job` | `job` (`agent` \| `command` \| `monitor` \| `task`), `title`, `outcome` (the provider's word, like `completed` or `failed`), `duration_ms?`, `report?`, `call?` (the tool call that started it): a background job ended |
+| `allowed` | `what` ("this command"), `detail` (the command): the person allowed an action the agent's guard blocked |
 
 ## Calls
 

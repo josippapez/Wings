@@ -274,7 +274,7 @@ impl Session {
                 Choice::RequestAdmin => "You asked your admin for usage credits.".to_owned(),
                 _ => "You chose not now.".to_owned(),
             };
-            self.items.push(Item::Note(asked.title(), said));
+            self.say(Item::Note(asked.title(), said));
             return Some(answer_line(request, choice));
         }
         let at = self.ops.fallbacks.iter().position(|asked| asked.request == request)?;
@@ -283,7 +283,7 @@ impl Session {
             Choice::Continue => "You chose to continue.",
             _ => "You stopped the turn.",
         };
-        self.items.push(Item::Note(asked.title, said.to_owned()));
+        self.say(Item::Note(asked.title, said.to_owned()));
         Some(answer_line(request, choice))
     }
 
