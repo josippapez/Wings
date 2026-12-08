@@ -203,12 +203,14 @@ mod tests {
         let m: Value = serde_json::from_str(MANIFEST).unwrap();
         let line = m["contributes"]["mcpInstructions"].as_str().unwrap();
         assert!(line.chars().count() <= 500, "the host refuses longer instructions");
-        for part in ["tasks__create (title, description, type task|bug|feature|epic, status, priority, parent)", "tasks__update (key, status)", "tasks__log note (key, text)"] {
+        for part in ["`wings tasks <tool> key=value` in Bash", "`wings tasks update` (key, status)", "`wings tasks log` note (key, text)"] {
             assert!(line.contains(part), "{part}");
         }
         for name in ["create", "list", "get", "update", "log"] {
-            assert!(line.contains(&format!("tasks__{name}")), "{name}");
+            assert!(line.contains(&format!("`wings tasks {name}`")), "{name}");
         }
+        // Run from Bash, so they take no room in the tool list of every session.
+        assert!(m["contributes"]["mcpTools"].as_array().unwrap().iter().all(|t| t["cliOnly"] == true && t.get("alwaysLoad").is_none()));
         for part in ["For work that changes files, even unasked", "Questions, checks and reviews get none"] {
             assert!(line.contains(part), "{part}");
         }

@@ -56,7 +56,7 @@ pub fn agent_command(key: &str, kind: Option<&str>) -> Result<(String, Vec<Strin
     if !is_key(key) {
         return Err("That isn't an issue key.".into());
     }
-    let prompt = format!("Continue issue {key}. Read it with tasks__get, do the work, and log progress with tasks__log and the status with tasks__update as you go.");
+    let prompt = format!("Continue issue {key}. Read it with wings tasks get key={key} in Bash, do the work, and log progress with wings tasks log and the status with wings tasks update as you go.");
     Ok((cli_of(kind).start.to_owned(), vec![prompt]))
 }
 
@@ -79,7 +79,7 @@ mod tests {
         let (command, args) = agent_command("WEB-12", None).unwrap();
         assert_eq!(command, "claude");
         assert_eq!(args.len(), 1);
-        assert!(args[0].starts_with("Continue issue WEB-12. Read it with tasks__get"));
+        assert!(args[0].starts_with("Continue issue WEB-12. Read it with wings tasks get key=WEB-12 in Bash"));
         assert!(!args[0].starts_with('-') && !args[0].chars().any(|c| c < ' ' || "'`$".contains(c)));
         for bad in ["x; rm -rf ~", "$(id)", "a b", "", "../x", "id'quote"] {
             assert!(resume_command(bad, None).unwrap_err().contains("session id"), "{bad}");

@@ -18,7 +18,7 @@ pub fn stale_issues(issues: &[Issue], now: f64) -> Vec<&Issue> {
 /// Added to each message in a session whose issue waits in review, which the user often settles in their next message.
 pub fn in_review_text(issue: &Issue) -> String {
     format!(
-        "This session's {} \"{}\" is In review. If this message says the work is done or works, set it Done with tasks__update; if it reports a problem with it, set it back to In progress.",
+        "This session's {} \"{}\" is In review. If this message says the work is done or works, set it Done with `wings tasks update`; if it reports a problem with it, set it back to In progress.",
         issue.key, issue.title
     )
 }
@@ -39,12 +39,12 @@ pub fn session_start_text(o: &Start) -> String {
     )];
     match o.issue {
         Some(issue) => lines.push(format!(
-            "This session is on {} \"{}\" ({}). Keep it current: set the status with tasks__update as the work moves, and add a tasks__log note when a turn changed files or finished, paused or blocked the work. A turn that only rechecks, reviews, answers or decides something needs no note.",
+            "This session is on {} \"{}\" ({}). Keep it current: set the status with `wings tasks update` as the work moves, and add a `wings tasks log` note when a turn changed files or finished, paused or blocked the work. A turn that only rechecks, reviews, answers or decides something needs no note.",
             issue.key,
             issue.title,
             issue.status.label()
         )),
-        None => lines.push("When a task will change files, find its issue with tasks__list or create one with tasks__create (title, description, type task|bug|feature|epic, status, priority, parent) before you edit. If you already started editing without an issue, open it now. A question, a check, a review or a lookup gets no issue: read issues with tasks__get or tasks__list when the answer needs them.".into()),
+        None => lines.push("When a task will change files, find its issue with `wings tasks list` or create one with `wings tasks create` (title, description, type task|bug|feature|epic, status, priority, parent) in Bash before you edit. If you already started editing without an issue, open it now. A question, a check, a review or a lookup gets no issue: read issues with `wings tasks get` or `wings tasks list` when the answer needs them.".into()),
     }
     if !o.stale.is_empty() {
         let named: Vec<String> = o.stale.iter().take(STALE_SHOWN).map(|i| format!("{} is {} but unchanged for {} days.", i.key, i.status.label(), ((o.now - i.updated_at) / DAY).floor())).collect();
@@ -72,7 +72,7 @@ mod tests {
         let fresh = start(None, true);
         assert!(fresh.lines().any(|l| l.starts_with("When a task will change files")));
         assert!(fresh.contains("A question, a check, a review or a lookup gets no issue"));
-        assert!(fresh.contains("tasks__list or create one with tasks__create"));
+        assert!(fresh.contains("`wings tasks list` or create one with `wings tasks create`"));
         assert!(!fresh.contains("tasks__todo"));
         assert!(!start(None, false).contains("never go in commits"));
     }
