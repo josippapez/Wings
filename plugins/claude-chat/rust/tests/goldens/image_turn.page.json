@@ -512,7 +512,7 @@
                                                                                       "children": [
                                                                                         {
                                                                                           "children": [],
-                                                                                          "id": 443276580013027,
+                                                                                          "id": 8956120392066171,
                                                                                           "props": {
                                                                                             "fill": "none",
                                                                                             "shapes": [
@@ -540,7 +540,7 @@
                                                                                           "type": "Svg"
                                                                                         }
                                                                                       ],
-                                                                                      "id": 4422850144817315,
+                                                                                      "id": 6864539452297329,
                                                                                       "props": {
                                                                                         "align": "center",
                                                                                         "justify": "center"
@@ -548,7 +548,7 @@
                                                                                       "type": "Row"
                                                                                     }
                                                                                   ],
-                                                                                  "id": 7525749381596485,
+                                                                                  "id": 6003810008583195,
                                                                                   "props": {
                                                                                     "width": 16
                                                                                   },
@@ -557,12 +557,12 @@
                                                                                 {
                                                                                   "children": [
                                                                                     {
-                                                                                      "id": 204009994888539,
+                                                                                      "id": 4508560481493035,
                                                                                       "text": "Read 1 file",
                                                                                       "type": "#text"
                                                                                     }
                                                                                   ],
-                                                                                  "id": 3372823521834751,
+                                                                                  "id": 6053519961773535,
                                                                                   "props": {
                                                                                     "tone": "muted",
                                                                                     "truncate": true
@@ -571,7 +571,7 @@
                                                                                 },
                                                                                 {
                                                                                   "children": [],
-                                                                                  "id": 8397474157858239,
+                                                                                  "id": 5888689752692597,
                                                                                   "props": {
                                                                                     "fill": "none",
                                                                                     "shapes": [
@@ -593,7 +593,7 @@
                                                                                   "type": "Svg"
                                                                                 }
                                                                               ],
-                                                                              "id": 7441428713266685,
+                                                                              "id": 1787135672886075,
                                                                               "props": {
                                                                                 "align": "center",
                                                                                 "gap": "s",
@@ -602,23 +602,23 @@
                                                                               "type": "Row"
                                                                             }
                                                                           ],
-                                                                          "id": 1186552234705173,
+                                                                          "id": 4557493414878273,
                                                                           "props": {
-                                                                            "onClick": "1186552234705173:onClick",
+                                                                            "onClick": "4557493414878273:onClick",
                                                                             "title": "Show the steps"
                                                                           },
                                                                           "type": "ListButton"
                                                                         },
                                                                         {
                                                                           "children": [],
-                                                                          "id": 8679205556167717,
+                                                                          "id": 8514668079841145,
                                                                           "props": {
                                                                             "gap": "s"
                                                                           },
                                                                           "type": "Stack"
                                                                         }
                                                                       ],
-                                                                      "id": 8267975607116023,
+                                                                      "id": 7097274346006063,
                                                                       "props": {
                                                                         "gap": "xs"
                                                                       },
@@ -630,7 +630,7 @@
                                                                           "children": [
                                                                             {
                                                                               "children": [],
-                                                                              "id": 2867955565731381,
+                                                                              "id": 6418321518501911,
                                                                               "props": {
                                                                                 "width": 11
                                                                               },
@@ -640,19 +640,19 @@
                                                                               "children": [
                                                                                 {
                                                                                   "children": [],
-                                                                                  "id": 4056971884858697,
+                                                                                  "id": 5056119352324433,
                                                                                   "props": {
                                                                                     "label": "Picture from a file read",
                                                                                     "maxHeight": 150,
                                                                                     "maxWidth": 200,
-                                                                                    "onClick": "4056971884858697:onClick",
+                                                                                    "onClick": "5056119352324433:onClick",
                                                                                     "radius": 8,
                                                                                     "src": "p4136a2af2fe3e0b2"
                                                                                   },
                                                                                   "type": "Image"
                                                                                 }
                                                                               ],
-                                                                              "id": 5773068724658247,
+                                                                              "id": 235070748482301,
                                                                               "props": {
                                                                                 "gap": "s",
                                                                                 "grow": true,
@@ -661,7 +661,7 @@
                                                                               "type": "Row"
                                                                             }
                                                                           ],
-                                                                          "id": 7443089151744107,
+                                                                          "id": 8549868468491257,
                                                                           "props": {
                                                                             "gap": "s",
                                                                             "grow": true
@@ -669,14 +669,14 @@
                                                                           "type": "Row"
                                                                         }
                                                                       ],
-                                                                      "id": 7593376891523703,
+                                                                      "id": 119749157745867,
                                                                       "props": {
                                                                         "disabled": true
                                                                       },
                                                                       "type": "ListButton"
                                                                     }
                                                                   ],
-                                                                  "id": 8022701829664673,
+                                                                  "id": 203085843375985,
                                                                   "props": {
                                                                     "gap": "xs"
                                                                   },
@@ -691,19 +691,19 @@
                                                                             {
                                                                               "children": [
                                                                                 {
-                                                                                  "id": 3170485588129615,
+                                                                                  "id": 4889710832856573,
                                                                                   "text": "Red.",
                                                                                   "type": "#text"
                                                                                 }
                                                                               ],
-                                                                              "id": 2821341764149857,
+                                                                              "id": 3476804071107453,
                                                                               "props": {
                                                                                 "grow": true
                                                                               },
                                                                               "type": "Text"
                                                                             }
                                                                           ],
-                                                                          "id": 7761644504839891,
+                                                                          "id": 5977746416744049,
                                                                           "props": {
                                                                             "gap": "m",
                                                                             "links": true,
@@ -712,7 +712,7 @@
                                                                           "type": "Stack"
                                                                         }
                                                                       ],
-                                                                      "id": 5226543538712523,
+                                                                      "id": 2262668371262651,
                                                                       "props": {
                                                                         "gap": "m"
                                                                       },
@@ -725,13 +725,13 @@
                                                                             {
                                                                               "children": [
                                                                                 {
-                                                                                  "id": 626239831643257,
+                                                                                  "id": 4362132514508263,
                                                                                   "text": "",
                                                                                   "type": "#text"
                                                                                 },
                                                                                 {
                                                                                   "children": [],
-                                                                                  "id": 2764027761563651,
+                                                                                  "id": 8886428976975569,
                                                                                   "props": {
                                                                                     "fill": "none",
                                                                                     "shapes": [
@@ -759,10 +759,10 @@
                                                                                   "type": "Svg"
                                                                                 }
                                                                               ],
-                                                                              "id": 5342382669161877,
+                                                                              "id": 3452579190851941,
                                                                               "props": {
                                                                                 "label": "Copy this reply",
-                                                                                "onClick": "5342382669161877:onClick",
+                                                                                "onClick": "3452579190851941:onClick",
                                                                                 "size": "icon-sm",
                                                                                 "title": "Copy this reply",
                                                                                 "variant": "ghost"
@@ -770,7 +770,7 @@
                                                                               "type": "Button"
                                                                             }
                                                                           ],
-                                                                          "id": 7977393461604083,
+                                                                          "id": 7726667185652799,
                                                                           "props": {
                                                                             "align": "center",
                                                                             "gap": "xs"
@@ -778,7 +778,7 @@
                                                                           "type": "Row"
                                                                         }
                                                                       ],
-                                                                      "id": 2254214099732557,
+                                                                      "id": 6460562638411133,
                                                                       "props": {
                                                                         "align": "center",
                                                                         "gap": "s"
@@ -786,7 +786,7 @@
                                                                       "type": "Row"
                                                                     }
                                                                   ],
-                                                                  "id": 2845015733810105,
+                                                                  "id": 7452127906836017,
                                                                   "props": {
                                                                     "gap": "xs",
                                                                     "hoverGroup": true

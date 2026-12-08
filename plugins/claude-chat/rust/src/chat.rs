@@ -2261,6 +2261,12 @@ pub fn toggle_steps(first: usize) {
 }
 
 impl Chat {
+    /// The key of the node the row at `at` is drawn as: the conversation's entry it is, so it stays the same node as rows
+    /// come and go before it, or its place for a row with none (a card, a subagent's row).
+    pub fn row_key(&self, at: usize) -> String {
+        self.session.entry_id(at).map_or_else(|| at.to_string(), str::to_owned)
+    }
+
     /// What a group of steps is kept open by: the conversation's entry its first row is, so it stays open as rows come and
     /// go before it, or its place for a row with none (a subagent's).
     pub fn step_key(&self, first: usize) -> String {

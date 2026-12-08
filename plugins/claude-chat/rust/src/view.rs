@@ -887,7 +887,7 @@ fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
     let rows = if open { stack().prop("gap", "s").children((first..end).filter_map(|at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
     let fold = disclosure(said.join(" · "), rows).prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
     let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
-    fold.key(format!("notices-{first}"))
+    fold.key(format!("notices-{}", c.row_key(first)))
 }
 
 /// An item too big to lay out, as one plain text.
@@ -897,7 +897,7 @@ fn plain(at: usize, item: &Item, c: &Chat) -> Node {
         (_, Item::Error(said)) => truncate(said, 20_000),
         _ => "This is too long to show here.".to_owned(),
     };
-    text(said).key(at.to_string())
+    text(said).key(c.row_key(at))
 }
 
 /// A message or a reply of the conversation as it is drawn: from the conversation's item for it, where the session has one
@@ -1021,7 +1021,11 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
         (Some(Shown::Reply(said)), _) if own => crate::status_view::reply(at, &said_now(said), c),
         // Words that name something in Wings, like an issue key, open it there.
         (Some(Shown::Reply(said)), _) => crate::edits_view::prose(said, c),
-        (Some(Shown::Thought(said, ms)), _) => thought(at, said, ms, crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")))),
+        (Some(Shown::Thought(said, ms)), _) => {
+            let id = format!("thought-{}", c.row_key(at));
+            let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&id));
+            thought(id, said, ms, opened)
+        }
         (Some(Shown::Report { from, name, text, note }), _) => report_node(at, from, name, text, note, c),
         (_, item) => match item {
             Item::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
@@ -1060,7 +1064,7 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
             Item::User(_) | Item::UserImages(..) | Item::Text(_) | Item::Images(_) | Item::Thought(..) | Item::Report(_) | Item::Ask(_) => return None,
         },
     };
-    Some(node.key(at.to_string()))
+    Some(node.key(c.row_key(at)))
 }
 
 /// A run of tool calls as one line that says what they did, open only when you open it (or, in Detailed, until you shut
@@ -1105,8 +1109,9 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
                 crate::search::mark_call(c, &tool.id, step(tool, opened, c))
             }
             RunPart::Thought(at, said, ms) => {
-                let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&format!("thought-{at}")));
-                thought(*at, said, *ms, opened).key(format!("thought-{at}"))
+                let id = format!("thought-{}", c.row_key(*at));
+                let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&id));
+                thought(id.clone(), said, *ms, opened).key(id)
             }
         }))
     };
@@ -1153,8 +1158,8 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
     // shows under its own call instead.
     let pictures: Vec<String> = tools.iter().filter(|tool| tool.name == "Read" && c.opens.get(Kind::Read)).flat_map(|tool| tool.images.iter().cloned()).collect();
     match thumbs(&pictures, "Picture from a file read") {
-        Some(pictures) => stack().prop("gap", "xs").child(fold).maybe((!open).then(|| under(FOLD_MARK, pictures))).key(format!("steps-{first}")),
-        None => fold.key(format!("steps-{first}")),
+        Some(pictures) => stack().prop("gap", "xs").child(fold).maybe((!open).then(|| under(FOLD_MARK, pictures))).key(format!("steps-{}", c.row_key(first))),
+        None => fold.key(format!("steps-{}", c.row_key(first))),
     }
 }
 
@@ -1453,8 +1458,8 @@ fn running_words(todo: &wire::Task) -> &str {
 }
 
 /// What Claude thought before it answered, folded under "Thought for 12s" until you open it.
-fn thought(at: usize, said: &str, ms: u64, opened: bool) -> Node {
-    let id = format!("thought-{at}");
+/// `id` names it among the open outputs, and as a node.
+fn thought(id: String, said: &str, ms: u64, opened: bool) -> Node {
     // Under a second, or unknown as in a transcript, a time says nothing.
     let title = if ms >= 1000 { format!("Thought for {}", took(ms)) } else { "Thought".to_owned() };
     let body = if opened { text(said).prop("tone", "muted").prop("size", "small") } else { stack() };

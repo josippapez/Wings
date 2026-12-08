@@ -256,7 +256,7 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
             // Words that name something in Wings, like an issue key, open it there.
             Part::Text(markdown_text) => nodes.push(crate::edits_view::prose(markdown_text, c)),
             Part::Code { lang, text } => {
-                nodes.push(copied_block(&format!("code-{at}-{n}"), lang, text, c, move || copy_code(at, n)));
+                nodes.push(copied_block(&format!("code-{}-{n}", c.row_key(at)), lang, text, c, move || copy_code(at, n)));
                 n += 1;
             }
         }
@@ -268,7 +268,7 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
     // Copy and bookmark sit under the turn's answer only: under every progress note they made the notes look as finished
     // as the answer.
     let buttons = (answers_turn(at, c) && !worked_after(at, c)).then(|| {
-        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{at}"), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c))
+        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{}", c.row_key(at)), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c))
     });
     let foot = row().prop("gap", "s").prop("align", "center").maybe(buttons).maybe(done);
     stack().prop("gap", "xs").prop("hoverGroup", true).child(stack().prop("gap", "m").children(nodes)).child(foot)
@@ -292,7 +292,7 @@ fn worked_after(at: usize, c: &Chat) -> bool {
 pub fn turn_footer(at: usize, worked: Node, c: &Chat) -> Node {
     let reply = c.session.items[..at].iter().enumerate().rev().take_while(|(_, item)| !matches!(item, Item::User(_) | Item::UserImages(..))).find_map(|(n, item)| matches!(item, Item::Text(_)).then_some(n));
     let buttons = reply.map(|reply| {
-        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{reply}"), "Copy this reply", c, move || copy_reply(reply))).maybe(crate::bookmarks::toggle_button(reply, c))
+        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{}", c.row_key(reply)), "Copy this reply", c, move || copy_reply(reply))).maybe(crate::bookmarks::toggle_button(reply, c))
     });
     row().prop("gap", "s").prop("align", "center").maybe(buttons).child(worked)
 }
@@ -363,7 +363,7 @@ fn said_at(at: usize) -> Option<String> {
 
 pub(crate) fn copy_reply(at: usize) {
     if let Some(said) = said_at(at) {
-        copy(format!("reply-{at}"), &said);
+        copy(format!("reply-{}", chat::with(|c| c.row_key(at))), &said);
     }
 }
 
@@ -373,7 +373,7 @@ fn copy_code(at: usize, n: usize) {
         parts(&said).into_iter().filter_map(|part| if let Part::Code { text, .. } = part { Some(text) } else { None }).nth(n)
     });
     if let Some(code) = code {
-        copy(format!("code-{at}-{n}"), &code);
+        copy(format!("code-{}-{n}", chat::with(|c| c.row_key(at))), &code);
     }
 }
 

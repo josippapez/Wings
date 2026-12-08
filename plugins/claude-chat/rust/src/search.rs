@@ -225,7 +225,7 @@ pub fn mark_call(c: &Chat, id: &str, node: Node) -> Node {
 pub fn mark(c: &Chat, start: usize, end: usize, node: Node) -> Node {
     // Every block asks, so the count is only made for the one that has the hit.
     match c.search.current().filter(|item| (start..end).contains(item)).and_then(|_| c.search.count()) {
-        Some(said) => stack().prop("gap", "xs").prop("findCurrent", !crate::view::joins(c, start)).child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{start}")),
+        Some(said) => stack().prop("gap", "xs").prop("findCurrent", !crate::view::joins(c, start)).child(row().child(badge(said, Some("info")))).child(node).key(format!("hit-{}", c.row_key(start))),
         None => node,
     }
 }

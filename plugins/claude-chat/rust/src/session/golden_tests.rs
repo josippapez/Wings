@@ -26,15 +26,25 @@ fn golden(fixture: &str, stream: &str) {
     let mut events = String::new();
     let mut blocks = claude_in::Blocks::default();
     let mut sent = String::new();
-    for (at, line) in stream.lines().filter(|line| !line.trim().is_empty()).enumerate() {
+    for (line_at, line) in stream.lines().filter(|line| !line.trim().is_empty()).enumerate() {
         let line: Value = serde_json::from_str(line).unwrap();
-        events.push_str(&format!("line {}\n", at + 1));
-        sent.push_str(&format!("line {}\n", at + 1));
+        events.push_str(&format!("line {}\n", line_at + 1));
+        sent.push_str(&format!("line {}\n", line_at + 1));
         for event in claude_in::events(&line, &mut blocks) {
             events.push_str(&format!("  {event:?}\n"));
         }
         let told = session.told.len();
+        let before: Vec<(String, Option<String>)> = (0..session.items.len()).map(|at| (format!("{:?}", session.items[at]), session.entry_id(at).map(str::to_owned))).collect();
         session.hear(&line);
+        // A row keeps its node's key (its entry) as long as it is there, also when the line changes it (a call's output),
+        // so the page keeps what Wings holds of it: an open fold, a scroll place. An entry may only go with its row.
+        for (at, (was, id)) in before.iter().enumerate() {
+            let Some(id) = id else { continue };
+            if session.row_of(id).is_none() {
+                let same = session.items.get(at).is_some_and(|item| *was == format!("{item:?}"));
+                assert!(!same, "{fixture}: row {at} lost its entry {id} on line {}", line_at + 1);
+            }
+        }
         for frame in &session.told[told..] {
             sent.push_str(&format!("  {}\n", frame.to_json()));
         }

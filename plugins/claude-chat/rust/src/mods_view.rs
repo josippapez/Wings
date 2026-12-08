@@ -294,7 +294,7 @@ pub fn placed_after(c: &Chat, start: usize, end: usize, node: Node) -> Node {
     if first.is_empty() && last.is_empty() {
         return node;
     }
-    stack().prop("gap", "s").children(first).child(node).children(last).key(format!("placed-{start}"))
+    stack().prop("gap", "s").children(first).child(node).children(last).key(format!("placed-{}", c.row_key(start)))
 }
 
 /// What mods add above Claude's question: the elements of their tree for the dialog, which holds Claude Code's own
