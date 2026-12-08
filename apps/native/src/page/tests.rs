@@ -1361,6 +1361,37 @@ fn a_menu_item_draws_its_icon_before_its_text_and_items_without_one_keep_its_roo
     assert!(trash.top() > reveal.top());
 }
 
+/// An item's `description` is a dim second line under its label, inside its row, with its icon beside the label.
+#[test]
+fn a_menu_item_draws_its_description_under_its_label() {
+    crate::ui::forget_spots();
+    let page = fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 3, "type": "Menu", "props": {}, "children": [
+                { "id": 4, "type": "Button", "props": { "label": "More" }, "children": [text_node(10, "⋯")] },
+                { "id": 5, "type": "Button", "props": { "onClick": "5:onClick", "description": "Design · 21m" }, "children": [
+                    { "id": 6, "type": "Svg", "props": { "viewBox": "0 0 24 24", "size": 14, "shapes": [["path", { "d": "M12 5v14M5 12h14" }]] } },
+                    text_node(11, "Q3 deck")] },
+                { "id": 7, "type": "Button", "props": { "onClick": "7:onClick" }, "children": [text_node(12, "Sign in")] },
+            ]},
+        ]})
+    });
+    let (app, mut window) = open(page);
+    settle(&app, &mut window, |view| view.text().contains("⋯"));
+    window.draw();
+    click(&mut window, center(crate::ui::spot_at("page-menu:More").expect("the menu's button is drawn")));
+    settle(&app, &mut window, PageView::menu_open);
+    window.draw();
+    let row = crate::ui::spot_at("menu:Q3 deck").expect("the item is drawn");
+    let description = crate::ui::spot_at("menu-description:Q3 deck").expect("its description is drawn");
+    let icon = crate::ui::spot_at("menu-icon:Q3 deck").expect("its icon is drawn");
+    assert!(description.top() > icon.bottom() - px(4.0) && description.bottom() <= row.bottom(), "{description:?} under the label in {row:?}");
+    assert!(description.left() > icon.right(), "lined up with the label, not the icon: {description:?} {icon:?}");
+    let plain = crate::ui::spot_at("menu:Sign in").expect("the other item is drawn");
+    assert!(row.size.height > plain.size.height, "two lines are taller than one: {row:?} {plain:?}");
+    assert!(crate::ui::spot_at("menu-description:Sign in").is_none());
+}
+
 #[test]
 fn a_menu_without_icons_has_no_icon_slot() {
     crate::ui::forget_spots();

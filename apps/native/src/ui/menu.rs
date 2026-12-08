@@ -86,7 +86,20 @@ pub fn menu_item_with(
     destructive: bool,
     disabled: bool,
 ) -> Stateful<Div> {
-    item(id, Some(glyph.into_any_element()), label, destructive, disabled)
+    item(id, Some(glyph.into_any_element()), label, None, destructive, disabled)
+}
+
+/// A menu item with a dim second line under its label, as a plugin page's item with a `description` has: its icon (or
+/// none) at the top, beside the label.
+pub fn menu_item_described(
+    id: impl Into<ElementId>,
+    glyph: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    destructive: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    item(id, glyph, label, Some(description.into()), destructive, disabled)
 }
 
 /// A `menu_item` with no icon, as a plugin page's menu has.
@@ -96,13 +109,14 @@ pub fn menu_item_text(
     destructive: bool,
     disabled: bool,
 ) -> Stateful<Div> {
-    item(id, None, label, destructive, disabled)
+    item(id, None, label, None, destructive, disabled)
 }
 
 fn item(
     id: impl Into<ElementId>,
     glyph: Option<AnyElement>,
     label: impl Into<SharedString>,
+    description: Option<SharedString>,
     destructive: bool,
     disabled: bool,
 ) -> Stateful<Div> {
@@ -127,8 +141,28 @@ fn item(
         .whitespace_nowrap()
         .relative()
         .children(super::spot(|| format!("menu:{label}")))
-        .children(glyph)
-        .child(super::behaviors::cut_text("label", label.clone()).flex_1())
+        .when(description.is_some(), |item| item.items_start())
+        // Beside the label's line when a description goes under it.
+        .children(glyph.map(|glyph| if description.is_some() { div().flex_none().pt(px(2.0)).child(glyph).into_any_element() } else { glyph }))
+        .child(match description {
+            None => super::behaviors::cut_text("label", label.clone()).flex_1().into_any_element(),
+            Some(description) => div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(super::behaviors::cut_text("label", label.clone()))
+                .child(
+                    div()
+                        .relative()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::palette().muted_foreground))
+                        .children(super::spot(|| format!("menu-description:{label}")))
+                        .child(super::behaviors::cut_text("description", description)),
+                )
+                .into_any_element(),
+        })
         .when(disabled, |item| {
             item.opacity(0.5).a11y_synthetic_children(|builder| {
                 builder.parent_node().set_disabled();

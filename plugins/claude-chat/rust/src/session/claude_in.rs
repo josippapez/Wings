@@ -428,7 +428,7 @@ impl Session {
             }
             Event::ToolStarted { id, name, input, at } => {
                 self.track(&name, &id, input);
-                self.artifacts.called(&name, &id, input, self.items.len());
+                self.artifacts.called(&name, &id, input, self.items.len(), at.map(|at| at as u64).or((self.now > 0).then_some(self.now)));
                 self.mods.tool_called(&id, input);
                 // A command in the background answers at once, so what it took is not when its answer came.
                 if let (Some(at), false) = (at, input["run_in_background"] == true) {
@@ -671,7 +671,7 @@ impl Session {
         if let Some(tool) = tool {
             tool.output = Some((cut(output, OUTPUT_KEPT), failed));
             if !failed {
-                self.artifacts.answered(&tool.name, id, output, now);
+                self.artifacts.answered(&tool.name, id, output, now, at.map(|at| at as u64).or((self.now > 0).then_some(self.now)));
             }
             refusal = failed.then(|| crate::refused::of(tool, output)).flatten();
             if let (Some(end), Some(start)) = (at, self.called.remove(id)) {

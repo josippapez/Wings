@@ -131,62 +131,172 @@ pub struct Found {
     pub title: Option<String>,
     /// The item of the conversation it was first found at, which a rewind to an earlier one takes it back with.
     pub at: usize,
+    /// Its id on the claude-artifacts server (a UUID), which `https://claude.ai/code/artifact/<slug>` names it by too.
+    pub slug: Option<String>,
+    /// What kind of artifact it is, as the session says: its type's name ("Design"), "Page" for a page published as HTML,
+    /// "Artifact" for one the Artifact tool published from anything else. None when nothing says.
+    pub kind: Option<String>,
+    /// When this chat last published it (ms since the epoch), from its call's or result's entry. None for one a reply only
+    /// links to.
+    pub published: Option<u64>,
 }
 
-/// The artifacts of a chat, collected as the session's entries come in (the Artifact tool's calls and results, and the
-/// links in Claude's replies), once each, so drawing the pill reads a list and scans nothing.
+/// What a publishing call says of the artifact it makes or changes, until its result names the address.
+#[derive(Debug, Default)]
+struct Call {
+    id: String,
+    at: usize,
+    title: Option<String>,
+    kind: Option<String>,
+    slug: Option<String>,
+    /// The call publishes (not one that only lists, opens or reads).
+    publishes: bool,
+    /// The call deletes the artifact at `url` or `slug`, which its result takes off the list.
+    deletes: bool,
+    url: Option<String>,
+    time: Option<u64>,
+}
+
+/// The artifacts of a chat, collected as the session's entries come in (the Artifact tool's and the claude-artifacts
+/// server's calls and results, and the links in Claude's replies), once each, so drawing the pill reads a list and scans
+/// nothing.
 #[derive(Debug, Default)]
 pub struct Artifacts {
     list: Vec<Found>,
-    /// Each Artifact call's id, its item and its title when it gave one, until its result names the address.
-    calls: Vec<(String, usize, Option<String>)>,
+    /// Each publishing call, until its result names the address.
+    calls: Vec<Call>,
+    /// The artifact types the server's `guide` named, as (slug, name).
+    types: Vec<(String, String)>,
+}
+
+/// The tool of an artifact server's call `name` (`mcp__<server>__<tool>`, a server whose name has "artifact" in it), as
+/// `publish_version`.
+fn server_tool(name: &str) -> Option<&str> {
+    let (server, tool) = name.strip_prefix("mcp__")?.rsplit_once("__")?;
+    server.to_lowercase().contains("artifact").then_some(tool)
+}
+
+fn titled(value: &Value) -> Option<String> {
+    value.as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned)
+}
+
+/// The JSON object a server's result holds: the whole output, else its last line that is one.
+fn result_object(output: &str) -> Option<Value> {
+    std::iter::once(output).chain(output.lines().rev()).map(str::trim).filter(|text| text.starts_with('{')).find_map(|text| serde_json::from_str::<Value>(text).ok().filter(Value::is_object))
+}
+
+/// The types the server's `guide` names, as "Start from this account's Design type. Call create_from_type with slug "<slug>"".
+fn types_named(text: &str) -> Vec<(String, String)> {
+    const CALL: &str = " type. Call create_from_type with slug \"";
+    text.match_indices(CALL)
+        .filter_map(|(at, _)| {
+            let slug = text[at + CALL.len()..].split('"').next()?;
+            let name = text[..at].rsplit("'s ").next()?.trim();
+            let fits = !slug.is_empty() && (1..=40).contains(&name.len()) && name.starts_with(|c: char| c.is_uppercase()) && !name.contains(['.', '\n', '"']);
+            fits.then(|| (slug.to_owned(), name.to_owned()))
+        })
+        .collect()
 }
 
 impl Artifacts {
-    /// An Artifact tool call `id` with `input`, which becomes item `at`: its title waits for the result's address.
-    pub fn called(&mut self, name: &str, id: &str, input: &Value, at: usize) {
-        if name == "Artifact" {
-            let title = input["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
-            self.calls.push((id.to_owned(), at, title));
-        }
+    /// A call `name` `id` with `input`, which becomes item `at`, made at `time` (ms): a publishing one's title and kind wait
+    /// for the result's address.
+    pub fn called(&mut self, name: &str, id: &str, input: &Value, at: usize, time: Option<u64>) {
+        let call = Call { id: id.to_owned(), at, title: titled(&input["title"]), time, ..Call::default() };
+        let call = if name == "Artifact" && input["action"] == "delete" {
+            Call { deletes: true, url: input["url"].as_str().and_then(artifact_link), ..call }
+        } else if name == "Artifact" {
+            let publishes = input["file_path"].is_string() || input["type_url"].is_string() || input["files"].is_array();
+            let page = input["file_path"].as_str().is_some_and(|path| path.ends_with(".html") || path.ends_with(".htm"));
+            let kind = publishes.then(|| if page { "Page" } else { "Artifact" }.to_owned());
+            Call { kind, publishes, ..call }
+        } else {
+            let slug = titled(&input["slug"]);
+            match server_tool(name) {
+                Some("create_from_type") => Call { kind: slug.as_deref().and_then(|slug| self.type_name(slug)), publishes: true, ..call },
+                Some("publish_version") => Call { kind: Some("Page".into()), slug, publishes: true, ..call },
+                Some("publish_files") => {
+                    let page = input["files"].as_array().into_iter().flatten().any(|file| file["as"] == "index.html");
+                    Call { kind: page.then(|| "Page".into()), slug, publishes: true, ..call }
+                }
+                Some("edit_version") => Call { slug, publishes: true, ..call },
+                Some("copy_file") => Call { publishes: true, ..call },
+                Some("delete_artifact") => Call { slug, deletes: true, ..call },
+                _ => return,
+            }
+        };
+        self.calls.push(call);
     }
 
-    /// The result of the Artifact tool call `id`: the artifact it published, found where the call stands, else at `at`.
-    pub fn answered(&mut self, name: &str, id: &str, output: &str, at: usize) {
-        if name != "Artifact" {
+    fn type_name(&self, slug: &str) -> Option<String> {
+        self.types.iter().find(|(known, _)| known == slug).map(|(_, name)| name.clone())
+    }
+
+    /// The result of the call `id`, at `time` (ms): the artifact it published, found where the call stands, else at `at`.
+    pub fn answered(&mut self, name: &str, id: &str, output: &str, at: usize, time: Option<u64>) {
+        let tool = server_tool(name);
+        if tool == Some("guide") {
+            for (slug, name) in types_named(output) {
+                if self.type_name(&slug).is_none() {
+                    self.types.push((slug, name));
+                }
+            }
             return;
         }
-        let (at, title) = match self.calls.iter().position(|(call, ..)| call == id) {
-            Some(call) => {
-                let (_, at, title) = self.calls.remove(call);
-                (at, title)
-            }
-            None => (at, None),
+        if name != "Artifact" && tool.is_none() {
+            return;
+        }
+        let call = match self.calls.iter().position(|call| call.id == id) {
+            Some(call) => self.calls.remove(call),
+            None if name == "Artifact" => Call { at, ..Call::default() },
+            None => return,
         };
-        for url in links_in(output) {
-            self.add(url, title.clone(), at);
+        if call.deletes {
+            let gone = Found { url: call.url.unwrap_or_default(), title: None, at: 0, slug: call.slug, kind: None, published: None };
+            self.list.retain(|found| !same(found, &gone));
+            return;
+        }
+        let published = call.publishes.then(|| time.or(call.time)).flatten();
+        if name == "Artifact" {
+            for url in links_in(output) {
+                self.add(Found { url, title: call.title.clone(), at: call.at, slug: None, kind: call.kind.clone(), published });
+            }
+            return;
+        }
+        let Some(result) = result_object(output) else { return };
+        let kind = call.kind.or_else(|| result["type"]["slug"].as_str().and_then(|slug| self.type_name(slug)));
+        let slug = titled(&result["slug"]).or(call.slug);
+        let url = result["url"].as_str().and_then(artifact_link).or_else(|| slug.as_ref().and_then(|slug| self.list.iter().find(|found| found.slug.as_ref() == Some(slug)).map(|found| found.url.clone())));
+        if let Some(url) = url {
+            self.add(Found { url, title: titled(&result["title"]).or(call.title), at: call.at, slug, kind, published });
         }
     }
 
     /// Claude's reply, which becomes item `at`: the artifact links in it.
     pub fn said(&mut self, text: &str, at: usize) {
         for url in links_in(text) {
-            self.add(url, None, at);
+            self.add(Found { url, title: None, at, slug: None, kind: None, published: None });
         }
     }
 
     /// A rewind dropped the items from `at` on: the artifacts first found there go too.
     pub fn cut(&mut self, at: usize) {
         self.list.retain(|found| found.at < at);
-        self.calls.retain(|(_, call, _)| *call < at);
+        self.calls.retain(|call| call.at < at);
     }
 
-    fn add(&mut self, url: String, title: Option<String>, at: usize) {
-        let same = |found: &Found| found.url.split(['?', '#']).next() == url.split(['?', '#']).next();
-        match self.list.iter_mut().find(|found| same(found)) {
-            Some(found) => found.title = found.title.take().or(title),
+    /// Adds `new`, or tells what it says to the artifact already found at its address or its slug: a title renames it,
+    /// a kind fills one not known yet, and a later publish moves its time.
+    fn add(&mut self, new: Found) {
+        match self.list.iter_mut().find(|found| same(found, &new)) {
+            Some(found) => {
+                found.title = new.title.or(found.title.take());
+                found.kind = found.kind.take().or(new.kind);
+                found.slug = found.slug.take().or(new.slug);
+                found.published = found.published.max(new.published);
+            }
             None => {
-                self.list.push(Found { url, title, at });
+                self.list.push(new);
                 if self.list.len() > MAX_ARTIFACTS {
                     self.list.remove(0);
                 }
@@ -215,6 +325,28 @@ fn links_in(text: &str) -> Vec<String> {
 /// What a menu row says of an artifact: its title, else the last part of its address.
 pub fn label(found: &Found) -> String {
     found.title.clone().unwrap_or_else(|| found.url.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned())
+}
+
+/// Whether `found` and `new` are one artifact: the same address, the same slug, or one's `code/artifact/<slug>` address.
+fn same(found: &Found, new: &Found) -> bool {
+    let base = |url: &str| url.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_owned();
+    let code_slug = |url: &str| base(url).strip_prefix("https://claude.ai/code/artifact/").map(str::to_owned);
+    !new.url.is_empty() && base(&found.url) == base(&new.url)
+        || new.slug.is_some() && (found.slug == new.slug || code_slug(&found.url) == new.slug)
+        || found.slug.is_some() && code_slug(&new.url) == found.slug
+}
+
+/// What a menu row says under an artifact's title, as Claude's app does: its kind and how long ago this chat last published
+/// it at `now` (ms), "Design · 21m", its age in one unit as the app's agent list writes one. None when neither is known.
+pub fn info(found: &Found, now: u64) -> Option<String> {
+    let age = found.published.map(|at| match now.saturating_sub(at) / 60_000 {
+        0 => "just now".to_owned(),
+        minutes @ 1..60 => format!("{minutes}m"),
+        minutes @ 60..1440 => format!("{}h", minutes / 60),
+        minutes => format!("{}d", minutes / 1440),
+    });
+    let parts: Vec<String> = found.kind.iter().cloned().chain(age).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 #[cfg(test)]
@@ -322,14 +454,93 @@ mod found_tests {
     #[test]
     fn artifacts_come_from_results_and_replies_once_each_newest_first() {
         let mut found = Artifacts::default();
-        found.called("Artifact", "t1", &json!({ "title": "Q3 deck", "file_path": "/tmp/deck.html" }), 1);
-        found.answered("Artifact", "t1", "Published: https://claude.ai/artifact/AAA111", 2);
+        found.called("Artifact", "t1", &json!({ "title": "Q3 deck", "file_path": "/tmp/deck.html" }), 1, None);
+        found.answered("Artifact", "t1", "Published: https://claude.ai/artifact/AAA111", 2, None);
         found.said("See [the notes](https://claude.ai/code/artifact/notes-BBB222), and https://claude.ai/artifact/AAA111.", 3);
         found.said("An old chat: https://claude.ai/chat/xyz and https://example.com/artifact/CCC", 4);
-        found.answered("Bash", "t2", "https://claude.ai/artifact/ZZZ", 5);
+        found.answered("Bash", "t2", "https://claude.ai/artifact/ZZZ", 5, None);
         let list: Vec<_> = found.newest_first().map(|found| (found.url.as_str(), label(found))).collect();
         assert_eq!(list, [("https://claude.ai/code/artifact/notes-BBB222", "notes-BBB222".to_owned()), ("https://claude.ai/artifact/AAA111", "Q3 deck".to_owned())]);
         assert_eq!(found.len(), 2);
+    }
+
+    /// A guide result and a create_from_type call and result, as the claude-artifacts server answered them on 2026-12-08.
+    fn created(found: &mut Artifacts) {
+        found.answered("mcp__claude-artifacts__guide", "g1", "Start from this account's Design type. Call create_from_type with slug \"bcd2878f-a88d\" and a title.", 0, None);
+        found.called("mcp__claude-artifacts__create_from_type", "c1", &json!({ "slug": "bcd2878f-a88d", "title": "Q3 deck" }), 1, Some(1_000));
+        let result = json!({ "slug": "6777c075-1d82", "title": "Q3 deck", "type": { "slug": "bcd2878f-a88d" }, "url": "https://claude.ai/artifact/Dn3dJFPh", "version": "1-a" });
+        found.answered("mcp__claude-artifacts__create_from_type", "c1", &format!("<artifact-content-authored-by-others/>\n{result}"), 2, Some(2_000));
+    }
+
+    #[test]
+    fn an_artifact_server_s_artifact_has_its_title_and_its_type_as_its_kind() {
+        let mut found = Artifacts::default();
+        created(&mut found);
+        let list: Vec<_> = found.newest_first().collect();
+        assert_eq!(list.len(), 1);
+        assert_eq!((label(list[0]), list[0].url.as_str()), ("Q3 deck".to_owned(), "https://claude.ai/artifact/Dn3dJFPh"));
+        assert_eq!(info(list[0], 2_000 + 21 * 60_000).as_deref(), Some("Design · 21m"));
+    }
+
+    #[test]
+    fn a_later_publish_without_a_title_keeps_it_and_moves_its_time() {
+        let mut found = Artifacts::default();
+        created(&mut found);
+        found.called("mcp__claude-artifacts__publish_files", "p1", &json!({ "slug": "6777c075-1d82", "files": [{ "as": "project/canvas.json" }] }), 3, None);
+        found.answered("mcp__claude-artifacts__publish_files", "p1", r#"{"slug":"6777c075-1d82","url":"https://claude.ai/artifact/Dn3dJFPh","version":"2-b"}"#, 4, Some(60_000));
+        let only: Vec<_> = found.newest_first().collect();
+        assert_eq!(only.len(), 1);
+        assert_eq!(label(only[0]), "Q3 deck");
+        assert_eq!(info(only[0], 60_000).as_deref(), Some("Design · just now"));
+    }
+
+    #[test]
+    fn a_publish_with_a_new_title_renames_it() {
+        let mut found = Artifacts::default();
+        created(&mut found);
+        found.called("mcp__plugin_x_artifacts__publish_version", "p1", &json!({ "slug": "6777c075-1d82", "title": "Q4 deck", "content": "<!DOCTYPE html>" }), 3, None);
+        found.answered("mcp__plugin_x_artifacts__publish_version", "p1", r#"{"slug":"6777c075-1d82","url":"https://claude.ai/artifact/Dn3dJFPh"}"#, 4, None);
+        assert_eq!(found.newest_first().map(label).collect::<Vec<_>>(), ["Q4 deck"]);
+    }
+
+    #[test]
+    fn the_code_address_of_an_artifact_is_the_same_artifact() {
+        let mut found = Artifacts::default();
+        created(&mut found);
+        found.said("Here it is: https://claude.ai/code/artifact/6777c075-1d82", 5);
+        assert_eq!(found.len(), 1);
+        // And the other way round: a link first, the server's result after.
+        let mut found = Artifacts::default();
+        found.said("https://claude.ai/code/artifact/6777c075-1d82", 0);
+        created(&mut found);
+        assert_eq!(found.newest_first().map(label).collect::<Vec<_>>(), ["Q3 deck"]);
+    }
+
+    #[test]
+    fn a_page_is_a_page_and_a_link_alone_says_nothing() {
+        let mut found = Artifacts::default();
+        found.called("Artifact", "a1", &json!({ "file_path": "/tmp/notes.html" }), 0, Some(0));
+        found.answered("Artifact", "a1", "Published /tmp/notes.html at https://claude.ai/artifact/AAA (Version 1)", 1, Some(3_600_000));
+        found.called("mcp__claude-artifacts__publish_files", "p1", &json!({ "files": [{ "as": "index.html" }] }), 2, None);
+        found.answered("mcp__claude-artifacts__publish_files", "p1", r#"{"slug":"s-1","url":"https://claude.ai/artifact/BBB"}"#, 3, Some(0));
+        found.said("https://claude.ai/artifact/CCC", 4);
+        let infos: Vec<_> = found.newest_first().map(|found| info(found, 3_600_000 + 20 * 60_000)).collect();
+        assert_eq!(infos, [None, Some("Page · 1h".to_owned()), Some("Page · 20m".to_owned())]);
+    }
+
+    /// The Artifact tool's delete answers with the address it deleted, as it did on 2026-12-04, and the server's
+    /// delete_artifact names the slug: either takes it off the list instead of adding it.
+    #[test]
+    fn a_deleted_artifact_leaves_the_list() {
+        let mut found = Artifacts::default();
+        created(&mut found);
+        found.said("https://claude.ai/artifact/AAA", 3);
+        found.called("Artifact", "d1", &json!({ "action": "delete", "url": "https://claude.ai/artifact/AAA" }), 4, None);
+        found.answered("Artifact", "d1", "Artifact deleted: https://claude.ai/artifact/AAA. Its link no longer works for anyone.", 5, None);
+        assert_eq!(found.newest_first().map(label).collect::<Vec<_>>(), ["Q3 deck"]);
+        found.called("mcp__claude-artifacts__delete_artifact", "d2", &json!({ "slug": "6777c075-1d82", "artifact_title": "Q3 deck" }), 6, None);
+        found.answered("mcp__claude-artifacts__delete_artifact", "d2", r#"{"deleted":true}"#, 7, None);
+        assert_eq!(found.len(), 0);
     }
 
     #[test]
@@ -343,9 +554,9 @@ mod found_tests {
     fn a_rewind_takes_back_the_artifacts_found_after_it() {
         let mut found = Artifacts::default();
         found.said("https://claude.ai/artifact/KEEP", 1);
-        found.called("Artifact", "t1", &json!({ "title": "Later" }), 4);
+        found.called("Artifact", "t1", &json!({ "title": "Later" }), 4, None);
         // The result comes after other items, but the artifact stands where its call does.
-        found.answered("Artifact", "t1", "https://claude.ai/artifact/LATER", 7);
+        found.answered("Artifact", "t1", "https://claude.ai/artifact/LATER", 7, None);
         found.said("https://claude.ai/artifact/KEEP and https://claude.ai/artifact/GONE", 6);
         found.cut(4);
         let list: Vec<_> = found.newest_first().map(|found| found.url.as_str()).collect();

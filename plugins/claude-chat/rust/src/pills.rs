@@ -52,13 +52,53 @@ fn artifacts(c: &Chat) -> Option<Node> {
         return None;
     }
     let said = label("Artifact", "Artifacts", found.len(), true);
+    // Worked out as the menu is drawn, and not counted on: the page sends no tree to move an age.
+    let now = wings_plugin::host::now() as u64;
     let rows = found.iter().map(|found| {
         let url = found.url.clone();
-        Node::new("Button").key(found.url.as_str()).prop("title", found.url.as_str()).on("onClick", move |_| chat::open_artifact(&url)).text(artifact::label(found))
+        let row = Node::new("Button").key(found.url.as_str()).prop("title", found.url.as_str());
+        let row = match artifact::info(found, now) {
+            Some(info) => row.prop("description", info),
+            None => row,
+        };
+        row.on("onClick", move |_| chat::open_artifact(&url))
+            .child(icon(24, 2.0, kind_icon(found.kind.as_deref())))
+            .text(artifact::label(found))
     });
     let sign_in = Node::new("Button").key("sign-in").prop("title", "Sign in to claude.ai as this chat's account, so its artifacts open signed in").on("onClick", |_| chat::sign_in_to_claude_ai()).text(SIGN_IN_ROW);
     let rows = rows.chain([sign_in]);
     Some(ui::pill([menu(face(&said).child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12)).prop("title", "Open an artifact in a tab beside this chat"), rows, false)]).key("artifacts-pill"))
+}
+
+/// Lucide's `palette`, `file-text` and `sparkles`, as `apps/native/assets/icons` has them (a dot as two half arcs).
+const PALETTE: [&str; 5] = [
+    "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z",
+    "M13 6.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0",
+    "M17 10.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0",
+    "M6 12.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0",
+    "M8 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0",
+];
+const FILE_TEXT: [&str; 5] = [
+    "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z",
+    "M14 2v5a1 1 0 0 0 1 1h5",
+    "M10 9H8",
+    "M16 13H8",
+    "M16 17H8",
+];
+const SPARKLES: [&str; 4] = [
+    "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z",
+    "M20 2v4",
+    "M22 4h-4",
+    "M2 20a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+];
+
+/// The icon before an artifact's title: a palette for a design, a page for a page or a document, sparkles for the rest.
+fn kind_icon(kind: Option<&str>) -> &'static [&'static str] {
+    match kind {
+        Some("Design") => &PALETTE,
+        Some("Page" | "Document") => &FILE_TEXT,
+        _ => &SPARKLES,
+    }
 }
 
 #[cfg(test)]
@@ -104,6 +144,17 @@ mod tests {
             let one = shown(c);
             assert!(one.contains(SIGN_IN_ROW), "{one}");
             assert!(one.find("AAA") < one.find(SIGN_IN_ROW), "{one}");
+        });
+    }
+
+    #[test]
+    fn an_artifact_row_says_its_kind_under_its_title_with_its_kind_s_icon() {
+        chat::with(|c| {
+            c.session.artifacts.called("Artifact", "a1", &json!({ "title": "Q3 deck", "file_path": "/tmp/deck.html" }), 0, Some(1_000));
+            c.session.artifacts.answered("Artifact", "a1", "Published https://claude.ai/artifact/AAA", 1, Some(1_000));
+            let menu = shown(c);
+            assert!(menu.contains(r#""description":"Page · "#), "{menu}");
+            assert!(menu.contains(FILE_TEXT[0]), "{menu}");
         });
     }
 }

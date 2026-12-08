@@ -405,6 +405,25 @@ esac"##,
         output("ar1", "Published https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", false),
         text("The deck is up. The numbers behind it are in [the notes](https://claude.ai/code/artifact/q3-notes-2fT9xLm), and the deck again: https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu."),
     ]);
+    // Three artifacts, one the Artifact tool published and a design and a page the claude-artifacts server made, each with
+    // its kind and how long ago it was published under its title.
+    let stamped = |mut line: serde_json::Value, ago: u64| {
+        line["timestamp"] = json!(iso(ago));
+        line
+    };
+    let artifact_list = opened(vec![
+        init.clone(),
+        user("Make the Q3 deck, a design for the tab switcher and a page of release notes."),
+        stamped(tool("al1", "Artifact", json!({ "title": "Q3 review deck", "file_path": "/work/shop/deck.html" })), 3 * 3_600_000),
+        stamped(output("al1", "Published /work/shop/deck.html at https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu (Version 1)", false), 3 * 3_600_000),
+        stamped(tool("al2", "mcp__claude-artifacts__guide", json!({ "intent": "design" })), 22 * 60_000),
+        stamped(output("al2", "Start from this account's Design type. Call create_from_type with slug \"bcd2878f-a88d\" and a title.", false), 22 * 60_000),
+        stamped(tool("al3", "mcp__claude-artifacts__create_from_type", json!({ "slug": "bcd2878f-a88d", "title": "Tab switcher: five options" })), 21 * 60_000),
+        stamped(output("al3", r#"{"slug":"6777c075-1d82","title":"Tab switcher: five options","type":{"slug":"bcd2878f-a88d"},"url":"https://claude.ai/artifact/Dn3dJFPhkicDRttifkkqaW"}"#, false), 21 * 60_000),
+        stamped(tool("al4", "mcp__claude-artifacts__publish_version", json!({ "title": "Release notes 0.3", "content": "<!DOCTYPE html>" })), 4 * 60_000),
+        stamped(output("al4", r#"{"slug":"33358395-86d9","url":"https://claude.ai/artifact/7KmHmparH1ZbtC4kCEeRiM","version":"1-a"}"#, false), 4 * 60_000),
+        text("All three are up."),
+    ]);
     let mut two_plans = pills.clone();
     two_plans.splice(5..5, [
         tool("pl2", "ExitPlanMode", json!({ "plan": "## Q4 forecast\n\n1. Model the pipeline" })),
@@ -1852,6 +1871,7 @@ esac"##,
         // Pointing at the Artifacts pill lights the whole pill, not a box inside it.
         ("artifact-pills-hover", pills.clone(), None, Some("hover:130,627"), "Artifacts · 2"),
         ("artifact-pills-menu", pills, None, Some("menu:Artifacts · 2"), "Q3 review deck"),
+        ("artifact-list-menu", artifact_list, None, Some("menu:Artifacts · 3"), "Tab switcher: five options"),
         ("plan-pills-menu", two_plans, None, Some("menu:Plans · 2"), "Q4 forecast"),
         ("mention", opened(vec![init.clone()]), None, Some("type:fix the rounding in @che"), "checkout.test.ts"),
         // Folders come in the same menu, ending in a slash; a line range after a picked file is part of its mention and hides the menu.

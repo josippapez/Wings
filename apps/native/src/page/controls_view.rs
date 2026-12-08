@@ -1046,7 +1046,8 @@ impl PageView {
             // About as tall as `ui::menu_item_text`'s 28pt rows and the box's padding: a menu with no room under its
             // button is tried over it first and rises into place, as a chat's Remote Control menu at the foot of the
             // window covered its own button. The popup checks the side against its measured height.
-            let tall = px(menu.items.len() as f32 * 28.0 + 10.0);
+            let described = menu.items.iter().filter(|node| matches!(node, Node::Button(item) if item.description.is_some())).count();
+            let tall = px(menu.items.len() as f32 * 28.0 + described as f32 * 16.0 + 10.0);
             let upward = window_height - bounds.bottom() - px(12.0) < tall && bounds.top() > window_height - bounds.bottom();
             // One item with an icon gives every item a slot for it, so the labels line up.
             let has_icons = menu.items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
@@ -1066,7 +1067,10 @@ impl PageView {
                 let destructive = item.variant == tree::Variant::Destructive;
                 let item_id = ElementId::NamedInteger(format!("page-menu-{id}-item").into(), at as u64);
                 let row = ui::menu_highlight(
-                    if has_icons {
+                    if let Some(description) = item.description.clone() {
+                        let glyph = has_icons.then(|| menu_glyph(item, &label, destructive));
+                        ui::menu_item_described(item_id, glyph, label.clone(), description, destructive, item.disabled)
+                    } else if has_icons {
                         ui::menu_item_with(item_id, menu_glyph(item, &label, destructive), label.clone(), destructive, item.disabled)
                     } else {
                         ui::menu_item_text(item_id, label, destructive, item.disabled)
