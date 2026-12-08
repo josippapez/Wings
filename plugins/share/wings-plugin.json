@@ -1,13 +1,12 @@
 {
   "id": "share",
   "name": "Share",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "minWingsVersion": "0.2.57",
   "icon": "icon.svg",
   "description": "Puts an app that runs on your computer at a public https link with OpenTunnel: type a port in the Public links page, or let Claude do it with share_port, list_shares and stop_share. You allow each port Claude asks for in Wings first, a badge on the pane of a shared program has Open, Copy link and Stop, and a link comes down when its port closes. Anyone who has a link can open the app. Needs OpenTunnel (brew install anomalyco/tap/opentunnel).",
   "api": 1,
   "main": "dist/native/main.wasm",
-  "mcpInstructions": "Share (share__*): share_port puts a program that runs on a local port at a public https link (OpenTunnel); list_shares shows the links; stop_share ends one by name or port. Use share_port when the user says \"share this app\", \"send me a link\", \"open it on my phone\" or \"show the running app to someone\". The user must allow each port in Wings first. Anyone with the link can open the app. Stop it when they are done.",
   "permissions": {
     "exec": [
       "opentunnel route add [--name]",
@@ -24,6 +23,7 @@
     "notify": true
   },
   "contributes": {
+    "mcpInstructions": "Share: to put an app on a local port at a public https link (OpenTunnel), run `wings share share_port port=<port>` in Bash, adding `name=<name>` for a readable link. `wings share list_shares` lists links; `wings share stop_share port=<port>` (or `name=`) ends one. Use it when the user says \"share this app\", \"send me a link\" or \"open it on my phone\". The user allows each port in Wings first. Anyone with the link can open the app, so stop it when they are done.",
     "ui": [
       "badges"
     ],
@@ -42,6 +42,7 @@
     "mcpTools": [
       {
         "name": "share_port",
+        "cliOnly": true,
         "description": "Puts the app that listens on localhost:<port> at a public https link with OpenTunnel and answers with the link, host, port and name. Only this computer's own port is shared, never another host. The user has to allow each port in a dialog in Wings first: the call waits up to 100 seconds for their answer and shares nothing when they deny or don't answer. Sharing the same port again gives the same link. Anyone who has the link can open the app, including endpoints meant only for localhost, and a Vite dev server shows \"Blocked request\" until the link's host is in its server.allowedHosts. The link comes down when the port closes, or with stop_share. The first link ever made creates the tunnel, which can take a few minutes: if the call fails with a timeout, call it again. Fails with how to install OpenTunnel when it isn't installed.",
         "inputSchema": {
           "type": "object",
@@ -67,6 +68,7 @@
       },
       {
         "name": "list_shares",
+        "cliOnly": true,
         "description": "Lists every link OpenTunnel has: its name, public url, target, the local port it points at, and whether Wings made it. Read-only.",
         "inputSchema": {
           "type": "object",
@@ -76,6 +78,7 @@
       },
       {
         "name": "stop_share",
+        "cliOnly": true,
         "description": "Ends a link, so the app is no longer public. Give its name, or the port it points at, which ends every link to that port. Needs no answer from the user.",
         "inputSchema": {
           "type": "object",
