@@ -43,7 +43,7 @@ pub enum Pane {
     /// A stack of cards, one per thing that is going on (a blocked call, the checklist, the helpers, the changes), each opening
     /// its own pane (`live_stack.rs`).
     Live,
-    /// What Claude changed in this session: every file's diff stacked, each folding under its header, and Undo all.
+    /// What Claude changed and hasn't committed: every file's diff stacked, each folding under its header.
     Changes,
     /// Claude's checklist.
     Tasks,
@@ -90,6 +90,8 @@ pub(crate) const SHIELD: [&str; 3] = ["M12 3l7 3v5c0 4.5-3 8-7 10c-4-2-7-5.5-7-1
 pub(crate) const TASKS: [&str; 2] = ["M21.801 10A10 10 0 1 1 17 3.335", "m9 11 3 3L22 4"];
 /// Lucide's `activity`, on the Live button.
 pub(crate) const ACTIVITY: [&str; 1] = ["M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"];
+/// Lucide's `columns-2`, on the Side by side switch.
+const COLUMNS: [&str; 2] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M12 3v18"];
 const MAXIMIZE: [&str; 4] = ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"];
 pub(crate) const UNDO: [&str; 2] = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"];
 
@@ -162,7 +164,7 @@ pub fn replaces_chat(c: &Chat) -> bool {
 /// A header button: opens `pane`, or shuts it when it is the one open. Only one pane is ever open.
 pub fn toggle(pane: Pane) {
     if pane == Pane::Changes {
-        chat::check_edited_files();
+        refresh_changes();
     }
     chat::with(|c| {
         let shut = c.pane == Some(pane);
@@ -170,6 +172,13 @@ pub fn toggle(pane: Pane) {
         c.pane = if shut { None } else { Some(pane) };
         c.usage_open = false;
     });
+}
+
+/// What opening Changes asks first: which of the files Claude changed are still on disk, and which git shows uncommitted.
+fn refresh_changes() {
+    chat::check_edited_files();
+    let (run, cwd) = chat::with(|c| (c.run, c.cwd.clone()));
+    chat::load_git(run, cwd);
 }
 
 /// A hand opened or shut a pane: Live no longer goes by itself, and one shut while things run stays shut until they stop.
@@ -183,7 +192,7 @@ fn left(c: &mut Chat, pane: Pane, shut: bool) {
 /// Opens `pane`, also when another one is open: a Live card's header.
 pub fn show(pane: Pane) {
     if pane == Pane::Changes {
-        chat::check_edited_files();
+        refresh_changes();
     }
     chat::with(|c| {
         c.live_came = false;
@@ -244,7 +253,7 @@ pub fn set_narrow(narrow: bool) {
 /// Opens the Changes pane, on `file` (as it is under the folder) when it is one of the changed files, which then starts open
 /// even among many folded ones: the changes card's Review button and its file rows.
 pub fn open_changes(file: Option<&str>) {
-    chat::check_edited_files();
+    refresh_changes();
     chat::with(|c| {
         if let Some(file) = file
             && let Some((turn, _)) = chat::changes(c)
@@ -342,10 +351,10 @@ fn pane_button(c: &Chat, pane: Pane, key: &str, label: &str, title: &str, face: 
         .key(key)
 }
 
-/// The pane, as the dock draws it: its header, what it holds and, for Changes, its footer. None when no pane is open.
+/// The pane, as the dock draws it: its header, with Changes' counts and switches, and what it holds. None when no pane is open.
 pub fn panel(c: &Chat) -> Option<Node> {
     let pane = open(c)?;
-    let (title, subtitle, body, footer) = match pane {
+    let (title, subtitle, body, tools) = match pane {
         Pane::Live => ("Live".to_owned(), crate::live_stack::subtitle(c), crate::live_stack::body(c), None),
         Pane::Changes => changes_body(c),
         Pane::Tasks => tasks_body(c),
@@ -392,6 +401,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .key("pane-head")
         .maybe(lead)
         .children(heading)
+        .maybe(tools)
         .maybe(open_tab)
         .maybe(widen_button)
         .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close"));
@@ -403,18 +413,17 @@ pub fn panel(c: &Chat) -> Option<Node> {
     // taller than the window shrinks to it and scrolls: a bar that doesn't never shrinks, and the Changes pane ran past the foot.
     // Claude's browser fills all the room under its head, so its card fills the bar instead of shrinking to what it holds (Wings
     // 0.2.184 or later).
-    let inside = stack().prop("gap", "m").prop("fill", fills).child(head).child(body).maybe(footer);
+    let inside = stack().prop("gap", "m").prop("fill", fills).child(head).child(body);
     let card = if fills { card().prop("variant", "raised").prop("fill", true) } else { card().prop("variant", "raised").prop("scroll", true) }.child(inside);
     Some(Node::new("Bar").prop("edge", "none").prop("fill", true).key("pane").child(card))
 }
 
-/// What each pane holds: its title, its muted subtitle, its body and its footer.
+/// What each pane holds: its title, its muted subtitle, its body and what more its head has.
 type Parts = (String, String, Vec<Node>, Option<Node>);
 
 fn changes_body(c: &Chat) -> Parts {
-    let subtitle = "from Claude's last reply".to_owned();
     let Some((turn, _)) = chat::changes(c) else {
-        return ("Changes".to_owned(), subtitle, Vec::new(), None);
+        return ("Changes".to_owned(), String::new(), Vec::new(), None);
     };
     // Every file's diff is stacked, so you scroll through them all. Each file folds under its header: a few files start open,
     // many start folded but for the first ones and the file the pane was opened on (`open_changes`).
@@ -457,7 +466,7 @@ fn changes_body(c: &Chat) -> Parts {
             .key(format!("pane-head-{}", file.path));
         let mut section = stack().prop("gap", "xs").key(format!("pane-file-{}", file.path)).child(head);
         if open {
-            let hunks = c.session.edits.file_patch(&file.path, &c.cwd).map(|patch| diff_preview::parse_patch(&patch)).unwrap_or_default();
+            let hunks = chat::file_patch(c, &file.path).map(|patch| diff_preview::parse_patch(&patch)).unwrap_or_default();
             let total: usize = hunks.iter().map(Vec::len).sum();
             if hunks.is_empty() {
                 section = section.child(muted("Claude's later edits put this file back as it was, so nothing is left to show.").prop("size", "small"));
@@ -466,7 +475,7 @@ fn changes_body(c: &Chat) -> Parts {
             } else {
                 let (kept, hidden) = cap_lines(hunks, left);
                 left -= total - hidden;
-                section = section.child(diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &kept, Look { split: c.diff_split, toggle: false }));
+                section = section.child(diff_view::full(&format!("pane-diff-{}", file.path), code_view::language_of_path(&file.path), &kept, Look { split: c.diff_split, toggle: false }, c.wrap_code));
                 if hidden > 0 {
                     section = section.child(muted(format!("{} more, open in the diff viewer", plural(hidden, "line"))).prop("size", "small"));
                 }
@@ -474,31 +483,16 @@ fn changes_body(c: &Chat) -> Parts {
         }
         body.push(section);
     }
-    // Undo all puts back every file the session changed, with the dialog Undo on the changes card asks first with.
-    let first = c.session.edits.first_at().and_then(|first| c.session.prompts.iter().rev().find(|prompt| prompt.at < first));
-    let undone = first.is_some_and(|prompt| c.session.edits.is_undone(&prompt.uuid));
-    let undo = match (first, undone) {
-        (_, true) => Some(muted("Undone").prop("size", "small").key("pane-undone")),
-        (Some(prompt), false) => {
-            let (uuid, from) = (prompt.uuid.clone(), prompt.at);
-            let waits = crate::fork_view::busy(c).is_some();
-            let face = row().prop("gap", "xs").prop("align", "center").child(icon(24, 2.0, &UNDO).prop("size", 14)).child(text("Undo all"));
-            Some(button("", "ghost", false, move || chat::with(|c| c.session.edits.ask_undo_all(&uuid, from))).prop("size", "sm").prop("label", "Undo all").prop("disabled", waits).child(face).key("pane-undo"))
-        }
-        (None, false) => None,
-    };
-    // The pane follows the Diff layout setting, with one switch for all its files rather than one above each.
+    // The pane follows the Diff layout and Long lines settings, with one switch each for all its files, as the diff viewer has.
     let split = c.diff_split;
-    let name = if split { "One column" } else { "Side by side" };
-    let layout = button(name, "ghost", false, move || drop(crate::prefs::diff_split().set(!split))).prop("size", "sm").prop("label", name).key("pane-layout");
-    let footer = row()
-            .prop("gap", "s")
-            .prop("align", "center")
-            .key("pane-foot")
-            .child(row().prop("gap", "s").prop("align", "baseline").prop("grow", true).child(muted(format!("{} ·", plural(turn.files.len(), "file"))).prop("size", "small")).child(edits_view::counts(turn.added, turn.removed)))
-            .child(layout)
-            .maybe(undo);
-    ("Changes".to_owned(), subtitle, body, Some(footer))
+    let layout = button("", if split { "secondary" } else { "ghost" }, false, move || drop(crate::prefs::diff_split().set(!split)))
+        .prop("size", "icon-sm")
+        .prop("label", "Side by side")
+        .prop("title", "Side by side")
+        .child(icon(24, 2.0, &COLUMNS).prop("size", 14))
+        .key("pane-layout");
+    let tools = row().prop("gap", "xs").prop("align", "center").child(edits_view::counts(turn.added, turn.removed)).child(layout).child(crate::status_view::wrap_button("pane", c));
+    ("Changes".to_owned(), format!("{} changed", plural(turn.files.len(), "file")), body, Some(tools))
 }
 
 fn tasks_body(c: &Chat) -> Parts {

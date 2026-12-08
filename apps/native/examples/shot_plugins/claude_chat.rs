@@ -1517,7 +1517,7 @@ esac"##,
     ]);
     // One turn with a finished call of each kind the chat draws as a row, in a made-up cart fix: its calls are one run, opened by
     // the scene. A call and its result carry their own times, so each row says how long it took.
-    let (tool_rows, live_tools, live_railed) = {
+    let (tool_rows, live_tools, live_railed, live_long_command) = {
         let stamp = |ms: u64| format!("2026-11-25T06:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
         // A call and its result, `took` ms apart.
         let call = |id: &str, name: &str, input: serde_json::Value, took: u64, said: &str, failed: bool| {
@@ -1570,7 +1570,14 @@ esac"##,
         // The same, after an earlier turn: two prompts, so the prompt rail is there beside the Live pane.
         let mut railed = vec![init.clone(), user("Why do the checkout totals differ from the invoice?"), text("Each line is rounded before the discount comes off."), json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02 })];
         railed.extend(live.iter().skip(1).cloned());
-        (opened(lines), opened(live), opened(railed))
+        // A command with a long line that has run for minutes: its spinner and clock stay at the card's right edge.
+        let long_command = vec![
+            init.clone(),
+            user("Run the whole check before the release."),
+            running("lc1", "Bash", json!({ "command": "sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support --lib page::cutoff_tests -- --nocapture --test-threads 1" }), 312),
+            json!({ "type": "system", "subtype": "status", "status": "requesting" }),
+        ];
+        (opened(lines), opened(live), opened(railed), opened(long_command))
     };
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
@@ -1633,7 +1640,7 @@ esac"##,
             json!({ "type": "system", "subtype": "task_progress", "task_id": "w1a", "tool_use_id": "w1", "description": "Check the rounding", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading how the cart rounds a discount", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }),
         ]), None, None, "Reading how the cart rounds a discount"),
         // The Changes pane counts and shows only what Claude changed in this session's folder, not the note it wrote elsewhere.
-        ("session-changes", edited_elsewhere, None, Some("press:Changes"), "Undo all"),
+        ("session-changes", edited_elsewhere, None, Some("press:Changes"), "changed"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("row:Ran 1 command"), "Odgovor"),
@@ -1679,12 +1686,12 @@ esac"##,
         ("pane-session", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Tasks;press:Close"), "Review"),
-        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "Undo all"),
-        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower;wait:800;dragedge:1176,160"), "Undo all"),
+        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "changed"),
+        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower;wait:800;dragedge:1176,160"), "changed"),
         ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
-        ("pane-changes-narrow", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower"), "Undo all"),
-        ("pane-changes-split", panes_session.clone(), None, Some("press:Changes;wait:500;ensure:Side by side"), "One column"),
-        ("pane-changes-many", edited_many, None, Some("press:Changes"), "Undo all"),
+        ("pane-changes-narrow", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower"), "changed"),
+        ("pane-changes-split", panes_session.clone(), None, Some("press:Changes"), "changed"),
+        ("pane-changes-many", edited_many, None, Some("press:Changes"), "changed"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
@@ -1693,6 +1700,8 @@ esac"##,
         ("tool-rows-top", tool_rows, None, Some("row:Ran 7 commands;row:Used 2 tools;scroll:up"), "Searched"),
         // The Live pane with a running test run, a running search and a running helper, and a read that ended.
         ("live-tools", live_tools, None, Some("ensure:Live"), "Find every place"),
+        // A running command with a long line: the line is cut short and the spinner and the minutes stay in the card.
+        ("live-long-command", live_long_command, None, Some("ensure:Live"), "prints no output"),
         // The prompt rail stays beside the conversation while the Live pane is open, where the column's left has room.
         ("live-rail", live_railed, None, None, "Find every place"),
         // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
@@ -2053,9 +2062,18 @@ esac"##,
     // so the @ list doesn't offer the fixture's.
     std::fs::write(root.join(".git/info/exclude"), "/*\n!/src\n!/api\n!/README.md\n").unwrap();
     std::fs::write(root.join("src/checkout.ts"), "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n").unwrap();
+    std::fs::write(root.join("src/cart.ts"), "export function cartTotal(items) {\n  const total = sum(items);\n  return total;\n}\n").unwrap();
     git(&["add", "src", "api", "README.md"]);
     git(&["commit", "-q", "-m", "Start"]);
     std::fs::write(root.join("src/checkout.ts"), "export const a = 1;\nexport const c = 30;\nexport const d = 4;\nexport const e = 5;\n").unwrap();
+    // The scenes' edits, not committed, which the Changes pane shows only then.
+    std::fs::write(root.join("src/cart.ts"), "export function cartTotal(items) {\n  const total = sum(items);\n  return applyDiscount(total);\n}\n").unwrap();
+    std::fs::write(root.join("src/discount.ts"), "export function applyDiscount(total) {\n  return total * 0.9;\n}").unwrap();
+    for name in ["checkout.ts", "orders.ts", "tax.ts", "shipping.ts", "stock.ts"] {
+        if !root.join("src").join(name).exists() {
+            std::fs::write(root.join("src").join(name), "export const rate = 0;\n").unwrap();
+        }
+    }
 
     let manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/claude-chat/wings-plugin.json")).unwrap();
     let project = root.canonicalize().unwrap().display().to_string();
@@ -2202,7 +2220,7 @@ esac"##,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
-            "ask-edit-split" | "edits-split" => &split,
+            "ask-edit-split" | "edits-split" | "pane-changes-split" => &split,
             _ => &host,
         };
         let fixture = root.join(format!("{name}.jsonl"));

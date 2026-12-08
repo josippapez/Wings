@@ -1840,8 +1840,8 @@ mod panes {
         crate::pane::open_changes(None);
         assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
         let page = chat::with(|c| page_text(c));
-        // Keep only closed the pane, which its close button does: the footer has the counts and no Keep.
-        assert!(page.contains("1 file ·") && !page.contains("Keep"), "the pane has its footer: {page}");
+        // Keep only closed the pane, which its close button does: the head has the counts and no Keep.
+        assert!(page.contains("1 file changed") && !page.contains("Keep"), "the pane's head counts the files: {page}");
     }
 
     #[test]

@@ -82,34 +82,55 @@ pub fn ask_body(ask: &crate::session::Ask, preview: &Preview, look: Look) -> Vec
 /// `hunks` as a card: unchanged lines plain, removed lines in a red band and added ones in a green one, in the file's
 /// language. The first lines show, and a row opens the rest. A choice of one column or two sits above them.
 pub fn view(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look) -> Node {
-    view_in(key, language, hunks, more, look, false)
+    view_in(key, language, hunks, more, look, false, false)
 }
 
-/// `view` with every line shown and no fold, for a pane that is the diff's stage.
-pub fn full(key: &str, language: &str, hunks: &[Vec<Line>], look: Look) -> Node {
-    view_in(key, language, hunks, 0, look, true)
+/// `view` with every line shown and no fold, for a pane that is the diff's stage. Unless `wrap`, a long line stays on one line
+/// and the diff scrolls sideways as one, each side on its own side by side, so its rows stay lined up.
+pub fn full(key: &str, language: &str, hunks: &[Vec<Line>], look: Look, wrap: bool) -> Node {
+    view_in(key, language, hunks, 0, look, true, !wrap)
 }
 
-fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool) -> Node {
+fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool, scroll: bool) -> Node {
     let total: usize = hunks.iter().map(Vec::len).sum();
     let open = all || code_view::is_open(key);
     let shown = if open { total } else { total.min(code_view::FOLD_LINES) };
     let width = diff_preview::number_width(hunks);
     let mut left = shown;
     let mut parts: Vec<Node> = Vec::new();
+    // Side by side with `scroll`: each side's column on its own, so it scrolls as one.
+    let mut columns: (Vec<Node>, Vec<Node>) = (Vec::new(), Vec::new());
+    let columned = scroll && look.split;
     for (h, hunk) in hunks.iter().enumerate() {
         if left == 0 {
             break;
         }
         let take = &hunk[..hunk.len().min(left)];
         left -= take.len();
-        if h > 0 {
-            parts.push(muted("⋯").prop("size", "small").key(format!("gap-{h}")));
+        let gap = || muted("⋯").prop("size", "small").key(format!("gap-{h}"));
+        if h > 0 && columned {
+            columns.0.push(gap());
+            columns.1.push(gap());
+        } else if h > 0 {
+            parts.push(gap());
         }
         for (g, group) in diff_preview::groups(take).iter().enumerate() {
-            parts.push(group_node(group, language, width, look.split, all, &format!("{}-h{h}-g{g}", pair_name(key))).key(format!("h{h}-g{g}")));
+            let pair = format!("{}-h{h}-g{g}", pair_name(key));
+            if columned {
+                let (old, new) = sides(group, language, width, true, &pair);
+                columns.0.push(old.key(format!("h{h}-g{g}")));
+                columns.1.push(new.key(format!("h{h}-g{g}")));
+            } else {
+                parts.push(group_node(group, language, width, look.split, all, &pair).key(format!("h{h}-g{g}")));
+            }
         }
     }
+    let sideways = |parts: Vec<Node>| stack().prop("gap", "none").prop("scroll", true).children(parts);
+    let parts = match (scroll, columned) {
+        (true, true) => vec![two(sideways(columns.0), sideways(columns.1))],
+        (true, false) => vec![sideways(parts)],
+        (false, _) => parts,
+    };
     let fold = (!all && total > code_view::FOLD_LINES).then(|| code_view::toggle_row(key, code_view::label(total - shown, open)));
     let more = (more > 0 && (open || total <= code_view::FOLD_LINES)).then(|| muted(format!("{} more", plural(more, "line"))));
     let switch = look.toggle.then(|| {
@@ -140,20 +161,37 @@ fn band(lines: &[&Line], numbers: Numbers, width: usize, pad: usize, language: &
     }
 }
 
+/// Two columns of the same width, side by side.
+fn two(left: Node, right: Node) -> Node {
+    row().prop("gap", "xs").prop("align", "start").child(stack().prop("grow", true).child(left)).child(stack().prop("grow", true).child(right))
+}
+
+/// A group's old side and new side, each with its own numbers. A side with nothing on it is left empty, so the other side's
+/// band is the only tint; with `blank` it holds as many empty lines as the other, for a column of sides to stay lined up.
+fn sides(group: &Group, language: &str, width: usize, blank: bool, pair: &str) -> (Node, Node) {
+    match group {
+        Group::Same(lines) => (band(lines, Numbers::Old, width, 0, language, None), band(lines, Numbers::New, width, 0, language, None)),
+        Group::Change { old, new } => {
+            let tall = old.len().max(new.len());
+            let side = |lines: &[&Line], numbers, tone| match (lines.is_empty(), blank) {
+                (false, _) => band(lines, numbers, width, tall, language, Some((tone, pair))),
+                (true, true) => band(&[], numbers, width, tall, language, None),
+                (true, false) => stack(),
+            };
+            (side(old, Numbers::Old, "danger"), side(new, Numbers::New, "success"))
+        }
+    }
+}
+
 fn group_node(group: &Group, language: &str, width: usize, split: bool, single: bool, pair: &str) -> Node {
     // One column: a run of unchanged lines, or the removed run and then the added one, each with both numbers.
     let one = |lines: &[&Line], tone: Option<&str>| band(lines, if single { Numbers::Single } else { Numbers::Both }, width, 0, language, tone.map(|tone| (tone, pair)));
-    // Two columns of the same width, side by side.
-    let two = |left: Node, right: Node| row().prop("gap", "xs").prop("align", "start").child(stack().prop("grow", true).child(left)).child(stack().prop("grow", true).child(right));
     match (group, split) {
         (Group::Same(lines), false) => one(lines, None),
-        (Group::Same(lines), true) => two(band(lines, Numbers::Old, width, 0, language, None), band(lines, Numbers::New, width, 0, language, None)),
         (Group::Change { old, new }, false) => stack().prop("gap", "none").maybe((!old.is_empty()).then(|| one(old, Some("danger")))).maybe((!new.is_empty()).then(|| one(new, Some("success")))),
-        (Group::Change { old, new }, true) => {
-            let tall = old.len().max(new.len());
-            // A side with nothing on it is left empty, so the other side's band is the only tint.
-            let side = |lines: &[&Line], numbers, tone| if lines.is_empty() { stack() } else { band(lines, numbers, width, tall, language, Some((tone, pair))) };
-            two(side(old, Numbers::Old, "danger"), side(new, Numbers::New, "success"))
+        (_, true) => {
+            let (old, new) = sides(group, language, width, false, pair);
+            two(old, new)
         }
     }
 }
@@ -259,7 +297,7 @@ mod tests {
         let hunk = vec![line(Kind::Context, Some(9), Some(9), "same"), line(Kind::Removed, Some(10), None, "let a = first(x);"), line(Kind::Added, None, Some(10), "let a = second(x);")];
         for split in [false, true] {
             let mut found = Vec::new();
-            bands(&wings_plugin::ui::tree_json(full(&format!("pane-diff-/{}/a.rs", "folder/".repeat(20)), "rs", std::slice::from_ref(&hunk), Look { split, toggle: false })), &mut found);
+            bands(&wings_plugin::ui::tree_json(full(&format!("pane-diff-/{}/a.rs", "folder/".repeat(20)), "rs", std::slice::from_ref(&hunk), Look { split, toggle: false }, false)), &mut found);
             assert_eq!(found.iter().map(|props| props["tone"].as_str().unwrap()).collect::<Vec<_>>(), ["danger", "success"], "split {split}");
             let pair = found[0]["pair"].as_str().expect("a pair");
             assert!(pair.chars().count() <= 64, "Wings drops a longer pair: {pair}");
@@ -268,6 +306,40 @@ mod tests {
                 let first = props["code"].as_str().unwrap().lines().next().unwrap();
                 let gutter = props["gutter"].as_u64().unwrap() as usize;
                 assert!(first.chars().skip(gutter).collect::<String>().starts_with("let a = "), "{first:?} past {gutter}");
+            }
+        }
+    }
+
+    /// With Wrap off each band scrolled sideways on its own, so a thumb lay over the line under a one-line band and the
+    /// sides' rows went out of line as they scrolled. The diff scrolls as one, each side as one column side by side, and the
+    /// two columns hold as many lines child for child, a side with nothing on it as blank lines.
+    #[test]
+    fn without_wrap_the_diff_scrolls_as_one_and_its_sides_stay_lined_up() {
+        fn find<'a>(node: &'a Value, keep: &dyn Fn(&Value) -> bool, out: &mut Vec<&'a Value>) {
+            if keep(node) {
+                out.push(node);
+            }
+            node["children"].as_array().into_iter().flatten().for_each(|kid| find(kid, keep, out));
+        }
+        fn lines(node: &Value) -> usize {
+            let mut codes = Vec::new();
+            find(node, &|node| node["type"] == "Code", &mut codes);
+            codes.iter().map(|code| code["props"]["code"].as_str().unwrap().split('\n').count()).sum::<usize>().max(1)
+        }
+        let line = |kind, old, new, text: &str| Line { kind, old, new, text: text.into() };
+        let first = vec![line(Kind::Context, Some(1), Some(1), "fn a() {"), line(Kind::Removed, Some(2), None, "    old();"), line(Kind::Added, None, Some(2), "    new();"), line(Kind::Added, None, Some(3), "    more();")];
+        let second = vec![line(Kind::Context, Some(9), Some(10), "}"), line(Kind::Added, None, Some(11), "fn b() {}")];
+        let hunks = [first, second];
+        for (split, wrap) in [(false, false), (true, false), (false, true), (true, true)] {
+            let tree = wings_plugin::ui::tree_json(full("pane-diff-/a.rs", "rs", &hunks, Look { split, toggle: false }, wrap));
+            let mut scrolls = Vec::new();
+            find(&tree, &|node| node["props"]["scroll"] == true, &mut scrolls);
+            assert!(scrolls.iter().all(|node| node["type"] == "Stack"), "no band scrolls on its own, split {split} wrap {wrap}");
+            assert_eq!(scrolls.len(), if wrap { 0 } else if split { 2 } else { 1 }, "split {split} wrap {wrap}");
+            if let [old, new] = scrolls[..] {
+                let (old, new) = (old["children"].as_array().unwrap(), new["children"].as_array().unwrap());
+                assert_eq!(old.len(), new.len());
+                assert_eq!(old.iter().map(lines).collect::<Vec<_>>(), new.iter().map(lines).collect::<Vec<_>>(), "rows line up");
             }
         }
     }

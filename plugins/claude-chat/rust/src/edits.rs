@@ -171,17 +171,6 @@ impl Edits {
         self.list.is_empty()
     }
 
-    /// Where the conversation stood when the session's first edit came: the turn Undo all goes back to the start of.
-    pub fn first_at(&self) -> Option<usize> {
-        self.list.first().map(|edit| edit.at)
-    }
-
-    /// The step before Undo all's dialog: it puts back every file the session changed, as the turn of `uuid`, the message
-    /// before its first edit, and every later turn, would. Nothing opens when the session changed no files.
-    pub fn ask_undo_all(&mut self, uuid: &str, from: usize) {
-        self.ask_undo(uuid, from, usize::MAX);
-    }
-
     /// The turn's changes as a patch, each path as it is under `cwd`.
     pub fn patch(&self, from: usize, to: usize, cwd: &str) -> String {
         render(&self.within(from, to).collect::<Vec<_>>(), cwd, &self.gone)

@@ -207,6 +207,8 @@ pub struct Chat {
     counting: bool,
     count_next: Option<(u32, String)>,
     pub branch: Option<String>,
+    /// Which of the session's edits git shows as not committed yet. None outside a repo and until git answers: then all count.
+    pub uncommitted: Option<crate::uncommitted::Uncommitted>,
     /// The terminals Claude opened with Wings' `open_pane`, as Wings lists them: shown in the side panel.
     pub terminals: Vec<Terminal>,
     /// What the sidebar's Agents was last told of this chat: its state, name and what it does, and whether a card of its
@@ -340,6 +342,7 @@ thread_local! {
         counting: false,
         count_next: None,
         branch: None,
+        uncommitted: None,
         terminals: Vec::new(),
         agent: None,
         told: (None, None),
@@ -476,6 +479,13 @@ pub fn start() {
     prefs::background().on_change(|kind| with(|c| c.backdrop = prefs::backdrop(kind)));
     prefs::background_hint_seen().on_change(|seen| with(|c| c.background_hint = !seen));
     prefs::login_hidden().on_change(|key| with(|c| c.login_hidden = key.clone()));
+    // A commit, checkout or reset in the chat's repo changes which of Claude's edits aren't committed.
+    git::on_change(|_, roots| async move {
+        let (run, cwd) = with(|c| (c.run, c.cwd.clone()));
+        if roots.iter().any(|root| cwd == *root || cwd.starts_with(&format!("{root}/"))) {
+            load_git(run, cwd);
+        }
+    });
     // Which Claude Code this is, and whether a newer one is out, for the header's pill: once now, then hourly in front.
     crate::claude_version::start();
     wings_plugin::poll::while_focused(crate::refs_view::ISSUES_EVERY_MS, false, crate::refs_view::refresh_issues);
@@ -597,7 +607,7 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
         (begin(c), c.cwd.clone())
     });
     load_files(run, cwd.clone());
-    load_git(run, cwd);
+    load_git(run, cwd.clone());
     task::spawn(async move {
         if let Some(id) = &resume {
             if let Ok(entries) = host::transcript_cut(id, &HISTORY_KINDS, HISTORY_ALL, HISTORY_CUT).await {
@@ -610,6 +620,8 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
                         c.session.stop_replayed();
                     }
                 });
+                // Git is asked again about the files the session changed, which it now knows.
+                load_git(run, cwd);
             }
             with(|c| c.session.id = Some(id.clone()));
         }
@@ -695,6 +707,7 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
     c.run += 1;
     composer::forget();
     c.session = Session::default();
+    c.uncommitted = None;
     (c.live_came, c.live_shut, c.live_order) = (false, false, Vec::new());
     c.session.start_mode = prefs::start_mode();
     c.state = State::Starting;
@@ -887,10 +900,13 @@ pub(crate) fn load_git(run: u32, cwd: String) {
         let (mut run, mut cwd) = (run, cwd);
         loop {
             let branch = git::ok(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
+            let paths = with(|c| c.session.edits.files().to_vec());
+            let uncommitted = crate::uncommitted::read(&cwd, &paths).await;
             let next = with(|c| {
                 if c.run == run {
                     // A detached head has no branch to name.
                     c.branch = branch.filter(|name| !name.is_empty() && name != "HEAD");
+                    c.uncommitted = uncommitted;
                 }
                 let next = c.count_next.take();
                 c.counting = next.is_some();
@@ -1996,14 +2012,20 @@ pub fn open_changes() {
     drop(host::emit("open-changes", &Value::Null));
 }
 
-/// What Claude changed in this session, from its own edits and not git's working tree: the files of the chat's folder that git
-/// shows, and how many others it changed elsewhere (outside the folder, or ignored by git). None until it changed a file.
+/// What Claude changed in this session and hasn't committed: the files of the chat's folder that git shows changed against
+/// the last commit, or new, with git's counts, and how many others it changed elsewhere (outside the folder, or ignored by
+/// git). Outside a repo, every file the session changed there. None until it changed a file, and once git shows all the
+/// folder's ones committed.
 pub fn changes(c: &Chat) -> Option<(crate::edits::Turn, usize)> {
     let total = c.session.edits.total();
     if total.files.is_empty() {
         return None;
     }
     let (here, elsewhere): (Vec<_>, Vec<_>) = total.files.into_iter().partition(|file| in_folder(c, &file.path));
+    let here = match &c.uncommitted {
+        Some(git) if !here.is_empty() => Some(git.only(here)).filter(|kept| !kept.is_empty())?,
+        _ => here,
+    };
     let (added, removed) = here.iter().fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed));
     Some((crate::edits::Turn { files: here, added, removed }, elsewhere.len()))
 }
@@ -2015,10 +2037,23 @@ fn in_folder(c: &Chat, path: &str) -> bool {
     inside != path && (c.files.is_empty() || c.files.contains(inside) || c.files.len() >= crate::mentions::MOST_FILES)
 }
 
-/// The side panel's "Review changes": everything Claude changed in this session in the diff viewer, which takes comments.
+/// The patch of `path`, a file `changes` lists: git's against the last commit, else the session's own edits.
+pub fn file_patch(c: &Chat, path: &str) -> Option<String> {
+    c.uncommitted.as_ref().and_then(|git| git.patch(path)).map(str::to_owned).or_else(|| c.session.edits.file_patch(path, &c.cwd))
+}
+
+/// The side panel's "Review changes": what Claude changed and hasn't committed in the diff viewer, which takes comments.
+/// Outside a repo, everything it changed in this session.
 pub fn review_changes() {
     check_edited_files();
-    let (patch, cwd, folder) = with(|c| (c.session.edits.all_patch(&c.cwd), c.cwd.clone(), c.folder.clone()));
+    let (patch, cwd, folder) = with(|c| {
+        let patch = match (&c.uncommitted, changes(c)) {
+            (Some(_), Some((turn, _))) => turn.files.iter().filter_map(|file| file_patch(c, &file.path)).collect(),
+            (Some(_), None) => String::new(),
+            (None, _) => c.session.edits.all_patch(&c.cwd),
+        };
+        (patch, c.cwd.clone(), c.folder.clone())
+    });
     if patch.is_empty() {
         return with(|c| c.session.say(Item::Notice("Claude hasn't changed any files in this session".into())));
     }

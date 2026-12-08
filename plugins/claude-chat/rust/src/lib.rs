@@ -179,6 +179,8 @@ mod titles_view;
 mod titles;
 #[cfg(feature = "chat")]
 mod trust;
+#[cfg(feature = "chat")]
+mod uncommitted;
 mod usage;
 #[cfg(feature = "chat")]
 mod usage_view;

@@ -18,9 +18,9 @@
     "callTools": ["changes changed_files", "pr-tracker pull_request", "pr-tracker failing_checks", "pr-tracker review_comments", "tasks get", "tasks list"],
     "events": ["changes review-comment"],
     "exec": [
-      "git ls-files [--cached --others --exclude-standard -z]",
-      "git diff [--shortstat]",
-      "git rev-parse [--abbrev-ref]",
+      "git ls-files [--cached --others --exclude-standard -z --]",
+      "git diff [--shortstat --numstat -z --relative --no-color --no-ext-diff --no-renames --]",
+      "git rev-parse [--abbrev-ref --show-toplevel]",
       "git for-each-ref [--format]",
       "git switch []",
       "claude plugin list [--available --json]",

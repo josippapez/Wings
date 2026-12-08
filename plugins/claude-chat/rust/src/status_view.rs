@@ -210,7 +210,7 @@ pub fn copy_button(key: &str, label: &str, c: &Chat, on_click: impl Fn() + 'stat
 }
 
 /// The button that wraps the long lines of every reply's code, or has them scroll sideways again.
-fn wrap_button(key: &str, c: &Chat) -> Node {
+pub(crate) fn wrap_button(key: &str, c: &Chat) -> Node {
     let wrap = c.wrap_code;
     let label = if wrap { "Scroll long lines" } else { "Wrap long lines" };
     button("", if wrap { "secondary" } else { "ghost" }, false, move || drop(crate::prefs::wrap_code().set(!wrap)))

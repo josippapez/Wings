@@ -1060,3 +1060,24 @@ fn each_option_of_a_request_card_sends_its_answer_and_closes_the_request() {
     }
     with(|c| (c.session = crate::session::Session::default(), c.drafts.clear()));
 }
+
+/// Once git shows every file Claude changed as committed, the chat has no changes to show: no Changes button, no panel row.
+#[test]
+fn edits_all_committed_leave_no_changes() {
+    host::testing::answer(|method, params| {
+        let args: Vec<&str> = params["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        Ok(match (method, args.first()) {
+            ("exec", Some(&"rev-parse")) => json!({ "code": 0, "stdout": "main\n", "stderr": "" }),
+            // Nothing differs from the last commit, and nothing is new.
+            ("exec", Some(_)) => json!({ "code": 0, "stdout": "", "stderr": "" }),
+            _ => Value::Null,
+        })
+    });
+    let run = running(false);
+    let edit = json!({ "tool_use_result": { "filePath": "/work/shop/src/cart.ts", "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+a"] }] } });
+    with(|c| c.session.edits.heard(&edit, 1));
+    assert!(with(|c| super::changes(c).is_some()), "the session's edit counts until git answers");
+    super::load_git(run, "/work/shop".into());
+    wings_plugin::task::block_on(async {});
+    assert!(with(|c| super::changes(c).is_none()), "committed, so nothing to show");
+}

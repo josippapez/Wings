@@ -2141,7 +2141,7 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
     if let Some(Some(place)) = place {
         head = head.child(inset(small(place.clone()).prop("tone", "muted").prop("truncate", true).prop("title", place)));
     }
-    // What Claude changed in this session, counted from its own edits and not git's working tree.
+    // What Claude changed and hasn't committed: the files it edited that git shows changed, with git's counts.
     if let Some((total, elsewhere)) = chat::changes(c) {
         let (added, removed) = (total.added, total.removed);
         // The files it changed outside the folder, or that git ignores, aren't the folder's changes: they are counted apart.
@@ -2154,7 +2154,7 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
                     .chain([fact(format!("+{added}"), "success"), fact(format!("−{removed}"), "danger")]),
                 chat::review_changes,
             )
-            .prop("title", "Review what Claude changed in this session in the diff viewer"),
+            .prop("title", "Review Claude's uncommitted changes in the diff viewer"),
         );
         // A click shows Wings' Changes sidebar, which lists the folder's whole working tree.
         head = head.child(list_button([small("Open Changes".into()).prop("grow", true).prop("tone", "muted")], chat::open_changes).prop("title", "Open Changes"));
