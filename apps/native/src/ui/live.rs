@@ -296,8 +296,10 @@ fn lay_out(id: WindowId, kind: Kind, window: &mut Window, cx: &mut App) -> (Dura
                 if width > slot.bounds.size.width + px(0.5) {
                     let tenths = (f32::from(width) * 10.0) as i64;
                     let asked = GREW.with_borrow_mut(|grew| grew.insert((id, kind, name.clone()), tenths) != Some(tenths));
+                    // Once this draw is over: GPUI keeps a view notified while the window draws for its next draw but
+                    // doesn't ask for one, so the words stayed cut off until something else drew the window.
                     if asked {
-                        cx.notify(view);
+                        cx.defer(move |cx| cx.notify(view));
                     }
                 }
             }

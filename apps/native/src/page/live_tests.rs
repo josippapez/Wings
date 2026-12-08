@@ -164,6 +164,33 @@ fn a_count_that_grows_wider_draws_its_page_once_for_it() {
     assert_eq!(pages(&window) - before, 1, "the page draws once for the wider count");
 }
 
+/// A running tool call's time at the end of its card's header ("9s" to "10s"), with nothing else in the window moving
+/// (the spinner beside it turns outside GPUI's drawing in the app): the page draws again for the wider count by itself,
+/// in the frames that follow the layer's step, and the slot takes the room. The layer asked for it while it was being
+/// drawn, which GPUI keeps for the window's next draw but doesn't draw for, so the "s" stayed cut off at the card's edge
+/// until something else drew the window.
+#[test]
+fn a_count_that_grows_wider_draws_its_page_without_another_frame() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let text = |id: u64, props: Value, words: &str| json!({ "id": id, "type": "Text", "props": props, "children": [{ "id": id + 100, "type": "#text", "text": words }] });
+    let node = json!({ "id": 5, "type": "Row", "props": { "gap": "s", "align": "center" }, "children": [
+        text(6, json!({ "weight": "medium" }), "Command"),
+        text(7, json!({ "mono": true, "truncate": true }), "sed -i s|  // The row"),
+        { "id": 8, "type": "Stack", "props": { "grow": true } },
+        text(3, json!({ "tone": "muted", "size": "small", "since": now - 9_700 }), "")] });
+    let (app, window) = open_tab(node);
+    let pages = |window: &TestAppWindow<Tab>| window.read(|tab, cx| tab.page.read(cx).renders());
+    let before = pages(&window);
+    // Set up in under 300 ms, so it said "9s"; after this it says "10s". No `window.draw()`: only what GPUI draws by itself.
+    thread::sleep(Duration::from_millis(400));
+    // Two seconds: the layer's step in them is the window's last draw before the next second.
+    for _ in 0..2 {
+        app.advance_clock(Duration::from_secs(1));
+        app.run_until_parked();
+    }
+    assert_eq!(pages(&window) - before, 1, "the page draws once for the wider count, without another frame of the window");
+}
+
 /// A subagent's "Opus 5.5 · 58 tool calls · 35m 40s" beside its "3 blocked", in a side panel too narrow for both on one
 /// line: the page wraps the words, and so does the layer that counts them. It drew them on one line, over the badge.
 #[test]
