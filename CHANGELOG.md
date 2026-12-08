@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.199 · 2026-12-08
+
+- **A terminal moved to full screen shows at once**: moving a terminal from the panel beside a chat to full screen left it blank until the panel finished closing.
+
 ## 0.2.198 · 2026-12-08
 
 - **Terminals stay in the chat**: in the Chat view, picking a terminal from a chat's title menu or tab rail no longer switches to the Terminals view. It opens in the panel beside the chat, next to Claude's browser, with a tab for each. Full screen puts it in the conversation's place under a breadcrumb back to the chat, and a narrow window opens it so. Give back returns it to its own tab.
