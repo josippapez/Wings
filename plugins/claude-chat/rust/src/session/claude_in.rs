@@ -71,6 +71,8 @@ impl Session {
         (self.hearing, self.low) = (true, None);
         self.hear_events(line, events);
         self.hearing = false;
+        // A call's line said again is in the frame of its output, which the same line brings after it.
+        self.retitled.clear();
         // The rows a mod places follow a message by its uuid.
         self.mods.note_message(line, self.items.len());
         #[cfg(test)]
@@ -156,10 +158,17 @@ impl Session {
             self.apply(event);
             #[cfg(any(feature = "chat", test))]
             {
+                use wings_plugin::session_provider::{Event as Said, ItemBody};
                 let spend = self.turn_spend.take();
                 for event in &mut said {
-                    if let wings_plugin::session_provider::Event::TurnDone { spend: spent, .. } = event {
-                        *spent = spend;
+                    match event {
+                        Said::TurnDone { spend: spent, .. } => *spent = spend.clone(),
+                        Said::ItemUpdated(item) => {
+                            if let (ItemBody::Tool { title, .. }, Some((_, said))) = (&mut item.body, self.retitled.iter().find(|(id, _)| *id == item.id)) {
+                                title.clone_from(said);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 // Numbered after what the session told while it read the part.

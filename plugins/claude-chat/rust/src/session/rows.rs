@@ -7,7 +7,7 @@ use super::*;
 #[cfg(any(feature = "chat", test))]
 use crate::conversation::Entry;
 #[cfg(any(feature = "chat", test))]
-use wings_plugin::session_provider::{self as wire, ItemBody, NoticeLevel, TurnStatus};
+use wings_plugin::session_provider::{self as wire, ItemBody, ItemStatus, NoticeLevel, TurnStatus};
 
 /// What kind of row a row is, on both sides: a row is only ever paired with an entry of its kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +80,25 @@ impl Slot {
     fn framed(self) -> bool {
         matches!(self, Self::User | Self::Reply | Self::Pictures | Self::Thought | Self::Report | Self::Tool | Self::Stopped | Self::Worked)
     }
+}
+
+/// The row a call's entry is drawn as, made from the conversation's item alone: its line, what its input holds beyond the
+/// line (`Detail`), its input whole, what it printed and the pictures it gave back. The view's model of a call, which
+/// `check_rows` holds to the session's own row of it.
+#[cfg(any(feature = "chat", test))]
+pub(crate) fn tool_of(item: &wire::Item) -> Option<Tool> {
+    let ItemBody::Tool { name, title, input, output, by_person: false, .. } = &item.body else {
+        return None;
+    };
+    Some(Tool {
+        id: item.id.clone(),
+        name: name.clone(),
+        summary: title.clone(),
+        output: output.clone().map(|said| (said, item.status == ItemStatus::Failed)),
+        detail: detail(name, input),
+        input: input_of(name, input),
+        images: item.pictures.clone(),
+    })
 }
 
 /// Whether the conversation's `entry` says what the session's `item` says.
@@ -281,6 +300,9 @@ impl Session {
                 continue;
             }
             let entry = self.rows.get(&at).and_then(|id| self.conversation.entry(id));
+            if let (Item::Tool(tool), Some(Entry::Item(row))) = (item, entry) {
+                assert_eq!(tool_of(row).as_ref(), Some(tool), "row {at}'s call as the conversation has it after {line}");
+            }
             assert!(entry.is_some_and(|entry| same(item, entry)), "row {at} is {item:?} in the session and {entry:?} in the conversation after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
         }
     }

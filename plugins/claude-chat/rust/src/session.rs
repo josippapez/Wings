@@ -749,6 +749,9 @@ pub struct Session {
     low: Option<usize>,
     /// What the turn ending now spent, for its `turn.done`.
     turn_spend: Option<wings_plugin::session_provider::TurnSpend>,
+    /// The calls whose line the session said again while it read a line (a created task's says when it runs), with what it
+    /// says now, for the frame of the call's output that the line brings.
+    pub(crate) retitled: Vec<(String, String)>,
     /// Every frame the session told its conversation, in order, which the goldens and the parity tests read.
     #[cfg(test)]
     pub(crate) told: Vec<wings_plugin::session_provider::Frame>,

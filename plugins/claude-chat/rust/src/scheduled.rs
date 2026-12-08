@@ -160,6 +160,7 @@ pub fn answered(session: &mut Session, content: &Value, result: &Value, replayed
         })
     {
         tool.summary = truncate(&said, 160);
+        session.retitled.push((id.to_owned(), tool.summary.clone()));
     }
 }
 

@@ -500,6 +500,8 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(session.reported_model.as_deref(), Some("claude-haiku-5-5"));
+        // The tab's session is the subagent's own, read as a chat's: every row it draws is an entry of its conversation.
+        assert!((0..session.items.len()).all(|at| session.entry_id(at).is_some()), "{:?}", session.items);
     }
 
     /// Claude Code 2.1.329 writes a message SendMessage passed on to a subagent that runs as an attachment of its next tool
