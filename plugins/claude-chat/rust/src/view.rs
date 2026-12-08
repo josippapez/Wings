@@ -883,7 +883,7 @@ fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
     .into_iter()
     .flatten()
     .collect();
-    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&first));
+    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first)));
     let rows = if open { stack().prop("gap", "s").children((first..end).filter_map(|at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
     let fold = disclosure(said.join(" · "), rows).prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
     let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
@@ -1083,7 +1083,7 @@ pub(crate) enum RunPart<'a> {
 fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
     let tools: Vec<&Tool> = parts.iter().filter_map(|part| if let RunPart::Call(tool) = part { Some(*tool) } else { None }).collect();
     let tools = tools.as_slice();
-    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&first));
+    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first)));
     let failed = tools.iter().filter(|tool| matches!(tool.output, Some((_, true)))).count();
     let mut said = describe(tools, &c.session);
     if failed > 0 {

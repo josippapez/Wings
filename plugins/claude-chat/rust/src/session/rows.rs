@@ -135,6 +135,16 @@ impl Session {
         self.conversation.item(self.rows.get(&at)?)
     }
 
+    /// The id of the conversation's entry the row at `at` is, when it has one.
+    pub fn entry_id(&self, at: usize) -> Option<&str> {
+        self.rows.get(&at).map(String::as_str)
+    }
+
+    /// The row that is the conversation's entry `id`, when the session has one.
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.rows.iter().find(|(_, of)| *of == id).map(|(at, _)| *at)
+    }
+
     /// Adds `item`, a row of the session's own (an error or a note of the chat's): told to the conversation after the rows
     /// before it, or with the rest of the line being heard.
     pub fn say(&mut self, item: Item) {

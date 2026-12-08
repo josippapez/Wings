@@ -837,14 +837,14 @@ fn detailed_opens_each_kind_its_setting_leaves_on_and_a_click_still_flips_it() {
         c.opens.set(Kind::Steps, false);
         let shut = steps(0, &refs, c).count();
         assert!(shut < neither);
-        c.open_steps.insert(0);
+        c.open_steps.insert(c.step_key(0));
         assert_eq!(steps(0, &refs, c).count(), neither);
         // Compact keeps everything shut whatever the settings say.
         c.detailed = false;
         c.opens = crate::folds::Opens::default();
         c.open_steps.clear();
         assert_eq!(steps(0, &refs, c).count(), shut);
-        c.open_steps.insert(0);
+        c.open_steps.insert(c.step_key(0));
         assert_eq!(steps(0, &refs, c).count(), neither);
     });
 }
@@ -1224,7 +1224,7 @@ fn a_shut_run_shows_its_reads_pictures_under_its_line_when_file_reads_is_on() {
         c.opens.set(Kind::Read, false);
         assert_eq!((count(c, "pone"), count(c, "ptwo")), (0, 0), "shut, File reads off");
         c.opens.set(Kind::Read, true);
-        c.open_steps.insert(0);
+        c.open_steps.insert(c.step_key(0));
         assert_eq!((count(c, "pone"), count(c, "ptwo")), (1, 1), "opened: under each call, not again under the line");
     });
 }
@@ -1639,7 +1639,7 @@ fn a_click_on_the_line_opens_the_notices_as_they_are_drawn_alone() {
     assert!(!tree.to_string().contains("Build 1"), "{tree}");
     let fold = tree[0].clone();
     assert!(handlers.call(fold["props"]["onOpenChange"].as_str().unwrap_or_default(), &serde_json::json!({})), "{tree}");
-    assert!(chat::with(|c| c.open_steps.contains(&0)));
+    assert!(chat::with(|c| c.open_steps.contains(&c.step_key(0))));
     let opened = chat::with(|c| wings_plugin::ui::tree_json(quiet_run(0, 2, c))).to_string();
     for said in ["Command “Build 1” finished", "Command “Build 2” finished", "2 background tasks finished"] {
         assert!(opened.contains(said), "{said} in {opened}");
@@ -2824,7 +2824,7 @@ fn a_run_of_calls_is_a_summary_row_with_a_check_its_duration_and_a_trailing_chev
     assert!(!shown.contains("\"type\":\"Disclosure\""), "no leading chevron of a Disclosure: {shown}");
     let head = find_node(&tree[0], &|n| n["type"] == "ListButton").expect("the row");
     assert!(handlers.call(head["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
-    assert!(chat::with(|c| c.open_steps.contains(&0)), "a click opens it");
+    assert!(chat::with(|c| c.open_steps.contains(&c.step_key(0))), "a click opens it");
     chat::with(|c| c.open_steps.clear());
 }
 
@@ -2984,5 +2984,24 @@ fn a_message_from_elsewhere_names_who_sent_it() {
         assert!(c.session.row(0).is_some() && c.session.row(1).is_some());
         let page = page_text(c);
         assert!(page.contains("From build-bot") && page.contains("Scheduled task"), "{page}");
+    });
+}
+
+/// A group of steps you opened is kept open by its first call's entry, so it stays open when a row goes in before it.
+#[test]
+fn an_open_group_of_steps_stays_open_when_a_row_goes_in_before_it() {
+    let call = |id: &str| serde_json::json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "ls" } }] } });
+    chat::with(|c| {
+        c.session = crate::session::Session::default();
+        c.open_steps.clear();
+        for line in [serde_json::json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": "Look" } }), call("t1"), call("t2")] {
+            c.session.take_in(&line);
+        }
+    });
+    chat::toggle_steps(1);
+    chat::with(|c| {
+        c.session.insert_item(0, crate::session::Item::Notice("Fast mode is off".into()));
+        assert!(c.open_steps.contains(&c.step_key(2)) && !c.open_steps.contains(&c.step_key(1)));
+        c.open_steps.clear();
     });
 }

@@ -3,9 +3,11 @@
 //! does) and remove the bookmark.
 //!
 //! They are kept in the plugin's storage under `bookmarks/<session id>`, so they come back when you resume the session.
-//! A message has no id in the session, so a bookmark keeps its place among the items and the start of the message: when
-//! the item at that place no longer starts so (after a rewind, or a compacted session read back), the first message that
-//! does is the bookmark's. One that finds none stays stored and hidden, since the session may still be loading.
+//! A bookmark keeps the id of the conversation's entry its message is (`Session::entry_id`) and the start of the message.
+//! One stored before messages had ids keeps its place among the items instead, and takes the id of the message found there
+//! the first time it is placed, which is saved. When the id names no message (a subagent's rows have none), or the item no
+//! longer starts so (after a rewind, or a compacted session read back), the first message that does is the bookmark's. One
+//! that finds none stays stored and hidden, since the session may still be loading.
 
 use serde_json::{Value, json};
 use wings_plugin::{
@@ -25,6 +27,8 @@ const BOOKMARK: [&str; 1] = ["m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16
 
 #[derive(Clone, Debug, PartialEq)]
 struct Mark {
+    /// The conversation's entry its message is, once known.
+    id: Option<String>,
     /// The item it was last seen at.
     at: usize,
     /// The start of its message.
@@ -78,27 +82,50 @@ impl Bookmarks {
 
     fn read(stored: &Value) -> Vec<Mark> {
         let marks = stored.as_array().into_iter().flatten();
-        marks.filter_map(|mark| Some(Mark { at: mark["at"].as_u64()? as usize, text: mark["text"].as_str()?.to_owned(), found: false })).collect()
+        marks
+            .filter_map(|mark| {
+                let id = mark["id"].as_str().map(str::to_owned);
+                // One stored by its place alone, before messages had ids.
+                let at = mark["at"].as_u64().map(|at| at as usize);
+                if id.is_none() && at.is_none() {
+                    return None;
+                }
+                Some(Mark { id, at: at.unwrap_or(0), text: mark["text"].as_str()?.to_owned(), found: false })
+            })
+            .collect()
     }
 
     fn json(&self) -> Value {
-        Value::Array(self.marks.iter().map(|mark| json!({ "at": mark.at, "text": mark.text })).collect())
+        let mark = |mark: &Mark| match &mark.id {
+            Some(id) => json!({ "id": id, "text": mark.text }),
+            None => json!({ "at": mark.at, "text": mark.text }),
+        };
+        Value::Array(self.marks.iter().map(mark).collect())
     }
 
-    /// Finds each mark's message: where it was, or else the first message that starts as it did.
-    fn place(&mut self, items: &[Item]) {
+    /// Finds each mark's message: the entry it is, or where it was, or else the first message that starts as it did. A
+    /// mark found with no id yet takes its message's: true then, as what is stored changed.
+    fn place(&mut self, items: &[Item], id_of: impl Fn(usize) -> Option<String>, row_of: impl Fn(&str) -> Option<usize>) -> bool {
+        let mut named = false;
         for mark in &mut self.marks {
-            let there = items.get(mark.at).is_some_and(|item| starts(item, &mark.text));
-            match there.then_some(mark.at).or_else(|| items.iter().position(|item| starts(item, &mark.text))) {
+            let has = |at: usize| items.get(at).is_some_and(|item| starts(item, &mark.text));
+            let by_id = mark.id.as_deref().and_then(&row_of).filter(|at| has(*at));
+            let found = by_id.or_else(|| has(mark.at).then_some(mark.at)).or_else(|| items.iter().position(|item| starts(item, &mark.text)));
+            match found {
                 Some(at) => (mark.at, mark.found) = (at, true),
                 None => mark.found = false,
             }
+            if let (Some(at), None) = (found, &mark.id) {
+                mark.id = id_of(at);
+                named |= mark.id.is_some();
+            }
         }
         self.placed = Some(items.len());
+        named
     }
 
     /// Adds the bookmark on the message at `at`, or takes it off. False for an item that can't be bookmarked.
-    fn toggle(&mut self, items: &[Item], at: usize) -> bool {
+    fn toggle(&mut self, items: &[Item], at: usize, id: Option<String>) -> bool {
         if let Some(mark) = self.marks.iter().position(|mark| mark.found && mark.at == at) {
             self.marks.remove(mark);
             return true;
@@ -106,7 +133,7 @@ impl Bookmarks {
         let Some(text) = items.get(at).and_then(start_of) else {
             return false;
         };
-        self.marks.push(Mark { at, text, found: true });
+        self.marks.push(Mark { id, at, text, found: true });
         true
     }
 }
@@ -119,14 +146,14 @@ fn key_of(session: &str) -> String {
 /// Reads this session's bookmarks when the chat has come to know its session, and places them as the conversation grows.
 /// Called as the page builds, and cheap while nothing changed: two comparisons.
 pub fn refresh(c: &mut Chat) {
-    let (items, id, marks) = (&c.session.items, &c.session.id, &mut c.bookmarks);
-    if marks.session != *id {
-        marks.session = id.clone();
+    let (session, marks) = (&c.session, &mut c.bookmarks);
+    if marks.session != session.id {
+        marks.session = session.id.clone();
         marks.placed = None;
-        marks.marks = id.as_deref().and_then(|id| storage::get(&key_of(id)).ok()).map(|stored| Bookmarks::read(&stored)).unwrap_or_default();
+        marks.marks = session.id.as_deref().and_then(|id| storage::get(&key_of(id)).ok()).map(|stored| Bookmarks::read(&stored)).unwrap_or_default();
     }
-    if !marks.marks.is_empty() && marks.placed != Some(items.len()) {
-        marks.place(items);
+    if !marks.marks.is_empty() && marks.placed != Some(session.items.len()) && marks.place(&session.items, |at| session.entry_id(at).map(str::to_owned), |id| session.row_of(id)) {
+        save(c);
     }
 }
 
@@ -138,8 +165,8 @@ fn save(c: &Chat) {
 
 fn toggle(at: usize) {
     chat::with(|c| {
-        let items = &c.session.items;
-        if c.bookmarks.toggle(items, at) {
+        let id = c.session.entry_id(at).map(str::to_owned);
+        if c.bookmarks.toggle(&c.session.items, at, id) {
             save(c);
         }
     });
@@ -190,6 +217,17 @@ fn row_of(mark: &Mark, items: &[Item]) -> Node {
 mod tests {
     use super::*;
 
+    impl Bookmarks {
+        /// As in a session whose rows have no entries.
+        fn toggle_at(&mut self, items: &[Item], at: usize) -> bool {
+            self.toggle(items, at, None)
+        }
+
+        fn place_at(&mut self, items: &[Item]) {
+            self.place(items, |_| None, |_| None);
+        }
+    }
+
     fn talk() -> Vec<Item> {
         vec![Item::User("Fix the build".into()), Item::Text("Looking at it.\nMore.".into()), Item::Stopped, Item::User("Now the tests".into()), Item::Text("Done".into())]
     }
@@ -198,36 +236,36 @@ mod tests {
     fn only_a_message_with_words_can_be_bookmarked_and_the_same_click_takes_it_off() {
         let items = talk();
         let mut marks = Bookmarks::default();
-        assert!(!marks.toggle(&items, 2), "a stop is no message");
-        assert!(marks.toggle(&items, 1));
+        assert!(!marks.toggle_at(&items, 2), "a stop is no message");
+        assert!(marks.toggle_at(&items, 1));
         assert!(marks.has(1) && !marks.has(0));
         assert_eq!(marks.listed().iter().map(|mark| mark.text.as_str()).collect::<Vec<_>>(), ["Looking at it.\nMore."]);
-        assert!(marks.toggle(&items, 1));
+        assert!(marks.toggle_at(&items, 1));
         assert!(marks.listed().is_empty());
-        assert!(!marks.toggle(&[Item::UserImages("  ".into(), vec!["a".into()])], 0), "words only");
+        assert!(!marks.toggle_at(&[Item::UserImages("  ".into(), vec!["a".into()])], 0), "words only");
     }
 
     #[test]
     fn a_bookmark_comes_back_from_storage_where_its_message_is_even_after_the_items_moved() {
         let mut marks = Bookmarks::default();
-        assert!(marks.toggle(&talk(), 3));
-        assert!(marks.toggle(&talk(), 4));
+        assert!(marks.toggle_at(&talk(), 3));
+        assert!(marks.toggle_at(&talk(), 4));
         // What was stored reads back as it was, not yet found in any conversation.
         let mut back = Bookmarks { marks: Bookmarks::read(&marks.json()), ..Default::default() };
         assert_eq!(back.marks.len(), 2);
         assert!(back.listed().is_empty());
         // The session comes back as it was.
-        back.place(&talk());
+        back.place_at(&talk());
         assert_eq!(back.listed().iter().map(|mark| mark.at).collect::<Vec<_>>(), [3, 4]);
         // Two items went (a rewind, a compaction): the messages are found by their words, at their new places.
         let moved: Vec<Item> = talk().into_iter().skip(2).collect();
-        back.place(&moved);
+        back.place_at(&moved);
         assert_eq!(back.listed().iter().map(|mark| mark.at).collect::<Vec<_>>(), [1, 2]);
         // A message that is gone stays stored, hidden, and shows again when it is back.
-        back.place(&talk()[..3]);
+        back.place_at(&talk()[..3]);
         assert!(back.listed().is_empty());
         assert_eq!(back.marks.len(), 2);
-        back.place(&talk());
+        back.place_at(&talk());
         assert_eq!(back.listed().len(), 2);
         // Stored junk is skipped.
         assert!(Bookmarks::read(&json!([{ "at": "x" }, 4, { "at": 1, "text": "ok" }])).iter().all(|mark| mark.text == "ok"));
@@ -259,9 +297,37 @@ mod tests {
         assert!(chat::with(|c| toggle_button(1, c).is_none() && with_button(1, c, None).is_none()));
     }
 
+    /// A bookmark stored by its place, before messages had ids, takes its message's id when it is first placed, which is then
+    /// what is stored; from then on it is that message, wherever the rows before it moved.
+    #[test]
+    fn a_bookmark_stored_by_its_place_is_saved_by_its_message_id_and_follows_it() {
+        let said = |uuid: &str, text: &str| json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } });
+        let mut session = crate::session::Session::default();
+        for line in [said("u1", "Fix the build"), said("u2", "Fix the build"), said("u3", "Now the tests")] {
+            session.take_in(&line);
+        }
+        let place = |marks: &mut Bookmarks, session: &crate::session::Session| marks.place(&session.items, |at| session.entry_id(at).map(str::to_owned), |id| session.row_of(id));
+        // The second of two messages that start the same, which only its place told apart.
+        let mut marks = Bookmarks { marks: Bookmarks::read(&json!([{ "at": 1, "text": "Fix the build" }])), ..Default::default() };
+        assert!(place(&mut marks, &session), "named: to be saved");
+        assert!(marks.has(1) && !marks.has(0));
+        let stored = marks.json();
+        assert_eq!(stored, json!([{ "id": "u2", "text": "Fix the build" }]));
+        assert!(!place(&mut marks, &session), "nothing new to save");
+        // Read again after a message was put in before them all: the same message, not the first that starts so.
+        session.insert_item(0, Item::User("Fix the build".into()));
+        let mut back = Bookmarks { marks: Bookmarks::read(&stored), ..Default::default() };
+        assert!(!place(&mut back, &session));
+        assert!(back.has(2) && !back.has(0) && !back.has(1));
+        // A stored id no message has falls back to the words, as a subagent's rows have no ids.
+        let mut lost = Bookmarks { marks: Bookmarks::read(&json!([{ "id": "gone", "text": "Now the tests" }])), ..Default::default() };
+        lost.place_at(&session.items);
+        assert!(lost.has(3));
+    }
+
     #[test]
     fn a_bookmarks_line_shows_no_markdown_backticks() {
-        let mark = Mark { at: 1, text: "Now in `src/discount.ts` and `checkout.ts`".into(), found: true };
+        let mark = Mark { id: None, at: 1, text: "Now in `src/discount.ts` and `checkout.ts`".into(), found: true };
         let shown = wings_plugin::ui::tree_json(row_of(&mark, &talk())).to_string();
         assert!(shown.contains("\"text\":\"Now in src/discount.ts and checkout.ts\""), "{shown}");
     }

@@ -130,8 +130,8 @@ fn reveal(c: &mut Chat) {
             first -= 1;
         }
         // A click on a run flips what its mode shows, so a shut run is opened by flipping it.
-        if !crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&first)) && !c.open_steps.remove(&first) {
-            c.open_steps.insert(first);
+        if !crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first))) && !c.open_steps.remove(&c.step_key(first)) {
+            c.open_steps.insert(c.step_key(first));
         }
     }
     crate::rail::go_in(c, item);
@@ -324,13 +324,13 @@ mod tests {
         open_bar();
         set_query("release".into());
         // The run is the shut thought and the two calls, items 1 to 3, which start at 1.
-        assert!(chat::with(|c| c.open_steps.contains(&1)));
+        assert!(chat::with(|c| c.open_steps.contains(&c.step_key(1))));
         let marked = chat::with(|c| mark(c, 1, 4, stack()).count());
         let plain = chat::with(|c| mark(c, 0, 1, stack()).count());
         assert!(marked > plain, "the block with the hit has the badge over it");
         // Going to it again leaves it open rather than shutting it.
         step(true);
-        assert!(chat::with(|c| c.open_steps.contains(&1)));
+        assert!(chat::with(|c| c.open_steps.contains(&c.step_key(1))));
         close();
         assert_eq!(chat::with(|c| mark(c, 1, 4, stack()).count()), plain, "closed, nothing is marked");
     }

@@ -46,8 +46,7 @@ fn answer(request: &str, choice: Choice) {
         let line = c.session.answer_refusal(&request, choice);
         if let Some(said) = c.session.restored.take() {
             c.draft = said;
-            let shown = c.session.items.len();
-            c.open_steps.retain(|first| *first < shown);
+            c.keep_steps();
         }
         line
     });

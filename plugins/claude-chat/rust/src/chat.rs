@@ -107,8 +107,8 @@ pub struct Chat {
     pub plugins: Option<plugins::Dialog>,
     /// The picture shown large in a dialog, by id.
     pub picture: Option<String>,
-    /// The groups of tool calls you clicked, by the index of their first item: each flips what `detailed` shows.
-    pub open_steps: HashSet<usize>,
+    /// The groups of tool calls you clicked, by their first row's key (`Chat::step_key`): each flips what `detailed` shows.
+    pub open_steps: HashSet<String>,
     /// The tool calls whose output you clicked, by their id: each flips what `detailed` shows.
     pub open_outputs: HashSet<String>,
     /// The project's files, for @-mentions.
@@ -944,8 +944,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         // A rewound conversation gives the message it went back before to the message box, to edit and send again.
         if let Some(said) = heard.restored.take() {
             c.draft = said;
-            let shown = c.session.items.len();
-            c.open_steps.retain(|first| *first < shown);
+            c.keep_steps();
         }
         // A cleared conversation takes what the page kept of it along: which folds were open, what was half answered.
         if heard.cleared {
@@ -2254,10 +2253,28 @@ pub fn set_panel_open(key: &str, open: bool) {
 
 pub fn toggle_steps(first: usize) {
     with(|c| {
-        if !c.open_steps.remove(&first) {
-            c.open_steps.insert(first);
+        let key = c.step_key(first);
+        if !c.open_steps.remove(&key) {
+            c.open_steps.insert(key);
         }
     });
+}
+
+impl Chat {
+    /// What a group of steps is kept open by: the conversation's entry its first row is, so it stays open as rows come and
+    /// go before it, or its place for a row with none (a subagent's).
+    pub fn step_key(&self, first: usize) -> String {
+        self.session.entry_id(first).map_or_else(|| format!("at-{first}"), str::to_owned)
+    }
+
+    /// Forgets the open groups the conversation no longer has, after a rewind.
+    pub fn keep_steps(&mut self) {
+        let (session, shown) = (&self.session, self.session.items.len());
+        self.open_steps.retain(|key| match key.strip_prefix("at-").and_then(|at| at.parse::<usize>().ok()) {
+            Some(at) => at < shown,
+            None => session.row_of(key).is_some(),
+        });
+    }
 }
 
 #[cfg(test)]
