@@ -861,9 +861,9 @@ fn download_row(download: &Download) -> Node {
     row().prop("gap", "m").prop("align", "center").key(format!("download-{id}")).child(words).maybe(progress).children(buttons)
 }
 
-/// An extension's button in the toolbar: its icon, with its badge beside it as a count is on a header button, and its
-/// label as the tooltip.
-fn extension_button(extension: &ExtensionButton) -> Node {
+/// An extension's button in the toolbar, and in the address row of a page in a chat's pane: its icon, with its badge
+/// beside it as a count is on a header button, and its label as the tooltip.
+pub fn extension_button(extension: &ExtensionButton) -> Node {
     let label = if extension.label.is_empty() { &extension.name } else { &extension.label };
     let glyph = match &extension.icon {
         Some(icon) => image(icon, &extension.name, 16, 16).prop("radius", 0),
@@ -1989,6 +1989,24 @@ mod tests {
         let give = button_saying(&tree, "Give back to Claude").expect("Give back")["props"]["onClick"].as_str().unwrap().to_owned();
         assert!(handlers.call(&give, &Value::Null));
         assert!(wings_plugin::ui::export(view()).0.to_string().contains("Claude is on this page"));
+    }
+
+    /// In a chat's pane the address row has the extensions' buttons the toolbar has, so the person can open their password
+    /// manager's popup to sign in for Claude; a click names the extension for the shown tab, as the toolbar's does.
+    #[test]
+    fn a_page_in_a_chats_pane_has_the_extensions_buttons_in_its_address_row() {
+        only(None);
+        let tab = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://staging.acme.dev/sign-in"), Some(profile(Some("work")))));
+        let vault = ExtensionButton { id: "e1".into(), name: "Bitwarden".into(), label: "Bitwarden".into(), icon: Some("ext-btn-1".into()), badge: String::new(), enabled: true };
+        with(|page| page.tabs.get_mut(&tab).unwrap().state = WebState { extensions: vec![vault], ..loaded("https://staging.acme.dev/sign-in", "Sign in") });
+        with(|page| page.tabs.activate(&tab));
+        agent_page::set_opened_for_test("tab-7", "pane");
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        assert_eq!(all_of(&tree, "Toolbar"), 0, "in the pane: no toolbar");
+        let bitwarden = button_named(&tree, "Bitwarden").unwrap_or_else(|| panic!("no button in the address row: {tree}"));
+        assert!(handlers.call(bitwarden["props"]["onClick"].as_str().unwrap(), &Value::Null));
+        let (sent, opening) = shown(|tab| (tab.commands.last().cloned(), tab.opening));
+        assert_eq!((sent, opening.is_some()), (opening.map(|token| web_extension_action("e1", token)), true));
     }
 
     fn all_of(tree: &Value, kind: &str) -> usize {

@@ -2,7 +2,7 @@
 //! chip and Reload, and under the web view a foot that says whose turn it is, with Take over or Give back to Claude. The board
 //! (`design/session-chat`) draws it so.
 
-use crate::{address::shown_file, agent_page, browser_page::command, profile::Profile, tabs::Tab};
+use crate::{address::shown_file, agent_page, browser_page::{command, extension_button}, profile::Profile, tabs::Tab};
 use wings_plugin::ui::{Node, bar, icon, icon_button, icons, row, small, text, well};
 
 /// The address as the row shows it: without its scheme, and without the slash of a bare host.
@@ -20,8 +20,9 @@ fn chip(profile: &Profile) -> Node {
         .child(text(format!("{} profile", profile.label())).prop("size", "tiny").prop("weight", "medium"))
 }
 
-/// The address row: a lock for https, the address, the profile chip, the downloads button once the page has downloaded
-/// something, and Reload (Stop while it loads).
+/// The address row: a lock for https, the address, the profile chip, the extensions' buttons as the toolbar has them (the
+/// person signs in for Claude here), the downloads button once the page has downloaded something, and Reload (Stop while
+/// it loads).
 pub fn address_row(tab: &Tab, downloads: Option<Node>) -> Node {
     let url = tab.url();
     let secure = url.starts_with("https://");
@@ -38,6 +39,7 @@ pub fn address_row(tab: &Tab, downloads: Option<Node>) -> Node {
         .maybe(secure.then(|| icon(24, 2.0, &icons::LOCK).prop("size", 12)))
         .child(address)
         .maybe(tab.profile.as_ref().map(chip))
+        .children(tab.state.extensions.iter().map(extension_button))
         .maybe(downloads)
         .child(reload)])
     .prop("compact", true);

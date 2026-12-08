@@ -110,6 +110,8 @@ pub(super) fn browser(out: PathBuf) {
         { "id": "18f2a9c0b1", "name": "Bitwarden Password Manager", "label": "Bitwarden", "icon": "ext-shot-vault", "badge": "3", "enabled": true },
         { "id": "18f2a9c0b2", "name": "React Developer Tools", "label": "React Developer Tools", "icon": "ext-shot-react", "badge": "", "enabled": true },
     ] });
+    // Claude's tab in its chat's pane has the same buttons, in its address row.
+    let pane_state = json!({ "url": "https://staging.acme.dev/cart", "title": "Cart · acme", "engine": "chromium", "extensions": page_state["extensions"] });
     let page_args = json!({ "url": "https://github.com/acme/web/pull/482" });
     // Opened for a chat's Claude under the Work account.
     let pane_args = json!({ "url": "https://staging.acme.dev/cart", "for": "tab-7", "group": { "key": "ses-claude", "name": "Claude", "profile": { "partition": "work", "account": "work" } } });
@@ -177,8 +179,9 @@ pub(super) fn browser(out: PathBuf) {
                 wait(&mut cx, window, Duration::from_millis(20));
             }
             // A page's web view tells it where it is and its extensions' buttons.
-            if args.is_some() && *name != "pane" {
-                while !handle.read_with(&cx, |view, _| view.tell_web_state("tab-t1", &page_state)).unwrap() {
+            if args.is_some() {
+                let state = if *name == "pane" { &pane_state } else { &page_state };
+                while !handle.read_with(&cx, |view, _| view.tell_web_state("tab-t1", state)).unwrap() {
                     assert!(Instant::now() < deadline, "the page has no web view");
                     wait(&mut cx, window, Duration::from_millis(20));
                 }
