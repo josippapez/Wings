@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Writes src/terminal_commands.rs: Claude Code's slash commands that have a form only its terminal runs, read from the
-installed Claude Code itself.
+"""Writes src/terminal_commands.rs: Claude Code's slash commands that only its terminal runs, from its commands page and
+the installed Claude Code.
 
-Claude Code lists only the commands its headless mode runs (`initialize`'s `commands`): a skill or prompt command,
-unless it sets `disableNonInteractive`, and a `local` command with `supportsNonInteractive`. Every other command in
-its registry (`local-jsx` panels, and `local` ones without that flag) answers `-p` with "/name isn't available in this
-environment." Some names have both forms (`/model` opens a picker in the terminal and takes a name in `-p`), and
-whether `-p` has its form on is only known as it runs, so the chat goes by what `initialize` lists and this table is
-for the rest. The registry is bundled JavaScript inside the binary, so this finds each command object in it. The
-public ones are kept: those Claude Code's commands page lists, as hidden or internal ones aren't for you.
+Claude Code lists only the commands its headless mode runs (`initialize`'s `commands`). Every other command answers `-p`
+with "/name isn't available in this environment." Its binary has no JavaScript left to read the registry from (from
+2.1.339 the code is compiled to machine code), so the set is the commands page's (code.claude.com/docs/en/commands.md)
+less what `initialize` lists. That page lists only public commands; rows that are aliases, skills, workflows or removed
+commands are left out, as a skill runs headless when it is there at all. `initialize` runs with `--safe-mode`, so your
+own skills and plugins don't hide a built-in of the same name.
 
-    python3 terminal_commands.py            # write the table from the installed Claude Code and its docs
-    python3 terminal_commands.py --check    # exit 1 when the installed Claude Code's set differs from the table's
+A name with both forms (`/model` opens a picker in the terminal and takes a name in `-p`) is in `initialize`'s list, so
+it isn't in this table: the chat goes by what `initialize` lists, and this table is for the rest.
 
-`--check` reads no network: it compares the names of every command `-p` can't run, documented or not.
+    python3 terminal_commands.py            # write the table
+    python3 terminal_commands.py --check    # exit 1 when the commands page and the installed Claude Code give another set
+
+Both read the commands page and start the installed Claude Code (it answers `initialize` without asking the model).
 """
 
 import json
@@ -22,201 +24,117 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "src", "terminal_commands.rs")
 DOCS = "https://code.claude.com/docs/en/commands.md"
+# Aliases the commands page doesn't name (`claude -p /plugins` answers "isn't available" as `/plugin` does).
+UNLISTED_ALIASES = {"plugin": ["marketplace", "plugins"]}
 
 
 def binary():
-    """The installed Claude Code: the file `claude` on the PATH leads to, which is the binary of one version."""
+    """The installed Claude Code: `claude` on the PATH, and its version."""
     found = shutil.which("claude")
     if not found:
         return None, None
-    path = os.path.realpath(found)
     version = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=60).stdout.split()[0]
-    return path, version
+    return found, version
 
 
-def objects(text):
-    """Each object literal with a `type:"local-jsx"`, `"local"` or `"prompt"` of its own, as text."""
-    for m in re.finditer(r'type:"(local-jsx|local|prompt)"', text):
-        p = m.start()
-        for s in (i for i in range(p - 1, max(0, p - 4000), -1) if text[i] == "{"):
-            end = closing(text, s, p)
-            if end is not None:
-                yield text[s : end + 1]
-                break
+def headless(path):
+    """The names `initialize` lists: the commands `-p` runs."""
+    request = {"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}}
+    args = [path, "-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as claude:
+        claude.stdin.write(json.dumps(request) + "\n")
+        claude.stdin.flush()
+        try:
+            for line in claude.stdout:
+                if line.startswith('{"type":"control_response"'):
+                    commands = json.loads(line)["response"]["response"]["commands"]
+                    return {command["name"] for command in commands}
+        finally:
+            claude.kill()
+    raise SystemExit("Claude Code ended without answering initialize")
 
 
-def closing(text, s, p):
-    """Where the `{` at `s` closes, when `p` sits in it directly and not in something nested."""
-    depth, i, n = 0, s, len(text)
-    while i < n and i < s + 20000:
-        c = text[i]
-        if c in "\"'`":
-            i = past_string(text, i)
-            continue
-        if c in "{[(":
-            depth += 1
-        elif c in "}])":
-            depth -= 1
-            if depth == 0:
-                return i if c == "}" and s < p < i else None
-        if i == p and depth != 1:
-            return None
-        i += 1
-    return None
-
-
-def past_string(text, i):
-    quote, i = text[i], i + 1
-    while i < len(text):
-        if text[i] == "\\":
-            i += 2
-            continue
-        if quote == "`" and text.startswith("${", i):
-            depth, i = 1, i + 2
-            while i < len(text) and depth:
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-            continue
-        if text[i] == quote:
-            return i + 1
-        i += 1
-    return i
-
-
-def fields(obj):
-    """The object's own keys, each with the text of its value (a getter's body for `get key(){...}`)."""
-    body, parts, depth, start, i = obj[1:-1], [], 0, 0, 0
-    while i < len(body):
-        c = body[i]
-        if c in "\"'`":
-            i = past_string(body, i)
-            continue
-        if c in "{[(":
-            depth += 1
-        elif c in "}])":
-            depth -= 1
-        elif c == "," and depth == 0:
-            parts.append(body[start:i])
-            start = i + 1
-        i += 1
-    parts.append(body[start:])
-    found = {}
-    for part in parts:
-        m = re.match(r"\s*(?:get\s+)?([A-Za-z_$][\w$]*)\s*(?:\(\)\s*\{|:)(.*)$", part, re.S)
-        if m:
-            found.setdefault(m.group(1), m.group(2).strip())
-    return found
-
-
-def string(value):
-    """A value that is a string literal, or a getter that returns one first."""
-    m = re.match(r'"((?:[^"\\]|\\.)*)"', value or "") or re.match(r'return\s*"((?:[^"\\]|\\.)*)"', value or "")
-    return json.loads(f'"{m.group(1)}"') if m else None
-
-
-def strings(value):
-    m = re.match(r"\[(.*)\]$", value or "", re.S)
-    return [json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', m.group(1))] if m else []
-
-
-def registry(path):
-    """Every command in the binary by name with the forms of it that `-p` can't run."""
-    text = open(path, "rb").read().decode("latin-1")
-    commands = {}
-    for obj in objects(text):
-        f = fields(obj)
-        name, kind = string(f.get("name")), string(f.get("type"))
-        if not name or not re.fullmatch(r"[a-z][a-z0-9-]*", name):
-            continue
-        headless = (kind == "prompt" and f.get("disableNonInteractive") != "!0") or (kind == "local" and f.get("supportsNonInteractive") == "!0")
-        forms = commands.setdefault(name, [])
-        if not headless:
-            forms.append({
-                "aliases": strings(f.get("aliases")),
-                "hint": string(f.get("argumentHint")) or "",
-                "description": string(f.get("description")) or "",
-                # Off for everyone, or hidden from every menu: not a command anyone can use.
-                "gone": f.get("isEnabled") == "()=>!1" or f.get("isHidden") == "!0",
-            })
-    return {name: forms for name, forms in commands.items() if forms}
-
-
-def unrunnable(found):
-    return sorted(name for name, forms in found.items() if not all(form["gone"] for form in forms))
+def plain(text):
+    """Markdown without links, code marks or bold."""
+    return re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text).replace("`", "").replace("**", "")
 
 
 def documented():
-    """The commands page's table: each command's name and its first sentence, without links or code marks."""
-    request = urllib.request.Request(DOCS, headers={"User-Agent": "wings-claude-chat-table"})
-    page = urllib.request.urlopen(request, timeout=60).read().decode()
-    rows = {}
+    """The commands page's table: each command's hint, aliases and first sentence, without the rows that aren't a command
+    of their own or never answer "isn't available"."""
+    # curl, as the docs site refuses Python's own client (403, or the connection reset).
+    page = subprocess.run(["curl", "-fsSL", "--max-time", "60", DOCS], capture_output=True, text=True, check=True).stdout
+    rows, aliases = {}, {}
     for line in page.splitlines():
-        m = re.match(r"^\| `/([a-z0-9:-]+)[^`]*` \| (.*?)\s*\|\s*$", line)
-        if m:
-            said = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", m.group(2)).replace("`", "").replace("**", "")
-            rows[m.group(1)] = re.split(r"(?<=[A-Za-z0-9)])\. ", said)[0].rstrip(".")
+        m = re.match(r"^\| `/([a-z0-9:-]+) ?([^`]*)` \| (.*?)\s*\|\s*$", line)
+        if not m:
+            continue
+        name, hint, said = m.group(1), m.group(2).replace("\\|", "|"), m.group(3).replace("\\|", "|")
+        alias_of = re.match(r"Alias (?:for|of) \[?`/([a-z0-9:-]+)`", said)
+        if alias_of:
+            aliases.setdefault(alias_of.group(1), []).append(name)
+            continue
+        # A skill or workflow runs headless whenever it's there, and a removed command isn't there.
+        if re.match(r"\*\*\[(Skill|Workflow)\]", said) or said.startswith("Removed"):
+            continue
+        own = re.search(r"(?:Alias(?:es)?:|Also available as) ((?:`/[a-z0-9:-]+`(?:, )?)+)", said)
+        rows[name] = {
+            "hint": hint,
+            "aliases": (re.findall(r"`/([a-z0-9:-]+)`", own.group(1)) if own else []) + UNLISTED_ALIASES.get(name, []),
+            "description": re.split(r"(?<=[A-Za-z0-9)])\. ", plain(said))[0].rstrip("."),
+        }
+    for name, more in aliases.items():
+        if name in rows:
+            rows[name]["aliases"] += more
     return rows
+
+
+def terminal(docs, listed):
+    return {name: row for name, row in docs.items() if name not in listed}
 
 
 def rust(text):
     return json.dumps(text, ensure_ascii=False)
 
 
-def write(version, found, docs):
-    names = unrunnable(found)
+def write(version, found):
     rows = []
-    for name in names:
-        if name not in docs or docs[name].startswith("Removed"):
-            continue
-        forms = [form for form in found[name] if not form["gone"]]
-        aliases = sorted({alias for form in forms for alias in form["aliases"] if alias != name})
-        hint = next((form["hint"] for form in forms if form["hint"]), "")
-        description = next((form["description"] for form in forms if form["description"]), "") or docs[name]
-        rows.append(f"    Terminal {{ name: {rust(name)}, aliases: &[{', '.join(rust(a) for a in aliases)}], hint: {rust(hint)}, description: {rust(description)} }},")
-    listed = "\n".join(f"    {rust(name)}," for name in names)
-    out = f"""//! Generated by `terminal_commands.py` from Claude Code {version} and its commands page: run it again rather than edit
-//! this. Claude Code's slash commands that have a form only its terminal runs: unless `initialize` lists the name too (as
-//! it does `/model`, which takes a name in `-p`), `claude -p` answers it with "/name isn't available in this environment."
+    for name, row in sorted(found.items()):
+        aliases = sorted(set(row["aliases"]) - {name})
+        rows.append(f"    Terminal {{ name: {rust(name)}, aliases: &[{', '.join(rust(a) for a in aliases)}], hint: {rust(row['hint'])}, description: {rust(row['description'])} }},")
+    out = f"""//! Generated by `terminal_commands.py` from Claude Code {version}'s `initialize` and its commands page: run it again
+//! rather than edit this. Claude Code's slash commands that only its terminal runs: `claude -p` answers them with "/name
+//! isn't available in this environment."
 
 #[derive(Debug, PartialEq)]
 pub struct Terminal {{
     pub name: &'static str,
     pub aliases: &'static [&'static str],
     pub hint: &'static str,
-    /// Claude Code's own words for it, or the docs' where it has none of its own.
+    /// The first sentence of the commands page's row.
     pub description: &'static str,
 }}
 
 /// The Claude Code these were read from.
 pub const VERSION: &str = {rust(version)};
 
-/// The ones its commands page lists, in name order.
+/// In name order.
 pub const COMMANDS: &[Terminal] = &[
 {chr(10).join(rows)}
-];
-
-/// Every command of that Claude Code with such a form, listed on the page or not, for the test that compares them with the
-/// installed Claude Code.
-pub const UNRUNNABLE: &[&str] = &[
-{listed}
 ];
 """
     with open(TABLE, "w") as f:
         f.write(out)
-    missing = sorted(set(docs) - set(found))
     print(f"Wrote {len(rows)} commands from Claude Code {version} to {TABLE}", file=sys.stderr)
-    print(f"On the commands page with no terminal form in the registry: {', '.join(missing)}", file=sys.stderr)
 
 
 def check(found):
-    table = open(TABLE).read()
-    kept = re.findall(r'^    "([a-z0-9-]+)",$', table.split("pub const UNRUNNABLE")[1], re.M)
-    now = unrunnable(found)
+    kept = re.findall(r'^    Terminal \{ name: "([a-z0-9:-]+)"', open(TABLE).read(), re.M)
+    now = sorted(found)
     if kept == now:
         print("The table matches the installed Claude Code.")
         return 0
@@ -230,10 +148,10 @@ def main():
     if path is None:
         print("skip: no claude on the PATH")
         return 0
-    found = registry(path)
+    found = terminal(documented(), headless(path))
     if "--check" in sys.argv:
         return check(found)
-    write(version, found, documented())
+    write(version, found)
     return 0
 
 
