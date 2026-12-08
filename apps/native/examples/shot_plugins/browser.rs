@@ -146,11 +146,12 @@ pub(super) fn browser(out: PathBuf) {
     ];
     for width in [1000.0, 640.0] {
         for (name, source, expected, height) in &pages {
-            // The pane is as wide as the chat leaves it, and drawn once.
-            if *name == "pane" && width != 1000.0 {
-                continue;
-            }
-            let width = if *name == "pane" { 460.0 } else { width };
+            // The pane is as wide as the chat leaves it: roomy, and so narrow its address row takes a second line.
+            let width = match (*name, width == 1000.0) {
+                ("pane", true) => 460.0,
+                ("pane", false) => 300.0,
+                _ => width,
+            };
             let args = matches!(*name, "page" | "downloads").then_some(&page_args);
             let args = if *name == "pane" { Some(&pane_args) } else { args };
             let kept = (*name == "tabs").then(|| tabs_kept.clone());

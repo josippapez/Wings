@@ -1034,7 +1034,7 @@ fn view() -> Vec<Node> {
         let pane = agent_page::in_pane() && !tab.blank;
         let top = [
             (!pane && !(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
-            Some(if pane { pane_chrome::address_row(tab, downloads_button(&page)) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
+            Some(if pane { pane_chrome::address_row(tab, || downloads_button(&page)) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
             state.auth.as_deref().map(|site| inset("auth", notice("info", format!("{site} asks for a name and a password: answer in the sheet over this window.")))),
             state.error.as_deref().filter(|_| state.certificate.is_none()).map(|error| inset("error", notice("danger", error))),
@@ -2007,6 +2007,31 @@ mod tests {
         assert!(handlers.call(bitwarden["props"]["onClick"].as_str().unwrap(), &Value::Null));
         let (sent, opening) = shown(|tab| (tab.commands.last().cloned(), tab.opening));
         assert_eq!((sent, opening.is_some()), (opening.map(|token| web_extension_action("e1", token)), true));
+    }
+
+    /// In a narrow pane the profile chip and the extensions' buttons squeezed the address to a few letters: under 352 points
+    /// the row puts them on a line under the address, which keeps Reload beside it.
+    #[test]
+    fn a_narrow_pane_puts_the_chip_and_buttons_on_a_line_under_the_address() {
+        only(None);
+        let tab = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("https://staging.acme.dev/sign-in"), Some(profile(Some("work")))));
+        let vault = ExtensionButton { id: "e1".into(), name: "Bitwarden".into(), label: "Bitwarden".into(), icon: None, badge: String::new(), enabled: true };
+        with(|page| page.tabs.get_mut(&tab).unwrap().state = WebState { extensions: vec![vault], ..loaded("https://staging.acme.dev/sign-in", "Sign in") });
+        with(|page| page.tabs.activate(&tab));
+        agent_page::set_opened_for_test("tab-7", "pane");
+        let (tree, _) = wings_plugin::ui::export(view());
+        let mut fits = Vec::new();
+        all(&tree, "ByWidth", &mut fits);
+        let [fit] = fits[..] else { panic!("one ByWidth in the pane: {tree}") };
+        assert_eq!(fit["props"]["below"], 352.0);
+        let narrow = fit["children"].as_array().unwrap().iter().find(|slot| slot["props"]["name"] == "narrow").expect("a narrow layout");
+        let mut stacks = Vec::new();
+        all(narrow, "Stack", &mut stacks);
+        let lines = stacks[0]["children"].as_array().unwrap();
+        let (first, second) = (lines[0].to_string(), lines[1].to_string());
+        assert!(first.contains("staging.acme.dev/sign-in") && button_named(&lines[0], "Reload").is_some(), "line 1: {first}");
+        assert!(!first.contains("Work profile") && button_named(&lines[0], "Bitwarden").is_none(), "line 1: {first}");
+        assert!(second.contains("Work profile") && button_named(&lines[1], "Bitwarden").is_some(), "line 2: {second}");
     }
 
     fn all_of(tree: &Value, kind: &str) -> usize {

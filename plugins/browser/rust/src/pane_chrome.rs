@@ -3,7 +3,7 @@
 //! (`design/session-chat`) draws it so.
 
 use crate::{address::shown_file, agent_page, browser_page::{command, extension_button}, profile::Profile, tabs::Tab};
-use wings_plugin::ui::{Node, bar, icon, icon_button, icons, row, small, text, well};
+use wings_plugin::ui::{Node, bar, by_width, icon, icon_button, icons, row, small, stack, text, well};
 
 /// The address as the row shows it: without its scheme, and without the slash of a bare host.
 fn shown(url: &str) -> &str {
@@ -22,30 +22,39 @@ fn chip(profile: &Profile) -> Node {
 
 /// The address row: a lock for https, the address, the profile chip, the extensions' buttons as the toolbar has them (the
 /// person signs in for Claude here), the downloads button once the page has downloaded something, and Reload (Stop while
-/// it loads).
-pub fn address_row(tab: &Tab, downloads: Option<Node>) -> Node {
+/// it loads). In a pane under `NARROW` points the chip and the buttons take a line of their own under the address, which
+/// they squeezed to a few letters.
+pub fn address_row(tab: &Tab, downloads: impl Fn() -> Option<Node>) -> Node {
     let url = tab.url();
     let secure = url.starts_with("https://");
-    let reload = if tab.state.loading {
-        icon_button("Stop", &icons::CLOSE, || command("stop"))
-    } else {
-        icon_button("Reload", &icons::REFRESH_CW, || command("reload"))
+    let reload = || {
+        if tab.state.loading { icon_button("Stop", &icons::CLOSE, || command("stop")) } else { icon_button("Reload", &icons::REFRESH_CW, || command("reload")) }
     };
     let file = shown_file(url);
-    let address = text(file.as_deref().unwrap_or_else(|| shown(url))).prop("size", "small").prop("truncate", true).prop("title", url).prop("grow", true);
-    let well = well([row()
-        .prop("gap", "s")
-        .prop("align", "center")
-        .maybe(secure.then(|| icon(24, 2.0, &icons::LOCK).prop("size", 12)))
-        .child(address)
-        .maybe(tab.profile.as_ref().map(chip))
-        .children(tab.state.extensions.iter().map(extension_button))
-        .maybe(downloads)
-        .child(reload)])
-    .prop("compact", true);
+    let address = || {
+        let lock = secure.then(|| icon(24, 2.0, &icons::LOCK).prop("size", 12));
+        let words = text(file.as_deref().unwrap_or_else(|| shown(url))).prop("size", "small").prop("truncate", true).prop("title", url).prop("grow", true);
+        [lock, Some(words)].into_iter().flatten()
+    };
+    let buttons = || tab.state.extensions.iter().map(extension_button).chain(downloads());
+    let line = || row().prop("gap", "s").prop("align", "center");
+    let wide = well([line().children(address()).maybe(tab.profile.as_ref().map(chip)).children(buttons()).child(reload())]).prop("compact", true);
+    let mut rest = buttons().peekable();
+    let layout = match (tab.profile.as_ref(), rest.peek().is_some()) {
+        (None, false) => wide,
+        (profile, _) => {
+            let under = line().prop("justify", "between").maybe(profile.map(chip)).child(line().children(rest));
+            let narrow = well([stack().prop("gap", "xs").child(line().children(address()).child(reload())).child(under)]).prop("compact", true);
+            by_width(NARROW, wide, narrow)
+        }
+    };
     // In a bar, which sets it in from the page's sides as the toolbar is.
-    bar("none", [well]).key("address-row")
+    bar("none", [layout]).key("address-row")
 }
+
+/// The width of the address row under which the chip and the buttons go under the address: a 380 point pane, less the
+/// bar's sides.
+const NARROW: f64 = 352.0;
 
 /// The foot under the web view.
 pub fn foot(driving: bool) -> Node {
