@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.196 · 2026-12-08
+
+- **Issues' tools are terminal commands**: Claude runs `wings tasks list`, `get`, `create`, `update` and `log` in Bash, so their descriptions, about 8,700 characters, no longer load into every session. Each issue still records the session that touched it.
+- **Tasks 0.33.0** and **Schedules 0.11.9**: the session-start note, the instructions and the prompts that start work on an issue name the commands.
+
 ## 0.2.195 · 2026-12-08
 
 - **New chat from a project's Chats**: each project's Chats in the sidebar has a + that starts a chat in that project, in a tab of its own, so a chat that's working is never replaced. It takes the place of All, which started a new chat too. A plugin's project section can have one as well, with `new` in its manifest.
