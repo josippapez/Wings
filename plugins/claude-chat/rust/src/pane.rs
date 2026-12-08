@@ -61,11 +61,8 @@ pub enum Pane {
 /// How wide the pane is by default, and widened (a stage for a big diff).
 pub const NARROW: u32 = 400;
 pub const WIDE: u32 = 640;
-/// How wide a browser tab in the pane starts: a page needs room to be read. The split narrows it to leave the conversation
-/// `CHAT_LEAST`.
-pub const BROWSER: u32 = 900;
-/// How wide the Changes pane starts: more than any page, so the split gives it all but the conversation's `CHAT_LEAST`.
-/// Diffs read far better wide.
+/// How wide a browser tab and the Changes pane start: more than any page, so the split gives them all but the
+/// conversation's `CHAT_LEAST`, and the room the sidebar leaves when it hides. Pages and diffs read far better wide.
 pub const FULL: u32 = 4000;
 /// The least the conversation keeps beside the pane. The page has no room for both under `CHAT_LEAST` plus the pane.
 pub const CHAT_LEAST: u32 = 360;
@@ -124,16 +121,16 @@ pub fn helpers(c: &Chat) -> Vec<&Tool> {
 /// How wide the pane is.
 pub fn width_of(c: &Chat) -> u32 {
     match open(c) {
-        Some(Pane::Tab(_)) => c.tab_width.unwrap_or(BROWSER),
+        Some(Pane::Tab(_)) => c.tab_width.unwrap_or(FULL),
         Some(Pane::Changes) => c.changes_width.unwrap_or(FULL),
         _ => c.pane_width.unwrap_or(NARROW),
     }
     .clamp(MIN, widest(c))
 }
 
-/// The widest the open pane can be set: Changes has no cap but the page's.
+/// The widest the open pane can be set: a browser tab and Changes have no cap but the page's.
 fn widest(c: &Chat) -> u32 {
-    if open(c) == Some(Pane::Changes) { FULL } else { MAX }
+    if gives_way(c) { FULL } else { MAX }
 }
 
 /// Where the pane's width is kept: a browser tab and Changes keep their own.
@@ -216,14 +213,10 @@ pub fn close() {
     });
 }
 
-/// The widen button: 400 and 640 points, a browser tab's 900 and Changes' whole page.
+/// The widen button: 400 and 640 points, or a browser tab's and Changes' whole page.
 pub fn widen() {
     chat::with(|c| {
-        let wide = match open(c) {
-            Some(Pane::Tab(_)) => BROWSER,
-            Some(Pane::Changes) => FULL,
-            _ => WIDE,
-        };
+        let wide = if gives_way(c) { FULL } else { WIDE };
         let to = if widened(c) { NARROW } else { wide };
         *width_slot(c) = Some(to);
     });

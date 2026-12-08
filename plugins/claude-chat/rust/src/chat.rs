@@ -175,7 +175,7 @@ pub struct Chat {
     pub pane: Option<crate::pane::Pane>,
     /// How wide the pane is, as the widen button or its dragged edge last set it (`pane::width_of`).
     pub pane_width: Option<u32>,
-    /// The same for a browser tab in the pane, which starts far wider than the other panes (`pane::BROWSER`).
+    /// The same for a browser tab in the pane, which starts as wide as the page lets it (`pane::FULL`).
     pub tab_width: Option<u32>,
     /// The same for the Changes pane, which starts as wide as the page allows (`pane::FULL`).
     pub changes_width: Option<u32>,

@@ -69,15 +69,18 @@ fn a_permission_card_has_a_key_for_always_allow_and_warns_on_a_caution() {
     assert!(!once.contains("shortcut") && !once.contains("Always allow") && once.matches("\"tone\":\"warn\"").count() == 2, "{once}");
 }
 
-/// A browser tab in the pane starts wide and keeps its own width: dragging it leaves the other panes' width alone.
+/// A browser tab in the pane takes all the page leaves the conversation, so it grows when the sidebar hides, and keeps its
+/// own width: dragging it leaves the other panes' width alone, and it can be dragged wider than the other panes.
 #[test]
-fn a_browser_tab_in_the_pane_starts_wide_and_keeps_its_own_width() {
+fn a_browser_tab_in_the_pane_fills_the_page_and_keeps_its_own_width() {
     use crate::pane::{self, Pane};
     chat::with(|c| {
         (c.pane, c.pane_width, c.tab_width) = (Some(Pane::Tab(7)), None, None);
         c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into() }];
     });
-    assert_eq!(chat::with(|c| pane::width_of(c)), pane::BROWSER);
+    assert_eq!(chat::with(|c| pane::width_of(c)), pane::FULL);
+    pane::resized(1400);
+    assert_eq!(chat::with(|c| pane::width_of(c)), 1400);
     pane::resized(700);
     assert_eq!(chat::with(|c| (pane::width_of(c), c.pane_width)), (700, None));
     chat::with(|c| c.pane = Some(Pane::Session));
