@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.191 · 2026-12-08
+
+- **The sidebar's summary line is easier to read**: what an agent just did, under its name, is drawn in the full muted colour, at least 4.5:1 in every theme instead of 2.7:1 to 3.7:1.
+- **Session providers**: requests can carry the card's heading, why they're asked, a warning, when they were asked, a field to edit before allowing and a link; questions a description, an input kind, previews and values; items pictures, a relayed message's sender and a hand-back's note.
+- **Claude chat 0.92.3**: the approval, question, plan and form cards, your messages, Claude's replies, pictures, thoughts and subagent reports draw from the shared session format, a step towards one chat for every coding agent. Nothing changes on screen.
+
 ## 0.2.190 · 2026-12-07
 
 - **Text with a tooltip wraps beside its button**: a plugin's growing text with a tooltip no longer pushes the button next to it past its card in a narrow sidebar or popover.
