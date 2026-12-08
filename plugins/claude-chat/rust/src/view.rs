@@ -645,8 +645,10 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
                 let retrying = what.starts_with("Retrying in ");
                 let line = match drawn {
                     Some(drawn) => drawn,
-                    None if retrying => text(what).prop("tone", "muted").prop("shimmer", true),
-                    None => text(what).prop("tone", "muted").prop("shimmer", true).prop("since", c.doing.1),
+                    // Cut short, so a long command gives way to its Run in background button rather than pushing it
+                    // past the column's edge.
+                    None if retrying => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true),
+                    None => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true).prop("since", c.doing.1),
                 };
                 // "Working · 16s" and then "· 2.1k tokens": what Claude has written this turn, thinking included.
                 let tokens = crate::spend::live_tokens(c.session.meter.tokens()).map(|said| text(format!("· {said}")).prop("tone", "muted"));

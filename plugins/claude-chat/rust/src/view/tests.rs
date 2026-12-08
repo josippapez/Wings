@@ -1280,6 +1280,23 @@ fn a_tool_input_streaming_in_changes_the_working_line_once_per_label_and_not_per
     assert!(trees[0].join("").contains("Writing a file") && trees.last().unwrap().join("").contains("Writing hello.txt"), "{:?}", trees.last());
 }
 
+/// A long command on the working line is cut short, so the Run in background button beside it stays whole: it pushed the
+/// button past the column's edge, "Run ir" left.
+#[test]
+fn the_working_line_is_cut_short_beside_its_button() {
+    let line = chat::with(|c| {
+        c.state = State::Running;
+        c.session = Session::default();
+        c.session.working = true;
+        c.doing = ("Running sh scripts/build.sh cargo test --manifest-path apps/native/C…".into(), 1);
+        let mut nodes = Vec::new();
+        newest_end(c, &mut nodes);
+        nodes.into_iter().map(|node| wings_plugin::ui::tree_json(node)).collect::<Vec<_>>()
+    });
+    let tree = serde_json::Value::Array(line).to_string();
+    assert!(tree.contains("\"truncate\":true"), "{tree}");
+}
+
 #[test]
 fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
     chat::with(|c| {
