@@ -1680,6 +1680,9 @@ pub struct Menu {
     pub end: bool,
     /// `search: { placeholder }`: a field at the top of the open menu that filters its items by their text.
     pub search: Option<MenuSearch>,
+    /// `shrink: true`: the menu's button gives up room when its row has too little, cutting its text short, as a title
+    /// that opens a menu does.
+    pub shrink: bool,
 }
 
 /// A `Menu`'s search field. What is typed stays in the app until an item is picked, whose click then carries it as
@@ -2948,6 +2951,7 @@ impl Walk {
                     items,
                     end: str_prop(&props, "align") == Some("end"),
                     search,
+                    shrink: on("shrink"),
                 })
             }
             _ => return Ok(None),

@@ -19,18 +19,200 @@
                     {
                       "children": [
                         {
-                          "id": 8243670724598441,
-                          "text": "Claude chat",
-                          "type": "#text"
+                          "children": [
+                            {
+                              "children": [
+                                {
+                                  "id": 1335336360647351,
+                                  "text": "Claude chat",
+                                  "type": "#text"
+                                }
+                              ],
+                              "id": 3879163611730269,
+                              "props": {
+                                "truncate": true,
+                                "weight": "strong"
+                              },
+                              "type": "Text"
+                            },
+                            {
+                              "children": [],
+                              "id": 6353144406132719,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m6 9 6 6 6-6"
+                                    }
+                                  ]
+                                ],
+                                "size": 12,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 3258721335698933,
+                          "props": {
+                            "label": "Claude chat",
+                            "size": "sm",
+                            "title": "Claude chat",
+                            "variant": "ghost"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 4918999318856959,
+                              "text": "New chat",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 4327903157563385,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M5 12h14"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M12 5v14"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 2032584713038765,
+                          "props": {
+                            "onClick": "2032584713038765:onClick"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 3561726653323477,
+                              "text": "New terminal",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 6477774872295943,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m7 11 2-2-2-2"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M11 13h4"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 6112887649552935,
+                          "props": {
+                            "onClick": "6112887649552935:onClick"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 825342323049195,
+                              "text": "Search everything ⌘K",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 6842534028420557,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m21 21-4.3-4.3"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 6919643418502915,
+                          "props": {
+                            "keep": true,
+                            "onClick": "6919643418502915:onClick"
+                          },
+                          "type": "Button"
                         }
                       ],
-                      "id": 2914901469479413,
+                      "id": 2204391742437743,
                       "props": {
-                        "title": "Claude chat",
-                        "truncate": true,
-                        "weight": "strong"
+                        "search": {
+                          "placeholder": "Search tabs"
+                        },
+                        "shrink": true
                       },
-                      "type": "Text"
+                      "type": "Menu"
                     }
                   ],
                   "id": 5831407120886783,

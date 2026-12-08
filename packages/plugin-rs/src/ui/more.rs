@@ -118,7 +118,9 @@ pub fn menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool) -> 
 /// the items by their text, in any case; a `menu_heading` shows only while something in its group does. Arrows and Enter
 /// go over what shows, and Enter picks the first match when none is highlighted. What is typed stays in the app: the page
 /// hears nothing while you type, and the item picked hears it as `{ "query": ... }` (`menu_pick`). Needs a Wings after
-/// 0.2.196; an older one draws a plain menu without its headings.
+/// 0.2.196; an older one draws a plain menu without its headings. An item's `Dot` child is drawn still at its end, the
+/// items scroll past 360 points, and `.prop("shrink", true)` lets the trigger give up room in a narrow row, its
+/// `truncate` text cut short: needs Wings 0.2.197.
 pub fn search_menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool, placeholder: &str) -> Node {
     menu(trigger, items, end).prop("search", json!({ "placeholder": placeholder }))
 }
@@ -126,6 +128,12 @@ pub fn search_menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bo
 /// A small muted label over the items after it in a `menu` or `search_menu`. Needs a Wings after 0.2.196.
 pub fn menu_heading(text: impl Into<String>) -> Node {
     Node::new("Heading").prop("level", 4).text(text)
+}
+
+/// A line between groups of items in a `menu` or `search_menu`, a `menu_heading` with no words: it shows while something
+/// after it does, and never as the first row. Needs Wings 0.2.197; an older one leaves a small gap.
+pub fn menu_separator() -> Node {
+    Node::new("Heading").prop("level", 4)
 }
 
 /// An item of a `search_menu` labelled `label`: `on_pick` hears what was typed in the menu's field, empty when nothing
@@ -971,6 +979,7 @@ mod tests {
         assert_eq!(props(menu(text("Menu"), [], false)), json!(["Menu", {}]));
         assert_eq!(props(search_menu(text("Tabs"), [], false, "Search tabs")), json!(["Menu", { "search": { "placeholder": "Search tabs" } }]));
         assert_eq!(props(menu_heading("Chats")), json!(["Heading", { "level": 4 }]));
+        assert_eq!(props(menu_separator()), json!(["Heading", { "level": 4 }]));
         assert_eq!(props(menu_pick("Search everything", true, |_| {}))[1]["keep"], json!(true));
         assert_eq!(props(hover_card(text("PR"), text("details"), 300)), json!(["HoverCard", { "width": 300 }]));
     }

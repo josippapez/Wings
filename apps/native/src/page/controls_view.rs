@@ -1018,6 +1018,8 @@ impl PageView {
             .when(pill, |button| {
                 button.h_full().px(px(10.0)).rounded(px(theme::RADIUS)).children(ui::spot(move || format!("page-pill-button-{id}")))
             })
+            // A title that opens a menu gives up room, its text cut short.
+            .when(menu.shrink, |button| button.flex_shrink(1.0).min_w_0().max_w_full().overflow_hidden())
             .aria_expanded(self.menu == Some(id))
             .capture_any_mouse_down(cx.listener(move |view, _, _, _| {
                 view.pressed_open = view.menu == Some(id);
@@ -1145,7 +1147,7 @@ impl PageView {
         }));
         div()
             .relative()
-            .flex_none()
+            .map(|wrap| if menu.shrink { wrap.flex().min_w_0() } else { wrap.flex_none() })
             .when(pill, |wrap| wrap.h_full())
             .child(Self::measure_menu(id, cx))
             .children(spot)
@@ -1176,7 +1178,7 @@ fn widest_option(select: &tree::Select, cx: &gpui::App) -> Pixels {
 /// How tall a select's or combobox's menu may be: as the desktop's, no taller than the room under `anchor`, or over it
 /// when there is more there, and it scrolls; the popup then opens on that side. Cyclops' hundred projects ran off the
 /// window, and once taller than the window it was moved up to cover it from the top.
-fn menu_room(anchor: gpui::Bounds<Pixels>, window_height: Pixels) -> Pixels {
+pub(super) fn menu_room(anchor: gpui::Bounds<Pixels>, window_height: Pixels) -> Pixels {
     let window = gpui::size(Pixels::ZERO, window_height);
     let (below, above) = position::room(anchor, window, Placement::default());
     below.max(above)
@@ -1267,8 +1269,12 @@ pub(super) fn menu_icon(item: &tree::Button) -> Option<&tree::Svg> {
     })
 }
 
-/// A menu's `Heading`: a small muted label over the items of its group.
+/// A menu's `Heading`: a small muted label over the items of its group, or a line between groups when it has no words.
 pub(super) fn menu_heading(label: String) -> AnyElement {
+    if label.trim().is_empty() {
+        // `ui::menu_separator`'s hairline, kept inside the items' box, which a searchable menu's list clips as it scrolls.
+        return div().relative().my(px(4.0)).h(px(1.0)).bg(rgba(theme::border())).children(ui::spot(|| "menu-separator".to_owned())).into_any_element();
+    }
     div()
         .px(px(6.0))
         .pt(px(6.0))

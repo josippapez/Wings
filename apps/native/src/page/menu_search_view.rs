@@ -8,11 +8,11 @@
 //! button, and a key draws the layer, and the field it holds, alone.
 
 use super::*;
-use super::controls_view::{menu_glyph, menu_heading, menu_icon};
+use super::controls_view::{menu_glyph, menu_heading, menu_icon, menu_room};
 use crate::text_field::{FieldEvent, TextField};
-use crate::ui::behaviors::{DismissReason, bind_layer};
+use crate::ui::behaviors::{DismissReason, Reveal, RevealExt, bind_layer};
 use crate::ui::live;
-use gpui::{Entity, WeakEntity};
+use gpui::{Entity, ScrollHandle, WeakEntity};
 
 /// The layer the open menu draws in: it changes only as you type or move through it, as the words a pointer shows do.
 const LAYER: live::Kind = live::Kind::Hovers;
@@ -20,11 +20,18 @@ const LAYER: live::Kind = live::Kind::Hovers;
 /// The most characters typed in a menu's search field.
 const MAX_QUERY_CHARS: usize = 200;
 
+/// How tall the items under the field are at most before they scroll: a project's thirty tabs ran off the window.
+const MAX_LIST_HEIGHT: f32 = 360.0;
+
+/// The field's row and the line under it, over the items.
+const FIELD_HEIGHT: f32 = 38.0;
+
 /// The open searchable menu: its field and the item the arrow keys are on, by its index in the menu's items.
 pub(super) struct SearchMenu {
     id: u64,
     field: Entity<TextField>,
     highlight: Rc<Cell<Option<usize>>>,
+    scroll: ScrollHandle,
 }
 
 /// What an item says: its text, or its `label` when it has none.
@@ -108,7 +115,7 @@ impl PageView {
         })
         .detach();
         self.menu_recovery.open(&field.focus_handle(cx), window, cx);
-        self.menu_search = Some(SearchMenu { id, field, highlight });
+        self.menu_search = Some(SearchMenu { id, field, highlight, scroll: ScrollHandle::new() });
     }
 
     /// Closes the searchable menu and gives the keyboard back to its button.
@@ -142,6 +149,7 @@ impl PageView {
             name: name.to_owned().into(),
             field: search.field.clone(),
             highlight: search.highlight.clone(),
+            scroll: search.scroll.clone(),
         };
         let slot = format!("page-menu-search-{}-{}", cx.entity_id(), menu.id);
         Some(div().absolute().top_0().left_0().size_full().child(live::slot(LAYER, slot, draw)).into_any_element())
@@ -161,6 +169,25 @@ struct SearchDraw {
     name: SharedString,
     field: Entity<TextField>,
     highlight: Rc<Cell<Option<usize>>>,
+    scroll: ScrollHandle,
+}
+
+/// An item's `Dot` at its end, as a tab's status, in its state's colour: still, since the menu draws again only as you
+/// type or move.
+fn item_dot(item: &tree::Button, label: &str) -> Option<AnyElement> {
+    let dot = item.children.iter().find_map(|child| match child {
+        Node::Dot(dot) => Some(dot),
+        _ => None,
+    })?;
+    use crate::agents::AgentState;
+    let color = match dot.state {
+        Some(AgentState::Working) => theme::working(),
+        Some(AgentState::Blocked) => theme::blocked(),
+        Some(AgentState::Done) => theme::palette().done,
+        Some(AgentState::Idle) => theme::idle(),
+        None => dot.color.unwrap_or_else(|| dot.tone.map_or(theme::palette().done, tone_color)),
+    };
+    Some(ui::dot(color).relative().children(ui::spot(|| format!("menu-dot:{label}"))).into_any_element())
 }
 
 impl live::Draw for SearchDraw {
@@ -184,13 +211,20 @@ impl live::Draw for SearchDraw {
         let picks = pickable(items, &visible);
         let lit_at = lit(self.highlight.get(), &picks, !query.trim().is_empty());
         // As a plain menu decides it, with the field's row, and by all of its items, so it doesn't jump as you type.
-        let tall = px(items.len() as f32 * 28.0 + 10.0 + 38.0);
+        let tall = px((items.len() as f32 * 28.0).min(MAX_LIST_HEIGHT) + 10.0 + FIELD_HEIGHT);
         let upward = window_height - bounds.bottom() - px(12.0) < tall && bounds.top() > window_height - bounds.bottom();
+        // The items scroll under the field past `MAX_LIST_HEIGHT`, or past the room the window has on the menu's side.
+        let list_height = (menu_room(bounds, window_height) - px(FIELD_HEIGHT + 10.0)).min(px(MAX_LIST_HEIGHT)).max(px(84.0));
         let has_icons = items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
-        let rows = visible.iter().map(|&at| match &items[at] {
+        // One checked item gives the others an empty place for the check, so their dots line up.
+        let has_check = items.iter().any(|node| matches!(node, Node::Button(item) if item.pressed));
+        let rows = visible.iter().enumerate().map(|(place, &at)| match &items[at] {
+            // A line between groups doesn't open the list, right under the field's own.
+            Node::Heading(heading) if place == 0 && plain_text(&heading.children).trim().is_empty() => div().into_any_element(),
             Node::Heading(heading) => menu_heading(plain_text(&heading.children)),
             Node::Button(item) => {
                 let label = item_label(item);
+                let dot = item_dot(item, &label);
                 let destructive = item.variant == tree::Variant::Destructive;
                 let item_id = ElementId::NamedInteger(format!("page-menu-{id}-item").into(), at as u64);
                 let row = ui::menu_highlight(
@@ -201,9 +235,11 @@ impl live::Draw for SearchDraw {
                     },
                     lit_at == Some(at),
                 )
+                .children(dot)
                 .when(item.pressed, |row| {
                     row.aria_selected(true).child(crate::icons::icon(crate::icons::Icon::Check, 14.0, theme::palette().foreground))
-                });
+                })
+                .when(has_check && !item.pressed, |row| row.child(div().size(px(14.0)).flex_none()));
                 match pick_of(&items[at]) {
                     Some(handler) => {
                         let (view, handler) = (self.view.clone(), handler.to_owned());
@@ -239,14 +275,23 @@ impl live::Draw for SearchDraw {
             .children(ui::spot(|| format!("page-menu-search:{}", self.name)))
             .child(crate::icons::icon(crate::icons::Icon::Search, 14.0, theme::palette().muted_foreground))
             .child(div().flex_1().min_w_0().overflow_hidden().child(self.field.clone()));
-        let (keys_view, keys_menu, keys_field, keys_highlight) =
-            (self.view.clone(), self.menu.clone(), self.field.clone(), self.highlight.clone());
+        let (keys_view, keys_menu, keys_field, keys_highlight, keys_scroll) =
+            (self.view.clone(), self.menu.clone(), self.field.clone(), self.highlight.clone(), self.scroll.clone());
+        let rows = div()
+            .id(ElementId::NamedInteger("page-menu-search-rows".into(), id))
+            .flex()
+            .flex_col()
+            .max_h(list_height)
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(rows)
+            .children(nothing);
+        let rows = div().relative().flex().flex_col().children(ui::spot(|| "menu-search-rows".to_owned())).child(rows);
         let list = ui::menu(ElementId::NamedInteger("page-menu".into(), id), self.name.clone())
             .min_w(px(240.0))
             .child(field_row)
             .child(ui::menu_separator())
-            .children(rows)
-            .children(nothing)
+            .child(rows)
             // Before the field, which would move its caret with the arrows and hear Enter and Escape itself.
             .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.modified() {
@@ -273,7 +318,12 @@ impl live::Draw for SearchDraw {
                     }
                     return;
                 }
+                let visible = shown(items, &query);
                 keys_highlight.set(moved(keys_highlight.get(), &picks, key == "up"));
+                // The item the arrows are on scrolls into view in a long list.
+                if let Some(place) = keys_highlight.get().and_then(|at| visible.iter().position(|shown| *shown == at)) {
+                    keys_scroll.reveal(place, Reveal::Nearest);
+                }
                 live::redraw(LAYER, window, cx);
             });
         let close_view = self.view.clone();

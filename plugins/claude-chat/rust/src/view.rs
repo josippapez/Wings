@@ -405,7 +405,8 @@ fn header(c: &Chat) -> Node {
         .prop("grow", true)
         // The app's status dot before the title, as a terminal pane's header has it.
         .child(Node::new("Dot").prop("state", c.agent.as_ref().map_or("idle", |agent| agent.0.as_str())))
-        .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", hover.as_str()))
+        // The title opens the menu of the project's tabs.
+        .child(crate::title_menu::title(c, &name, &hover))
         // The folder and branch in muted text beside the title, as the board has them.
         .maybe(place_text.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
         .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")));

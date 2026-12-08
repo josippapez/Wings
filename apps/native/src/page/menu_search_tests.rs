@@ -83,6 +83,7 @@ fn searchable() -> String {
                 item(6, "Release notes"),
                 { "id": 12, "type": "Heading", "props": { "level": 4 }, "children": [text_node(13, "Terminals")] },
                 item(7, "zsh"),
+                { "id": 14, "type": "Heading", "props": { "level": 4 }, "children": [] },
                 { "id": 9, "type": "Button", "props": { "onClick": "9:onClick", "keep": true }, "children": [text_node(109, "Search everything")] },
             ]},
         ]})
@@ -90,12 +91,38 @@ fn searchable() -> String {
 }
 
 fn open() -> (TestApp, TestAppWindow<Tab>) {
+    open_page(searchable())
+}
+
+/// A page whose searchable menu has a project's worth of tabs, the first with a dot, under a title too long for the
+/// window that shrinks.
+fn long() -> String {
+    fake::page("page", move |_| {
+        let title = "A title that runs on ".repeat(12);
+        let mut items = vec![json!({ "id": 5, "type": "Button", "props": { "onClick": "5:onClick" }, "children": [
+            text_node(105, "Tab 0"),
+            { "id": 205, "type": "Dot", "props": { "tone": "info" } },
+        ]})];
+        items.extend((1..40).map(|n| item(5 + n, &format!("Tab {n}"))));
+        let trigger = json!({ "id": 50, "type": "Button", "props": { "label": "Tabs" }, "children": [
+            { "id": 51, "type": "Text", "props": { "truncate": true }, "children": [text_node(52, &title)] },
+        ]});
+        let children: Vec<Value> = std::iter::once(trigger).chain(items).collect();
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Text", "children": [text_node(2, "picked nothing")] },
+            { "id": 3, "type": "Row", "children": [
+                { "id": 4, "type": "Menu", "props": { "search": { "placeholder": "Search tabs" }, "shrink": true }, "children": children },
+            ]},
+        ]})
+    })
+}
+
+fn open_page(source: String) -> (TestApp, TestAppWindow<Tab>) {
     let mut app = TestApp::new();
     app.background_executor().allow_parking();
     let root = Root::new();
     let host = Arc::new(PluginHost::new(root.config("fixture")));
     app.update(|cx| cx.set_global(Hosted { _host: host.clone(), _root: root }));
-    let source = searchable();
     let mut window = app.open_window(move |_, cx| Tab {
         page: cx.new(|cx| PageView::in_plugin(&host, &source, cx)),
         fields: cx.new(|_| FieldLayer),
@@ -190,10 +217,12 @@ fn typing_filters_the_items_hides_empty_groups_keeps_the_kept_item_and_never_dra
     assert!(ui::spot_at("menu-heading:Chats").is_none(), "a group with nothing that matches loses its heading");
     assert!(ui::spot_at("menu-heading:Terminals").is_some(), "the match's group keeps its heading");
     assert!(ui::spot_at("menu:Search everything").is_some(), "the kept item stays");
+    assert!(ui::spot_at("menu-separator").is_some(), "a heading with no words is a line over the kept item");
 
     type_in(&app, &mut window, " and more");
     assert!(ui::spot_at("menu:zsh").is_none());
     assert!(ui::spot_at("menu:Search everything").is_some(), "the kept item stays when nothing matches");
+    assert!(ui::spot_at("menu-separator").is_none(), "no line opens the list, under the field's own");
 }
 
 #[test]
@@ -235,4 +264,32 @@ fn escape_closes_the_menu() {
     key(&mut window, "escape");
     settle(&app, &mut window, |page| !page.menu_open());
     assert!(window.read(|tab, cx| tab.page.read(cx).text().contains("picked nothing")), "the page heard no pick");
+}
+
+#[test]
+fn a_long_list_scrolls_under_the_field_and_the_arrows_bring_the_item_they_are_on_into_view() {
+    let (app, mut window) = open_page(long());
+    open_menu(&app, &mut window);
+    let rows = ui::spot_at("menu-search-rows").expect("the items are drawn");
+    assert!(rows.size.height <= gpui::px(361.0), "forty items are {:?} tall", rows.size.height);
+    let last = ui::spot_at("menu:Tab 39").expect("the last item");
+    assert!(last.top() >= rows.bottom(), "the last item is out of view at first");
+    // Up from nothing lit goes to the last item, which scrolls into view.
+    key(&mut window, "up");
+    app.run_until_parked();
+    ui::forget_spots();
+    window.draw();
+    let (rows, last) = (ui::spot_at("menu-search-rows").unwrap(), ui::spot_at("menu:Tab 39").unwrap());
+    assert!(last.top() >= rows.top() && last.bottom() <= rows.bottom() + gpui::px(1.0), "{last:?} in {rows:?}");
+}
+
+#[test]
+fn an_item_draws_its_dot_and_a_shrinking_title_stays_in_the_window() {
+    let (app, mut window) = open_page(long());
+    let width = window.update(|_, window, _| window.viewport_size().width);
+    let button = ui::spot_at("page-menu:Tabs").expect("the menu's button");
+    assert!(button.right() <= width, "the title's button runs to {:?} in a window {width:?} wide", button.right());
+    open_menu(&app, &mut window);
+    assert!(ui::spot_at("menu-dot:Tab 0").is_some(), "the first item's dot is drawn");
+    assert!(ui::spot_at("menu-dot:Tab 1").is_none(), "an item without one has none");
 }

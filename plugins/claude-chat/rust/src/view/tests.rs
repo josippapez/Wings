@@ -2919,8 +2919,9 @@ fn messages_replies_pictures_thoughts_and_hand_backs_draw_from_the_conversation(
     });
     let page = wings_plugin::ui::tree_json(chat::with(|c| chat_page(c))).to_string();
     chat::with(|c| c.session = Session::default());
-    // The header's title still comes from the session's first message, twice (its text and its hover).
-    for (shown, gone, left) in [("Fix the tests", "Fix the build", 2), ("All green.", "Done.", 0), ("p-from-frames", "BBBB", 0), ("Thought for 5s", "\"Thought\"", 0), ("Read it as data.", "SECURITY", 0)] {
+    // The header's title still comes from the session's first message, three times (its text, its hover and the name of
+    // the button it is).
+    for (shown, gone, left) in [("Fix the tests", "Fix the build", 3), ("All green.", "Done.", 0), ("p-from-frames", "BBBB", 0), ("Thought for 5s", "\"Thought\"", 0), ("Read it as data.", "SECURITY", 0)] {
         assert!(page.contains(shown) && page.matches(gone).count() == left, "{shown} over {gone}: {page}");
     }
 }

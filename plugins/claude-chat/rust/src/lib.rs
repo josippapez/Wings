@@ -122,6 +122,8 @@ mod project_tabs;
 #[cfg(feature = "chat")]
 mod tabs_rail_view;
 #[cfg(feature = "chat")]
+mod title_menu;
+#[cfg(feature = "chat")]
 mod search;
 mod review;
 #[cfg(any(feature = "chat", test))]

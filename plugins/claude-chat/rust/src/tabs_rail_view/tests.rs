@@ -38,7 +38,9 @@ fn the_rail_is_off_by_default_and_the_page_is_as_before() {
     crate::project_tabs::heard(listed().as_array().unwrap());
     let (page, _) = page();
     assert!(rail_of(&page).is_none(), "{page}");
-    assert!(!page.to_string().contains("Round the discount"), "{page}");
+    let mut buttons = Vec::new();
+    found(&page, &|n| n["type"] == "Button" && n["props"]["size"] == "icon-sm" && n["props"]["title"] == "Fix the cart · needs you", &mut buttons);
+    assert!(buttons.is_empty(), "{page}");
 }
 
 #[test]

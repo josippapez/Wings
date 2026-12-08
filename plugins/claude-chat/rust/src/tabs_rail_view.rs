@@ -26,7 +26,7 @@ const SCROLL: [&str; 4] = ["M15 12h-5", "M15 8h-5", "M19 17V5a2 2 0 0 0-2-2H4", 
 const GAUGE: [&str; 2] = ["m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0"];
 
 /// The picture of a tab: a chat's, a terminal's, else its view's icon where the rail knows it, else a window.
-fn glyph(tab: &ProjectTab) -> &'static [&'static str] {
+pub(crate) fn glyph(tab: &ProjectTab) -> &'static [&'static str] {
     match tab.kind {
         Kind::Chat => &CHAT,
         Kind::Terminal => &icons::SQUARE_TERMINAL,
@@ -61,16 +61,21 @@ fn said(tab: &ProjectTab) -> String {
     said
 }
 
-/// The mark before a tab's button: its agent's status dot while it works or waits on you (which turns in the window's layer),
-/// else a quiet dot while its terminal runs something, else room for one so the buttons line up.
-fn mark(tab: &ProjectTab) -> Node {
-    let dot = if tab.working() || tab.blocked() {
+/// A tab's dot: its agent's status dot while it works or waits on you, else a quiet dot while its terminal runs something.
+pub(crate) fn dot(tab: &ProjectTab) -> Option<Node> {
+    if tab.working() || tab.blocked() {
         Some(Node::new("Dot").prop("state", tab.state.as_deref().unwrap_or("idle")))
     } else if !tab.running.is_empty() {
         Some(Node::new("Dot").prop("tone", "info"))
     } else {
         None
-    };
+    }
+}
+
+/// The mark before a tab's button: its `dot` (a working one turns in the window's layer), else room for one so the
+/// buttons line up.
+fn mark(tab: &ProjectTab) -> Node {
+    let dot = dot(tab);
     stack().prop("width", MARK).children(dot.map(|dot| row().prop("gap", "none").prop("align", "center").child(stack().prop("width", 4)).child(dot)))
 }
 
@@ -89,7 +94,7 @@ fn item(tab: &ProjectTab) -> Node {
 }
 
 /// A new terminal at the chat's folder.
-fn new_terminal() {
+pub(crate) fn new_terminal() {
     let cwd = chat::with(|c| c.cwd.clone());
     task::spawn(async move {
         let _ = host::open_pane(&cwd).await;

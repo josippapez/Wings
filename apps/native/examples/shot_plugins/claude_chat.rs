@@ -1717,6 +1717,13 @@ esac"##,
         // you, a terminal running node and a Browser page, with the Tasks pane open; and a tab too narrow for it, which leaves it out.
         ("tabs-rail-on", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("tabs-rail-narrow", panes_session.clone(), None, None, "Review"),
+        // The title as the menu of the project's tabs: open, filtered by what is typed, typed past every tab (only Search
+        // everything is left); the title's dot for another tab that runs something; and a narrow tab, where the title is cut short.
+        ("tabs-menu-open", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
+        ("tabs-menu-search", panes_session.clone(), None, Some("click:100,15;wait:300;type:cart;wait:300"), "Review"),
+        ("tabs-menu-search-empty", panes_session.clone(), None, Some("click:100,15;wait:300;type:nothing like it;wait:300"), "Review"),
+        ("tabs-title-running", panes_session.clone(), None, None, "Review"),
+        ("tabs-title-narrow", panes_session.clone(), None, None, "Review"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
         ("tool-rows", tool_rows.clone(), None, Some("row:Ran 7 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
@@ -2457,6 +2464,8 @@ esac"##,
             // Changes opens as wide as the page allows; its button narrows it. It is there only where the pane and the
             // conversation both fit, so 640 has none to press.
             &[1280.0, 1000.0]
+        } else if name == "tabs-title-narrow" {
+            &[640.0, 540.0]
         } else if name == "tabs-rail-narrow" {
             // Under 564 points the rail is left out, so the chat keeps its column.
             &[640.0, 540.0]
@@ -2515,8 +2524,9 @@ esac"##,
                 .unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            if name == "mentioned-cue" || name == "pane-tasks-usage" || name.starts_with("picture-") {
-                // The cue of a hover card draws in the window's layer for it, which the workspace draws over the page.
+            if name == "mentioned-cue" || name == "pane-tasks-usage" || name.starts_with("picture-") || name.starts_with("tabs-menu") {
+                // The cue of a hover card, and a searchable menu, draw in the window's layer for them, which the workspace draws
+                // over the page.
                 handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();
             }
             if name.starts_with("browser-") {
@@ -2569,7 +2579,15 @@ esac"##,
                     kept_hosts.push(browser_host);
                 }
             }
-            if name.starts_with("tabs-rail") {
+            if name == "tabs-title-running" {
+                // No tab waits on you, and a terminal runs a dev server: the title's plain dot.
+                let listed = json!([
+                    { "tab": "1", "kind": "chat", "title": "Round the discount", "state": "idle", "running": [], "current": true },
+                    { "tab": "2", "kind": "chat", "title": "Fix the cart count", "state": "done", "running": [], "current": false },
+                    { "tab": "4", "kind": "terminal", "title": "pnpm dev", "state": null, "running": ["node"], "current": false },
+                ]);
+                handle.update(&mut cx, |view, _, _| view.set_project_tabs(listed.to_string())).unwrap();
+            } else if name.starts_with("tabs-") {
                 // What the workspace tells a page that may see its project's tabs.
                 let listed = json!([
                     { "tab": "1", "kind": "chat", "title": "Round the discount", "state": "working", "running": [], "current": true },
