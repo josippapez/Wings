@@ -26,6 +26,7 @@ class Guard(unittest.TestCase):
             "echo start\ncargo clippy",
             "(cd apps/native && cargo run --example shot)",
             "out=$(cargo build 2>&1)",
+            'echo "$(cargo test)"',
         ]:
             self.assertEqual(guard.verdict(command), "deny", command)
 
@@ -40,6 +41,9 @@ class Guard(unittest.TestCase):
             "cat <<'EOF' > notes.md\ncargo test runs here\nsh build-rust.sh too\nEOF\necho written",
             "cargo fmt --manifest-path apps/native/Cargo.toml -- --check",
             "cargo metadata --format-version 1 --no-deps",
+            "rg -n '\\$\\(' .claude/hooks && cargo fmt",
+            "rg -n 'out=$(cargo build)' notes.md",
+            "echo \\$\\(cargo test\\)",
         ]:
             self.assertEqual(guard.verdict(command), "allow", command)
 

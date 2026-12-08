@@ -4,7 +4,8 @@ stdin. Called by builds-in-one-place.sh; tested by builds-in-one-place.test.py.
 A build is a command the shell runs: `cargo build|test|...`, `build-rust.sh`, `package-mac-app.sh` or
 `pnpm [--dir x] shot|test|build`, also after `env`, `time`, `timeout 60`, `VAR=value` and the like, and inside
 `sh -c '...'`. A mention is not one: a quoted search for "cargo test", a heredoc's text, a file name in a commit message.
-A command substitution or process substitution hides what runs, so with one any mention counts.
+A command substitution or process substitution hides what runs, so with one any mention counts. One inside single
+quotes or after a backslash is text, not a substitution.
 """
 
 import re
@@ -78,8 +79,26 @@ def builds(command):
     return False
 
 
+def substitutes(command):
+    """Whether `command` has a `$(`, a backtick or a `<(` the shell runs: not one in single quotes or escaped."""
+    single = False
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if single:
+            single = c != "'"
+        elif c == "\\":
+            i += 1
+        elif c == "'":
+            single = True
+        elif c == "`" or command.startswith(("$(", "<("), i):
+            return True
+        i += 1
+    return False
+
+
 def verdict(command):
-    if re.search(r"\$\(|`|<\(", command):
+    if substitutes(command):
         # What runs is hidden in a substitution: any build mentioned outside the queue is refused.
         for part in re.split(r"&&|\|\||;|\||&|\n", command):
             if BUILD.search(part) and not re.match(r"^\s*(sh\s+)?(\S*/)?scripts/build\.sh(\s|$)", part):
