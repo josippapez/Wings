@@ -218,8 +218,8 @@ impl PageView {
 
     /// `lines` kept whole in a box that scrolls sideways, with a thin thumb under them while there is more to the side.
     /// The box is a flex row, so that its lines are as wide as the longest: in a block they were as wide as the box, which
-    /// then had nothing to scroll to.
-    fn sideways(&self, id: u64, lines: gpui::Div) -> gpui::Div {
+    /// then had nothing to scroll to. A `Stack` with `scroll` is put in one the same way, its children as `lines`.
+    pub(super) fn sideways(&self, id: u64, lines: gpui::Div) -> gpui::Div {
         let handle = self.watched_scroll(id).handle.clone();
         let thumb = handle.clone();
         let area = div()

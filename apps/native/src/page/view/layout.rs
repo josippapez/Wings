@@ -62,7 +62,10 @@ impl PageView {
         let element = element.when_some(group, |el, group| {
             el.group(group).when(self.spin_in_layer.get(), |el| el.relative().child(ui::hover::hover_area(stack.id, self.hovers.clone())))
         });
-        self.with_context_menu(element, stack, watch, None, cx)
+        let element = self.with_context_menu(element, stack, watch, None, cx);
+        // One box that scrolls sideways round the whole column, so its children move together: a box each scrolled on its own
+        // and drew its thumb over the child under it.
+        if stack.scroll { self.sideways(stack.id, element) } else { element }
     }
 
     /// A `Stack`'s box, without its children.

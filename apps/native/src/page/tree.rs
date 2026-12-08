@@ -339,6 +339,10 @@ pub struct Stack {
     /// `quote: true`: a bar down its left edge and what it holds set in from it, as a Markdown quote is drawn. The bar is
     /// part of the box, so it runs the quote's whole height and a selection never copies it.
     pub quote: bool,
+    /// `scroll: true`: what it holds is kept whole on its lines and scrolls sideways as one when it is wider than its place,
+    /// with a thin thumb under it, as a `Code` with `scroll` does; a wheel up or down passes on. Its children are as wide as
+    /// the widest, so a diff's bands in it line up and keep their tint to the end of the longest line.
+    pub scroll: bool,
     /// `tile`: a small box for an icon, centred in it: `"icon"` is a 22 point sunk square with 6 point corners (a Live card's
     /// kind), `"success"` and `"danger"` a 15 point circle tinted in that tone (a finished call's mark).
     pub tile: Option<Tile>,
@@ -2368,6 +2372,7 @@ impl Walk {
                 measure: None,
                 min_share: None,
                 quote: on("quote"),
+                scroll: on("scroll"),
                 tile: match str_prop(&props, "tile") {
                     Some("icon") => Some(Tile::Icon),
                     Some("success") => Some(Tile::Success),
