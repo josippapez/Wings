@@ -146,7 +146,30 @@ impl PageView {
             true => div().w_full().flex_1().min_h_0(),
             false => div().w_full().flex_none().h(px(terminal.height)),
         };
+        // A slot draws where it was placed last, so a closing pane's copy would take the terminal from where it shows now.
+        if self.holding.get() && self.shows_terminal(&terminal.pane) {
+            return place.into_any_element();
+        }
         place.child(ui::slot(TERMINALS, terminal_slot(pane), None)).into_any_element()
+    }
+
+    /// Whether the page's tree has a `Terminal` for `pane`.
+    fn shows_terminal(&self, pane: &str) -> bool {
+        fn find(nodes: &[Node], pane: &str) -> bool {
+            nodes.iter().any(|node| {
+                matches!(node, Node::Terminal(terminal) if terminal.pane == pane)
+                    || node.parts().into_iter().any(|part| find(part, pane))
+            })
+        }
+        self.tree.as_ref().is_some_and(|tree| find(&tree.children, pane))
+    }
+
+    /// `nodes`, drawn as what a closing split pane held when `held`.
+    pub(super) fn held_nodes(&self, nodes: &[Node], held: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let was = self.holding.replace(held || self.holding.get());
+        let drawn = self.nodes(nodes, cx);
+        self.holding.set(was);
+        drawn
     }
 
     /// Where an `OpenedTab` shows: the workspace draws the tab's own page over this place, in the `TABS` layer, so what it

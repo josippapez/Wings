@@ -6567,6 +6567,81 @@ mod motion {
         stops(&app, &mut window);
     }
 
+    /// Draws its page in every draw of the window, with the window's slots started, so where a terminal's slot is can be read.
+    struct SlotTab(gpui::Entity<PageView>);
+
+    impl gpui::Render for SlotTab {
+        fn render(&mut self, window: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            use gpui::{Styled, div, prelude::*};
+            crate::ui::start_draw(window.window_handle().window_id());
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    /// A terminal moved from a closing docked pane to the main pane shows in the main pane while the pane slides shut: the
+    /// copy the closing pane holds took the terminal's place, and it was blank until the slide was over.
+    #[test]
+    fn a_terminal_moved_out_of_a_closing_docked_pane_shows_where_it_went_while_the_pane_slides() {
+        let source = counting(|heard| {
+            let terminal = |id: usize| json!({ "id": id, "type": "Terminal", "props": { "pane": "5", "fill": true } });
+            let (start, end) = match heard % 2 {
+                1 => (vec![text(3, 4, format!("Main {heard}"))], vec![terminal(10)]),
+                _ => (vec![text(3, 4, format!("Main {heard}")), terminal(11)], Vec::new()),
+            };
+            json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+                "props": { "defaultSize": 240, "side": "end", "dock": true }, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": start },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": end }] }] })
+        });
+        let mut app = TestApp::new();
+        app.background_executor().allow_parking();
+        let host = hosted(&mut app);
+        let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(900.0), px(400.0)));
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| SlotTab(gpui::AppContext::new(cx, |cx| PageView::in_plugin(&host, &source, cx))),
+        );
+        window.update(|tab, _, cx| tab.0.update(cx, |view, cx| view.set_terminals(vec![5], "[5]".into(), cx)));
+        let until = |app: &TestApp, window: &mut TestAppWindow<SlotTab>, shows: &str| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !window.read(|tab, cx| tab.0.read(cx).text().contains(shows)) {
+                assert!(Instant::now() < deadline, "the page never showed {shows}");
+                app.run_until_parked();
+                window.draw();
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let pass = |app: &TestApp, window: &mut TestAppWindow<SlotTab>, ms: u64| {
+            app.advance_clock(Duration::from_millis(ms));
+            app.run_until_parked();
+            window.update(|_, window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            app.run_until_parked();
+            window.draw();
+        };
+        let terminal_x = |window: &mut TestAppWindow<SlotTab>| {
+            window.update(|_, window, _| {
+                let slots = crate::ui::slots::shown(window.window_handle().window_id(), crate::page::TERMINALS);
+                let name = crate::page::terminal_slot(5);
+                slots.iter().find(|(slot, _)| *slot == name).map(|(_, slot)| f32::from(slot.bounds.origin.x))
+            })
+        };
+        until(&app, &mut window, "Main 0");
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        until(&app, &mut window, "Main 1");
+        for _ in 0..10 {
+            pass(&app, &mut window, 100);
+        }
+        assert!(terminal_x(&mut window).expect("the docked terminal has its place") > 600.0, "it starts in the pane");
+
+        window.read(|tab, cx| tab.0.read(cx).tell("9:go"));
+        until(&app, &mut window, "Main 2");
+        pass(&app, &mut window, 60);
+        let x = terminal_x(&mut window).expect("the moved terminal has its place");
+        assert!(x < 50.0, "mid-slide it shows in the main pane, not in the pane going away: at {x}");
+    }
+
     #[test]
     fn a_child_that_leaves_a_stack_lingers_as_a_ghost_while_its_height_eases_to_nothing_and_then_goes() {
         let (app, mut window) = open_cached(cards_page(), "heard 0");

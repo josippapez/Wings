@@ -144,7 +144,7 @@ impl PageView {
                                 .flex()
                                 .flex_col()
                                 .map(|inner| if moving { inner.w(px(width)).flex_none() } else { inner.w_full() })
-                                .children(self.nodes(end, cx)),
+                                .children(self.held_nodes(end, split.end.is_empty(), cx)),
                         ),
                 ))
                 .when(resizable && !slid.leaving, |column| column.child(self.split_edge(split, cx)));

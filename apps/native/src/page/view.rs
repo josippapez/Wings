@@ -415,6 +415,8 @@ pub struct PageView {
     former_inputs: RefCell<Vec<gpui::WeakFocusHandle>>,
     /// The terminals the agent of the page's tab opened, by pane: the only ones its `Terminal` nodes draw.
     terminals: Vec<usize>,
+    /// What a closing split pane held is being drawn: a terminal the page now shows elsewhere stays there.
+    holding: Cell<bool>,
     /// The list of them the page was last told, which a page that starts again is told again.
     terminals_told: Option<String>,
     /// The tabs the page opened for its agent, by tab id: the only ones its `OpenedTab` nodes draw.

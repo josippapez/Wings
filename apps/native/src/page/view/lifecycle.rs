@@ -472,6 +472,7 @@ impl PageView {
             pressed_with: RefCell::new(None),
             former_inputs: RefCell::default(),
             terminals: Vec::new(),
+            holding: Cell::new(false),
             terminals_told: None,
             tabs: Vec::new(),
             tabs_told: None,
