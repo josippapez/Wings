@@ -406,12 +406,13 @@ pub fn lend_to(plugin: &str, scope: &str, on: bool) {
 }
 
 /// The profile whose extensions the pages of `profile` (any of its plugin's partitions) use besides their own: the
-/// Browser's, when `profile`'s plugin may use them and isn't the Browser.
+/// Browser's, when `profile`'s plugin may use them, and in the Browser's own partitions (an agent's tabs, in its Claude
+/// account's), where the person signs in for it.
 pub fn lender_of(profile: &Profile) -> Option<Profile> {
     let lent = LENT.lock().unwrap();
     let lender = lent.lender.clone()?;
-    let borrows = lent.borrowers.contains(&(profile.plugin.clone(), profile.scope.clone()));
-    (borrows && lender != profile.with_partition("")).then_some(lender)
+    let borrows = lender == profile.with_partition("") || lent.borrowers.contains(&(profile.plugin.clone(), profile.scope.clone()));
+    (borrows && lender != *profile).then_some(lender)
 }
 
 #[cfg(test)]

@@ -693,7 +693,8 @@ pub fn buttons(profile: &Profile, imported: bool, url: &str) -> Vec<views::Exten
 }
 
 /// Whether `profile`'s pages have extensions: the profile that started Chromium its own, a plugin's that may use the
-/// Browser's those. One that started again without the permission has none, though they stay loaded for the run.
+/// Browser's and the Browser's partitions those. One that started again without the permission has none, though they
+/// stay loaded for the run.
 fn has_extensions(profile: &Profile) -> bool {
     runtime::global().as_ref() == Some(profile) || extensions::lender_of(profile).is_some()
 }
@@ -1263,6 +1264,34 @@ mod tests {
 
         crate::web::extensions::lend_to("borrowing-chat", "c", false);
         assert!(buttons(&work, false, url).is_empty(), "started again without the permission");
+    }
+
+    /// An agent's tab in the Browser keeps its cookies in its Claude account's partition, a profile of its own in
+    /// Chromium: the extensions the person added in the Browser load and show there too, so they can sign in with their
+    /// password manager when the agent hands the sign-in over. The Browser asks for no permission to use its own.
+    #[test]
+    fn the_browsers_partitions_get_its_extensions() {
+        let storage = std::path::Path::new("/data/plugin-storage");
+        // The same lender as the other tests, which may run alongside.
+        let browser = Profile::of("browser", "lend-b", storage);
+        crate::web::extensions::set_lender(browser.clone());
+        let work = browser.with_partition("work");
+        let vault = Loaded {
+            id: "vault".into(),
+            chrome: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "Bitwarden".into(),
+            popup: Some("popup/index.html".into()),
+            button: true,
+            icon: None,
+            hosts: vec!["https://*/*".into()],
+            into: work.clone(),
+        };
+        LOADED.with_borrow_mut(|loaded| loaded.push(vault));
+        let url = "http://localhost:4300/sign-in";
+        assert_eq!(buttons(&work, false, url).iter().map(|button| button.id.as_str()).collect::<Vec<_>>(), ["vault"]);
+        assert!(buttons(&browser.with_partition("personal"), false, url).is_empty(), "loaded in another partition's profile only");
+        context_ready(&work);
+        assert_eq!(BORROWING.with_borrow(Vec::clone), [work.clone()], "the Browser's load in its context, and those it adds later");
     }
 
     /// A press on the button while its popup shows takes the keyboard from the popup, which closes it: the click that
