@@ -1,0 +1,238 @@
+//! A `Menu` with `search`, as a project's tabs under a chat's title are listed: the field takes the keyboard as the menu
+//! opens, typing filters the items and their headings in the window's layer without drawing the page, the kept item
+//! stays, the arrows and Enter go over what shows, and the pick carries what was typed.
+
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    Entity, Focusable, Global, Keystroke, MouseButton, StyleRefinement, TestApp, TestAppWindow, Window, div, point,
+    prelude::*,
+};
+use serde_json::{Value, json};
+
+use super::{
+    plugin::{PluginHost, tests::Root},
+    runtime::fake,
+    view::PageView,
+};
+use crate::{
+    text_field::FieldLayer,
+    ui::{
+        self,
+        live::{self, Kind},
+        place_view, slots,
+    },
+};
+
+struct Hosted {
+    _host: Arc<PluginHost>,
+    _root: Root,
+}
+
+impl Global for Hosted {}
+
+/// The page kept as last drawn and put on screen, as the workspace draws a tab's page, with the window's layers over it,
+/// each a view of its own, counting the window's draws.
+struct Tab {
+    page: Entity<PageView>,
+    fields: Entity<FieldLayer>,
+    layers: [Entity<live::Layer>; 5],
+    drawn: usize,
+}
+
+impl Render for Tab {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.drawn += 1;
+        let id = window.window_handle().window_id();
+        slots::start_draw(id);
+        place_view(self.page.entity_id(), id);
+        div()
+            .relative()
+            .size_full()
+            .child(self.page.clone().cached(StyleRefinement::default().size_full()))
+            .child(self.fields.clone())
+            .children(self.layers.clone())
+    }
+}
+
+fn text_node(id: u64, text: &str) -> Value {
+    json!({ "id": id, "type": "#text", "text": text })
+}
+
+fn item(id: u64, text: &str) -> Value {
+    json!({ "id": id, "type": "Button", "props": { "onClick": format!("{id}:onClick") }, "children": [text_node(id + 100, text)] })
+}
+
+/// A page with a searchable menu of two groups and a kept last item, and a line saying what it last heard picked.
+fn searchable() -> String {
+    let mut picked = "nothing".to_owned();
+    fake::page("page", move |event| {
+        if let Some((handler, payload)) = event {
+            picked = format!("{handler} query={}", payload["query"].as_str().unwrap_or("none"));
+        }
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Text", "children": [text_node(2, &format!("picked {picked}"))] },
+            { "id": 3, "type": "Menu", "props": { "search": { "placeholder": "Search tabs" } }, "children": [
+                { "id": 4, "type": "Button", "props": { "label": "Tabs" }, "children": [text_node(40, "Tabs")] },
+                { "id": 10, "type": "Heading", "props": { "level": 4 }, "children": [text_node(11, "Chats")] },
+                item(5, "Fix the build"),
+                item(6, "Release notes"),
+                { "id": 12, "type": "Heading", "props": { "level": 4 }, "children": [text_node(13, "Terminals")] },
+                item(7, "zsh"),
+                { "id": 9, "type": "Button", "props": { "onClick": "9:onClick", "keep": true }, "children": [text_node(109, "Search everything")] },
+            ]},
+        ]})
+    })
+}
+
+fn open() -> (TestApp, TestAppWindow<Tab>) {
+    let mut app = TestApp::new();
+    app.background_executor().allow_parking();
+    let root = Root::new();
+    let host = Arc::new(PluginHost::new(root.config("fixture")));
+    app.update(|cx| cx.set_global(Hosted { _host: host.clone(), _root: root }));
+    let source = searchable();
+    let mut window = app.open_window(move |_, cx| Tab {
+        page: cx.new(|cx| PageView::in_plugin(&host, &source, cx)),
+        fields: cx.new(|_| FieldLayer),
+        layers: [Kind::ViewSpinners, Kind::Pulses, Kind::Counts, Kind::Hovers, Kind::Progress].map(|kind| cx.new(|_| live::Layer::new(kind))),
+        drawn: 0,
+    });
+    window.update(|_, window, _| window.activate_window());
+    settle(&app, &mut window, |page| page.text().contains("picked nothing"));
+    // Past the page's coming in, so what is pressed is in its place.
+    app.advance_clock(ui::motion::RISE * 2);
+    app.run_until_parked();
+    window.draw();
+    (app, window)
+}
+
+/// Waits in real time for the page, on its own thread, to be as `done` says.
+fn settle(app: &TestApp, window: &mut TestAppWindow<Tab>, done: impl Fn(&PageView) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.run_until_parked();
+        window.draw();
+        if window.read(|tab, cx| done(tab.page.read(cx))) {
+            return;
+        }
+        let text = window.read(|tab, cx| tab.page.read(cx).text());
+        assert!(Instant::now() < deadline, "the page shows {text:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn click_spot(window: &mut TestAppWindow<Tab>, name: &str) {
+    let at = ui::spot_at(name).unwrap_or_else(|| panic!("{name} is drawn")).center();
+    window.simulate_click(point(at.x, at.y), MouseButton::Left);
+}
+
+fn key(window: &mut TestAppWindow<Tab>, key: &'static str) {
+    window.simulate_event(gpui::KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+}
+
+/// Opens the menu with a click on its button.
+fn open_menu(app: &TestApp, window: &mut TestAppWindow<Tab>) {
+    click_spot(window, "page-menu:Tabs");
+    settle(app, window, |page| page.menu_open() && page.search_menu_field().is_some());
+    app.run_until_parked();
+    window.draw();
+}
+
+/// Types `text` into what has the keyboard and draws what that did, from a clean slate of spots.
+fn type_in(app: &TestApp, window: &mut TestAppWindow<Tab>, text: &str) {
+    window.simulate_input(text);
+    app.run_until_parked();
+    ui::forget_spots();
+    window.draw();
+}
+
+fn renders(window: &TestAppWindow<Tab>) -> usize {
+    window.read(|tab, cx| tab.page.read(cx).renders())
+}
+
+#[test]
+fn the_search_field_has_the_keyboard_as_the_menu_opens() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    let focused = window.update(|tab, window, cx| {
+        let field = tab.page.read(cx).search_menu_field().expect("the menu has a search field");
+        field.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(focused, "the search field takes the keyboard");
+    assert!(ui::spot_at("page-menu-search:Tabs").is_some(), "the field is drawn in the menu");
+    assert!(ui::spot_at("menu-heading:Chats").is_some() && ui::spot_at("menu:Fix the build").is_some());
+}
+
+#[test]
+fn typing_filters_the_items_hides_empty_groups_keeps_the_kept_item_and_never_draws_the_page() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    // GPUI draws the whole window again, every view kept as last drawn too, when the input turns from the mouse that
+    // opened the menu to the keyboard (`Window::dispatch_event`'s modality): a key that does nothing takes that first.
+    let before = renders(&window);
+    key(&mut window, "f1");
+    app.run_until_parked();
+    window.draw();
+    eprintln!("[measure] the first key after the click that opened the menu: the page rendered {} times", renders(&window) - before);
+    let (pages, frames) = (renders(&window), window.read(|tab, _| tab.drawn));
+    type_in(&app, &mut window, "zsh");
+    let (pages, frames) = (renders(&window) - pages, window.read(|tab, _| tab.drawn) - frames);
+    eprintln!("[measure] typing 3 letters in a searchable menu: the page rendered {pages} times, the window drew {frames}");
+    assert_eq!(pages, 0, "typing drew the page {pages} times");
+    assert!(ui::spot_at("menu:zsh").is_some(), "the match shows");
+    assert!(ui::spot_at("menu:Fix the build").is_none() && ui::spot_at("menu:Release notes").is_none(), "the rest don't");
+    assert!(ui::spot_at("menu-heading:Chats").is_none(), "a group with nothing that matches loses its heading");
+    assert!(ui::spot_at("menu-heading:Terminals").is_some(), "the match's group keeps its heading");
+    assert!(ui::spot_at("menu:Search everything").is_some(), "the kept item stays");
+
+    type_in(&app, &mut window, " and more");
+    assert!(ui::spot_at("menu:zsh").is_none());
+    assert!(ui::spot_at("menu:Search everything").is_some(), "the kept item stays when nothing matches");
+}
+
+#[test]
+fn the_arrow_keys_skip_the_items_that_dont_show() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "build");
+    // "Fix the build" and then the kept item, past "Release notes" and "zsh", which don't show.
+    key(&mut window, "down");
+    key(&mut window, "down");
+    key(&mut window, "enter");
+    settle(&app, &mut window, |page| page.text().contains("picked 9:onClick query=build"));
+    assert!(!window.read(|tab, cx| tab.page.read(cx).menu_open()), "the pick closes the menu");
+}
+
+#[test]
+fn enter_with_nothing_highlighted_picks_the_first_match_and_tells_the_page_what_was_typed() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "NOTES");
+    key(&mut window, "enter");
+    settle(&app, &mut window, |page| page.text().contains("picked 6:onClick query=NOTES"));
+}
+
+#[test]
+fn a_click_on_an_item_tells_the_page_what_was_typed() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "fix");
+    click_spot(&mut window, "menu:Fix the build");
+    settle(&app, &mut window, |page| page.text().contains("picked 5:onClick query=fix"));
+}
+
+#[test]
+fn escape_closes_the_menu() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "z");
+    key(&mut window, "escape");
+    settle(&app, &mut window, |page| !page.menu_open());
+    assert!(window.read(|tab, cx| tab.page.read(cx).text().contains("picked nothing")), "the page heard no pick");
+}

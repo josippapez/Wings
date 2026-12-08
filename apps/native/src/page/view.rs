@@ -42,6 +42,8 @@ pub(super) mod hover_card_view;
 mod column_window_view;
 #[path = "popup_menu_view.rs"]
 mod popup_menu_view;
+#[path = "menu_search_view.rs"]
+mod menu_search_view;
 #[path = "sunburst_view.rs"]
 mod sunburst_view;
 #[path = "tab_strip_view.rs"]
@@ -273,6 +275,8 @@ pub struct PageView {
     menu_recovery: crate::ui::behaviors::FocusRecovery,
     /// The open `Menu`'s item the arrow keys picked out, by its index in the menu's items, which Enter picks.
     menu_keys: crate::ui::behaviors::MenuKeys,
+    /// The open `Menu` with `search`: its field and the item the arrow keys are on (`menu_search_view`).
+    menu_search: Option<menu_search_view::SearchMenu>,
     /// The same for an open popup menu.
     popup_keys: crate::ui::behaviors::MenuKeys,
     /// Where each select and combobox was drawn, by node id, and how tall the window was: its menu is as wide, and as
@@ -417,12 +421,12 @@ pub struct PageView {
     tabs: Vec<usize>,
     /// The list of them the page was last told, which a page that starts again is told again.
     tabs_told: Option<String>,
+    /// The project's tabs the page was last told of (`projectTabs`), which a page that starts again is told again.
+    project_tabs_told: Option<String>,
     /// Where the page, opened for another tab, was last told it is drawn (`placed`), which a page that starts again is
     /// told again.
     placed_told: RefCell<Option<&'static str>>,
     /// The page's spinners, working dots and shimmers move in the window's layer for them (`ui::view_spinner_layer`) in
-    /// The project's tabs the page was last told of (`projectTabs`), which a page that starts again is told again.
-    project_tabs_told: Option<String>,
     /// this render: a step of them then draws the layer, not the whole page. Only while a piece of the window puts the page on screen and draws
     /// that layer (`ui::place_view`), and nothing of the page's own is over them.
     spin_in_layer: Cell<bool>,

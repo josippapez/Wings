@@ -1088,6 +1088,8 @@ pub struct Button {
     /// `showOnHover: true`: inside a `Card`, drawn only while the pointer is on the card or the button has the
     /// keyboard, as a board card's actions.
     pub show_on_hover: bool,
+    /// `keep: true`: an item of a `Menu` with `search` that shows whatever is typed, like a last "Search everything" row.
+    pub keep: bool,
     pub children: Vec<Node>,
 }
 
@@ -1665,17 +1667,30 @@ pub struct Select {
 }
 
 /// wings-plugin-ui's `Menu`: a button that opens a list of actions over the page, under it. The page sends the button
-/// and then one `Button` for each item, with its own click.
+/// and then one `Button` for each item, with its own click, and `Heading`s over groups of them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
     pub id: u64,
     /// The button that opens it, one `Node::Button`. The app opens the menu on its click, and sends the page nothing.
     pub trigger: Vec<Node>,
-    /// The items, each a `Node::Button`: its text, its click, and red when its variant is destructive.
+    /// The items, each a `Node::Button` (its text, its click, and red when its variant is destructive) or a
+    /// `Node::Heading`, a small muted label over the items after it.
     pub items: Vec<Node>,
     /// The menu lines up with the button's right edge instead of its left.
     pub end: bool,
+    /// `search: { placeholder }`: a field at the top of the open menu that filters its items by their text.
+    pub search: Option<MenuSearch>,
 }
+
+/// A `Menu`'s search field. What is typed stays in the app until an item is picked, whose click then carries it as
+/// `{ "query": ... }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuSearch {
+    pub placeholder: String,
+}
+
+/// The most characters of a menu's search placeholder.
+const MAX_PLACEHOLDER_CHARS: usize = 200;
 
 /// wings-plugin-ui/native's `Combobox`, which has no node of its own: the page sends a stack of its field and, under
 /// it, the options that match the field as chips, or a muted line saying none do. The app draws them as a list over
@@ -2512,6 +2527,7 @@ impl Walk {
                     .filter(|text| !text.is_empty())
                     .map(|text| cut(text.to_owned())),
                 show_on_hover: on("showOnHover"),
+                keep: on("keep"),
                 children: parts(children),
             }),
             "Notice" => Node::Notice(Notice {
@@ -2878,6 +2894,7 @@ impl Walk {
                     shortcut: str_prop(&props, "shortcut").and_then(Shortcut::parse),
                     description: None,
                     show_on_hover: false,
+                    keep: false,
                     children: parts(children),
                 },
                 indent: number(&props, "indent")
@@ -2913,14 +2930,24 @@ impl Walk {
                 }
             }
             "Menu" => {
-                let mut buttons = children
-                    .into_iter()
-                    .filter(|node| matches!(node, Node::Button(_)));
+                // The first button opens it; the buttons and headings after it are its items.
+                let mut items: Vec<Node> =
+                    children.into_iter().filter(|node| matches!(node, Node::Button(_) | Node::Heading(_))).collect();
+                let trigger = items.iter().position(|node| matches!(node, Node::Button(_))).map(|at| items.remove(at));
+                let search = props.get("search").and_then(Value::as_object).map(|search| MenuSearch {
+                    placeholder: str_prop(search, "placeholder")
+                        .filter(|placeholder| !placeholder.trim().is_empty())
+                        .unwrap_or("Search")
+                        .chars()
+                        .take(MAX_PLACEHOLDER_CHARS)
+                        .collect(),
+                });
                 Node::Menu(Menu {
                     id,
-                    trigger: buttons.next().into_iter().collect(),
-                    items: buttons.collect(),
+                    trigger: trigger.into_iter().collect(),
+                    items,
                     end: str_prop(&props, "align") == Some("end"),
+                    search,
                 })
             }
             _ => return Ok(None),

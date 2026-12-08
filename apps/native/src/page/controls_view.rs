@@ -1012,6 +1012,7 @@ impl PageView {
             .unwrap_or_else(|| plain_text(&trigger.children));
         let spot = ui::spot(|| format!("page-menu:{name}"));
         let trigger = menu_trigger(trigger, self.menu == Some(id));
+        let search = menu.search.clone();
         let trigger = self
             .button_element(&trigger, 0.0, cx)
             .when(pill, |button| {
@@ -1024,12 +1025,22 @@ impl PageView {
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
                 view.toggle_menu(id, cx);
-                if view.menu == Some(id) {
-                    view.menu_keys.highlight = None;
-                    view.menu_recovery.open(&view.menu_focus, window, cx);
+                match &search {
+                    Some(search) if view.menu == Some(id) => view.open_search_menu(id, search, window, cx),
+                    None if view.menu == Some(id) => {
+                        view.menu_keys.highlight = None;
+                        view.menu_recovery.open(&view.menu_focus, window, cx);
+                    }
+                    _ => {}
                 }
             }));
-        let phase = self.popovers.phase(format!("page-menu-{id}"), self.menu == Some(id), |this: &mut Self| &mut this.popovers, cx);
+        // A searchable menu draws in a layer of the window, so typing in it never draws the page (`menu_search_view`).
+        let searched = menu.search.is_some().then(|| self.search_menu_slot(menu, &name, cx)).flatten();
+        let phase = if menu.search.is_some() {
+            None
+        } else {
+            self.popovers.phase(format!("page-menu-{id}"), self.menu == Some(id), |this: &mut Self| &mut this.popovers, cx)
+        };
         let popup = phase.map(|phase| ui::motion::with_phase(phase, || {
             let (bounds, window_height) = self.select_bounds.get(&id).copied().unwrap_or_default();
             // About as tall as `ui::menu_item_text`'s 28pt rows and the box's padding: a menu with no room under its
@@ -1040,8 +1051,10 @@ impl PageView {
             // One item with an icon gives every item a slot for it, so the labels line up.
             let has_icons = menu.items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
             let items = menu.items.iter().enumerate().filter_map(|(at, node)| {
-                let Node::Button(item) = node else {
-                    return None;
+                let item = match node {
+                    Node::Button(item) => item,
+                    Node::Heading(heading) => return Some(menu_heading(plain_text(&heading.children))),
+                    _ => return None,
                 };
                 let text = plain_text(&item.children);
                 let label = if text.trim().is_empty() {
@@ -1134,6 +1147,7 @@ impl PageView {
             .children(spot)
             .child(trigger)
             .children(popup)
+            .children(searched)
             .into_any_element()
     }
 }
@@ -1242,15 +1256,30 @@ mod menu_trigger_tests {
 }
 
 /// The drawing an item of a menu has in front of its text, if any.
-fn menu_icon(item: &tree::Button) -> Option<&tree::Svg> {
+pub(super) fn menu_icon(item: &tree::Button) -> Option<&tree::Svg> {
     item.children.iter().find_map(|child| match child {
         Node::Svg(drawing) => Some(drawing),
         _ => None,
     })
 }
 
+/// A menu's `Heading`: a small muted label over the items of its group.
+pub(super) fn menu_heading(label: String) -> AnyElement {
+    div()
+        .px(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(theme::palette().muted_foreground))
+        .whitespace_nowrap()
+        .children(ui::spot(|| format!("menu-heading:{label}")))
+        .child(label)
+        .into_any_element()
+}
+
 /// An item's icon at the app's own menu icon size and colour (`ui::menu_item`'s), or an empty slot as wide.
-fn menu_glyph(item: &tree::Button, label: &str, destructive: bool) -> AnyElement {
+pub(super) fn menu_glyph(item: &tree::Button, label: &str, destructive: bool) -> AnyElement {
     let palette = crate::theme::palette();
     let slot = div().relative().size(px(16.0)).flex_none();
     match menu_icon(item) {

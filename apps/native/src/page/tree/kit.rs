@@ -99,6 +99,7 @@ pub(super) fn list_row(id: u64, children: Vec<Node>, on_click: Option<String>, t
                 shortcut: None,
                 description: None,
                 show_on_hover: false,
+                keep: false,
                 children: vec![line],
             },
             indent: 0.0,

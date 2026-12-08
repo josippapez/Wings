@@ -113,6 +113,27 @@ pub fn menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool) -> 
     if end { menu.prop("align", "end") } else { menu }
 }
 
+/// `menu` with a search field at its top, showing `placeholder` and taking the keyboard as the menu opens. Typing filters
+/// the items by their text, in any case; a `menu_heading` shows only while something in its group does. Arrows and Enter
+/// go over what shows, and Enter picks the first match when none is highlighted. What is typed stays in the app: the page
+/// hears nothing while you type, and the item picked hears it as `{ "query": ... }` (`menu_pick`). Needs a Wings after
+/// 0.2.196; an older one draws a plain menu without its headings.
+pub fn search_menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool, placeholder: &str) -> Node {
+    menu(trigger, items, end).prop("search", json!({ "placeholder": placeholder }))
+}
+
+/// A small muted label over the items after it in a `menu` or `search_menu`. Needs a Wings after 0.2.196.
+pub fn menu_heading(text: impl Into<String>) -> Node {
+    Node::new("Heading").prop("level", 4).text(text)
+}
+
+/// An item of a `search_menu` labelled `label`: `on_pick` hears what was typed in the menu's field, empty when nothing
+/// was. A `keep` item shows whatever is typed, like a last "Search everything" row that takes the words elsewhere.
+pub fn menu_pick(label: impl Into<String>, keep: bool, on_pick: impl Fn(&str) + 'static) -> Node {
+    let item = Node::new("Button").on("onClick", move |event| on_pick(event["query"].as_str().unwrap_or_default())).text(label);
+    if keep { item.prop("keep", true) } else { item }
+}
+
 /// A menu of `items` (buttons) opened at the window point `(x, y)`, as a context menu is. `on_close` hears Escape and a
 /// press outside: leave it out of the page then.
 pub fn popup_menu(x: f64, y: f64, items: impl IntoIterator<Item = Node>, on_close: impl Fn() + 'static) -> Node {
@@ -947,6 +968,9 @@ mod tests {
         assert_eq!(props(bar("bottom", [])), json!(["Bar", { "edge": "bottom" }]));
         assert_eq!(props(menu(text("Menu"), [], true)), json!(["Menu", { "align": "end" }]));
         assert_eq!(props(menu(text("Menu"), [], false)), json!(["Menu", {}]));
+        assert_eq!(props(search_menu(text("Tabs"), [], false, "Search tabs")), json!(["Menu", { "search": { "placeholder": "Search tabs" } }]));
+        assert_eq!(props(menu_heading("Chats")), json!(["Heading", { "level": 4 }]));
+        assert_eq!(props(menu_pick("Search everything", true, |_| {}))[1]["keep"], json!(true));
         assert_eq!(props(hover_card(text("PR"), text("details"), 300)), json!(["HoverCard", { "width": 300 }]));
     }
 
@@ -963,6 +987,18 @@ mod tests {
         assert_eq!(slots(board_column(text("Todo"), None, None)), ["title"]);
         assert_eq!(props(board_cell("Todo", text("x"))), json!(["BoardColumn", { "label": "Todo", "cell": true }]));
         assert_eq!(props(board_row([])), json!(["BoardRow", {}]));
+    }
+
+    #[test]
+    fn a_menu_pick_hears_what_was_typed() {
+        let typed = Rc::new(RefCell::new(String::from("unset")));
+        let kept = typed.clone();
+        let (tree, handlers) = export(vec![menu_pick("Search everything", true, move |query| *kept.borrow_mut() = query.to_owned())]);
+        let handler = tree[0]["props"]["onClick"].as_str().unwrap();
+        assert!(handlers.call(handler, &json!({ "query": "build" })));
+        assert_eq!(*typed.borrow(), "build");
+        assert!(handlers.call(handler, &Value::Null), "an older Wings sends no query");
+        assert_eq!(*typed.borrow(), "");
     }
 
     #[test]
