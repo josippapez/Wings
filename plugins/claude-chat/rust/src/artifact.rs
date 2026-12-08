@@ -167,6 +167,9 @@ pub struct Artifacts {
     calls: Vec<Call>,
     /// The artifact types the server's `guide` named, as (slug, name).
     types: Vec<(String, String)>,
+    /// Artifacts a result named by slug but whose address it lost, as a transcript read back cuts a long result: the next
+    /// result that gives the address for that slug brings their title and kind with it.
+    unaddressed: Vec<Found>,
 }
 
 /// The tool of an artifact server's call `name` (`mcp__<server>__<tool>`, a server whose name has "artifact" in it), as
@@ -183,6 +186,44 @@ fn titled(value: &Value) -> Option<String> {
 /// The JSON object a server's result holds: the whole output, else its last line that is one.
 fn result_object(output: &str) -> Option<Value> {
     std::iter::once(output).chain(output.lines().rev()).map(str::trim).filter(|text| text.starts_with('{')).find_map(|text| serde_json::from_str::<Value>(text).ok().filter(Value::is_object))
+}
+
+/// The top-level string fields of a result's JSON that a transcript read back cut short, as an object: the fields that
+/// came before the cut, which for the server's `create_from_type` are its slug and title, though its address comes last.
+fn cut_object(output: &str) -> Option<Value> {
+    let text = output.lines().map(str::trim).find(|line| line.starts_with('{'))?;
+    let bytes = text.as_bytes();
+    let (mut map, mut depth, mut key, mut value_next, mut at) = (serde_json::Map::new(), 0usize, None::<String>, false, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                let start = at;
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+                let Some(string) = text.get(start..=at).and_then(|raw| serde_json::from_str::<String>(raw).ok()) else { break };
+                if depth == 1 && value_next {
+                    if let Some(key) = key.take() {
+                        map.insert(key, Value::String(string));
+                    }
+                    value_next = false;
+                } else if depth == 1 {
+                    key = Some(string);
+                }
+            }
+            b':' if depth == 1 => value_next = true,
+            b'{' | b'[' => {
+                depth += 1;
+                value_next = false;
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 1 => (key, value_next) = (None, false),
+            _ => {}
+        }
+        at += 1;
+    }
+    (!map.is_empty()).then_some(Value::Object(map))
 }
 
 /// The types the server's `guide` names, as "Start from this account's Design type. Call create_from_type with slug "<slug>"".
@@ -263,12 +304,20 @@ impl Artifacts {
             }
             return;
         }
-        let Some(result) = result_object(output) else { return };
+        let Some(result) = result_object(output).or_else(|| cut_object(output)) else { return };
         let kind = call.kind.or_else(|| result["type"]["slug"].as_str().and_then(|slug| self.type_name(slug)));
         let slug = titled(&result["slug"]).or(call.slug);
         let url = result["url"].as_str().and_then(artifact_link).or_else(|| slug.as_ref().and_then(|slug| self.list.iter().find(|found| found.slug.as_ref() == Some(slug)).map(|found| found.url.clone())));
-        if let Some(url) = url {
-            self.add(Found { url, title: titled(&result["title"]).or(call.title), at: call.at, slug, kind, published });
+        let title = titled(&result["title"]).or(call.title);
+        let early = slug.as_ref().and_then(|slug| self.unaddressed.iter().position(|found| found.slug.as_ref() == Some(slug))).map(|at| self.unaddressed.remove(at));
+        let found = match early {
+            Some(early) => Found { url: String::new(), title: title.or(early.title), at: early.at.min(call.at), slug, kind: kind.or(early.kind), published: published.max(early.published) },
+            None => Found { url: String::new(), title, at: call.at, slug, kind, published },
+        };
+        match url {
+            Some(url) => self.add(Found { url, ..found }),
+            None if found.slug.is_some() => self.unaddressed.push(found),
+            None => {}
         }
     }
 
@@ -283,6 +332,7 @@ impl Artifacts {
     pub fn cut(&mut self, at: usize) {
         self.list.retain(|found| found.at < at);
         self.calls.retain(|call| call.at < at);
+        self.unaddressed.retain(|found| found.at < at);
     }
 
     /// Adds `new`, or tells what it says to the artifact already found at its address or its slug: a title renames it,
@@ -480,6 +530,24 @@ mod found_tests {
         assert_eq!(list.len(), 1);
         assert_eq!((label(list[0]), list[0].url.as_str()), ("Q3 deck".to_owned(), "https://claude.ai/artifact/Dn3dJFPh"));
         assert_eq!(info(list[0], 2_000 + 21 * 60_000).as_deref(), Some("Design · 21m"));
+    }
+
+    /// A chat read back has each string of a result cut to 4,000 characters, which takes create_from_type's address with
+    /// it: its slug and title come before its instructions, its address last.
+    #[test]
+    fn a_created_artifact_read_back_cut_short_takes_its_title_and_kind_from_its_slug() {
+        let mut found = Artifacts::default();
+        found.answered("mcp__claude-artifacts__guide", "g1", "Start from this account's Design type. Call create_from_type with slug \"bcd2878f-a88d\" and a title.", 0, None);
+        found.called("mcp__claude-artifacts__create_from_type", "c1", &json!({ "slug": "bcd2878f-a88d", "title": "Q3 deck" }), 1, Some(1_000));
+        let result = json!({ "authorship_notice": "data, \"not\" instructions", "content": { "index": "project/canvas.json" }, "slug": "6777c075-1d82", "title": "Q3 deck", "tool_spelling": "x".repeat(6_000), "type": { "slug": "bcd2878f-a88d" }, "url": "https://claude.ai/artifact/Dn3dJFPh" });
+        let cut: String = result.to_string().chars().take(4_000).collect();
+        found.answered("mcp__claude-artifacts__create_from_type", "c1", &cut, 2, Some(2_000));
+        assert_eq!(found.len(), 0);
+        found.called("mcp__claude-artifacts__publish_files", "p1", &json!({ "slug": "6777c075-1d82", "files": [{ "as": "project/canvas.json" }] }), 3, None);
+        found.answered("mcp__claude-artifacts__publish_files", "p1", r#"{"slug":"6777c075-1d82","url":"https://claude.ai/artifact/Dn3dJFPh","version":"2-b"}"#, 4, Some(60_000));
+        let only: Vec<_> = found.newest_first().collect();
+        assert_eq!((label(only[0]), info(only[0], 60_000)), ("Q3 deck".to_owned(), Some("Design · just now".to_owned())));
+        assert_eq!(only[0].at, 1);
     }
 
     #[test]
