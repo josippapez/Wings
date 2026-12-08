@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.195 · 2026-12-08
+
+- **New chat from a project's Chats**: each project's Chats in the sidebar has a + that starts a chat in that project, in a tab of its own, so a chat that's working is never replaced. It takes the place of All, which started a new chat too. A plugin's project section can have one as well, with `new` in its manifest.
+- **Claude chat 0.92.5**: its Chats section has the +. It needs this Wings.
+
 ## 0.2.194 · 2026-12-08
 
 - **A narrow Browser pane keeps its address readable**: beside a chat, under 380 points wide, the profile and your extensions' buttons move to a line under the address, which they squeezed to a few letters. Wider panes look as before.
