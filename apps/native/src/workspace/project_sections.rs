@@ -240,6 +240,8 @@ pub(super) struct Group {
     section: String,
     title: String,
     all: Option<String>,
+    /// The view the header's + opens fresh, and the button's name.
+    new: Option<(String, String)>,
     sorts: Vec<(String, String)>,
     rows: Vec<SectionRow>,
 }
@@ -360,6 +362,7 @@ impl Workspace {
                             section: section.id.clone(),
                             title: section.title.clone(),
                             all: Some(section.all.clone()).filter(|all| !all.is_empty()),
+                            new: section.new.as_ref().map(|new| (new.view.clone(), new.label.clone())),
                             sorts: section
                                 .sorts
                                 .iter()
@@ -607,7 +610,7 @@ impl Workspace {
         let at = (project.to_path_buf(), group.key.clone());
         // In the Chat view the chats are listed, and every other section is a line with its count, opening its page.
         let chat_view = self.prefs.preview_views && self.view() == super::views::View::Chat;
-        let summary = chat_view && group.key != section_key("claude-chat", "chats") && group.all.is_some();
+        let summary = chat_view && group.all.is_some();
         let open = self.sections.opened.contains(&at) || (chat_view && !summary);
         let all = self.sections.expanded.contains(&at);
         let nested = nest(&group.rows);
@@ -725,6 +728,18 @@ impl Workspace {
             })
             .when(!group.sorts.is_empty() && !summary, |header| {
                 header.child(self.sort_button(project, &group, &id, cx))
+            })
+            .when_some(group.new.clone().filter(|_| !summary), |header, (view, label)| {
+                let (plugin, target) = (group.plugin.clone(), project.to_path_buf());
+                let name = project.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let at = format!("section-new:{}:{}", project.display(), group.key);
+                header.child(
+                    ui::icon_button(SharedString::from(format!("{id}-new")), Icon::Plus, format!("{label} in {name}"), ui::ButtonSize::Xs)
+                        .children(ui::spot(move || at.clone()))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_section_view(target.clone(), &plugin, &view, None, true, window, cx)
+                        })),
+                )
             })
             .when_some(group.all.clone().filter(|_| !summary), |header, view| {
                 let (plugin, target, lower) = (

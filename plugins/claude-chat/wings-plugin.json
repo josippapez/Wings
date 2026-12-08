@@ -105,7 +105,7 @@
       {
         "id": "chats",
         "title": "Chats",
-        "all": "chat"
+        "new": { "view": "chat", "label": "New chat" }
       }
     ],
     "sidebars": [

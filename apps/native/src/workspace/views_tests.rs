@@ -715,6 +715,46 @@ fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
     assert!(spot("section-row:chat-two").is_some(), "its chat isn't drawn");
 }
 
+/// A project's Chats + starts a chat in a tab of its own in that project, beside the chats already open, which may be
+/// working: it never takes over one.
+#[test]
+fn a_projects_chats_plus_opens_a_new_chat_tab_in_that_project() {
+    let rows = Rows::new();
+    rows.data.install_script(
+        "claude-chat",
+        json!({ "contributes": {
+            "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
+            "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],
+        } }),
+        &chatter(),
+        &[("chat", &fake::idle("page"))],
+        "chatter-scope",
+    );
+    let (app, mut window) = rows.open(true);
+    let (one, two) = (rows.one.clone(), rows.two.clone());
+    super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
+        w.sections.rows(&one, "claude-chat:chats").is_some() && w.sections.rows(&two, "claude-chat:chats").is_some()
+    });
+    set_view(&mut window, View::Chat);
+    let chats = |window: &TestAppWindow<Workspace>| {
+        window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "claude-chat" && tab.view == "chat").count())
+    };
+    let shown = window.read(|w, _| w.config.project.clone());
+    let other = if shown == rows.one { rows.two.clone() } else { rows.one.clone() };
+    for opened in [1, 2] {
+        redraw(&mut window);
+        super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:claude-chat:chats", shown.display()));
+        window.draw();
+        assert_eq!(chats(&window), opened, "the + didn't open a chat of its own");
+        assert!(matches!(active(&window), Active::Plugin(_)));
+    }
+    redraw(&mut window);
+    super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:claude-chat:chats", other.display()));
+    window.draw();
+    assert_eq!(window.read(|w, _| w.config.project.clone()), other, "the chat didn't open in its project");
+    assert_eq!(chats(&window), 1);
+}
+
 #[test]
 fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
     let (_app, mut window) = open_config(|config| {

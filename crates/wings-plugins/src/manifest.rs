@@ -311,9 +311,20 @@ pub struct ProjectSection {
     /// A view that opens as a tab and lists everything, not just the rows: the section's All button opens it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub all: String,
+    /// A view that starts something new, like a chat: the section header's + button opens it in a tab of its own, in that
+    /// project, never in a tab already open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<SectionNew>,
     /// The orders the section's header menu offers. The plugin sorts the rows itself: it hears the pick with `onSectionSort`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sorts: Vec<SectionSort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionNew {
+    pub view: String,
+    /// The button's name, like "New chat".
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

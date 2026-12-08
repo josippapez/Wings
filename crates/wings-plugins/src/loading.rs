@@ -231,6 +231,14 @@ fn check_contributes(dir: &Path, contributes: &Contributes) -> Result<(), String
         if !section.all.is_empty() && !contributes.views.iter().any(|v| v.id == section.all && v.opens.iter().any(|o| o == "tab")) {
             return Err(format!("project section {:?} names {:?} as its all view, which isn't one of the views that open as a tab", section.id, section.all));
         }
+        if let Some(new) = &section.new {
+            if !contributes.views.iter().any(|v| v.id == new.view && v.opens.iter().any(|o| o == "tab")) {
+                return Err(format!("project section {:?} names {:?} as its new view, which isn't one of the views that open as a tab", section.id, new.view));
+            }
+            if new.label.is_empty() || new.label.len() > 40 {
+                return Err(format!("project section {:?}: its new button's label is 1 to 40 characters", section.id));
+            }
+        }
         let sort_ok =
             |(j, o): (usize, &SectionSort)| valid_id(&o.id) && !o.label.is_empty() && o.label.len() <= 40 && !section.sorts[..j].iter().any(|p| p.id == o.id);
         if section.sorts.len() > 8 || !section.sorts.iter().enumerate().all(sort_ok) {

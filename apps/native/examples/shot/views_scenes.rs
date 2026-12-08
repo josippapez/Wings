@@ -116,7 +116,7 @@ fn board_plugins(data: &Data) {
         "claude-chat",
         serde_json::json!({ "contributes": {
             "views": [{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
-            "projectSections": [{ "id": "chats", "title": "Chats", "all": "chat" }],
+            "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],
         } }),
         &main(vec![("chats", chats)], serde_json::Value::Null),
         &[("chat", &head_chat_page())],
