@@ -1148,9 +1148,11 @@ fn the_context_answer_becomes_its_categories_without_the_deferred_ones() {
 
 #[test]
 fn usage_cost_and_context_open_a_view_and_are_not_sent_as_messages() {
+    // Claude Code 2.1.339 lists /usage with its aliases: it no longer runs only in a terminal, whose table gave them.
+    let listed = crate::session::commands(&json!([{ "name": "usage", "description": "", "argumentHint": "", "aliases": ["cost", "stats"], "builtin": true }]));
     for (text, panel, subtype) in [("/usage", Panel::Usage, "get_usage"), (" /cost\n", Panel::Usage, "get_usage"), ("/context", Panel::Context, "get_context_usage")] {
         let mut session = Session::default();
-        let Some(crate::builtin::Local::Panel(opened)) = crate::builtin::find(text, &[]) else { panic!("{text}") };
+        let Some(crate::builtin::Local::Panel(opened)) = crate::builtin::find(text, &listed) else { panic!("{text}") };
         let line = session.open_view(opened);
         assert_eq!(opened, panel);
         // One control request, no message, and nothing in the conversation.
