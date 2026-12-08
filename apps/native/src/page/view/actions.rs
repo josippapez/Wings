@@ -43,14 +43,17 @@ impl PageView {
     }
 
     /// Tells a page opened for another tab where it is drawn: `pane` in its opener's page, `page` as a tab of its own
-    /// (`placed`). Nothing is sent, and nothing drawn, when it is what the page heard last.
-    pub fn set_placed(&self, placed: &'static str) {
-        if self.placed_told.replace(Some(placed)) == Some(placed) {
+    /// (`placed`), with `opener`, the tab it was opened for as `{ title, state }`, while that tab is open. Nothing is sent,
+    /// and nothing drawn, when it is what the page heard last.
+    pub fn set_placed(&self, placed: &'static str, opener: Option<serde_json::Value>) {
+        let told = serde_json::json!({ "placed": placed, "opener": opener }).to_string();
+        if self.placed_told.borrow().as_ref().is_some_and(|(_, was)| *was == told) {
             return;
         }
         if let Some(runtime) = &self.runtime {
-            runtime.inbox().send(Message::Placed, 0, serde_json::json!({ "placed": placed }).to_string());
+            runtime.inbox().send(Message::Placed, 0, told.clone());
         }
+        *self.placed_told.borrow_mut() = Some((placed, told));
     }
 
     /// The tabs of `set_tabs` whose `OpenedTab` node the page draws now: each is on screen in this page, so it is the page's to

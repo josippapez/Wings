@@ -135,9 +135,11 @@ pub(super) fn browser(out: PathBuf) {
     let mut cx = app();
     let asks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     host.start_main(&agent_main(asks.clone()), fail_on_error).unwrap();
-    let pages: [(&str, String, &str, f32); 6] = [
+    let pages: [(&str, String, &str, f32); 7] = [
         // Claude's tab in its chat's pane: the address row with its profile chip, the web view and the foot.
         ("pane", module("browser"), "Claude is on this page", 600.0),
+        // Claude's tab moved into a tab of its own: the chip of its chat, working, and Back beside the chat over the toolbar.
+        ("own-tab", module("browser"), "Back beside the chat", 640.0),
         ("tab", module("browser"), "", 640.0),
         ("page", module("browser"), "", 640.0),
         ("downloads", module("browser"), "", 640.0),
@@ -153,7 +155,7 @@ pub(super) fn browser(out: PathBuf) {
                 _ => width,
             };
             let args = matches!(*name, "page" | "downloads").then_some(&page_args);
-            let args = if *name == "pane" { Some(&pane_args) } else { args };
+            let args = if matches!(*name, "pane" | "own-tab") { Some(&pane_args) } else { args };
             let kept = (*name == "tabs").then(|| tabs_kept.clone());
             let handle = cx
                 .open_offscreen_window(size(px(width), px(*height)), |_, cx| {
@@ -170,7 +172,11 @@ pub(super) fn browser(out: PathBuf) {
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
             if *name == "pane" {
                 // What Wings tells a page it draws in its chat's pane.
-                handle.read_with(&cx, |view, _| view.set_placed("pane")).unwrap();
+                handle.read_with(&cx, |view, _| view.set_placed("pane", None)).unwrap();
+            }
+            if *name == "own-tab" {
+                // What Wings tells it as the front tab, while its chat works.
+                handle.read_with(&cx, |view, _| view.set_placed("page", Some(json!({ "title": "Fix the orders table", "state": "working" })))).unwrap();
             }
             let deadline = Instant::now() + Duration::from_secs(10);
             while handle.read_with(&cx, |view, _| view.trees_sent()).unwrap() == 0
@@ -181,7 +187,7 @@ pub(super) fn browser(out: PathBuf) {
             }
             // A page's web view tells it where it is and its extensions' buttons.
             if args.is_some() {
-                let state = if *name == "pane" { &pane_state } else { &page_state };
+                let state = if matches!(*name, "pane" | "own-tab") { &pane_state } else { &page_state };
                 while !handle.read_with(&cx, |view, _| view.tell_web_state("tab-t1", state)).unwrap() {
                     assert!(Instant::now() < deadline, "the page has no web view");
                     wait(&mut cx, window, Duration::from_millis(20));
@@ -194,14 +200,14 @@ pub(super) fn browser(out: PathBuf) {
             }
             if *name == "pane" {
                 // Before Wings says where it is drawn, and as a page of its own, it has its toolbar; then the person takes over.
-                handle.read_with(&cx, |view, _| view.set_placed("page")).unwrap();
+                handle.read_with(&cx, |view, _| view.set_placed("page", Some(json!({ "title": "Fix the orders table", "state": "working" })))).unwrap();
                 while handle.read_with(&cx, |view, _| view.text().contains("Take over")).unwrap() {
                     assert!(Instant::now() < deadline, "the foot is still there as a page of its own");
                     wait(&mut cx, window, Duration::from_millis(20));
                 }
                 wait(&mut cx, window, Duration::from_millis(300));
                 save(&mut cx, window, out.join(format!("browser-pane-as-page-{width}.png")));
-                handle.read_with(&cx, |view, _| view.set_placed("pane")).unwrap();
+                handle.read_with(&cx, |view, _| view.set_placed("pane", None)).unwrap();
                 while !handle.read_with(&cx, |view, _| view.text().contains("Take over")).unwrap() {
                     assert!(Instant::now() < deadline, "no foot back in the pane");
                     wait(&mut cx, window, Duration::from_millis(20));

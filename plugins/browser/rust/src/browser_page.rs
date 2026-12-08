@@ -998,12 +998,50 @@ fn web(tab: &Tab, shown: bool, keep: bool) -> Node {
     web
 }
 
+/// Lucide's `arrow-left`.
+const ARROW_LEFT: [&str; 2] = ["m12 19-7-7 7-7", "M19 12H5"];
+
+/// The width under which the opener bar's chip and button take a line each.
+const OPENER_BAR_NARROW: f64 = 380.0;
+
+/// The line over the toolbar of Claude's page shown as a tab of its own: the chip of the chat it belongs to, and Back beside the
+/// chat. A line of its own, so the address keeps the toolbar's width in a narrow tab.
+fn opener_bar(chat: &str, working: bool) -> Node {
+    let back = || {
+        button("Back beside the chat", "outline", false, || drop(host::move_beside_opener()))
+            .size("sm")
+            .prop("label", "Back beside the chat")
+            .prop("title", "Put Claude's browser back in the pane beside its chat, and go to the chat")
+            .key("back-beside")
+    };
+    let line = row().prop("gap", "s").prop("align", "center").prop("justify", "between").child(chat_chip(chat, working)).child(back());
+    // Too narrow for both on one line, they go one over the other.
+    let stacked = stack().prop("gap", "xs").child(chat_chip(chat, working)).child(back());
+    bar("bottom", [wings_plugin::ui::by_width(OPENER_BAR_NARROW, line, stacked)]).key("opener-bar")
+}
+
+/// The chat this page is Claude's browser for: its title, after its working spinner while Claude works there (drawn in the
+/// app's layer, so a step never draws the page). A click goes to the chat and leaves the page here.
+fn chat_chip(chat: &str, working: bool) -> Node {
+    let mark = if working { wings_plugin::ui::spinner() } else { icon(24, 2.0, &ARROW_LEFT).prop("size", 12) };
+    Node::new("Button")
+        .prop("variant", "secondary")
+        .prop("size", "sm")
+        .prop("label", format!("Go to {chat}"))
+        .prop("title", format!("Go to the chat this is Claude's browser for: {chat}"))
+        .on("onClick", |_| drop(host::show_opener()))
+        .child(row().prop("gap", "xs").prop("align", "center").child(mark).child(text(chat).prop("size", "small").prop("truncate", true)))
+        .key("chat-chip")
+}
+
 fn view() -> Vec<Node> {
     let keep = settings::keep_data().get();
     PAGE.with(|page| {
         let page = page.borrow();
         let tab = page.active();
         let state = &tab.state;
+        // Shown as a tab of its own, the page Claude opened for a chat leads back to it.
+        let opener = agent_page::opener();
         // In the toolbar's children, which take the width the title would leave, so the address field grows with the tab.
         let nav = row()
             .prop("grow", true)
@@ -1033,6 +1071,7 @@ fn view() -> Vec<Node> {
         // Drawn in its chat's pane, the page has the board's address row in place of the strip and the toolbar.
         let pane = agent_page::in_pane() && !tab.blank;
         let top = [
+            opener.as_ref().map(|(chat, working)| opener_bar(chat, *working)),
             (!pane && !(agent_page::opened_for() && page.tabs.list.len() <= 1)).then(|| tab_strip(&page)),
             Some(if pane { pane_chrome::address_row(tab, || downloads_button(&page)) } else { Node::new("Toolbar").child(slot("children", nav)).child(slot("actions", actions)) }),
             state.certificate.as_ref().map(|(site, reason)| inset("certificate", certificate_notice(site, reason))),
@@ -2032,6 +2071,45 @@ mod tests {
         assert!(first.contains("staging.acme.dev/sign-in") && button_named(&lines[0], "Reload").is_some(), "line 1: {first}");
         assert!(!first.contains("Work profile") && button_named(&lines[0], "Bitwarden").is_none(), "line 1: {first}");
         assert!(second.contains("Work profile") && button_named(&lines[1], "Bitwarden").is_some(), "line 2: {second}");
+    }
+
+    /// Claude's page moves between its chat's pane and a tab of its own from its own buttons: Own tab in the pane's address row;
+    /// as a tab of its own, a chip naming the chat (with its spinner while Claude works) that goes to it, and Back beside the
+    /// chat. With its chat closed Wings names no chat, and neither shows.
+    #[test]
+    fn claudes_page_moves_to_its_own_tab_and_leads_back_to_its_chat() {
+        only(None);
+        let tab = with(|page| page.tabs.open_with(Some(("ses-a", "A")), Some("http://localhost:5173/orders"), None));
+        with(|page| page.tabs.get_mut(&tab).unwrap().state = loaded("http://localhost:5173/orders", "Orders"));
+        with(|page| page.tabs.activate(&tab));
+        let asked = std::rc::Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
+        let seen = asked.clone();
+        host::testing::answer(move |method, params| {
+            seen.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(Value::Null)
+        });
+        let click = |tree: &Value, handlers: &wings_plugin::ui::Handlers, name: &str| {
+            let button = button_named(tree, name).unwrap_or_else(|| panic!("no {name}: {tree}"));
+            assert!(handlers.call(button["props"]["onClick"].as_str().unwrap(), &Value::Null));
+        };
+        agent_page::set_opened_for_test("tab-7", "pane");
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        click(&tree, &handlers, "Own tab");
+        agent_page::set_opened_for_test("tab-7", "page");
+        agent_page::set_opener_for_test(json!({ "title": "Fix the orders table", "state": "working" }));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        assert!(button_named(&tree, "Own tab").is_none(), "a tab of its own already");
+        let chip = button_named(&tree, "Go to Fix the orders table").unwrap_or_else(|| panic!("no chip: {tree}"));
+        assert_eq!(all_of(chip, "Spinner"), 1, "the chat works: {chip}");
+        click(&tree, &handlers, "Go to Fix the orders table");
+        click(&tree, &handlers, "Back beside the chat");
+        let calls: Vec<Value> = asked.borrow().iter().filter(|(method, _)| method == "placeTab").map(|(_, params)| params.clone()).collect();
+        assert_eq!(calls, [json!({ "to": "own" }), json!({ "to": "opener" }), json!({ "to": "beside" })]);
+        agent_page::set_opener_for_test(json!({ "title": "Fix the orders table", "state": "idle" }));
+        assert_eq!(all_of(&wings_plugin::ui::export(view()).0, "Spinner"), 0, "no spinner while the chat rests");
+        agent_page::set_opener_for_test(Value::Null);
+        let shown = wings_plugin::ui::export(view()).0;
+        assert!(button_named(&shown, "Go to Fix the orders table").is_none() && button_named(&shown, "Back beside the chat").is_none(), "its chat closed: {shown}");
     }
 
     fn all_of(tree: &Value, kind: &str) -> usize {

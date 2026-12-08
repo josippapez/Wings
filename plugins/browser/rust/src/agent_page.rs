@@ -56,6 +56,8 @@ struct Agent {
     /// Where Wings says the page is drawn (`host::on_placed`): "pane" in its opener's page, "page" as a tab of its own, empty
     /// until it says.
     placed: String,
+    /// The tab the page was opened for, as Wings tells a page of its own (`{ title, state }`), while that tab is open.
+    opener: Value,
     /// What was last sent to main, so a change that doesn't matter to it isn't sent.
     sent: Option<Value>,
     /// The scripts and pictures the views are asked for, by token (one count for all the tabs), and the tab each is of.
@@ -113,7 +115,7 @@ pub fn start(args: Option<&Value>) {
     messages::answer(&name, |op| async move { run(op).await });
     messages::on(WHO, |_| announce(true));
     host::on_focus(|_| announce(false));
-    host::on_placed(|placed| agent(|agent| agent.placed = placed.to_owned()));
+    host::on_placed(|placed, opener| agent(|agent| (agent.placed, agent.opener) = (placed.to_owned(), opener.clone())));
     spawn(async {
         if agent(|agent| agent.project.is_empty())
             && let Ok(project) = host::project().await
@@ -180,6 +182,15 @@ pub fn in_pane() -> bool {
     agent(|agent| !agent.opened_for.is_empty() && agent.placed == "pane")
 }
 
+/// The chat this page was opened for, while it is shown as a tab of its own and that chat is open: its title, and whether its
+/// agent works now. The page's toolbar leads back to it.
+pub fn opener() -> Option<(String, bool)> {
+    agent(|agent| {
+        let title = agent.opener["title"].as_str().filter(|_| !agent.opened_for.is_empty() && agent.placed == "page")?;
+        Some((title.to_owned(), agent.opener["state"] == "working"))
+    })
+}
+
 /// The person takes the shown agent's tab (`on`), so its agent's calls on it wait, or gives it back. Not kept past a restart.
 pub fn take_over(on: bool) {
     with(|page| page.tabs.active_mut().taken_over = on);
@@ -190,7 +201,13 @@ pub fn take_over(on: bool) {
 /// Makes the page one opened for the tab `for_tab`, told it is `placed` there.
 #[cfg(test)]
 pub fn set_opened_for_test(for_tab: &str, placed: &str) {
-    agent(|agent| (agent.opened_for, agent.placed) = (for_tab.to_owned(), placed.to_owned()));
+    agent(|agent| (agent.opened_for, agent.placed, agent.opener) = (for_tab.to_owned(), placed.to_owned(), Value::Null));
+}
+
+/// Tells the page the tab it was opened for, as Wings does a page of its own.
+#[cfg(test)]
+pub fn set_opener_for_test(opener: Value) {
+    agent(|agent| agent.opener = opener);
 }
 
 pub fn opened_for() -> bool {

@@ -307,8 +307,9 @@ pub fn on_terminals(listener: impl Fn(&[Value]) + 'static) {
     on("terminals", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }
 
-/// The tabs this tab's page opened for its agent (`open_view_for`), each `{ tab, plugin, view, title, icon }` with `tab` the
-/// tab's id as a string, now and on every change, for a page whose plugin declares `tabs` in `contributes.ui`. An
+/// The tabs this tab's page opened for its agent (`open_view_for`), each `{ tab, plugin, view, title, icon, own }` with `tab` the
+/// tab's id as a string and `own` true for one moved into a tab of its own (`show_tab`, `move_to_own_tab`), which a page points
+/// at rather than draws (`own` needs Wings 0.2.197), now and on every change, for a page whose plugin declares `tabs` in `contributes.ui`. An
 /// `ui::tab_view` with a `tab` from it draws that tab's own page where the node is. Needs a Wings with `tabs`.
 pub fn on_tabs(listener: impl Fn(&[Value]) + 'static) {
     on("tabs", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
@@ -316,9 +317,11 @@ pub fn on_tabs(listener: impl Fn(&[Value]) + 'static) {
 
 /// Where this page is drawn, when a plugin's view was opened for another tab (`open_view_for`): `"pane"` when the tab that
 /// opened it draws it in its own page, `"page"` when it is shown as a tab of its own. Heard when the page first applies and
-/// again only when that changes; a page that wasn't opened for a tab hears nothing. Needs a Wings after 0.2.183.
-pub fn on_placed(listener: impl Fn(&str) + 'static) {
-    on("placed", move |_, value| listener(value.get("placed").and_then(Value::as_str).unwrap_or_default()));
+/// again only when that changes; a page that wasn't opened for a tab hears nothing. As a page of its own it also hears the tab
+/// it was opened for, while that is open, as `{ title, state }` (`state` its agent's `"working"`, `"blocked"`, `"done"`,
+/// `"idle"` or null), again as that changes; else null. Needs a Wings after 0.2.183, and 0.2.197 for the opener.
+pub fn on_placed(listener: impl Fn(&str, &Value) + 'static) {
+    on("placed", move |_, value| listener(value.get("placed").and_then(Value::as_str).unwrap_or_default(), value.get("opener").unwrap_or(&Value::Null)));
 }
 
 /// `wings.setLinkWords`: the link `id` of the plugin's `contributes.links` finds only `words` from now on, like the issue
@@ -460,6 +463,31 @@ pub fn open_history_here() -> Pending<Result<Value, String>> {
 /// `contributes.ui`; Wings refuses a tab this page's tab didn't open. Needs a Wings with `showTab`.
 pub fn show_tab(tab: &str) -> Pending<Result<Value, String>> {
     call("showTab", json!({ "tab": tab }))
+}
+
+/// `wings.placeTab`: puts the tab `tab`, one of the ids `on_tabs` told this page of that was moved into a tab of its own, back
+/// into this page, which stays in front: `on_tabs` hears it isn't `own` any more. Only right after a click or key in the page,
+/// whose plugin declares `tabs` in `contributes.ui`. Needs Wings 0.2.197.
+pub fn dock_tab(tab: &str) -> Pending<Result<Value, String>> {
+    call("placeTab", json!({ "tab": tab, "to": "beside" }))
+}
+
+/// `wings.placeTab`: this page, opened for another tab and drawn in it (`on_placed` "pane"), moves into a tab of its own, which
+/// comes to the front. Only right after a click or key in the page. Needs Wings 0.2.197.
+pub fn move_to_own_tab() -> Pending<Result<Value, String>> {
+    call("placeTab", json!({ "to": "own" }))
+}
+
+/// `wings.placeTab`: this page, opened for another tab and shown as a tab of its own, goes back into that tab's page, which
+/// comes to the front. Refused once that tab closed. Only right after a click or key in the page. Needs Wings 0.2.197.
+pub fn move_beside_opener() -> Pending<Result<Value, String>> {
+    call("placeTab", json!({ "to": "beside" }))
+}
+
+/// `wings.placeTab`: the tab this page was opened for comes to the front, and this page stays where it is. Refused once that
+/// tab closed. Only right after a click or key in the page. Needs Wings 0.2.197.
+pub fn show_opener() -> Pending<Result<Value, String>> {
+    call("placeTab", json!({ "to": "opener" }))
 }
 
 /// The tabs of the project that holds this tab's page, in the tab strip's order, now and on every change, for a page whose
@@ -1542,10 +1570,10 @@ mod tests {
     fn a_page_hears_where_it_is_placed() {
         let heard = Rc::new(RefCell::new(Vec::new()));
         let log = heard.clone();
-        on_placed(move |placed| log.borrow_mut().push(placed.to_owned()));
+        on_placed(move |placed, opener| log.borrow_mut().push((placed.to_owned(), opener["title"].clone())));
         deliver("placed", 0, r#"{"placed":"pane"}"#.into());
-        deliver("placed", 0, r#"{"placed":"page"}"#.into());
-        assert_eq!(*heard.borrow(), ["pane", "page"]);
+        deliver("placed", 0, r#"{"placed":"page","opener":{"title":"Fix the orders table","state":"working"}}"#.into());
+        assert_eq!(*heard.borrow(), [("pane".to_owned(), Value::Null), ("page".to_owned(), json!("Fix the orders table"))]);
     }
 
     #[test]
@@ -1573,7 +1601,21 @@ mod tests {
     fn a_tab_is_shown_by_its_id() {
         let calls = record(&[]);
         drop(show_tab("13"));
-        assert_eq!(calls.borrow()[0], ("showTab".to_owned(), json!({ "tab": "13" })));
+        drop(dock_tab("13"));
+        drop(move_to_own_tab());
+        drop(move_beside_opener());
+        drop(show_opener());
+        let asked: Vec<_> = calls.borrow().iter().map(|(method, params)| (method.clone(), params.clone())).collect();
+        assert_eq!(
+            asked,
+            [
+                ("showTab".to_owned(), json!({ "tab": "13" })),
+                ("placeTab".to_owned(), json!({ "tab": "13", "to": "beside" })),
+                ("placeTab".to_owned(), json!({ "to": "own" })),
+                ("placeTab".to_owned(), json!({ "to": "beside" })),
+                ("placeTab".to_owned(), json!({ "to": "opener" })),
+            ]
+        );
     }
 
     #[test]

@@ -76,7 +76,7 @@ fn a_browser_tab_in_the_pane_fills_the_page_and_keeps_its_own_width() {
     use crate::pane::{self, Pane};
     chat::with(|c| {
         (c.pane, c.pane_width, c.tab_width) = (Some(Pane::Tab(7)), None, None);
-        c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into() }];
+        c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into(), own: false }];
     });
     assert_eq!(chat::with(|c| pane::width_of(c)), pane::FULL);
     pane::resized(1400);
@@ -2580,7 +2580,7 @@ mod panes {
             assert_eq!(variant("Browser"), "secondary", "lit while its pane is open");
             let page = drawn();
             assert!(page.contains("\"type\":\"OpenedTab\"") && page.contains("\"tab\":\"13\"") && page.contains("\"fill\":true"), "{page}");
-            assert!(page.contains("Claude's tab") && has("Open in Browser"));
+            assert!(page.contains("Claude's tab"), "{page}");
             click("Browser");
             assert_eq!(chat::with(|c| c.pane), None, "a second click shuts it");
             assert!(!drawn().contains("OpenedTab"));
@@ -2601,7 +2601,7 @@ mod panes {
         #[test]
         fn a_closed_tab_drops_its_button_and_its_pane() {
             opened(&[13, 14]);
-            click("Browser");
+            click("Web · Beside the chat");
             assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)));
             crate::browsing::heard(&listed(&[14]));
             assert_eq!(chat::with(|c| c.pane), None, "its pane closed with it");
@@ -2611,19 +2611,122 @@ mod panes {
             assert!(!has("Browser"));
         }
 
-        #[test]
-        fn open_in_browser_asks_wings_to_show_the_tab() {
-            opened(&[13]);
-            click("Browser");
+        /// What the page asks Wings from here on.
+        fn asked() -> std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>> {
             let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
             let log = asked.clone();
             wings_plugin::host::testing::answer(move |method, params| {
                 log.borrow_mut().push((method.to_owned(), params.clone()));
                 Ok(Value::Null)
             });
-            click("Open in Browser");
+            asked
+        }
+
+        fn tabs_asked(asked: &std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>) -> Vec<(String, Value)> {
             wings_plugin::host::testing::settle();
-            assert_eq!(*asked.borrow(), [("showTab".to_owned(), json!({ "tab": "13" }))]);
+            asked.borrow().iter().filter(|(method, _)| matches!(method.as_str(), "showTab" | "placeTab")).cloned().collect()
+        }
+
+        /// Wings lists the tab `id` as moved into a tab of its own (`own`), or back.
+        fn own(id: u32, own: bool) {
+            let mut list = listed(&[id]);
+            list[0]["own"] = json!(own);
+            crate::browsing::heard(&list);
+        }
+
+        /// A page too narrow for the pane beside the conversation: the card goes to the tab straight away.
+        #[test]
+        fn too_narrow_for_the_pane_the_card_goes_to_the_tab() {
+            opened(&[13]);
+            chat::with(|c| {
+                c.pane_narrow = Some(true);
+                c.session.set_rows(vec![browsed("b1", "shop.test/orders")]);
+            });
+            assert!(!has("Show"), "{}", drawn());
+            let asked = asked();
+            click("Go to tab");
+            assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "13" }))]);
+        }
+
+        /// Moved into a tab of its own, the tab stays there: the pane points at it with Go to tab and Bring it back here, the
+        /// card and the top-row button go to it, and a page Claude loads meanwhile leaves it there. Brought back, it is in the pane.
+        #[test]
+        fn a_tab_of_its_own_is_pointed_at_until_it_is_brought_back() {
+            opened(&[13]);
+            chat::with(|c| (c.pane_narrow, c.pane) = (Some(false), Some(Pane::Tab(13))));
+            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/orders")]));
+            own(13, true);
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)), "the pane keeps its place");
+            let page = drawn();
+            assert!(!page.contains("OpenedTab"), "not drawn here: {page}");
+            assert!(page.contains("Claude's browser is in its own tab") && page.contains("Cart · shop.test/orders"), "{page}");
+            assert!(!has("Show") && !has("Showing"), "the card goes to the tab: {page}");
+            // Claude loads another page: it stays in its own tab, and the newest card still goes there.
+            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/orders"), browsed("b2", "shop.test/refunds")]));
+            assert!(!drawn().contains("OpenedTab") && chat::with(|c| c.pane) == Some(Pane::Tab(13)));
+            let asked = asked();
+            let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
+            assert!(face.contains("M15 3h6v6"), "the top-row button carries the external-link mark: {face}");
+            click("Browser");
+            click("Go to tab");
+            click("Bring it back here");
+            assert_eq!(
+                tabs_asked(&asked),
+                [
+                    ("showTab".to_owned(), json!({ "tab": "13" })),
+                    ("showTab".to_owned(), json!({ "tab": "13" })),
+                    ("placeTab".to_owned(), json!({ "tab": "13", "to": "beside" })),
+                ]
+            );
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)), "nothing moves until Wings says");
+            // Wings says it is back (Bring it back here, or Back beside the chat in the tab): the pane opens on it.
+            chat::with(|c| c.pane = None);
+            own(13, false);
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)));
+            assert!(drawn().contains("\"type\":\"OpenedTab\""));
+        }
+
+        /// Claude works in the page while it is in a tab of its own: the newest card says what it does there, with Watch, which
+        /// goes to the tab. Nothing is moved or shown by itself.
+        #[test]
+        fn claude_working_in_a_tab_of_its_own_shows_on_the_card_with_watch() {
+            opened(&[13]);
+            own(13, true);
+            let click_call = Item::Tool(crate::session::Tool { id: "c1".into(), name: "mcp__wings__browser__click".into(), summary: "Refunded".into(), output: None, detail: Detail::Plain, input: Default::default(), images: Vec::new() });
+            let asked = asked();
+            chat::with(|c| {
+                c.session.set_rows(vec![browsed("b1", "shop.test/orders"), click_call]);
+                c.session.working = true;
+            });
+            let page = drawn();
+            assert!(page.contains("Claude is clicking “Refunded” in its browser") && page.contains("In its own tab · shop.test/orders"), "{page}");
+            assert_eq!(tabs_asked(&asked), [], "nothing is moved or shown by itself");
+            click("Watch");
+            assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "13" }))]);
+            // The Live stack's card goes there too, rather than docking it.
+            let (live, handlers) = chat::with(|c| wings_plugin::ui::export(crate::live_stack::body(c)));
+            let watch = live.as_array().unwrap().iter().find_map(|card| find(card, "Watch")).expect("the Live card's Watch").clone();
+            assert!(handlers.call(watch["props"]["onClick"].as_str().unwrap(), &json!({})));
+            assert_eq!(tabs_asked(&asked).len(), 2, "{:?}", asked.borrow());
+            assert_eq!(chat::with(|c| c.pane), None, "nothing docked");
+        }
+
+        /// Two tabs: the Browser button is a menu of them with where each is; one beside the chat opens in the pane, one in a tab
+        /// of its own goes there.
+        #[test]
+        fn two_browser_tabs_make_the_button_a_menu_of_them() {
+            opened(&[13, 14]);
+            let mut list = listed(&[13, 14]);
+            (list[0]["title"], list[1]["title"], list[1]["own"]) = (json!("Orders"), json!("Sign in"), json!(true));
+            crate::browsing::heard(&list);
+            let strip = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")));
+            assert_eq!(strip.to_string().matches("\"label\":\"Browser\"").count(), 1, "one button: {strip}");
+            assert!(strip.to_string().contains("\"type\":\"Menu\""), "{strip}");
+            let asked = asked();
+            click("Orders · Beside the chat");
+            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)));
+            click("Sign in · Own tab");
+            assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "14" }))]);
         }
 
         #[test]
@@ -2654,7 +2757,7 @@ mod panes {
             assert_eq!((tree["type"].as_str(), tree["props"]["fill"].as_bool()), (Some("Bar"), Some(true)), "the bar round it fills the pane: {tree}");
             assert_eq!((card["type"].as_str(), card["props"]["variant"].as_str(), card["props"]["fill"].as_bool()), (Some("Card"), Some("raised"), Some(true)), "{tree}");
             let text = tree.to_string();
-            for words in ["Browser", "Claude's tab", "Open in Browser", "Make the pane narrower", "\"label\":\"Close\"", "\"type\":\"OpenedTab\""] {
+            for words in ["Browser", "Claude's tab", "Make the pane narrower", "\"label\":\"Close\"", "\"type\":\"OpenedTab\""] {
                 assert!(text.contains(words), "{words}: {text}");
             }
             assert!(!text.contains("\"scroll\":true"), "a card that scrolls shrinks to what it holds: {text}");

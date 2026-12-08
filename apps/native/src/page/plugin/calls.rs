@@ -285,6 +285,7 @@ impl Shared {
         let called = match method {
             "openPane" => self.open_pane(&access, &params, tab, reply.clone()),
             "showTab" => show_tab(&access, &params, tab, reply.clone()),
+            "placeTab" => place_tab(&access, &params, tab, reply.clone()),
             "showProjectTab" => show_project_tab(&access, &params, tab, reply.clone()),
             "openPalette" => open_palette(&access, &params, reply.clone()),
             _ => open_history(&access, &params, tab, reply.clone()),
@@ -1157,6 +1158,32 @@ fn show_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> 
         _ => return Err("showTab tab is a tab id from tabs".into()),
     };
     access.env.show_tab(&access.plugin.manifest.id, frame, shown, reply);
+    Ok(())
+}
+
+/// `placeTab`: a tab opened for another moves `to` a tab of its own ("own", shown) or back beside its opener ("beside", which
+/// then shows its opener), or its opener comes to the front ("opener"). `tab` names one of the tabs this page opened (`tabs`),
+/// from a plugin that declares `tabs`; without it, it is this page's own tab, which has to have been opened for another.
+fn place_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
+    let frame = tab.ok_or("placeTab works only from a page shown as a tab")?;
+    let to = match params.get("to").and_then(Value::as_str) {
+        Some(to @ ("own" | "beside" | "opener")) => to,
+        _ => return Err("placeTab to is \"own\", \"beside\" or \"opener\"".into()),
+    };
+    let moved = match params.get("tab") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(moved)) => {
+            if !access.plugin.manifest.contributes.ui.iter().any(|ui| ui == "tabs") {
+                return Err(format!("{} doesn't declare tabs in contributes.ui", access.plugin.manifest.id));
+            }
+            if to == "opener" {
+                return Err("placeTab to \"opener\" moves this page's own tab, so it takes no tab".into());
+            }
+            Some(moved.parse::<u64>().map_err(|_| "placeTab tab is a tab id from tabs".to_owned())?)
+        }
+        _ => return Err("placeTab tab is a tab id from tabs".into()),
+    };
+    access.env.place_tab(&access.plugin.manifest.id, frame, moved, to, reply);
     Ok(())
 }
 

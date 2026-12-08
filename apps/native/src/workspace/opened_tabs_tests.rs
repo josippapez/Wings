@@ -65,7 +65,8 @@ fn web_page() -> String {
                 Hear::Start => {}
                 Hear::Deliver("placed", _, text) => {
                     heard += 1;
-                    cx.save("placed", &json!({ "n": heard, "placed": said(text)["placed"] }));
+                    let said = said(text);
+                    cx.save("placed", &json!({ "n": heard, "placed": said["placed"], "opener": said["opener"] }));
                 }
                 _ => return,
             }
@@ -177,7 +178,7 @@ fn a_page_that_takes_tabs_hears_the_tabs_it_opened_once_per_change() {
     let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
     until(&app, &mut window, "the chat never heard of the tab opened for it", |_| heard(&data).is_some_and(|heard| heard["list"].as_array().is_some_and(|list| list.len() == 1)));
     let told = heard(&data).unwrap();
-    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe" }));
+    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe", "own": false }));
     // Whatever else makes the window sync its pages, the chat hears nothing again until the list changes.
     for _ in 0..3 {
         window.update(|w, window, cx| {
@@ -345,7 +346,7 @@ fn a_page_opened_for_a_tab_is_told_where_it_is_placed_once_per_change() {
     let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
     let heard = || data.saved("browser", "browser-scope", "placed");
     until(&app, &mut window, "the page never heard it is in the pane", |_| heard().is_some());
-    assert_eq!(heard().unwrap(), json!({ "n": 1, "placed": "pane" }));
+    assert_eq!(heard().unwrap(), json!({ "n": 1, "placed": "pane", "opener": null }));
     for _ in 0..4 {
         window.update(|w, _, cx| {
             w.sync_page_tabs(cx);
@@ -363,4 +364,98 @@ fn a_page_opened_for_a_tab_is_told_where_it_is_placed_once_per_change() {
         window.draw();
     }
     assert_eq!(heard().unwrap()["n"], 2);
+}
+
+/// What Wings answered `placeTab` from the page of the tab `from` (of `plugin`), for its opened tab `tab` or, with none, itself.
+fn place(window: &mut TestAppWindow<Workspace>, from: usize, plugin: &str, tab: Option<usize>, to: &str) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    window.update(|w, window, cx| {
+        let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == from).and_then(|shown| shown.state.frame()).expect("the page's frame");
+        w.place_opened_tab(plugin, frame, tab.map(|tab| tab as u64), to, reply, window, cx)
+    });
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+fn docked(window: &TestAppWindow<Workspace>, tab: usize) -> bool {
+    window.read(|w, cx| w.tab_docked(w.shown.plugin_tabs.iter().find(|shown| shown.id == tab).unwrap(), cx))
+}
+
+/// A tab shown as a tab of its own stays one: going back to its chat, which still draws a place for it, doesn't pull it back in,
+/// and the chat hears it is `own` so it can point at it. Only the chat's put-back docks it again, with the chat still in front.
+#[test]
+fn a_tab_moved_into_its_own_stays_there_until_the_chat_puts_it_back() {
+    let (data, app, mut window, chat, _) = open_chat(View::Chat);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    let own = |data: &Data| data.saved("chatty", "chatty-scope", "tabs").and_then(|heard| heard["list"][0]["own"].as_bool());
+    until(&app, &mut window, "the chat never heard of the tab", |_| own(&data) == Some(false));
+    show(&mut window, chat, &new.to_string()).expect("shown");
+    until(&app, &mut window, "the chat never heard the tab is its own", |_| own(&data) == Some(true));
+    // Back to the chat, and Claude loads another page in the tab: it stays a tab of its own.
+    window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(!docked(&window, new), "it isn't pulled back into the chat");
+    assert_eq!(data.saved("browser", "browser-scope", "placed").unwrap()["placed"], "page", "nor told it is in the pane");
+    // The chat's Bring it back here.
+    place(&mut window, chat, "chatty", Some(new), "beside").expect("put back");
+    until(&app, &mut window, "the chat never heard the tab is back", |_| own(&data) == Some(false));
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(docked(&window, new), "it is in the chat again");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "and the chat stays in front");
+    let other = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id != chat && tab.id != new).unwrap().id);
+    assert!(place(&mut window, chat, "chatty", Some(other), "own").expect_err("not one it opened").contains("isn't one this page opened"));
+}
+
+/// The page of a tab opened for a chat moves itself: into a tab of its own, where it hears the chat's title and what its agent
+/// does; to the chat, staying where it is; and back beside it. Once the chat is closed it hears no opener and can't go back.
+#[test]
+fn an_opened_page_moves_itself_and_hears_its_chat_while_it_is_open() {
+    let (data, app, mut window, chat, _) = open_chat(View::Chat);
+    open_for(&mut window, &format!("tab-{chat}")).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
+    let heard = || data.saved("browser", "browser-scope", "placed");
+    until(&app, &mut window, "the page never heard it is in the pane", |_| heard().is_some_and(|heard| heard["placed"] == "pane"));
+    place(&mut window, new, "browser", None, "own").expect("moved");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(new));
+    until(&app, &mut window, "the page never heard it is a page", |_| heard().is_some_and(|heard| heard["placed"] == "page"));
+    assert_eq!(heard().unwrap()["opener"], json!({ "title": "Chat", "state": null }));
+    // What the chat's agent does comes again as it changes.
+    window.update(|w, _, _| {
+        let state = w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().state.clone();
+        let agent = crate::page::plugin::TabAgent { state: "working".into(), name: "Claude".into(), summary: None, asking: false, session_id: None, account: None };
+        state.set_agent(Some(agent)).unwrap();
+    });
+    until(&app, &mut window, "the page never heard the chat works", |_| heard().is_some_and(|heard| heard["opener"]["state"] == "working"));
+    place(&mut window, new, "browser", None, "opener").expect("to the chat");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat));
+    for _ in 0..3 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(!docked(&window, new), "going to the chat leaves it a tab of its own");
+    window.update(|w, window, cx| w.show(Active::Plugin(new), window, cx));
+    place(&mut window, new, "browser", None, "beside").expect("back beside");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat));
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(docked(&window, new), "it is in the chat again");
+    // The chat closes; its tab stays, shown on its own, with no chat to name or go back to.
+    place(&mut window, new, "browser", None, "own").expect("moved");
+    window.update(|w, window, cx| {
+        let index = w.shown.plugin_tabs.iter().position(|tab| tab.id == chat).unwrap();
+        w.close_plugin_tab(index, window, cx);
+        w.show(Active::Plugin(new), window, cx);
+    });
+    until(&app, &mut window, "the page never heard its chat closed", |_| heard().is_some_and(|heard| heard["placed"] == "page" && heard["opener"].is_null()));
+    assert!(place(&mut window, new, "browser", None, "beside").expect_err("no chat").contains("is closed"));
+    let other = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id != new).unwrap().id);
+    assert!(place(&mut window, other, "browser", None, "own").expect_err("not opened for a tab").contains("wasn't opened for another tab"));
 }

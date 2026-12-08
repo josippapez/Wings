@@ -2,12 +2,14 @@
 //! its side pane (`Pane::Tab`, an `OpenedTab` node). Its top-row button, its card in the Live stack and the card after the
 //! calls that loaded a page (Show, or Showing while it is docked) are here.
 //!
-//! Wings tells the chat which tabs there are only when that list changes (`heard`), never on a printed line.
+//! Wings tells the chat which tabs there are only when that list changes (`heard`), never on a printed line. A tab moved into
+//! a tab of its own (its address row's Own tab, or Go to tab here) stays there, `own` in that list, and the chat points at it
+//! (`pointer`) until it is brought back: Wings never moves it or switches tabs by itself.
 
 use serde_json::Value;
 use wings_plugin::{
     host, task,
-    ui::{Node, button, card, icon, muted, row, spinner, stack, text},
+    ui::{Node, button, card, icon, icons, muted, row, spinner, stack, text},
 };
 
 use crate::{
@@ -30,11 +32,14 @@ pub struct Opened {
     pub id: u32,
     pub plugin: String,
     pub title: String,
+    /// Moved into a tab of its own, which the chat points at instead of drawing.
+    pub own: bool,
 }
 
 impl Opened {
     fn of(listed: &Value) -> Option<Self> {
-        Some(Opened { id: listed["tab"].as_str()?.parse().ok()?, plugin: listed["plugin"].as_str()?.to_owned(), title: listed["title"].as_str().unwrap_or_default().to_owned() })
+        let (title, own) = (listed["title"].as_str().unwrap_or_default().to_owned(), listed["own"] == true);
+        Some(Opened { id: listed["tab"].as_str()?.parse().ok()?, plugin: listed["plugin"].as_str()?.to_owned(), title, own })
     }
 
     /// Whether it is Browser's.
@@ -43,15 +48,21 @@ impl Opened {
     }
 }
 
-/// Wings's list of the tabs this chat opened changed. A tab that went takes its pane with it, and one that came may bring the Live
-/// pane in (`live_stack::arrive`).
+/// Wings's list of the tabs this chat opened changed. A tab that went takes its pane with it, one that came may bring the Live
+/// pane in (`live_stack::arrive`), and one brought back from a tab of its own (Bring it back here, or its Back beside the chat)
+/// opens in the pane.
 pub fn heard(listed: &[Value]) {
     #[cfg(test)]
     HEARD.with(|heard| heard.set(heard.get() + 1));
     chat::with(|c| {
         let before = crate::live_stack::things(c);
         let ran = crate::live_stack::busy(c);
+        let was_own: Vec<u32> = c.opened.iter().filter(|tab| tab.own).map(|tab| tab.id).collect();
         c.opened = listed.iter().filter_map(Opened::of).collect();
+        if let Some(back) = c.opened.iter().find(|tab| !tab.own && was_own.contains(&tab.id)) {
+            c.pane = Some(Pane::Tab(back.id));
+            c.live_came = false;
+        }
         if let Some(Pane::Tab(id)) = c.pane
             && !c.opened.iter().any(|tab| tab.id == id)
         {
@@ -98,13 +109,80 @@ pub fn looked(c: &Chat) -> Option<Look> {
     })
 }
 
-/// "Open in Browser": Wings shows the tab as a tab of its own, full size.
-pub fn open_in_browser(id: u32) {
+/// Go to tab: Wings shows the tab as a tab of its own, full size, and keeps it there; the chat points at it.
+pub fn go_to_tab(id: u32) {
     task::spawn(async move {
         if let Err(why) = host::show_tab(&id.to_string()).await {
             drop(host::notify("Couldn't open Claude's tab", &why));
         }
     });
+}
+
+/// Bring it back here: the tab moved into a tab of its own goes back into the pane, and the chat stays in front. The pane opens
+/// on it once Wings says it is back (`heard`).
+pub fn bring_back(id: u32) {
+    task::spawn(async move {
+        if let Err(why) = host::dock_tab(&id.to_string()).await {
+            drop(host::notify("Couldn't bring Claude's tab back", &why));
+        }
+    });
+}
+
+/// Whether the tab `id` was moved into a tab of its own.
+pub fn is_own(c: &Chat, id: u32) -> bool {
+    c.opened.iter().any(|tab| tab.id == id && tab.own)
+}
+
+/// Where the tab is, as the Browser menu lists it.
+pub fn place_of(tab: &Opened) -> &'static str {
+    if tab.own { "Own tab" } else { "Beside the chat" }
+}
+
+/// A Go to tab button, with the external-link mark that says it leaves the chat.
+pub fn go_to_tab_button(id: u32, words: &str, variant: &str) -> Node {
+    Node::new("Button")
+        .prop("variant", variant)
+        .prop("size", "sm")
+        .prop("label", words)
+        .prop("title", "Go to Claude's tab, in a tab of its own")
+        .on("onClick", move |_| go_to_tab(id))
+        .text(words)
+        .child(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12))
+}
+
+/// What Claude does in its browser now, from its newest Browser call still running: "clicking “Refunded”".
+fn doing(c: &Chat) -> Option<String> {
+    c.session.rows_in(..).rev().find_map(|(_, row)| match row {
+        Row::Call(Tool { name, summary, output: None, .. }) if name.contains("__browser__") => {
+            let action = name.rsplit("__").next().unwrap_or_default();
+            let named = |verb: &str| if summary.is_empty() { verb.to_owned() } else { format!("{verb} “{summary}”") };
+            Some(match action {
+                "click" => named("clicking"),
+                "fill" | "type" => named("typing in"),
+                "press" => named("pressing"),
+                "select" => named("choosing"),
+                "hover" => named("pointing at"),
+                "scroll" => "scrolling".to_owned(),
+                "open" | "navigate" => "opening a page".to_owned(),
+                _ => "looking at the page".to_owned(),
+            })
+        }
+        _ => None,
+    })
+}
+
+/// The pane, while its tab is in a tab of its own: where it went, and the way to it and back.
+pub fn pointer(c: &Chat, id: u32) -> Node {
+    let look = looked(c);
+    let title = look.as_ref().map(|look| look.title.clone()).or_else(|| c.opened.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())).unwrap_or_default();
+    let place = [Some(title), look.map(|look| look.url)].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+    let actions = row()
+        .prop("gap", "s")
+        .prop("justify", "center")
+        .child(go_to_tab_button(id, "Go to tab", "default"))
+        .child(button("Bring it back here", "outline", false, move || bring_back(id)).prop("size", "sm").prop("label", "Bring it back here").prop("title", "Put Claude's tab back in this pane"));
+    // The app's empty state, in the middle of the pane: what the pane held went elsewhere.
+    wings_plugin::ui::empty("Claude's browser is in its own tab", &place).prop("fill", true).child(wings_plugin::ui::slot("children", actions)).key("browser-pointer")
 }
 
 /// " · Work profile" when the chat runs under a named account, whose own browser profile Claude's tab keeps its sign-ins in (the chip
@@ -117,7 +195,9 @@ fn profile_note(c: &Chat) -> String {
 }
 
 /// The card after the call `tool` that loaded a page. The newest one, while its tab is there, is a card with Show (Showing while
-/// the pane has it); any other is the line saying what it looked at. `latest` says the call is the newest of its kind.
+/// the pane has it), or Go to tab while the tab is in a tab of its own or the page has no room for the pane; while Claude works
+/// in a tab of its own it says what it does there, with Watch. Any other is the line saying what it looked at. `latest` says the
+/// call is the newest of its kind.
 pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
     let key = format!("browsed-{}", tool.id);
     let line = |mark: Node, words: Node| row().prop("gap", "s").prop("align", "baseline").child(lead(mark)).child(words).key(key.clone());
@@ -133,12 +213,21 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
                 return line(text("✓").prop("tone", "success"), record.prop("grow", true));
             };
             let id = tab.id;
+            let working = c.session.working.then(|| doing(c)).flatten().filter(|_| tab.own);
+            let (said, under) = match &working {
+                Some(doing) => (format!("Claude is {doing} in its browser"), format!("In its own tab · {url}")),
+                None => (format!("Looked at {title} in its browser"), format!("{url} · Claude's tab{}", profile_note(c))),
+            };
             let words = stack()
                 .prop("gap", "none")
                 .prop("grow", true)
-                .child(text(format!("Looked at {title} in its browser")).prop("weight", "medium").prop("truncate", true).prop("title", title.as_str()))
-                .child(muted(format!("{url} · Claude's tab{}", profile_note(c))).prop("size", "small").prop("truncate", true));
-            let act = if c.pane == Some(Pane::Tab(id)) {
+                .child(text(said).prop("weight", "medium").prop("truncate", true).prop("title", title.as_str()))
+                .child(muted(under).prop("size", "small").prop("truncate", true));
+            let act = if working.is_some() {
+                go_to_tab_button(id, "Watch", "outline")
+            } else if tab.own || c.pane_narrow == Some(true) {
+                go_to_tab_button(id, "Go to tab", "outline")
+            } else if c.pane == Some(Pane::Tab(id)) {
                 button("Showing", "secondary", false, || {}).prop("disabled", true).prop("size", "sm").prop("label", "Showing").prop("title", "Claude's tab is in the pane beside the chat")
             } else {
                 button("Show", "outline", false, move || pane::show(Pane::Tab(id))).prop("size", "sm").prop("label", "Show").prop("title", "Show Claude's tab beside the chat")

@@ -59,6 +59,15 @@ pub(in crate::workspace) enum UiEvent {
         tab: u64,
         reply: crate::page::runtime::Reply,
     },
+    /// A page's `placeTab`: a tab opened for another moves into a tab of its own or back beside its opener, or its opener
+    /// comes to the front. `tab` is one the page opened, or none for the page's own tab.
+    PlaceTab {
+        plugin: String,
+        frame: u64,
+        tab: Option<u64>,
+        to: String,
+        reply: crate::page::runtime::Reply,
+    },
     /// A page's `showProjectTab`: a tab of the project that holds the page's tab comes to the front.
     ShowProjectTab {
         plugin: String,
@@ -214,6 +223,7 @@ impl Workspace {
             UiEvent::OpenHistory { agents, reply } => self.open_history_resuming(agents, reply, window, cx),
             UiEvent::OpenView { plan, reply } => self.open_view_for_plugin(plan, reply, window, cx),
             UiEvent::ShowTab { plugin, frame, tab, reply } => self.show_opened_tab(&plugin, frame, tab, reply, window, cx),
+            UiEvent::PlaceTab { plugin, frame, tab, to, reply } => self.place_opened_tab(&plugin, frame, tab, &to, reply, window, cx),
             UiEvent::ShowProjectTab { plugin, frame, tab, reply } => self.show_project_tab(&plugin, frame, tab, reply, window, cx),
             UiEvent::OpenPalette { query, reply } => self.open_palette_with(&query, reply, window, cx),
             UiEvent::CloseView { plugin, view } => {

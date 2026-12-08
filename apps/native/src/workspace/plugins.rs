@@ -31,6 +31,9 @@ pub(super) struct PluginTab {
     /// The tab whose page opened this one beside itself (`openView` with `after: "self"`), which the Chat view's
     /// breadcrumbs lead back to. Kept while the app runs: tab ids aren't saved, so a restart forgets it.
     pub(super) opener: Option<usize>,
+    /// A tab opened for another that was moved into a tab of its own (`showTab`, `placeTab`): its opener's page points at it
+    /// instead of drawing it, and it isn't drawn there again until it is put back (`placeTab` "beside"). Not saved, as `opener`.
+    pub(super) own: bool,
 }
 
 impl PluginTab {
@@ -186,6 +189,7 @@ impl Workspace {
             page,
             focus,
             opener: None,
+            own: false,
         });
         Some(id)
     }

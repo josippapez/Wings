@@ -516,6 +516,12 @@ pub trait Env: Send + Sync + 'static {
     fn show_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
         reply.err("Showing tabs isn't available".into());
     }
+    /// Moves a tab opened for another (`placeTab`): `tab`, one the tab of the page `frame` of `plugin` opened, or that page's own
+    /// tab when none, goes `to` a tab of its own ("own") or back beside its opener ("beside"), or its opener comes to the front
+    /// ("opener").
+    fn place_tab(&self, _plugin: &str, _frame: u64, _tab: Option<u64>, _to: &str, reply: crate::page::runtime::Reply) {
+        reply.err("Moving tabs isn't available".into());
+    }
     /// Brings the tab `tab` to the front, when it is a tab of the project that holds the tab of the page `frame` of `plugin`
     /// (`showProjectTab`); a tab of another project, or none, is refused.
     fn show_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {

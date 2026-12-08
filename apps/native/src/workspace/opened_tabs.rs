@@ -25,8 +25,8 @@ impl Workspace {
         self.shown.plugin_tabs.iter().filter(|opened| opened.opener == Some(tab)).map(|opened| opened.id).collect()
     }
 
-    /// Tells the page of each plugin tab that takes tabs which tabs it opened, with their plugin, view, title and icon
-    /// (`tabs`). A page hears the list again only when it changed.
+    /// Tells the page of each plugin tab that takes tabs which tabs it opened, with their plugin, view, title, icon and whether
+    /// each was moved into a tab of its own (`own`), which the page then points at instead of drawing (`tabs`). A page hears the list again only when it changed.
     pub(super) fn sync_page_tabs(&self, cx: &mut Context<Self>) {
         for tab in &self.shown.plugin_tabs {
             if !self.takes_tabs(&tab.plugin) {
@@ -43,7 +43,7 @@ impl Workspace {
                         .find(|installed| installed.id == tab.plugin)
                         .and_then(|installed| installed.plugin.manifest.contributes.views.iter().find(|view| view.id == tab.view))
                         .map_or("", |view| view.icon.as_str());
-                    serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon })
+                    serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own })
                 })
                 .collect();
             let json = serde_json::Value::Array(list).to_string();
@@ -51,10 +51,10 @@ impl Workspace {
         }
     }
 
-    /// Whether the tab `tab` is drawn in its opener's page now: its opener is in front and draws an `OpenedTab` for it. Such a
-    /// tab is on screen though it isn't the front tab, and is never also drawn as one.
+    /// Whether the tab `tab` is drawn in its opener's page now: its opener is in front and draws an `OpenedTab` for it, and it
+    /// wasn't moved into a tab of its own. Such a tab is on screen though it isn't the front tab, and is never also drawn as one.
     pub(super) fn tab_docked(&self, tab: &super::plugins::PluginTab, cx: &gpui::App) -> bool {
-        let Some(opener) = tab.opener else { return false };
+        let Some(opener) = tab.opener.filter(|_| !tab.own) else { return false };
         self.shown.active == Active::Plugin(opener)
             && !(self.welcome || self.loose_page().is_some())
             && self
@@ -83,7 +83,7 @@ impl Workspace {
             let docked = self.tab_docked(tab, cx);
             tab.page.read(cx).set_visible(docked);
             if docked {
-                tab.page.read(cx).set_placed("pane");
+                tab.page.read(cx).set_placed("pane", None);
                 ui::place_view(tab.page.entity_id(), id);
                 layer.push((
                     crate::page::tab_slot(tab.id),
@@ -147,8 +147,72 @@ impl Workspace {
         reply.ok(serde_json::json!({ "tabId": super::agent_terminals::page_caller(id) }).to_string());
     }
 
+    /// The tab `tab` was opened for, as the page told it is a tab of its own hears it (`placed`'s `opener`): its title and what
+    /// its agent does, for the way back to it. None once that tab closed.
+    fn opener_of(&self, tab: &super::plugins::PluginTab) -> Option<serde_json::Value> {
+        let opener = self.shown.plugin_tabs.iter().find(|shown| Some(shown.id) == tab.opener)?;
+        Some(serde_json::json!({ "title": opener.label(), "state": opener.state.agent().map(|agent| agent.state) }))
+    }
+
+    /// Tells the front tab, when it was opened for another, that it is a page of its own (`placed` "page"), with what its
+    /// opener is called and does now. Sent again only when that changed.
+    pub(super) fn tell_placed(&self, cx: &gpui::App) {
+        let Active::Plugin(front) = self.shown.active else { return };
+        if let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == front && tab.opener.is_some()) {
+            tab.page.read(cx).set_placed("page", self.opener_of(tab));
+        }
+    }
+
+    /// `placeTab` from the page `frame` of `plugin`: `tab`, one that page's tab opened, or the page's own tab when none (which has
+    /// to have been opened for another), goes `to` a tab of its own and comes to the front ("own"), or back into its opener's
+    /// page, which comes to the front ("beside"), or only its opener comes to the front ("opener"). Each comes only from a click.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place_opened_tab(
+        &mut self,
+        plugin: &str,
+        frame: u64,
+        tab: Option<u64>,
+        to: &str,
+        reply: crate::page::runtime::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(caller) = self.shown.plugin_tabs.iter().find(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame)).map(|tab| tab.id) else {
+            return reply.err("This page isn't a tab on screen".into());
+        };
+        let moved = match tab {
+            Some(tab) => self.shown.plugin_tabs.iter().find(|shown| shown.id as u64 == tab && shown.opener == Some(caller)),
+            None => self.shown.plugin_tabs.iter().find(|shown| shown.id == caller && shown.opener.is_some()),
+        };
+        let Some((moved, opener)) = moved.map(|tab| (tab.id, tab.opener)) else {
+            return reply.err(match tab {
+                Some(tab) => format!("Tab {tab} isn't one this page opened"),
+                None => "This page wasn't opened for another tab".into(),
+            });
+        };
+        let opener = opener.filter(|opener| self.shown.plugin_tabs.iter().any(|tab| tab.id == *opener));
+        let show = match (to, opener) {
+            ("own", _) => moved,
+            (_, Some(opener)) => opener,
+            (_, None) => return reply.err("The tab it was opened for is closed".into()),
+        };
+        if to != "opener"
+            && let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == moved)
+        {
+            tab.own = to == "own";
+        }
+        if self.shown.active != Active::Plugin(show) {
+            self.show(Active::Plugin(show), window, cx);
+        }
+        self.sync_page_tabs(cx);
+        self.sync_plugin_visibility(cx);
+        cx.notify_workspace();
+        reply.ok("null".into());
+    }
+
     /// `showTab` from the page `frame` of `plugin`: the tab `tab` comes to the front, once it is a tab that page's tab opened. Showing
-    /// it makes it the active tab, so it is no longer drawn in its opener's page (one page is never drawn in two places).
+    /// it makes it the active tab of its own, so it is no longer drawn in its opener's page (one page is never drawn in two places),
+    /// and its opener points at it until it is put back (`placeTab` "beside").
     pub(super) fn show_opened_tab(
         &mut self,
         plugin: &str,
@@ -164,7 +228,11 @@ impl Workspace {
         let Some(id) = self.shown.plugin_tabs.iter().find(|shown| shown.id as u64 == tab && shown.opener == Some(opener)).map(|shown| shown.id) else {
             return reply.err(format!("Tab {tab} isn't one this page opened"));
         };
+        if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.own = true;
+        }
         self.show(Active::Plugin(id), window, cx);
+        self.sync_page_tabs(cx);
         reply.ok("null".into());
     }
 }

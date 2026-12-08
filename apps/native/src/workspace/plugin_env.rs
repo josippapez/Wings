@@ -149,6 +149,8 @@ impl AppEnv {
         .on_agent(move || {
             let _ = redraw.try_send(UiEvent::RunQuietly(Box::new(|workspace, _, cx| {
                 workspace.sync_sidebar_activity();
+                // A tab opened for this one, shown as a tab of its own, names it and shows what its agent does.
+                workspace.tell_placed(cx);
                 workspace.notify_pieces(&[Piece::Sidebar, Piece::TitleBar], cx)
             })));
         })
@@ -446,6 +448,13 @@ impl Env for AppEnv {
             })
             .is_err()
         {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
+    fn place_tab(&self, plugin: &str, frame: u64, tab: Option<u64>, to: &str, reply: crate::page::runtime::Reply) {
+        let event = UiEvent::PlaceTab { plugin: plugin.to_owned(), frame, tab, to: to.to_owned(), reply: reply.clone() };
+        if self.events.try_send(event).is_err() {
             reply.err("The Wings window is closed or busy".into());
         }
     }
@@ -878,11 +887,9 @@ impl Workspace {
     pub(super) fn sync_plugin_visibility(&self, cx: &gpui::App) {
         for tab in &self.shown.plugin_tabs {
             tab.page.read(cx).set_visible(self.plugin_tab_visible(tab, cx));
-            // A tab opened for another that is the front tab is shown as a page of its own.
-            if tab.opener.is_some() && self.shown.active == Active::Plugin(tab.id) {
-                tab.page.read(cx).set_placed("page");
-            }
         }
+        // A tab opened for another that is the front tab is shown as a page of its own.
+        self.tell_placed(cx);
         for parked in self.parked.values() {
             for tab in &parked.tabs.plugin_tabs {
                 tab.page.read(cx).set_visible(false);

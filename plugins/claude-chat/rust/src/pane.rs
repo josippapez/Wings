@@ -319,16 +319,43 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         let title = format!("Auto mode blocked {}: allow and retry, or dismiss", plural(blocked, "call"));
         buttons.push(pane_button(c, Pane::Blocked, "pane-blocked", "Blocked", &title, face));
     }
-    // Claude's browser, a button for each tab it has open: a dot works while Claude does.
-    for tab in crate::browsing::tabs(c) {
+    // Claude's browser: a dot works while Claude does. One tab is a button, which goes to it once it is in a tab of its own
+    // (an external-link mark says so); more are a menu listing each with where it is.
+    let browsers: Vec<&crate::browsing::Opened> = crate::browsing::tabs(c).collect();
+    if let [first, ..] = browsers[..] {
         let mut face = vec![icon(24, 2.0, &crate::browsing::GLOBE).prop("size", 14)];
         if !tight {
             face.push(text("Browser").prop("size", "small").prop("weight", "medium"));
         }
+        if browsers.len() > 1 {
+            face.push(text(browsers.len().to_string()).prop("size", "small").prop("tone", "muted"));
+            face.push(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
+        } else if first.own {
+            face.push(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12).prop("tone", "muted"));
+        }
         if c.session.working {
             face.push(Node::new("Dot").prop("state", "working"));
         }
-        buttons.push(pane_button(c, Pane::Tab(tab.id), &format!("pane-browser-{}", tab.id), "Browser", "Claude's browser, live beside the chat", face));
+        let lit = browsers.iter().any(|tab| c.pane == Some(Pane::Tab(tab.id)));
+        let face = row().prop("gap", "s").prop("align", "center").children(face);
+        let button = if browsers.len() > 1 {
+            let trigger = button("", if lit { "secondary" } else { "ghost" }, false, || {}).prop("size", "sm").prop("label", "Browser").prop("title", format!("Claude's {} browser tabs", browsers.len())).child(face);
+            let items = browsers.iter().map(|tab| {
+                let (id, own) = (tab.id, tab.own);
+                let title = if tab.title.is_empty() { "Claude's tab" } else { tab.title.as_str() };
+                let words = format!("{title} · {}", crate::browsing::place_of(tab));
+                button(words.as_str(), "ghost", false, move || if own { crate::browsing::go_to_tab(id) } else { show(Pane::Tab(id)) }).prop("label", words)
+            });
+            wings_plugin::ui::menu(trigger, items, true)
+        } else if first.own {
+            let id = first.id;
+            button("", if lit { "secondary" } else { "ghost" }, false, move || crate::browsing::go_to_tab(id)).prop("size", "sm").prop("label", "Browser").prop("title", "Go to Claude's browser, in a tab of its own").child(face)
+        } else {
+            let pane = Pane::Tab(first.id);
+            let title = format!("{} the browser pane. Claude's browser, live beside the chat", if lit { "Close" } else { "Open" });
+            button("", if lit { "secondary" } else { "ghost" }, false, move || toggle(pane)).prop("size", "sm").prop("label", "Browser").prop("title", title).child(face)
+        };
+        buttons.push(button.key("pane-browser"));
     }
     (!buttons.is_empty()).then(|| row().prop("gap", "xs").prop("align", "center").children(buttons).key("pane-strip"))
 }
@@ -354,7 +381,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         Pane::Helpers => helpers_body(c),
         Pane::Blocked => ("Blocked".to_owned(), "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
         Pane::Session => session_body(c),
-        Pane::Tab(id) => tab_body(id),
+        Pane::Tab(id) => tab_body(c, id),
     };
     // Claude's browser takes all the room under the head, which the stacks round it pass on.
     let fills = matches!(pane, Pane::Tab(_));
@@ -377,11 +404,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
             button("", "ghost", false, back).prop("size", "sm").prop("label", "Back to live").prop("title", "Back to everything that is going on").child(face).key("pane-back")
         })
     };
-    let open_tab = if let Pane::Tab(id) = pane {
-        Some(button("Open in Browser", "outline", false, move || crate::browsing::open_in_browser(id)).prop("size", "sm").prop("label", "Open in Browser").prop("title", "Show Claude's tab full size, in a tab of its own").key("pane-open-browser"))
-    } else {
-        None
-    };
     // Claude's browser has a button too many to leave the subtitle a place in the row: it sits under the title.
     let heading = if fills {
         vec![stack().prop("gap", "none").prop("grow", true).child(text(title).prop("weight", "strong")).child(muted(subtitle).prop("size", "small").prop("truncate", true))]
@@ -395,7 +417,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(lead)
         .children(heading)
         .maybe(tools)
-        .maybe(open_tab)
         .maybe(widen_button)
         .child(icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close"));
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
@@ -529,7 +550,11 @@ fn helpers_body(c: &Chat) -> Parts {
 }
 
 /// Claude's browser: the tab, drawn live in all the room the pane leaves.
-fn tab_body(id: u32) -> Parts {
+/// Claude's tab, drawn live; or, while it is in a tab of its own, what points at it there.
+fn tab_body(c: &Chat, id: u32) -> Parts {
+    if crate::browsing::is_own(c, id) {
+        return ("Browser".to_owned(), "In its own tab".to_owned(), vec![crate::browsing::pointer(c, id)], None);
+    }
     ("Browser".to_owned(), "Claude's tab".to_owned(), vec![tab_view(&id.to_string()).prop("fill", true)], None)
 }
 

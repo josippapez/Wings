@@ -65,8 +65,8 @@ impl PageView {
         if let (Some(runtime), Some(told)) = (&runtime, &self.project_tabs_told) {
             runtime.inbox().send(Message::ProjectTabs, 0, told.clone());
         }
-        if let (Some(runtime), Some(told)) = (&runtime, *self.placed_told.borrow()) {
-            runtime.inbox().send(Message::Placed, 0, serde_json::json!({ "placed": told }).to_string());
+        if let (Some(runtime), Some((_, told))) = (&runtime, &*self.placed_told.borrow()) {
+            runtime.inbox().send(Message::Placed, 0, told.clone());
         }
         self.stopped = runtime.is_none();
         (self.runtime, self.error, self._events) = (runtime, error, events);

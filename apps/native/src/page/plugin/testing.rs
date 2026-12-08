@@ -38,6 +38,8 @@ pub(super) enum Seen {
     OpenHistory(Vec<String>),
     /// A tab the page of this plugin and frame opened was asked to show: its id.
     ShowTab(String, u64, u64),
+    /// A tab was asked to move by the page of this plugin and frame: the tab (none for the page's own) and where to.
+    PlaceTab(String, u64, Option<u64>, String),
     /// A tab of the project was asked to show by the page of this plugin and frame: its id.
     ShowProjectTab(String, u64, u64),
     /// The palette was asked to open with this query.
@@ -212,6 +214,10 @@ impl Env for FakeEnv {
     }
     fn show_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
         self.record(Seen::ShowTab(plugin.into(), frame, tab));
+        reply.ok("null".into());
+    }
+    fn place_tab(&self, plugin: &str, frame: u64, tab: Option<u64>, to: &str, reply: crate::page::runtime::Reply) {
+        self.record(Seen::PlaceTab(plugin.into(), frame, tab, to.into()));
         reply.ok("null".into());
     }
     fn show_project_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {

@@ -123,3 +123,25 @@ fn show_tab_goes_on_to_the_app_only_from_a_tab_page_that_takes_tabs() {
     assert!(page.call("showTab", json!({ "tab": "12" })).unwrap_err().contains("doesn't declare tabs"));
     assert!(quiet.env.seen().is_empty());
 }
+
+/// `placeTab` moves a tab only right after a click in the page: Wings never moves Claude's browser or switches tabs by itself.
+/// A tab it names is one the page opened, from a plugin that takes tabs; without one it is the page's own.
+#[test]
+fn place_tab_goes_on_to_the_app_only_after_a_click() {
+    use crate::page::plugin::{FrameState, StatePlace, testing::Caller};
+    let state = FrameState::new(StatePlace::Tab, None, |_| Ok(()));
+    let quiet = Rig::new(json!({}), vec![]);
+    let page = Caller::in_tab(&quiet.host, state.clone());
+    let frame = state.frame().unwrap();
+    assert!(page.call("placeTab", json!({ "to": "own" })).unwrap_err().contains("only right after you click"));
+    assert_eq!(page.call_after_click("placeTab", json!({ "to": "own" })), Ok(Value::Null));
+    assert_eq!(page.call_after_click("placeTab", json!({ "to": "opener" })), Ok(Value::Null));
+    assert!(page.call_after_click("placeTab", json!({ "to": "away" })).is_err());
+    assert!(page.call_after_click("placeTab", json!({ "tab": "12", "to": "beside" })).unwrap_err().contains("doesn't declare tabs"));
+    assert_eq!(quiet.env.seen(), [Seen::PlaceTab("probe".into(), frame, None, "own".into()), Seen::PlaceTab("probe".into(), frame, None, "opener".into())]);
+    let taking = Rig::new(json!({ "contributes": { "ui": ["tabs"] } }), vec![]);
+    let page = Caller::in_tab(&taking.host, FrameState::new(StatePlace::Tab, None, |_| Ok(())));
+    assert!(page.call_after_click("placeTab", json!({ "tab": 12, "to": "beside" })).is_err(), "a tab id is a string");
+    assert_eq!(page.call_after_click("placeTab", json!({ "tab": "12", "to": "beside" })), Ok(Value::Null));
+    assert!(matches!(&taking.env.seen()[..], [Seen::PlaceTab(_, _, Some(12), to)] if to == "beside"));
+}

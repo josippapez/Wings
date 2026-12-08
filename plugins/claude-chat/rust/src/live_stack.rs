@@ -153,7 +153,8 @@ fn thing_head(icon_paths: &[&str], tone: &str, title: &str, summary: &str, pane:
         .prop("title", format!("Open {} in full", title.to_lowercase()))
 }
 
-/// Claude's browser: the page it is on, its address, and Watch, which docks the tab. The header opens the same pane.
+/// Claude's browser: the page it is on, its address, and Watch, which docks the tab, or goes to it in a tab of its own. The
+/// header opens the same pane.
 fn browser_card(c: &Chat, id: u32) -> Node {
     let look = crate::browsing::looked(c);
     let title = look.as_ref().map(|look| look.title.clone()).or_else(|| c.opened.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())).unwrap_or_default();
@@ -165,7 +166,12 @@ fn browser_card(c: &Chat, id: u32) -> Node {
         .prop("grow", true)
         .child(text(title.as_str()).prop("size", "small").prop("truncate", true).prop("title", title.as_str()))
         .maybe(look.map(|look| muted(look.url).prop("size", "small").prop("truncate", true)));
-    let watch = wings_plugin::ui::button("Watch", "outline", false, move || pane::show(pane)).prop("size", "sm").prop("label", "Watch").prop("title", "Dock Claude's tab beside the chat");
+    // In a tab of its own it is watched there: Wings never pulls it back by itself.
+    let watch = if crate::browsing::is_own(c, id) {
+        crate::browsing::go_to_tab_button(id, "Watch", "outline")
+    } else {
+        wings_plugin::ui::button("Watch", "outline", false, move || pane::show(pane)).prop("size", "sm").prop("label", "Watch").prop("title", "Dock Claude's tab beside the chat")
+    };
     let line = row().prop("gap", "s").prop("align", "center").key(format!("live-browser-line-{id}")).child(words).child(watch);
     let inside = stack().prop("gap", "s").child(head).child(view::inset(stack().prop("gap", "s").prop("grow", true).child(line)).key(format!("live-rows-browser-{id}")));
     card().prop("variant", "plain").key(format!("live-browser-{id}")).child(inside)

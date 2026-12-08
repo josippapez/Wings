@@ -425,7 +425,8 @@ pub struct PageView {
     project_tabs_told: Option<String>,
     /// Where the page, opened for another tab, was last told it is drawn (`placed`), which a page that starts again is
     /// told again.
-    placed_told: RefCell<Option<&'static str>>,
+    /// Its JSON, after where.
+    placed_told: RefCell<Option<(&'static str, String)>>,
     /// The page's spinners, working dots and shimmers move in the window's layer for them (`ui::view_spinner_layer`) in
     /// this render: a step of them then draws the layer, not the whole page. Only while a piece of the window puts the page on screen and draws
     /// that layer (`ui::place_view`), and nothing of the page's own is over them.
@@ -642,7 +643,7 @@ impl Render for PageView {
         let shot_terminals: Option<AnyElement> = None;
         #[cfg(feature = "test-support")]
         let shot_tab = self.shot_tab.clone().map(|(tab, page)| {
-            page.read(cx).set_placed("pane");
+            page.read(cx).set_placed("pane", None);
             ui::place_view(page.entity_id(), id);
             ui::slot_layer(
                 TABS,
@@ -696,7 +697,7 @@ impl Render for PageView {
             // The desktop's page is transparent on the `bg-surface` of the card, panel or window that holds it, or on the
             // `bg-popover` of a popover. Over a backdrop, the card draws the ground.
             // A page drawn in its opener's pane has the pane card's ground.
-            .when(!over_backdrop && *self.placed_told.borrow() != Some("pane"), |page| {
+            .when(!over_backdrop && self.placed_told.borrow().as_ref().map(|(placed, _)| *placed) != Some("pane"), |page| {
                 page.bg(rgb(if self.popover {
                     theme::palette().dialog
                 } else {

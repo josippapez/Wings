@@ -1162,6 +1162,19 @@ esac"##,
         ]);
         lines
     };
+    // Claude works in its browser while the tab is in a tab of its own: it loaded the orders page and is clicking on it now.
+    let browsing_working = {
+        let mut click = assistant(json!([{ "type": "tool_use", "id": "bw3", "name": "mcp__wings__browser__click", "input": { "ref": "e14", "description": "Refunded" } }]));
+        click["timestamp"] = json!(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S.000Z").to_string());
+        opened(vec![
+            init.clone(),
+            user("Check the orders page renders"),
+            tool("bw2", "mcp__wings__browser__open", json!({ "url": "http://localhost:5173/orders" })),
+            output("bw2", "Browser tab t1 in your group \"claude\" (page 3): http://localhost:5173/orders \"Orders\"", false),
+            click,
+            json!({ "type": "system", "subtype": "status", "status": "requesting" }),
+        ])
+    };
     let live_mid = live_run(2, true);
     let live_done = live_run(4, false);
     // Seven changed files, for the Changes pane that stacks every diff: the first two open, the rest folded.
@@ -1747,11 +1760,20 @@ esac"##,
         // tab in the pane, the top row's Browser button, widened (1,280), and the Live stack's card. The web page itself is
         // blank offscreen, so these check the chrome around it.
         ("browser-card", browsing.clone(), None, None, "Looked at Cart"),
-        ("browser-pane", browsing.clone(), None, Some("press:Show"), "Open in Browser"),
+        ("browser-pane", browsing.clone(), None, Some("press:Show"), "Showing"),
         // The same, with the Browser plugin's own page drawn in the pane's place, as the workspace draws it (a web view is blank offscreen).
-        ("browser-docked", browsing.clone(), None, Some("press:Show"), "Open in Browser"),
-        ("browser-button", browsing.clone(), None, Some("press:Browser"), "Open in Browser"),
-        ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Open in Browser"),
+        ("browser-docked", browsing.clone(), None, Some("press:Show"), "Showing"),
+        ("browser-button", browsing.clone(), None, Some("press:Browser"), "Claude's tab"),
+        ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Showing"),
+        // Moved into a tab of its own (Wings lists it `own`): the pane points at it with Go to tab and Bring it back here, the
+        // card's Show is Go to tab and the top row's button carries an external-link mark.
+        ("browser-pointer", browsing.clone(), None, Some("press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "Claude's browser is in its own tab"),
+        // Claude works in the page in its own tab: the newest card says what it does there, with Watch.
+        ("browser-working", browsing_working, None, None, "Claude is clicking"),
+        // Two tabs, one beside the chat and one in its own tab: the Browser button is a menu of them, open.
+        ("browser-two", browsing.clone(), None, Some("tabs:13/Cart · Acme/pane|14/Sign in/own;wait:300;menu:Browser;wait:300"), "Sign in · Own tab"),
+        // The tab was closed: the card is its one-line record and the Browser button is gone.
+        ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
         ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // The popover over the docked Tasks pane: the pane's text must not show through the card.
@@ -2446,10 +2468,14 @@ esac"##,
         } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
         } else if ["browser-narrow", "browser-pane", "browser-docked"].contains(&name) {
-            // Docked beside the chat, so the card says Showing: 1,000 points has room for both, and 640 has the pane in its place.
-            if name == "browser-narrow" { &[1280.0] } else { &[1280.0, 1000.0, 640.0] }
+            // Docked beside the chat, so the card says Showing: 1,000 points has room for both. At 640 the card has Go to tab in
+            // place of Show (`browser-card`).
+            if name == "browser-narrow" { &[1280.0] } else { &[1280.0, 1000.0] }
         } else if name == "browser-button" {
             &[1280.0, 1000.0, 640.0]
+        } else if ["browser-two", "browser-pointer"].contains(&name) {
+            // The menu opens from the top row, which a narrow page folds to icons.
+            &[1280.0, 1000.0]
         } else if name == "browser-live" {
             // Back to the stack is the "‹ Live" button, which a narrow page has none of.
             &[1280.0, 1000.0]
@@ -2534,7 +2560,8 @@ esac"##,
                 // where the chat's `OpenedTab` is (blank here: a web view draws nothing offscreen).
                 handle
                     .update(&mut cx, |view, _, cx| {
-                        let listed = json!([{ "tab": "13", "plugin": "browser", "view": "web", "title": "Browser", "icon": "globe" }]).to_string();
+                        let own = name == "browser-working";
+                        let listed = json!([{ "tab": "13", "plugin": "browser", "view": "web", "title": "Browser", "icon": "globe", "own": own }]).to_string();
                         view.set_tabs(vec![13], listed, cx);
                     })
                     .unwrap();
@@ -2773,6 +2800,22 @@ esac"##,
                             until(&mut cx, summary);
                             assert!(handle.update(&mut cx, |view, _, cx| view.press_disclosure(summary, cx)).unwrap());
                         }
+                        // `tabs:<id>/<title>/<own|pane>|...`: Wings lists the chat's tabs anew, as it does when one moves or closes.
+                        Some(("tabs", list)) => handle
+                            .update(&mut cx, |view, _, cx| {
+                                let tabs: Vec<(usize, serde_json::Value)> = list
+                                    .split('|')
+                                    .filter(|tab| !tab.is_empty())
+                                    .map(|tab| {
+                                        let parts: Vec<&str> = tab.split('/').collect();
+                                        let listed = json!({ "tab": parts[0], "plugin": "browser", "view": "web", "title": parts[1], "icon": "globe", "own": parts[2] == "own" });
+                                        (parts[0].parse().unwrap(), listed)
+                                    })
+                                    .collect();
+                                let json = serde_json::Value::Array(tabs.iter().map(|(_, listed)| listed.clone()).collect()).to_string();
+                                view.set_tabs(tabs.into_iter().map(|(id, _)| id).collect(), json, cx);
+                            })
+                            .unwrap(),
                         Some(("menu", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_menu(label, 0, cx)).unwrap()),
                         Some(("select", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_select(label, cx)).unwrap()),
                         _ => panic!("{act}"),

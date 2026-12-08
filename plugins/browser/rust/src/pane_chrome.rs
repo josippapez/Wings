@@ -3,7 +3,10 @@
 //! (`design/session-chat`) draws it so.
 
 use crate::{address::shown_file, agent_page, browser_page::{command, extension_button}, profile::Profile, tabs::Tab};
-use wings_plugin::ui::{Node, bar, by_width, icon, icon_button, icons, row, small, stack, text, well};
+use wings_plugin::{
+    host,
+    ui::{Node, bar, by_width, icon, icon_button, icons, row, small, stack, text, well},
+};
 
 /// The address as the row shows it: without its scheme, and without the slash of a bare host.
 fn shown(url: &str) -> &str {
@@ -20,9 +23,22 @@ fn chip(profile: &Profile) -> Node {
         .child(text(format!("{} profile", profile.label())).prop("size", "tiny").prop("weight", "medium"))
 }
 
+/// Own tab: the page moves out of the chat's pane into a tab of its own, and the chat points at it.
+fn own_tab_button() -> Node {
+    Node::new("Button")
+        .prop("variant", "outline")
+        .prop("size", "sm")
+        .prop("label", "Own tab")
+        .prop("title", "Move Claude's browser into a tab of its own")
+        .on("onClick", |_| drop(host::move_to_own_tab()))
+        .child(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12))
+        .text("Own tab")
+        .key("own-tab")
+}
+
 /// The address row: a lock for https, the address, the profile chip, the extensions' buttons as the toolbar has them (the
-/// person signs in for Claude here), the downloads button once the page has downloaded something, and Reload (Stop while
-/// it loads). In a pane under `NARROW` points the chip and the buttons take a line of their own under the address, which
+/// person signs in for Claude here), the downloads button once the page has downloaded something, Reload (Stop while
+/// it loads) and Own tab. In a pane under `NARROW` points the chip and the buttons take a line of their own under the address, which
 /// they squeezed to a few letters.
 pub fn address_row(tab: &Tab, downloads: impl Fn() -> Option<Node>) -> Node {
     let url = tab.url();
@@ -38,12 +54,12 @@ pub fn address_row(tab: &Tab, downloads: impl Fn() -> Option<Node>) -> Node {
     };
     let buttons = || tab.state.extensions.iter().map(extension_button).chain(downloads());
     let line = || row().prop("gap", "s").prop("align", "center");
-    let wide = well([line().children(address()).maybe(tab.profile.as_ref().map(chip)).children(buttons()).child(reload())]).prop("compact", true);
+    let wide = well([line().children(address()).maybe(tab.profile.as_ref().map(chip)).children(buttons()).child(reload()).child(own_tab_button())]).prop("compact", true);
     let mut rest = buttons().peekable();
     let layout = match (tab.profile.as_ref(), rest.peek().is_some()) {
         (None, false) => wide,
         (profile, _) => {
-            let under = line().prop("justify", "between").maybe(profile.map(chip)).child(line().children(rest));
+            let under = line().prop("justify", "between").maybe(profile.map(chip)).child(line().children(rest).child(icon_button("Own tab", &icons::EXTERNAL_LINK, || drop(host::move_to_own_tab())).tooltip("Move Claude's browser into a tab of its own")));
             let narrow = well([stack().prop("gap", "xs").child(line().children(address()).child(reload())).child(under)]).prop("compact", true);
             by_width(NARROW, wide, narrow)
         }
