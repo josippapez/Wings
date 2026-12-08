@@ -1,7 +1,7 @@
 {
   "id": "claude-accounts",
   "name": "Claude accounts",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "minWingsVersion": "0.2.101",
   "description": "Choose which Claude Code account each Wings project uses, start Claude as another account, add a new one, sign out of one, and remove one.",
   "api": 1,

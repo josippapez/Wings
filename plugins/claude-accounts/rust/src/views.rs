@@ -9,7 +9,7 @@ use serde_json::json;
 use wings_plugin::{
     host, messages,
     task::spawn,
-    ui::{Node, actions, badge, button, card, checkbox, confirm, error_state, loading, muted, notice, row, rows_card, select, section_label, stack, text, text_input, title},
+    ui::{Node, actions, badge, button, card, checkbox, confirm, error_state, icon, icons, loading, muted, notice, row, rows_card, select, section_label, stack, text, text_input, title},
 };
 
 const OPEN_A_PROJECT: &str = "Open a project to choose its Claude account.";
@@ -233,7 +233,7 @@ fn signed_in(account: &Account, label: String, cwd: Option<&str>, s: &State) -> 
     let action = s.action(&actions::sign_out_key(account.name.as_deref()));
     let asking = s.signing_out.as_deref() == Some(key.as_str());
     let toggle = move || with(|s| s.signing_out = if asking { None } else { Some(key.clone()) });
-    let mut sign_out = button("Sign out", "ghost", false, toggle)
+    let mut sign_out = button("Sign out", "outline", false, toggle)
         .prop("size", "xs")
         .prop("aria-expanded", asking)
         .prop("title", if cwd.is_none() { "Add a project first" } else { "Sign out of this account, to sign in again with another login" });
@@ -289,11 +289,17 @@ fn account_list(data: &Loaded, s: &State) -> Node {
     }))
 }
 
-/// The ghost button that opens the "Remove?" card of the named account, or closes it.
+/// The button that opens the "Remove?" card of the named account, or closes it.
 fn remove_button(name: &str, s: &State) -> Node {
     let asking = s.removing.as_deref() == Some(name);
     let owned = name.to_owned();
-    button("Remove", "ghost", false, move || with(|s| s.removing = if asking { None } else { Some(owned.clone()) }))
+    // Red with a trash can, so it reads as an action and not as a label beside the account's name.
+    let trash = icon(24, 2.0, &icons::TRASH_2).prop("size", 14);
+    Node::new("Button")
+        .prop("variant", "destructive")
+        .on("onClick", move |_| with(|s| s.removing = if asking { None } else { Some(owned.clone()) }))
+        .child(trash)
+        .child(text("Remove"))
         .prop("size", "xs")
         .prop("aria-expanded", asking)
         .prop("title", format!("Remove the account {name} from Wings"))

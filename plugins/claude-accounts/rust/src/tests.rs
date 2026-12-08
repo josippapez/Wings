@@ -221,7 +221,9 @@ fn a_sign_in_that_does_not_finish_says_why_and_leaves_the_list_alone() {
 
 /// The buttons of `tree` labelled `label`.
 fn buttons<'a>(tree: &'a Value, label: &str, found: &mut Vec<&'a Value>) {
-    if tree["type"] == "Button" && tree["children"][0]["text"] == label {
+    // A button's label is its text, or the text after its icon.
+    let says = |child: &Value| child["text"] == label || (child["type"] == "Text" && child["children"][0]["text"] == label);
+    if tree["type"] == "Button" && tree["children"].as_array().is_some_and(|children| children.iter().any(says)) {
         found.push(tree);
     }
     for child in tree["children"].as_array().into_iter().flatten() {
@@ -496,7 +498,8 @@ fn only_named_accounts_have_remove_and_it_asks_first() {
     assert!(text.contains("Remove work?") && text.contains("web goes back to the default account") && text.contains("/home/ada/.claude-work, goes to the Trash"), "{text}");
     let mut found = vec![];
     buttons(&tree, "Remove", &mut found);
-    assert_eq!(found.iter().filter(|b| b["props"]["variant"] == "destructive").count(), 1, "{found:?}");
+    // Both rows' red Remove buttons, and the card's.
+    assert_eq!(found.iter().filter(|b| b["props"]["variant"] == "destructive").count(), 3, "{found:?}");
 }
 
 #[test]
