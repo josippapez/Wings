@@ -4002,6 +4002,33 @@ fn a_split_measures_its_width_and_folds_its_side_pane_when_narrow() {
     }
 }
 
+/// A `ByWidth` measures itself narrow in a window under its `below` and wide in a wider window, which picks the layout it
+/// draws, and once it is measured it draws its page no more than the harness's own frames do.
+#[test]
+fn a_by_width_draws_its_narrow_layout_under_its_width_and_nothing_more_after() {
+    let source = fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "children": [{ "id": 1, "type": "ByWidth", "props": { "below": 400 }, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "wide" }, "children": [text(3, 4, "Wide layout".into())] },
+            { "id": 5, "type": "Slot", "props": { "name": "narrow" }, "children": [text(6, 7, "Narrow layout".into())] }] }] })
+    });
+    for (width, narrow) in [(300.0, true), (600.0, false)] {
+        let mut app = TestApp::new();
+        app.background_executor().allow_parking();
+        let host = hosted(&mut app);
+        let source = source.clone();
+        let bounds = gpui::Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(width), px(300.0)));
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| PageView::in_plugin(&host, &source, cx),
+        );
+        settle(&app, &mut window, |view| view.split_narrow(1) == Some(narrow));
+        let before = window.read(|view, _| view.renders());
+        window.draw();
+        app.run_until_parked();
+        assert_eq!(window.read(|view, _| view.renders()) - before, 1, "at {width} a measure that doesn't cross draws nothing more");
+    }
+}
+
 /// A page with a column docked beside it, 200 wide, with `hairline` as given.
 fn docked_column(hairline: Option<bool>) -> String {
     let mut props = json!({ "defaultSize": 200, "side": "end", "dock": true });

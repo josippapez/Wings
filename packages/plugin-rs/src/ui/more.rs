@@ -51,6 +51,13 @@ pub fn bar(edge: &str, children: impl IntoIterator<Item = Node>) -> Node {
     Node::new("Bar").prop("edge", edge).children(children)
 }
 
+/// `wide` while it is at least `below` points wide, else `narrow`: a second layout for a cramped place, as the Browser
+/// pane's address row takes a second line beside a chat. The app measures it and switches as its width crosses `below`.
+/// Needs a Wings after 0.2.193; an older one draws neither.
+pub fn by_width(below: f64, wide: Node, narrow: Node) -> Node {
+    Node::new("ByWidth").prop("below", below).child(slot("wide", wide)).child(slot("narrow", narrow))
+}
+
 /// Two panes side by side, `start` and `end`, the first `size` points wide (16 to 1000) and the other filling the rest, or
 /// with `.prop("side", "end")` the second `size` wide. More props: `collapseBelow` (a width under which only one shows),
 /// `pinned`, `float`, `insetBelow`, `insetColumn`, `insetLeast`, `hairline` (false: no line on the start pane's edge), `gap`, and `onNarrow` and `onClose` handlers.

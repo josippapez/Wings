@@ -194,6 +194,7 @@ pub enum Node {
     Skeleton(Skeleton),
     Scroll(Scroll),
     Split(Split),
+    ByWidth(ByWidth),
     Bar(Bar),
     Table(Table),
     Sunburst(Sunburst),
@@ -207,6 +208,16 @@ pub enum Node {
     WebView(WebView),
     Code(Code),
     Actions(Actions),
+}
+
+/// What it holds in `wide` while it is at least `below` points wide, else what it holds in `narrow`: one layout for a
+/// roomy place and another for a cramped one, as the address row of a Browser pane beside a chat takes a second line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ByWidth {
+    pub id: u64,
+    pub below: f32,
+    pub wide: Vec<Node>,
+    pub narrow: Vec<Node>,
 }
 
 /// A dialog's or a confirm's buttons, as the app lays them out: at the end of the line, the ones that dismiss first and
@@ -2043,6 +2054,7 @@ impl Node {
             Node::Skeleton(n) => Some(n.id),
             Node::Scroll(n) => Some(n.id),
             Node::Split(n) => Some(n.id),
+            Node::ByWidth(n) => Some(n.id),
             Node::Bar(n) => Some(n.id),
             Node::Table(n) => Some(n.id),
             Node::Sunburst(n) => Some(n.id),
@@ -2101,6 +2113,7 @@ impl Node {
             | Node::Code(_) => vec![],
             Node::Scroll(n) => vec![&n.children],
             Node::Split(n) => vec![&n.start, &n.end],
+            Node::ByWidth(n) => vec![&n.wide, &n.narrow],
             Node::Bar(n) => vec![&n.children],
             Node::Table(n) => vec![&n.children],
             Node::Dialog(n) => vec![&n.children],
@@ -2164,6 +2177,7 @@ impl Node {
             | Node::Code(_) => vec![],
             Node::Scroll(n) => vec![&mut n.children],
             Node::Split(n) => vec![&mut n.start, &mut n.end],
+            Node::ByWidth(n) => vec![&mut n.wide, &mut n.narrow],
             Node::Bar(n) => vec![&mut n.children],
             Node::Table(n) => vec![&mut n.children],
             Node::Dialog(n) => vec![&mut n.children],
@@ -2270,6 +2284,7 @@ impl Walk {
                 | "Skeleton"
                 | "Scroll"
                 | "Split"
+                | "ByWidth"
                 | "Bar"
                 | "Table"
                 | "Sunburst"
@@ -2657,6 +2672,15 @@ impl Walk {
                     gap: str_prop(&props, "gap").and_then(Gap::choose).unwrap_or(Gap::None),
                     start: slots.take("start"),
                     end: slots.take("end"),
+                })
+            }
+            "ByWidth" => {
+                let mut slots = Slots(children);
+                Node::ByWidth(ByWidth {
+                    id,
+                    below: number(&props, "below").unwrap_or(0.0).clamp(0.0, 10_000.0) as f32,
+                    wide: slots.take("wide"),
+                    narrow: slots.take("narrow"),
                 })
             }
             "Sunburst" => Node::Sunburst(sunburst::parse(id, &props)?),

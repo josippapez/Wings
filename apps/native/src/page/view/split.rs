@@ -352,3 +352,37 @@ fn pills_only(node: &Node) -> bool {
         _ => false,
     }
 }
+
+impl PageView {
+    /// A `ByWidth`: its narrow layout while it is narrower than `below`, else its wide one. It measures its own width as
+    /// a split with `collapseBelow` does and draws again only when that crosses `below`, so a drag that crosses it
+    /// changes the layout a frame late, and one that doesn't draws nothing more.
+    pub(super) fn by_width(&self, fit: &tree::ByWidth, cx: &mut Context<Self>) -> AnyElement {
+        let (id, below) = (fit.id, fit.below);
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let narrow = bounds.size.width.as_f32() < below;
+                entity.update(cx, |view, cx| {
+                    if view.split_narrow.insert(id, narrow) != Some(narrow) {
+                        cx.notify();
+                    }
+                })
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let narrow = self.split_narrow.get(&id).copied().unwrap_or(false);
+        div()
+            .relative()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(measure)
+            .children(self.nodes(if narrow { &fit.narrow } else { &fit.wide }, cx))
+            .into_any_element()
+    }
+}

@@ -278,8 +278,8 @@ pub struct PageView {
     /// Where each select and combobox was drawn, by node id, and how tall the window was: its menu is as wide, and as
     /// tall as the room on one side of it.
     select_bounds: HashMap<u64, (gpui::Bounds<Pixels>, Pixels)>,
-    /// Whether each `Split` was narrower than its `collapseBelow` when it was last drawn, by node id. A split not in
-    /// here hasn't been measured yet and draws its fixed pane.
+    /// Whether each `Split` was narrower than its `collapseBelow`, or each `ByWidth` than its `below`, when it was last
+    /// drawn, by node id. A split not in here hasn't been measured yet and draws its fixed pane, a `ByWidth` its wide layout.
     split_narrow: HashMap<u64, bool>,
     /// Whether each floating `Split` with `insetBelow` was at least that wide when last measured, and how far it sets its
     /// start in then.

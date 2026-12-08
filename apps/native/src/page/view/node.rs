@@ -410,6 +410,7 @@ impl PageView {
                 .children(self.nodes(&bar.children, cx))
                 .into_any_element(),
             Node::Split(split) => self.split(split, cx),
+            Node::ByWidth(fit) => self.by_width(fit, cx),
             Node::Gauge(gauge) => {
                 let key: gpui::SharedString = format!("{}:{}", cx.entity_id(), gauge.label).into();
                 let percent = (!gauge.loading).then_some(gauge.percent);
