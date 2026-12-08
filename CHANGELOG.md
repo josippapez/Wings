@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.198 · 2026-12-08
+
+- **Terminals stay in the chat**: in the Chat view, picking a terminal from a chat's title menu or tab rail no longer switches to the Terminals view. It opens in the panel beside the chat, next to Claude's browser, with a tab for each. Full screen puts it in the conversation's place under a breadcrumb back to the chat, and a narrow window opens it so. Give back returns it to its own tab.
+- **The chat's title looks like a button**: it's a chip with a border, lit while its menu is open. The menu says terminals open beside the chat and marks the ones that are.
+- **Artifacts keep their names when a chat reopens**: a reopened chat's Artifacts list showed bare ids for artifacts made through an artifacts MCP server.
+- **Plugin pages**: a terminal picked from the Chat view is lent to the page that asked, which draws it, and `undockProjectTab` gives it back. A Menu can draw its trigger as a chip.
+- **Claude chat 0.94.0** brings the above. It needs this Wings.
+
 ## 0.2.197 · 2026-12-08
 
 - **Claude's browser and its chat point to each other**: moved into a tab of its own, the chat's pane says where it went, with Go to tab and Bring it back here, and the tab names its chat, with its state and a Back beside the chat button. While Claude works there, its card says what it's doing, with Watch. Beside the chat, the browser now takes all the room the conversation leaves, so it grows when you hide the sidebar.
