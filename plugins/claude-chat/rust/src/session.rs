@@ -742,6 +742,9 @@ pub struct Session {
     /// The conversation's entry each row of `items` is, by its place there (`rows.rs`): the messages and replies the view
     /// draws from it. Only the session's own, as a subagent's lines make no frames.
     rows: HashMap<usize, String>,
+    /// Each call's row as the view draws it, by its entry's id, made from the entry (`Session::call`).
+    #[cfg(any(feature = "chat", test))]
+    calls: HashMap<String, Tool>,
     /// One of the session's own lines is being heard: the rows it adds are paired with the entries its frames make when
     /// each of its parts is read (`Session::pair`).
     hearing: bool,

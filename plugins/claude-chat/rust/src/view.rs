@@ -722,7 +722,7 @@ pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option
     let items = &c.session.items;
     let parts: Vec<RunPart> = (start..end)
         .filter_map(|at| match (&items[at], shown(at, &items[at], c)) {
-            (Item::Tool(tool), _) => Some(RunPart::Call(tool)),
+            (Item::Tool(tool), _) => Some(RunPart::Call(c.session.call(at, tool))),
             (_, Some(Shown::Thought(said, ms))) => Some(RunPart::Thought(at, said, ms)),
             _ => None,
         })
@@ -1052,14 +1052,21 @@ pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<N
                 // Copy, Bookmark and the time are one footer row at the foot of the turn.
                 if own { crate::status_view::turn_footer(at, line, c) } else { line }
             }
-            Item::Note(title, body) => note(at, title, body, crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&format!("note-{at}")))),
+            Item::Note(title, body) => {
+                let id = format!("note-{}", c.row_key(at));
+                let opened = crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&id));
+                note(id, title, body, opened)
+            }
             Item::Finished(done) => finished(at, done, c),
-            Item::Tool(tool) => match &tool.detail {
-                Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
-                Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
-                Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
-                _ => return None,
-            },
+            Item::Tool(tool) => {
+                let tool = c.session.call(at, tool);
+                match &tool.detail {
+                    Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+                    Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
+                    Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
+                    _ => return None,
+                }
+            }
             // Drawn above, as `shown` has them.
             Item::User(_) | Item::UserImages(..) | Item::Text(_) | Item::Images(_) | Item::Thought(..) | Item::Report(_) | Item::Ask(_) => return None,
         },
@@ -1467,8 +1474,8 @@ fn thought(id: String, said: &str, ms: u64, opened: bool) -> Node {
 }
 
 /// What Claude Code wrote in your name, as a quiet line on the left you can open, apart from your own messages.
-fn note(at: usize, title: &str, body: &str, opened: bool) -> Node {
-    let id = format!("note-{at}");
+/// `id` names it among the open outputs.
+fn note(id: String, title: &str, body: &str, opened: bool) -> Node {
     let text_ = if opened { text(body).prop("tone", "muted").prop("size", "small") } else { stack() };
     let fold = disclosure(format!("⚙ {title}"), text_).prop("open", opened).on("onOpenChange", move |_| chat::toggle_output(&id));
     row().child(fold)

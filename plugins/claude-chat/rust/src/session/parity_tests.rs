@@ -415,3 +415,24 @@ fn every_row_the_session_makes_is_in_its_place() {
     assert!(pair.conversation.entries.is_empty(), "{:#?}", pair.conversation.entries);
     pair.expect("every_row_the_session_makes_is_in_its_place");
 }
+
+/// A call the session tells again (its row changed) keeps the input the conversation has of it, and the view's model of
+/// the call, made from the entry, follows the change.
+#[test]
+fn a_call_told_again_keeps_its_input_and_its_drawn_row_follows() {
+    let mut session = Session::default();
+    session.take_in(&json!({ "type": "assistant", "message": { "id": "m1", "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "make build" } }] } }));
+    let at = session.items.iter().position(|item| matches!(item, Item::Tool(_))).unwrap();
+    if let Item::Tool(tool) = &mut session.items[at] {
+        tool.output = Some(("built".into(), false));
+    }
+    session.said_again(at);
+    let input = session.conversation.item("t1").map(|item| match &item.body {
+        wings_plugin::session_provider::ItemBody::Tool { input, .. } => input.clone(),
+        _ => Value::Null,
+    });
+    assert_eq!(input, Some(json!({ "command": "make build" })));
+    let Item::Tool(tool) = &session.items[at] else { unreachable!() };
+    assert_eq!(session.call(at, tool), tool, "drawn from the entry, as the session has it");
+    assert!(!std::ptr::eq(session.call(at, tool), tool));
+}

@@ -199,7 +199,15 @@ impl Session {
     pub(crate) fn said_again(&mut self, at: usize) {
         #[cfg(any(feature = "chat", test))]
         if let Some(id) = self.rows.get(&at).cloned() {
-            if let Some((_, frames)) = self.frames.row(&self.items[at], Some(id), None, self.now) {
+            if let Some((_, mut frames)) = self.frames.row(&self.items[at], Some(id.clone()), None, self.now) {
+                // A call told again keeps the input the conversation has of it: the session's row holds only what it shows.
+                if let Some(ItemBody::Tool { input: kept, .. }) = self.conversation.item(&id).map(|item| &item.body) {
+                    for frame in &mut frames {
+                        if let wire::Event::ItemUpdated(wire::Item { body: ItemBody::Tool { input, .. }, .. }) = &mut frame.event {
+                            input.clone_from(kept);
+                        }
+                    }
+                }
                 self.tell(frames);
                 self.conversation.take_made();
             }
@@ -249,8 +257,28 @@ impl Session {
         for frame in frames {
             #[cfg(test)]
             self.told.push(frame.clone());
+            let id = match &frame.event {
+                wire::Event::ItemUpdated(item) => Some(item.id.clone()),
+                wire::Event::ItemDelta { id, .. } => Some(id.clone()),
+                wire::Event::ItemsCut { .. } => {
+                    self.calls.clear();
+                    None
+                }
+                _ => None,
+            };
             self.conversation.frame(frame);
+            // A call's row as the view draws it, made again from its entry each time the entry changes.
+            if let Some(call) = id.and_then(|id| self.conversation.item(&id)).and_then(tool_of) {
+                self.calls.insert(call.id.clone(), call);
+            }
         }
+    }
+
+    /// The call at `at` as the view draws it: made from its entry in the conversation, or the session's `tool` for a row
+    /// with none (a subagent's, one a test put in).
+    #[cfg(any(feature = "chat", test))]
+    pub fn call<'a>(&'a self, at: usize, tool: &'a Tool) -> &'a Tool {
+        self.rows.get(&at).and_then(|id| self.calls.get(id)).unwrap_or(tool)
     }
 
     /// Pairs each row from `from` on that has no entry yet with the first entry of its kind that says the same among those
