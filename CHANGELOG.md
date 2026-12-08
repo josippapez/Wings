@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.192 · 2026-12-08
+
+- **A running time is never cut off**: when a counting time grows wider, from "9s" to "10s", it gets its room at once, so a tool card's "13s" no longer loses its last letter.
+- **Claude accounts 0.8.1**: Sign out is an outlined button and Remove is red with a trash can, so both read as buttons.
+
 ## 0.2.191 · 2026-12-08
 
 - **The sidebar's summary line is easier to read**: what an agent just did, under its name, is drawn in the full muted colour, at least 4.5:1 in every theme instead of 2.7:1 to 3.7:1.
