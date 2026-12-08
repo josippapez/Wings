@@ -433,6 +433,7 @@ fn a_call_told_again_keeps_its_input_and_its_drawn_row_follows() {
     });
     assert_eq!(input, Some(json!({ "command": "make build" })));
     let Item::Tool(tool) = &session.items[at] else { unreachable!() };
-    assert_eq!(session.call(at, tool), tool, "drawn from the entry, as the session has it");
-    assert!(!std::ptr::eq(session.call(at, tool), tool));
+    let Some(crate::session::Row::Call(drawn)) = session.row_at(at) else { panic!("no call drawn at {at}") };
+    assert_eq!(drawn, tool, "drawn from the entry, as the session has it");
+    assert!(!std::ptr::eq(drawn, tool));
 }

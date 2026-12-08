@@ -141,6 +141,8 @@ impl Frames {
     /// end, which `turn.done` says).
     pub fn row(&mut self, item: &Item, id: Option<String>, after: Option<String>, now: u64) -> Option<(String, Vec<wire::Frame>)> {
         let done = |failed: bool| if failed { ItemStatus::Failed } else { ItemStatus::Done };
+        // A call, and a command of yours, is the item its own id names.
+        let id = id.or_else(|| if let Item::Tool(tool) | Item::Shell(tool) = item { Some(tool.id.clone()) } else { None });
         let (status, body, pictures) = match item {
             Item::Error(text) | Item::Notice(text) => {
                 let level = if matches!(item, Item::Error(_)) { NoticeLevel::Error } else { NoticeLevel::Info };
@@ -183,6 +185,7 @@ impl Frames {
                     duration_ms: job.took,
                     report: Some(job.report.clone()).filter(|report| !report.is_empty()),
                     call: Some(job.call.clone()).filter(|call| !call.is_empty()),
+                    task: Some(job.task.clone()).filter(|task| !task.is_empty()),
                 },
                 Vec::new(),
             ),

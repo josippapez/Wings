@@ -9,7 +9,7 @@ use wings_plugin::{
 
 use crate::{
     chat::{self, Chat},
-    session::{Item, model_name},
+    session::{Row, model_name},
     subagent_tab::{self, Tab},
     view,
 };
@@ -128,8 +128,9 @@ fn header(c: &Chat, tab: &Tab) -> Node {
 fn conversation(c: &Chat, tab: &Tab) -> Node {
     // A right-click on a message, a link or a code block opens the chat's menu: Copy, Copy link, Copy code.
     let column = stack().prop("gap", "l").prop("maxWidth", view::COLUMN).on("onContextMenu", |payload| crate::mods_view::open_menu(payload));
-    let items = &c.session.items;
-    if items.is_empty() && tab.sent.is_empty() {
+    // The rows its conversation's entries are, newest first.
+    let walk = c.session.walk();
+    if walk.end == 0 && tab.sent.is_empty() {
         let body = match (&tab.error, tab.heard.loaded) {
             (_, false) => loading(),
             (Some(why), true) => notice("danger", format!("Couldn't read this subagent's conversation: {why}")),
@@ -138,9 +139,7 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
         return Node::new("Scroll").child(column.child(body));
     }
     let (mut blocks, mut spent, mut cut) = (Vec::new(), 0, false);
-    // The rows its conversation's entries are, newest first.
-    let walk = c.session.walk();
-    let mut end = items.len();
+    let mut end = walk.end;
     while let Some(mut start) = walk.before(end) {
         // Its calls and the thoughts between them are one line, as in the chat.
         while view::joins(c, start)
@@ -148,12 +147,13 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
         {
             start = before;
         }
-        let block = match &items[start] {
+        let block = match c.session.row_at(start) {
             _ if view::joins(c, start) => view::joined(c, &walk, start, end, false),
             // Its replies, the report it hands back the last of them, are this page's own items, which a Copy button names.
-            Item::Text(said) => Some(crate::status_view::reply(start, said, c).key(start.to_string())),
+            Some(Row::Reply(said)) => Some(crate::status_view::reply(start, said, c).key(start.to_string())),
             // Its messages aren't the chat's, so they have no rewind.
-            item => view::item_node(start, item, c, false),
+            Some(row) => view::item_node(start, row, c, false),
+            None => None,
         };
         end = start;
         let Some(block) = block else { continue };
@@ -173,7 +173,7 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
     };
     // What you sent that the chat hasn't passed on yet, at the end, as yours with a line that says so.
     let on_the_way = tab.sent.iter().enumerate().map(|(n, said)| {
-        let message = view::item_node(n, &Item::User(said.clone()), c, false).unwrap_or_else(stack);
+        let message = view::item_node(n, Row::Message { said, pictures: &[] }, c, false).unwrap_or_else(stack);
         let note = row().prop("justify", "end").child(muted("On its way").prop("size", "small"));
         stack().prop("gap", "xs").child(message).child(note).key(format!("sent-{n}"))
     });
@@ -244,6 +244,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Item;
 
     #[test]
     fn what_you_sent_shows_at_the_end_as_on_its_way() {

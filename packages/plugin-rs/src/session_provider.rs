@@ -508,6 +508,8 @@ pub enum ItemBody {
         report: Option<String>,
         /// The tool call that started it.
         call: Option<String>,
+        /// The job's own id, which the provider reads its output and stops it by.
+        task: Option<String>,
     },
     /// The person allowed an action the agent's guard blocked: what it was ("this command") and its specifics (the command).
     Allowed { what: String, detail: String },
@@ -582,13 +584,14 @@ impl Item {
                 out["text"] = json!(text);
                 "divider"
             }
-            ItemBody::Job { job, title, outcome, duration_ms, report, call } => {
+            ItemBody::Job { job, title, outcome, duration_ms, report, call, task } => {
                 out["job"] = json!(job);
                 out["title"] = json!(title);
                 out["outcome"] = json!(outcome);
                 put(&mut out, "duration_ms", *duration_ms);
                 put(&mut out, "report", report.clone());
                 put(&mut out, "call", call.clone());
+                put(&mut out, "task", task.clone());
                 "job"
             }
             ItemBody::Allowed { what, detail } => {
@@ -646,6 +649,7 @@ impl Item {
                 duration_ms: number(value, "duration_ms"),
                 report: text(value, "report"),
                 call: text(value, "call"),
+                task: text(value, "task"),
             },
             "allowed" => ItemBody::Allowed { what: text(value, "what")?, detail: text(value, "detail").unwrap_or_default() },
             _ => return None,
@@ -1870,8 +1874,9 @@ mod tests {
             duration_ms: Some(4000),
             report: Some("Found 3".into()),
             call: Some("c1".into()),
+            task: Some("a1".into()),
         });
-        assert_eq!((&job["kind"], &job["job"], &job["outcome"], &job["call"]), (&json!("job"), &json!("agent"), &json!("completed"), &json!("c1")));
+        assert_eq!((&job["kind"], &job["job"], &job["outcome"], &job["call"], &job["task"]), (&json!("job"), &json!("agent"), &json!("completed"), &json!("c1"), &json!("a1")));
         let allowed = item_round_trip(ItemBody::Allowed { what: "this command".into(), detail: "git push".into() });
         assert_eq!((&allowed["kind"], &allowed["detail"]), (&json!("allowed"), &json!("git push")));
         let mut placed = item(ItemBody::Divider { text: "x".into() });

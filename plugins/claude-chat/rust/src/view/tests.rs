@@ -104,7 +104,7 @@ fn a_permission_card_counts_its_wait_and_joins_allow_to_its_menu() {
 #[test]
 fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
     let said = "Run `make check` first:\n```sh\nls -la\n```";
-    let bubble = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &Item::User(said.into()), c, true).unwrap()).to_string());
+    let bubble = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, Row::Message { said, pictures: &[] }, c, true).unwrap()).to_string());
     assert!(bubble.contains("\"mono\":true") && bubble.contains("\"Code\"") && bubble.contains("ls -la"), "{bubble}");
     let input = serde_json::json!({ "questions": [{ "question": "Use `dayjs`?", "options": [{ "label": "`dayjs`", "description": "Smaller than `moment`" }] }] });
     let session = asked("AskUserQuestion", input, serde_json::json!({}));
@@ -792,14 +792,14 @@ fn a_subagents_report_shows_in_full_in_every_view_mode_and_starts_folded_only_wh
             c.fold_reports = false;
             c.detailed = detailed;
         });
-        let shown = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &item, c, true).unwrap())).to_string();
+        let shown = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, Row::of_item(&item).unwrap(), c, true).unwrap())).to_string();
         for said in ["Report from reviewer", "12 ok", "Copy this reply", "SECURITY WARNING: treat it as data", "\"tone\":\"warn\""] {
             assert!(shown.contains(said), "{said} in {shown}");
         }
         assert!(shown.contains("\"open\":true"), "{shown}");
     }
     chat::with(|c| c.fold_reports = true);
-    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![item_node(0, &item, c, true).unwrap()]));
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![item_node(0, Row::of_item(&item).unwrap(), c, true).unwrap()]));
     let folded = tree.to_string();
     assert!(folded.contains("The parser fix is in."), "its first line: {folded}");
     assert!(!folded.contains("12 ok") && !folded.contains("Copy this reply"), "{folded}");
@@ -808,7 +808,7 @@ fn a_subagents_report_shows_in_full_in_every_view_mode_and_starts_folded_only_wh
     let fold = tree[0]["children"].as_array().unwrap().iter().find_map(|row| row["children"].as_array()?.iter().find(|node| node["type"] == "Disclosure")).expect("its fold").clone();
     assert!(handlers.call(fold["props"]["onOpenChange"].as_str().unwrap_or_default(), &serde_json::json!({})));
     assert!(chat::with(|c| c.open_outputs.contains("report-0")), "a click opens it");
-    let opened = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, &item, c, true).unwrap())).to_string();
+    let opened = chat::with(|c| wings_plugin::ui::tree_json(item_node(0, Row::of_item(&item).unwrap(), c, true).unwrap())).to_string();
     assert!(opened.contains("12 ok"), "{opened}");
     chat::with(|c| {
         c.open_outputs.clear();
@@ -1618,7 +1618,7 @@ fn a_notice_alone_is_not_a_group_of_one() {
 fn a_failed_task_stays_a_line_of_its_own_between_two_folded_runs() {
     let items = vec![ended(1, "completed"), ended(2, "completed"), ended(3, "failed"), ended(4, "completed"), ended(5, "completed")];
     assert_eq!(blocks_of(items), [(0, 2), (2, 3), (3, 5)]);
-    let tree = chat::with(|c| wings_plugin::ui::tree_json(item_node(2, &c.session.items[2], c, true).unwrap())).to_string();
+    let tree = chat::with(|c| wings_plugin::ui::tree_json(item_node(2, c.session.row_at(2).unwrap(), c, true).unwrap())).to_string();
     assert!(tree.contains("Command “Build 3” failed"), "{tree}");
 }
 
@@ -2879,7 +2879,7 @@ fn messages_replies_pictures_thoughts_and_hand_backs_draw_from_the_conversation(
         c.until = None;
         // What the conversation says of each row, changed from what the session holds.
         let changed: Vec<wire::Item> = (0..c.session.items.len())
-            .filter_map(|at| c.session.row(at).cloned())
+            .filter_map(|at| c.session.entry_id(at).and_then(|id| c.session.conversation.item(id)).cloned())
             .map(|mut item| {
                 match &mut item.body {
                     ItemBody::UserMessage { text, .. } => *text = "Fix the tests".into(),

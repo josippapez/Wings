@@ -7,144 +7,113 @@ use super::*;
 #[cfg(any(feature = "chat", test))]
 use crate::conversation::Entry;
 #[cfg(any(feature = "chat", test))]
+use std::borrow::Cow;
+#[cfg(any(feature = "chat", test))]
 use wings_plugin::session_provider::{self as wire, ItemBody, ItemStatus, NoticeLevel, TurnStatus};
 
-/// What kind of row a row is, on both sides: a row is only ever paired with an entry of its kind.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Slot {
-    User,
-    Reply,
-    Pictures,
-    Thought,
-    Report,
-    Tool,
-    Shell,
-    Error,
-    Notice,
-    Note,
-    Divider,
-    Job,
-    Allowed,
+/// A row of the conversation as the view draws it: made from the conversation's entry alone (`Session::row_at`), or, to
+/// tell which entry a row of the session's is (`Session::pair`), from the session's item (`Row::of_item`). The two agree
+/// for every row (`check_rows`).
+#[cfg(any(feature = "chat", test))]
+#[derive(Debug, PartialEq)]
+pub enum Row<'a> {
+    /// A message of yours, and the pictures sent with it.
+    Message { said: &'a str, pictures: &'a [String] },
+    /// What Claude wrote, as Markdown.
+    Reply(&'a str),
+    /// Pictures in Claude's own content, with no words.
+    Pictures(&'a [String]),
+    /// What Claude thought, and how long it took (ms, 0 when unknown).
+    Thought(&'a str, u64),
+    /// A subagent's report to this chat: the subagent's id, its name, the report, and the note it was flagged with.
+    Report { from: &'a str, name: &'a str, text: &'a str, note: Option<&'a str> },
+    /// A tool call of Claude's.
+    Call(&'a Tool),
+    /// A command you ran from the message box with `!`.
+    Shell(&'a Tool),
+    Error(&'a str),
+    Notice(&'a str),
+    /// What was added in your name, or sent from elsewhere: what or who it is, and what it said.
+    Note(&'a str, &'a str),
+    /// A line across the conversation.
+    Divider(Cow<'a, str>),
+    /// A background agent, command or monitor ended.
+    Job(Finished),
+    /// An action auto mode blocked that you allowed: what it was, and its specifics.
+    Allowed(&'a str, &'a str),
+    /// You stopped the turn.
     Stopped,
-    Worked,
+    /// A turn ended as it should, after this many milliseconds, and what it spent.
+    Worked(u64, Spend),
 }
 
-impl Slot {
-    fn of(item: &Item) -> Option<Self> {
+#[cfg(any(feature = "chat", test))]
+impl<'a> Row<'a> {
+    /// The row the session's `item` is drawn as. None for a card, which the conversation has as an open request.
+    pub fn of_item(item: &'a Item) -> Option<Self> {
         Some(match item {
-            Item::User(_) | Item::UserImages(..) => Self::User,
-            Item::Text(_) => Self::Reply,
-            Item::Images(_) => Self::Pictures,
-            Item::Thought(..) => Self::Thought,
-            Item::Report(_) => Self::Report,
-            Item::Tool(_) => Self::Tool,
-            Item::Shell(_) => Self::Shell,
-            Item::Error(_) => Self::Error,
-            Item::Notice(_) => Self::Notice,
-            Item::Note(..) => Self::Note,
-            Item::Divider(_) => Self::Divider,
-            Item::Finished(_) => Self::Job,
-            Item::Allowed(..) => Self::Allowed,
+            Item::User(said) => Self::Message { said, pictures: &[] },
+            Item::UserImages(said, pictures) => Self::Message { said, pictures },
+            Item::Text(said) => Self::Reply(said),
+            Item::Images(pictures) => Self::Pictures(pictures),
+            Item::Thought(said, ms) => Self::Thought(said, *ms),
+            Item::Report(report) => Self::Report { from: &report.from, name: &report.name, text: &report.text, note: report.note.as_deref() },
+            Item::Tool(tool) => Self::Call(tool),
+            Item::Shell(tool) => Self::Shell(tool),
+            Item::Error(said) => Self::Error(said),
+            Item::Notice(said) => Self::Notice(said),
+            Item::Note(title, said) => Self::Note(title, said),
+            Item::Divider(said) => Self::Divider(Cow::Borrowed(said)),
+            Item::Finished(job) => Self::Job(job.clone()),
+            Item::Allowed(what, said) => Self::Allowed(what, said),
             Item::Stopped => Self::Stopped,
-            Item::Worked(..) => Self::Worked,
-            // A card, drawn from the conversation's open request.
+            Item::Worked(ms, spend) => Self::Worked(*ms, spend.clone()),
             Item::Ask(_) => return None,
         })
     }
 
-    #[cfg(any(feature = "chat", test))]
-    fn of_entry(entry: &Entry) -> Option<Self> {
-        Some(match entry {
-            Entry::Item(item) => match &item.body {
-                ItemBody::UserMessage { from: None, .. } => Self::User,
-                ItemBody::UserMessage { .. } | ItemBody::Note { .. } => Self::Note,
-                ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Self::Pictures,
-                ItemBody::AssistantMessage { .. } => Self::Reply,
-                ItemBody::Reasoning { .. } => Self::Thought,
-                ItemBody::Subagent { .. } => Self::Report,
-                ItemBody::Tool { by_person: false, .. } => Self::Tool,
-                ItemBody::Tool { .. } => Self::Shell,
-                ItemBody::Divider { .. } | ItemBody::Compaction { .. } => Self::Divider,
-                ItemBody::Job { .. } => Self::Job,
-                ItemBody::Allowed { .. } => Self::Allowed,
-                ItemBody::FileChange { .. } | ItemBody::Plan { .. } => return None,
-            },
-            Entry::Notice { level: NoticeLevel::Error, .. } | Entry::TurnEnded { status: TurnStatus::Failed, .. } => Self::Error,
-            Entry::Notice { .. } => Self::Notice,
-            Entry::TurnEnded { status: TurnStatus::Interrupted, .. } => Self::Stopped,
-            Entry::TurnEnded { .. } => Self::Worked,
-        })
-    }
-
     /// Rows only a line's frames make: the session never tells one of these of its own.
-    fn framed(self) -> bool {
-        matches!(self, Self::User | Self::Reply | Self::Pictures | Self::Thought | Self::Report | Self::Tool | Self::Stopped | Self::Worked)
+    fn framed(&self) -> bool {
+        matches!(self, Self::Message { .. } | Self::Reply(_) | Self::Pictures(_) | Self::Thought(..) | Self::Report { .. } | Self::Call(_) | Self::Stopped | Self::Worked(..))
     }
 }
 
 /// The row a call's entry is drawn as, made from the conversation's item alone: its line, what its input holds beyond the
-/// line (`Detail`), its input whole, what it printed and the pictures it gave back. The view's model of a call, which
-/// `check_rows` holds to the session's own row of it.
+/// line (`Detail`), its input whole, what it printed and the pictures it gave back. A command of yours (`by_person`) is a
+/// shell row, with nothing to its input beyond its line.
 #[cfg(any(feature = "chat", test))]
 pub(crate) fn tool_of(item: &wire::Item) -> Option<Tool> {
-    let ItemBody::Tool { name, title, input, output, by_person: false, .. } = &item.body else {
+    let ItemBody::Tool { name, title, input, output, by_person, .. } = &item.body else {
         return None;
     };
-    Some(Tool {
-        id: item.id.clone(),
-        name: name.clone(),
-        summary: title.clone(),
-        output: output.clone().map(|said| (said, item.status == ItemStatus::Failed)),
-        detail: detail(name, input),
-        input: input_of(name, input),
-        images: item.pictures.clone(),
-    })
+    let (detail, input) = match by_person {
+        true => (Detail::Plain, Input::default()),
+        false => (detail(name, input), input_of(name, input)),
+    };
+    Some(Tool { id: item.id.clone(), name: name.clone(), summary: title.clone(), output: output.clone().map(|said| (said, item.status == ItemStatus::Failed)), detail, input, images: item.pictures.clone() })
 }
 
-/// Whether the conversation's `entry` says what the session's `item` says.
+/// The line where a background task ended, as the conversation's job item says it.
 #[cfg(any(feature = "chat", test))]
-fn same(item: &Item, entry: &Entry) -> bool {
-    let row = match entry {
-        Entry::Item(row) => row,
-        Entry::Notice { level, text, .. } => {
-            return match item {
-                Item::Error(said) => *level == NoticeLevel::Error && said == text,
-                Item::Notice(said) => *level != NoticeLevel::Error && said == text,
-                _ => false,
-            };
-        }
-        Entry::TurnEnded { status, error, duration_ms, .. } => {
-            return match (item, status) {
-                (Item::Error(said), TurnStatus::Failed) => Some(said) == error.as_ref(),
-                (Item::Stopped, TurnStatus::Interrupted) => true,
-                (Item::Worked(ms, _), TurnStatus::Completed) => ms == duration_ms,
-                _ => false,
-            };
-        }
+fn job_of(item: &wire::Item) -> Option<Finished> {
+    let ItemBody::Job { job, title, outcome, duration_ms, report, call, task } = &item.body else {
+        return None;
     };
-    let output = |tool: &Tool, output: &Option<String>| tool.output.as_ref().map(|(said, _)| said) == output.as_ref() && tool.images == row.pictures;
-    match (item, &row.body) {
-        (Item::User(said), ItemBody::UserMessage { text, from: None, .. }) => said == text && row.pictures.is_empty(),
-        (Item::UserImages(said, pictures), ItemBody::UserMessage { text, from: None, .. }) => said == text && *pictures == row.pictures,
-        (Item::Text(said), ItemBody::AssistantMessage { text, .. }) => said == text,
-        (Item::Images(pictures), ItemBody::AssistantMessage { text, .. }) => text.is_empty() && *pictures == row.pictures,
-        (Item::Thought(said, ms), ItemBody::Reasoning { text, duration_ms, .. }) => Some(said) == text.as_ref() && *ms == duration_ms.unwrap_or(0),
-        (Item::Report(report), ItemBody::Subagent { name, session, summary, note }) => {
-            report.from == *session && report.name == *name && Some(&report.text) == summary.as_ref() && report.note == *note
-        }
-        // A call's line can say when a task runs in place of its input (`scheduled.rs`): a call is told by its id.
-        (Item::Tool(tool), ItemBody::Tool { by_person: false, output: out, .. }) => tool.id == row.id && output(tool, out),
-        (Item::Shell(tool), ItemBody::Tool { by_person: true, title, output: out, .. }) => tool.summary == *title && output(tool, out),
-        (Item::Note(from, said), ItemBody::UserMessage { text, from: Some(who), .. }) => from == who && said == text,
-        (Item::Note(title, said), ItemBody::Note { title: named, text }) => title == named && said == text,
-        (Item::Divider(said), ItemBody::Divider { text }) => said == text,
-        (Item::Divider(said), ItemBody::Compaction { trigger, tokens_before, tokens_after, .. }) => *said == notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after),
-        (Item::Finished(job), ItemBody::Job { title, outcome, duration_ms, report, call, .. }) => {
-            job.description == *title && job.status == *outcome && job.took == *duration_ms && job.report == report.clone().unwrap_or_default() && job.call == call.clone().unwrap_or_default()
-        }
-        (Item::Allowed(what, said), ItemBody::Allowed { what: allowed, detail }) => what == allowed && said == detail,
-        _ => false,
-    }
+    let kind = match job.as_str() {
+        "agent" => "Agent",
+        "command" => "Command",
+        "monitor" => "Monitor",
+        _ => "Task",
+    };
+    Some(Finished {
+        task: task.clone().unwrap_or_default(),
+        call: call.clone().unwrap_or_default(),
+        kind,
+        description: title.clone(),
+        status: outcome.clone(),
+        took: *duration_ms,
+        report: report.clone().unwrap_or_default(),
+    })
 }
 
 /// The rows the view walks (`Session::walk`): those that are an entry of the conversation, by their places in `items`, and
@@ -192,8 +161,48 @@ impl Walk<'_> {
 }
 
 impl Session {
-    /// The conversation's item the row at `at` of `items` is drawn from, when it is one.
+    /// The row at `at` of `items` as the view draws it, from its entry in the conversation. None for a row with none (a
+    /// card).
     #[cfg(any(feature = "chat", test))]
+    pub fn row_at(&self, at: usize) -> Option<Row<'_>> {
+        self.entry_row(self.conversation.entry(self.rows.get(&at)?)?)
+    }
+
+    /// The conversation's `entry` as the view draws it. None for an entry no row is (a file change, a plan), and for a call
+    /// not made into its row yet.
+    #[cfg(any(feature = "chat", test))]
+    pub(crate) fn entry_row<'a>(&'a self, entry: &'a Entry) -> Option<Row<'a>> {
+        let item = match entry {
+            Entry::Item(item) => item,
+            Entry::Notice { level: NoticeLevel::Error, text, .. } => return Some(Row::Error(text)),
+            Entry::Notice { text, .. } => return Some(Row::Notice(text)),
+            Entry::TurnEnded { status: TurnStatus::Failed, error, .. } => return Some(Row::Error(error.as_deref().unwrap_or_default())),
+            Entry::TurnEnded { status: TurnStatus::Interrupted, .. } => return Some(Row::Stopped),
+            Entry::TurnEnded { duration_ms, spend, .. } => {
+                let spend = spend.as_ref().map_or_else(Spend::default, |spent| Spend { input: spent.input, output: spent.output, cache_read: spent.cache_read, cache_write: spent.cache_write, cost: spent.cost });
+                return Some(Row::Worked(*duration_ms, spend));
+            }
+        };
+        Some(match &item.body {
+            ItemBody::UserMessage { text, from: None, .. } => Row::Message { said: text, pictures: &item.pictures },
+            ItemBody::UserMessage { text, from: Some(from), .. } => Row::Note(from, text),
+            ItemBody::Note { title, text } => Row::Note(title, text),
+            ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Row::Pictures(&item.pictures),
+            ItemBody::AssistantMessage { text, .. } => Row::Reply(text),
+            ItemBody::Reasoning { text, duration_ms, .. } => Row::Thought(text.as_deref().unwrap_or_default(), duration_ms.unwrap_or(0)),
+            ItemBody::Subagent { name, session, summary, note } => Row::Report { from: session, name, text: summary.as_deref().unwrap_or_default(), note: note.as_deref() },
+            ItemBody::Tool { by_person: false, .. } => Row::Call(self.calls.get(&item.id)?),
+            ItemBody::Tool { .. } => Row::Shell(self.calls.get(&item.id)?),
+            ItemBody::Divider { text } => Row::Divider(Cow::Borrowed(text)),
+            ItemBody::Compaction { trigger, tokens_before, tokens_after, .. } => Row::Divider(Cow::Owned(notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after))),
+            ItemBody::Job { .. } => Row::Job(job_of(item)?),
+            ItemBody::Allowed { what, detail } => Row::Allowed(what, detail),
+            ItemBody::FileChange { .. } | ItemBody::Plan { .. } => return None,
+        })
+    }
+
+    /// The conversation's item the row at `at` of `items` is, when it is one.
+    #[cfg(test)]
     pub fn row(&self, at: usize) -> Option<&wire::Item> {
         self.conversation.item(self.rows.get(&at)?)
     }
@@ -304,13 +313,15 @@ impl Session {
             let id = match &frame.event {
                 wire::Event::ItemUpdated(item) => Some(item.id.clone()),
                 wire::Event::ItemDelta { id, .. } => Some(id.clone()),
-                wire::Event::ItemsCut { .. } => {
-                    self.calls.clear();
-                    None
-                }
                 _ => None,
             };
+            let cut = matches!(frame.event, wire::Event::ItemsCut { .. });
             self.conversation.frame(frame);
+            // The calls cut with their entries go with them; the rest stay drawn.
+            if cut {
+                let conversation = &self.conversation;
+                self.calls.retain(|id, _| conversation.item(id).is_some());
+            }
             // A call's row as the view draws it, made again from its entry each time the entry changes.
             if let Some(call) = id.and_then(|id| self.conversation.item(&id)).and_then(tool_of) {
                 self.calls.insert(call.id.clone(), call);
@@ -326,16 +337,9 @@ impl Session {
         Walk { rows: &self.rows, end: self.items.len() }
     }
 
-    /// The call at `at` as the view draws it: made from its entry in the conversation, or the session's `tool` for a row
-    /// with none (a subagent's, one a test put in).
-    #[cfg(any(feature = "chat", test))]
-    pub fn call<'a>(&'a self, at: usize, tool: &'a Tool) -> &'a Tool {
-        self.rows.get(&at).and_then(|id| self.calls.get(id)).unwrap_or(tool)
-    }
-
-    /// Pairs each row from `from` on that has no entry yet with the first entry of its kind that says the same among those
-    /// just made, or else, for a row the session makes of its own, tells the conversation of it, right after the row
-    /// before it. A row of a kind only frames make that none says (a line read apart) keeps none, and draws from the session.
+    /// Pairs each row from `from` on that has no entry yet with the first entry among those just made that is drawn as the
+    /// same row, or else, for a row the session makes of its own, tells the conversation of it, right after the row before
+    /// it. A row of a kind only frames make that none is drawn as (a line read apart) keeps none, and isn't drawn.
     #[cfg(any(feature = "chat", test))]
     pub(super) fn pair(&mut self, from: usize) {
         let mut made: Vec<Option<String>> = self.conversation.take_made().into_iter().map(Some).collect();
@@ -346,15 +350,15 @@ impl Session {
                 after = Some(id.clone());
                 continue;
             }
-            let Some(slot) = Slot::of(&self.items[at]) else { continue };
-            let item = &self.items[at];
-            let found = made.iter_mut().find(|id| id.as_deref().and_then(|id| self.conversation.entry(id)).is_some_and(|entry| Slot::of_entry(entry) == Some(slot) && same(item, entry)));
-            if let Some(id) = found.and_then(Option::take) {
+            let Some(row) = Row::of_item(&self.items[at]) else { continue };
+            let found = made.iter().position(|id| id.as_deref().and_then(|id| self.conversation.entry(id)).and_then(|entry| self.entry_row(entry)).is_some_and(|made| made == row));
+            let framed = row.framed();
+            if let Some(id) = found.and_then(|found| made[found].take()) {
                 self.rows.insert(at, id.clone());
                 after = Some(id);
                 continue;
             }
-            if slot.framed() {
+            if framed {
                 continue;
             }
             let place = self.place_after(after.clone().unwrap_or_else(|| self.row_before(at)));
@@ -376,14 +380,12 @@ impl Session {
         let checked = if self.items.len() < 200 { 0 } else { from };
         for at in checked..self.items.len() {
             let item = &self.items[at];
-            if Slot::of(item).is_none() || (at < from && !self.rows.contains_key(&at)) {
+            let Some(row) = Row::of_item(item) else { continue };
+            if at < from && !self.rows.contains_key(&at) {
                 continue;
             }
             let entry = self.rows.get(&at).and_then(|id| self.conversation.entry(id));
-            if let (Item::Tool(tool), Some(Entry::Item(row))) = (item, entry) {
-                assert_eq!(tool_of(row).as_ref(), Some(tool), "row {at}'s call as the conversation has it after {line}");
-            }
-            assert!(entry.is_some_and(|entry| same(item, entry)), "row {at} is {item:?} in the session and {entry:?} in the conversation after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
+            assert_eq!(self.row_at(at).as_ref(), Some(&row), "row {at} in the session and {entry:?} in the conversation differ after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
         }
         // The view walks the rows that are entries, by their places: the entries' own order, with one row for each entry
         // (a call told twice, one id, is the same entry at each of its rows). Checked while the session is short, as the
@@ -414,12 +416,12 @@ impl Session {
                 continue;
             }
             let ended = match &self.items[at] {
-                Item::Stopped => Some((TurnStatus::Interrupted, 0)),
-                Item::Worked(ms, _) => Some((TurnStatus::Completed, *ms)),
+                Item::Stopped => Some((TurnStatus::Interrupted, 0, None)),
+                Item::Worked(ms, spend) => Some((TurnStatus::Completed, *ms, Some(wire::TurnSpend { input: spend.input, output: spend.output, cache_read: spend.cache_read, cache_write: spend.cache_write, cost: spend.cost }))),
                 _ => None,
             };
-            if let Some((status, duration_ms)) = ended {
-                let frames = self.frames.made(vec![wire::Event::TurnDone { status, error: None, duration_ms, usage: None, spend: None }]);
+            if let Some((status, duration_ms, spend)) = ended {
+                let frames = self.frames.made(vec![wire::Event::TurnDone { status, error: None, duration_ms, usage: None, spend }]);
                 self.tell(frames);
                 if let Some(id) = self.conversation.take_made().pop() {
                     self.rows.insert(at, id);
@@ -427,12 +429,7 @@ impl Session {
                 continue;
             }
             let place = self.place_after(self.row_before(at));
-            // A call's entry is under the call's id, as the stream's are.
-            let id = match &self.items[at] {
-                Item::Tool(tool) => Some(tool.id.clone()),
-                _ => None,
-            };
-            if let Some((id, frames)) = self.frames.row(&self.items[at], id, place, self.now) {
+            if let Some((id, frames)) = self.frames.row(&self.items[at], None, place, self.now) {
                 self.tell(frames);
                 self.conversation.take_made();
                 self.rows.insert(at, id);

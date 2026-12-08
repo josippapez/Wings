@@ -88,7 +88,8 @@ mod tests {
         use crate::chat;
         chat::with(|c| {
             c.session = failed(json!({ "api_error_status": 529 }));
-            let shown = wings_plugin::ui::tree_json(crate::view::item_node(c.session.items.len() - 1, c.session.items.last().unwrap(), c, true).unwrap()).to_string();
+            let at = c.session.items.len() - 1;
+            let shown = wings_plugin::ui::tree_json(crate::view::item_node(at, c.session.row_at(at).unwrap(), c, true).unwrap()).to_string();
             assert!(shown.contains("API Error: Overloaded") && shown.contains("Try again"), "{shown}");
             // Only the last error has it, and not while Claude works.
             c.session.working = true;

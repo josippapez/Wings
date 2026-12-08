@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Session, Task, Tool, Walk, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Row, Session, Task, Tool, Walk, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -546,7 +546,8 @@ fn top_of(_c: &Chat) -> Node {
 /// The conversation, or what shows before it has any, with where each of your messages is among the children of its column,
 /// as (item, child), oldest first, and the column's last child.
 fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
-    if c.session.items.is_empty() && c.session.live.is_empty() {
+    let walk = c.session.walk();
+    if walk.end == 0 && c.session.live.is_empty() {
         let body = match (crate::trust::card(c), &c.state) {
             (Some(card), _) => card,
             (None, State::Starting) => loading(),
@@ -564,8 +565,6 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
         // The same empty first child as the conversation has: its gap keeps a failure's banner clear of the header.
         return (Node::new("Scroll").child(column(c).child(top_of(c)).child(body)), Vec::new(), 0);
     }
-    let items = &c.session.items;
-    let walk = c.session.walk();
     let (end, newest) = (end_of(c), c.until.is_none());
     let (window, _) = window(c, &walk, end, walk.back(end, c.shown));
     let first = window.last().map_or(end, |block| block.start);
@@ -575,7 +574,7 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
     for block in window {
         blocks.extend(block.edited);
         placed.push((block.start, block.end, blocks.len()));
-        if matches!(items[block.start], Item::User(_) | Item::UserImages(..)) {
+        if matches!(c.session.row_at(block.start), Some(Row::Message { .. })) {
             prompts.push((block.start, blocks.len()));
         }
         blocks.push(block.node);
@@ -692,7 +691,6 @@ impl Block {
 /// The block of the rows `walk` walks that ends before `end`, not reaching before `from`, and where it starts: `from`, with
 /// none, when no row is left. None for one that shows nothing.
 fn block_before(c: &Chat, walk: &Walk, end: usize, from: usize) -> (usize, Option<Block>) {
-    let items = &c.session.items;
     let Some(mut start) = walk.before(end).filter(|at| *at >= from) else {
         return (from, None);
     };
@@ -711,14 +709,14 @@ fn block_before(c: &Chat, walk: &Walk, end: usize, from: usize) -> (usize, Optio
         true => joined(c, walk, start, end, true),
         // Two or more background tasks and approvals in a row are one line.
         false if walk.within(start, end).nth(1).is_some() && quiet(c, start) => Some(quiet_run(walk, start, end, c)),
-        false => item_node(start, &items[start], c, true),
+        false => c.session.row_at(start).and_then(|row| item_node(start, row, c, true)),
     };
     let node = node.map(|node| placed(c, start, end, node));
     // A turn that changed files ends with a card of them, after its last item.
     let edited = c.session.turn_ending_at(end).map(|(from, turn)| crate::edits_view::card_of(c, from, end, &turn));
     // The footer row ("Worked for") goes under the changes card, so the two swap places in the block.
     let (node, edited) = match (node, edited) {
-        (Some(footer), Some(card)) if matches!(items[start], Item::Worked(..)) => (Some(card), Some(footer)),
+        (Some(footer), Some(card)) if matches!(c.session.row_at(start), Some(Row::Worked(..))) => (Some(card), Some(footer)),
         (node, edited) => (node, edited),
     };
     (start, node.map(|node| Block { start, end, node, edited }))
@@ -732,29 +730,28 @@ fn placed(c: &Chat, start: usize, end: usize, node: Node) -> Node {
 /// The cards waiting on you in the turn that ends at `end`, not before `from`, newest first: each at the end of its turn,
 /// after what the turn's entries show. Nothing when no turn ends there.
 fn cards_ending(c: &Chat, end: usize, from: usize) -> Vec<Block> {
-    let items = &c.session.items;
-    let yours = |item: &Item| matches!(item, Item::User(_) | Item::UserImages(..));
-    if end < items.len() && !yours(&items[end]) {
+    let walk = c.session.walk();
+    let yours = |at: usize| matches!(c.session.row_at(at), Some(Row::Message { .. }));
+    if end < walk.end && !yours(end) {
         return Vec::new();
     }
-    let turn = items[..end].iter().rposition(yours).map_or(0, |at| at + 1).max(from);
-    (turn..end)
+    let turn = walk.within(0, end).rev().find(|at| yours(*at)).map_or(0, |at| at + 1).max(from);
+    c.session
+        .cards(turn, end)
         .rev()
-        .filter(|at| matches!(items[*at], Item::Ask(Ask { answer: None, .. })))
-        .filter_map(|at| item_node(at, &items[at], c, true).map(|node| Block { start: at, end, node: placed(c, at, at + 1, node), edited: None }))
+        .filter_map(|(at, ask)| ask_node(ask, c).map(|node| Block { start: at, end, node: placed(c, at, at + 1, node.key(c.row_key(at))), edited: None }))
         .collect()
 }
 
 /// The items from `start` to before `end` that `joins` puts together: one run line of their calls and the thoughts between
 /// them, or the thoughts alone when no call is beside them. `rewind` as `item_node` takes it.
 pub(crate) fn joined(c: &Chat, walk: &Walk, start: usize, end: usize, rewind: bool) -> Option<Node> {
-    let items = &c.session.items;
     let rows: Vec<usize> = walk.within(start, end).collect();
     let parts: Vec<RunPart> = rows
         .iter()
-        .filter_map(|&at| match (&items[at], shown(at, &items[at], c)) {
-            (Item::Tool(tool), _) => Some(RunPart::Call(c.session.call(at, tool))),
-            (_, Some(Shown::Thought(said, ms))) => Some(RunPart::Thought(at, said, ms)),
+        .filter_map(|&at| match c.session.row_at(at) {
+            Some(Row::Call(tool)) => Some(RunPart::Call(tool)),
+            Some(Row::Thought(said, ms)) => Some(RunPart::Thought(at, said, ms)),
             _ => None,
         })
         .collect();
@@ -762,7 +759,7 @@ pub(crate) fn joined(c: &Chat, walk: &Walk, start: usize, end: usize, rewind: bo
         return Some(run(start, &parts, c));
     }
     // Thoughts with no call beside them stay their own lines.
-    let mut nodes: Vec<Node> = rows.iter().filter_map(|&at| item_node(at, &items[at], c, rewind)).collect();
+    let mut nodes: Vec<Node> = rows.iter().filter_map(|&at| c.session.row_at(at).and_then(|row| item_node(at, row, c, rewind))).collect();
     match nodes.len() {
         0 | 1 => nodes.pop(),
         _ => Some(stack().prop("gap", "s").children(nodes)),
@@ -784,7 +781,7 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
             if spent + size > budget {
                 // The newest item always shows, as plain text when it is too big to lay out.
                 if blocks.is_empty() {
-                    blocks.push(Block { node: plain(block.start, &c.session.items[block.start], c), edited: None, ..block });
+                    blocks.push(Block { node: plain(block.start, c), edited: None, ..block });
                 }
                 return (blocks, true);
             }
@@ -797,7 +794,7 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
 
 /// Where the conversation the page shows ends: at the newest item, or where an older part you are reading ends.
 pub(crate) fn end_of(c: &Chat) -> usize {
-    let len = c.session.items.len();
+    let len = c.session.walk().end;
     c.until.map_or(len, |until| until.min(len))
 }
 
@@ -823,8 +820,9 @@ fn forward(c: &Chat, walk: &Walk, start: usize, size: usize) -> usize {
 
 /// Shows the conversation up to `end`, or to the newest item, from as far back as the page has room for.
 fn show_until(c: &mut Chat, end: usize) {
-    let len = c.session.items.len();
-    c.shown = c.session.walk().within(0, end).count();
+    let walk = c.session.walk();
+    let len = walk.end;
+    c.shown = walk.within(0, end).count();
     c.until = (end < len).then_some(end);
 }
 
@@ -885,27 +883,29 @@ pub fn show_item(c: &mut Chat, item: usize) {
     }
 }
 
-/// An item that folds into the line of the tool calls around it: a call, or a question you answered about one.
-pub(crate) fn folds(item: &Item) -> bool {
-    matches!(item, Item::Tool(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_))) || matches!(item, Item::Ask(Ask { answer: Some(_), .. }))
+/// A row that folds into the line of the tool calls around it: a call that isn't drawn as a card of its own.
+pub(crate) fn folds(row: &Row) -> bool {
+    matches!(row, Row::Call(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_)))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
 /// view mode starts thoughts shut. A "Thought for 2s" line between two runs split them into two lines, so a busy turn was
 /// a column of alternating thought and run lines. Your click on one thought doesn't move it out of its run.
 pub(crate) fn joins(c: &Chat, at: usize) -> bool {
-    let item = &c.session.items[at];
-    folds(item) || (matches!(item, Item::Thought(..)) && !crate::folds::is_open(c, Kind::Thought, false))
+    match c.session.row_at(at) {
+        Some(Row::Thought(..)) => !crate::folds::is_open(c, Kind::Thought, false),
+        row => row.as_ref().is_some_and(folds),
+    }
 }
 
 /// Whether the item at `at` is a notice that folds into the line of the ones around it: a background task that ended
 /// without failing, an approval of yours, and an action auto mode blocked that nothing waits on. A failed task and a block
 /// still waiting for your Allow stay lines of their own, where you see them.
 pub(crate) fn quiet(c: &Chat, at: usize) -> bool {
-    match &c.session.items[at] {
-        Item::Finished(done) => !done.failed(),
-        Item::Allowed(..) => true,
-        Item::Notice(said) => said.starts_with("Auto mode blocked") && !crate::blocked::pending(at, said, c),
+    match c.session.row_at(at) {
+        Some(Row::Job(done)) => !done.failed(),
+        Some(Row::Allowed(..)) => true,
+        Some(Row::Notice(said)) => said.starts_with("Auto mode blocked") && !crate::blocked::pending(at, said, c),
         _ => false,
     }
 }
@@ -915,10 +915,10 @@ pub(crate) fn quiet(c: &Chat, at: usize) -> bool {
 /// shut and Detailed open. Shut, its notices aren't built at all.
 fn quiet_run(walk: &Walk, first: usize, end: usize, c: &Chat) -> Node {
     let rows: Vec<usize> = walk.within(first, end).collect();
-    let items: Vec<&Item> = rows.iter().map(|at| &c.session.items[*at]).collect();
-    let tasks = items.iter().filter(|item| matches!(item, Item::Finished(_))).count();
-    let approvals = items.iter().filter(|item| matches!(item, Item::Allowed(..))).count();
-    let blocks = items.iter().filter(|item| matches!(item, Item::Notice(_))).count();
+    let shown: Vec<Row> = rows.iter().filter_map(|at| c.session.row_at(*at)).collect();
+    let tasks = shown.iter().filter(|row| matches!(row, Row::Job(_))).count();
+    let approvals = shown.iter().filter(|row| matches!(row, Row::Allowed(..))).count();
+    let blocks = shown.iter().filter(|row| matches!(row, Row::Notice(_))).count();
     let said: Vec<String> = [
         (tasks > 0).then(|| format!("{} finished", plural(tasks, "background task"))),
         (approvals > 0).then(|| plural(approvals, "approval")),
@@ -928,56 +928,19 @@ fn quiet_run(walk: &Walk, first: usize, end: usize, c: &Chat) -> Node {
     .flatten()
     .collect();
     let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first)));
-    let rows = if open { stack().prop("gap", "s").children(rows.iter().filter_map(|&at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
+    let rows = if open { stack().prop("gap", "s").children(rows.iter().filter_map(|&at| c.session.row_at(at).and_then(|row| item_node(at, row, c, true)))) } else { stack() };
     let fold = disclosure(said.join(" · "), rows).prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
     let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
     fold.key(format!("notices-{}", c.row_key(first)))
 }
 
 /// An item too big to lay out, as one plain text.
-fn plain(at: usize, item: &Item, c: &Chat) -> Node {
-    let said = match (shown(at, item, c), item) {
-        (Some(Shown::Reply(said) | Shown::Message { said, .. }), _) => truncate(said, 20_000),
-        (_, Item::Error(said)) => truncate(said, 20_000),
+fn plain(at: usize, c: &Chat) -> Node {
+    let said = match c.session.row_at(at) {
+        Some(Row::Reply(said) | Row::Message { said, .. } | Row::Error(said)) => truncate(said, 20_000),
         _ => "This is too long to show here.".to_owned(),
     };
     text(said).key(c.row_key(at))
-}
-
-/// A message or a reply of the conversation as it is drawn: from the conversation's item for it, where the session has one
-/// (`Session::row`: every one the stream adds to a chat's own session), else from the session's item (a subagent's, whose
-/// lines make no frames yet, or one a test put in by hand).
-pub(crate) enum Shown<'a> {
-    /// A message of yours, its pictures, and whether it is one with pictures.
-    Message { said: &'a str, pictures: &'a [String], pictured: bool },
-    Reply(&'a str),
-    Pictures(&'a [String]),
-    Thought(&'a str, u64),
-    Report { from: &'a str, name: &'a str, text: &'a str, note: Option<&'a str> },
-}
-
-pub(crate) fn shown<'a>(at: usize, item: &'a Item, c: &'a Chat) -> Option<Shown<'a>> {
-    // Only for the session's own item at `at`: a message drawn as one that isn't in it (one on its way) has no row.
-    let own = c.session.items.get(at).is_some_and(|kept| std::ptr::eq(kept, item));
-    if let Some(row) = c.session.row(at).filter(|_| own) {
-        return Some(match &row.body {
-            wire::ItemBody::UserMessage { text, from: None, .. } => Shown::Message { said: text, pictures: &row.pictures, pictured: !row.pictures.is_empty() },
-            wire::ItemBody::AssistantMessage { text, .. } if text.is_empty() && !row.pictures.is_empty() => Shown::Pictures(&row.pictures),
-            wire::ItemBody::AssistantMessage { text, .. } => Shown::Reply(text),
-            wire::ItemBody::Reasoning { text, duration_ms, .. } => Shown::Thought(text.as_deref().unwrap_or_default(), duration_ms.unwrap_or(0)),
-            wire::ItemBody::Subagent { name, session, summary, note } => Shown::Report { from: session, name, text: summary.as_deref().unwrap_or_default(), note: note.as_deref() },
-            _ => return None,
-        });
-    }
-    Some(match item {
-        Item::User(said) => Shown::Message { said, pictures: &[], pictured: false },
-        Item::UserImages(said, pictures) => Shown::Message { said, pictures, pictured: true },
-        Item::Text(said) => Shown::Reply(said),
-        Item::Images(pictures) => Shown::Pictures(pictures),
-        Item::Thought(said, ms) => Shown::Thought(said, *ms),
-        Item::Report(report) => Shown::Report { from: &report.from, name: &report.name, text: &report.text, note: report.note.as_deref() },
-        _ => return None,
-    })
 }
 
 /// A message of yours longer than this many characters shows its start, with a button for the rest.
@@ -1042,77 +1005,69 @@ fn bubble(card: Node, action: Option<Node>) -> Node {
     }
 }
 
-/// An item of the conversation, or with `own` false, of a subagent's, whose messages can't be rewound.
-pub(crate) fn item_node(at: usize, item: &Item, c: &Chat, own: bool) -> Option<Node> {
+/// A row of the conversation, at `at`, or with `own` false, of a subagent's, whose messages can't be rewound.
+pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<Node> {
     let rewind = || own.then(|| crate::bookmarks::with_button(at, c, crate::fork_view::message_actions(at, c))).flatten();
     // What a mod made of a message of yours or Claude's: its own tree in its place, or its words reworded.
-    let (drawn, reworded) = if own { crate::mods_view::message(c, at, item) } else { (None, None) };
+    let (drawn, reworded) = if own { crate::mods_view::message(c, at, &shown) } else { (None, None) };
     let said_now = |said: &str| reworded.clone().unwrap_or_else(|| said.to_owned());
-    let node = match (shown(at, item, c), item) {
-        (Some(Shown::Message { pictured: false, .. }), _) if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
-        (Some(Shown::Message { said, pictured: false, .. }), _) => {
+    let node = match shown {
+        Row::Message { pictures: [], .. } if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
+        Row::Message { said, pictures: [] } => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));
             bubble(card().prop("variant", "raised").child(message_text(at, &reworded.clone().unwrap_or_else(|| typed.to_owned()), c)).maybe(note), rewind())
         }
-        (Some(Shown::Message { said, pictures, .. }), _) => {
+        Row::Message { said, pictures } => {
             let card = card().prop("variant", "raised").maybe(thumbs(pictures, "Attached picture"));
             bubble(if said.is_empty() { card } else { card.child(message_text(at, said, c)) }, rewind())
         }
-        (Some(Shown::Pictures(pictures)), _) => thumbs(pictures, "Picture").unwrap_or_else(stack),
+        Row::Pictures(pictures) => thumbs(pictures, "Picture").unwrap_or_else(stack),
         // A subagent's replies sit in its own list, which the Copy buttons' indexes don't name.
-        (Some(Shown::Reply(_)), _) if own && drawn.is_some() => drawn.unwrap_or_else(stack),
-        (Some(Shown::Reply(said)), _) if own => crate::status_view::reply(at, &said_now(said), c),
+        Row::Reply(_) if own && drawn.is_some() => drawn.unwrap_or_else(stack),
+        Row::Reply(said) if own => crate::status_view::reply(at, &said_now(said), c),
         // Words that name something in Wings, like an issue key, open it there.
-        (Some(Shown::Reply(said)), _) => crate::edits_view::prose(said, c),
-        (Some(Shown::Thought(said, ms)), _) => {
+        Row::Reply(said) => crate::edits_view::prose(said, c),
+        Row::Thought(said, ms) => {
             let id = format!("thought-{}", c.row_key(at));
             let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&id));
             thought(id, said, ms, opened)
         }
-        (Some(Shown::Report { from, name, text, note }), _) => report_node(at, from, name, text, note, c),
-        (_, item) => match item {
-            Item::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
-            Item::Notice(said) => crate::blocked::notice(at, said, c),
-            Item::Allowed(what, said) => crate::blocked::allowed_row(what, said),
-            Item::Ask(ask) if ask.answer.is_none() => ask_node(ask, c)?,
-            Item::Error(said) => {
-                let line = crate::signin::error_line(said, at + 1 == c.session.items.len(), c);
-                match crate::retry::button(at, c) {
-                    Some(retry) => stack().prop("gap", "s").child(line).child(retry),
-                    None => line,
-                }
+        Row::Report { from, name, text, note } => report_node(at, from, name, text, note, c),
+        Row::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
+        Row::Notice(said) => crate::blocked::notice(at, said, c),
+        Row::Allowed(what, said) => crate::blocked::allowed_row(what, said),
+        Row::Error(said) => {
+            let line = crate::signin::error_line(said, at + 1 == c.session.walk().end, c);
+            match crate::retry::button(at, c) {
+                Some(retry) => stack().prop("gap", "s").child(line).child(retry),
+                None => line,
             }
-            Item::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
-            Item::Stopped => muted("Stopped"),
-            Item::Worked(ms, spend) => {
-                // The cost shows when an API key pays per token; on a subscription it is only in the hover.
-                let (said, hover) = crate::spend::worked(&took(*ms), spend, c.session.meter.per_token);
-                let line = muted(said).prop("size", "small");
-                let line = match hover {
-                    Some(hover) => line.prop("title", hover),
-                    None => line,
-                };
-                // Copy, Bookmark and the time are one footer row at the foot of the turn.
-                if own { crate::status_view::turn_footer(at, line, c) } else { line }
-            }
-            Item::Note(title, body) => {
-                let id = format!("note-{}", c.row_key(at));
-                let opened = crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&id));
-                note(id, title, body, opened)
-            }
-            Item::Finished(done) => finished(at, done, c),
-            Item::Tool(tool) => {
-                let tool = c.session.call(at, tool);
-                match &tool.detail {
-                    Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
-                    Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
-                    Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
-                    _ => return None,
-                }
-            }
-            // Drawn above, as `shown` has them.
-            Item::User(_) | Item::UserImages(..) | Item::Text(_) | Item::Images(_) | Item::Thought(..) | Item::Report(_) | Item::Ask(_) => return None,
+        }
+        Row::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
+        Row::Stopped => muted("Stopped"),
+        Row::Worked(ms, spend) => {
+            // The cost shows when an API key pays per token; on a subscription it is only in the hover.
+            let (said, hover) = crate::spend::worked(&took(ms), &spend, c.session.meter.per_token);
+            let line = muted(said).prop("size", "small");
+            let line = match hover {
+                Some(hover) => line.prop("title", hover),
+                None => line,
+            };
+            // Copy, Bookmark and the time are one footer row at the foot of the turn.
+            if own { crate::status_view::turn_footer(at, line, c) } else { line }
+        }
+        Row::Note(title, body) => {
+            let id = format!("note-{}", c.row_key(at));
+            let opened = crate::folds::is_open(c, Kind::Note, c.open_outputs.contains(&id));
+            note(id, title, body, opened)
+        }
+        Row::Job(done) => finished(at, &done, c),
+        Row::Call(tool) => match &tool.detail {
+            Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+            Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
+            Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
+            _ => return None,
         },
     };
     Some(node.key(c.row_key(at)))
@@ -3075,7 +3030,7 @@ mod long_message_tests {
                 c.open_outputs.insert("said-0".to_owned());
             }
         });
-        let node = chat::with(|c| item_node(0, &Item::User(said.to_owned()), c, true)).unwrap();
+        let node = chat::with(|c| item_node(0, Row::Message { said, pictures: &[] }, c, true)).unwrap();
         let (tree, _) = wings_plugin::ui::export(vec![node]);
         let mut out = Vec::new();
         for node in tree.as_array().unwrap() {

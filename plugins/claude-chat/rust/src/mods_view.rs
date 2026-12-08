@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::{
     chat::{self, Chat},
     mods::{self, BAND, CLAUDES, GROUP, HINT, MENU, MODES, PLACED, QUESTION, RESULT, SPINNER, USE, YOURS},
-    session::{Item, Tool},
+    session::{Item, Row, Tool},
 };
 
 thread_local! {
@@ -201,10 +201,10 @@ fn message_key(prefix: &str, at: usize, said: &str) -> String {
 
 /// What mods made of a message the page draws: a tree of their own in its place, or its text reworded. Asked for once
 /// the page is built (`ask_rows`).
-pub fn message(c: &Chat, at: usize, item: &Item) -> (Option<Node>, Option<String>) {
-    let (prefix, said) = match item {
-        Item::User(said) => (YOURS, said),
-        Item::Text(said) => (CLAUDES, said),
+pub fn message(c: &Chat, at: usize, row: &Row) -> (Option<Node>, Option<String>) {
+    let (prefix, said) = match row {
+        Row::Message { said, pictures: [] } => (YOURS, *said),
+        Row::Reply(said) => (CLAUDES, *said),
         _ => return (None, None),
     };
     let key = message_key(prefix, at, said);
@@ -1354,9 +1354,9 @@ mod tests {
             // As Claude Code answered a probe mod that reworded Claude's message and drew yours.
             let reworded = message_key(CLAUDES, 1, "Something else");
             c.session.mods.answered(&format!("ui-render-{reworded}-4"), &json!({ "subtype": "success", "response": { "tree": { "type": "engine", "ref": 1 }, "props": { "text": "✨ Something else", "isFirstOfReply": true }, "rewritten": true } }));
-            assert_eq!(message(c, 1, &c.session.items[1]).1.as_deref(), Some("✨ Something else"));
+            assert_eq!(message(c, 1, &Row::Reply("Something else")).1.as_deref(), Some("✨ Something else"));
             c.session.mods.answered(&format!("ui-render-{yours}-5"), &json!({ "subtype": "success", "response": { "tree": { "type": "Text", "props": { "color": "cyan" }, "children": ["you said: ", "Fix the build"] } } }));
-            assert!(message(c, 0, &c.session.items[0]).0.is_some());
+            assert!(message(c, 0, &Row::Message { said: "Fix the build", pictures: &[] }).0.is_some());
             // The working line goes with what the chat says it does, and takes a mod's suffix.
             c.doing = ("Running tests".into(), 0);
             let asked: Value = serde_json::from_str(request_for(c, SPINNER, 6).unwrap().trim()).unwrap();

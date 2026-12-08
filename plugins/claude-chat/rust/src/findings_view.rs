@@ -97,16 +97,16 @@ fn open_file(reference: &Reference) {
 mod tests {
     use serde_json::json;
 
-    use crate::{chat, session::{Item, Session}};
+    use crate::{chat, session::Session};
 
     fn shown(input: serde_json::Value) -> String {
         chat::with(|c| {
             let mut session = Session::default();
             session.hear(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "f1", "name": "ReportFindings", "input": input }] } }));
             c.session = session;
-            assert!(!crate::view::folds(&c.session.items[0]));
-            let Item::Tool(_) = &c.session.items[0] else { panic!("not a tool") };
-            wings_plugin::ui::tree_json(crate::view::item_node(0, &c.session.items[0], c, true).unwrap()).to_string()
+            let row = c.session.row_at(0).unwrap();
+            assert!(matches!(row, crate::session::Row::Call(_)) && !crate::view::folds(&row), "not a call of its own");
+            wings_plugin::ui::tree_json(crate::view::item_node(0, row, c, true).unwrap()).to_string()
         })
     }
 

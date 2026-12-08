@@ -1081,6 +1081,15 @@ impl Session {
         let _ = (request, effect, option);
     }
 
+    /// The cards waiting on you among the items from `start` to before `end`, with their places: the conversation has each
+    /// as an open request, and the chat keeps what it was asked with (the change an edit would make) and where.
+    pub fn cards(&self, start: usize, end: usize) -> impl DoubleEndedIterator<Item = (usize, &Ask)> {
+        self.items[start.min(end)..end].iter().enumerate().filter_map(move |(n, item)| match item {
+            Item::Ask(ask) if ask.answer.is_none() => Some((start + n, ask)),
+            _ => None,
+        })
+    }
+
     /// The text of the question `request` that you can edit before allowing it. None for a tool whose card has no such field.
     pub fn proposal(&self, request: &str) -> Option<String> {
         self.items.iter().find_map(|item| match item {
@@ -1679,7 +1688,7 @@ pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Revert, Window};
 pub(crate) use heard::Heard;
 #[cfg(any(feature = "chat", test))]
-pub(crate) use rows::Walk;
+pub(crate) use rows::{Row, Walk};
 
 #[cfg(test)]
 mod golden_tests;

@@ -51,7 +51,7 @@ belongs to, as a subagent's calls), `at` (ms), `after?` (a new item goes right a
 | `compaction` | `summary?`, `trigger?` (`auto` \| `manual`), `tokens_before?`, `tokens_after?` |
 | `note` | `title`, `text`: something added for the person to read under a title, like what a command printed in their name or a summary of what happened while they were away |
 | `divider` | `text`: a line across the conversation, like "Scheduled run · 09:00" |
-| `job` | `job` (`agent` \| `command` \| `monitor` \| `task`), `title`, `outcome` (the provider's word, like `completed` or `failed`), `duration_ms?`, `report?`, `call?` (the tool call that started it): a background job ended |
+| `job` | `job` (`agent` \| `command` \| `monitor` \| `task`), `title`, `outcome` (the provider's word, like `completed` or `failed`), `duration_ms?`, `report?`, `call?` (the tool call that started it), `task?` (the job's own id, which its output is read and it is stopped by): a background job ended |
 | `allowed` | `what` ("this command"), `detail` (the command): the person allowed an action the agent's guard blocked |
 
 ## Calls
