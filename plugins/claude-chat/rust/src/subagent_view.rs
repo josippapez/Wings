@@ -138,15 +138,18 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
         return Node::new("Scroll").child(column.child(body));
     }
     let (mut blocks, mut spent, mut cut) = (Vec::new(), 0, false);
+    // The rows its conversation's entries are, newest first.
+    let walk = c.session.walk();
     let mut end = items.len();
-    while end > 0 {
-        let mut start = end - 1;
+    while let Some(mut start) = walk.before(end) {
         // Its calls and the thoughts between them are one line, as in the chat.
-        while view::joins(c, start) && start > 0 && view::joins(c, start - 1) {
-            start -= 1;
+        while view::joins(c, start)
+            && let Some(before) = walk.before(start).filter(|before| view::joins(c, *before))
+        {
+            start = before;
         }
         let block = match &items[start] {
-            _ if view::joins(c, start) => view::joined(c, start, end, false),
+            _ if view::joins(c, start) => view::joined(c, &walk, start, end, false),
             // Its replies, the report it hands back the last of them, are this page's own items, which a Copy button names.
             Item::Text(said) => Some(crate::status_view::reply(start, said, c).key(start.to_string())),
             // Its messages aren't the chat's, so they have no rewind.
@@ -273,7 +276,7 @@ mod tests {
         use crate::session::{Detail, Tool};
         let call = |id: &str| Tool { id: id.into(), name: "Bash".into(), summary: "ls".into(), output: Some(("a".into(), false)), detail: Detail::Command("ls".into()), input: Default::default(), images: Vec::new() };
         crate::chat::with(|c| {
-            c.session.items = vec![Item::Tool(call("a")), Item::Thought("Next".into(), 1500), Item::Tool(call("b")), Item::Thought("Then".into(), 1500), Item::Tool(call("c"))];
+            c.session.set_rows(vec![Item::Tool(call("a")), Item::Thought("Next".into(), 1500), Item::Tool(call("b")), Item::Thought("Then".into(), 1500), Item::Tool(call("c"))]);
             let shown = wings_plugin::ui::tree_json(page(c, &Tab { session: "s".into(), ..Tab::default() })).to_string();
             c.session = crate::session::Session::default();
             assert!(shown.contains("Ran 3 commands · thought for 3s"), "{shown}");

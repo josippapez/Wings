@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Session, Task, Tool, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Session, Task, Tool, Walk, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -565,8 +565,9 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
         return (Node::new("Scroll").child(column(c).child(top_of(c)).child(body)), Vec::new(), 0);
     }
     let items = &c.session.items;
+    let walk = c.session.walk();
     let (end, newest) = (end_of(c), c.until.is_none());
-    let (window, _) = window(c, end, end.saturating_sub(c.shown));
+    let (window, _) = window(c, &walk, end, walk.back(end, c.shown));
     let first = window.last().map_or(end, |block| block.start);
     let mut blocks = Vec::new();
     let mut prompts: Vec<(usize, usize)> = Vec::new();
@@ -688,24 +689,31 @@ impl Block {
     }
 }
 
-/// The block that ends before `end`, not reaching before `from`, and where it starts. None for one that shows nothing.
-fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
+/// The block of the rows `walk` walks that ends before `end`, not reaching before `from`, and where it starts: `from`, with
+/// none, when no row is left. None for one that shows nothing.
+fn block_before(c: &Chat, walk: &Walk, end: usize, from: usize) -> (usize, Option<Block>) {
     let items = &c.session.items;
-    let mut start = end - 1;
-    while joins(c, start) && start > from && joins(c, start - 1) {
-        start -= 1;
+    let Some(mut start) = walk.before(end).filter(|at| *at >= from) else {
+        return (from, None);
+    };
+    let earlier = |at: usize, like: fn(&Chat, usize) -> bool| walk.before(at).filter(|before| *before >= from && like(c, *before));
+    while joins(c, start)
+        && let Some(before) = earlier(start, joins)
+    {
+        start = before;
     }
-    while quiet(c, start) && start > from && quiet(c, start - 1) {
-        start -= 1;
+    while quiet(c, start)
+        && let Some(before) = earlier(start, quiet)
+    {
+        start = before;
     }
     let node = match joins(c, start) {
-        true => joined(c, start, end, true),
+        true => joined(c, walk, start, end, true),
         // Two or more background tasks and approvals in a row are one line.
-        false if end - start > 1 && quiet(c, start) => Some(quiet_run(start, end, c)),
+        false if walk.within(start, end).nth(1).is_some() && quiet(c, start) => Some(quiet_run(walk, start, end, c)),
         false => item_node(start, &items[start], c, true),
     };
-    let node = node.map(|node| crate::search::mark(c, start, end, node));
-    let node = node.map(|node| crate::mods_view::placed_after(c, start, end, node));
+    let node = node.map(|node| placed(c, start, end, node));
     // A turn that changed files ends with a card of them, after its last item.
     let edited = c.session.turn_ending_at(end).map(|(from, turn)| crate::edits_view::card_of(c, from, end, &turn));
     // The footer row ("Worked for") goes under the changes card, so the two swap places in the block.
@@ -716,12 +724,35 @@ fn block_before(c: &Chat, end: usize, from: usize) -> (usize, Option<Block>) {
     (start, node.map(|node| Block { start, end, node, edited }))
 }
 
+/// `node`, the block of the items `start..end`, with what search and mods put on it.
+fn placed(c: &Chat, start: usize, end: usize, node: Node) -> Node {
+    crate::mods_view::placed_after(c, start, end, crate::search::mark(c, start, end, node))
+}
+
+/// The cards waiting on you in the turn that ends at `end`, not before `from`, newest first: each at the end of its turn,
+/// after what the turn's entries show. Nothing when no turn ends there.
+fn cards_ending(c: &Chat, end: usize, from: usize) -> Vec<Block> {
+    let items = &c.session.items;
+    let yours = |item: &Item| matches!(item, Item::User(_) | Item::UserImages(..));
+    if end < items.len() && !yours(&items[end]) {
+        return Vec::new();
+    }
+    let turn = items[..end].iter().rposition(yours).map_or(0, |at| at + 1).max(from);
+    (turn..end)
+        .rev()
+        .filter(|at| matches!(items[*at], Item::Ask(Ask { answer: None, .. })))
+        .filter_map(|at| item_node(at, &items[at], c, true).map(|node| Block { start: at, end, node: placed(c, at, at + 1, node), edited: None }))
+        .collect()
+}
+
 /// The items from `start` to before `end` that `joins` puts together: one run line of their calls and the thoughts between
 /// them, or the thoughts alone when no call is beside them. `rewind` as `item_node` takes it.
-pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option<Node> {
+pub(crate) fn joined(c: &Chat, walk: &Walk, start: usize, end: usize, rewind: bool) -> Option<Node> {
     let items = &c.session.items;
-    let parts: Vec<RunPart> = (start..end)
-        .filter_map(|at| match (&items[at], shown(at, &items[at], c)) {
+    let rows: Vec<usize> = walk.within(start, end).collect();
+    let parts: Vec<RunPart> = rows
+        .iter()
+        .filter_map(|&at| match (&items[at], shown(at, &items[at], c)) {
             (Item::Tool(tool), _) => Some(RunPart::Call(c.session.call(at, tool))),
             (_, Some(Shown::Thought(said, ms))) => Some(RunPart::Thought(at, said, ms)),
             _ => None,
@@ -731,7 +762,7 @@ pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option
         return Some(run(start, &parts, c));
     }
     // Thoughts with no call beside them stay their own lines.
-    let mut nodes: Vec<Node> = (start..end).filter_map(|at| item_node(at, &items[at], c, rewind)).collect();
+    let mut nodes: Vec<Node> = rows.iter().filter_map(|&at| item_node(at, &items[at], c, rewind)).collect();
     match nodes.len() {
         0 | 1 => nodes.pop(),
         _ => Some(stack().prop("gap", "s").children(nodes)),
@@ -740,23 +771,26 @@ pub(crate) fn joined(c: &Chat, start: usize, end: usize, rewind: bool) -> Option
 
 /// The blocks the page shows of what ends before `end`, newest first: from there back to `from` until the page's budget is
 /// spent, so a long session's other items stay out of it. Says whether the budget cut them short of `from`.
-pub(crate) fn window(c: &Chat, end: usize, from: usize) -> (Vec<Block>, bool) {
+pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Block>, bool) {
     let (mut blocks, mut spent, mut at) = (Vec::new(), 0, end);
     let budget = budget(c);
     while at > from {
-        let (start, block) = block_before(c, at, from);
+        let mut made = cards_ending(c, at, from);
+        let (start, block) = block_before(c, walk, at, from);
         at = start;
-        let Some(block) = block else { continue };
-        let size = block.size();
-        if spent + size > budget {
-            // The newest item always shows, as plain text when it is too big to lay out.
-            if blocks.is_empty() {
-                blocks.push(Block { node: plain(start, &c.session.items[start], c), edited: None, ..block });
+        made.extend(block);
+        for block in made {
+            let size = block.size();
+            if spent + size > budget {
+                // The newest item always shows, as plain text when it is too big to lay out.
+                if blocks.is_empty() {
+                    blocks.push(Block { node: plain(block.start, &c.session.items[block.start], c), edited: None, ..block });
+                }
+                return (blocks, true);
             }
-            return (blocks, true);
+            spent += size;
+            blocks.push(block);
         }
-        spent += size;
-        blocks.push(block);
     }
     (blocks, false)
 }
@@ -768,15 +802,20 @@ pub(crate) fn end_of(c: &Chat) -> usize {
 }
 
 /// The end of the blocks from `start` on that make about `size` nodes, at least one: what to show after `start`.
-fn forward(c: &Chat, start: usize, size: usize) -> usize {
-    let items = &c.session.items;
-    let (mut at, mut spent) = (start, 0);
-    while at < items.len() && spent < size {
-        let mut end = at + 1;
-        while (joins(c, at) && end < items.len() && joins(c, end)) || (quiet(c, at) && end < items.len() && quiet(c, end)) {
-            end += 1;
+fn forward(c: &Chat, walk: &Walk, start: usize, size: usize) -> usize {
+    let (mut at, mut spent) = (walk.from(start), 0);
+    while at < walk.end && spent < size {
+        let mut last = at;
+        loop {
+            let next = walk.after(last);
+            if next < walk.end && ((joins(c, at) && joins(c, next)) || (quiet(c, at) && quiet(c, next))) {
+                last = next;
+            } else {
+                break;
+            }
         }
-        spent += block_before(c, end, at).1.map_or(0, |block| block.size());
+        let end = walk.after(last);
+        spent += block_before(c, walk, end, at).1.map_or(0, |block| block.size());
         at = end;
     }
     at
@@ -785,15 +824,16 @@ fn forward(c: &Chat, start: usize, size: usize) -> usize {
 /// Shows the conversation up to `end`, or to the newest item, from as far back as the page has room for.
 fn show_until(c: &mut Chat, end: usize) {
     let len = c.session.items.len();
+    c.shown = c.session.walk().within(0, end).count();
     c.until = (end < len).then_some(end);
-    c.shown = end;
 }
 
 /// Scrolled to the top of what shows: older items come in, and where the page has no room for them, the newest of what
 /// shows goes to make it. What shows ends then where the older half of it does, so what you read stays.
 pub fn show_older(c: &mut Chat) {
+    let walk = c.session.walk();
     let end = end_of(c);
-    let (shown, cut) = window(c, end, end.saturating_sub(c.shown));
+    let (shown, cut) = window(c, &walk, end, walk.back(end, c.shown));
     let Some(oldest) = shown.last().filter(|_| cut) else {
         c.shown += PAGE;
         return;
@@ -807,7 +847,7 @@ pub fn show_older(c: &mut Chat) {
         }
     }
     // What is kept is too big to leave room for anything older: what shows ends where it starts instead.
-    if window(c, until, 0).0.last().is_none_or(|block| block.start >= oldest.start) {
+    if window(c, &walk, until, 0).0.last().is_none_or(|block| block.start >= oldest.start) {
         until = oldest.start;
     }
     show_until(c, until);
@@ -815,8 +855,10 @@ pub fn show_older(c: &mut Chat) {
 
 /// Scrolled to the end of an older part: newer items come in, half a page of them, and the oldest of what shows goes.
 pub fn show_newer(c: &mut Chat) {
+    let walk = c.session.walk();
     let end = end_of(c);
-    show_until(c, forward(c, end, BUDGET / 2));
+    let until = forward(c, &walk, end, BUDGET / 2);
+    show_until(c, until);
 }
 
 /// Shows the newest items, as when the chat opened, and scrolls to them.
@@ -829,16 +871,17 @@ pub fn show_latest(c: &mut Chat) {
 
 /// Brings the item at `item` (a message of yours, which starts a block) into what shows, with half a page after it.
 pub fn show_item(c: &mut Chat, item: usize) {
+    let walk = c.session.walk();
     let end = end_of(c);
-    let (shown, _) = window(c, end, end.saturating_sub(c.shown));
+    let (shown, _) = window(c, &walk, end, walk.back(end, c.shown));
     if item < end && shown.last().is_some_and(|block| block.start <= item) {
         return;
     }
-    let until = forward(c, item, BUDGET / 2);
-    let shown = c.shown;
+    let until = forward(c, &walk, item, BUDGET / 2);
+    let (shown, after) = (c.shown, walk.within(item, walk.end).count());
     show_until(c, until);
     if c.until.is_none() {
-        c.shown = shown.max(c.session.items.len() - item);
+        c.shown = shown.max(after);
     }
 }
 
@@ -870,8 +913,9 @@ pub(crate) fn quiet(c: &Chat, at: usize) -> bool {
 /// A run of `quiet` notices from `first` to before `end` as one line, "9 background tasks finished · 3 approvals", which
 /// opens to the notices as each is drawn alone. Its state is a run's (`open_steps`, by its first item), so Compact starts it
 /// shut and Detailed open. Shut, its notices aren't built at all.
-fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
-    let items = &c.session.items[first..end];
+fn quiet_run(walk: &Walk, first: usize, end: usize, c: &Chat) -> Node {
+    let rows: Vec<usize> = walk.within(first, end).collect();
+    let items: Vec<&Item> = rows.iter().map(|at| &c.session.items[*at]).collect();
     let tasks = items.iter().filter(|item| matches!(item, Item::Finished(_))).count();
     let approvals = items.iter().filter(|item| matches!(item, Item::Allowed(..))).count();
     let blocks = items.iter().filter(|item| matches!(item, Item::Notice(_))).count();
@@ -884,7 +928,7 @@ fn quiet_run(first: usize, end: usize, c: &Chat) -> Node {
     .flatten()
     .collect();
     let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first)));
-    let rows = if open { stack().prop("gap", "s").children((first..end).filter_map(|at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
+    let rows = if open { stack().prop("gap", "s").children(rows.iter().filter_map(|&at| item_node(at, &c.session.items[at], c, true))) } else { stack() };
     let fold = disclosure(said.join(" · "), rows).prop("open", open).on("onOpenChange", move |_| chat::toggle_steps(first));
     let fold = if open { card().prop("variant", "raised").child(fold) } else { fold };
     fold.key(format!("notices-{}", c.row_key(first)))

@@ -147,6 +147,50 @@ fn same(item: &Item, entry: &Entry) -> bool {
     }
 }
 
+/// The rows the view walks (`Session::walk`): those that are an entry of the conversation, by their places in `items`, and
+/// where `items` ends.
+#[cfg(any(feature = "chat", test))]
+pub struct Walk<'a> {
+    rows: &'a BTreeMap<usize, String>,
+    pub end: usize,
+}
+
+#[cfg(any(feature = "chat", test))]
+impl Walk<'_> {
+    /// The rows from `start` to before `end`.
+    pub fn within(&self, start: usize, end: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.rows.range(start..end.max(start)).map(|(at, _)| *at)
+    }
+
+    /// How many rows there are.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The row before `at`.
+    pub fn before(&self, at: usize) -> Option<usize> {
+        self.within(0, at).next_back()
+    }
+
+    /// The row after `at`, or the end.
+    pub fn after(&self, at: usize) -> usize {
+        self.within(at + 1, self.end).next().unwrap_or(self.end)
+    }
+
+    /// The first row at `at` or after it, or the end.
+    pub fn from(&self, at: usize) -> usize {
+        self.within(at, self.end).next().unwrap_or(self.end)
+    }
+
+    /// Where the last `n` rows before `end` start: 0 when there are fewer.
+    pub fn back(&self, end: usize, n: usize) -> usize {
+        match n {
+            0 => end,
+            _ => self.within(0, end).nth_back(n - 1).unwrap_or(0),
+        }
+    }
+}
+
 impl Session {
     /// The conversation's item the row at `at` of `items` is drawn from, when it is one.
     #[cfg(any(feature = "chat", test))]
@@ -274,6 +318,14 @@ impl Session {
         }
     }
 
+    /// The rows the view walks: one for each of the conversation's entries that is a row. A row is told to the conversation
+    /// in its place (`pair`, `insert_row`), so the entries' order is the rows' (`check_rows` holds them to it), and the walk
+    /// goes by the rows' places. A card waiting on you has no entry: the view draws it at the end of its turn.
+    #[cfg(any(feature = "chat", test))]
+    pub fn walk(&self) -> Walk<'_> {
+        Walk { rows: &self.rows, end: self.items.len() }
+    }
+
     /// The call at `at` as the view draws it: made from its entry in the conversation, or the session's `tool` for a row
     /// with none (a subagent's, one a test put in).
     #[cfg(any(feature = "chat", test))]
@@ -332,6 +384,59 @@ impl Session {
                 assert_eq!(tool_of(row).as_ref(), Some(tool), "row {at}'s call as the conversation has it after {line}");
             }
             assert!(entry.is_some_and(|entry| same(item, entry)), "row {at} is {item:?} in the session and {entry:?} in the conversation after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
+        }
+        // The view walks the rows that are entries, by their places: the entries' own order, with one row for each entry
+        // (a call told twice, one id, is the same entry at each of its rows). Checked while the session is short, as the
+        // rows are.
+        if checked > 0 {
+            return;
+        }
+        let at: HashMap<&str, usize> = self.conversation.entries.iter().enumerate().map(|(n, entry)| (entry.id(), n)).collect();
+        let mut seen = HashSet::new();
+        let order: Vec<Option<usize>> = self.rows.values().filter(|id| seen.insert(id.as_str())).map(|id| at.get(id.as_str()).copied()).collect();
+        assert!(order.iter().all(Option::is_some) && order.windows(2).all(|pair| pair[0] < pair[1]), "the rows aren't in the entries' order after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
+    }
+
+    /// The rows are `items`, put in by hand, each with its entry.
+    #[cfg(test)]
+    pub(crate) fn set_rows(&mut self, items: Vec<Item>) {
+        self.said_cut(None);
+        self.rows.clear();
+        self.items = items;
+        self.rows_by_hand();
+    }
+
+    /// Gives each row a test put in by hand its entry, as the stream would have: what the view walks.
+    #[cfg(test)]
+    pub(crate) fn rows_by_hand(&mut self) {
+        for at in 0..self.items.len() {
+            if self.rows.contains_key(&at) {
+                continue;
+            }
+            let ended = match &self.items[at] {
+                Item::Stopped => Some((TurnStatus::Interrupted, 0)),
+                Item::Worked(ms, _) => Some((TurnStatus::Completed, *ms)),
+                _ => None,
+            };
+            if let Some((status, duration_ms)) = ended {
+                let frames = self.frames.made(vec![wire::Event::TurnDone { status, error: None, duration_ms, usage: None, spend: None }]);
+                self.tell(frames);
+                if let Some(id) = self.conversation.take_made().pop() {
+                    self.rows.insert(at, id);
+                }
+                continue;
+            }
+            let place = self.place_after(self.row_before(at));
+            // A call's entry is under the call's id, as the stream's are.
+            let id = match &self.items[at] {
+                Item::Tool(tool) => Some(tool.id.clone()),
+                _ => None,
+            };
+            if let Some((id, frames)) = self.frames.row(&self.items[at], id, place, self.now) {
+                self.tell(frames);
+                self.conversation.take_made();
+                self.rows.insert(at, id);
+            }
         }
     }
 

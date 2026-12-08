@@ -2,7 +2,7 @@
 //! from the entries of its transcript when an earlier session is resumed. The two share their `user` and `assistant`
 //! shapes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 use wings_plugin::format::parse_time;
@@ -741,7 +741,7 @@ pub struct Session {
     pub conversation: crate::conversation::Conversation,
     /// The conversation's entry each row of `items` is, by its place there (`rows.rs`): the messages and replies the view
     /// draws from it. Only the session's own, as a subagent's lines make no frames.
-    rows: HashMap<usize, String>,
+    rows: BTreeMap<usize, String>,
     /// Each call's row as the view draws it, by its entry's id, made from the entry (`Session::call`).
     #[cfg(any(feature = "chat", test))]
     calls: HashMap<String, Tool>,
@@ -1678,6 +1678,8 @@ use claude_out::uuid;
 pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Revert, Window};
 pub(crate) use heard::Heard;
+#[cfg(any(feature = "chat", test))]
+pub(crate) use rows::Walk;
 
 #[cfg(test)]
 mod golden_tests;

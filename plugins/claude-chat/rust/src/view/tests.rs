@@ -8,7 +8,8 @@ fn terminal(pane: &str) -> crate::chat::Terminal {
 /// Where what the page shows of the conversation starts and ends, as items.
 fn shows(c: &Chat) -> (usize, usize) {
     let end = end_of(c);
-    let (window, _) = window(c, end, end.saturating_sub(c.shown));
+    let walk = c.session.walk();
+    let (window, _) = window(c, &walk, end, walk.back(end, c.shown));
     (window.last().map_or(end, |block| block.start), end)
 }
 
@@ -25,6 +26,20 @@ fn asked(tool: &str, input: serde_json::Value, extra: serde_json::Value) -> Sess
 fn permission_card(session: &Session) -> String {
     let Some(crate::session::Item::Ask(ask)) = session.items.first() else { panic!("{:?}", session.items) };
     chat::with(|c| wings_plugin::ui::tree_json(permission_node(&session.conversation.requests[0], ask, &Draft::default(), c)).to_string())
+}
+
+#[test]
+fn a_card_waiting_on_you_is_drawn_at_the_end_of_its_turn() {
+    let mut session = asked("Bash", serde_json::json!({ "command": "make release" }), serde_json::json!({}));
+    session.insert_row(0, Item::User("Ship it".into()));
+    // A row the turn adds after the card: the card still comes last, as it does when nothing follows it.
+    session.say(Item::Notice("The build cache was cleared".into()));
+    let page = chat::with(|c| {
+        c.session = session;
+        wings_plugin::ui::tree_json(chat_page(c)).to_string()
+    });
+    let (notice, card) = (page.find("The build cache was cleared").expect("the notice"), page.find("make release").expect("the card"));
+    assert!(notice < card, "the card is after the turn's rows: {page}");
 }
 
 #[test]
@@ -243,7 +258,7 @@ fn up_with_messages_queued_brings_them_all_back_into_the_box_and_empties_the_que
 #[test]
 fn a_session_too_long_for_the_page_moves_along_as_you_scroll_so_all_of_it_can_be_read() {
     chat::with(|c| {
-        c.session.items = (0..1_500).flat_map(|n| [Item::User(format!("Prompt {n}")), Item::Text(format!("Answer {n}"))]).collect();
+        c.session.set_rows((0..1_500).flat_map(|n| [Item::User(format!("Prompt {n}")), Item::Text(format!("Answer {n}"))]).collect());
         c.shown = PAGE;
         c.until = None;
     });
@@ -304,7 +319,7 @@ fn the_jump_to_latest_arrow_shows_on_any_scroll_up() {
     }
     chat::with(|c| {
         (c.until, c.scrolled_up) = (None, false);
-        c.session.items = vec![Item::User("Fix the build".into()), Item::Text("Done.".into())];
+        c.session.set_rows(vec![Item::User("Fix the build".into()), Item::Text("Done.".into())]);
     });
     assert!(!chat::with(|c| page_text(c)).contains("Jump to the latest"));
     follow(false);
@@ -325,7 +340,7 @@ fn a_long_session_with_many_subagents_stays_within_the_page_limit_as_you_scroll_
     let agent = |n: usize| Item::Tool(crate::session::Tool { id: format!("a{n}"), name: "Agent".into(), summary: format!("Survey the callers of function {n}"), output: Some(("done".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
     chat::with(|c| {
         c.state = chat::State::Running;
-        c.session.items = (0..400).flat_map(|n| [Item::User(format!("Prompt {n}")), agent(n), Item::Text(format!("Answer {n}"))]).collect();
+        c.session.set_rows((0..400).flat_map(|n| [Item::User(format!("Prompt {n}")), agent(n), Item::Text(format!("Answer {n}"))]).collect());
         c.shown = PAGE;
         c.until = None;
     });
@@ -486,7 +501,7 @@ fn a_running_turn_says_its_tokens_in_the_status_line_and_a_subagent_row_its_tool
     chat::with(|c| {
         c.state = State::Running;
         c.session.working = true;
-        c.session.items = vec![Item::User("go".into())];
+        c.session.set_rows(vec![Item::User("go".into())]);
         c.session.meter.message(Some("m1"), &serde_json::json!({ "output_tokens": 2_100 }));
         let page = page_text(c);
         assert!(page.contains("· 2.1k tokens"), "{page}");
@@ -501,7 +516,7 @@ fn a_running_turn_says_its_tokens_in_the_status_line_and_a_subagent_row_its_tool
 fn the_worked_line_under_a_turn_has_tokens_and_cost_only_for_an_api_key_and_the_panel_has_the_cache_clock() {
     chat::with(|c| {
         c.state = State::Running;
-        c.session.items = vec![Item::User("go".into()), Item::Worked(14_000, crate::spend::Spend { output: 12_300, cost: Some(0.0412), ..Default::default() })];
+        c.session.set_rows(vec![Item::User("go".into()), Item::Worked(14_000, crate::spend::Spend { output: 12_300, cost: Some(0.0412), ..Default::default() })]);
         let page = page_text(c);
         assert!(page.contains("Worked for 14s · 12.3k tokens\""), "{page}");
         c.session.meter.per_token = true;
@@ -576,13 +591,13 @@ fn a_click_on_a_section_heading_keeps_its_state_for_every_chat() {
 #[test]
 fn each_message_you_sent_is_found_among_the_children_of_the_conversations_column() {
     chat::with(|c| {
-        c.session.items = vec![
+        c.session.set_rows(vec![
             Item::User("one".into()),
             Item::Text("reply".into()),
             Item::Tool(crate::session::Tool { id: "t".into(), name: "Read".into(), summary: String::new(), output: None, detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() }),
             Item::User("two".into()),
             Item::Text("reply".into()),
-        ];
+        ]);
         c.forked_from = Some("Fix the build".into());
     });
     let (_, found, _) = chat::with(|c| conversation(c));
@@ -805,7 +820,7 @@ fn a_subagents_report_shows_in_full_in_every_view_mode_and_starts_folded_only_wh
 /// Its Copy button copies the report, as a reply's does.
 #[test]
 fn a_reports_copy_button_has_the_report_to_copy() {
-    chat::with(|c| c.session.items = vec![reported("The whole report", None)]);
+    chat::with(|c| c.session.set_rows(vec![reported("The whole report", None)]));
     assert_eq!(crate::status_view::said_text_at(0).as_deref(), Some("The whole report"));
     chat::with(|c| c.session.items.clear());
 }
@@ -1053,7 +1068,7 @@ fn scroll_to_of(page: Vec<Node>) -> Option<serde_json::Value> {
 #[ignore]
 fn measure_a_rail_click_on_a_far_prompt() {
     chat::with(|c| {
-        c.session.items = long_session(400);
+        c.session.set_rows(long_session(400));
         c.shown = PAGE;
         c.until = None;
     });
@@ -1270,7 +1285,7 @@ fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
     chat::with(|c| {
         c.state = State::Running;
         c.session.working = true;
-        c.session.items = vec![Item::User("go".into())];
+        c.session.set_rows(vec![Item::User("go".into())]);
         c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "subagent_type": "Explore", "prompt": "scan" } }] } }));
         let side = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
         // The kind is known from the call before any progress.
@@ -1292,7 +1307,7 @@ fn shut_thoughts_join_the_run_of_calls_around_them() {
         c.session = Session::default();
         c.detailed = false;
         c.show_thinking = false;
-        c.session.items = vec![Item::User("go".into()), Item::Thought("look first".into(), 2_000), bash("a"), Item::Thought("then this".into(), 3_000), bash("b"), Item::Text("Done.".into())];
+        c.session.set_rows(vec![Item::User("go".into()), Item::Thought("look first".into(), 2_000), bash("a"), Item::Thought("then this".into(), 3_000), bash("b"), Item::Text("Done.".into())]);
         c.shown = 100;
         let page = page_text(c);
         assert!(page.contains("Ran 2 commands · thought for 5s"), "{page}");
@@ -1309,7 +1324,7 @@ fn shut_thoughts_join_the_run_of_calls_around_them() {
 fn only_the_answer_of_a_turn_has_its_copy_button() {
     chat::with(|c| {
         c.session = Session::default();
-        c.session.items = vec![Item::User("go".into()), Item::Text("Checking the codes first.".into()), Item::Text("The filter needs the extra option.".into())];
+        c.session.set_rows(vec![Item::User("go".into()), Item::Text("Checking the codes first.".into()), Item::Text("The filter needs the extra option.".into())]);
         c.shown = 100;
         let page = page_text(c);
         assert_eq!(page.matches("Copy this reply").count(), 2, "one button's label and title, under the answer: {page}");
@@ -1331,7 +1346,7 @@ fn bench_a_streamed_delta_in_a_long_session() {
     let answer = |n: usize| Item::Text(format!("## Answer {n}\n\nThis is **bold** and `code` with a [link](https://example.com) and a list:\n\n- one\n- two\n- three\n\n```rust\nfn main() {{ println!(\"{n}\"); }}\n```\n"));
     chat::with(|c| {
         c.state = chat::State::Running;
-        c.session.items = (0..2_000).flat_map(|n| [Item::User(format!("Prompt {n}")), tool(n), tool(n + 1), answer(n)]).collect();
+        c.session.set_rows((0..2_000).flat_map(|n| [Item::User(format!("Prompt {n}")), tool(n), tool(n + 1), answer(n)]).collect());
         c.session.working = true;
         c.shown = PAGE;
         c.until = None;
@@ -1565,11 +1580,12 @@ fn allowed(n: usize) -> Item {
 fn blocks_of(items: Vec<Item>) -> Vec<(usize, usize)> {
     chat::with(|c| {
         c.session = Session::default();
-        c.session.items = items;
+        c.session.set_rows(items);
+        c.session.rows_by_hand();
         c.open_steps.clear();
         c.detailed = false;
         let end = end_of(c);
-        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        let mut shown: Vec<(usize, usize)> = window(c, &c.session.walk(), end, 0).0.iter().map(|block| (block.start, block.end)).collect();
         shown.reverse();
         shown
     })
@@ -1578,7 +1594,7 @@ fn blocks_of(items: Vec<Item>) -> Vec<(usize, usize)> {
 fn drawn(at: usize) -> String {
     chat::with(|c| {
         let end = c.session.items.len();
-        wings_plugin::ui::tree_json(block_before(c, end, at).1.unwrap().node).to_string()
+        wings_plugin::ui::tree_json(block_before(c, &c.session.walk(), end, at).1.unwrap().node).to_string()
     })
 }
 
@@ -1613,11 +1629,12 @@ fn an_auto_mode_block_that_waits_for_you_stays_shown_and_an_allowed_one_folds() 
     let items = vec![ended(1, "completed"), ended(2, "completed"), Item::Tool(tool("t1")), Item::Notice(said.into()), ended(3, "completed"), ended(4, "completed")];
     let shown = chat::with(|c| {
         c.session = Session::default();
-        c.session.items = items;
+        c.session.set_rows(items);
+        c.session.rows_by_hand();
         c.open_steps.clear();
         crate::blocked::keep(&mut c.session, crate::blocked::of(said, &tool("t1"), 1));
         let end = end_of(c);
-        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        let mut shown: Vec<(usize, usize)> = window(c, &c.session.walk(), end, 0).0.iter().map(|block| (block.start, block.end)).collect();
         shown.reverse();
         shown
     });
@@ -1625,7 +1642,7 @@ fn an_auto_mode_block_that_waits_for_you_stays_shown_and_an_allowed_one_folds() 
     chat::with(|c| c.session.blocked[0].allowed = Some(5));
     let shown = chat::with(|c| {
         let end = end_of(c);
-        let mut shown: Vec<(usize, usize)> = window(c, end, 0).0.iter().map(|block| (block.start, block.end)).collect();
+        let mut shown: Vec<(usize, usize)> = window(c, &c.session.walk(), end, 0).0.iter().map(|block| (block.start, block.end)).collect();
         shown.reverse();
         shown
     });
@@ -1635,12 +1652,12 @@ fn an_auto_mode_block_that_waits_for_you_stays_shown_and_an_allowed_one_folds() 
 #[test]
 fn a_click_on_the_line_opens_the_notices_as_they_are_drawn_alone() {
     blocks_of(vec![ended(1, "completed"), ended(2, "completed")]);
-    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![quiet_run(0, 2, c)]));
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![quiet_run(&c.session.walk(), 0, 2, c)]));
     assert!(!tree.to_string().contains("Build 1"), "{tree}");
     let fold = tree[0].clone();
     assert!(handlers.call(fold["props"]["onOpenChange"].as_str().unwrap_or_default(), &serde_json::json!({})), "{tree}");
     assert!(chat::with(|c| c.open_steps.contains(&c.step_key(0))));
-    let opened = chat::with(|c| wings_plugin::ui::tree_json(quiet_run(0, 2, c))).to_string();
+    let opened = chat::with(|c| wings_plugin::ui::tree_json(quiet_run(&c.session.walk(), 0, 2, c))).to_string();
     for said in ["Command “Build 1” finished", "Command “Build 2” finished", "2 background tasks finished"] {
         assert!(opened.contains(said), "{said} in {opened}");
     }
@@ -1801,7 +1818,7 @@ mod panes {
     fn the_changes_cards_review_opens_the_changes_pane() {
         reset();
         with_changes();
-        chat::with(|c| c.session.items = vec![Item::User("Fix it".into()), Item::Text("Done.".into())]);
+        chat::with(|c| c.session.set_rows(vec![Item::User("Fix it".into()), Item::Text("Done.".into())]));
         assert!(chat::with(|c| c.pane).is_none());
         crate::pane::open_changes(None);
         assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
@@ -1837,7 +1854,7 @@ mod panes {
     fn a_page_too_narrow_for_both_shows_the_pane_in_place_of_the_chat_and_its_close_brings_the_chat_back() {
         reset();
         with_todos();
-        chat::with(|c| c.session.items = vec![Item::User("Fix the build".into()), Item::Text("A long reply".into())]);
+        chat::with(|c| c.session.set_rows(vec![Item::User("Fix the build".into()), Item::Text("A long reply".into())]));
         click("Tasks");
         pane::set_narrow(false);
         assert!(chat::with(|c| page_text(c)).contains("A long reply"));
@@ -2595,7 +2612,7 @@ mod panes {
             chat::with(|c| (c.live_came, c.live_order, c.opened, c.pane_narrow) = (false, Vec::new(), Vec::new(), Some(false)));
             crate::browsing::heard(&listed(&[13]));
             assert_eq!(chat::with(|c| c.pane), Some(Pane::Live), "a tab Claude opened brings the stack in");
-            chat::with(|c| c.session.items = vec![browsed("b1", "shop.test/cart")]);
+            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/cart")]));
             let page = drawn();
             assert!(page.contains("Claude's browser") && page.contains("Cart") && page.contains("shop.test/cart"), "{page}");
             assert_eq!(chat::with(|c| crate::live_stack::order(c)), [Pane::Tab(13)]);
@@ -2629,7 +2646,7 @@ mod panes {
                 opened(&[13]);
                 chat::with(|c| {
                     c.accounts = account.map(|name| vec![wings_plugin::host::AccountChoice { name: name.map(str::to_owned), email: None, signed_in: true, current: true }]).unwrap_or_default();
-                    c.session.items = vec![browsed("b1", "shop.test/cart")];
+                    c.session.set_rows(vec![browsed("b1", "shop.test/cart")]);
                 });
                 drawn()
             };
@@ -2641,7 +2658,7 @@ mod panes {
         #[test]
         fn the_browser_card_in_the_conversation_says_showing_while_docked() {
             opened(&[13]);
-            chat::with(|c| c.session.items = vec![Item::User("Check the cart".into()), browsed("b1", "shop.test/cart"), Item::Text("It rounds.".into())]);
+            chat::with(|c| c.session.set_rows(vec![Item::User("Check the cart".into()), browsed("b1", "shop.test/cart"), Item::Text("It rounds.".into())]));
             let page = drawn();
             assert!(page.contains("Looked at Cart in its browser") && page.contains("shop.test/cart · Claude's tab"), "{page}");
             assert!(has("Show") && !has("Showing"));
@@ -2649,7 +2666,7 @@ mod panes {
             assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)));
             assert!(has("Showing") && !has("Show"), "{}", drawn());
             // An earlier call is only the record of it, and so is every call once the tab is gone.
-            chat::with(|c| c.session.items.insert(1, browsed("b0", "shop.test/home")));
+            chat::with(|c| c.session.insert_row(1, browsed("b0", "shop.test/home")));
             let shown = drawn();
             assert_eq!(shown.matches("Looked at Cart in its browser").count(), 2);
             assert_eq!(shown.matches("· Claude's tab").count(), 1, "one card, the other call is only its record: {shown}");
@@ -2686,12 +2703,12 @@ fn a_turn_ends_with_a_one_row_changes_card_and_one_footer_row_under_it() {
     let (card, foot, drawn) = chat::with(|c| {
         c.session = Session::default();
         c.cwd = "/work/shop".into();
-        c.session.items = vec![Item::User("go".into()), Item::Text("Rounded once.".into()), Item::Worked(72_000, Spend::default())];
+        c.session.set_rows(vec![Item::User("go".into()), Item::Text("Rounded once.".into()), Item::Worked(72_000, Spend::default())]);
         c.session.prompts.push(Prompt { at: 0, uuid: "m1".into(), parent: None });
         c.session.edits.heard(&edit("/work/shop/src/cart.ts"), 1);
         c.session.edits.heard(&edit("/work/shop/src/discount.ts"), 1);
         c.session.working = false;
-        let (_, block) = block_before(c, 3, 0);
+        let (_, block) = block_before(c, &c.session.walk(), 3, 0);
         let block = block.expect("the turn's last block");
         let (card, foot) = (block.node, block.edited.expect("the footer follows the card"));
         let (tree, handlers) = wings_plugin::ui::export(vec![card]);
@@ -2726,7 +2743,7 @@ fn the_message_box_asks_for_a_reply_once_there_are_messages_and_has_a_plus_to_at
         c.session = Session::default();
         c.state = State::Running;
         let empty = wings_plugin::ui::tree_json(composer(c)).to_string();
-        c.session.items = vec![Item::User("go".into())];
+        c.session.set_rows(vec![Item::User("go".into())]);
         let replied = wings_plugin::ui::tree_json(composer(c)).to_string();
         (empty, replied)
     });

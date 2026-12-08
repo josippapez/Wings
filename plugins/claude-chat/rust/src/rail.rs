@@ -288,7 +288,7 @@ mod tests {
     fn the_rail_is_one_node_for_ten_prompts_or_for_a_thousand() {
         let build = |prompts: usize| {
             let built: Vec<(usize, usize)> = (0..prompts).map(|n| (n, n)).collect();
-            chat::with(|c| c.session.items = prompts_said(prompts));
+            chat::with(|c| c.session.set_rows(prompts_said(prompts)));
             let rail = Rail::of(&prompts_said(prompts), &built, None);
             chat::with(|c| marks(c, &rail).iter().map(Node::count).sum::<usize>())
         };
@@ -299,7 +299,7 @@ mod tests {
     fn a_rail_of_one_prompt_draws_nothing() {
         let build = |prompts: usize| {
             let built: Vec<(usize, usize)> = (0..prompts).map(|n| (n, n)).collect();
-            chat::with(|c| c.session.items = prompts_said(prompts));
+            chat::with(|c| c.session.set_rows(prompts_said(prompts)));
             let rail = Rail::of(&prompts_said(prompts), &built, None);
             chat::with(|c| marks(c, &rail).len())
         };
@@ -334,7 +334,7 @@ mod tests {
     fn a_click_scrolls_the_conversation_to_that_prompts_node_once() {
         let items = talk();
         let built = [(0, 0), (2, 2), (4, 4)];
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         // Nothing is scrolled to before a click.
         assert_eq!(scroll_to(&Rail::of(&items, &built, None), 0), None);
         go(2);
@@ -352,13 +352,14 @@ mod tests {
     fn a_click_on_a_prompt_older_than_the_page_shows_brings_it_in_and_one_it_cant_draw_is_given_up() {
         let items: Vec<Item> = (0..300).flat_map(|n| [said(&format!("Prompt {n}")), Item::Text("ok".into())]).collect();
         chat::with(|c| {
-            c.session.items = (0..300).flat_map(|n| [said(&format!("Prompt {n}")), Item::Text("ok".into())]).collect();
+            c.session.set_rows((0..300).flat_map(|n| [said(&format!("Prompt {n}")), Item::Text("ok".into())]).collect());
             c.shown = crate::chat::PAGE;
         });
         go(100);
         let reached = chat::with(|c| {
             let end = crate::view::end_of(c);
-            crate::view::window(c, end, end.saturating_sub(c.shown)).0.last().is_some_and(|block| block.start <= 100 && 100 < end)
+            let walk = c.session.walk();
+            crate::view::window(c, &walk, end, walk.back(end, c.shown)).0.last().is_some_and(|block| block.start <= 100 && 100 < end)
         });
         assert!(reached, "the page now shows it");
         // The page drew from the newest back and ran out of room before it: no place, and no jump left pending.

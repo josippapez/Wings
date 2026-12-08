@@ -4,7 +4,7 @@
 //!
 //! It looks through the text of your messages and Claude's, what Claude thought, errors and notes, and each tool call's name,
 //! one-line summary and input (a command, the lines an edit changes, the start of a file written). What a tool printed is
-//! left out: it is long, and Verbose (`view_mode.rs`) is for reading it. A hit is one item, so "12" counts items.
+//! left out: it is long, and Verbose (`view_mode.rs`) is for reading it. A hit is one row the conversation walks (one of its entries), so "12" counts those.
 //!
 //! Cost: the conversation is read when the query changes and then only for items that arrive after, never once for each
 //! frame (`refresh`), and nothing is read while the bar is closed. A jump brings the hit into what the page shows
@@ -16,7 +16,7 @@ use wings_plugin::ui::{Node, badge, button, icon, icon_button, icons, muted, row
 use crate::{
     chat::{self, Chat},
     folds::Kind,
-    session::{Ask, Detail, Item},
+    session::{Detail, Item},
 };
 
 
@@ -29,7 +29,7 @@ pub struct Search {
     needle: String,
     /// The items that match, oldest first.
     hits: Vec<usize>,
-    /// How many items of the conversation `hits` has looked through.
+    /// How many of the rows the conversation walks `hits` has looked through.
     scanned: usize,
     /// The hit in use, as its place in `hits`.
     at: usize,
@@ -73,7 +73,6 @@ fn matches(item: &Item, needle: &str) -> bool {
         Item::User(said) | Item::UserImages(said, _) | Item::Text(said) | Item::Error(said) | Item::Notice(said) | Item::Divider(said) | Item::Thought(said, _) => has(said),
         Item::Note(title, body) => has(title) || has(body),
         Item::Finished(done) => has(&done.description) || has(&done.report),
-        Item::Ask(Ask { tool, summary, detail, .. }) => has(tool) || has(summary) || has(detail),
         Item::Tool(tool) | Item::Shell(tool) => {
             has(&tool.name)
                 || has(&tool.summary)
@@ -93,17 +92,21 @@ fn matches(item: &Item, needle: &str) -> bool {
 
 /// Reads the items that came since the last read, while the bar is open with something in the field. Called as the page builds.
 pub fn refresh(c: &mut Chat) {
-    let (items, search) = (&c.session.items, &mut c.search);
-    if !search.open || search.needle.is_empty() {
+    if !c.search.open || c.search.needle.is_empty() {
         return;
     }
-    // A rewind took items away: what was found among them goes with them.
-    if items.len() < search.scanned {
+    // The rows the conversation walks, one for each of its entries.
+    let walk = c.session.walk();
+    let (items, search) = (&c.session.items, &mut c.search);
+    // A rewind took rows away: what was found among them goes with them.
+    if walk.len() < search.scanned {
         search.rescan();
     }
-    let needle = &search.needle;
-    search.hits.extend(items.iter().enumerate().skip(search.scanned).filter(|(_, item)| matches(item, needle)).map(|(at, _)| at));
-    search.scanned = items.len();
+    if walk.len() > search.scanned {
+        let needle = &search.needle;
+        search.hits.extend(walk.within(0, walk.end).skip(search.scanned).filter(|at| matches(&items[*at], needle)));
+        search.scanned = walk.len();
+    }
     search.at = search.at.min(search.hits.len().saturating_sub(1));
 }
 
@@ -125,9 +128,10 @@ fn reveal(c: &mut Chat) {
         return;
     };
     if crate::view::joins(c, item) {
+        let walk = c.session.walk();
         let mut first = item;
-        while first > 0 && crate::view::joins(c, first - 1) {
-            first -= 1;
+        while let Some(before) = walk.before(first).filter(|before| crate::view::joins(c, *before)) {
+            first = before;
         }
         // A click on a run flips what its mode shows, so a shut run is opened by flipping it.
         if !crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first))) && !c.open_steps.remove(&c.step_key(first)) {
@@ -269,7 +273,7 @@ mod tests {
 
     #[test]
     fn the_conversation_is_read_when_the_query_changes_and_after_that_only_for_what_arrives() {
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         open_bar();
         set_query("build".into());
         assert_eq!(chat::with(|c| (c.search.hits.clone(), c.search.at, c.search.scanned)), (vec![0, 1, 2, 4], 3, 6));
@@ -277,6 +281,7 @@ mod tests {
         chat::with(|c| {
             c.search.at = 1;
             c.session.items.push(Item::Text("Build again".into()));
+            c.session.rows_by_hand();
             refresh(c);
         });
         assert_eq!(chat::with(|c| (c.search.hits.clone(), c.search.at, c.search.scanned)), (vec![0, 1, 2, 4, 6], 1, 7));
@@ -289,7 +294,7 @@ mod tests {
         });
         // A rewind that takes items away is read again from the start.
         chat::with(|c| {
-            c.session.items.truncate(3);
+            c.session.cut(3);
             refresh(c);
         });
         assert_eq!(chat::with(|c| c.search.hits.clone()), [0, 1, 2]);
@@ -300,7 +305,7 @@ mod tests {
 
     #[test]
     fn next_and_previous_go_round_and_show_where_you_are() {
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         open_bar();
         set_query("build".into());
         assert_eq!(chat::with(|c| c.search.count()).as_deref(), Some("4 of 4"));
@@ -320,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_hit_inside_a_run_of_tool_calls_opens_that_run_and_is_marked() {
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         open_bar();
         set_query("release".into());
         // The run is the shut thought and the two calls, items 1 to 3, which start at 1.
@@ -338,7 +343,7 @@ mod tests {
     #[cfg(feature = "chat")]
     #[test]
     fn the_words_looked_for_are_marked_in_the_conversation_and_the_hit_in_use_apart_while_the_bar_is_open() {
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         let page = || wings_plugin::ui::tree_json(chat::with(|c| crate::view::chat_page(c))).to_string();
         open_bar();
         assert!(!page().contains("\"find"), "nothing is looked for yet");
@@ -358,7 +363,7 @@ mod tests {
     #[cfg(feature = "chat")]
     #[test]
     fn with_no_matches_the_step_buttons_are_off_and_show_no_spinner() {
-        chat::with(|c| c.session.items = talk());
+        chat::with(|c| c.session.set_rows(talk()));
         open_bar();
         set_query("zzz".into());
         let shown = chat::with(|c| wings_plugin::ui::tree_json(bar(c).expect("the bar"))).to_string();
