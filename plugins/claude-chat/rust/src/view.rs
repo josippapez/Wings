@@ -133,22 +133,17 @@ pub fn view() -> Vec<Node> {
 }
 
 pub(crate) fn chat_page(c: &Chat) -> Node {
-    let (body, built, last) = conversation(c);
-    // The conversation, the checklist and the message box. Flush, so the conversation scrolls on its own and the checklist
-    // and the message box stay at the foot.
-    // The prompt rail sits over them against the column's left, where the app has room for it.
-    let rail = crate::rail::Rail::of(&c.session.items, &built, crate::rail::state_at());
-    let body = crate::rail::watch(body, &rail, last);
-    // The rail goes down to the checklist and the message box, not past them: it is laid over the conversation alone.
-    let marks = crate::rail::marks(c, &rail);
-    let body = stack().prop("fill", true).prop("gap", "none").child(body).key("conversation");
-    let conversation = stack().prop("fill", true).prop("gap", "none").children(marks).child(body).maybe(latest(c));
-    let conversation = crate::search::marked(c, conversation);
+    // A terminal of the project shown full screen takes the conversation's place, over the message box.
+    let full = crate::dock::full_screen(c);
+    let conversation = match full {
+        Some(lent) => crate::dock::terminal(lent),
+        None => conversation_column(c),
+    };
     // The conversation and the message box, with the terminals Claude opened docked beside all of it. The pane (Changes,
     // Tasks, Helpers) docks beside the conversation and the message box and never covers them; where the page has no room for
     // both it takes the page's place. The usage popover floats over all of it, under the header.
-    let pane = crate::pane::panel(c);
-    let in_place = crate::pane::replaces_chat(c);
+    let pane = if full.is_some() { None } else { crate::pane::panel(c) };
+    let in_place = full.is_none() && crate::pane::replaces_chat(c);
     // With a pane open the terminals sit under the conversation, one of them, as in a narrow tab: three columns left it no room.
     let (beside, below) = match (c.dock_narrow, pane.is_some()) {
         (Some(false), false) => (dock_terminals(c, true), Vec::new()),
@@ -237,6 +232,20 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         None => page,
     };
     page.child(body)
+}
+
+/// The conversation, with the prompt rail's marks over it. Flush, so the conversation scrolls on its own and the checklist
+/// and the message box stay at the foot.
+fn conversation_column(c: &Chat) -> Node {
+    let (body, built, last) = conversation(c);
+    // The prompt rail sits over them against the column's left, where the app has room for it.
+    let rail = crate::rail::Rail::of(&c.session.items, &built, crate::rail::state_at());
+    let body = crate::rail::watch(body, &rail, last);
+    // The rail goes down to the checklist and the message box, not past them: it is laid over the conversation alone.
+    let marks = crate::rail::marks(c, &rail);
+    let body = stack().prop("fill", true).prop("gap", "none").child(body).key("conversation");
+    let conversation = stack().prop("fill", true).prop("gap", "none").children(marks).child(body).maybe(latest(c));
+    crate::search::marked(c, conversation)
 }
 
 /// Lucide's `zap`, on the fast mode button.
@@ -392,6 +401,9 @@ fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, rin
 
 fn header(c: &Chat) -> Node {
     let name = chat::name(c).unwrap_or_else(|| "Claude chat".into());
+    if let Some(lent) = crate::dock::full_screen(c) {
+        return crate::dock::header(c, lent, &name, more_menu(c));
+    }
     // The folder and branch, muted beside the title and in its hover.
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));

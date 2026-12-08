@@ -1,6 +1,6 @@
 //! The rail of the project's tabs down the chat's left edge (`prefs::tabs_rail`, off by default): a button for each tab,
 //! with its agent's status or a dot while its terminal runs something, and a + for a new chat or terminal at its foot.
-//! A press brings that tab to the front (`host::show_project_tab`).
+//! A press brings that tab to the front (`host::show_project_tab`), and a terminal beside the chat (`dock::pick`).
 
 use crate::chat::{self, Chat};
 use crate::project_tabs::{Kind, ProjectTab};
@@ -25,10 +25,12 @@ const TODO: [&str; 5] = ["M13 5h8", "M13 12h8", "M13 19h8", "m3 17 2 2 4-4", "M4
 const SCROLL: [&str; 4] = ["M15 12h-5", "M15 8h-5", "M19 17V5a2 2 0 0 0-2-2H4", "M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"];
 const GAUGE: [&str; 2] = ["m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0"];
 
-/// The picture of a tab: a chat's, a terminal's, else its view's icon where the rail knows it, else a window.
+/// The picture of a tab: a chat's, a terminal's (a panel's for one docked beside this chat), else its view's icon where the
+/// rail knows it, else a window.
 pub(crate) fn glyph(tab: &ProjectTab) -> &'static [&'static str] {
     match tab.kind {
         Kind::Chat => &CHAT,
+        Kind::Terminal if tab.docked => &icons::PANEL_RIGHT,
         Kind::Terminal => &icons::SQUARE_TERMINAL,
         Kind::Page => match tab.icon.as_deref() {
             Some("message") => &CHAT,
@@ -57,6 +59,9 @@ fn said(tab: &ProjectTab) -> String {
     }
     if tab.current {
         said.push_str(" · this chat");
+    }
+    if tab.docked {
+        said.push_str(" · beside this chat");
     }
     said
 }
@@ -88,7 +93,7 @@ fn item(tab: &ProjectTab) -> Node {
         .prop("label", said.as_str())
         .prop("title", said.as_str())
         .prop("pressed", tab.current)
-        .on("onClick", move |_| drop(host::show_project_tab(&id)))
+        .on("onClick", move |_| crate::dock::pick(&id))
         .child(icon(24, 2.0, glyph(tab)).prop("size", 16));
     row().prop("gap", "none").prop("align", "center").prop("justify", "center").child(mark(tab)).child(button).child(stack().prop("width", MARK)).key(format!("tab-{}", tab.tab))
 }

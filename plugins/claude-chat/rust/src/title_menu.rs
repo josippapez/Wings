@@ -37,11 +37,12 @@ fn busy_dot(busy: Busy) -> Node {
     }
 }
 
-/// A tab's row: its icon, its title and its dot, this chat's checked. A pick brings it to the front.
+/// A tab's row: its icon, its title and its dot, this chat's checked. A pick brings it to the front, a terminal beside the
+/// chat.
 fn row(tab: &ProjectTab) -> Node {
     let id = tab.tab.clone();
     let title = if tab.title.is_empty() { "Untitled tab" } else { tab.title.as_str() };
-    menu_pick(title, false, move |_| drop(host::show_project_tab(&id)))
+    menu_pick(title, false, move |_| crate::dock::pick(&id))
         .key(format!("title-tab-{}", tab.tab))
         .prop("pressed", tab.current)
         .child(icon(24, 2.0, glyph(tab)).prop("size", 16))
@@ -52,7 +53,7 @@ fn row(tab: &ProjectTab) -> Node {
 /// line a new chat and a new terminal, and "Search everything" last, which shows whatever is typed.
 fn items(tabs: &[ProjectTab]) -> Vec<Node> {
     let mut items = Vec::new();
-    for (kind, heading) in [(Kind::Chat, "Chats"), (Kind::Terminal, "Terminals"), (Kind::Page, "Pages")] {
+    for (kind, heading) in [(Kind::Chat, "Chats"), (Kind::Terminal, "Terminals · open beside the chat"), (Kind::Page, "Pages")] {
         let group: Vec<Node> = tabs.iter().filter(|tab| tab.kind == kind).map(row).collect();
         if !group.is_empty() {
             items.push(menu_heading(heading).key(format!("title-heading-{heading}")));
@@ -72,8 +73,8 @@ fn items(tabs: &[ProjectTab]) -> Vec<Node> {
     items
 }
 
-/// The title: its name and a chevron, with the dot of the project's other tabs, as the button of the menu of tabs. It
-/// takes the room the header leaves it and cuts its name short in less.
+/// The title: its name and a chevron, with the dot of the project's other tabs, as the button of the menu of tabs, drawn as a
+/// chip so it reads as one. It takes the room the header leaves it and cuts its name short in less.
 pub(crate) fn title(c: &Chat, name: &str, hover: &str) -> Node {
     let busy = busy(&c.project_tabs);
     let said = match busy {
@@ -82,14 +83,14 @@ pub(crate) fn title(c: &Chat, name: &str, hover: &str) -> Node {
         None => hover.to_owned(),
     };
     let trigger = Node::new("Button")
-        .prop("variant", "ghost")
+        .prop("variant", "outline")
         .prop("size", "sm")
         .prop("label", name)
         .prop("title", said.as_str())
         .child(text(name).prop("weight", "strong").prop("truncate", true))
         .maybe(busy.map(busy_dot))
         .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
-    search_menu(trigger, items(&c.project_tabs), false, "Search tabs").prop("shrink", true).key("title-menu")
+    search_menu(trigger, items(&c.project_tabs), false, "Search tabs").prop("shrink", true).prop("trigger", "chip").key("title-menu")
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ fn the_title_opens_the_projects_tabs_by_kind_then_new_and_search_everything() {
             "heading:Chats",
             "Round the discount* working",
             "Fix the cart blocked",
-            "heading:Terminals",
+            "heading:Terminals · open beside the chat",
             "pnpm dev tone:info",
             "heading:Pages",
             "Browser",
@@ -83,6 +83,26 @@ fn the_title_opens_the_projects_tabs_by_kind_then_new_and_search_everything() {
     assert_eq!(trigger["props"]["label"], "Claude chat");
     assert!(trigger.to_string().contains("\"truncate\":true"), "{trigger}");
     assert_eq!(menu["props"]["shrink"], true);
+    // Drawn as a chip, so it reads as a button: the app draws it raised, and the chevron is the page's own.
+    assert_eq!(menu["props"]["trigger"], "chip");
+    assert_ne!(trigger["props"]["variant"], "ghost");
+    assert!(trigger["children"].as_array().unwrap().iter().any(|c| c["type"] == "Svg"), "{trigger}");
+}
+
+#[test]
+fn a_terminal_docked_beside_this_chat_has_the_docks_mark() {
+    let mut tabs = listed();
+    tabs.as_array_mut().unwrap().push(json!({ "tab": "5", "kind": "terminal", "title": "cargo watch", "state": null, "running": [], "current": false, "docked": true }));
+    crate::project_tabs::heard(tabs.as_array().unwrap());
+    let (menu, _) = menu();
+    let glyph = |title: &str| {
+        let mut rows = Vec::new();
+        found(&menu, &|n| n["type"] == "Button" && said(n) == title, &mut rows);
+        rows[0]["children"].as_array().unwrap().iter().find(|c| c["type"] == "Svg").unwrap()["props"]["shapes"].to_string()
+    };
+    let docked = wings_plugin::ui::tree_json(icon(24, 2.0, &icons::PANEL_RIGHT))["props"]["shapes"].to_string();
+    assert_eq!(glyph("cargo watch"), docked);
+    assert_ne!(glyph("pnpm dev"), docked, "one not docked keeps the terminal's icon");
 }
 
 #[test]
@@ -131,6 +151,7 @@ fn the_titles_dot_tells_of_another_tab_at_work_and_warns_of_one_that_waits_on_yo
         state: state.map(str::to_owned),
         running: running.iter().map(|program| (*program).to_owned()).collect(),
         current,
+        docked: false,
     };
     assert_eq!(busy(&[]), None);
     assert_eq!(busy(&[tab(Some("working"), &["node"], true), tab(Some("blocked"), &[], true)]), None, "not for this chat's own tab");

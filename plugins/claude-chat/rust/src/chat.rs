@@ -216,6 +216,12 @@ pub struct Chat {
     pub uncommitted: Option<crate::uncommitted::Uncommitted>,
     /// The terminals Claude opened with Wings' `open_pane`, as Wings lists them: shown in the side panel.
     pub terminals: Vec<Terminal>,
+    /// The project's terminal tabs lent to this chat, picked from the title's menu or the rail (`dock.rs`).
+    pub lent: Vec<crate::dock::Lent>,
+    /// The lent terminal shown full screen in the conversation's place, by its tab, if one is.
+    pub full: Option<u32>,
+    /// The lent terminal the dock last showed, which its header button shows again.
+    pub dock_front: Option<u32>,
     /// What the sidebar's Agents was last told of this chat: its state, name and what it does, and whether a card of its
     /// own waits for you (`AgentReport::asking`).
     pub(crate) agent: Option<(String, String, Option<String>, bool)>,
@@ -351,6 +357,9 @@ thread_local! {
         branch: None,
         uncommitted: None,
         terminals: Vec::new(),
+        lent: Vec::new(),
+        full: None,
+        dock_front: None,
         agent: None,
         told: (None, None),
         titled: None,
@@ -503,7 +512,13 @@ pub fn start() {
     // The cache clock in the session panel counts down: a tick only has the page drawn again, and only while Wings is in front.
     wings_plugin::poll::while_focused(crate::spend::CACHE_TICK_MS, false, || {});
     crate::terminals::start();
-    host::on_terminals(|listed| with(|c| c.terminals = listed.iter().filter_map(Terminal::of).collect()));
+    // Claude's own terminals, then the project's terminal tabs lent to this chat.
+    host::on_terminals(|listed| {
+        with(|c| {
+            c.terminals = listed.iter().filter(|terminal| terminal["lent"] != true).filter_map(Terminal::of).collect();
+            crate::dock::heard(c, listed.iter().filter_map(crate::dock::Lent::of).collect());
+        })
+    });
     host::on_tabs(crate::browsing::heard);
     host::on_project_tabs(crate::project_tabs::heard);
     host::on_agent_message(take_agent_message);

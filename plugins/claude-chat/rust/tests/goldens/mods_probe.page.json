@@ -64,7 +64,7 @@
                             "label": "Claude chat",
                             "size": "sm",
                             "title": "Claude chat",
-                            "variant": "ghost"
+                            "variant": "outline"
                           },
                           "type": "Button"
                         },
@@ -210,7 +210,8 @@
                         "search": {
                           "placeholder": "Search tabs"
                         },
-                        "shrink": true
+                        "shrink": true,
+                        "trigger": "chip"
                       },
                       "type": "Menu"
                     }

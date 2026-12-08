@@ -32,6 +32,8 @@ pub struct ProjectTab {
     pub running: Vec<String>,
     /// This chat's own tab.
     pub current: bool,
+    /// A terminal lent to this chat, which shows it beside the conversation (`dock.rs`).
+    pub docked: bool,
 }
 
 impl ProjectTab {
@@ -56,6 +58,7 @@ impl ProjectTab {
             state: text("state"),
             running: value["running"].as_array().map(|running| running.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
             current: value["current"].as_bool().unwrap_or(false),
+            docked: value["docked"].as_bool().unwrap_or(false),
         })
     }
 

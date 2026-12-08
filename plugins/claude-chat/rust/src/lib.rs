@@ -32,6 +32,8 @@ mod browsing;
 #[cfg(feature = "chat")]
 mod chat;
 #[cfg(feature = "chat")]
+mod dock;
+#[cfg(feature = "chat")]
 mod help_view;
 #[cfg(feature = "chat")]
 mod screens;

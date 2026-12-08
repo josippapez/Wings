@@ -1,0 +1,197 @@
+use super::*;
+use crate::session::Session;
+use serde_json::json;
+use std::{cell::RefCell, rc::Rc};
+
+/// Wings answers every call as `answer` says, and the calls are kept.
+fn calls(answer: impl Fn(&str) -> Value + 'static) -> Rc<RefCell<Vec<(String, Value)>>> {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(answer(method))
+    });
+    calls
+}
+
+/// Wings lists Claude's terminal "1", then the project's terminal tab `tab` lent to this chat for each of `tabs`.
+fn listed(tabs: &[u32]) -> Vec<Lent> {
+    let mut listed = vec![json!({ "paneId": "1", "title": "make all", "running": true })];
+    listed.extend(tabs.iter().map(|tab| json!({ "paneId": format!("{}", 100 + tab), "title": format!("pnpm dev {tab}"), "running": true, "lent": true, "tab": tab.to_string() })));
+    assert!(Lent::of(&listed[0]).is_none(), "Claude's own terminal isn't lent");
+    listed.iter().filter_map(Lent::of).collect()
+}
+
+fn setup(narrow: bool) {
+    chat::with(|c| {
+        c.session = Session::default();
+        c.pane = None;
+        c.full = None;
+        c.lent = Vec::new();
+        c.pane_narrow = Some(narrow);
+    });
+}
+
+fn page() -> (Value, wings_plugin::ui::Handlers) {
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![crate::view::chat_page(c)]));
+    (tree[0].clone(), handlers)
+}
+
+fn found<'a>(node: &'a Value, matches: &dyn Fn(&Value) -> bool, out: &mut Vec<&'a Value>) {
+    if matches(node) {
+        out.push(node);
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        found(child, matches, out);
+    }
+}
+
+fn all<'a>(node: &'a Value, matches: &dyn Fn(&Value) -> bool) -> Vec<&'a Value> {
+    let mut out = Vec::new();
+    found(node, matches, &mut out);
+    out
+}
+
+/// The handler of the button `label` says.
+fn press(label: &str) {
+    let (tree, handlers) = page();
+    let buttons = all(&tree, &|n| n["type"] == "Button" && n["props"]["label"] == label);
+    let handler = buttons.first().unwrap_or_else(|| panic!("no {label:?} in {tree}"))["props"]["onClick"].as_str().unwrap().to_owned();
+    assert!(handlers.call(&handler, &json!({})));
+    wings_plugin::task::block_on(async {});
+}
+
+fn message_box(tree: &Value) -> u64 {
+    all(tree, &|n| n["type"] == "Textarea" && n["props"]["label"] == "Message")[0]["id"].as_u64().unwrap()
+}
+
+/// The pane split: the one that docks the pane, with `insetColumn`.
+fn pane_split(tree: &Value) -> &Value {
+    all(tree, &|n| n["type"] == "Split" && !n["props"]["insetColumn"].is_null())[0]
+}
+
+fn slot<'a>(split: &'a Value, name: &str) -> &'a Value {
+    split["children"].as_array().unwrap().iter().find(|slot| slot["props"]["name"] == name).unwrap()
+}
+
+fn lent_terminals(node: &Value) -> Vec<String> {
+    all(node, &|n| n["type"] == "Terminal" && n["props"]["pane"].as_str().is_some_and(|pane| pane.starts_with("10"))).iter().map(|n| n["props"]["pane"].as_str().unwrap().to_owned()).collect()
+}
+
+fn said(node: &Value) -> String {
+    all(node, &|n| n["type"] == "#text").iter().filter_map(|n| n["text"].as_str()).filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_picked_terminal_wings_docks_shows_beside_the_chat() {
+    setup(false);
+    let asked = calls(|method| if method == "showProjectTab" { json!({ "docked": true }) } else { Value::Null });
+    chat::with(|c| {
+        heard(c, listed(&[4]));
+        // Hidden since: a pick brings it back to the front.
+        c.pane = None;
+    });
+    pick("4");
+    wings_plugin::task::block_on(async {});
+    assert_eq!(asked.borrow()[0], ("showProjectTab".to_owned(), json!({ "tab": "4" })));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
+    let (tree, _) = page();
+    let split = pane_split(&tree);
+    assert_eq!(lent_terminals(slot(split, "end")), ["104"], "in the pane beside the chat");
+    assert!(lent_terminals(slot(split, "start")).is_empty());
+    assert!(said(&tree).contains("pnpm dev 4"), "the pane's head names it");
+}
+
+#[test]
+fn a_pick_wings_does_not_dock_leaves_the_chat_as_it_was() {
+    setup(false);
+    calls(|_| Value::Null);
+    pick("2");
+    wings_plugin::task::block_on(async {});
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (None, None));
+}
+
+#[test]
+fn full_screen_takes_the_conversations_place_under_a_breadcrumb_back_to_the_chat() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| heard(c, listed(&[4])));
+    let (docked, _) = page();
+    press("Full screen");
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(4), None));
+    let (tree, _) = page();
+    let split = pane_split(&tree);
+    assert_eq!(lent_terminals(slot(split, "start")), ["104"], "in the conversation's place");
+    assert!(all(&tree, &|n| n["type"] == "Textarea").len() == 1 && !said(slot(split, "start")).contains("What should Claude do"), "no conversation: {tree}");
+    let bar = all(&tree, &|n| n["type"] == "Bar" && n["props"]["variant"] == "slim")[0];
+    assert!(said(bar).starts_with("Claude chat pnpm dev 4"), "the breadcrumb: {}", said(bar));
+    assert!(!all(bar, &|n| n["props"]["label"] == "Back to Claude chat").is_empty());
+    assert_eq!(message_box(&docked), message_box(&tree), "the message box keeps its id");
+    press("Back to Claude chat");
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Terminal(4))), "back in the dock");
+    let (back, _) = page();
+    assert_eq!(lent_terminals(slot(pane_split(&back), "end")), ["104"]);
+    assert_eq!(message_box(&docked), message_box(&back));
+    // Full screen again, and put back beside the chat with its own button.
+    press("Full screen");
+    press("Beside the chat");
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Terminal(4))));
+}
+
+#[test]
+fn in_a_page_too_narrow_for_the_dock_a_lent_terminal_opens_full_screen() {
+    setup(true);
+    calls(|_| Value::Null);
+    chat::with(|c| heard(c, listed(&[4])));
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(4), None));
+    let (tree, _) = page();
+    assert_eq!(lent_terminals(slot(pane_split(&tree), "start")), ["104"]);
+    assert!(all(&tree, &|n| n["props"]["label"] == "Beside the chat").is_empty(), "no room beside the chat, so no button to put it there");
+    // A terminal in the dock before the page said it was narrow shows full screen too, not as a pane in the chat's place.
+    chat::with(|c| (c.full, c.pane) = (None, Some(Pane::Terminal(4))));
+    assert_eq!(chat::with(|c| full_screen(c).map(|lent| lent.tab)), Some(4));
+    let (tree, _) = page();
+    assert!(!all(&tree, &|n| n["props"]["label"] == "Back to Claude chat").is_empty());
+    press("Back to Claude chat");
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (None, None), "the chat, with the dock hidden");
+}
+
+#[test]
+fn give_back_undocks_the_terminal_and_the_dock_shows_what_else_it_holds() {
+    setup(false);
+    let asked = calls(|_| Value::Null);
+    chat::with(|c| heard(c, listed(&[4, 6])));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(6)), "the newest comes to the front");
+    let (tree, _) = page();
+    let tabs: Vec<_> = all(&tree, &|n| n["type"] == "Button" && n["props"].get("pressed").is_some() && n["props"]["title"].as_str().is_some_and(|title| title.starts_with("pnpm dev"))).iter().map(|n| (said(n), n["props"]["pressed"] == true)).collect();
+    assert_eq!(tabs, [("pnpm dev 4".to_owned(), false), ("pnpm dev 6".to_owned(), true)], "a tab for each, the front one lit");
+    press("Give back");
+    assert!(asked.borrow().contains(&("undockProjectTab".to_owned(), json!({ "tab": "6" }))), "{:?}", asked.borrow());
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
+    // Wings lists it no more.
+    chat::with(|c| heard(c, listed(&[4])));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
+    // Given back from full screen.
+    press("Full screen");
+    press("Give back");
+    assert!(asked.borrow().contains(&("undockProjectTab".to_owned(), json!({ "tab": "4" }))));
+    assert_eq!(chat::with(|c| c.full), None);
+}
+
+#[test]
+fn the_headers_terminals_button_hides_and_shows_the_dock() {
+    setup(false);
+    calls(|_| Value::Null);
+    let (none, _) = page();
+    assert!(all(&none, &|n| n["props"]["label"] == "Terminals").is_empty(), "nothing lent, no button");
+    chat::with(|c| heard(c, listed(&[4, 6])));
+    chat::with(|c| c.pane = Some(Pane::Terminal(4)));
+    chat::with(|c| c.dock_front = Some(4));
+    let (opened, _) = page();
+    press("Terminals");
+    assert_eq!(chat::with(|c| c.pane), None);
+    let (hidden, _) = page();
+    press("Terminals");
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)), "on the one it showed last");
+    assert_eq!(message_box(&opened), message_box(&hidden), "the message box keeps its id");
+}
