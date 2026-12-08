@@ -258,6 +258,7 @@ impl Workspace {
                         active: super::Active::Issues,
                         chat_tab: None,
                         terminals_tab: None,
+                        lent: Default::default(),
                     },
                     right,
                     waiting: Some(super::persist::Waiting {

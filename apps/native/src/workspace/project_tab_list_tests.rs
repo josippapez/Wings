@@ -1,5 +1,5 @@
-//! A tab's page whose plugin declares `projectTabs`: what it hears of its project's tabs and when, and its `showProjectTab`
-//! and `openPalette` reaching the window.
+//! A tab's page whose plugin declares `projectTabs`: what it hears of its project's tabs and when, and its `showProjectTab`,
+//! `undockProjectTab` and `openPalette` reaching the window.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -39,6 +39,7 @@ fn chat_page() -> String {
                 let terminal = tabs.iter().find(|tab| tab["kind"] == "terminal").map(|tab| tab["tab"].clone());
                 asked.insert(cx.call("showProjectTab", json!({ "tab": terminal })), "show");
             }
+            Hear::Deliver("terminals", _, text) => cx.save("terminals", &said(text)),
             Hear::Deliver("projectTabs", _, text) => {
                 tabs = said(text).as_array().unwrap().clone();
                 heard += 1;
@@ -55,10 +56,12 @@ fn chat_page() -> String {
     })
 }
 
-/// `claude-chat`, whose chat page may see its project's tabs, and `board`, whose page may not.
-fn install(data: &Data) {
+/// `claude-chat`, whose chat page may see its project's tabs, and draws terminals when `terminals`, and `board`, whose page
+/// may not.
+fn install(data: &Data, terminals: bool) {
     let chat = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
-    data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true }, "contributes": { "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
+    let ui = if terminals { json!(["terminals"]) } else { json!([]) };
+    data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
     let board = json!([{ "id": "board", "title": "Board", "page": "dist/board.html", "icon": "list", "opens": ["tab"] }]);
     data.install_script("board", json!({ "contributes": { "views": board } }), &idle("main"), &[("board", &chat_page())], "board-scope");
 }
@@ -71,9 +74,10 @@ fn answers(data: &Data) -> Vec<Value> {
     data.saved("claude-chat", "chat-scope", "answers").and_then(|answers| answers.as_array().cloned()).unwrap_or_default()
 }
 
-/// The window in `project` with its terminal, a chat and a board after it, the chat in front: the terminal's, chat's and board's ids.
-fn open_chat(data: &Data, project: Option<std::path::PathBuf>) -> (TestApp, TestAppWindow<Workspace>, usize, usize, usize) {
-    install(data);
+/// The window in `project` with its terminal, a chat (drawing terminals when `terminals`) and a board after it, the chat in
+/// front: the terminal's, chat's and board's ids.
+fn open_chat(data: &Data, project: Option<std::path::PathBuf>, terminals: bool) -> (TestApp, TestAppWindow<Workspace>, usize, usize, usize) {
+    install(data, terminals);
     let (app, mut window) = open_plugins(data, &Arc::default(), |config| {
         if let Some(project) = project {
             config.project = project;
@@ -94,15 +98,22 @@ fn chat_page_renders(window: &TestAppWindow<Workspace>, chat: usize) -> usize {
     window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.read(cx).renders())
 }
 
-fn press(window: &TestAppWindow<Workspace>, chat: usize, key: &'static str) {
+/// Presses `key` in the chat's page once it has drawn the button that takes it: hearing the tabs can come before the page's
+/// first drawing reaches the window.
+fn press(app: &TestApp, window: &mut TestAppWindow<Workspace>, chat: usize, key: &'static str) {
     let key = gpui::Keystroke::parse(key).unwrap();
-    assert!(window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.read(cx).press_shortcut(&key)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.read(cx).press_shortcut(&key)) {
+        assert!(std::time::Instant::now() < deadline, "the page never took {key:?}");
+        app.run_until_parked();
+        window.draw();
+    }
 }
 
 #[test]
 fn a_chat_page_hears_its_projects_tabs_in_strip_order_with_its_own_current() {
     let data = Data::temp();
-    let (_app, window, terminal, chat, board) = open_chat(&data, None);
+    let (_app, window, terminal, chat, board) = open_chat(&data, None, false);
     let title = window.read(|w, _| w.steady_pane_title(w.shown.terminals[0].focused).to_string());
     assert_eq!(
         heard(&data).unwrap()["list"],
@@ -120,7 +131,7 @@ fn a_chat_page_hears_its_projects_tabs_in_strip_order_with_its_own_current() {
 #[test]
 fn only_a_change_is_sent_and_the_page_never_draws_for_it() {
     let data = Data::temp();
-    let (app, mut window, terminal, chat, _) = open_chat(&data, None);
+    let (app, mut window, terminal, chat, _) = open_chat(&data, None, false);
     let pane = window.read(|w, _| w.shown.terminals[0].focused);
     let scan = |busy: bool| Scan {
         agents: Vec::new(),
@@ -167,15 +178,16 @@ fn show(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Resul
     answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
 }
 
+/// A page that doesn't draw terminals has nowhere to dock one, so the terminal is shown in the Terminals view, as before.
 #[test]
 fn a_click_shows_a_terminal_of_the_project_from_the_chat_view_in_the_terminals_view() {
     let data = Data::temp();
-    let (app, mut window, terminal, chat, _) = open_chat(&data, None);
+    let (app, mut window, terminal, chat, _) = open_chat(&data, None, false);
     preview_on(&mut window);
     set_view(&mut window, View::Chat);
     window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
     assert_eq!(window.read(|w, _| (w.view(), w.shown.active)), (View::Chat, Active::Plugin(chat)));
-    press(&window, chat, "cmd-shift-y");
+    press(&app, &mut window, chat, "cmd-shift-y");
     until(&app, &mut window, "the terminal never came to the front", |w| w.shown.active == Active::Terminal(terminal));
     assert_eq!(window.read(|w, _| w.view()), View::Terminals);
     assert!(answers(&data).contains(&json!(["show", "resolve", "null"])), "{:?}", answers(&data));
@@ -188,7 +200,7 @@ fn a_tab_of_another_project_is_refused() {
     std::fs::create_dir_all(&alpha).unwrap();
     std::fs::create_dir_all(&beta).unwrap();
     let data = Data::temp();
-    let (_app, mut window, _, chat, board) = open_chat(&data, Some(alpha.clone()));
+    let (_app, mut window, _, chat, board) = open_chat(&data, Some(alpha.clone()), false);
     let elsewhere = window.update(|w, window, cx| {
         w.switch_project(beta.clone(), window, cx);
         let id = w.shown.terminals[0].id;
@@ -207,12 +219,208 @@ fn a_tab_of_another_project_is_refused() {
 #[test]
 fn a_click_opens_the_palette_with_the_query_and_nothing_else_does() {
     let data = Data::temp();
-    let (app, mut window, _, chat, _) = open_chat(&data, None);
+    let (app, mut window, _, chat, _) = open_chat(&data, None, false);
     let unclicked = answers(&data).into_iter().find(|answer| answer[0] == "unclicked").expect("the unclicked call was answered");
     assert_eq!(unclicked[1], "reject");
     assert!(unclicked[2].as_str().unwrap().contains("only right after you click"), "{unclicked}");
     assert!(window.read(|w, _| w.palette.is_none()), "nothing opened the palette without a click");
-    press(&window, chat, "cmd-shift-p");
+    press(&app, &mut window, chat, "cmd-shift-p");
     until(&app, &mut window, "the palette never opened", |w| w.palette.is_some());
     assert_eq!(window.read(|w, cx| w.palette.as_ref().unwrap().field.read(cx).text.clone()), "build");
+}
+
+/// What Wings answered the chat `chat`'s `undockProjectTab` for `tab`.
+fn undock(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    window.update(|w, _, cx| {
+        let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
+        w.undock_project_tab("claude-chat", frame, tab as u64, reply, cx)
+    });
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+/// The Chat view with the chat `chat` in front.
+fn in_chat_view(window: &mut TestAppWindow<Workspace>, chat: usize) {
+    preview_on(window);
+    set_view(window, View::Chat);
+    window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
+}
+
+fn terminals_heard(data: &Data) -> Value {
+    data.saved("claude-chat", "chat-scope", "terminals").unwrap_or(Value::Null)
+}
+
+/// In the Chat view a click on a terminal lends it to the chat: the window stays in Chat with the chat in front, the
+/// answer says it docked, and the chat hears it among its terminals and as docked in its project's tabs. Giving it
+/// back takes it out of both.
+#[test]
+fn a_terminal_picked_in_the_chat_view_docks_in_the_chat_until_it_is_given_back() {
+    let data = Data::temp();
+    let (app, mut window, terminal, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    let pane = window.read(|w, _| w.shown.terminals[0].focused);
+    let title = window.read(|w, _| w.steady_pane_title(pane).to_string());
+    press(&app, &mut window, chat, "cmd-shift-y");
+    until(&app, &mut window, "the chat never heard of its docked terminal", |_| terminals_heard(&data).as_array().is_some_and(|list| !list.is_empty()));
+    assert_eq!(window.read(|w, _| (w.view(), w.shown.active)), (View::Chat, Active::Plugin(chat)));
+    assert!(answers(&data).contains(&json!(["show", "resolve", "{\"docked\":true}"])), "{:?}", answers(&data));
+    assert_eq!(
+        terminals_heard(&data),
+        json!([{ "paneId": pane.to_string(), "title": title, "running": false, "lent": true, "tab": terminal.to_string() }])
+    );
+    until(&app, &mut window, "the chat never heard the terminal is docked", |_| heard(&data).unwrap()["list"][0]["docked"] == true);
+    assert!(window.read(|w, _| w.shown_terminal_panes().contains(&pane)), "it is on screen in the chat");
+
+    assert_eq!(undock(&mut window, chat, terminal), Ok("null".into()));
+    until(&app, &mut window, "the chat still heard of the terminal", |_| terminals_heard(&data) == json!([]));
+    until(&app, &mut window, "the chat still heard it docked", |_| heard(&data).unwrap()["list"][0].get("docked").is_none());
+    assert!(window.read(|w, _| w.shown.lent.is_empty() && !w.shown_terminal_panes().contains(&pane)));
+}
+
+/// A lent terminal is drawn once: in the chat's place for terminals while the chat is in front, in the strip's while its
+/// tab is, and by neither while another tab is.
+#[test]
+fn a_lent_terminal_is_drawn_by_the_chat_or_the_strip_never_both() {
+    let data = Data::temp();
+    let (_app, mut window, terminal, chat, board) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    show(&mut window, chat, terminal).expect("docked");
+    let pane = window.read(|w, _| w.shown.terminals[0].focused);
+    let drawn = |window: &mut TestAppWindow<Workspace>| {
+        window.update(|w, _, cx| {
+            let page = w.page_terminals_layer(cx).iter().any(|(slot, _)| *slot == crate::page::terminal_slot(pane));
+            let strip = w.tab_terminals(cx).iter().any(|(slot, _)| *slot == super::pane_card::terminal_slot(pane));
+            (page, strip)
+        })
+    };
+    assert_eq!(drawn(&mut window), (true, false), "the chat in front draws it");
+    window.update(|w, window, cx| w.show(Active::Plugin(board), window, cx));
+    assert_eq!(drawn(&mut window), (false, false), "another page in front draws it nowhere");
+    set_view(&mut window, View::Terminals);
+    window.update(|w, window, cx| w.show(Active::Terminal(terminal), window, cx));
+    assert_eq!(drawn(&mut window), (false, true), "its tab in front draws it in the strip");
+    assert!(window.read(|w, _| w.shown_terminal_panes().contains(&pane)));
+    window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
+    assert_eq!(drawn(&mut window), (true, false), "the chat in front draws it again");
+}
+
+/// Closing the terminal tab, or the chat it is lent to, ends the lend; the shell of a lent tab outlives the chat.
+#[test]
+fn closing_the_terminal_or_the_chat_ends_the_lend() {
+    let data = Data::temp();
+    let (app, mut window, terminal, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    show(&mut window, chat, terminal).expect("docked");
+    window.update(|w, window, cx| w.close_tab_of(Active::Terminal(terminal), window, cx));
+    assert!(window.read(|w, _| w.shown.lent.is_empty()));
+    until(&app, &mut window, "the chat still heard of the closed terminal", |_| terminals_heard(&data) == json!([]));
+
+    let (other, pane) = window.update(|w, window, cx| {
+        w.new_terminal(window, cx);
+        let tab = w.shown.terminals.last().unwrap();
+        let ids = (tab.id, tab.focused);
+        w.show(Active::Plugin(chat), window, cx);
+        ids
+    });
+    show(&mut window, chat, other).expect("docked");
+    window.update(|w, window, cx| {
+        let index = w.shown.plugin_tabs.iter().position(|tab| tab.id == chat).unwrap();
+        w.close_plugin_tab(index, window, cx);
+    });
+    window.read(|w, _| {
+        assert!(w.shown.lent.is_empty(), "the chat closed");
+        assert!(w.panes.contains_key(&pane) && w.shown.terminals.iter().any(|tab| tab.id == other), "the terminal goes on in its tab");
+    });
+}
+
+/// A terminal picked in a second chat moves there: the last chat to pick it has it.
+#[test]
+fn the_last_chat_to_pick_a_terminal_has_it() {
+    let data = Data::temp();
+    let (_app, mut window, terminal, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    let second = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("claude-chat", "chat", None, window, cx));
+        w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "claude-chat").last().unwrap().id
+    });
+    assert_ne!(second, chat);
+    show(&mut window, chat, terminal).expect("docked in the first");
+    assert_eq!(show(&mut window, second, terminal), Ok("{\"docked\":true}".into()));
+    let pane = window.read(|w, _| w.shown.terminals[0].focused);
+    window.read(|w, _| {
+        assert_eq!(w.lent_panes_of(second), [(terminal, pane)]);
+        assert!(w.lent_panes_of(chat).is_empty());
+    });
+    assert_eq!(undock(&mut window, chat, terminal), Ok("null".into()));
+    assert_eq!(window.read(|w, _| w.lent_panes_of(second)), [(terminal, pane)], "the first chat can't give back what it no longer has");
+}
+
+/// The lend is the project's: it is put away with the project and is there when the project is shown again.
+#[test]
+fn a_lend_lasts_through_another_project_on_screen() {
+    let dir = std::env::temp_dir().join(format!("wings-project-lend-{}", std::process::id()));
+    let (alpha, beta) = (dir.join("alpha"), dir.join("beta"));
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+    let data = Data::temp();
+    let (_app, mut window, terminal, chat, _) = open_chat(&data, Some(alpha.clone()), true);
+    in_chat_view(&mut window, chat);
+    show(&mut window, chat, terminal).expect("docked");
+    window.update(|w, window, cx| {
+        w.switch_project(beta.clone(), window, cx);
+        assert!(w.lent_panes_of(chat).is_empty(), "beta lends nothing");
+        w.switch_project(alpha.clone(), window, cx);
+    });
+    assert_eq!(window.read(|w, _| w.shown.lent.get(&terminal).copied()), Some(chat));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A chat page that draws each terminal Wings tells it of, as Claude chat's does.
+fn drawing_page() -> String {
+    fake::script("chat", || {
+        |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Deliver("terminals", _, text) = hear {
+                let nodes: Vec<Value> = said(text)
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(at, pane)| json!({ "id": at + 1, "type": "Terminal", "props": { "pane": pane["paneId"], "height": 200 }, "children": [] }))
+                    .collect();
+                cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": nodes }));
+            }
+        }
+    })
+}
+
+/// Close Pane in a chat never ends the shell of a terminal lent to it, even with the keys in it.
+#[test]
+fn close_pane_never_takes_a_lent_terminal() {
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("drawn", json!({ "permissions": { "projectTabs": true }, "contributes": { "ui": ["terminals"], "views": views } }), &idle("main"), &[("chat", &drawing_page())], "drawn-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let (terminal, chat) = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("drawn", "chat", None, window, cx));
+        (w.shown.terminals[0].id, w.shown.plugin_tabs.last().unwrap().id)
+    });
+    in_chat_view(&mut window, chat);
+    let (reply, answer) = Reply::channel();
+    window.update(|w, window, cx| {
+        let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).unwrap();
+        w.show_project_tab("drawn", frame, terminal as u64, reply, window, cx)
+    });
+    assert_eq!(answer.wait(std::time::Duration::from_secs(5)).unwrap(), Ok("{\"docked\":true}".into()));
+    let pane = window.read(|w, _| w.shown.terminals[0].focused);
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    use gpui::Focusable as _;
+    window.update(|w, window, cx| w.terminal(pane).unwrap().focus_handle(cx).focus(window, cx));
+    window.draw();
+    window.update(|w, window, cx| {
+        assert!(w.terminal(pane).unwrap().focus_handle(cx).contains_focused(window, cx), "the lent terminal has the keys");
+        assert_eq!(w.focused_page_terminal(window, cx), None);
+    });
 }

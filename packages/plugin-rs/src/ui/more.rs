@@ -108,7 +108,8 @@ pub fn hover_card(trigger: Node, card: Node, width: u32) -> Node {
 /// A button that opens `items` (buttons, each named by its text) in a menu under it. `end` lines the menu up with the
 /// button's right edge. A press on an item closes it. An item with an `icon` child draws it before its text (a Wings after
 /// 0.2.183; an older one draws the text alone). An item's `.prop("description", ...)` is a dim second line under its text
-/// (needs Wings 0.2.197; an older one leaves it out).
+/// (needs Wings 0.2.197; an older one leaves it out). `.prop("trigger", "chip")` draws the button raised with a border, lit
+/// while the menu is open, like a chat's title (a Wings after 0.2.197).
 pub fn menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool) -> Node {
     let menu = Node::new("Menu").child(trigger).children(items);
     if end { menu.prop("align", "end") } else { menu }

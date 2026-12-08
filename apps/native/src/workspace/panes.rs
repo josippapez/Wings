@@ -525,6 +525,10 @@ impl Workspace {
         } else {
             self.close_tab(index, window, cx);
         }
+        // A chat in front with this tab lent to it draws the pane taking its place.
+        if !self.shown.lent.is_empty() {
+            self.sync_pane_visibility(cx);
+        }
         // What's left on its older server may now be able to move.
         #[cfg(unix)]
         if older {

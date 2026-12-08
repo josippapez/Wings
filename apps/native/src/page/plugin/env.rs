@@ -527,6 +527,11 @@ pub trait Env: Send + Sync + 'static {
     fn show_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
         reply.err("Switching tabs isn't available".into());
     }
+    /// Gives back the terminal tab `tab` that `showProjectTab` docked in the tab of the page `frame` of `plugin`
+    /// (`undockProjectTab`); one docked elsewhere, or not at all, stays as it is.
+    fn undock_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
+        reply.err("Undocking tabs isn't available".into());
+    }
     /// Opens Wings' palette with `query` in its field (`openPalette`).
     fn open_palette(&self, _query: String, reply: crate::page::runtime::Reply) {
         reply.err("The palette isn't available".into());

@@ -287,6 +287,7 @@ impl Shared {
             "showTab" => show_tab(&access, &params, tab, reply.clone()),
             "placeTab" => place_tab(&access, &params, tab, reply.clone()),
             "showProjectTab" => show_project_tab(&access, &params, tab, reply.clone()),
+            "undockProjectTab" => undock_project_tab(&access, &params, tab, reply.clone()),
             "openPalette" => open_palette(&access, &params, reply.clone()),
             _ => open_history(&access, &params, tab, reply.clone()),
         };
@@ -1198,6 +1199,21 @@ fn show_project_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Re
         _ => return Err("showProjectTab tab is a tab id from projectTabs".into()),
     };
     access.env.show_project_tab(&access.plugin.manifest.id, frame, shown, reply);
+    Ok(())
+}
+
+/// `undockProjectTab`: the terminal tab `tab`, docked in this page by `showProjectTab` from the Chat view, goes back to its
+/// own place.
+fn undock_project_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
+    if !may_see_project_tabs(&access.plugin) {
+        return Err(format!("{} may not undock tabs: it doesn't declare projectTabs", access.plugin.manifest.id));
+    }
+    let frame = tab.ok_or("undockProjectTab works only from a page shown as a tab")?;
+    let shown = match params.get("tab") {
+        Some(Value::String(shown)) => shown.parse::<u64>().map_err(|_| "undockProjectTab tab is a tab id from projectTabs".to_owned())?,
+        _ => return Err("undockProjectTab tab is a tab id from projectTabs".into()),
+    };
+    access.env.undock_project_tab(&access.plugin.manifest.id, frame, shown, reply);
     Ok(())
 }
 

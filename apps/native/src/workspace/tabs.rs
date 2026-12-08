@@ -83,6 +83,9 @@ impl Workspace {
         for pane in tab.layout.panes() {
             self.panes.remove(&pane);
         }
+        if self.shown.lent.remove(&tab.id).is_some() {
+            self.sync_page_terminals(cx);
+        }
         self.after_closing(Active::Terminal(tab.id), index, window, cx);
     }
 
@@ -202,6 +205,13 @@ impl Workspace {
     /// Paints the active tab's panes, unless a sidebar terminal fills the pane area over them, as the desktop's
     /// `invisible` tab under the terminal page. Hidden terminals keep parsing output and keep their size.
     pub(super) fn sync_pane_visibility(&mut self, cx: &mut Context<Self>) {
+        // A lent tab's page draws the pane filling the tab or its focused one, which a split, a zoom or a close changes.
+        if !self.shown.lent.is_empty() {
+            let terminals: Vec<usize> = self.shown.terminals.iter().map(|tab| tab.id).collect();
+            let pages: Vec<usize> = self.shown.plugin_tabs.iter().map(|tab| tab.id).collect();
+            self.shown.lent.retain(|terminal, page| terminals.contains(terminal) && pages.contains(page));
+            self.sync_page_terminals(cx);
+        }
         let shown = self.shown_terminal_panes();
         for (id, pane) in &self.panes {
             if let Ok(view) = &pane.view {

@@ -42,6 +42,8 @@ pub(super) enum Seen {
     PlaceTab(String, u64, Option<u64>, String),
     /// A tab of the project was asked to show by the page of this plugin and frame: its id.
     ShowProjectTab(String, u64, u64),
+    /// A docked terminal tab was asked to go back by the page of this plugin and frame: its id.
+    UndockProjectTab(String, u64, u64),
     /// The palette was asked to open with this query.
     OpenPalette(String),
     FocusPane(String),
@@ -222,6 +224,10 @@ impl Env for FakeEnv {
     }
     fn show_project_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
         self.record(Seen::ShowProjectTab(plugin.into(), frame, tab));
+        reply.ok("null".into());
+    }
+    fn undock_project_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
+        self.record(Seen::UndockProjectTab(plugin.into(), frame, tab));
         reply.ok("null".into());
     }
     fn open_palette(&self, query: String, reply: crate::page::runtime::Reply) {

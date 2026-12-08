@@ -1011,7 +1011,7 @@ impl PageView {
             .clone()
             .unwrap_or_else(|| plain_text(&trigger.children));
         let spot = ui::spot(|| format!("page-menu:{name}"));
-        let trigger = menu_trigger(trigger, self.menu == Some(id));
+        let trigger = menu_trigger(trigger, self.menu == Some(id), menu.chip);
         let search = menu.search.clone();
         let trigger = self
             .button_element(&trigger, 0.0, cx)
@@ -1020,6 +1020,11 @@ impl PageView {
             })
             // A title that opens a menu gives up room, its text cut short.
             .when(menu.shrink, |button| button.flex_shrink(1.0).min_w_0().max_w_full().overflow_hidden())
+            .when(menu.chip && self.menu == Some(id), |mut button| {
+                let lit = crate::ui::material::pressed(button.style().clone());
+                *button.style() = lit;
+                button
+            })
             .aria_expanded(self.menu == Some(id))
             .capture_any_mouse_down(cx.listener(move |view, _, _, _| {
                 view.pressed_open = view.menu == Some(id);
@@ -1238,12 +1243,19 @@ fn line_tab(
 
 /// A menu's button as it is drawn: while its menu is open it keeps its tooltip to itself, which the Browser's "More"
 /// showed over the menu's item.
-fn menu_trigger(trigger: &tree::Button, open: bool) -> std::borrow::Cow<'_, tree::Button> {
-    if open && trigger.title.is_some() {
-        std::borrow::Cow::Owned(tree::Button { title: None, ..trigger.clone() })
-    } else {
-        std::borrow::Cow::Borrowed(trigger)
+fn menu_trigger(trigger: &tree::Button, open: bool, chip: bool) -> std::borrow::Cow<'_, tree::Button> {
+    if !chip && !(open && trigger.title.is_some()) {
+        return std::borrow::Cow::Borrowed(trigger);
     }
+    let mut owned = trigger.clone();
+    if open {
+        owned.title = None;
+    }
+    // A chip trigger is the raised outline button, whatever variant the page gave it.
+    if chip {
+        owned.variant = tree::Variant::Outline;
+    }
+    std::borrow::Cow::Owned(owned)
 }
 
 #[cfg(test)]
@@ -1255,9 +1267,24 @@ mod menu_trigger_tests {
         let json = r##"{ "id": 0, "type": "#root", "children": [{ "id": 4, "type": "Button", "props": { "label": "More", "title": "More" }, "children": [] }] }"##;
         let tree = tree::Tree::parse(json).unwrap();
         let Some(Node::Button(button)) = tree.children.first() else { panic!("a button") };
-        assert_eq!(menu_trigger(&button, false).title.as_deref(), Some("More"));
-        assert_eq!(menu_trigger(&button, true).title, None);
-        assert_eq!(menu_trigger(&button, true).label.as_deref(), Some("More"), "it keeps its name");
+        assert_eq!(menu_trigger(&button, false, false).title.as_deref(), Some("More"));
+        assert_eq!(menu_trigger(&button, true, false).title, None);
+        assert_eq!(menu_trigger(&button, true, false).label.as_deref(), Some("More"), "it keeps its name");
+    }
+
+    #[test]
+    fn a_chip_menu_s_button_is_drawn_raised() {
+        let json = r##"{ "id": 0, "type": "#root", "children": [{ "id": 3, "type": "Menu", "props": { "trigger": "chip" }, "children": [
+            { "id": 4, "type": "Button", "props": { "label": "Tabs", "variant": "ghost" }, "children": [] }
+        ] }, { "id": 5, "type": "Menu", "props": {}, "children": [
+            { "id": 6, "type": "Button", "props": { "label": "More", "variant": "ghost" }, "children": [] }
+        ] }] }"##;
+        let tree = tree::Tree::parse(json).unwrap();
+        let [Node::Menu(chip), Node::Menu(plain)] = tree.children.as_slice() else { panic!("two menus") };
+        assert!(chip.chip && !plain.chip);
+        let Some(Node::Button(button)) = chip.trigger.first() else { panic!("a trigger") };
+        assert_eq!(menu_trigger(button, false, true).variant, tree::Variant::Outline);
+        assert_eq!(menu_trigger(button, false, false).variant, tree::Variant::Ghost);
     }
 }
 

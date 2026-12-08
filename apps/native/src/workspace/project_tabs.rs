@@ -1,6 +1,6 @@
 //! One project's tabs, in one place: what the shown project holds and what a parked one keeps.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use gpui::Entity;
 
@@ -18,6 +18,8 @@ pub(in crate::workspace) struct ProjectTabs {
     pub(in crate::workspace) active: Active,
     pub(in crate::workspace) chat_tab: Option<Active>,
     pub(in crate::workspace) terminals_tab: Option<Active>,
+    /// The terminal tabs a page picked from the Chat view, each lent to that plugin tab, which draws it in its page.
+    pub(in crate::workspace) lent: HashMap<usize, usize>,
 }
 
 impl ProjectTabs {
@@ -66,6 +68,7 @@ impl ProjectTabs {
             active: self.active,
             chat_tab: self.chat_tab.take(),
             terminals_tab: self.terminals_tab.take(),
+            lent: std::mem::take(&mut self.lent),
         }
     }
 }

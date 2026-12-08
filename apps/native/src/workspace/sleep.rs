@@ -109,8 +109,8 @@ impl Workspace {
                 .find(|tab| tab.id == id)
                 .map(|tab| self.shown_panes(tab))
                 .unwrap_or_default(),
-            // A chat's page shows the terminals its agent opened.
-            Active::Plugin(id) => self.page_terminals_of(id),
+            // A chat's page shows the terminals its agent opened and the terminal tabs lent to it.
+            Active::Plugin(id) => self.page_panes_of(id),
             Active::Project | Active::Issues => Vec::new(),
         }
     }

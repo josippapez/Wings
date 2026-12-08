@@ -1036,6 +1036,31 @@ impl Workspace {
         panes
     }
 
+    /// The terminal tabs of the project on screen lent to the plugin tab `tab`, each with the pane it draws: the one
+    /// filling the tab, else its focused one. Oldest tab first.
+    pub(super) fn lent_panes_of(&self, tab: usize) -> Vec<(usize, usize)> {
+        if !self.shown.plugin_tabs.iter().any(|page| page.id == tab) {
+            return Vec::new();
+        }
+        let mut lent: Vec<(usize, usize)> = self
+            .shown
+            .terminals
+            .iter()
+            .filter(|terminal| self.shown.lent.get(&terminal.id) == Some(&tab))
+            .map(|terminal| (terminal.id, terminal.zoomed.unwrap_or(terminal.focused)))
+            .filter(|(_, pane)| self.panes.contains_key(pane))
+            .collect();
+        lent.sort_unstable();
+        lent
+    }
+
+    /// The terminals the page of the plugin tab `tab` draws: its agent's, then the tabs lent to it.
+    pub(super) fn page_panes_of(&self, tab: usize) -> Vec<usize> {
+        let mut panes = self.page_terminals_of(tab);
+        panes.extend(self.lent_panes_of(tab).into_iter().map(|(_, pane)| pane));
+        panes
+    }
+
     pub(super) fn is_page_terminal(&self, pane: usize) -> bool {
         self.agent_terminals.pages.contains_key(&pane)
     }
@@ -1056,15 +1081,27 @@ impl Workspace {
     /// chat's session sidebar shows the terminals of the chat in front, where the chat's page no longer does.
     pub(super) fn sync_page_terminals(&self, cx: &mut Context<Self>) {
         let listed = |tab: usize| {
-            let panes = self.page_terminals_of(tab);
-            let list: Vec<serde_json::Value> = panes
+            let running = |pane: &usize| self.pane_info.get(pane).is_some_and(|info| info.busy);
+            let opened = self.page_terminals_of(tab);
+            let mut list: Vec<serde_json::Value> = opened
                 .iter()
                 .map(|pane| {
-                    let running = self.pane_info.get(pane).is_some_and(|info| info.busy);
                     let title = self.agent_terminals.pages.get(pane).map_or("", |at| at.title.as_str());
-                    serde_json::json!({ "paneId": pane.to_string(), "title": title, "running": running })
+                    serde_json::json!({ "paneId": pane.to_string(), "title": title, "running": running(pane) })
                 })
                 .collect();
+            let lent = self.lent_panes_of(tab);
+            list.extend(lent.iter().map(|(terminal, pane)| {
+                let focused = self.shown.terminals.iter().find(|shown| shown.id == *terminal).map_or(*pane, |shown| shown.focused);
+                serde_json::json!({
+                    "paneId": pane.to_string(),
+                    "title": self.steady_pane_title(focused).to_string(),
+                    "running": running(pane),
+                    "lent": true,
+                    "tab": terminal.to_string(),
+                })
+            }));
+            let panes = opened.into_iter().chain(lent.into_iter().map(|(_, pane)| pane)).collect();
             (panes, serde_json::Value::Array(list).to_string())
         };
         for tab in &self.shown.plugin_tabs {
@@ -1150,6 +1187,11 @@ impl Workspace {
         for pane in self.page_terminals_of(tab) {
             self.release_page_terminal(pane, cx);
         }
+        // The terminal tabs lent to it go back to their own place.
+        self.shown.lent.retain(|_, page| *page != tab);
+        for parked in self.parked.values_mut() {
+            parked.tabs.lent.retain(|_, page| *page != tab);
+        }
     }
 
     /// The page terminal of the plugin tab on screen that has the keyboard, which Close Pane closes before the tab.
@@ -1174,6 +1216,20 @@ impl Workspace {
             return Vec::new();
         }
         let workspace = cx.weak_entity();
+        // A tab lent to the page is drawn bare: a card's buttons would end the shell or pull it out of its tab.
+        let lent = self.lent_panes_of(tab).into_iter().filter_map(|(_, pane)| {
+            let view = self.terminal(pane)?;
+            view.read(cx).round_bottom(0.0, 0.0);
+            let terminal = div()
+                .id(("lent-terminal", pane))
+                .size_full()
+                .role(Role::Group)
+                .aria_label(self.pane_title(pane, cx))
+                .child(view.cached(StyleRefinement::default().size_full()))
+                .into_any_element();
+            Some((crate::page::terminal_slot(pane), terminal))
+        });
+        let lent: Vec<_> = lent.collect();
         self.page_terminals_of(tab)
             .into_iter()
             .filter_map(|pane| {
@@ -1196,6 +1252,7 @@ impl Workspace {
                 );
                 Some((crate::page::terminal_slot(pane), card))
             })
+            .chain(lent)
             .collect()
     }
 

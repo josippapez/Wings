@@ -302,7 +302,9 @@ pub fn on_panes(listener: impl Fn(&[Value]) + 'static) {
 
 /// The terminals the agent of this tab's page opened with Wings' `open_pane`, each `{ paneId, title, running }`, now and
 /// on every change, for a page whose plugin declares `terminals` in `contributes.ui`. A `Terminal` node with a `pane`
-/// from it draws that terminal live. Needs Wings 0.2.40.
+/// from it draws that terminal live. Needs Wings 0.2.40. After them come the terminal tabs docked in this page
+/// (`show_project_tab` from the Chat view), each with `lent: true` and `tab` its tab's id, drawn bare: no card, and
+/// `undock_project_tab` gives one back (a Wings after 0.2.197).
 pub fn on_terminals(listener: impl Fn(&[Value]) + 'static) {
     on("terminals", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }
@@ -491,20 +493,30 @@ pub fn show_opener() -> Pending<Result<Value, String>> {
 }
 
 /// The tabs of the project that holds this tab's page, in the tab strip's order, now and on every change, for a page whose
-/// plugin declares `permissions.projectTabs`. Each is `{ tab, kind, plugin?, view?, title, icon?, state, running, current }`:
+/// plugin declares `permissions.projectTabs`. Each is `{ tab, kind, plugin?, view?, title, icon?, state, running, current, docked? }`:
 /// `tab` the tab's id as a string, `kind` `"chat"` (a Claude chat), `"terminal"` or `"page"` (another plugin page, with its
 /// `plugin`, `view` and `icon`), `state` its agent's `"working"`, `"blocked"`, `"done"` or `"idle"` or null, `running` the
-/// programs its terminals run (like `node`), and `current` true for this page's own tab. Only the project on screen is
-/// heard; the list comes again when you come back to it. Needs Wings 0.2.197.
+/// programs its terminals run (like `node`), `current` true for this page's own tab, and `docked` true on a terminal docked
+/// in this page (a Wings after 0.2.197). Only the project on screen is heard; the list comes again when you come back to it.
+/// Needs Wings 0.2.197.
 pub fn on_project_tabs(listener: impl Fn(&[Value]) + 'static) {
     on("projectTabs", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }
 
-/// `wings.showProjectTab`: brings the tab `tab`, an id from `on_project_tabs`, to the front. A terminal shown from the Chat
-/// view switches the window to the Terminals view. Only right after a click or key in the page, from a page shown as a tab
-/// whose plugin declares `permissions.projectTabs`; a tab of another project is refused. Needs Wings 0.2.197.
+/// `wings.showProjectTab`: brings the tab `tab`, an id from `on_project_tabs`, to the front. In the Chat view a terminal
+/// docks in this page instead, for a plugin that declares `terminals`: the window stays in Chat, the answer is
+/// `{"docked":true}`, and `on_terminals` lists it (a Wings after 0.2.197; 0.2.197 switches to the Terminals view). Only
+/// right after a click or key in the page, from a page shown as a tab whose plugin declares `permissions.projectTabs`; a
+/// tab of another project is refused. Needs Wings 0.2.197.
 pub fn show_project_tab(tab: &str) -> Pending<Result<Value, String>> {
     call("showProjectTab", json!({ "tab": tab }))
+}
+
+/// `wings.undockProjectTab`: the terminal tab `tab`, docked in this page by `show_project_tab`, leaves it and goes on in its
+/// tab. One docked in another page stays there. Only right after a click or key in the page, as `show_project_tab`. Needs
+/// a Wings after 0.2.197.
+pub fn undock_project_tab(tab: &str) -> Pending<Result<Value, String>> {
+    call("undockProjectTab", json!({ "tab": tab }))
 }
 
 /// `wings.openPalette`: opens Wings' palette (Cmd-K), with `query` typed in its field when given. Only right after a click
@@ -1585,12 +1597,14 @@ mod tests {
         assert_eq!(*heard.borrow(), [1]);
         let calls = record(&[]);
         drop(show_project_tab("2"));
+        drop(undock_project_tab("2"));
         drop(open_palette(Some("build")));
         drop(open_palette(None));
         assert_eq!(
             *calls.borrow(),
             [
                 ("showProjectTab".to_owned(), json!({ "tab": "2" })),
+                ("undockProjectTab".to_owned(), json!({ "tab": "2" })),
                 ("openPalette".to_owned(), json!({ "query": "build" })),
                 ("openPalette".to_owned(), json!({ "query": null })),
             ]

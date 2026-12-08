@@ -1,6 +1,7 @@
 //! What a plugin's tab page may see of its project's tabs and do with them, when its plugin declares `projectTabs`: it hears
 //! the project's tabs (`projectTabs`) and brings one to the front (`showProjectTab`). Only pages of the project on screen hear
-//! them; a project shown again tells its pages what changed while it was away.
+//! them; a project shown again tells its pages what changed while it was away. In the Chat view a terminal picked is lent
+//! to the page instead, which draws it, until it gives it back (`undockProjectTab`).
 
 use std::hash::{Hash, Hasher};
 
@@ -10,7 +11,10 @@ use wings_plugins::permissions::may_see_project_tabs;
 
 use crate::agents::AgentState;
 
-use super::{Active, Workspace, views::CHAT};
+use super::{
+    Active, NotifyWorkspace, Workspace,
+    views::{CHAT, View},
+};
 
 /// A tab as a page hears of it.
 #[derive(Hash, Serialize)]
@@ -47,8 +51,10 @@ impl Workspace {
             return;
         }
         let tabs = self.project_tab_list();
+        let mut lent: Vec<(usize, usize)> = self.shown.lent.iter().map(|(terminal, page)| (*terminal, *page)).collect();
+        lent.sort_unstable();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&pages, &tabs).hash(&mut hasher);
+        (&pages, &tabs, &lent).hash(&mut hasher);
         let signature = Some(hasher.finish());
         if signature == self.plugin_ui.project_tabs_signature {
             return;
@@ -61,6 +67,9 @@ impl Workspace {
                 .map(|tab| {
                     let mut entry = serde_json::to_value(tab).unwrap_or_default();
                     entry["current"] = (tab.tab == current).into();
+                    if tab.kind == "terminal" && lent.iter().any(|(terminal, at)| *at == page && terminal.to_string() == tab.tab) {
+                        entry["docked"] = true.into();
+                    }
                     entry
                 })
                 .collect();
@@ -109,8 +118,9 @@ impl Workspace {
         terminals.chain(pages).collect()
     }
 
-    /// `showProjectTab` from the page `frame` of `plugin`: the tab `tab` of the same project comes to the front. A terminal
-    /// shown from the Chat view switches to the Terminals view, as showing one always does.
+    /// `showProjectTab` from the page `frame` of `plugin`: the tab `tab` of the same project comes to the front. In the
+    /// Chat view a terminal is lent to the page instead, which draws it where its terminals go, and the reply says so
+    /// (`{"docked":true}`); the window stays in Chat. The last page it was lent to has it.
     pub(super) fn show_project_tab(
         &mut self,
         plugin: &str,
@@ -120,9 +130,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.shown.plugin_tabs.iter().any(|shown| shown.plugin == plugin && shown.state.frame() == Some(frame)) {
+        let Some(page) = self.page_tab_of(plugin, frame) else {
             return reply.err("This page isn't a tab of the project on screen".into());
-        }
+        };
         let found = self
             .shown
             .terminals
@@ -133,7 +143,47 @@ impl Workspace {
         let Some(active) = found else {
             return reply.err(format!("Tab {tab} isn't a tab of this page's project"));
         };
+        if let Active::Terminal(terminal) = active
+            && self.view() == View::Chat
+            && self.shows_terminals(page)
+        {
+            self.shown.lent.insert(terminal, page);
+            self.sync_pane_visibility(cx);
+            cx.notify_workspace();
+            return reply.ok(r#"{"docked":true}"#.into());
+        }
         self.show(active, window, cx);
         reply.ok("null".into());
+    }
+
+    /// `undockProjectTab` from the page `frame` of `plugin`: the terminal tab `tab`, when it is lent to that page, is
+    /// no longer drawn there. One lent to another page, or not at all, stays as it is.
+    pub(super) fn undock_project_tab(
+        &mut self,
+        plugin: &str,
+        frame: u64,
+        tab: u64,
+        reply: crate::page::runtime::Reply,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page_tab_of(plugin, frame) else {
+            return reply.err("This page isn't a tab of the project on screen".into());
+        };
+        if self.shown.lent.get(&(tab as usize)) == Some(&page) {
+            self.shown.lent.remove(&(tab as usize));
+            self.sync_page_terminals(cx);
+            self.sync_pane_visibility(cx);
+            cx.notify_workspace();
+        }
+        reply.ok("null".into());
+    }
+
+    /// The plugin tab of the project on screen whose page is the frame `frame` of `plugin`.
+    fn page_tab_of(&self, plugin: &str, frame: u64) -> Option<usize> {
+        self.shown
+            .plugin_tabs
+            .iter()
+            .find(|shown| shown.plugin == plugin && shown.state.frame() == Some(frame))
+            .map(|shown| shown.id)
     }
 }

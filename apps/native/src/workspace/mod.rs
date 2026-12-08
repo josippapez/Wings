@@ -456,6 +456,7 @@ impl Workspace {
                 active: Active::Issues,
                 chat_tab: None,
                 terminals_tab: None,
+                lent: Default::default(),
             },
             plugins: Vec::new(),
             plugin_env,

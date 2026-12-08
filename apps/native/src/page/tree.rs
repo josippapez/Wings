@@ -1683,6 +1683,9 @@ pub struct Menu {
     /// `shrink: true`: the menu's button gives up room when its row has too little, cutting its text short, as a title
     /// that opens a menu does.
     pub shrink: bool,
+    /// `trigger: "chip"`: the menu's button is drawn raised with a border, as a quiet select's, and stays lit while the
+    /// menu is open, like a chat's title.
+    pub chip: bool,
 }
 
 /// A `Menu`'s search field. What is typed stays in the app until an item is picked, whose click then carries it as
@@ -2952,6 +2955,7 @@ impl Walk {
                     end: str_prop(&props, "align") == Some("end"),
                     search,
                     shrink: on("shrink"),
+                    chip: str_prop(&props, "trigger") == Some("chip"),
                 })
             }
             _ => return Ok(None),
