@@ -201,6 +201,8 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
             .child(Node::new("Slot").prop("name", "start").child(docked))
             .child(Node::new("Slot").prop("name", "end").children(beside))
     };
+    // The rail of the project's tabs, when it is on, down the left of everything under the header.
+    let docked = crate::tabs_rail_view::beside(c, docked);
     let main = vec![crate::ring::floating(c, head_steps(c, docked))];
     // No page toolbar: the tab and the project's header over it already name the place, so the card starts with a
     // header as a terminal pane's does. The dialogs, which the app draws over the whole page, and the past

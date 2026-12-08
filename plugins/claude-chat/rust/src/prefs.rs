@@ -266,6 +266,12 @@ pub fn usage_in_ring() -> Setting<bool> {
     Setting::boolean("usage-in-ring", false)
 }
 
+/// The chat shows a thin rail down its left edge with a button for each tab of its project, to switch to one, and a + for
+/// a new chat or terminal. Off by default. Not `side_rail`, which is the session panel on the right collapsed to a pill.
+pub fn tabs_rail() -> Setting<bool> {
+    Setting::boolean("tabs-rail", false)
+}
+
 /// The background a stored value stands for: one of the list, else, for a value saved before the shaders, the look that
 /// replaced it (any pixel pattern is `gradient:dither`, any old gradient `gradient:ember`), else none.
 fn background_of(stored: &Value) -> Option<String> {

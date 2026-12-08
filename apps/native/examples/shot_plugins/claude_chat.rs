@@ -1694,6 +1694,10 @@ esac"##,
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "changed"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
+        // The rail of the project's tabs down the chat's left (Settings' "Project tabs rail" on): this chat, a chat that waits on
+        // you, a terminal running node and a Browser page, with the Tasks pane open; and a tab too narrow for it, which leaves it out.
+        ("tabs-rail-on", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
+        ("tabs-rail-narrow", panes_session.clone(), None, None, "Review"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
         ("tool-rows", tool_rows.clone(), None, Some("row:Ran 7 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
@@ -2154,6 +2158,7 @@ esac"##,
     let rail_default = host_over("fixture-storage-claude-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
     let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
+    let tabs_rail_host = host_over("fixture-storage-claude-chat-tabs-rail", &[("tabs-rail", json!(true))]);
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
@@ -2217,6 +2222,7 @@ esac"##,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
+            "tabs-rail-on" | "tabs-rail-narrow" => &tabs_rail_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -2431,6 +2437,9 @@ esac"##,
             // Changes opens as wide as the page allows; its button narrows it. It is there only where the pane and the
             // conversation both fit, so 640 has none to press.
             &[1280.0, 1000.0]
+        } else if name == "tabs-rail-narrow" {
+            // Under 564 points the rail is left out, so the chat keeps its column.
+            &[640.0, 540.0]
         } else if name == "pane-drag" {
             &[1600.0]
         } else if name == "live-drag" {
@@ -2539,6 +2548,17 @@ esac"##,
                     }
                     kept_hosts.push(browser_host);
                 }
+            }
+            if name.starts_with("tabs-rail") {
+                // What the workspace tells a page that may see its project's tabs.
+                let listed = json!([
+                    { "tab": "1", "kind": "chat", "title": "Round the discount", "state": "working", "running": [], "current": true },
+                    { "tab": "2", "kind": "chat", "title": "Fix the cart count", "state": "blocked", "running": [], "current": false },
+                    { "tab": "3", "kind": "chat", "title": "Order history page", "state": "idle", "running": [], "current": false },
+                    { "tab": "4", "kind": "terminal", "title": "pnpm dev", "state": null, "running": ["node"], "current": false },
+                    { "tab": "5", "kind": "page", "plugin": "browser", "view": "web", "title": "Browser", "icon": "globe", "state": null, "running": [], "current": false },
+                ]);
+                handle.update(&mut cx, |view, _, _| view.set_project_tabs(listed.to_string())).unwrap();
             }
             if let Some(terminal) = shot_terminal {
                 // What the workspace does over the page: it hands the tab the terminal its agent opened, and draws it there,

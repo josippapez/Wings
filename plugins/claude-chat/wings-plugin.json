@@ -15,6 +15,7 @@
     "webView": true,
     "browserExtensions": true,
     "worktrees": true,
+    "projectTabs": true,
     "callTools": ["changes changed_files", "pr-tracker pull_request", "pr-tracker failing_checks", "pr-tracker review_comments", "tasks get", "tasks list"],
     "events": ["changes review-comment"],
     "exec": [
