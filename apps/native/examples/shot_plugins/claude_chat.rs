@@ -3099,7 +3099,7 @@ esac"##,
     }
     // The page in Wings Settings, with a mode, Detailed and Large text picked.
     if only.as_deref().is_none_or(|only| only == "settings") {
-        let settings = host_over("fixture-storage-claude-chat-settings", &[("default-mode", json!("auto")), ("code-mode", json!(true)), ("detailed-output", json!(true)), ("open-command", json!(false)), ("open-thought", json!(false)), ("open-summary", json!(false)), ("fold-reports", json!(true)), ("text-size", json!("large")), ("diff-split", json!(true)), ("stop-near-limit", json!(true)), ("pause-at", json!("80")), ("stop-at", json!("95")), ("account-at", json!({ "work": { "pause": "off", "stop": "90" } })), ("session-panel", json!("sidebar")), ("claude-ai-signed-in", json!({ "default": true }))]);
+        let settings = host_over("fixture-storage-claude-chat-settings", &[("default-mode", json!("auto")), ("detailed-output", json!(true)), ("open-command", json!(false)), ("open-thought", json!(false)), ("open-summary", json!(false)), ("fold-reports", json!(true)), ("text-size", json!("large")), ("diff-split", json!(true)), ("stop-near-limit", json!(true)), ("pause-at", json!("80")), ("stop-at", json!("95")), ("account-at", json!({ "work": { "pause": "off", "stop": "90" } })), ("session-panel", json!("sidebar")), ("claude-ai-signed-in", json!({ "default": true }))]);
         let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/settings.wasm");
         let page = page.canonicalize().expect("the claude-chat settings page is built, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();

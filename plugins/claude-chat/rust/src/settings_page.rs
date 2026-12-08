@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 
 use serde_json::Value;
-use wings_plugin::{host::AccountChoice, task::spawn, ui::{Entry, Node, badge, card, checkbox, chips as choose, entry, muted, row, rows_card, section, select, setting, setting_field, setting_toggle, stack, text, SETTING_COLUMN}};
+use wings_plugin::{host::AccountChoice, task::spawn, ui::{Entry, Node, card, chips as choose, entry, muted, row, rows_card, section, select, setting, setting_field, setting_toggle, stack, text, SETTING_COLUMN}};
 
 use crate::{
     claude_version,
@@ -237,24 +237,11 @@ fn new_chats() -> Node {
                 )
                 .key("checklist"),
                 preview(settings_preview::checklist(prefs::checklist().get())),
-            ]), code_mode()]
+            ])]
             .into_iter()
             .chain(PROJECTS.with(|projects| per_project(&projects.borrow())))
             .collect::<Vec<_>>(),
         )
-}
-
-/// Claude Code's Code Mode for new chats: a switch as `setting_toggle` draws it, with its name marked experimental.
-fn code_mode() -> Node {
-    const NAME: &str = "Code Mode";
-    let on = prefs::code_mode().get();
-    entry(Entry {
-        lead: None,
-        title: row().prop("gap", "s").prop("align", "center").child(text(NAME).prop("weight", "medium")).child(badge("Experimental", Some("warn"))),
-        detail: Some(muted("Claude writes JavaScript that makes several tool calls in one step and reads only what it returns. Claude Code may change or drop it in any release. Turned off, a session started in it usually goes on with the ordinary tools. Applies to chats you start or open again.").prop("size", "small")),
-        trailing: Some(checkbox("", on, |on| drop(prefs::code_mode().set(on))).prop("switch", true).aria_label(NAME)),
-    })
-    .key("code-mode")
 }
 
 /// How much of a turn a chat shows, and which folds start open.
@@ -641,14 +628,10 @@ mod tests {
             count(row, "Checkbox", &mut ticks);
             count(row, "Card", &mut examples);
             ticks_seen += ticks;
-            // Code Mode changes how Claude calls its tools, not what the chat shows: there is nothing to show.
-            if row.to_string().contains("\"Code Mode\"") {
-                continue;
-            }
             assert!(examples >= ticks, "a tick without its example: {row}");
         }
-        // The fold kinds, subagent reports, continue, pause, stop, Remote Control, the checklist and Code Mode.
-        assert_eq!(ticks_seen, KINDS.len() + 7);
+        // The fold kinds, subagent reports, continue, pause, stop, Remote Control and the checklist.
+        assert_eq!(ticks_seen, KINDS.len() + 6);
         // Remote Control's example shows the lit (secondary) icon button only when it starts on.
         let json = |on| wings_plugin::ui::tree_json(settings_preview::remote(on)).to_string();
         assert!(json(true).contains("\"secondary\"") && !json(false).contains("\"secondary\""));
@@ -681,7 +664,7 @@ mod tests {
         let page = wings_plugin::ui::tree_json(stack().children(view()));
         let mut boxes = Vec::new();
         walk(&page, &mut boxes, "Checkbox");
-        assert_eq!(boxes.len(), KINDS.len() + 7);
+        assert_eq!(boxes.len(), KINDS.len() + 6);
         assert!(boxes.iter().all(|b| b["props"]["switch"] == true), "every boolean is a switch");
         let mut columns = Vec::new();
         walk(&page, &mut columns, "Stack");

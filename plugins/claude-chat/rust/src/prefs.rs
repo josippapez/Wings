@@ -193,12 +193,6 @@ pub fn checklist() -> Setting<bool> {
     Setting::boolean("checklist", true)
 }
 
-/// Chats start in Claude Code's Code Mode (experimental), where Claude writes JavaScript that makes several tool calls in one
-/// step.
-pub fn code_mode() -> Setting<bool> {
-    Setting::boolean("code-mode", false)
-}
-
 pub const REMOTE_ON_START: &str = "remote-on-start";
 
 pub fn remote_on_start() -> Setting<bool> {

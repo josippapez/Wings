@@ -633,7 +633,6 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     // A session that starts again keeps the agent it was started as.
     args.extend(fork::agent_flag(agent.as_deref()));
     args.extend(grant.flag());
-    args.extend(code_mode_flag(prefs::code_mode().get()));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     // Under the account the session's transcript is in, which a plain `claude --resume` would not find if it isn't the
     // default one; a new chat gets the account you picked, else its project's, as a terminal there does.
@@ -666,12 +665,6 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let process = host::spawn_surviving(&account, &program, &args, &cwd, &opening, move |line| hear(run, line));
     crate::reattach::started(run, process.input());
     follow(run, process).await;
-}
-
-/// The flag that starts Claude Code in Code Mode, when `on`. Claude Code 2.1.339 turns it on in -p only from the env of
-/// `--settings` as it starts: the same env in the flag settings the chat sends once it runs leaves it off.
-fn code_mode_flag(on: bool) -> Option<String> {
-    on.then(|| r#"--settings={"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}"#.to_owned())
 }
 
 /// The lines that switch the chat to the model and effort you last picked, to go with its start: a resumed session's own

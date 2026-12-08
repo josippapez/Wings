@@ -671,12 +671,6 @@ fn a_reloaded_tab_does_not_send_the_prompt_again() {
 }
 
 #[test]
-fn code_mode_starts_claude_code_with_it_in_the_env_of_its_settings_flag() {
-    assert_eq!(super::code_mode_flag(true).as_deref(), Some(r#"--settings={"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"1"}}"#));
-    assert_eq!(super::code_mode_flag(false), None);
-}
-
-#[test]
 fn a_prompt_is_ignored_when_the_chat_resumes_a_session_or_forks_one() {
     let new = Launch::default();
     let fresh = |args: Value| first_prompt(&json!({}), &args, &new);
