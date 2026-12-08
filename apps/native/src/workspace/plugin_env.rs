@@ -414,6 +414,27 @@ impl Env for AppEnv {
         }
     }
 
+    fn show_project_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
+        if self
+            .events
+            .try_send(UiEvent::ShowProjectTab {
+                plugin: plugin.to_owned(),
+                frame,
+                tab,
+                reply: reply.clone(),
+            })
+            .is_err()
+        {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
+    fn open_palette(&self, query: String, reply: crate::page::runtime::Reply) {
+        if self.events.try_send(UiEvent::OpenPalette { query, reply: reply.clone() }).is_err() {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
     fn show_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
         if self
             .events
@@ -814,6 +835,8 @@ pub(super) struct PluginUi {
     watched_projects: Vec<PathBuf>,
     /// A hash of what the plugins were last told of the panes and projects, to tell them only of a change.
     pub(super) signature: u64,
+    /// A hash of what the pages that may see their project's tabs were last told of them (`projectTabs`).
+    pub(super) project_tabs_signature: Option<u64>,
     /// By pane, then plugin id, which is also the order they are drawn in.
     pub(super) badges: HashMap<usize, BTreeMap<String, Badge>>,
     pub(super) statuses: HashMap<usize, BTreeMap<String, PaneStatus>>,

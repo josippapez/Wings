@@ -43,7 +43,27 @@ impl Workspace {
     /// program it runs. Until the first detection, the title its program set, or "Terminal".
     pub(super) fn pane_title(&self, id: usize, cx: &App) -> SharedString {
         let pane = self.panes.get(&id);
-        pane.and_then(|pane| pane.name.clone())
+        self.pane_name(id, false)
+            .or_else(|| {
+                pane.and_then(|pane| pane.view.as_ref().ok())
+                    .and_then(|view| view.read(cx).title())
+                    .map(SharedString::from)
+            })
+            .unwrap_or_else(|| "Terminal".into())
+    }
+
+    /// `pane_title` without the title the program set, which a program may change many times a second (a spinner in it):
+    /// a shell running a script is named after its folder too. For what plugins hear of a tab (`projectTabs`).
+    pub(super) fn steady_pane_title(&self, id: usize) -> SharedString {
+        self.pane_name(id, true).unwrap_or_else(|| "Terminal".into())
+    }
+
+    /// The name you gave the pane, else its agent's name, else the program it runs, else its shell's folder: while the
+    /// shell runs something only when `busy_shell`.
+    fn pane_name(&self, id: usize, busy_shell: bool) -> Option<SharedString> {
+        self.panes
+            .get(&id)
+            .and_then(|pane| pane.name.clone())
             .or_else(|| {
                 let agent = self.agents.get(&id)?;
                 Some(
@@ -65,19 +85,13 @@ impl Workspace {
                 }
                 // A shell at its prompt is named after its folder: five tabs of "zsh" said nothing. A shell running a
                 // script falls to the title the program set.
-                if info.busy {
+                if info.busy && !busy_shell {
                     return None;
                 }
                 let cwd = info.cwd.as_deref()?;
                 let folder = std::path::Path::new(cwd).file_name().map_or("/".into(), |name| name.to_string_lossy());
                 Some(folder.into_owned().into())
             })
-            .or_else(|| {
-                pane.and_then(|pane| pane.view.as_ref().ok())
-                    .and_then(|view| view.read(cx).title())
-                    .map(SharedString::from)
-            })
-            .unwrap_or_else(|| "Terminal".into())
     }
 
     /// Beside the title: an agent's project, or the folder the program is in.

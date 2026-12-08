@@ -39,6 +39,10 @@ pub struct Permissions {
     /// Lets the plugin open terminals in your projects and move focus to a pane. Each entry is a command it
     /// may start in a new pane, matched like `exec`; `[]` allows plain shells only. Absent, it can do neither.
     pub panes: Option<Vec<String>>,
+    /// Lets the plugin's tab pages hear the tabs of their own project (`projectTabs`: each tab's kind, title, agent state
+    /// and the programs running in it), bring one to the front with `wings.showProjectTab`, and open Wings' palette with
+    /// `wings.openPalette`. Both calls only follow a click or key in the page.
+    pub project_tabs: bool,
     /// Lets the plugin show desktop notifications.
     pub notify: bool,
     /// Lets the plugin read what Claude Code last told `wings statusline`: usage limits and each session's

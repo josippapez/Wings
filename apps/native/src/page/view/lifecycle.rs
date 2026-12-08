@@ -62,6 +62,9 @@ impl PageView {
         if let (Some(runtime), Some(told)) = (&runtime, &self.tabs_told) {
             runtime.inbox().send(Message::Tabs, 0, told.clone());
         }
+        if let (Some(runtime), Some(told)) = (&runtime, &self.project_tabs_told) {
+            runtime.inbox().send(Message::ProjectTabs, 0, told.clone());
+        }
         if let (Some(runtime), Some(told)) = (&runtime, *self.placed_told.borrow()) {
             runtime.inbox().send(Message::Placed, 0, serde_json::json!({ "placed": told }).to_string());
         }
@@ -441,6 +444,7 @@ impl PageView {
             menu_focus: cx.focus_handle(),
             menu_recovery: Default::default(),
             menu_keys: Default::default(),
+            menu_search: None,
             popup_keys: Default::default(),
             actions_within: HashSet::new(),
             reveal: None,
@@ -471,6 +475,7 @@ impl PageView {
             terminals_told: None,
             tabs: Vec::new(),
             tabs_told: None,
+            project_tabs_told: None,
             placed_told: RefCell::new(None),
             spin_in_layer: Cell::new(false),
             hovered_card: None,

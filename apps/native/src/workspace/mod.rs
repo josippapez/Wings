@@ -46,6 +46,9 @@ mod nav;
 mod opened_tabs;
 #[cfg(all(test, feature = "test-support"))]
 mod opened_tabs_tests;
+mod project_tab_list;
+#[cfg(all(test, feature = "test-support"))]
+mod project_tab_list_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod narrow_tests;
 #[cfg(all(test, feature = "test-support"))]

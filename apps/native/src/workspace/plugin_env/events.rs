@@ -59,6 +59,18 @@ pub(in crate::workspace) enum UiEvent {
         tab: u64,
         reply: crate::page::runtime::Reply,
     },
+    /// A page's `showProjectTab`: a tab of the project that holds the page's tab comes to the front.
+    ShowProjectTab {
+        plugin: String,
+        frame: u64,
+        tab: u64,
+        reply: crate::page::runtime::Reply,
+    },
+    /// A page's `openPalette`: the palette opens with the query in its field.
+    OpenPalette {
+        query: String,
+        reply: crate::page::runtime::Reply,
+    },
     CloseView {
         plugin: String,
         view: String,
@@ -202,6 +214,8 @@ impl Workspace {
             UiEvent::OpenHistory { agents, reply } => self.open_history_resuming(agents, reply, window, cx),
             UiEvent::OpenView { plan, reply } => self.open_view_for_plugin(plan, reply, window, cx),
             UiEvent::ShowTab { plugin, frame, tab, reply } => self.show_opened_tab(&plugin, frame, tab, reply, window, cx),
+            UiEvent::ShowProjectTab { plugin, frame, tab, reply } => self.show_project_tab(&plugin, frame, tab, reply, window, cx),
+            UiEvent::OpenPalette { query, reply } => self.open_palette_with(&query, reply, window, cx),
             UiEvent::CloseView { plugin, view } => {
                 self.close_plugin_view(&plugin, &view, window, cx)
             }

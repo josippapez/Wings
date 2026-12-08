@@ -144,6 +144,7 @@ pub(super) fn access_groups(manifest: &Manifest) -> Vec<(&'static str, Vec<Strin
         ("Post to these addresses as you, like replying to a review comment", list(&p.post)),
         ("Open and close terminals in your projects, and move your typing to any pane", on(p.panes.is_some())),
         ("Start these commands in a new terminal, as you", p.panes.as_deref().and_then(list)),
+        ("See and switch this project's tabs", on(p.project_tabs)),
         ("Show desktop notifications, up to 20 a minute", on(p.notify)),
         ("Type messages into the prompts of the agents in your terminals", on(p.send_to_agents)),
         ("Make git worktrees of your projects, on new branches beside the repo", on(p.worktrees)),
@@ -417,6 +418,7 @@ pub(super) fn access_summary(manifest: &Manifest) -> String {
         (!p.exec.is_empty() || !p.processes.is_empty(), "run commands as you"),
         (!p.fetch.is_empty() || !p.post.is_empty() || !p.secrets.is_empty(), "call web addresses"),
         (p.panes.is_some() || p.send_to_agents || p.worktrees, "open terminals and type into your agents"),
+        (p.project_tabs, "see and switch this project's tabs"),
         (
             !p.transcript.is_empty() || p.pane_output || p.local_files || p.statusline || p.agent_activity || p.disk_usage || p.ports || p.claude_accounts,
             "read what your terminals, sessions or disks hold",

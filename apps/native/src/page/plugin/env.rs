@@ -516,6 +516,15 @@ pub trait Env: Send + Sync + 'static {
     fn show_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
         reply.err("Showing tabs isn't available".into());
     }
+    /// Brings the tab `tab` to the front, when it is a tab of the project that holds the tab of the page `frame` of `plugin`
+    /// (`showProjectTab`); a tab of another project, or none, is refused.
+    fn show_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
+        reply.err("Switching tabs isn't available".into());
+    }
+    /// Opens Wings' palette with `query` in its field (`openPalette`).
+    fn open_palette(&self, _query: String, reply: crate::page::runtime::Reply) {
+        reply.err("The palette isn't available".into());
+    }
     fn focus_pane(&self, _pane: &str, reply: crate::page::runtime::Reply) {
         reply.err("Focusing panes isn't available".into());
     }

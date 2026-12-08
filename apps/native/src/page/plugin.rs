@@ -540,7 +540,7 @@ impl Link for FrameLink {
             _ => false,
         };
         let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);
-        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "openLocalFile" | "revealFile" | "writeTextFile" | "openLink")) && !unprompted {
+        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "openLocalFile" | "revealFile" | "writeTextFile" | "openLink" | "showProjectTab" | "openPalette")) && !unprompted {
             let handed = method == "processWrite" && self.role == Role::Page && self.shared.take_grant(self.id);
             let acted = handed
                 || self
@@ -557,6 +557,8 @@ impl Link for FrameLink {
                     "revealFile" => "show a file",
                     "writeTextFile" => "save a file",
                     "openLink" => "open a link",
+                    "showProjectTab" => "switch tabs",
+                    "openPalette" => "open the palette",
                     "browserCookies" => "import cookies",
                     "webData" => "clear site data",
                     "webEngine" if params["action"].as_str() == Some("use") => "change the browser engine",
@@ -598,7 +600,7 @@ impl Link for FrameLink {
         if process::CALLS.contains(&method) {
             return self.shared.process_call(self.place(), method, params, reply);
         }
-        if matches!(method, "openPane" | "openHistory" | "showTab") {
+        if matches!(method, "openPane" | "openHistory" | "showTab" | "showProjectTab" | "openPalette") {
             let tab = self.state.as_ref().filter(|state| state.is_tab()).map(|_| self.id);
             return self.shared.tab_call(method, params, tab, reply);
         }

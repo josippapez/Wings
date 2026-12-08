@@ -80,7 +80,7 @@ pub(super) enum Run {
 type Entry = Item<Run>;
 
 pub(super) struct Palette {
-    field: Entity<TextField>,
+    pub(super) field: Entity<TextField>,
     /// What the panel itself has, so a click on it that misses the field still keeps the keys in the palette.
     focus: FocusHandle,
     pub(super) active: usize,
@@ -190,6 +190,21 @@ impl Workspace {
         });
         self.load_palette_sessions(cx);
         cx.notify_workspace();
+    }
+
+    /// `openPalette` from a page: the palette opens, unless it is open already, with `query` in its field when there is one.
+    pub(super) fn open_palette_with(&mut self, query: &str, reply: crate::page::runtime::Reply, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_none() {
+            self.toggle_palette(window, cx);
+        }
+        let Some(palette) = &self.palette else {
+            return reply.err("The palette doesn't open over Settings".into());
+        };
+        if !query.is_empty() {
+            palette.field.update(cx, |field, _| field.set_text(query.to_owned()));
+            self.palette_typed(cx);
+        }
+        reply.ok("null".into());
     }
 
     /// Closes the palette and gives the keys back to what had them: the pane you were in.

@@ -17,7 +17,7 @@ use wings_plugins::{
     panes::{exec_cwd, worktrees_call_in_any_repo},
     permissions::{
         NOTIFY_LIMIT, may_call_tool, may_create_worktrees, may_open_view, may_read_pane_output, may_read_ports,
-        may_read_statusline, may_use_claude_accounts, notification,
+        may_read_statusline, may_see_project_tabs, may_use_claude_accounts, notification,
     },
     transcript::agent_entries,
 };
@@ -285,6 +285,8 @@ impl Shared {
         let called = match method {
             "openPane" => self.open_pane(&access, &params, tab, reply.clone()),
             "showTab" => show_tab(&access, &params, tab, reply.clone()),
+            "showProjectTab" => show_project_tab(&access, &params, tab, reply.clone()),
+            "openPalette" => open_palette(&access, &params, reply.clone()),
             _ => open_history(&access, &params, tab, reply.clone()),
         };
         reply_if_error(reply, called);
@@ -1158,6 +1160,37 @@ fn show_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> 
     Ok(())
 }
 
+/// `showProjectTab`: the tab `tab` of the project that holds this page's tab, an id from `projectTabs`, comes to the front.
+fn show_project_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
+    if !may_see_project_tabs(&access.plugin) {
+        return Err(format!("{} may not switch tabs: it doesn't declare projectTabs", access.plugin.manifest.id));
+    }
+    let frame = tab.ok_or("showProjectTab works only from a page shown as a tab")?;
+    let shown = match params.get("tab") {
+        Some(Value::String(shown)) => shown.parse::<u64>().map_err(|_| "showProjectTab tab is a tab id from projectTabs".to_owned())?,
+        _ => return Err("showProjectTab tab is a tab id from projectTabs".into()),
+    };
+    access.env.show_project_tab(&access.plugin.manifest.id, frame, shown, reply);
+    Ok(())
+}
+
+/// `openPalette`: Wings' palette (Cmd-K) opens, with `query` typed in its field when there is one.
+fn open_palette(access: &Access, params: &Value, reply: Reply) -> Result<(), String> {
+    if !may_see_project_tabs(&access.plugin) {
+        return Err(format!("{} may not open the palette: it doesn't declare projectTabs", access.plugin.manifest.id));
+    }
+    let query = match params.get("query") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(query)) => query.chars().take(MAX_PALETTE_QUERY).collect(),
+        Some(_) => return Err("openPalette query is a string".into()),
+    };
+    access.env.open_palette(query, reply);
+    Ok(())
+}
+
+/// The most characters of `openPalette`'s `query` the palette's field takes.
+const MAX_PALETTE_QUERY: usize = 200;
+
 fn open_history(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
     if params.get("resumeIn").and_then(Value::as_str) != Some("this tab") {
         return Err("openHistory resumeIn is \"this tab\"".into());
@@ -1332,6 +1365,8 @@ mod auto_continue;
 mod claude;
 #[cfg(test)]
 mod opened_tabs;
+#[cfg(test)]
+mod project_tabs;
 mod local_files;
 pub(crate) use local_files::{MAX_SHOWN_BYTES, runs_when_opened};
 mod write_files;

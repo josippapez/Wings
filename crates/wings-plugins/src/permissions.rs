@@ -92,6 +92,11 @@ pub fn may_read_agent_activity(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.agent_activity
 }
 
+/// Whether the plugin's tab pages may hear their project's tabs, switch to one, and open Wings' palette.
+pub fn may_see_project_tabs(plugin: &Plugin) -> bool {
+    plugin.manifest.permissions.project_tabs
+}
+
 /// Whether the plugin may scan the disks for the names and sizes of their files and folders, and list them.
 pub fn may_scan_disks(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.disk_usage

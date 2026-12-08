@@ -243,7 +243,7 @@ impl Workspace {
 }
 
 /// The plugin and page a new chat opens.
-const CHAT: (&str, &str) = ("claude-chat", "chat");
+pub(super) const CHAT: (&str, &str) = ("claude-chat", "chat");
 
 /// For the screenshots: the preview on and the window in a view, with the plugin's page open for Chat to show.
 #[cfg(feature = "test-support")]

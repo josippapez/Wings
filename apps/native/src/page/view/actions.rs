@@ -30,6 +30,18 @@ impl PageView {
         cx.notify();
     }
 
+    /// The JSON list of the tabs of the page's project (`projectTabs`). Nothing is sent when it is what the page heard last,
+    /// and nothing is drawn: the app draws nothing of the page from it, so the page's own answer is what draws.
+    pub fn set_project_tabs(&mut self, json: String) {
+        if self.project_tabs_told.as_deref() == Some(json.as_str()) {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(Message::ProjectTabs, 0, json.clone());
+        }
+        self.project_tabs_told = Some(json);
+    }
+
     /// Tells a page opened for another tab where it is drawn: `pane` in its opener's page, `page` as a tab of its own
     /// (`placed`). Nothing is sent, and nothing drawn, when it is what the page heard last.
     pub fn set_placed(&self, placed: &'static str) {
@@ -415,6 +427,7 @@ impl PageView {
             || focused == self.dialog_focus
             || focused == self.popup_focus
             || focused == self.menu_focus
+            || self.holds_search_menu(&focused, cx)
             || self.inputs.borrow().values().any(|state| state.field.read(cx).focus_handle(cx) == focused)
             || self.former_inputs.borrow().iter().any(|field| *field == focused)
             || self.sheet_focus.borrow().values().any(|handle| *handle == focused)

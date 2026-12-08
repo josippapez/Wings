@@ -20,6 +20,7 @@ impl Workspace {
         if self.plugins.is_empty() {
             return;
         }
+        self.sync_project_tabs(cx);
         let (signature, entries) = {
             let panes = self.pane_projects();
             let signature = self.plugin_signature(&panes);

@@ -462,6 +462,29 @@ pub fn show_tab(tab: &str) -> Pending<Result<Value, String>> {
     call("showTab", json!({ "tab": tab }))
 }
 
+/// The tabs of the project that holds this tab's page, in the tab strip's order, now and on every change, for a page whose
+/// plugin declares `permissions.projectTabs`. Each is `{ tab, kind, plugin?, view?, title, icon?, state, running, current }`:
+/// `tab` the tab's id as a string, `kind` `"chat"` (a Claude chat), `"terminal"` or `"page"` (another plugin page, with its
+/// `plugin`, `view` and `icon`), `state` its agent's `"working"`, `"blocked"`, `"done"` or `"idle"` or null, `running` the
+/// programs its terminals run (like `node`), and `current` true for this page's own tab. Only the project on screen is
+/// heard; the list comes again when you come back to it. Needs Wings 0.2.197.
+pub fn on_project_tabs(listener: impl Fn(&[Value]) + 'static) {
+    on("projectTabs", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
+}
+
+/// `wings.showProjectTab`: brings the tab `tab`, an id from `on_project_tabs`, to the front. A terminal shown from the Chat
+/// view switches the window to the Terminals view. Only right after a click or key in the page, from a page shown as a tab
+/// whose plugin declares `permissions.projectTabs`; a tab of another project is refused. Needs Wings 0.2.197.
+pub fn show_project_tab(tab: &str) -> Pending<Result<Value, String>> {
+    call("showProjectTab", json!({ "tab": tab }))
+}
+
+/// `wings.openPalette`: opens Wings' palette (Cmd-K), with `query` typed in its field when given. Only right after a click
+/// or key in the page, whose plugin declares `permissions.projectTabs`. Needs Wings 0.2.197.
+pub fn open_palette(query: Option<&str>) -> Pending<Result<Value, String>> {
+    call("openPalette", json!({ "query": query }))
+}
+
 /// `wings.openPane` running `command` with `args` in the folder `cwd`, in a new terminal tab that takes the place of this
 /// page's tab, which closes. Needs a page shown as a tab and Wings 0.2.54.
 pub fn open_pane_in_place(command: &str, args: &[&str], cwd: &str) -> Pending<Result<Value, String>> {
@@ -1523,6 +1546,27 @@ mod tests {
         deliver("placed", 0, r#"{"placed":"pane"}"#.into());
         deliver("placed", 0, r#"{"placed":"page"}"#.into());
         assert_eq!(*heard.borrow(), ["pane", "page"]);
+    }
+
+    #[test]
+    fn the_projects_tabs_are_heard_and_one_is_shown_or_the_palette_opened() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let log = heard.clone();
+        on_project_tabs(move |tabs| log.borrow_mut().push(tabs.len()));
+        deliver("projectTabs", 0, r#"[{"tab":"2","kind":"terminal","title":"zsh","state":null,"running":[],"current":false}]"#.into());
+        assert_eq!(*heard.borrow(), [1]);
+        let calls = record(&[]);
+        drop(show_project_tab("2"));
+        drop(open_palette(Some("build")));
+        drop(open_palette(None));
+        assert_eq!(
+            *calls.borrow(),
+            [
+                ("showProjectTab".to_owned(), json!({ "tab": "2" })),
+                ("openPalette".to_owned(), json!({ "query": "build" })),
+                ("openPalette".to_owned(), json!({ "query": null })),
+            ]
+        );
     }
 
     #[test]
