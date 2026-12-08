@@ -136,6 +136,25 @@ fn a_button_past_its_cards_edge_is_flagged_inside_the_window() {
     );
 }
 
+/// A card's header as Claude chat's Live card for a running command has it: a name, the command cut short, and at the
+/// end a row of a spinner and the clock. That row holds nothing that can be cut short, yet it shrank with the command,
+/// and its clock ran past the card's edge, "5m" of "5m 12s" left.
+#[test]
+fn a_row_of_things_that_cant_be_cut_short_keeps_its_width_beside_a_truncated_text() {
+    let command = "sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support --lib page";
+    let card = json!({ "id": 1, "type": "Stack", "props": { "width": 360 }, "children": [
+        { "id": 2, "type": "Card", "children": [
+            { "id": 3, "type": "Row", "props": { "gap": "m", "align": "center" }, "children": [
+                text(4, "Tests"),
+                { "id": 6, "type": "Text", "props": { "truncate": true, "title": command }, "children": [{ "id": 7, "type": "#text", "text": command }] },
+                { "id": 8, "type": "Stack", "props": { "grow": true } },
+                { "id": 9, "type": "Row", "props": { "gap": "s", "align": "center" }, "children": [
+                    { "id": 10, "type": "Spinner" },
+                    text(11, "5m 12s")] }] }] }] });
+    let cuts = cut_off(card, 1000.0);
+    assert!(!names(&cuts, "5m 12s"), "{cuts:#?}");
+}
+
 /// A long line cut short with an ellipsis beside a box of a fixed width fits its row at any width.
 #[test]
 fn text_cut_short_with_an_ellipsis_is_never_cut_off() {

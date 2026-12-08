@@ -252,8 +252,18 @@ impl PageView {
     }
 
     pub(super) fn row(&self, row: &tree::Row, cx: &mut Context<Self>) -> AnyElement {
+        // A row of things none of which can be cut short or wrap (a spinner and a clock) keeps its width, as CSS's
+        // `min-width: auto` keeps it: it shrank beside a command cut short in Claude chat's Live card, and its clock ran
+        // past the card's edge while the command still had room to give.
+        let fixed = !matches!(row.align, Align::Baseline)
+            && !row.children.is_empty()
+            && row.children.iter().all(|node| match node {
+                Node::Spinner(_) | Node::Dot(_) | Node::Icon(_) => true,
+                Node::Text(text) => !(text.truncate || text.grow || text.clamp || text.expandable),
+                _ => false,
+            });
         let line = div()
-            .min_w_0()
+            .when(!fixed, |el| el.min_w_0())
             .flex()
             .gap(px(gap(row.gap)))
             .map(|el| match row.align {
