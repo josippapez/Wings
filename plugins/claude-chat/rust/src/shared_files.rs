@@ -10,6 +10,7 @@ pub const TOOL: &str = "SendUserFile";
 const MOST: usize = 24;
 
 #[derive(Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Shared {
     pub caption: String,
     pub files: Vec<String>,

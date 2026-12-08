@@ -15,7 +15,7 @@ use crate::{
     chat::{self, Chat},
     commands::{Export, Section, Side},
     copy::{COPY_MAX, Part, parts},
-    session::Item,
+    session::{Item, Row},
 };
 
 const WIDTH: u32 = 640;
@@ -277,10 +277,10 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
 /// Whether the turn that Claude's reply at `at` is in has a "Worked for" line after it: Copy and Bookmark are in that line's
 /// footer row then, under the turn's changes card, and not under the reply.
 fn worked_after(at: usize, c: &Chat) -> bool {
-    for item in c.session.items.get(at + 1..).unwrap_or_default() {
-        match item {
-            Item::Worked(..) => return true,
-            Item::User(_) | Item::UserImages(..) => return false,
+    for (_, row) in c.session.rows_in(at + 1..) {
+        match row {
+            Row::Worked(..) => return true,
+            Row::Message { .. } => return false,
             _ => {}
         }
     }
@@ -290,7 +290,7 @@ fn worked_after(at: usize, c: &Chat) -> bool {
 /// The footer row that ends a turn, under its changes card when it has one: Copy and Bookmark for the turn's answer, then
 /// `worked` ("Worked for 1m 12s"). `at` is where the "Worked for" item is.
 pub fn turn_footer(at: usize, worked: Node, c: &Chat) -> Node {
-    let reply = c.session.items[..at].iter().enumerate().rev().take_while(|(_, item)| !matches!(item, Item::User(_) | Item::UserImages(..))).find_map(|(n, item)| matches!(item, Item::Text(_)).then_some(n));
+    let reply = c.session.rows_in(..at).rev().take_while(|(_, row)| !matches!(row, Row::Message { .. })).find_map(|(n, row)| matches!(row, Row::Reply(_)).then_some(n));
     let buttons = reply.map(|reply| {
         row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{}", c.row_key(reply)), "Copy this reply", c, move || copy_reply(reply))).maybe(crate::bookmarks::toggle_button(reply, c))
     });
@@ -300,10 +300,10 @@ pub fn turn_footer(at: usize, worked: Node, c: &Chat) -> Node {
 /// Whether Claude's reply at `at` is its turn's answer: no other reply of Claude's follows it before your next message, and
 /// the turn is over when it is the newest.
 fn answers_turn(at: usize, c: &Chat) -> bool {
-    for item in c.session.items.get(at + 1..).unwrap_or_default() {
-        match item {
-            Item::Text(_) => return false,
-            Item::User(_) | Item::UserImages(..) => return true,
+    for (_, row) in c.session.rows_in(at + 1..) {
+        match row {
+            Row::Reply(_) => return false,
+            Row::Message { .. } => return true,
             _ => {}
         }
     }
@@ -354,9 +354,9 @@ pub(crate) fn said_text_at(at: usize) -> Option<String> {
 }
 
 fn said_at(at: usize) -> Option<String> {
-    chat::with(|c| match c.session.items.get(at) {
-        Some(Item::Text(said)) => Some(said.clone()),
-        Some(Item::Report(report)) => Some(report.text.clone()),
+    chat::with(|c| match c.session.row_at(at) {
+        Some(Row::Reply(said)) => Some(said.to_owned()),
+        Some(Row::Report { text, .. }) => Some(text.to_owned()),
         _ => None,
     })
 }
@@ -508,7 +508,7 @@ mod tests {
             let mut buttons = Vec::new();
             handlers_of(&tree, &mut buttons);
             assert_eq!(buttons.len(), 1, "{tree}");
-            chat::with(|c| c.session.items = vec![Item::Text(said.into())]);
+            chat::with(|c| c.session.set_rows(vec![Item::Text(said.into())]));
             assert!(handlers.call(&buttons[0], &serde_json::Value::Null));
             testing::settle();
             assert_eq!(copied.borrow_mut().pop().as_ref().and_then(|text| text.as_str()), Some("one --flag\n\n  two"), "{said}");

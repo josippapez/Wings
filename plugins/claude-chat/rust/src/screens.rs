@@ -13,7 +13,7 @@ pub use crate::builtin::Screen;
 use crate::{
     builtin::{Found, Local},
     chat::{self, Chat, State},
-    session::{SlashCommand, Item},
+    session::{Item, Row, SlashCommand},
 };
 
 const WIDTH: u32 = 560;
@@ -73,7 +73,7 @@ fn reveal(group: &'static str) {
 
 /// The `n`th latest reply of Claude's, by its place in the conversation.
 fn reply(c: &Chat, n: usize) -> Option<(usize, &str)> {
-    c.session.items.iter().enumerate().rev().filter_map(|(at, item)| if let Item::Text(said) = item { Some((at, said.as_str())) } else { None }).nth(n - 1)
+    c.session.rows_in(..).rev().filter_map(|(at, row)| if let Row::Reply(said) = row { Some((at, said)) } else { None }).nth(n - 1)
 }
 
 /// The model dialog while it is open: each model to pick, what the chosen one is for, and the efforts it takes.

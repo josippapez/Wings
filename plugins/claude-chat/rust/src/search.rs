@@ -16,7 +16,7 @@ use wings_plugin::ui::{Node, badge, button, icon, icon_button, icons, muted, row
 use crate::{
     chat::{self, Chat},
     folds::Kind,
-    session::{Detail, Item},
+    session::{Detail, Row},
 };
 
 
@@ -66,14 +66,15 @@ fn contains(hay: &str, needle: &str) -> bool {
     }
 }
 
-/// Whether any of what an item says, or what a tool call was asked, holds `needle`.
-fn matches(item: &Item, needle: &str) -> bool {
+/// Whether any of what a row says, or what a tool call was asked, holds `needle`.
+fn matches(row: &Row, needle: &str) -> bool {
     let has = |said: &str| contains(said, needle);
-    match item {
-        Item::User(said) | Item::UserImages(said, _) | Item::Text(said) | Item::Error(said) | Item::Notice(said) | Item::Divider(said) | Item::Thought(said, _) => has(said),
-        Item::Note(title, body) => has(title) || has(body),
-        Item::Finished(done) => has(&done.description) || has(&done.report),
-        Item::Tool(tool) | Item::Shell(tool) => {
+    match row {
+        Row::Message { said, .. } | Row::Reply(said) | Row::Error(said) | Row::Notice(said) | Row::Thought(said, _) => has(said),
+        Row::Divider(said) => has(said),
+        Row::Note(title, body) => has(title) || has(body),
+        Row::Job(done) => has(&done.description) || has(&done.report),
+        Row::Call(tool) | Row::Shell(tool) => {
             has(&tool.name)
                 || has(&tool.summary)
                 || match &tool.detail {
@@ -97,14 +98,14 @@ pub fn refresh(c: &mut Chat) {
     }
     // The rows the conversation walks, one for each of its entries.
     let walk = c.session.walk();
-    let (items, search) = (&c.session.items, &mut c.search);
+    let (session, search) = (&c.session, &mut c.search);
     // A rewind took rows away: what was found among them goes with them.
     if walk.len() < search.scanned {
         search.rescan();
     }
     if walk.len() > search.scanned {
         let needle = &search.needle;
-        search.hits.extend(walk.within(0, walk.end).skip(search.scanned).filter(|at| matches(&items[*at], needle)));
+        search.hits.extend(walk.within(0, walk.end).skip(search.scanned).filter(|at| session.row_at(*at).is_some_and(|row| matches(&row, needle))));
         search.scanned = walk.len();
     }
     search.at = search.at.min(search.hits.len().saturating_sub(1));
@@ -218,8 +219,8 @@ pub fn marked(c: &Chat, conversation: Node) -> Node {
 
 /// A call of a run as the page builds it, its words marked as the hit in use when it is that: a run can hold several.
 pub fn mark_call(c: &Chat, id: &str, node: Node) -> Node {
-    match c.search.current().and_then(|item| c.session.items.get(item)) {
-        Some(Item::Tool(tool)) if tool.id == id => stack().prop("gap", "none").prop("findCurrent", true).child(node).key(format!("hit-{id}")),
+    match c.search.current().and_then(|item| c.session.row_at(item)) {
+        Some(Row::Call(tool)) if tool.id == id => stack().prop("gap", "none").prop("findCurrent", true).child(node).key(format!("hit-{id}")),
         _ => node,
     }
 }
@@ -237,7 +238,7 @@ pub fn mark(c: &Chat, start: usize, end: usize, node: Node) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{Diff, Tool};
+    use crate::session::{Diff, Item, Tool};
 
     fn tool(name: &str, summary: &str, detail: Detail) -> Item {
         Item::Tool(Tool { id: format!("{name}-{summary}"), name: name.into(), summary: summary.into(), output: Some(("printed NEEDLE".into(), false)), detail, input: Default::default(), images: Vec::new() })
@@ -256,7 +257,7 @@ mod tests {
 
     fn found(query: &str, items: &[Item]) -> Vec<usize> {
         let needle = query.trim().to_lowercase();
-        items.iter().enumerate().filter(|(_, item)| matches(item, &needle)).map(|(at, _)| at).collect()
+        items.iter().enumerate().filter(|(_, item)| Row::of_item(item).is_some_and(|row| matches(&row, &needle))).map(|(at, _)| at).collect()
     }
 
     #[test]
@@ -268,7 +269,7 @@ mod tests {
         assert_eq!(found("edit", &items), [3], "a tool's name");
         assert_eq!(found("zzz", &items), Vec::<usize>::new());
         // Words that are not ASCII are matched in any case too.
-        assert!(matches(&Item::Text("Grüße aus Zürich".into()), "zürich"));
+        assert!(matches(&Row::Reply("Grüße aus Zürich"), "zürich"));
     }
 
     #[test]

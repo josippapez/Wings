@@ -1829,7 +1829,7 @@ fn composer(c: &Chat) -> Node {
     let suggested = chat::suggested(c);
     let field = Node::new("Textarea")
         .prop("label", "Message")
-        .prop("placeholder", suggested.unwrap_or(if c.session.items.is_empty() { "Ask anything. @ files, / commands" } else { "Reply to Claude…" }))
+        .prop("placeholder", suggested.unwrap_or(if c.session.walk().end == 0 { "Ask anything. @ files, / commands" } else { "Reply to Claude…" }))
         .prop("takesTab", suggested.is_some() || chat::takes_tab(c))
         // Older Wings ignore this and highlight the first command, so Enter inserts it.
         .prop("autoHighlight", chat::mid_matches(c).is_none_or(|(_, found)| found.is_empty()))
@@ -2533,7 +2533,7 @@ pub(crate) fn pickers(c: &Chat) -> Vec<Node> {
         pickers.push(menu);
     }
     // Which agent Claude Code runs as, until there is a message: Claude Code takes it only as it starts, so a pick restarts it.
-    if !session.options.agent_types.is_empty() && session.items.is_empty() && !session.working {
+    if !session.options.agent_types.is_empty() && session.walk().end == 0 && !session.working {
         pickers.push(agent_menu(c));
     }
     // Fast mode, for a model that has it: a lit button while it is on.

@@ -708,7 +708,7 @@ fn a_bare_slash_command_opens_the_chats_screen_and_sends_nothing() {
     with(|c| {
         c.input = Some(process.input());
         c.model_dialog = false;
-        c.session.items = vec![crate::session::Item::User("hi".into()), crate::session::Item::Text("Hello there".into())];
+        c.session.set_rows(vec![crate::session::Item::User("hi".into()), crate::session::Item::Text("Hello there".into())]);
     });
     let writes = || calls.borrow().iter().filter(|(method, _)| method == "processWrite").count();
     for typed in ["/model", "/effort", "/fork", "/copy", "/copy 1", "/tasks", "/bookmarks"] {

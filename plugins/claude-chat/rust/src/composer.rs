@@ -6,7 +6,9 @@ use std::cell::RefCell;
 
 use serde_json::Value;
 
-use crate::session::{Flag, Item, MODES, Request, ask};
+use crate::session::{Flag, MODES, Request, ask};
+#[cfg(any(feature = "chat", test))]
+use crate::session::Row;
 
 /// Where Up has taken the message box among the prompts you sent: how many back from the newest, and the text it held
 /// before the first Up, which Down brings back after the newest.
@@ -27,12 +29,13 @@ pub fn forget() {
 
 /// The prompts you sent, oldest first, as the conversation holds them, so a resumed session's come from its transcript.
 /// The same one twice in a row counts once, as a terminal's history does.
-pub fn prompts(items: &[Item]) -> Vec<&str> {
+#[cfg(any(feature = "chat", test))]
+pub fn prompts<'a>(rows: impl Iterator<Item = Row<'a>>) -> Vec<&'a str> {
     let mut found: Vec<&str> = Vec::new();
-    for item in items {
-        if let Item::User(said) | Item::UserImages(said, _) = item
+    for row in rows {
+        if let Row::Message { said, .. } = row
             && !said.trim().is_empty()
-            && found.last() != Some(&said.as_str())
+            && found.last() != Some(&said)
         {
             found.push(said);
         }
@@ -187,6 +190,7 @@ pub fn quoted(draft: &str, selected: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Item;
     use serde_json::json;
 
     #[test]
@@ -214,7 +218,7 @@ mod tests {
     #[test]
     fn up_goes_back_through_the_prompts_down_comes_forward_and_ends_at_the_draft() {
         let items = [said("first"), Item::Text("ok".into()), said("second"), said("second"), Item::UserImages(String::new(), vec!["p1".into()]), said("third")];
-        let all = prompts(&items);
+        let all = prompts(items.iter().filter_map(Row::of_item));
         assert_eq!(all, ["first", "second", "third"], "a repeat counts once and a picture alone says nothing");
         let mut recall = None;
         assert_eq!(older_in(&mut recall, "half typed", &all).as_deref(), Some("third"));
@@ -235,9 +239,9 @@ mod tests {
         assert_eq!(recall, None);
         // Editing what was recalled changes the box, and the prompts are what was sent: they stay as they were.
         let items = [said("run the tests")];
-        let all = prompts(&items);
+        let all = prompts(items.iter().filter_map(Row::of_item));
         assert_eq!(older_in(&mut recall, "", &all).as_deref(), Some("run the tests"));
-        assert_eq!(prompts(&items), ["run the tests"]);
+        assert_eq!(prompts(items.iter().filter_map(Row::of_item)), ["run the tests"]);
         assert_eq!(newer_in(&mut recall, &all).as_deref(), Some(""));
     }
 

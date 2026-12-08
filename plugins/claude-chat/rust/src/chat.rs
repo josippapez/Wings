@@ -25,7 +25,7 @@ use crate::{
     mentions::{self, Files},
     plugins, prefs,
     composer::{self, Escape},
-    session::{self, SlashCommand, Draft, Heard, Item, Restore, Session},
+    session::{self, SlashCommand, Draft, Heard, Item, Restore, Row, Session},
     usage::Panel,
 };
 
@@ -1126,10 +1126,7 @@ fn read_title(run: u32) {
 /// its subagents how they stand.
 pub(crate) fn report_agent() {
     let (agent, retitled) = with(|c| {
-        let asking = c.session.items.iter().find_map(|item| match item {
-            Item::Ask(ask) if ask.answer.is_none() => Some(ask.tool.clone()),
-            _ => None,
-        });
+        let asking = c.session.cards(0, c.session.walk().end).next().map(|(_, ask)| ask.tool.clone());
         let card = match asking {
             Some(tool) => Some(format!("Asks to use {tool}")),
             None => crate::trust::asks(c).then(|| "Asks to trust this folder".to_owned()),
@@ -1141,7 +1138,7 @@ pub(crate) fn report_agent() {
             None if c.session.working => ("working", Some(c.doing.0.clone()).filter(|doing| !doing.is_empty())),
             // Claude Code's own summary of how the turn ended (`post_turn_summary`) says whether it needs you.
             None => {
-                let ended = if c.session.items.is_empty() || host::focused() { "idle" } else { "done" };
+                let ended = if c.session.walk().end == 0 || host::focused() { "idle" } else { "done" };
                 match c.session.naming.summary.as_ref().and_then(|summary| summary.state()) {
                     Some(("done", line)) => (ended, line),
                     // A `waiting` summary outlives the turn (it stays until the next message): with no turn and nothing in
@@ -1655,7 +1652,7 @@ pub fn toggle_fast() {
 pub fn pick_agent(name: &str) {
     let picked = with(|c| {
         let listed = name.is_empty() || c.session.options.agent_types.iter().any(|(known, _)| known == name);
-        let empty = c.session.items.is_empty() && !c.session.working;
+        let empty = c.session.walk().end == 0 && !c.session.working;
         (listed && empty).then(|| c.agent_type = Some(name.to_owned()).filter(|name| !name.is_empty()))
     });
     if picked.is_some() {
@@ -1739,7 +1736,7 @@ pub fn take_queued() -> bool {
 /// with Down.
 pub fn recall_older() {
     with(|c| {
-        if let Some(said) = composer::older(&c.draft, &composer::prompts(&c.session.items)) {
+        if let Some(said) = composer::older(&c.draft, &composer::prompts(c.session.rows_in(..).map(|(_, row)| row))) {
             c.draft = said;
         }
     });
@@ -1748,7 +1745,7 @@ pub fn recall_older() {
 /// Down from the last line: the next prompt, and after the newest what you had typed.
 pub fn recall_newer() {
     with(|c| {
-        if let Some(said) = composer::newer(&composer::prompts(&c.session.items)) {
+        if let Some(said) = composer::newer(&composer::prompts(c.session.rows_in(..).map(|(_, row)| row))) {
             c.draft = said;
         }
     });
@@ -1956,7 +1953,7 @@ pub fn pick_account(value: &str) {
         name => Some(name.to_owned()),
     };
     let written = with(|c| {
-        let written = c.session.items.iter().any(|item| matches!(item, Item::User(_) | Item::UserImages(..)));
+        let written = c.session.rows_in(..).any(|(_, row)| matches!(row, Row::Message { .. }));
         written.then(|| beside(c, json!({ "account": { "name": name } })))
     });
     if let Some(args) = written {
@@ -2275,7 +2272,7 @@ impl Chat {
 
     /// Forgets the open groups the conversation no longer has, after a rewind.
     pub fn keep_steps(&mut self) {
-        let (session, shown) = (&self.session, self.session.items.len());
+        let (session, shown) = (&self.session, self.session.walk().end);
         self.open_steps.retain(|key| match key.strip_prefix("at-").and_then(|at| at.parse::<usize>().ok()) {
             Some(at) => at < shown,
             None => session.row_of(key).is_some(),

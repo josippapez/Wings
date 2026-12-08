@@ -168,6 +168,13 @@ impl Session {
         self.entry_row(self.conversation.entry(self.rows.get(&at)?)?)
     }
 
+    /// The rows in `range` of `items` that are entries, by their places, as the view draws them: what the screens read of
+    /// the conversation.
+    #[cfg(any(feature = "chat", test))]
+    pub fn rows_in(&self, range: impl std::ops::RangeBounds<usize>) -> impl DoubleEndedIterator<Item = (usize, Row<'_>)> {
+        self.rows.range(range).filter_map(|(at, id)| Some((*at, self.entry_row(self.conversation.entry(id)?)?)))
+    }
+
     /// The conversation's `entry` as the view draws it. None for an entry no row is (a file change, a plan), and for a call
     /// not made into its row yet.
     #[cfg(any(feature = "chat", test))]
@@ -433,6 +440,10 @@ impl Session {
                 self.tell(frames);
                 self.conversation.take_made();
                 self.rows.insert(at, id);
+            }
+            // A call put in by hand is drawn as it was put in: its entry has no input to make what it shows of.
+            if let Item::Tool(tool) | Item::Shell(tool) = &self.items[at] {
+                self.calls.insert(tool.id.clone(), tool.clone());
             }
         }
     }

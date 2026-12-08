@@ -219,8 +219,8 @@ fn refusal(blocked: &Blocked) -> Option<Node> {
 #[cfg(feature = "chat")]
 /// Whether the notice item `at` is a block that still waits for your Allow.
 pub fn pending(at: usize, said: &str, c: &Chat) -> bool {
-    let call = at.checked_sub(1).and_then(|before| match c.session.items.get(before) {
-        Some(crate::session::Item::Tool(tool)) => Some(tool.id.as_str()),
+    let call = at.checked_sub(1).and_then(|before| match c.session.row_at(before) {
+        Some(crate::session::Row::Call(tool)) => Some(tool.id.as_str()),
         _ => None,
     });
     call.and_then(|call| c.session.blocked.iter().find(|blocked| blocked.tool_id == call && blocked.notice == said)).is_some_and(|blocked| blocked.allowed.is_none())
@@ -231,8 +231,8 @@ pub fn pending(at: usize, said: &str, c: &Chat) -> bool {
 /// by that call, not the notice's words, which two calls blocked for one reason share.
 pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
     let line = muted(said).prop("size", "small");
-    let call = at.checked_sub(1).and_then(|before| match c.session.items.get(before) {
-        Some(crate::session::Item::Tool(tool)) => Some(tool.id.as_str()),
+    let call = at.checked_sub(1).and_then(|before| match c.session.row_at(before) {
+        Some(crate::session::Row::Call(tool)) => Some(tool.id.as_str()),
         _ => None,
     });
     let Some(at) = call.and_then(|call| c.session.blocked.iter().position(|blocked| blocked.tool_id == call && blocked.notice == said)) else {
@@ -374,7 +374,7 @@ mod tests {
             chat::with(|c| {
                 c.cwd = "/work/shop".into();
                 c.session = Session::default();
-                c.session.items = vec![Item::Tool(open()), Item::Notice(SAID.into())];
+                c.session.set_rows(vec![Item::Tool(open()), Item::Notice(SAID.into())]);
                 keep(&mut c.session, of(SAID, &open(), 1));
             });
             calls
@@ -451,7 +451,7 @@ mod tests {
             let push = || tool("Bash", "git push", Detail::Command("git push".into()));
             chat::with(|c| {
                 c.session = Session::default();
-                c.session.items = vec![Item::Tool(push()), Item::Notice(SAID.into())];
+                c.session.set_rows(vec![Item::Tool(push()), Item::Notice(SAID.into())]);
                 keep(&mut c.session, of(SAID, &push(), 1));
             });
             let tree = drawn().0.to_string();

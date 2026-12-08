@@ -276,7 +276,7 @@ pub fn placed_after(c: &Chat, start: usize, end: usize, node: Node) -> Node {
     if mods.placed.is_empty() {
         return node;
     }
-    let items = c.session.items.len();
+    let items = c.session.walk().end;
     let item_of = |uuid: &str| c.session.prompts.iter().find(|prompt| prompt.uuid == uuid).map(|prompt| prompt.at).filter(|at| *at < items).or_else(|| mods.item_of(uuid, items));
     let (mut first, mut last) = (Vec::new(), Vec::new());
     for row in &mods.placed {
@@ -352,7 +352,7 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
         return None;
     }
     if key == SPINNER {
-        let mode = if c.session.thinking { "thinking" } else if c.session.items.iter().rev().any(|item| matches!(item, Item::Tool(tool) if tool.output.is_none())) { "tool-use" } else { "responding" };
+        let mode = if c.session.thinking { "thinking" } else if c.session.rows_in(..).rev().any(|(_, row)| matches!(row, Row::Call(tool) if tool.output.is_none())) { "tool-use" } else { "responding" };
         let word = if c.doing.0.is_empty() { "Working" } else { c.doing.0.as_str() };
         let props = json!({ "word": word, "message": null, "suffix": "", "mode": mode });
         return Some(mods::render_row(key, "Spinner", key, props, n));
@@ -372,8 +372,8 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
     if let Some(run) = key.strip_prefix(GROUP) {
         let (first, count) = run.split_once(':')?;
         let (first, count): (usize, usize) = (first.parse().ok()?, count.parse().ok()?);
-        let calls: Vec<Value> = c.session.items.iter().skip(first).filter_map(|item| match item {
-            Item::Tool(tool) => Some(tool),
+        let calls: Vec<Value> = c.session.rows_in(first..).filter_map(|(_, row)| match row {
+            Row::Call(tool) => Some(tool),
             _ => None,
         }).take(count).map(|tool| {
             let input = c.session.mods.tool_inputs.get(&tool.id).cloned().unwrap_or(json!({}));
@@ -388,8 +388,7 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
     }
     if let Some((component, at)) = key.strip_prefix(YOURS).map(|rest| ("UserMessage", rest)).or_else(|| key.strip_prefix(CLAUDES).map(|rest| ("AssistantMessage", rest))) {
         let at: usize = at.split(':').next()?.parse().ok()?;
-        let item = c.session.items.get(at)?;
-        let (Item::User(said) | Item::Text(said)) = item else {
+        let (Row::Message { said, pictures: [] } | Row::Reply(said)) = c.session.row_at(at)? else {
             return None;
         };
         // The message must still be the one asked for: a rewind puts another at its place.
@@ -400,7 +399,7 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
         let props = match component {
             "UserMessage" => json!({ "text": text, "origin": { "kind": "human" }, "isExpanded": false }),
             _ => {
-                let first = at == 0 || !matches!(c.session.items.get(at - 1), Some(Item::Text(_) | Item::Tool(_) | Item::Thought(..)));
+                let first = at == 0 || !matches!(c.session.row_at(at - 1), Some(Row::Reply(_) | Row::Call(_) | Row::Thought(..)));
                 json!({ "text": text, "isFirstOfReply": first })
             }
         };
@@ -411,8 +410,8 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
         (_, Some(call)) => ("ToolResult", call),
         _ => return Some(mods::render(key, n)),
     };
-    let tool = c.session.items.iter().rev().find_map(|item| match item {
-        Item::Tool(tool) if tool.id == call => Some(tool),
+    let tool = c.session.rows_in(..).rev().find_map(|(_, row)| match row {
+        Row::Call(tool) if tool.id == call => Some(tool),
         _ => None,
     })?;
     let mods = &c.session.mods;
@@ -1307,7 +1306,7 @@ mod tests {
     #[test]
     fn a_tool_row_is_asked_for_with_what_claude_codes_own_row_reads() {
         chat::with(|c| {
-            c.session.items = vec![Item::Tool(Tool {
+            c.session.set_rows(vec![Item::Tool(Tool {
                 id: "t1".into(),
                 name: "Bash".into(),
                 summary: "ls".into(),
@@ -1315,7 +1314,7 @@ mod tests {
                 detail: crate::session::Detail::Plain,
                 input: Default::default(),
                 images: Vec::new(),
-            })];
+            })]);
             c.session.mods.tool_called("t1", &json!({ "command": "ls" }));
             let asked: Value = serde_json::from_str(request_for(c, "use:t1", 4).unwrap().trim()).unwrap();
             assert_eq!(asked["request"]["props"], json!({ "tool": "Bash", "input": { "command": "ls" }, "isRunning": false, "isErrored": false, "isInterrupted": false, "output": "a\nb" }));
@@ -1341,7 +1340,7 @@ mod tests {
     #[test]
     fn messages_and_the_working_line_are_asked_for_and_take_what_a_mod_made_of_them() {
         chat::with(|c| {
-            c.session.items = vec![Item::User("Fix the build".into()), Item::Text("Done.".into())];
+            c.session.set_rows(vec![Item::User("Fix the build".into()), Item::Text("Done.".into())]);
             let yours = message_key(YOURS, 0, "Fix the build");
             let asked: Value = serde_json::from_str(request_for(c, &yours, 1).unwrap().trim()).unwrap();
             assert_eq!((&asked["request"]["component"], &asked["request"]["props"]), (&json!("UserMessage"), &json!({ "text": "Fix the build", "origin": { "kind": "human" }, "isExpanded": false })));
@@ -1349,7 +1348,7 @@ mod tests {
             let asked: Value = serde_json::from_str(request_for(c, &claudes, 2).unwrap().trim()).unwrap();
             assert_eq!(asked["request"]["props"], json!({ "text": "Done.", "isFirstOfReply": true }));
             // After a rewind another message stands there: the old key asks for nothing.
-            c.session.items[1] = Item::Text("Something else".into());
+            c.session.replace_row(1, Item::Text("Something else".into()));
             assert!(request_for(c, &claudes, 3).is_none());
             // As Claude Code answered a probe mod that reworded Claude's message and drew yours.
             let reworded = message_key(CLAUDES, 1, "Something else");
@@ -1370,7 +1369,7 @@ mod tests {
     fn a_question_and_a_run_of_calls_are_asked_for_with_claude_codes_props() {
         chat::with(|c| {
             let tool = |id: &str, output: Option<&str>| Item::Tool(Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: output.map(|said| (said.to_owned(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
-            c.session.items = vec![Item::User("Go".into()), tool("t1", Some("ok")), tool("t2", None)];
+            c.session.set_rows(vec![Item::User("Go".into()), tool("t1", Some("ok")), tool("t2", None)]);
             c.session.mods.tool_called("t1", &json!({ "command": "ls" }));
             let asked: Value = serde_json::from_str(request_for(c, "group:1:2", 1).unwrap().trim()).unwrap();
             assert_eq!(asked["request"]["component"], "ToolGroup");

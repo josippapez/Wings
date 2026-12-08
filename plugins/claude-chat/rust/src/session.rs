@@ -134,6 +134,7 @@ impl Finished {
 }
 
 #[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Tool {
     pub id: String,
     pub name: String,
@@ -151,6 +152,7 @@ pub struct Tool {
 /// A tool call's input as the summary leaves it out: its one line is cut at the first line break and at 200 characters,
 /// and says one field.
 #[derive(Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Input {
     /// The field the summary is made from, all of it, when the summary cuts it: empty when the summary is all of it.
     pub whole: String,
@@ -168,6 +170,7 @@ impl Input {
 
 /// What a tool call's input holds that its one-line summary doesn't.
 #[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub enum Detail {
     Plain,
     /// An edit: the lines it takes out and puts in.
@@ -194,6 +197,7 @@ pub const BROWSE_TOOLS: [&str; 2] = ["mcp__wings__browser__open", "mcp__wings__b
 
 /// The lines an Edit or MultiEdit changes, as `(added, text)`, cut at `DIFF_KEPT`.
 #[derive(Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Diff {
     pub added: usize,
     pub removed: usize,

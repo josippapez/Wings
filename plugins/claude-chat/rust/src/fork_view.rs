@@ -12,7 +12,7 @@ use crate::{
     chat::{self, Chat, State},
     fork::{Launch, add, normalized, resolve},
     rewind_view,
-    session::Item,
+    session::{Item, Row},
 };
 
 /// Lucide's `git-fork`, in a 24-point box.
@@ -78,8 +78,8 @@ pub fn header_dialog(c: &Chat) -> Option<Node> {
 /// The dialog that asks before forking before a message, while it is open.
 pub fn dialog(c: &Chat) -> Option<Node> {
     let uuid = c.fork_from.as_deref()?;
-    let said = c.session.prompts.iter().find(|prompt| prompt.uuid == uuid).and_then(|prompt| match c.session.items.get(prompt.at) {
-        Some(Item::User(said) | Item::UserImages(said, _)) => Some(said.trim()),
+    let said = c.session.prompts.iter().find(|prompt| prompt.uuid == uuid).and_then(|prompt| match c.session.row_at(prompt.at) {
+        Some(Row::Message { said, .. }) => Some(said.trim()),
         _ => None,
     });
     let said = match said {

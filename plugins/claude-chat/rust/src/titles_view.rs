@@ -6,7 +6,7 @@ use wings_plugin::ui::{Node, button, dialog as panel, muted, notice, row, stack,
 
 use crate::{
     chat::{self, Chat, State},
-    session::Item,
+    session::Row,
 };
 
 const WIDTH: u32 = 480;
@@ -43,8 +43,8 @@ pub fn dialog(c: &Chat) -> Option<Node> {
 
 /// What the conversation began with, for a suggested name.
 fn about(c: &Chat) -> Option<String> {
-    c.session.items.iter().find_map(|item| match item {
-        Item::User(said) | Item::UserImages(said, _) => Some(said.trim().to_owned()).filter(|said| !said.is_empty()),
+    c.session.rows_in(..).find_map(|(_, row)| match row {
+        Row::Message { said, .. } => Some(said.trim().to_owned()).filter(|said| !said.is_empty()),
         _ => None,
     })
 }
@@ -87,6 +87,7 @@ mod tests {
 
     use super::*;
     use crate::chat::with;
+    use crate::session::Item;
 
     type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>;
 
@@ -103,7 +104,7 @@ mod tests {
             c.input = Some(process.input());
             c.state = State::Running;
             c.session.id = Some("s1".into());
-            c.session.items.push(Item::User("Fix the flaky login test".into()));
+            c.session.set_rows(vec![Item::User("Fix the flaky login test".into())]);
         });
         calls
     }

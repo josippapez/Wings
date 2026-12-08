@@ -13,7 +13,7 @@ use wings_plugin::{
 use crate::{
     chat::{self, Chat},
     pane::{self, Pane},
-    session::{Detail, Item, Tool},
+    session::{Detail, Row, Tool},
     view::lead,
 };
 
@@ -86,14 +86,14 @@ fn host_of(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or(url)
 }
 
-fn is_browse(item: &Item) -> bool {
-    matches!(item, Item::Tool(Tool { detail: Detail::Browsed(_), .. }))
+fn is_browse(row: &Row) -> bool {
+    matches!(row, Row::Call(Tool { detail: Detail::Browsed(_), .. }))
 }
 
 /// What the newest call that loaded a page found.
 pub fn looked(c: &Chat) -> Option<Look> {
-    c.session.items.iter().rev().find_map(|item| match item {
-        Item::Tool(Tool { detail: Detail::Browsed(_), output: Some((output, false)), .. }) => looked_at(output),
+    c.session.rows_in(..).rev().find_map(|(_, row)| match row {
+        Row::Call(Tool { detail: Detail::Browsed(_), output: Some((output, false)), .. }) => looked_at(output),
         _ => None,
     })
 }
@@ -150,7 +150,7 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
 
 /// Whether the call at `at` is the newest that loaded a page.
 pub fn is_latest(c: &Chat, at: usize) -> bool {
-    !c.session.items[at + 1..].iter().any(is_browse)
+    !c.session.rows_in(at + 1..).any(|(_, row)| is_browse(&row))
 }
 
 #[cfg(test)]

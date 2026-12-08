@@ -5,7 +5,8 @@
 
 use serde_json::Value;
 
-use crate::session::{Item, Session};
+#[cfg(any(feature = "chat", test))]
+use crate::session::{Row, Session};
 
 /// HTTP statuses that say "not now": the request timed out, the account is rate limited, or the server failed or is
 /// overloaded (529).
@@ -22,9 +23,10 @@ pub fn retryable(result: &Value) -> bool {
 }
 
 /// The prompt to send again: the last message you typed, as long as it has no pictures (those aren't kept in the item).
+#[cfg(any(feature = "chat", test))]
 pub fn prompt(session: &Session) -> Option<String> {
-    match session.items.iter().rev().find(|item| matches!(item, Item::User(_) | Item::UserImages(..))) {
-        Some(Item::User(said)) => Some(said.clone()),
+    match session.rows_in(..).rev().find(|(_, row)| matches!(row, Row::Message { .. })) {
+        Some((_, Row::Message { said, pictures: [] })) => Some(said.to_owned()),
         _ => None,
     }
 }
@@ -41,7 +43,7 @@ fn again() {
 #[cfg(feature = "chat")]
 pub fn button(at: usize, c: &crate::chat::Chat) -> Option<wings_plugin::ui::Node> {
     use wings_plugin::ui::{button, row};
-    let shown = c.session.retryable && at + 1 == c.session.items.len() && !c.session.working && prompt(&c.session).is_some();
+    let shown = c.session.retryable && at + 1 == c.session.walk().end && !c.session.working && prompt(&c.session).is_some();
     shown.then(|| row().child(button("Try again", "default", false, again).prop("size", "sm")))
 }
 
@@ -50,6 +52,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::session::Item;
 
     fn failed(extra: Value) -> Session {
         let mut session = Session::default();

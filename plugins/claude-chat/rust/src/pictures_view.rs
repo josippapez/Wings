@@ -9,7 +9,7 @@ use wings_plugin::ui::{Node, fill_dialog, icon_button, icons, image, muted, row,
 use crate::{
     chat::{self, Chat},
     images,
-    session::Item,
+    session::Row,
 };
 
 /// A thumbnail's box, in points, and one in the viewer's strip.
@@ -43,13 +43,13 @@ pub struct Picture {
 pub fn all(c: &Chat) -> Vec<Picture> {
     let mut seen = HashSet::new();
     let mut all = Vec::new();
-    for item in &c.session.items {
-        let (ids, from) = match item {
-            Item::UserImages(_, ids) => (ids, "From you".to_owned()),
-            Item::Images(ids) => (ids, "From Claude".to_owned()),
-            Item::Tool(tool) => {
+    for (_, row) in c.session.rows_in(..) {
+        let (ids, from) = match row {
+            Row::Message { pictures: ids, .. } => (ids, "From you".to_owned()),
+            Row::Pictures(ids) => (ids, "From Claude".to_owned()),
+            Row::Call(tool) => {
                 let target = tool.summary.rsplit('/').next().unwrap_or_default();
-                (&tool.images, format!("From Claude · {} {target}", tool.name).trim_end().to_owned())
+                (tool.images.as_slice(), format!("From Claude · {} {target}", tool.name).trim_end().to_owned())
             }
             _ => continue,
         };
@@ -132,7 +132,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::session::{Session, Tool};
+    use crate::session::{Item, Session, Tool};
 
     fn tool(name: &str, summary: &str, images: &[&str]) -> Item {
         Item::Tool(Tool {
@@ -149,7 +149,7 @@ mod tests {
     fn chat_of(items: Vec<Item>) {
         chat::with(|c| {
             c.session = Session::default();
-            c.session.items = items;
+            c.session.set_rows(items);
             c.picture = None;
         });
     }

@@ -15,7 +15,7 @@ use wings_plugin::{
 use crate::{
     chat::{self, State},
     fork::Launch,
-    session::Item,
+    session::{Item, Row},
 };
 
 /// Lucide's `git-fork`, in a 24-point box.
@@ -80,7 +80,7 @@ pub fn offered(c: &chat::Chat) -> bool {
     !c.cwd.is_empty()
         && c.branch.is_some()
         && matches!(c.state, State::Starting | State::Running)
-        && !c.session.items.iter().any(|item| matches!(item, Item::User(_) | Item::UserImages(..)))
+        && !c.session.rows_in(..).any(|(_, row)| matches!(row, Row::Message { .. }))
 }
 
 /// The folder a chat that was moved into a worktree starts in when it opens again, for the tab to keep.
@@ -230,7 +230,7 @@ mod tests {
             c.folder = "shop".into();
             c.branch = Some("main".into());
             c.state = State::Running;
-            c.session.items.clear();
+            c.session.set_rows(Vec::new());
             c.draft = draft.into();
             c.run += 1;
         });
@@ -260,14 +260,14 @@ mod tests {
         chat::with(|c| c.branch = None);
         assert!(drawn().is_none(), "not a git folder");
         chat::with(|c| c.branch = Some("main".into()));
-        chat::with(|c| c.session.items.push(Item::Text("Hello".into())));
+        chat::with(|c| c.session.set_rows(vec![Item::Text("Hello".into())]));
         assert!(drawn().is_some(), "something Claude said is not a message of yours");
-        chat::with(|c| c.session.items.push(Item::User("hi".into())));
+        chat::with(|c| c.session.set_rows(vec![Item::Text("Hello".into()), Item::User("hi".into())]));
         assert!(drawn().is_none(), "gone after the first message");
-        chat::with(|c| c.session.items = vec![Item::UserImages(String::new(), vec!["a".into()])]);
+        chat::with(|c| c.session.set_rows(vec![Item::UserImages(String::new(), vec!["a".into()])]));
         assert!(drawn().is_none());
         chat::with(|c| {
-            c.session.items.clear();
+            c.session.set_rows(Vec::new());
             c.state = State::Failed("no".into());
         });
         assert!(drawn().is_none());
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(drawn().unwrap().matches("\"Worktree\"").count(), 1, "only the label is left: {}", drawn().unwrap());
         chat::with(|c| c.narrow = None);
         // Once there is a message, it can't be turned on.
-        chat::with(|c| c.session.items.push(Item::User("hi".into())));
+        chat::with(|c| c.session.set_rows(vec![Item::User("hi".into())]));
         toggle();
         assert!(!with(|state| state.on));
     }
