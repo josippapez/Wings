@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.193 · 2026-12-08
+
+- **An agent's Browser tab has your extensions**: a page Claude opens in the Browser loads the extensions you added there, so when it hands you a sign-in you can fill it with your password manager. They went missing when agent tabs moved to their Claude account's own profile. Each profile keeps its own copy, so unlock a password manager once in it.
+- **Browser 0.12.2**: a page beside a chat shows your extensions' buttons in its address bar.
+- **Claude chat 0.92.4**: an experimental Code Mode switch under New chats, where Claude writes JavaScript that makes several tool calls in one step.
+
 ## 0.2.192 · 2026-12-08
 
 - **A running time is never cut off**: when a counting time grows wider, from "9s" to "10s", it gets its room at once, so a tool card's "13s" no longer loses its last letter.
