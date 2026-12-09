@@ -266,6 +266,9 @@ fn a_resume_loads_the_session_and_tells_the_chat_its_conversation() {
     assert_eq!(said, ["user_message", "assistant_message", "user_message", "tool", "assistant_message", "user_message", "tool", "user_message", "tool", "user_message", "assistant_message"]);
     let tools: Vec<Value> = sent.iter().filter(|frame| frame["item"]["kind"] == "tool").map(|frame| frame["item"]["status"].clone()).collect();
     assert_eq!(tools, [json!("done"), json!("failed"), json!("failed")]);
+    // The chat draws a call with no output as still running: `ls -la`, stopped at its card, gave back nothing.
+    let outputs: Vec<Value> = sent.iter().filter(|frame| frame["item"]["kind"] == "tool").map(|frame| frame["item"]["output"].clone()).collect();
+    assert_eq!(outputs[2], json!(""), "a finished call says what it gave back, nothing included");
     assert_eq!(sent.last().unwrap()["mode"], "default", "the load's answer names the mode");
 
     // A chat that follows it anew while it runs is told the same conversation, deltas folded into whole items.

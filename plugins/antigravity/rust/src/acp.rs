@@ -441,7 +441,9 @@ fn tool_item(id: &str, call: &Value, stopped: bool) -> Item {
         Value::Null => Value::Object(Map::new()),
         input => input.clone(),
     };
-    let body = ItemBody::Tool { title: call["title"].as_str().unwrap_or(&name).to_owned(), name, action, input, output: output(call), exit_code: None, summary: None, by_person: false };
+    // The chat reads a call with no output as one still running, so one that ended with nothing to show says so.
+    let output = output(call).or_else(|| matches!(status, ItemStatus::Done | ItemStatus::Failed | ItemStatus::Stopped).then(String::new));
+    let body = ItemBody::Tool { title: call["title"].as_str().unwrap_or(&name).to_owned(), name, action, input, output, exit_code: None, summary: None, by_person: false };
     item(id, status, body)
 }
 
