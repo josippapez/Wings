@@ -234,6 +234,8 @@ pub struct Workspace {
     shown: project_tabs::ProjectTabs,
     /// The desktop's plugins that have a native build, each with its main running.
     plugins: Vec<Installed>,
+    /// Where the chat is among them.
+    chat: views::Chat,
     /// What the plugins ask of the window, and what it tells them.
     plugin_env: Arc<plugin_env::AppEnv>,
     /// The panes, badges, status strips and notices of plugins, as the window shows them.
@@ -483,6 +485,7 @@ impl Workspace {
             close_chat: Default::default(),
             badge_card: None,
             transcript_plugins: Vec::new(),
+            chat: Default::default(),
             right: right_stack::Stack::default(),
             sidebar_pages: HashMap::new(),
             panes: HashMap::new(),
@@ -627,6 +630,7 @@ impl Workspace {
             }
             _ => Vec::new(),
         };
+        this.find_chat();
         this.plugin_env.set_plugins(&this.plugins);
         // Nothing has drawn yet, so nothing draws again: a second draw as the window opened took the keyboard from the
         // restored tab's pane to the last pane drawn.

@@ -444,6 +444,7 @@ impl Workspace {
         self.plugins.extend(started);
         self.plugins
             .sort_by_key(|installed| installed.name.to_lowercase());
+        self.find_chat();
         self.reopen_tabs_closed_for_approval(id, cx);
         if in_place {
             self.reload_plugin_pages(id, old.as_deref(), window, cx);
@@ -556,6 +557,7 @@ impl Workspace {
         self.sections.forget_plugin(id);
         self.plugin_env.running.remove(id);
         let stopped = self.plugins.remove(at);
+        self.find_chat();
         !stopped.plugin.manifest.contributes.blocks.is_empty()
     }
 

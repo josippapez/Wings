@@ -24,7 +24,7 @@ use crate::{
 };
 use wings_agents::detect::AgentState;
 
-use super::{Active, Workspace, plugin_ui::palette, sidebar::Scale, views::chat_plugin};
+use super::{Active, Workspace, plugin_ui::palette, sidebar::Scale};
 
 /// Rows a section lists before "Show more".
 const ROWS_SHOWN: usize = 5;
@@ -326,7 +326,7 @@ impl Workspace {
 
     /// The chat plugin's chats section, which Chat lists first.
     pub(super) fn is_chats_section(&self, key: &str) -> bool {
-        chat_plugin(&self.plugins).is_some_and(|chat| key == section_key(&chat.id, "chats"))
+        self.chat.chats_section.as_deref() == Some(key)
     }
 
     /// Chats are what Chat lists, not a row to hide.
