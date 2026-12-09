@@ -197,23 +197,27 @@ impl Running {
         self.1.store(timeout.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Hands `frame` (the JSON text of a checked frame) the plugin `from` streamed as its provider `provider` to the main of
-    /// every running plugin that may act as the Session chat, in order, tagged with `<from>/<provider>`. Only a plugin that
-    /// declares `provider` sends. Fails when a consumer is too far behind to take it.
-    pub fn send_frame(&self, from: &str, provider: &str, frame: &str) -> Result<(), String> {
+    /// Hands `frame` (the JSON text of a checked frame of the session `session`) the plugin `from` streamed as its provider
+    /// `provider` to the main of every running plugin that may act as the Session chat, in order, tagged with
+    /// `<from>/<provider>`, and to the pages of those plugins that follow that session, paced (`PluginHost::hear_session_frame`).
+    /// Only a plugin that declares `provider` sends. Fails when a consumer is too far behind to take it.
+    pub fn send_frame(&self, from: &str, provider: &str, session: &str, frame: &str) -> Result<(), String> {
         let running = self.0.lock().unwrap();
         let declared = running.get(from).is_some_and(|sender| sender.plugin.manifest.contributes.session_providers.iter().any(|p| p.id == provider));
         if !declared {
             return Err(format!("{from} has no session provider {provider}"));
         }
-        let tag = serde_json::Value::String(format!("{from}/{provider}"));
+        let name = format!("{from}/{provider}");
+        let tag = serde_json::Value::String(name.clone());
         let text = format!(r#"{{"provider":{tag},"frame":{frame}}}"#);
         let mut behind = false;
+        // Neither waits for a frame: each only queues the text, so holding `running` here holds up no page.
         for target in running.values() {
             if may_use_session_chat(&target.plugin)
                 && let Some(host) = target.host.upgrade()
             {
                 behind |= !host.hear_frame(&text);
+                behind |= !host.hear_session_frame(&name, session, &text);
             }
         }
         if behind { Err("The chat is too far behind to take this frame. Ask it to read the session again".into()) } else { Ok(()) }
@@ -582,9 +586,9 @@ pub trait Env: Send + Sync + 'static {
     fn call_provider(&self, provider: &str, _method: &str, _params: serde_json::Value, reply: crate::page::runtime::Reply) {
         reply.err(format!("There is no session provider {provider}"));
     }
-    /// Streams `frame`, the JSON text of a checked frame, as the plugin `from`'s session provider `provider`
-    /// (`Running::send_frame`). The host has checked `from` declares it.
-    fn send_frame(&self, _from: &str, _provider: &str, _frame: &str) -> Result<(), String> {
+    /// Streams `frame`, the JSON text of a checked frame of the session `session`, as the plugin `from`'s session provider
+    /// `provider` (`Running::send_frame`). The host has checked `from` declares it.
+    fn send_frame(&self, _from: &str, _provider: &str, _session: &str, _frame: &str) -> Result<(), String> {
         Ok(())
     }
     /// Makes a git worktree of the project in folder `project`, on a new `branch` from `base` or the repo's default
@@ -809,10 +813,6 @@ pub struct Access {
 }
 
 impl Access {
-    /// The folder for `CLAUDE_CONFIG_DIR` in a program the plugin runs in `cwd` with `account`, `None` to leave it as it
-    /// is: with no `account` asked, or for the default account. Picking an account by name needs `claudeAccounts`.
-    pub(super) fn claude_config_dir(
-        &self,
     /// Whether the plugin is a built-in integration plugin: one of Wings' own that runs a coding agent's CLI for the chat
     /// (it declares `sessionProviders`). Its main writes to the programs it starts without a click, keeps them running
     /// through a restart of Wings. Any other plugin, an outside provider included, keeps the limits
@@ -821,6 +821,10 @@ impl Access {
         self.builtin && wings_plugins::permissions::session_provider_ids(&self.plugin).next().is_some()
     }
 
+    /// The folder for `CLAUDE_CONFIG_DIR` in a program the plugin runs in `cwd` with `account`, `None` to leave it as it
+    /// is: with no `account` asked, or for the default account. Picking an account by name needs `claudeAccounts`.
+    pub(super) fn claude_config_dir(
+        &self,
         account: Option<&super::account::AccountRequest>,
         cwd: &std::path::Path,
     ) -> Result<Option<PathBuf>, String> {

@@ -1,8 +1,8 @@
 //! Session providers: a plugin that declares `contributes.sessionProviders` answers calls and streams frames, and a plugin
 //! with `permissions.sessionChat` (the Session chat) lists the providers, calls them and hears their frames. The host
-//! sorts which plugin may do which and checks a frame's shape; it never reads a frame's contents. A plugin that declares
-//! a provider gets no access to other plugins from it: it can only answer the chat, and the chat is whoever the user
-//! approved for `sessionChat`.
+//! sorts which plugin may do which and checks a frame's shape; it reads nothing of a frame but its session, which says
+//! the chat's pages that get it (`follow`). A plugin that declares a provider gets no access to other plugins from it: it
+//! can only answer the chat, and the chat is whoever the user approved for `sessionChat`.
 
 use serde_json::{Value, json};
 use wings_plugins::permissions::{may_use_session_chat, session_provider_ids};
@@ -28,12 +28,35 @@ pub(super) fn providers(access: &Access) -> Result<String, String> {
     to_json(&access.env.session_providers())
 }
 
+/// Whether `provider` names one as `<plugin>/<id>`, both parts non-empty.
+fn well_formed(provider: &str) -> bool {
+    provider.split_once('/').is_some_and(|(plugin, id)| !plugin.is_empty() && !id.is_empty() && !id.contains('/'))
+}
+
+/// The most characters of a session id a page may follow: a Claude Code session id is 36, and a page's name, which may
+/// hold one, is up to 128 as well.
+const SESSION_MAX: usize = 128;
+
+/// `followSession` and `unfollowSession`'s `{ provider, session }`, checked, for the chat: the provider as `callProvider`
+/// takes it and a session id of 1 to `SESSION_MAX` characters. Which frame may follow is `follow`'s to say.
+pub(in crate::page::plugin) fn follow_params(access: &Access, method: &str, params: &Value) -> Result<(String, String), String> {
+    require_chat(access)?;
+    let provider = params.get("provider").and_then(Value::as_str).unwrap_or_default();
+    if !well_formed(provider) {
+        return Err(format!(r#"{method} takes a provider like "claude-code/claude""#));
+    }
+    let session = params.get("session").and_then(Value::as_str).unwrap_or_default();
+    if session.is_empty() || session.chars().count() > SESSION_MAX {
+        return Err(format!("{method} takes a session of 1 to {SESSION_MAX} characters"));
+    }
+    Ok((provider.to_owned(), session.to_owned()))
+}
+
 /// `callProvider`: a provider's `method` with `params`, for the chat.
 pub(super) fn call_provider(access: &Access, params: &Value, reply: Reply) -> Result<(), String> {
     require_chat(access)?;
     let provider = params.get("provider").and_then(Value::as_str).unwrap_or_default();
-    let well_formed = provider.split_once('/').is_some_and(|(plugin, id)| !plugin.is_empty() && !id.is_empty() && !id.contains('/'));
-    if !well_formed {
+    if !well_formed(provider) {
         return Err(r#"callProvider takes a provider like "claude-code/claude""#.into());
     }
     let method = params.get("method").and_then(Value::as_str).unwrap_or_default();
@@ -73,7 +96,8 @@ pub(super) fn send_frame(access: &Access, params: &Value) -> Result<String, Stri
     if text.len() > FRAME_MAX {
         return Err(format!("A frame is up to {} MB of JSON", FRAME_MAX >> 20));
     }
-    access.env.send_frame(id, provider, &text)?;
+    let session = frame["session"].as_str().unwrap_or_default();
+    access.env.send_frame(id, provider, session, &text)?;
     Ok("null".into())
 }
 

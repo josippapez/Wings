@@ -101,6 +101,9 @@ pub enum Message {
     ProviderCall,
     /// A frame a session provider streamed, `{ provider, frame }`, for `onProviderFrame`.
     ProviderFrame,
+    /// The frames of the sessions a page follows (`followSession`) that came since its last batch, as a JSON array of
+    /// `{ provider, frame }` in the order they were streamed, for `onSessionFrames`.
+    SessionFrames,
     /// JSON from another frame of the plugin, for `onBroadcast`.
     Broadcast,
     /// The JSON list of panes, for `onPanes`.
@@ -154,6 +157,7 @@ impl Message {
             Message::Providers => "providers",
             Message::ProviderCall => "providerCall",
             Message::ProviderFrame => "providerFrame",
+            Message::SessionFrames => "sessionFrames",
             Message::Broadcast => "broadcast",
             Message::Panes => "panes",
             Message::Transcript => "transcript",

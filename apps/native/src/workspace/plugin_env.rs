@@ -524,8 +524,8 @@ impl Env for AppEnv {
         self.running.call_provider(provider, method, params, reply);
     }
 
-    fn send_frame(&self, from: &str, provider: &str, frame: &str) -> Result<(), String> {
-        self.running.send_frame(from, provider, frame)
+    fn send_frame(&self, from: &str, provider: &str, session: &str, frame: &str) -> Result<(), String> {
+        self.running.send_frame(from, provider, session, frame)
     }
 
     fn emit(&self, from: &str, name: &str, data: &serde_json::Value) {

@@ -2,7 +2,7 @@
 
 use std::{
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -10,10 +10,13 @@ use serde_json::{Value, json};
 use crate::page::{
     plugin::{
         Access, PluginHost,
-        testing::{Caller, FakeEnv, Frame, WAIT, plugin},
+        testing::{Caller, FakeEnv, Frame, Heard, WAIT, call_from_main, plugin, show},
         tests::Root,
     },
-    runtime::fake::{self, Cx, Guest},
+    runtime::{
+        Event, PageRuntime,
+        fake::{self, Cx, Guest},
+    },
 };
 
 /// A main that passes on the provider messages it hears: the list and the frames.
@@ -233,7 +236,8 @@ fn the_list_updates_when_a_provider_plugin_is_added_or_removed() {
     assert_eq!(chat.call("providers", json!({})), Ok(json!([])));
 }
 
-/// A frame goes to the plugin's main and to no page, so a stream of them redraws nothing: a page of the chat is told nothing.
+/// A frame goes to the plugin's main and to no page that doesn't follow its session, so a stream of them redraws nothing:
+/// a page of the chat that follows nothing is told nothing.
 #[test]
 fn frames_and_list_changes_go_to_the_main_and_never_to_a_page() {
     let world = World::new();
@@ -250,4 +254,184 @@ fn frames_and_list_changes_go_to_the_main_and_never_to_a_page() {
     }
     assert_eq!(chat.next().0, "providers");
     assert!(page_heard.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+fn frame_of(session: &str, seq: u32) -> Value {
+    json!({ "session": session, "seq": seq, "type": "item.updated" })
+}
+
+/// A page that makes the calls a test asks for and passes on what they come to, and each batch of session frames it
+/// hears. It renders once for each batch, as a page builds once for each message it gets.
+struct Following {
+    answers: mpsc::Sender<Result<Value, String>>,
+    batches: mpsc::Sender<Vec<Value>>,
+}
+
+impl Guest for Following {
+    fn event(&mut self, cx: &mut Cx<'_>, handler: &str, payload: &Value) {
+        if handler == "call" {
+            cx.call(payload["method"].as_str().unwrap(), payload["params"].clone());
+        }
+    }
+
+    fn deliver(&mut self, cx: &mut Cx<'_>, kind: &str, _id: u32, text: &str) {
+        match kind {
+            "resolve" => drop(self.answers.send(Ok(serde_json::from_str(text).unwrap()))),
+            "reject" => drop(self.answers.send(Err(text.into()))),
+            "sessionFrames" => {
+                let batch: Vec<Value> = serde_json::from_str(text).unwrap();
+                show(cx, json!(batch.len()));
+                let _ = self.batches.send(batch);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A `Following` page of a plugin: it runs while this is held, and closes when it is dropped.
+struct Page {
+    runtime: PageRuntime,
+    answers: mpsc::Receiver<Result<Value, String>>,
+    batches: mpsc::Receiver<Vec<Value>>,
+    renders: mpsc::Receiver<()>,
+}
+
+impl Page {
+    fn open(host: &PluginHost) -> Self {
+        let (answer, answers) = mpsc::channel();
+        let (batch, batches) = mpsc::channel();
+        let (render, renders) = mpsc::channel();
+        let source = fake::source("page", move || Box::new(Following { answers: answer.clone(), batches: batch.clone() }));
+        let runtime = host
+            .open_page(&source, move |event| {
+                if matches!(event, Event::Tree(_)) {
+                    let _ = render.send(());
+                }
+            })
+            .unwrap();
+        Self { runtime, answers, batches, renders }
+    }
+
+    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        assert!(self.runtime.dispatch("call", Some(&json!({ "method": method, "params": params }))));
+        self.answers.recv_timeout(WAIT).expect("the page's call to be answered")
+    }
+
+    fn follow(&self, session: &str) -> Result<Value, String> {
+        self.call("followSession", json!({ "provider": "agent/claude", "session": session }))
+    }
+
+    /// The next `count` frames the page heard, over as many batches as they came in, and how many batches that was.
+    fn frames(&self, count: usize) -> (Vec<Value>, usize) {
+        let (mut frames, mut batches) = (Vec::new(), 0);
+        while frames.len() < count {
+            frames.extend(self.batches.recv_timeout(WAIT).expect("the page to hear the session's frames"));
+            batches += 1;
+        }
+        (frames, batches)
+    }
+
+    /// The `(session, seq)` of each of the next `count` frames the page heard.
+    fn seqs(&self, count: usize) -> Vec<(String, u64)> {
+        let frames = self.frames(count).0;
+        frames.iter().map(|heard| (heard["frame"]["session"].as_str().unwrap().to_owned(), heard["frame"]["seq"].as_u64().unwrap())).collect()
+    }
+
+    /// Whether the page hears no more frames for a moment.
+    fn hears_nothing(&self) -> bool {
+        self.batches.recv_timeout(Duration::from_millis(300)).is_err()
+    }
+}
+
+/// A page of the chat that follows a session gets that session's frames, in order, and no other's; a page that follows
+/// nothing gets none, and main still hears every frame.
+#[test]
+fn a_page_that_follows_a_session_gets_its_frames_in_order_and_no_others() {
+    let world = World::new();
+    let (agent, chat) = (world.agent(), world.chat());
+    let (following, idle) = (Page::open(&chat.host), Page::open(&chat.host));
+    assert_eq!(following.follow("s1"), Ok(json!(null)));
+    let streaming = Caller::start(&agent.host);
+    let send = |session: &str, seq: u32| streaming.call("sendFrame", json!({ "frame": frame_of(session, seq) }));
+    for seq in 0..20 {
+        assert_eq!(send(if seq % 2 == 0 { "s1" } else { "s2" }, seq), Ok(json!(null)));
+    }
+    let s1: Vec<(String, u64)> = (0..20).step_by(2).map(|seq| ("s1".to_owned(), seq)).collect();
+    assert_eq!(following.seqs(10), s1);
+    for seq in 0..20 {
+        assert_eq!(chat.next().1["frame"]["seq"], seq);
+    }
+    assert!(following.hears_nothing());
+    assert!(idle.hears_nothing());
+    // A page may follow several sessions, and stops following one without the others.
+    assert_eq!(following.follow("s2"), Ok(json!(null)));
+    assert_eq!(following.call("unfollowSession", json!({ "provider": "agent/claude", "session": "s1" })), Ok(json!(null)));
+    assert_eq!(send("s1", 20), Ok(json!(null)));
+    assert_eq!(send("s2", 21), Ok(json!(null)));
+    assert_eq!(following.seqs(1), [("s2".to_owned(), 21_u64)]);
+    assert!(following.hears_nothing());
+}
+
+/// A burst of frames builds a following page a few times, not once a frame: the frames that come within 33 ms of a batch
+/// go together in the next one. Each frame as a message of its own would render the page 200 times.
+#[test]
+fn a_burst_of_frames_reaches_a_following_page_in_a_few_paced_batches() {
+    const FRAMES: u32 = 200;
+    let world = World::new();
+    let (agent, chat) = (world.agent(), world.chat());
+    let page = Page::open(&chat.host);
+    assert_eq!(page.follow("s1"), Ok(json!(null)));
+    let streaming = Caller::start(&agent.host);
+    let started = Instant::now();
+    for seq in 0..FRAMES {
+        streaming.send("sendFrame", json!({ "frame": frame_of("s1", seq) }));
+    }
+    for _ in 0..FRAMES {
+        assert_eq!(streaming.next(), Heard::Done(Ok(json!(null))));
+    }
+    let (frames, batches) = page.frames(FRAMES as usize);
+    let elapsed = started.elapsed().as_millis() as usize;
+    let seqs: Vec<u64> = frames.iter().map(|heard| heard["frame"]["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, (0..FRAMES as u64).collect::<Vec<_>>());
+    assert!(frames.iter().all(|heard| heard["provider"] == "agent/claude"));
+    let renders = page.renders.try_iter().count();
+    eprintln!("[measure] frames={FRAMES} renders={renders} elapsed_ms={elapsed}");
+    assert_eq!(renders, batches);
+    // One batch at once, then at most one every 33 ms, with one to spare for a tick that falls at the edge.
+    assert!(renders <= elapsed / 33 + 2, "{renders} renders in {elapsed} ms");
+    assert!(renders < FRAMES as usize, "{renders} renders for {FRAMES} frames");
+}
+
+#[test]
+fn only_a_page_of_the_chat_follows_a_session() {
+    let world = World::new();
+    let (_agent, chat) = (world.agent(), world.chat());
+    let tools = world.start("tools", false, false, false);
+    let params = json!({ "provider": "agent/claude", "session": "s1" });
+    assert_eq!(Page::open(&tools.host).call("followSession", params.clone()), Err("tools may not use session providers".into()));
+    let page = Page::open(&chat.host);
+    assert_eq!(page.call("followSession", json!({ "provider": "claude", "session": "s1" })), Err(r#"followSession takes a provider like "claude-code/claude""#.into()));
+    assert_eq!(page.call("followSession", json!({ "provider": "agent/claude", "session": "" })), Err("followSession takes a session of 1 to 128 characters".into()));
+    let main_only = "Only a page follows a session; main hears every frame already".to_owned();
+    assert_eq!(call_from_main(&chat.host, "followSession", params.clone()), Err(main_only.clone()));
+    assert_eq!(call_from_main(&chat.host, "unfollowSession", params), Err(main_only));
+}
+
+/// A page that closes stops following: nothing waits for it, so a stream past what may wait for a page still goes.
+#[test]
+fn a_page_that_closes_stops_following() {
+    let world = World::new();
+    let (agent, chat) = (world.agent(), world.chat());
+    let page = Page::open(&chat.host);
+    assert_eq!(page.follow("s1"), Ok(json!(null)));
+    let streaming = Caller::start(&agent.host);
+    assert_eq!(streaming.call("sendFrame", json!({ "frame": frame_of("s1", 0) })), Ok(json!(null)));
+    assert_eq!(page.seqs(1), [("s1".to_owned(), 0_u64)]);
+    assert_eq!(chat.host.shared.follows.following(), 1);
+    drop(page);
+    assert_eq!(chat.host.shared.follows.following(), 0);
+    // More than the 1,024 frames that may wait for one page.
+    for seq in 1..=1100 {
+        assert_eq!(streaming.call("sendFrame", json!({ "frame": frame_of("s1", seq) })), Ok(json!(null)), "frame {seq}");
+    }
 }

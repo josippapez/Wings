@@ -45,6 +45,7 @@ mod calls;
 mod diff;
 mod disk;
 mod env;
+mod follow;
 mod pages;
 mod pick;
 mod process;
@@ -189,6 +190,8 @@ struct Shared {
     next_orphan: AtomicU64,
     /// The names the pages took, and the writes handed between them (see `pages`).
     pages: Mutex<pages::Pages>,
+    /// The pages that follow a session, and the session frames waiting for each (see `follow`).
+    follows: follow::Follows,
     /// The threads the frames' calls run on (`off_thread`), and the calls waiting for one.
     workers: Arc<Mutex<calls::Workers>>,
 }
@@ -372,9 +375,6 @@ const REFUSALS_LOGGED: usize = 256;
 const USER_ACTION: Duration = Duration::from_secs(5);
 
 impl Link for FrameLink {
-    fn user_event(&self) {
-        *self.acted.lock().unwrap() = Some(Instant::now());
-    }
     /// A provider's main keeps the sessions it streams, so any plugin that declares `sessionProviders`, one from outside
     /// too, gets the bigger heap (the user decided on 2026-12-09). Only the heap: writing without a click and surviving
     /// programs stay with built-in integration plugins.
@@ -383,6 +383,9 @@ impl Link for FrameLink {
             && self.shared.access.as_ref().is_some_and(|access| wings_plugins::permissions::session_provider_ids(&access.plugin).next().is_some())
     }
 
+    fn user_event(&self) {
+        *self.acted.lock().unwrap() = Some(Instant::now());
+    }
 
     /// The same click `call` lets one call that needs it use (`copyText`, `webExtensions`...): a page's, as no click
     /// reaches main.
@@ -542,13 +545,13 @@ impl Link for FrameLink {
         // on with your click there counts as one here (`pages`), and goes before a click of this page's own.
         // Arming a message for later (`processArm`) needs a click too; taking it back, arming what is armed already, or
         // arming the one message of a chat you let continue by itself (`autoContinue`), doesn't.
-        let unprompted = match method {
-            "processWrite" => integration_main || self.unprompted_write(&params),
-            "processArm" => params["text"].is_null() || self.armed_already(&params) || self.shared.may_continue(&params),
         // A built-in integration plugin's main drives the agent CLI it started for the chat, which sends it what you typed
         // there: the user decided on 2026-12-07 that it needs no click of its own. Any other main, and any other plugin's,
         // is still refused below.
         let integration_main = self.role == Role::Main && self.shared.access.as_ref().is_some_and(Access::integration);
+        let unprompted = match method {
+            "processWrite" => integration_main || self.unprompted_write(&params),
+            "processArm" => params["text"].is_null() || self.armed_already(&params) || self.shared.may_continue(&params),
             _ => false,
         };
         let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);
@@ -623,6 +626,9 @@ impl Link for FrameLink {
             && let Some(project) = self.state.as_ref().and_then(|state| state.project())
         {
             return self.shared.project_of(project, reply);
+        }
+        if matches!(method, "followSession" | "unfollowSession") {
+            return reply.done(follow::call(self, method, &params));
         }
         self.shared.call(method, params, reply)
     }
@@ -727,6 +733,7 @@ impl Drop for Membership {
             .lock()
             .unwrap()
             .retain(|frame| frame.id != self.id);
+        self.shared.follows.forget(self.id);
     }
 }
 
@@ -881,6 +888,7 @@ impl PluginHost {
                 orphans: Mutex::default(),
                 next_orphan: AtomicU64::new(0),
                 pages: Mutex::default(),
+                follows: follow::Follows::default(),
                 workers: Arc::default(),
             }),
             main: Mutex::default(),
@@ -1328,6 +1336,13 @@ impl PluginHost {
     /// streamed. False when the main is too far behind to take it.
     pub fn hear_frame(&self, json: &str) -> bool {
         self.main_inbox().is_none_or(|main| main.send_in_order(Message::ProviderFrame, 0, json.to_owned()) != Delivery::Full)
+    }
+
+    /// A frame of `session` that the session provider `provider` (`<plugin>/<id>`) streamed, as the JSON `{ provider,
+    /// frame }`, for the pages of this plugin that follow that session, in their next batch (`follow`). False when one of
+    /// them is too far behind to take it.
+    pub fn hear_session_frame(&self, provider: &str, session: &str, json: &str) -> bool {
+        self.shared.follows.hand(provider, session, json)
     }
 
     /// Another plugin's event, as the JSON `{ from, name, data }`, for the `onEvent` listeners of this plugin's main.

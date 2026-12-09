@@ -1,7 +1,8 @@
 //! Session providers: the channel between a plugin that provides coding agent sessions and the Session chat that draws
 //! them. A provider declares `contributes.sessionProviders` in its manifest, answers the chat's calls with
 //! `on_provider_call` and streams what its agent does with `send_frame`. The chat has `permissions.sessionChat`, lists the
-//! providers with `providers`, calls one with `call_provider` and hears every frame with `on_provider_frame`. A provider is
+//! providers with `providers`, calls one with `call_provider` and hears every frame with `on_provider_frame`; a page of the
+//! chat follows one session with `follow_session` and hears its frames, paced, with `on_session_frames`. A provider is
 //! addressed as `<plugin>/<id>`. Wings checks a frame is a JSON object with a `session` and a `type`, both text, in at
 //! most 4 MB, and reads nothing else of it. Needs a Wings with session providers.
 
@@ -117,6 +118,31 @@ pub fn on_provider_frame(listener: impl Fn(&str, &Value) + 'static) {
     on("providerFrame", move |_, heard| listener(heard["provider"].as_str().unwrap_or_default(), &heard["frame"]));
 }
 
+/// `wings.followSession`: this page hears the frames of `session` (its id, 1 to 128 characters) that `provider`
+/// (`<plugin>/<id>`) streams from now on, with `on_session_frames`. A page may follow several sessions; it stops with
+/// `unfollow_session` or when it closes. Only a page of a plugin with `permissions.sessionChat` follows: main hears every
+/// frame already. Needs Wings 0.2.202.
+pub fn follow_session(provider: &str, session: &str) -> Answer {
+    call("followSession", json!({ "provider": provider, "session": session }))
+}
+
+/// `wings.unfollowSession`: this page stops hearing the frames of `session` of `provider`, and those still on their way
+/// to it are dropped. Needs Wings 0.2.202.
+pub fn unfollow_session(provider: &str, session: &str) -> Answer {
+    call("unfollowSession", json!({ "provider": provider, "session": session }))
+}
+
+/// Hears the frames of the sessions this page follows (`follow_session`): `listener` gets each frame's `<plugin>/<id>`
+/// and the frame, in the order they were streamed. Wings hands them over in batches, at most one every 33 ms, and the
+/// page builds once after each batch however many frames it held. Needs Wings 0.2.202.
+pub fn on_session_frames(listener: impl Fn(&str, &Value) + 'static) {
+    on("sessionFrames", move |_, batch| {
+        for heard in batch.as_array().into_iter().flatten() {
+            listener(heard["provider"].as_str().unwrap_or_default(), &heard["frame"]);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{testing, tests::record};
@@ -131,6 +157,8 @@ mod tests {
         drop(call_provider("claude-code/claude", "list_sessions", &json!({ "limit": 5 })));
         drop(send_frame(&json!({ "session": "s1", "type": "turn.started" })));
         drop(send_frame_as("claude", &json!({ "session": "s1", "type": "turn.started" })));
+        drop(follow_session("claude-code/claude", "s1"));
+        drop(unfollow_session("claude-code/claude", "s1"));
         assert_eq!(
             *calls.borrow(),
             [
@@ -138,6 +166,8 @@ mod tests {
                 ("callProvider", json!({ "provider": "claude-code/claude", "method": "list_sessions", "params": { "limit": 5 } })),
                 ("sendFrame", json!({ "frame": { "session": "s1", "type": "turn.started" } })),
                 ("sendFrame", json!({ "provider": "claude", "frame": { "session": "s1", "type": "turn.started" } })),
+                ("followSession", json!({ "provider": "claude-code/claude", "session": "s1" })),
+                ("unfollowSession", json!({ "provider": "claude-code/claude", "session": "s1" })),
             ]
             .map(|(method, params)| (method.to_owned(), params))
         );
@@ -163,6 +193,18 @@ mod tests {
                 r#"frame a/b {"seq":2,"session":"s","type":"x"}"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_following_page_hears_each_frame_of_a_batch_in_order() {
+        testing::answer(|_, _| Ok(Value::Null));
+        let heard = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = heard.clone();
+        on_session_frames(move |provider, frame| seen.borrow_mut().push(format!("{provider} {}", frame["seq"])));
+        let batch = r#"[{"provider":"a/b","frame":{"session":"s","type":"x","seq":1}},{"provider":"a/c","frame":{"session":"s","type":"x","seq":2}}]"#;
+        super::super::deliver("sessionFrames", 0, batch.into());
+        run_ready();
+        assert_eq!(*heard.borrow(), ["a/b 1", "a/c 2"]);
     }
 
     #[test]

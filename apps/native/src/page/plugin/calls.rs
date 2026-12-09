@@ -1449,6 +1449,7 @@ mod session;
 mod session_detail;
 mod web;
 pub(super) use auto_continue::needs_click as continue_needs_click;
+pub(super) use session::follow_params as session_follow_params;
 pub(super) use web::needs_click as web_needs_click;
 #[cfg(test)]
 mod tests;
