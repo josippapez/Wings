@@ -264,3 +264,50 @@ fn the_headers_terminals_button_hides_and_shows_the_dock() {
     assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)), "on the one it showed last");
     assert_eq!(message_box(&opened), message_box(&hidden), "the message box keeps its id");
 }
+
+/// Wings's list of the tabs opened for this chat: an issue the sidebar opened, asked for `asked` times.
+fn issue_tab(asked: u32) -> Vec<Value> {
+    vec![json!({ "tab": "31", "plugin": "tasks", "view": "issue", "viewTitle": "Issue", "title": "WIN-214 Fix the cart", "icon": "todo", "own": false, "asked": asked })]
+}
+
+#[test]
+fn a_tab_opened_from_the_sidebar_shows_in_the_dock_with_its_own_title_full_screen_and_close() {
+    setup(false);
+    let asked = calls(|_| Value::Null);
+    chat::with(|c| c.opened.clear());
+    crate::browsing::heard(&issue_tab(1));
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (Some(Pane::Tab(31)), None), "it opens beside the chat");
+    let (tree, _) = page();
+    let head = slot(pane_split(&tree), "end");
+    assert!(said(head).contains("WIN-214 Fix the cart") && said(head).contains("Issue") && !said(head).contains("Browser"), "{}", said(head));
+    assert_eq!(all(head, &|n| n["type"] == "OpenedTab" && n["props"]["tab"] == "31").len(), 1, "its page is drawn in the pane: {head}");
+    let labels: Vec<_> = all(head, &|n| n["type"] == "Button").iter().filter_map(|n| n["props"]["label"].as_str()).map(str::to_owned).collect();
+    assert!(labels.contains(&"Full screen".to_owned()) && labels.contains(&"Close".to_owned()), "{labels:?}");
+    press("Full screen");
+    let (tree, _) = page();
+    let bar = all(&tree, &|n| n["type"] == "Bar" && n["props"]["variant"] == "slim")[0];
+    assert!(said(bar).starts_with("Claude chat WIN-214 Fix the cart"), "the breadcrumb: {}", said(bar));
+    press("Close");
+    assert!(asked.borrow().contains(&("closeProjectTab".to_owned(), json!({ "tab": "31" }))), "{:?}", asked.borrow());
+}
+
+#[test]
+fn a_tab_asked_for_again_comes_to_the_front_of_the_dock() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| c.opened.clear());
+    chat::with(|c| heard(c, listed(&[4])));
+    crate::browsing::heard(&issue_tab(1));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(31)));
+    press("pnpm dev 4");
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
+    // Wings lists it again for any other change: nothing moves. Asked again, it comes forward.
+    crate::browsing::heard(&issue_tab(1));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
+    crate::browsing::heard(&issue_tab(2));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(31)));
+    // In a page with no room beside the chat it is full screen.
+    chat::with(|c| (c.pane, c.pane_narrow) = (None, Some(true)));
+    crate::browsing::heard(&issue_tab(3));
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (None, Some(Pane::Tab(31))));
+}

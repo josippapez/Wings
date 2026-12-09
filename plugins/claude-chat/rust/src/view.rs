@@ -1059,7 +1059,7 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
         }
         Row::Job(done) => finished(at, &done, c),
         Row::Call(tool) => match &tool.detail {
-            Detail::Findings(found) => crate::findings_view::card_of(tool, found, c),
+            Detail::Findings(found) => crate::findings_view::card_of(tool, at, found, c),
             Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
             Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
             _ => return None,

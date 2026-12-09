@@ -1,5 +1,6 @@
 //! Claude's browser: the Browser tab Claude opened for this chat, which Wings lists (`host::on_tabs`) and the chat draws in
-//! its side pane (`Pane::Tab`, an `OpenedTab` node). Its top-row button, its card in the Live stack and the card after the
+//! its side pane (`Pane::Tab`, an `OpenedTab` node). Every other tab opened for the chat (an issue opened from the sidebar) is in
+//! the same list and the same pane. Its top-row button, its card in the Live stack and the card after the
 //! calls that loaded a page (Show, or Showing while it is docked) are here.
 //!
 //! Wings tells the chat which tabs there are only when that list changes (`heard`), never on a printed line. A tab moved into
@@ -26,20 +27,33 @@ pub(crate) const GLOBE: [&str; 3] = [
     "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
 ];
 
-/// A tab Claude had a plugin open for this chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A tab opened for this chat: by Claude, or from the sidebar while the chat is in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opened {
     pub id: u32,
     pub plugin: String,
     pub title: String,
+    /// What its view is called ("Issue") and its icon's name.
+    pub kind: String,
+    pub icon: String,
     /// Moved into a tab of its own, which the chat points at instead of drawing.
     pub own: bool,
+    /// How many times a plain `openView` asked for it: one that grows brings it to the front of the dock.
+    pub asked: u32,
 }
 
 impl Opened {
     fn of(listed: &Value) -> Option<Self> {
-        let (title, own) = (listed["title"].as_str().unwrap_or_default().to_owned(), listed["own"] == true);
-        Some(Opened { id: listed["tab"].as_str()?.parse().ok()?, plugin: listed["plugin"].as_str()?.to_owned(), title, own })
+        let text = |key: &str| listed[key].as_str().unwrap_or_default().to_owned();
+        Some(Opened {
+            id: listed["tab"].as_str()?.parse().ok()?,
+            plugin: listed["plugin"].as_str()?.to_owned(),
+            title: text("title"),
+            kind: text("viewTitle"),
+            icon: text("icon"),
+            own: listed["own"] == true,
+            asked: listed["asked"].as_u64().and_then(|asked| u32::try_from(asked).ok()).unwrap_or(0),
+        })
     }
 
     /// Whether it is Browser's.
@@ -58,7 +72,13 @@ pub fn heard(listed: &[Value]) {
         let before = crate::live_stack::things(c);
         let ran = crate::live_stack::busy(c);
         let was_own: Vec<u32> = c.opened.iter().filter(|tab| tab.own).map(|tab| tab.id).collect();
+        let was_asked: Vec<(u32, u32)> = c.opened.iter().map(|tab| (tab.id, tab.asked)).collect();
         c.opened = listed.iter().filter_map(Opened::of).collect();
+        // One a plain `openView` asked for again (an issue clicked in the sidebar) comes to the front of the dock.
+        let asked = c.opened.iter().rev().find(|tab| !tab.own && tab.asked > was_asked.iter().find(|(id, _)| *id == tab.id).map_or(0, |(_, asked)| *asked)).map(|tab| tab.id);
+        if let Some(id) = asked {
+            crate::dock::show_item(c, Pane::Tab(id));
+        }
         if let Some(back) = c.opened.iter().find(|tab| !tab.own && was_own.contains(&tab.id)) {
             c.pane = Some(Pane::Tab(back.id));
             c.live_came = false;

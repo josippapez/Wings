@@ -34,6 +34,9 @@ pub(super) struct PluginTab {
     /// A tab opened for another that was moved into a tab of its own (`showTab`, `placeTab`): its opener's page points at it
     /// instead of drawing it, and it isn't drawn there again until it is put back (`placeTab` "beside"). Not saved, as `opener`.
     pub(super) own: bool,
+    /// How many times a plain `openView` asked for this tab while the Chat view had its opener in front (`open_view_beside_chat`):
+    /// the opener's page hears it with the tab (`asked`) and brings the tab to the front of its pane when it grows.
+    pub(super) asked: u32,
 }
 
 impl PluginTab {
@@ -190,6 +193,7 @@ impl Workspace {
             focus,
             opener: None,
             own: false,
+            asked: 0,
         });
         Some(id)
     }

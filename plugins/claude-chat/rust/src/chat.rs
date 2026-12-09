@@ -203,6 +203,10 @@ pub struct Chat {
     pub full: Option<crate::pane::Pane>,
     /// The lent terminal the dock last showed, which its header button shows again.
     pub dock_front: Option<u32>,
+    /// The review the dock lists (`Pane::Review`): its call's id and the row it is at (`findings_view.rs`). One that arrived
+    /// before the page measured is kept in `findings_wait` until it has room.
+    pub findings_call: Option<(String, usize)>,
+    pub findings_wait: Option<(String, usize)>,
     /// What the sidebar's Agents was last told of this chat: its state, name and what it does, and whether a card of its
     /// own waits for you (`AgentReport::asking`).
     pub(crate) agent: Option<(String, String, Option<String>, bool)>,
@@ -340,6 +344,8 @@ thread_local! {
         lent: Vec::new(),
         full: None,
         dock_front: None,
+        findings_call: None,
+        findings_wait: None,
         agent: None,
         told: (None, None),
         titled: None,
@@ -943,6 +949,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         let ran = crate::live_stack::busy(c);
         let mut heard = c.session.hear(line);
         crate::live_stack::arrive(c, &stacked, ran);
+        crate::findings_view::arrive(c, line);
         // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
         let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
             let inside = crate::edits::relative(&c.cwd, path);

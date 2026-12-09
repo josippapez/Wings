@@ -25,7 +25,7 @@ impl Workspace {
         self.shown.plugin_tabs.iter().filter(|opened| opened.opener == Some(tab)).map(|opened| opened.id).collect()
     }
 
-    /// Tells the page of each plugin tab that takes tabs which tabs it opened, with their plugin, view, title, icon and whether
+    /// Tells the page of each plugin tab that takes tabs which tabs it opened, with their plugin, view, the view's title, title, icon and whether
     /// each was moved into a tab of its own (`own`), which the page then points at instead of drawing (`tabs`). A page hears the list again only when it changed.
     pub(super) fn sync_page_tabs(&self, cx: &mut Context<Self>) {
         for tab in &self.shown.plugin_tabs {
@@ -43,7 +43,7 @@ impl Workspace {
                         .find(|installed| installed.id == tab.plugin)
                         .and_then(|installed| installed.plugin.manifest.contributes.views.iter().find(|view| view.id == tab.view))
                         .map_or("", |view| view.icon.as_str());
-                    serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own })
+                    serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own, "asked": tab.asked, "viewTitle": tab.title })
                 })
                 .collect();
             let json = serde_json::Value::Array(list).to_string();
@@ -139,6 +139,51 @@ impl Workspace {
         };
         if show {
             self.show(Active::Plugin(id), window, cx);
+        }
+        self.sync_page_tabs(cx);
+        self.sync_plugin_visibility(cx);
+        self.sync_plugins(cx);
+        cx.notify_workspace();
+        reply.ok(serde_json::json!({ "tabId": super::agent_terminals::page_caller(id) }).to_string());
+    }
+
+    /// The chat tab a plain `openView` as a tab opens beside instead of as a tab of its own: in the Chat view, the front tab, when its
+    /// plugin takes tabs and isn't the plugin that opens the view (a chat opening its own pages keeps them as tabs of their
+    /// own). Not `after`, `for` or `projectId`, which
+    /// ask for a place of their own.
+    pub(super) fn chat_to_open_beside(&self, plan: &OpenView) -> Option<usize> {
+        if plan.place != "tab" || plan.after.is_some() || plan.for_caller.is_some() || plan.project.is_some() {
+            return None;
+        }
+        if self.view() != View::Chat || self.welcome || self.loose_page().is_some() {
+            return None;
+        }
+        let Active::Plugin(front) = self.shown.active else { return None };
+        let chat = self.shown.plugin_tabs.iter().find(|tab| tab.id == front)?;
+        (chat.plugin != plan.plugin && self.takes_tabs(&chat.plugin)).then_some(front)
+    }
+
+    /// A plain `openView` as a tab, in the Chat view with `chat` in front: the view opens as a tab opened for that chat, as `for`
+    /// does, and the chat stays in front. One already open for it with the same view and args isn't opened again. Either way the chat
+    /// hears it was asked for (`asked`) and shows it in its pane.
+    pub(super) fn open_view_beside_chat(&mut self, plan: OpenView, chat: usize, reply: crate::page::runtime::Reply, cx: &mut Context<Self>) {
+        let same = |tab: &&super::plugins::PluginTab| tab.opener == Some(chat) && tab.plugin == plan.plugin && tab.view == plan.id && tab.args == plan.args;
+        let id = match self.shown.plugin_tabs.iter().find(same).map(|tab| tab.id) {
+            Some(id) => Some(id),
+            None => self.new_plugin_tab(&plan.plugin, &plan.id, plan.args.clone(), cx).inspect(|id| {
+                if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == *id) {
+                    tab.opener = Some(chat);
+                }
+                if let Some(after) = self.shown.plugin_tabs.iter().position(|tab| tab.id == chat) {
+                    self.move_tab_to(Active::Plugin(*id), after + 1, cx);
+                }
+            }),
+        };
+        let Some(id) = id else {
+            return reply.err("The view has no native tab page".into());
+        };
+        if let Some(tab) = self.shown.plugin_tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.asked += 1;
         }
         self.sync_page_tabs(cx);
         self.sync_plugin_visibility(cx);

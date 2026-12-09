@@ -376,7 +376,7 @@ impl Workspace {
     }
 
     /// A plugin's `openView`: places the view in the sidebar, a tab, a window or a dialog, and answers `reply`.
-    fn open_view_for_plugin(
+    pub(in crate::workspace) fn open_view_for_plugin(
         &mut self,
         plan: OpenView,
         reply: crate::page::runtime::Reply,
@@ -399,6 +399,8 @@ impl Workspace {
             });
         } else if let Some(caller) = plan.for_caller.clone().filter(|_| plan.place == "tab") {
             self.open_view_for_caller(plan, &caller, reply, window, cx);
+        } else if let Some(chat) = self.chat_to_open_beside(&plan) {
+            self.open_view_beside_chat(plan, chat, reply, cx);
         } else if plan.place == "tab" {
             // In that project's tabs without showing it: the project on screen and its tab and keys stay.
             if let Some(project) = plan.project.clone() {

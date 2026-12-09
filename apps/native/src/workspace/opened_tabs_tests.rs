@@ -178,7 +178,7 @@ fn a_page_that_takes_tabs_hears_the_tabs_it_opened_once_per_change() {
     let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).unwrap().id);
     until(&app, &mut window, "the chat never heard of the tab opened for it", |_| heard(&data).is_some_and(|heard| heard["list"].as_array().is_some_and(|list| list.len() == 1)));
     let told = heard(&data).unwrap();
-    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe", "own": false }));
+    assert_eq!(told["list"][0], json!({ "tab": new.to_string(), "plugin": "browser", "view": "web", "title": "Web", "icon": "globe", "own": false, "asked": 0, "viewTitle": "Web" }));
     // Whatever else makes the window sync its pages, the chat hears nothing again until the list changes.
     for _ in 0..3 {
         window.update(|w, window, cx| {
@@ -458,4 +458,45 @@ fn an_opened_page_moves_itself_and_hears_its_chat_while_it_is_open() {
     assert!(place(&mut window, new, "browser", None, "beside").expect_err("no chat").contains("is closed"));
     let other = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id != new).unwrap().id);
     assert!(place(&mut window, other, "browser", None, "own").expect_err("not opened for a tab").contains("wasn't opened for another tab"));
+}
+
+/// What Wings answered a plain `openView` as a tab of the `web` view of `browser` with `args` (no `for`, `after` or `projectId`).
+fn open_plain(window: &mut TestAppWindow<Workspace>, args: Value) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    let plan = OpenView { for_caller: None, new_tab: false, args: Some(args), ..plan() };
+    window.update(|w, window, cx| w.open_view_for_plugin(plan, reply, window, cx));
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+#[test]
+fn in_the_chat_view_a_plain_open_lands_beside_the_chat_and_is_not_opened_twice() {
+    let (data, app, mut window, chat, other) = open_chat(View::Chat);
+    open_plain(&mut window, json!({ "key": "A-1" })).expect("opened");
+    let new = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.opener == Some(chat)).map(|tab| tab.id)).expect("a tab opened for the chat");
+    assert_eq!(ids(&window), [chat, new, other], "right after the chat");
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat), "the chat stays in front");
+    let asked = |data: &Data| data.saved("chatty", "chatty-scope", "tabs").map(|heard| heard["list"][0]["asked"].clone());
+    until(&app, &mut window, "the chat never heard of the tab", |_| asked(&data) == Some(json!(1)));
+    // The same view and args again brings the same tab forward, with no second tab; other args open another.
+    open_plain(&mut window, json!({ "key": "A-1" })).expect("asked again");
+    assert_eq!(ids(&window), [chat, new, other]);
+    until(&app, &mut window, "the chat never heard it was asked again", |_| asked(&data) == Some(json!(2)));
+    open_plain(&mut window, json!({ "key": "A-2" })).expect("another");
+    assert_eq!(window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.opener == Some(chat)).count()), 2);
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(chat));
+}
+
+#[test]
+fn a_plain_open_from_the_chats_own_plugin_or_in_the_terminals_view_is_shown_as_before() {
+    let (_data, _app, mut window, chat, _) = open_chat(View::Terminals);
+    open_plain(&mut window, json!({ "key": "A-1" })).expect("opened");
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().all(|tab| tab.opener.is_none())), "no opener");
+    assert!(matches!(window.read(|w, _| w.shown.active), Active::Plugin(front) if front != chat), "it is shown");
+    let (_data, _app, mut window, chat, _) = open_chat(View::Chat);
+    let (reply, answer) = Reply::channel();
+    let own = OpenView { plugin: "chatty".into(), id: "chat".into(), for_caller: None, args: Some(json!({ "n": 9 })), ..plan() };
+    window.update(|w, window, cx| w.open_view_for_plugin(own, reply, window, cx));
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer").expect("opened");
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().all(|tab| tab.opener.is_none())), "a chat's own page isn't taken beside it");
+    assert!(matches!(window.read(|w, _| w.shown.active), Active::Plugin(front) if front != chat));
 }

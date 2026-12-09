@@ -72,7 +72,7 @@ fn a_browser_tab_in_the_pane_fills_the_page_and_keeps_its_own_width() {
     use crate::pane::{self, Pane};
     chat::with(|c| {
         (c.pane, c.pane_width, c.tab_width) = (Some(Pane::Tab(7)), None, None);
-        c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into(), own: false }];
+        c.opened = vec![crate::browsing::Opened { id: 7, plugin: "browser".into(), title: "Page".into(), own: false, ..Default::default() }];
     });
     assert_eq!(chat::with(|c| pane::width_of(c)), pane::FULL);
     pane::resized(1400);

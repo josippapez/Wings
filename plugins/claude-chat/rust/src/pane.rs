@@ -54,11 +54,14 @@ pub enum Pane {
     /// The rest of what the side panel's card held: pull requests, background tasks, folders, mentions, the panes plugins
     /// opened.
     Session,
-    /// A tab Claude had Browser open for this chat, by its id, drawn live in the pane (`browsing.rs`).
+    /// A tab opened for this chat, by its id, drawn live in the pane (`browsing.rs`): Claude's browser, or a page opened from the
+    /// sidebar.
     Tab(u32),
     /// A terminal tab of the project lent to this chat, by its tab's id, drawn live in the pane (`dock.rs`): one you picked or
     /// one Claude opened.
     Terminal(u32),
+    /// What /code-review reported, the call `Chat::findings_call` names, listed by file (`findings_view.rs`).
+    Review,
 }
 
 /// How wide the pane is by default, and widened (a stage for a big diff).
@@ -111,6 +114,7 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
         Pane::Session => !view::session_sections(c).is_empty(),
         Pane::Tab(id) => c.opened.iter().any(|tab| tab.id == id),
         Pane::Terminal(tab) => c.lent.iter().any(|lent| lent.tab == tab),
+        Pane::Review => crate::findings_view::reviewed(c).is_some(),
     }
 }
 
@@ -246,14 +250,26 @@ pub fn set_narrow(narrow: bool) {
             c.live_came = true;
         }
         // So does the newest terminal Claude opened before the page first measured (`dock::heard`), over a Live that came.
+        let terminal = c.lent.iter().rev().find(|lent| lent.agent).map(|lent| lent.tab);
         if unmeasured
             && !narrow
             && c.full.is_none()
             && c.pane.is_none_or(|pane| pane == Pane::Live && c.live_came)
-            && let Some(tab) = c.lent.iter().rev().find(|lent| lent.agent).map(|lent| lent.tab)
+            && let Some(tab) = terminal
         {
             c.pane = Some(Pane::Terminal(tab));
             c.dock_front = Some(tab);
+            c.live_came = false;
+        }
+        // And a review that came before it: it waited for the room (`findings_view::arrive`).
+        if unmeasured
+            && !narrow
+            && c.full.is_none()
+            && c.pane.is_none_or(|pane| pane == Pane::Live && c.live_came)
+            && let Some(wait) = c.findings_wait.take()
+        {
+            c.findings_call = Some(wait);
+            c.pane = Some(Pane::Review);
             c.live_came = false;
         }
     });
@@ -400,6 +416,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         Pane::Session => session_body(c),
         Pane::Tab(id) => tab_body(c, id),
         Pane::Terminal(tab) => crate::dock::body(c, tab),
+        Pane::Review => crate::findings_view::pane_body(c),
     };
     // Claude's browser and a lent terminal take all the room under the head, which the stacks round it pass on.
     let fills = matches!(pane, Pane::Tab(_) | Pane::Terminal(_));
@@ -441,7 +458,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(widen_button)
         .children(crate::dock::head_buttons(c, pane))
         // A dock item's one close button closes it for good; the header's buttons hide the dock.
-        .child(if crate::dock::items(c).contains(&pane) { crate::dock::close_button(pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") });
+        .child(if crate::dock::items(c).contains(&pane) { crate::dock::close_button(c, pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") });
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
     // The Live stack's cards fade and rise in as tools start, instead of appearing at once, fade out as they finish, and the
     // cards after one glide to its new height instead of jumping (`exit` needs Wings 0.2.185; an older one ignores it).
@@ -575,10 +592,14 @@ fn helpers_body(c: &Chat) -> Parts {
 /// Claude's browser: the tab, drawn live in all the room the pane leaves.
 /// Claude's tab, drawn live; or, while it is in a tab of its own, what points at it there.
 fn tab_body(c: &Chat, id: u32) -> Parts {
-    if crate::browsing::is_own(c, id) {
+    if crate::browsing::is_own(c, id) && c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) {
         return ("Browser".to_owned(), "In its own tab".to_owned(), vec![crate::browsing::pointer(c, id)], None);
     }
-    ("Browser".to_owned(), "Claude's tab".to_owned(), vec![tab_view(&id.to_string()).prop("fill", true)], None)
+    let Some(opened) = c.opened.iter().find(|tab| tab.id == id).filter(|tab| !tab.is_browser()) else {
+        return ("Browser".to_owned(), "Claude's tab".to_owned(), vec![tab_view(&id.to_string()).prop("fill", true)], None);
+    };
+    let title = if opened.title.is_empty() { opened.kind.clone() } else { opened.title.clone() };
+    (title, opened.kind.clone(), vec![tab_view(&id.to_string()).prop("fill", true)], None)
 }
 
 fn session_body(c: &Chat) -> Parts {

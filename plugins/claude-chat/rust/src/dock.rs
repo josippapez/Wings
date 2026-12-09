@@ -4,18 +4,22 @@
 //! (`host::on_terminals`). Each shows in the pane beside the chat, where Claude's browser does (`Pane::Terminal`), the
 //! pane's head holding a tab for each thing the dock has; or full screen in the conversation's place, under a breadcrumb
 //! back to the chat, which is where one you picked opens when the page has no room beside the chat. Its close button ends
-//! it (`host::close_project_tab`). Claude's browser tab shows in the same pane, with the same head, full screen and close.
+//! it (`host::close_project_tab`). Claude's browser tab, any other tab opened for the chat (an issue from the sidebar) and the
+//! code review (`findings_view.rs`) show in the same pane, with the same head, tabs, full screen and close.
 
 use serde_json::Value;
 use wings_plugin::{
     host, task,
-    ui::{Node, button, icon, icon_button, icons, row, tab_view, text},
+    ui::{Node, button, icon, icon_button, icon_named, icons, row, tab_view, text},
 };
 
 use crate::{
     chat::{self, Chat},
     pane::{self, Pane},
 };
+
+/// Lucide's `file`, on a tab whose view names no icon.
+const PAGE: [&str; 2] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z", "M14 2v4a2 2 0 0 0 2 2h4"];
 
 /// Lucide's `expand`, on Full screen.
 const EXPAND: [&str; 8] = ["m15 15 6 6", "m15 9 6-6", "M21 16v5h-5", "M21 8V3h-5", "M3 16v5h5", "m3 21 6-6", "M3 8V3h5", "M9 9 3 3"];
@@ -98,7 +102,11 @@ pub fn pick(tab: &str) {
 /// The lent terminal `tab` comes to the front: in the dock, or full screen where the page has no room for the dock or one
 /// already is.
 pub(crate) fn show(c: &mut Chat, tab: u32) {
-    let item = Pane::Terminal(tab);
+    show_item(c, Pane::Terminal(tab));
+}
+
+/// `show` for any dock item.
+pub(crate) fn show_item(c: &mut Chat, item: Pane) {
     if c.full.is_some() || c.pane_narrow == Some(true) {
         c.full = Some(item);
         if c.pane == Some(item) {
@@ -106,21 +114,25 @@ pub(crate) fn show(c: &mut Chat, tab: u32) {
         }
     } else {
         c.pane = Some(item);
-        c.dock_front = Some(tab);
+        if let Pane::Terminal(tab) = item {
+            c.dock_front = Some(tab);
+        }
     }
     c.live_came = false;
     c.usage_open = false;
 }
 
-/// Whether `pane` is one of the dock's: a lent terminal or Claude's browser.
+/// Whether `pane` is one of the dock's: a lent terminal, a tab opened for the chat, or the code review.
 pub fn is_dock(pane: Pane) -> bool {
-    matches!(pane, Pane::Terminal(_) | Pane::Tab(_))
+    matches!(pane, Pane::Terminal(_) | Pane::Tab(_) | Pane::Review)
 }
 
-/// What the dock holds, in its tabs' order: the lent terminals, then Claude's browser tabs that aren't in a tab of their own.
+/// What the dock holds, in its tabs' order: the lent terminals, then the tabs opened for the chat that aren't in a tab of their
+/// own, then the code review.
 pub fn items(c: &Chat) -> Vec<Pane> {
     let terminals = c.lent.iter().map(|lent| Pane::Terminal(lent.tab));
-    terminals.chain(crate::browsing::tabs(c).filter(|tab| !tab.own).map(|tab| Pane::Tab(tab.id))).collect()
+    let review = pane::has(c, Pane::Review).then_some(Pane::Review);
+    terminals.chain(c.opened.iter().filter(|tab| !tab.own).map(|tab| Pane::Tab(tab.id))).chain(review).collect()
 }
 
 /// What the dock shows full screen: the one you asked for, or the dock's item in a page with no room beside the chat.
@@ -134,6 +146,7 @@ pub fn full_body(c: &Chat, item: Pane) -> Option<Node> {
     match item {
         Pane::Terminal(tab) => c.lent.iter().find(|lent| lent.tab == tab).map(terminal),
         Pane::Tab(id) => Some(tab_view(&id.to_string()).prop("fill", true)),
+        Pane::Review => Some(crate::findings_view::full_body(c)),
         _ => None,
     }
 }
@@ -179,6 +192,9 @@ fn close(item: Pane) {
         drop(host::close_project_tab(&tab.to_string()));
     }
     chat::with(|c| {
+        if item == Pane::Review {
+            c.findings_call = None;
+        }
         if c.full == Some(item) {
             c.full = None;
         }
@@ -189,8 +205,13 @@ fn close(item: Pane) {
 }
 
 /// A dock item's one close button: it closes the item for good.
-pub(crate) fn close_button(item: Pane, key: &str) -> Node {
-    let tip = if matches!(item, Pane::Tab(_)) { "Close Claude's browser tab" } else { "Close the terminal: ends what runs in it" };
+pub(crate) fn close_button(c: &Chat, item: Pane, key: &str) -> Node {
+    let tip = match item {
+        Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) => "Close Claude's browser tab",
+        Pane::Tab(_) => "Close the tab",
+        Pane::Review => "Close the code review",
+        _ => "Close the terminal: ends what runs in it",
+    };
     icon_button("Close", &icons::CLOSE, move || close(item)).tooltip(tip).key(key)
 }
 
@@ -255,18 +276,26 @@ pub fn terminal(lent: &Lent) -> Node {
     Node::new("Terminal").prop("pane", lent.pane.as_str()).prop("fill", true).key(format!("lent-{}", lent.tab))
 }
 
-/// A dock item's icon, name and dot: a terminal's, with a dot while it runs, or Claude's browser tab's.
-fn face_of(c: &Chat, item: Pane) -> Option<(&'static [&'static str], String, Option<Node>)> {
+/// A dock item's icon, name and dot: a terminal's, with a dot while it runs, Claude's browser tab's, another opened tab's or the
+/// code review's.
+fn face_of(c: &Chat, item: Pane) -> Option<(Node, String, Option<Node>)> {
+    let glyph = |paths: &[&str]| icon(24, 2.0, paths).prop("size", 14);
     match item {
         Pane::Terminal(tab) => {
             let lent = c.lent.iter().find(|lent| lent.tab == tab)?;
-            Some((&icons::SQUARE_TERMINAL, lent.name().to_owned(), lent.running.then(|| Node::new("Dot").prop("tone", "info"))))
+            Some((glyph(&icons::SQUARE_TERMINAL), lent.name().to_owned(), lent.running.then(|| Node::new("Dot").prop("tone", "info"))))
         }
         Pane::Tab(id) => {
             let opened = c.opened.iter().find(|tab| tab.id == id)?;
-            let name = if opened.title.is_empty() { "Browser".to_owned() } else { opened.title.clone() };
-            Some((&crate::browsing::GLOBE, name, None))
+            if opened.is_browser() {
+                let name = if opened.title.is_empty() { "Browser".to_owned() } else { opened.title.clone() };
+                return Some((glyph(&crate::browsing::GLOBE), name, None));
+            }
+            let name = if opened.title.is_empty() { opened.kind.clone() } else { opened.title.clone() };
+            let mark = if opened.icon.is_empty() { glyph(&PAGE) } else { icon_named(&opened.icon, 14) };
+            Some((mark, name, None))
         }
+        Pane::Review => Some((glyph(&crate::pane::DIFF), "Code review".to_owned(), None)),
         _ => None,
     }
 }
@@ -281,11 +310,13 @@ pub fn tabs(c: &Chat) -> Option<Node> {
     let tabs = items.into_iter().filter_map(|item| {
         let (glyph, name, dot) = face_of(c, item)?;
         let key = match item {
-            Pane::Tab(id) => format!("dock-tab-browser-{id}"),
+            Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) => format!("dock-tab-browser-{id}"),
+            Pane::Tab(id) => format!("dock-tab-opened-{id}"),
+            Pane::Review => "dock-tab-review".to_owned(),
             _ => format!("dock-tab-terminal-{}", tab_of(item)?),
         };
         let lit = item == front;
-        let face = row().prop("gap", "s").prop("align", "center").child(icon(24, 2.0, glyph).prop("size", 14)).child(text(name.as_str()).prop("size", "small").prop("weight", "medium").prop("truncate", true)).maybe(dot);
+        let face = row().prop("gap", "s").prop("align", "center").child(glyph).child(text(name.as_str()).prop("size", "small").prop("weight", "medium").prop("truncate", true)).maybe(dot);
         Some(button("", if lit { "secondary" } else { "ghost" }, false, move || pane::show(item)).prop("size", "sm").prop("label", name.as_str()).prop("title", name.as_str()).prop("pressed", lit).child(face).key(key))
     });
     Some(row().prop("gap", "xs").prop("align", "center").prop("grow", true).prop("scroll", true).children(tabs).key("dock-tabs"))
@@ -302,7 +333,7 @@ pub fn head_buttons(c: &Chat, pane: Pane) -> Vec<Node> {
 /// The header while a dock item is full screen: a breadcrumb of the chat's title, which goes back to the chat, and the
 /// item's; then putting it back beside the chat, where the page has room, and closing it.
 pub fn header(c: &Chat, item: Pane, chat_name: &str, menu: Node) -> Node {
-    let (glyph, name, dot) = face_of(c, item).unwrap_or((&icons::SQUARE_TERMINAL, "Terminal".to_owned(), None));
+    let (glyph, name, dot) = face_of(c, item).unwrap_or_else(|| (icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 14), "Terminal".to_owned(), None));
     let crumb = button("", "outline", false, move || back(item))
         .prop("size", "sm")
         .prop("label", format!("Back to {chat_name}"))
@@ -312,7 +343,7 @@ pub fn header(c: &Chat, item: Pane, chat_name: &str, menu: Node) -> Node {
     let here = row()
         .prop("gap", "s")
         .prop("align", "center")
-        .child(icon(24, 2.0, glyph).prop("size", 14))
+        .child(glyph)
         .child(text(name.as_str()).prop("weight", "strong").prop("truncate", true).prop("title", name.as_str()))
         .maybe(dot)
         .key("crumb-terminal");
@@ -336,7 +367,7 @@ pub fn header(c: &Chat, item: Pane, chat_name: &str, menu: Node) -> Node {
         .prop("gap", "xs")
         .prop("align", "center")
         .maybe(beside)
-        .child(close_button(item, "crumb-close"))
+        .child(close_button(c, item, "crumb-close"))
         .child(menu);
     Node::new("Bar").prop("variant", "slim").child(row().prop("gap", "m").prop("align", "center").child(title).child(actions))
 }
