@@ -177,18 +177,7 @@ fn approval_in(tool: &Tool, agent: Option<&str>) -> String {
     format!("Auto mode blocked {what}:\n\n{fence}\n{said}\n{fence}\n\nI meant it and approve it: go ahead and retry it.")
 }
 
-/// What an approval of `approval`'s says it allows, as the conversation shows it in place of the words for the classifier:
-/// what it was ("this command") and its specifics, empty for a call that had none.
-pub fn allowed(text: &str) -> Option<(String, String)> {
-    let rest = text.strip_prefix("Auto mode blocked ")?.strip_suffix("I meant it and approve it: go ahead and retry it.")?;
-    if let Some(call) = rest.strip_prefix("the ").and_then(|rest| rest.strip_suffix(". ")).filter(|call| call.ends_with(" call") || call.contains(" call in the subagent “")) {
-        return Some((format!("the {call}"), String::new()));
-    }
-    let (what, fenced) = rest.split_once(":\n\n")?;
-    let fence: String = fenced.chars().take_while(|ch| *ch == '`').collect();
-    let said = fenced.strip_prefix(&format!("{fence}\n"))?.strip_suffix(&format!("\n{fence}\n\n"))?;
-    (fence.len() >= 3).then(|| (what.to_owned(), said.to_owned()))
-}
+pub use claude_code_parse::allowed;
 
 #[cfg(feature = "chat")]
 /// Your approval in the conversation: a check, what you allowed, and the command or address in a chip of its own, cut to

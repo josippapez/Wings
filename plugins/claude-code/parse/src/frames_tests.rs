@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use wings_plugin::session_provider::{Effect, Event as Wire, FieldInput, Frame, ItemBody, ItemStatus, Outcome, RequestKind, TaskStatus, TurnStatus};
 
-use super::{Frames, describe};
+use crate::frames::{Frames, describe};
 
 fn lines(stream: &str) -> Vec<Value> {
     stream.lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect()
@@ -29,7 +29,7 @@ fn item_ids(frames: &[Frame]) -> Vec<String> {
 /// conversation's own entries: the same items, by the same ids, and the text streamed live goes to the item it becomes.
 #[test]
 fn a_replayed_turn_sends_the_items_the_live_one_did() {
-    let live = lines(include_str!("../../../tests/turn.jsonl"));
+    let live = lines(include_str!("../tests/turn.jsonl"));
     let transcript: Vec<Value> = live
         .iter()
         .filter(|line| line["type"] == "assistant" || line["type"] == "user")

@@ -294,7 +294,7 @@ macro_rules! parity {
     ($($name:ident)*) => {$(
         #[test]
         fn $name() {
-            feed(include_str!(concat!("../../tests/", stringify!($name), ".jsonl"))).expect(stringify!($name));
+            feed(include_str!(concat!("../../../../claude-code/parse/tests/", stringify!($name), ".jsonl"))).expect(stringify!($name));
         }
     )*};
 }
@@ -313,7 +313,7 @@ parity! {
 
 #[test]
 fn usage() {
-    feed(include_str!("../../tests/usage.json")).expect("usage");
+    feed(include_str!("../../../../claude-code/parse/tests/usage.json")).expect("usage");
 }
 
 /// What the recordings hold none of: a message sent from the chat, the checklist, a call that asks first, and a turn you

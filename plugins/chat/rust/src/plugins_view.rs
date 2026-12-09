@@ -661,7 +661,7 @@ mod tests {
     fn a_plugin_that_another_installed_with_it_shows_as_installed_after_the_install() {
         use serde_json::{Value, json};
         use wings_plugin::host;
-        const AVAILABLE: &str = include_str!("../tests/available.json");
+        const AVAILABLE: &str = include_str!("../../../claude-code/parse/tests/available.json");
         let mut listing: Value = serde_json::from_str(AVAILABLE).unwrap();
         let first = listing.to_string();
         // What the list says once api-guard is installed: pixel-perfect, which it lists under optionalDependencies, came with it.

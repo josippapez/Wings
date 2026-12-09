@@ -1,9 +1,9 @@
 use super::*;
-use crate::plugins::Show;
+use crate::plugins::{self, Show};
 use claude_in::{Blocks, events};
 
 /// A turn as Claude Code 2.1.327 printed it, trimmed to the lines the chat reads and a few it skips.
-const TURN: &str = include_str!("../../tests/turn.jsonl");
+const TURN: &str = include_str!("../../../../claude-code/parse/tests/turn.jsonl");
 
 fn heard(lines: &str) -> Session {
     let mut session = Session::default();
@@ -1066,7 +1066,7 @@ fn task_tools_build_the_checklist_from_their_results() {
 #[test]
 fn the_usage_answer_becomes_the_windows_credits_contributors_and_totals_the_view_shows() {
     let mut session = Session::default();
-    session.hear(&serde_json::from_str(include_str!("../../tests/usage.json")).unwrap());
+    session.hear(&serde_json::from_str(include_str!("../../../../claude-code/parse/tests/usage.json")).unwrap());
     let usage = session.usage_view.expect("the answer to the usage view's request");
     let windows: Vec<(&str, u64)> = usage.windows.iter().map(|window| (window.name.as_str(), window.used)).collect();
     assert_eq!(windows, [("Current session", 3), ("Current week (all models)", 13), ("Current week (Fable)", 0)]);
@@ -1353,7 +1353,7 @@ fn the_effort_shown_and_recommended_is_the_one_claude_code_applies_not_high() {
 }
 
 /// Claude Code 2.1.327's answers to `get_settings` and `mcp_status`, with made-up plugins and servers.
-const PLUGINS: &str = include_str!("../../tests/plugins.jsonl");
+const PLUGINS: &str = include_str!("../../../../claude-code/parse/tests/plugins.jsonl");
 
 fn with_plugins() -> Session {
     heard(PLUGINS)
@@ -1775,7 +1775,7 @@ fn the_opening_input_has_claude_code_keep_the_checkpoints_a_code_rewind_restores
 
 /// A Read of a small generated png as Claude Code 2.1.327 printed it: the tool result is an image block, and the line
 /// carries the picture a second time as `tool_use_result`.
-const IMAGE_TURN: &str = include_str!("../../tests/image_turn.jsonl");
+const IMAGE_TURN: &str = include_str!("../../../../claude-code/parse/tests/image_turn.jsonl");
 
 fn tool_images(session: &Session) -> Vec<Vec<String>> {
     session.items.iter().filter_map(|item| if let Item::Tool(tool) = item { Some(tool.images.clone()) } else { None }).collect()
@@ -2088,7 +2088,7 @@ fn a_resumed_sessions_task_notices_are_the_lines_where_tasks_ended_and_never_you
 
 /// Two hand-backs as Claude Code 2.1.330 wrote them in a transcript: a `user` entry that is `isMeta`, and the same
 /// message as a `queued_command` attachment when it came while Claude worked, with a note on the second.
-const HANDBACKS: &str = include_str!("../../tests/handback.jsonl");
+const HANDBACKS: &str = include_str!("../../../../claude-code/parse/tests/handback.jsonl");
 
 fn handbacks() -> Vec<Value> {
     HANDBACKS.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
@@ -2246,7 +2246,7 @@ fn a_keep_alive_line_changes_nothing() {
 
 /// `/boom now` as Claude Code 2.1.334 printed it when a shell line in the command failed: its stderr, as a message of the model
 /// `<synthetic>` with the command and `local_command_outcome: failed`, then the replay of what you typed.
-const FAILED_COMMAND: &str = include_str!("../../tests/failed_command.jsonl");
+const FAILED_COMMAND: &str = include_str!("../../../../claude-code/parse/tests/failed_command.jsonl");
 
 #[test]
 fn a_command_that_failed_shows_as_an_error_naming_it_and_not_as_claude_or_you() {
@@ -2456,7 +2456,7 @@ fn a_blocks_item_id_is_its_message_and_its_place_in_it_on_any_line() {
 /// transcript a resumed session reads back, which keeps the conversation's own entries.
 #[test]
 fn a_replayed_turn_names_its_items_as_the_live_one_did() {
-    let live: Vec<Value> = include_str!("../../tests/turn.jsonl").lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect();
+    let live: Vec<Value> = include_str!("../../../../claude-code/parse/tests/turn.jsonl").lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect();
     let transcript: Vec<Value> = live
         .iter()
         .filter(|line| line["type"] == "assistant" || line["type"] == "user")

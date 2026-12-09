@@ -707,7 +707,7 @@ mod tests {
     use super::*;
 
     /// A turn as Claude Code 2.1.327 printed it.
-    const TURN: &str = include_str!("../tests/turn.jsonl");
+    const TURN: &str = include_str!("../../../claude-code/parse/tests/turn.jsonl");
 
     fn lines(text: &str) -> Vec<Value> {
         text.lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect()

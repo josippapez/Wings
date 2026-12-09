@@ -5,30 +5,23 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
-use wings_plugin::format::parse_time;
 
 use crate::{
     actions::Ops,
     edits::Edits,
-    elicitation::Elicitation,
     images,
     commands::Commands,
     notices,
-    plugins::{self, Plugins},
+    plugins::Plugins,
     setup::Setup,
     spend::{Meter, Spend},
     usage::{ContextDetail, Panel, Usage},
 };
 
-/// The most of a tool's output the chat keeps. A whole file read or a long build log is more than anyone reads in a card.
-pub(crate) const OUTPUT_KEPT: usize = 4000;
-/// The most of a tool's input shown as its one-line summary.
-const SUMMARY_KEPT: usize = 200;
 /// The most of what a tool would do that a permission card shows, and of the reason. Past the first, the card can't be
 /// allowed: you would approve what you can't read. It is what one `Code` node holds in Wings (400,000 characters: bytes
 /// here, so never more), so a long Write or script is read whole.
 pub(crate) const ASK_KEPT: usize = 400_000;
-const REASON_KEPT: usize = 300;
 /// The most lines of an edit's diff the chat keeps, and the most of a written file's start.
 const DIFF_KEPT: usize = 40;
 const WRITE_KEPT: usize = 40;
@@ -39,10 +32,6 @@ pub const SUBAGENT_KEPT: usize = 200;
 pub const HISTORY_ALL: u32 = 10_000;
 /// What the line at the top of a session read back in part says.
 pub const EARLIER_NOT_LOADED: &str = "Earlier messages aren't loaded";
-/// The tool a subagent hands its final report back to its caller with (Claude Code 2.1.330), its `message` the report.
-const HANDBACK: &str = "SubagentHandback";
-/// The name a tool call with none shows under.
-pub const UNNAMED: &str = "Unnamed tool";
 
 #[derive(Debug, PartialEq)]
 pub enum Item {
@@ -97,40 +86,6 @@ pub struct Report {
     pub note: Option<String>,
     /// The call that handed it back, which tells a report read twice from two.
     pub call: String,
-}
-
-/// The line where a background task ended, from its notice in the stream or in a transcript.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Finished {
-    pub task: String,
-    /// The tool call that started it, which names the subagent for a click on an agent's line.
-    pub call: String,
-    /// Agent, Command or Monitor.
-    pub kind: &'static str,
-    pub description: String,
-    /// Claude Code's word: `completed`, `failed`, `stopped`, `killed`.
-    pub status: String,
-    /// How long it ran (ms), when known.
-    pub took: Option<u64>,
-    /// What it reported, shown under the line.
-    pub report: String,
-}
-
-impl Finished {
-    pub fn failed(&self) -> bool {
-        self.status == "failed"
-    }
-
-    /// "Agent “Survey” finished", "Command “Build” failed".
-    pub fn title(&self) -> String {
-        let word = match self.status.as_str() {
-            "failed" => "failed",
-            "stopped" | "killed" => "stopped",
-            _ if self.kind == "Monitor" => "ended",
-            _ => "finished",
-        };
-        format!("{} “{}” {word}", self.kind, self.description)
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -206,13 +161,6 @@ pub struct Diff {
     pub more: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Progress {
-    Pending,
-    Active,
-    Done,
-}
-
 /// One entry of Claude's checklist: from TodoWrite, or from the task tools.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Todo {
@@ -283,14 +231,6 @@ pub struct Rewind {
     pub error: Option<String>,
 }
 
-/// The files a code rewind writes back, and the lines it adds and takes out.
-#[derive(Debug, PartialEq)]
-pub struct Check {
-    pub files: Vec<String>,
-    pub added: u64,
-    pub removed: u64,
-}
-
 /// What a rewind restores, as Claude Code's own `/rewind` offers it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Restore {
@@ -346,77 +286,13 @@ pub struct Output {
     pub truncated: bool,
 }
 
-/// A model Claude Code offers, as `initialize` lists it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Model {
-    /// What `set_model` takes, like `opus`.
-    pub value: String,
-    pub name: String,
-    /// The effort levels it takes, none for a model without effort.
-    pub efforts: Vec<String>,
-    /// The model it stands for, like `claude-opus-5-5`.
-    pub resolved: String,
-    /// It has a fast mode.
-    pub fast: bool,
-    /// Claude Code's line about it, like "Most capable for complex work". Empty when it has none.
-    pub description: String,
-    /// One of the older or other models Claude Code folds behind "More models" (`overflow`).
-    pub overflow: bool,
-}
-
-/// A slash command, as `initialize` lists it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SlashCommand {
-    pub name: String,
-    pub description: String,
-    pub hint: String,
-    /// The other names it answers to, like `/reset` and `/new` for `/clear`.
-    pub aliases: Vec<String>,
-    /// Whether a plugin of Claude Code's gives it. Claude Code holds such a command until the turn ends.
-    pub plugin: bool,
-    /// One of Claude Code's own, which it lists from 2.1.330 on (`"builtin": true`), not a plugin's or a skill's.
-    pub builtin: bool,
-    /// One Claude Code runs only in its terminal, which the slash menu offers with a note (`builtin.rs`): never one it lists.
-    pub terminal: bool,
-}
-
-impl SlashCommand {
-    /// Whether `/name` runs it, by its name or one of its aliases.
-    pub fn answers(&self, name: &str) -> bool {
-        self.name == name || self.aliases.iter().any(|alias| alias == name)
-    }
-}
-
 /// The permission modes Claude Code runs in, as `set_permission_mode` takes them, with what the chat calls them.
 pub const MODES: [(&str, &str); 4] = [("default", "Ask first"), ("acceptEdits", "Accept edits"), ("plan", "Plan"), ("auto", "Auto")];
 
-/// What approving a plan offers, as (button, mode, variant): Claude Code's own list starts with "Yes, and use auto mode"; the shorter label keeps the plan page's four buttons inside 640 points.
-pub const PLAN_APPROVALS: [(&str, &str, &str); 3] = [("Approve with auto mode", "auto", "secondary"), ("Approve", "default", "secondary"), ("Approve and auto-accept edits", "acceptEdits", "default")];
-
-/// The ids of the requests the chat makes as Claude Code starts, which its answers come back under.
-pub const INITIALIZE: &str = "initialize";
-pub const CONTEXT: &str = "context";
-pub const SETTINGS: &str = "settings";
-pub const USAGE: &str = "usage";
-/// The limits the chat shows, by Claude Code's names for them.
-const LIMITS: [(&str, &str); 2] = [("5h", "five_hour"), ("week", "seven_day")];
-/// The request that puts a new chat in the mode you set for them.
-pub const START_MODE: &str = "start-mode";
-/// The requests behind the usage and context views, apart from the opening ones: those ask for less.
-pub const USAGE_VIEW: &str = "usage-view";
-pub const CONTEXT_VIEW: &str = "context-view";
 /// The opening request that has Claude Code keep the checkpoints a code rewind restores.
 const CHECKPOINTS: &str = "checkpoints";
 /// The opening request that has Claude Code send the text of its thinking.
 const THINKING: &str = "thinking-display";
-/// The rewind dialog's dry run, followed by the message's uuid, and the requests its choices make.
-pub const REWIND_CHECK: &str = "rewind-check-";
-pub const REWIND_FILES: &str = "rewind-files";
-pub const REWIND_CONVERSATION: &str = "rewind-conversation";
-/// A background task's output and its stop, each followed by the task's id.
-pub const TASK_OUTPUT: &str = "task-output-";
-pub const TASK_STOP: &str = "task-stop-";
-
 #[derive(Debug, Default)]
 pub struct Session {
     /// When each reply of Claude's and each report was done (ms since the epoch), by its place in `items`.
@@ -923,29 +799,6 @@ fn sent_item(text: String, pictures: Vec<String>) -> Item {
     if pictures.is_empty() { Item::User(text) } else { Item::UserImages(text, pictures) }
 }
 
-/// Whether the command in Claude Code's list has a `plugin` key that says which plugin it comes from.
-fn is_plugin(command: &Value) -> bool {
-    command["plugin"].as_str().map_or(!command["plugin"].is_null() && command["plugin"] != false, |name| !name.is_empty())
-}
-
-/// The slash commands `initialize` or a reload of the plugins lists.
-pub(crate) fn commands(list: &Value) -> Vec<SlashCommand> {
-    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .map(|command| SlashCommand {
-            name: text(command, "name"),
-            description: text(command, "description"),
-            hint: text(command, "argumentHint"),
-            aliases: command["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
-            plugin: is_plugin(command),
-            builtin: command["builtin"] == true,
-            terminal: false,
-        })
-        .collect()
-}
-
 /// What a background task is, as the line where it ended names it.
 fn task_kind(kind: &str) -> &'static str {
     match kind {
@@ -954,12 +807,6 @@ fn task_kind(kind: &str) -> &'static str {
         _ if kind.starts_with("monitor") => "Monitor",
         _ => "Task",
     }
-}
-
-/// A call's result without the `<tool_use_error>` tags Claude Code wraps a refused call's error in.
-fn unwrapped(output: &str) -> &str {
-    let trimmed = output.trim();
-    trimmed.strip_prefix("<tool_use_error>").and_then(|rest| rest.strip_suffix("</tool_use_error>")).map_or(output, str::trim)
 }
 
 impl Session {
@@ -1070,42 +917,12 @@ impl Session {
     }
 }
 
-/// A model as a person says it: `claude-haiku-5-5` is "Haiku 5.5", `claude-opus-4-1-20250805` is "Opus 4.1". A name that
-/// isn't of that shape is shown as it is.
-pub fn model_name(model: &str) -> String {
-    let mut parts = model.strip_prefix("claude-").unwrap_or(model).split('-').filter(|part| !(part.len() == 8 && part.bytes().all(|b| b.is_ascii_digit())));
-    let family = parts.next().unwrap_or_default();
-    let version: Vec<&str> = parts.collect();
-    if family.is_empty() || version.iter().any(|part| !part.bytes().all(|b| b.is_ascii_digit())) {
-        return model.to_owned();
-    }
-    let mut name: String = family.chars().take(1).flat_map(char::to_uppercase).chain(family.chars().skip(1)).collect();
-    if !version.is_empty() {
-        name.push(' ');
-        name.push_str(&version.join("."));
-    }
-    name
-}
-
-fn progress(status: &str) -> Progress {
-    match status {
-        "in_progress" => Progress::Active,
-        "completed" => Progress::Done,
-        _ => Progress::Pending,
-    }
-}
-
 /// The first `cap` lines of an output, and how many lines are left out after them.
 pub fn first_lines(output: &str, cap: usize) -> (&str, usize) {
     match output.match_indices('\n').nth(cap.saturating_sub(1)) {
         Some((end, _)) => (&output[..end], output[end + 1..].lines().count()),
         None => (output, 0),
     }
-}
-
-/// The exit code Claude Code puts first in a failed command's output: "Exit code 1".
-pub fn exit_code(output: &str) -> Option<i32> {
-    output.strip_prefix("Exit code ")?.split_whitespace().next()?.parse().ok()
 }
 
 /// How many files a Grep or Glob found, as what it printed says: "Found 12 files" and one path a line. A Grep that
@@ -1122,19 +939,10 @@ pub fn files_found(tool: &str, output: &str) -> Option<usize> {
     }
 }
 
-/// The `text` of each `{ type: "text", text }` part.
-fn texts(parts: &[Value]) -> Vec<String> {
-    parts.iter().filter_map(|part| part["text"].as_str().or(part.as_str()).map(str::to_owned)).collect()
-}
-
-/// At most `max` bytes of `text`, cut at a character, with `…` where it was cut.
-pub(crate) fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let end = (0..=max).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
-    format!("{}…", &text[..end])
-}
+pub use claude_code_parse::{
+    CONTEXT, CONTEXT_VIEW, Check, Finished, HANDBACK, INITIALIZE, Model, OUTPUT_KEPT, PLAN_APPROVALS, Progress, REWIND_CHECK, REWIND_CONVERSATION,
+    REWIND_FILES, SETTINGS, SUMMARY_KEPT, START_MODE, SlashCommand, TASK_OUTPUT, TASK_STOP, UNNAMED, USAGE, USAGE_VIEW, commands, cut, exit_code, model_name, progress,
+};
 
 mod ask;
 mod claude_in;
@@ -1156,8 +964,7 @@ pub use ask::{edit_key, option_preview};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use ask::ask_head;
 pub(crate) use ask::shown;
-use ask::{ask_detail, caution, reason};
-use claude_in::said_or_finished;
+use ask::ask_detail;
 #[cfg(any(feature = "chat", test))]
 pub(crate) use tool::doing;
 pub use tool::{Writing, is_subagent_tool, summary};

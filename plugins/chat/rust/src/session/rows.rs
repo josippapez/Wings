@@ -4,6 +4,7 @@
 //! to the conversation as a frame of its own, in its place. The view draws messages and replies from the entry.
 
 use super::*;
+use super::frames::RowFrames;
 #[cfg(any(feature = "chat", test))]
 use std::collections::BTreeMap;
 #[cfg(any(feature = "chat", test))]

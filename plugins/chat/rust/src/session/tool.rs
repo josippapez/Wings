@@ -71,22 +71,7 @@ impl Writing {
     }
 }
 
-/// The field a tool's summary is made from, as (name, text): the command it runs, the file or the pattern, or else its
-/// first text input.
-pub(super) fn summarized<'a>(tool: &str, input: &'a Value) -> Option<(&'a str, &'a str)> {
-    let key = match tool {
-        "Bash" => "command",
-        "Read" | "Edit" | "Write" | "NotebookEdit" => "file_path",
-        "Grep" | "Glob" => "pattern",
-        "WebFetch" => "url",
-        "WebSearch" => "query",
-        tool if is_subagent_tool(tool) => "description",
-        _ => "",
-    };
-    let fields = input.as_object()?;
-    let text = |(name, value): (&'a String, &'a Value)| Some((name.as_str(), value.as_str()?));
-    fields.get_key_value(key).and_then(text).or_else(|| fields.iter().find_map(text))
-}
+pub use claude_code_parse::{is_subagent_tool, summarized, summary};
 
 /// A tool call's input whole, as `Input` keeps it, each part cut at the most a tool's output keeps.
 pub(super) fn input_of(tool: &str, input: &Value) -> Input {
@@ -96,22 +81,6 @@ pub(super) fn input_of(tool: &str, input: &Value) -> Input {
     let fields = input.as_object().filter(|_| !shown).into_iter().flatten().filter(|(name, _)| Some(name.as_str()) != summarized.map(|(name, _)| name));
     let fields = fields.map(|(name, value)| (name.clone(), cut(&value.as_str().map_or_else(|| value.to_string(), str::to_owned), OUTPUT_KEPT))).collect();
     Input { whole, fields }
-}
-
-/// Whether `name` is the tool that starts a subagent: Claude Code names it Task or Agent, by version.
-pub fn is_subagent_tool(name: &str) -> bool {
-    matches!(name, "Task" | "Agent")
-}
-
-/// What a tool is doing, in one line: the command it runs, the file or the pattern, or else its first text input.
-pub fn summary(tool: &str, input: &Value) -> String {
-    if let Some(said) = crate::scheduled::summary(tool, input) {
-        return said;
-    }
-    let text = summarized(tool, input).map(|(_, text)| text).unwrap_or_default();
-    // A command's indented script or aligned text, said on one line, would show its runs of spaces as gaps.
-    let line: Vec<&str> = text.lines().next().unwrap_or_default().split_whitespace().collect();
-    cut(&line.join(" "), SUMMARY_KEPT)
 }
 
 /// A running tool call in a few words, as Claude Code's own status line puts it: "Running pnpm test", "Calling wings".

@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::session::{Item, Request, ask};
 
 /// The id of a rename request, followed by its number, and of the one that suggests a name.
-pub const RENAME: &str = "rename-session-";
+pub use claude_code_parse::RENAME;
 pub const SUGGEST: &str = "suggest-title";
 /// The most of the conversation's start the suggestion is asked from.
 const ABOUT_KEPT: usize = 1_000;

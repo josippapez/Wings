@@ -19,7 +19,7 @@ use crate::session::{Flag, Mcp, Request, SlashCommand, ask};
 /// The ids of the dialog's requests, and the start of a toggle's, which a number ends.
 pub const SETTINGS: &str = "plugins-settings";
 pub const SERVERS: &str = "plugins-servers";
-pub const RELOAD: &str = "plugins-reload";
+pub use claude_code_parse::RELOAD;
 const PLUGIN_TOGGLE: &str = "plugin-toggle-";
 const SERVER_TOGGLE: &str = "server-toggle-";
 const SERVER_RECONNECT: &str = "server-reconnect-";
@@ -567,7 +567,7 @@ mod tests {
     use super::*;
 
     /// What `claude plugin list --available --json` printed (claude 2.1.327), cut down and made up.
-    const AVAILABLE: &str = include_str!("../tests/available.json");
+    const AVAILABLE: &str = include_str!("../../../claude-code/parse/tests/available.json");
 
     fn discover() -> Discover {
         let mut discover = Discover::default();

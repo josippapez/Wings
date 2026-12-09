@@ -30,6 +30,7 @@ dependencies = [
 name = "chat"
 version = "0.0.0"
 dependencies = [
+ "claude-code-parse",
  "diffy",
  "serde_json",
  "wings-plugin",
@@ -45,6 +46,14 @@ dependencies = [
 
 [[package]]
 name = "claude-code"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wings-plugin",
+]
+
+[[package]]
+name = "claude-code-parse"
 version = "0.1.0"
 dependencies = [
  "serde_json",

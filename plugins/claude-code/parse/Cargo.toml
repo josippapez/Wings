@@ -1,0 +1,11 @@
+[package]
+name = "claude-code-parse"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Reads what Claude Code prints (`claude -p --output-format stream-json`) and its transcripts: the chat and the Claude Code
+# plugin both use it, so the lines are read in one place.
+[dependencies]
+wings-plugin = { path = "../../../packages/plugin-rs" }
+serde_json = "1"

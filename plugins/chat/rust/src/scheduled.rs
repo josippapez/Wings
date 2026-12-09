@@ -56,45 +56,7 @@ impl Scheduled {
     }
 }
 
-/// What a tool call does, in one line, for the four tools; None for any other.
-pub fn summary(tool: &str, input: &Value) -> Option<String> {
-    let text = |key: &str| input[key].as_str().map(|said| said.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|said| !said.is_empty());
-    Some(truncate(
-        &match tool {
-            "CronCreate" => line(&text("prompt")?, text("cron").as_deref().unwrap_or_default(), input["recurring"] != false),
-            "CronList" => "List the scheduled tasks".to_owned(),
-            "CronDelete" => format!("Cancel scheduled task {}", text("id")?),
-            "ScheduleWakeup" if input["stop"] == true => "Stop the loop's pending wakeup".to_owned(),
-            "ScheduleWakeup" => {
-                let after = format!("Wake up in {}", span(input["delaySeconds"].as_u64()?));
-                match text("reason") {
-                    Some(reason) => format!("{after} · {reason}"),
-                    None => after,
-                }
-            }
-            _ => return None,
-        },
-        160,
-    ))
-}
-
-/// "say hi · Every 10 minutes · recurring".
-fn line(what: &str, when: &str, recurring: bool) -> String {
-    let when = if when.is_empty() { String::new() } else { format!(" · {when}") };
-    format!("{what}{when} · {}", if recurring { "recurring" } else { "once" })
-}
-
-/// "30 s", "5 min", "1 h 30 min".
-fn span(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        60..3600 => format!("{} min", seconds.div_ceil(60)),
-        _ => match seconds % 3600 / 60 {
-            0 => format!("{} h", seconds / 3600),
-            minutes => format!("{} h {minutes} min", seconds / 3600),
-        },
-    }
-}
+pub use claude_code_parse::tool::scheduled::line;
 
 /// A tool result is heard: `content` is the user message that holds it, `result` the structured result beside it
 /// (`replayed` from a transcript).

@@ -1455,7 +1455,7 @@ mod tests {
     /// The `Placed` row of a probe mod as Claude Code 2.1.329 drew it for a `desktop` client: a field, a bar that is 40
     /// percent full and one that runs, and a Markdown with two links the mod answers.
     fn placed_tree() -> Value {
-        let line = include_str!("../tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|line| line["response"]["request_id"].as_str().is_some_and(|id| id.starts_with("ui-render-placed:"))).unwrap();
+        let line = include_str!("../../../claude-code/parse/tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|line| line["response"]["request_id"].as_str().is_some_and(|id| id.starts_with("ui-render-placed:"))).unwrap();
         line["response"]["response"]["tree"].clone()
     }
 
@@ -1529,7 +1529,7 @@ mod tests {
     #[test]
     fn rows_a_mod_placed_follow_the_block_of_their_message_or_head_the_conversation() {
         use wings_plugin::ui::tree_json;
-        let probe: Vec<Value> = include_str!("../tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let probe: Vec<Value> = include_str!("../../../claude-code/parse/tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         chat::with(|c| {
             c.session = crate::session::Session::default();
             for line in probe.iter().filter(|line| matches!(line["type"].as_str(), Some("user" | "assistant"))) {

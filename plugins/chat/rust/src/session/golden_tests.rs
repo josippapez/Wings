@@ -1,4 +1,4 @@
-//! Goldens: what each recorded Claude Code stream in `tests/` turns into, as the events its lines make, the
+//! Goldens: what each recorded Claude Code stream (`plugins/claude-code/parse/tests`) turns into: the
 //! `wings.session.v1` frames the session tells its conversation (`frames.rs`, `rows.rs`), what the session
 //! that heard them keeps, and the page the chat draws for it. They hold the chat's look and reading still while its screens move onto the
 //! shared session format. `UPDATE_GOLDENS=1` writes them again; look at the diff before keeping it.
@@ -19,20 +19,14 @@ fn check(name: &str, got: &str) {
     assert!(want == got, "{name} changed: run with UPDATE_GOLDENS=1 and read the diff");
 }
 
-/// The events each line makes, one per row under the line's number, and the page of a chat that heard all of them.
+/// The frames the session tells for each line, one per row under the line's number, and the page of a chat that heard all of them.
 fn golden(fixture: &str, stream: &str) {
     let mut session = Session::default();
     session.frames = frames::Frames::new("/work");
-    let mut events = String::new();
-    let mut blocks = claude_in::Blocks::default();
     let mut sent = String::new();
     for (line_at, line) in stream.lines().filter(|line| !line.trim().is_empty()).enumerate() {
         let line: Value = serde_json::from_str(line).unwrap();
-        events.push_str(&format!("line {}\n", line_at + 1));
         sent.push_str(&format!("line {}\n", line_at + 1));
-        for event in claude_in::events(&line, &mut blocks) {
-            events.push_str(&format!("  {event:?}\n"));
-        }
         let told = session.told.len();
         let before: Vec<(String, Option<String>)> = (0..session.items.len()).map(|at| (format!("{:?}", session.items[at]), session.entry_id(at).map(str::to_owned))).collect();
         session.hear(&line);
@@ -49,7 +43,6 @@ fn golden(fixture: &str, stream: &str) {
             sent.push_str(&format!("  {}\n", frame.to_json()));
         }
     }
-    check(&format!("{fixture}.events.txt"), &events);
     check(&format!("{fixture}.frames.txt"), &sent);
     // What the session took from the lines that the page may not show yet (a dialog that isn't open, a menu's models).
     let s = &session;
@@ -73,7 +66,7 @@ macro_rules! goldens {
     ($($name:ident),*) => {$(
         #[test]
         fn $name() {
-            golden(stringify!($name), include_str!(concat!("../../tests/", stringify!($name), ".jsonl")));
+            golden(stringify!($name), include_str!(concat!("../../../../claude-code/parse/tests/", stringify!($name), ".jsonl")));
         }
     )*};
 }
@@ -83,5 +76,5 @@ goldens!(turn, image_turn, handback, failed_command, plugins, setup, notices, mo
 /// The `/usage` answer, one line in a `.json` file.
 #[test]
 fn usage() {
-    golden("usage", include_str!("../../tests/usage.json"));
+    golden("usage", include_str!("../../../../claude-code/parse/tests/usage.json"));
 }

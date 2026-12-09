@@ -689,7 +689,7 @@ mod tests {
     /// the turn and answered its `Placed` row's field and link, trimmed (`CLAUDE_CODE_NOTIFICATIONS_HOST=1` was set: a
     /// mod's notifications reach a client only then).
     fn probe() -> Vec<Value> {
-        include_str!("../tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+        include_str!("../../../claude-code/parse/tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
     fn probe_line(subtype: &str, nth: usize) -> Value {

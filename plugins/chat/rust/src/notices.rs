@@ -270,7 +270,7 @@ mod tests {
     use super::*;
 
     /// A compaction, a retry, a rename and a clear as Claude Code 2.1.327 printed them, with the notes it builds.
-    const LINES: &str = include_str!("../tests/notices.jsonl");
+    const LINES: &str = include_str!("../../../claude-code/parse/tests/notices.jsonl");
 
     fn heard(lines: &str) -> Session {
         let mut session = Session::default();

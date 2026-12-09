@@ -628,7 +628,7 @@ mod tests {
     use wings_plugin::task;
 
     /// Claude Code 2.1.327's answers to the dialogs' reads, in its shapes, with made-up paths, hooks and rules.
-    const ANSWERS: &str = include_str!("../tests/setup.jsonl");
+    const ANSWERS: &str = include_str!("../../../claude-code/parse/tests/setup.jsonl");
 
     fn heard() -> Session {
         let mut session = Session::default();

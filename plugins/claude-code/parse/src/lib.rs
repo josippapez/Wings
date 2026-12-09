@@ -1,0 +1,25 @@
+//! What Claude Code prints, read once for everything that listens: `lines::events` turns a stream-json line or a transcript
+//! entry into `Event`s (`event.rs`), and `frames::Frames` turns those into the provider-neutral `wings.session.v1` frames
+//! (docs/session-providers.md). The chat (plugins/chat) and the Claude Code plugin (plugins/claude-code) both use it.
+
+pub mod ask;
+pub mod dialogs;
+pub mod elicitation;
+pub mod event;
+pub mod frames;
+pub mod images;
+pub mod lines;
+pub mod refusal;
+pub mod retry;
+pub mod said;
+pub mod spend;
+pub mod tool;
+pub mod types;
+pub mod usage;
+
+#[cfg(test)]
+mod frames_tests;
+
+pub use said::{ATTACHED, RELAYED, Said, allowed, relayed_note, said, said_or_finished};
+pub use tool::{is_subagent_tool, summarized, summary};
+pub use types::*;

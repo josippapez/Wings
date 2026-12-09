@@ -3028,7 +3028,7 @@ fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
 #[test]
 fn messages_replies_pictures_thoughts_and_hand_backs_draw_from_the_conversation() {
     use wings_plugin::session_provider::{self as wire, ItemBody};
-    let handback = include_str!("../../tests/handback.jsonl").lines().next().unwrap();
+    let handback = include_str!("../../../../claude-code/parse/tests/handback.jsonl").lines().next().unwrap();
     let lines = [
         serde_json::json!({ "type": "user", "uuid": "u1", "message": { "role": "user", "content": [{ "type": "text", "text": "Fix the build" }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } }] } }),
         serde_json::json!({ "type": "assistant", "message": { "id": "m1", "content": [{ "type": "thinking", "thinking": "Where is it?" }, { "type": "text", "text": "Done." }, { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "BBBB" } }] } }),
