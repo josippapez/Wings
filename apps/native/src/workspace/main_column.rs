@@ -79,9 +79,11 @@ impl Workspace {
                         .top_0()
                         .left_0()
                         .size_full();
-                        let layout = match tab.zoomed {
-                            Some(pane) => self.pane_card(pane, true, true, tab_width, gpui::Corners::all(pane_card::ROUND), cx),
-                            None => self.layout_element(
+                        let alone = if self.chat_terminal() == Some(id) { self.chat_terminal_card(tab, cx) } else { None };
+                        let layout = match (alone, tab.zoomed) {
+                            (Some(alone), _) => alone,
+                            (None, Some(pane)) => self.pane_card(pane, true, true, tab_width, gpui::Corners::all(pane_card::ROUND), cx),
+                            (None, None) => self.layout_element(
                                 tab.id,
                                 &tab.layout,
                                 &mut Vec::new(),
@@ -140,6 +142,7 @@ impl Workspace {
             }
         };
         let dock = self.diff_dock(window.viewport_size().width, cx);
+        let rail = (self.tabs_rail_width(main_width) > 0.0).then(|| self.tabs_rail(cx));
         // In the page's head, which is in the window's top row (`chat_head`), Wings draws Open in <editor> at its end.
         let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(window, cx) } else { None };
         // And, when the page was opened from another tab, the tabs it leads back to at the head's start.
@@ -157,6 +160,8 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    // At the main column's left edge, on every page of the Chat view.
+                    .children(rail)
                     .child(
                         div()
                             .relative()

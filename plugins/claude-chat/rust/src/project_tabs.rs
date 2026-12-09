@@ -1,6 +1,6 @@
 //! The tabs of the project that holds the chat, as Wings lists them to a page whose plugin declares
 //! `permissions.projectTabs` (`host::on_project_tabs`): chats, terminals and other plugins' pages, with what each is doing.
-//! The left rail of tabs draws them (`tabs_rail_view`); a Wings that doesn't list them leaves the list empty.
+//! The title's menu lists them (`title_menu`); a Wings that doesn't list them leaves the list empty.
 
 use crate::chat;
 use serde_json::Value;
@@ -81,4 +81,28 @@ pub fn heard(listed: &[Value]) {
             c.project_tabs = tabs;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_unchanged_list_changes_nothing_and_a_changed_one_is_kept() {
+        let list = json!([
+            { "tab": "1", "kind": "chat", "title": "Round the discount", "state": "working", "running": [], "current": true },
+            { "tab": "2", "kind": "chat", "title": "Fix the cart", "state": "blocked", "running": [], "current": false },
+            { "tab": "3", "kind": "terminal", "title": "pnpm dev", "state": null, "running": ["node"], "current": false },
+            { "tab": "4", "kind": "page", "plugin": "browser", "view": "web", "title": "Browser", "icon": "globe", "state": null, "running": [], "current": false },
+        ]);
+        heard(list.as_array().unwrap());
+        let before = chat::with(|c| c.project_tabs.clone());
+        assert_eq!(before.len(), 4);
+        assert_eq!(before[2].running, ["node"]);
+        heard(list.as_array().unwrap());
+        assert_eq!(chat::with(|c| c.project_tabs.clone()), before);
+        heard(&list.as_array().unwrap()[..1]);
+        assert_eq!(chat::with(|c| c.project_tabs.len()), 1);
+    }
 }

@@ -1023,6 +1023,11 @@ impl Workspace {
         Ok(pane)
     }
 
+    /// Whether an agent opened `pane` for the page of a plugin tab.
+    pub(super) fn opened_for_any_page(&self, pane: usize) -> bool {
+        self.agent_terminals.opened.get(&pane).is_some_and(|at| at.page.is_some())
+    }
+
     /// Whether the agent of the plugin tab `tab` opened `pane` for its page.
     fn opened_for_page(&self, pane: usize, tab: usize) -> bool {
         self.agent_terminals.opened.get(&pane).is_some_and(|at| at.page == Some(tab))

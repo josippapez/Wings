@@ -398,11 +398,6 @@ fn appearance() -> Node {
                         chips("Usage in the top row", &[("off", "Off"), ("on", "On")], if prefs::usage_in_ring().get() { "on" } else { "off" }, |shown| drop(prefs::usage_in_ring().set(shown == "on"))),
                     ),
                     setting(
-                        "Project tabs rail",
-                        "Show a thin rail down the chat's left edge with a button for each tab of the project, to switch to it, and a + for a new chat or terminal.",
-                        chips("Project tabs rail", &[("off", "Off"), ("on", "On")], if prefs::tabs_rail().get() { "on" } else { "off" }, |shown| drop(prefs::tabs_rail().set(shown == "on"))),
-                    ),
-                    setting(
                         "Diff layout",
                         "How a chat shows the lines an edit changes.",
                         chips("Diff layout", &[("one", "One column"), ("split", "Side by side")], if split { "split" } else { "one" }, |layout| drop(prefs::diff_split().set(layout == "split"))),
@@ -675,26 +670,6 @@ mod tests {
         walk(&page, &mut columns, "Stack");
         let menu = columns.iter().find(|c| c.to_string().contains("\"Background\"") && c["children"][0]["type"] == "Select");
         assert_eq!(menu.map(|c| c["props"]["width"].clone()), Some(serde_json::json!(SETTING_COLUMN)));
-    }
-
-    #[test]
-    fn appearance_has_the_project_tabs_rail_off_and_turning_it_on_keeps_it() {
-        let page = wings_plugin::ui::tree_json(stack().children(view_of(Some("appearance"))));
-        fn chips_named<'a>(node: &'a serde_json::Value, label: &str) -> Option<&'a serde_json::Value> {
-            if node["type"] == "Chips" && node["props"]["label"] == label {
-                return Some(node);
-            }
-            node["children"].as_array()?.iter().find_map(|child| chips_named(child, label))
-        }
-        let (tree, handlers) = wings_plugin::ui::export(view_of(Some("appearance")));
-        let chips = chips_named(&tree[0], "Project tabs rail").unwrap_or_else(|| panic!("the row: {page}"));
-        assert_eq!(chips["props"]["value"], "off");
-        assert!(page.to_string().contains("a + for a new chat or terminal"));
-        let heard = std::rc::Rc::new(Cell::new(None));
-        let kept = heard.clone();
-        prefs::tabs_rail().on_change(move |on| kept.set(Some(*on)));
-        assert!(handlers.call(chips["props"]["onChange"].as_str().unwrap(), &serde_json::json!({ "value": "on" })));
-        assert_eq!(heard.get(), Some(true), "the choice writes the setting");
     }
 
     #[test]

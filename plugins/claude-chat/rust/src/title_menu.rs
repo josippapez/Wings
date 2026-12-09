@@ -6,7 +6,7 @@
 
 use crate::chat::{self, Chat};
 use crate::project_tabs::{Kind, ProjectTab};
-use crate::tabs_rail_view::{dot, glyph, new_terminal};
+use crate::tab_face::{dot, glyph, new_terminal};
 use wings_plugin::host;
 use wings_plugin::ui::{Node, icon, icons, menu_heading, menu_pick, menu_separator, search_menu, text};
 

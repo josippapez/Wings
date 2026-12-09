@@ -40,7 +40,8 @@ impl View {
     }
 }
 
-/// Whether the Chat view shows the tab: every kind but a terminal.
+/// Whether the Chat view has the tab among its pages: every kind but a terminal. A terminal is only ever shown there alone,
+/// by the rail (`Workspace::chat_terminal`).
 pub(super) fn in_chat(tab: Active) -> bool {
     !matches!(tab, Active::Terminal(_))
 }
@@ -62,7 +63,16 @@ impl Workspace {
 
     /// The Chat view has no tab to show: the window shows what to open first.
     pub(super) fn chat_blank(&self) -> bool {
-        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.shown.active)
+        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.shown.active) && self.chat_terminal().is_none()
+    }
+
+    /// The terminal tab the Chat view shows alone, which the rail put on screen: it is never one of the view's saved tabs,
+    /// so a view that comes back shows its last page again.
+    pub(super) fn chat_terminal(&self) -> Option<usize> {
+        let Active::Terminal(id) = self.shown.active else {
+            return None;
+        };
+        (self.view() == View::Chat && !self.welcome && self.shown.terminals.iter().any(|tab| tab.id == id)).then_some(id)
     }
 
     fn slot(&self, view: View) -> Option<Active> {

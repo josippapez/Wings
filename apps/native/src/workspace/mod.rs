@@ -44,6 +44,9 @@ mod main_column;
 mod manage_tests;
 mod nav;
 mod opened_tabs;
+mod tabs_rail;
+#[cfg(all(test, feature = "test-support"))]
+mod tabs_rail_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod opened_tabs_tests;
 mod project_tab_list;

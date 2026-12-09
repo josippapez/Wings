@@ -122,7 +122,7 @@ mod rail;
 #[cfg(feature = "chat")]
 mod project_tabs;
 #[cfg(feature = "chat")]
-mod tabs_rail_view;
+mod tab_face;
 #[cfg(feature = "chat")]
 mod title_menu;
 #[cfg(feature = "chat")]

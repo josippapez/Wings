@@ -1,5 +1,5 @@
 //! The project's terminals docked in the chat. Every terminal is a tab of the project. In the Chat view, one picked from the
-//! title's menu or the tabs rail is lent to this page (`host::show_project_tab` answers `{"docked":true}`), and one Claude
+//! title's menu, or Wings' tabs rail, is lent to this page (`host::show_project_tab` answers `{"docked":true}`), and one Claude
 //! opens with Wings' `open_pane` is lent to it from the start (`agent`); Wings lists them with `lent`
 //! (`host::on_terminals`). Each shows in the pane beside the chat, where Claude's browser does (`Pane::Terminal`), the
 //! pane's head holding a tab for each thing the dock has; or full screen in the conversation's place, under a breadcrumb
@@ -85,7 +85,7 @@ pub fn heard(c: &mut Chat, lent: Vec<Lent>) {
     }
 }
 
-/// A pick of the project's tab `tab` from the title's menu or the rail: Wings brings it to the front, or in the Chat view
+/// A pick of the project's tab `tab` from the title's menu: Wings brings it to the front, or in the Chat view
 /// lends a terminal to this chat, which then shows it.
 pub fn pick(tab: &str) {
     let asked = host::show_project_tab(tab);

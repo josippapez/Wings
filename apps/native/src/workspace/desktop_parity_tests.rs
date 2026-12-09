@@ -124,6 +124,7 @@ fn the_new_settings_are_saved_and_come_back() {
                 last_dark: crate::theme::Theme::Nord,
                 update_channel: crate::updater::Channel::Stable,
                 preview_views: false,
+                chat_tabs_rail: false,
                 dock_pins: None,
             }
         );

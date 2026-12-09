@@ -181,8 +181,6 @@ pub struct Chat {
     pub chat_width: String,
     /// Whether the header's ring shows the usage numbers beside it (`prefs::usage_in_ring`).
     pub usage_in_ring: bool,
-    /// Whether the chat shows the rail of its project's tabs down its left edge (`prefs::tabs_rail`).
-    pub tabs_rail: bool,
     /// The tabs of the project that holds this chat, as Wings last listed them (`project_tabs`): none on a Wings that
     /// doesn't list them.
     pub project_tabs: Vec<crate::project_tabs::ProjectTab>,
@@ -333,7 +331,6 @@ thread_local! {
         usage_open: false,
         chat_width: "reading".to_owned(),
         usage_in_ring: false,
-        tabs_rail: false,
         project_tabs: Vec::new(),
         message_to: None,
         reviewing: Vec::new(),
@@ -470,10 +467,8 @@ pub fn start() {
         c.login_hidden = prefs::login_hidden().get();
         c.chat_width = prefs::chat_width().get();
         c.usage_in_ring = prefs::usage_in_ring().get();
-        c.tabs_rail = prefs::tabs_rail().get();
     });
     prefs::usage_in_ring().on_change(|on| with(|c| c.usage_in_ring = *on));
-    prefs::tabs_rail().on_change(|on| with(|c| c.tabs_rail = *on));
     prefs::chat_width().on_change(|width| with(|c| c.chat_width = width.clone()));
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
     prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));

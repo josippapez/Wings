@@ -17,6 +17,16 @@ impl Workspace {
                 })),
             )
             .into_any_element(),
+            ui::setting_row(
+                "Project tabs rail",
+                "A column of the project's tabs at the left edge of the Chat view.",
+                None,
+                ui::switch("chat-tabs-rail", self.prefs.chat_tabs_rail).on_click(cx.listener({
+                    let on = self.prefs.chat_tabs_rail;
+                    move |this, _, _, cx| this.set_prefs(|prefs| prefs.chat_tabs_rail = !on, cx)
+                })),
+            )
+            .into_any_element(),
         ]]
     }
 }

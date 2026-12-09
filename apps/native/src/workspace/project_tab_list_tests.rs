@@ -58,7 +58,7 @@ fn chat_page() -> String {
 
 /// `claude-chat`, whose chat page may see its project's tabs, and draws terminals when `terminals`, and `board`, whose page
 /// may not.
-fn install(data: &Data, terminals: bool) {
+pub(super) fn install(data: &Data, terminals: bool) {
     let chat = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     let ui = if terminals { json!(["terminals"]) } else { json!([]) };
     data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
@@ -66,7 +66,7 @@ fn install(data: &Data, terminals: bool) {
     data.install_script("board", json!({ "contributes": { "views": board } }), &idle("main"), &[("board", &chat_page())], "board-scope");
 }
 
-fn heard(data: &Data) -> Option<Value> {
+pub(super) fn heard(data: &Data) -> Option<Value> {
     data.saved("claude-chat", "chat-scope", "heard")
 }
 
@@ -76,7 +76,7 @@ fn answers(data: &Data) -> Vec<Value> {
 
 /// The window in `project` with its terminal, a chat (drawing terminals when `terminals`) and a board after it, the chat in
 /// front: the terminal's, chat's and board's ids.
-fn open_chat(data: &Data, project: Option<std::path::PathBuf>, terminals: bool) -> (TestApp, TestAppWindow<Workspace>, usize, usize, usize) {
+pub(super) fn open_chat(data: &Data, project: Option<std::path::PathBuf>, terminals: bool) -> (TestApp, TestAppWindow<Workspace>, usize, usize, usize) {
     install(data, terminals);
     let (app, mut window) = open_plugins(data, &Arc::default(), |config| {
         if let Some(project) = project {
@@ -94,7 +94,7 @@ fn open_chat(data: &Data, project: Option<std::path::PathBuf>, terminals: bool) 
     (app, window, terminal, chat, board)
 }
 
-fn chat_page_renders(window: &TestAppWindow<Workspace>, chat: usize) -> usize {
+pub(super) fn chat_page_renders(window: &TestAppWindow<Workspace>, chat: usize) -> usize {
     window.read(|w, cx| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.read(cx).renders())
 }
 
@@ -240,7 +240,7 @@ fn undock(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Res
 }
 
 /// The Chat view with the chat `chat` in front.
-fn in_chat_view(window: &mut TestAppWindow<Workspace>, chat: usize) {
+pub(super) fn in_chat_view(window: &mut TestAppWindow<Workspace>, chat: usize) {
     preview_on(window);
     set_view(window, View::Chat);
     window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));

@@ -34,7 +34,9 @@ impl Workspace {
     /// Tells each plugin page where its head is: in the title row while it is the one shown in Chat, else nowhere.
     pub(super) fn sync_chat_head(&mut self, window: &Window, cx: &mut Context<Self>) {
         let place = self.chat_head(cx).then(|| HeadPlace {
-            left: (if self.docked() { 0.0 } else { self.nav_width(window) }) + self.head_crumbs_reserve(window),
+            // The rail, where there is one, is under the nav cluster, not the head.
+            left: ((if self.docked() { 0.0 } else { self.nav_width(window) }) - self.tabs_rail_width(self.main_width(window.viewport_size().width))).max(0.0)
+                + self.head_crumbs_reserve(window),
             right: self.head_open_in_reserve(window),
         });
         for tab in &self.shown.plugin_tabs {

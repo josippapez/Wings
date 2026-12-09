@@ -19,18 +19,18 @@ use super::{
 
 /// A tab as a page hears of it.
 #[derive(Hash, Serialize)]
-struct ProjectTab {
-    tab: String,
-    kind: &'static str,
+pub(super) struct ProjectTab {
+    pub(super) tab: String,
+    pub(super) kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     view: Option<String>,
-    title: String,
+    pub(super) title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    icon: Option<String>,
-    state: Option<String>,
-    running: Vec<String>,
+    pub(super) icon: Option<String>,
+    pub(super) state: Option<String>,
+    pub(super) running: Vec<String>,
 }
 
 fn state_name(state: AgentState) -> &'static str {
@@ -86,7 +86,7 @@ impl Workspace {
     }
 
     /// The tabs of the project on screen, terminals then pages, as the strip shows them.
-    fn project_tab_list(&self) -> Vec<ProjectTab> {
+    pub(super) fn project_tab_list(&self) -> Vec<ProjectTab> {
         let terminals = self.shown.terminals.iter().map(|tab| ProjectTab {
             tab: tab.id.to_string(),
             kind: "terminal",

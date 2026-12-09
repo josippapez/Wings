@@ -65,6 +65,12 @@ impl Workspace {
         if self.welcome {
             return;
         }
+        let id = self.add_terminal(cx);
+        self.show(Active::Terminal(id), window, cx);
+    }
+
+    /// A new terminal tab, not shown.
+    pub(super) fn add_terminal(&mut self, cx: &mut Context<Self>) -> usize {
         let pane = self.open_pane(None, None, cx);
         let id = self.next_tab;
         self.next_tab += 1;
@@ -75,7 +81,7 @@ impl Workspace {
             zoomed: None,
             focus: cx.focus_handle().tab_stop(true),
         });
-        self.show(Active::Terminal(id), window, cx);
+        id
     }
 
     pub(super) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -100,6 +106,10 @@ impl Workspace {
     ) {
         if self.shown.active == closed {
             let chat = self.view() == View::Chat;
+            // The terminal the Chat view showed alone gives it back to what it showed before.
+            if chat && matches!(closed, Active::Terminal(_)) {
+                return self.show_view_tab(None, window, cx);
+            }
             let strip: Vec<Active> = self
                 .view_tabs(self.view())
                 .into_iter()
@@ -127,10 +137,16 @@ impl Workspace {
             self.open_plugin_view("tasks", "board", None, window, cx);
             return;
         }
-        // A terminal isn't in the Chat view: showing one is what the Terminals view is for.
-        if matches!(active, Active::Terminal(_)) && self.view() == View::Chat {
+        // A terminal isn't in the Chat view, but for the one the rail showed alone (`show_chat_terminal`): showing another
+        // is what the Terminals view is for.
+        if matches!(active, Active::Terminal(_)) && self.view() == View::Chat && self.shown.active != active {
             return self.set_view(View::Terminals, Some(active), window, cx);
         }
+        self.show_now(active, window, cx);
+    }
+
+    /// `show` with no view to check.
+    pub(super) fn show_now(&mut self, active: Active, window: &mut Window, cx: &mut Context<Self>) {
         let moved = self.shown.active != active;
         if moved {
             // No strip is drawn in Chat, so no tab for a highlight to slide to.

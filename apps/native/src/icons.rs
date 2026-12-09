@@ -33,6 +33,7 @@ macro_rules! icons {
 
 icons!(
     Activity = "activity",
+    AppWindow = "app-window",
     ArrowDown = "arrow-down",
     ArrowLeft = "arrow-left",
     ArrowRight = "arrow-right",

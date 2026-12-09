@@ -2,7 +2,7 @@
 //! and Chat's empty state.
 use super::*;
 
-/// `-- <out-dir> views-<scene>[-light]`: `chat-sections` (Chat with Schedules and others counted under every project, one pointed at, then hidden), `rows` (the project rows' badge values, hovering a row, a hidden row and its "Show N hidden", in Terminals and Chat, see `rows`), `dock` (the plugin line with the card of a plugin for the project; in Light, a dev server's), `dock-drawer` (its Plugins list open), `hidden-alert` (the sidebar hidden, two plugins need you), `terminals`, `chat`, `chat-hidden-sidebar`, `chat-empty` or `settings` (Settings, General, with the Feature previews card), at 1000 and 640 points.
+/// `-- <out-dir> views-<scene>[-light]`: `chat-sections` (Chat with Schedules and others counted under every project, one pointed at, then hidden), `rows` (the project rows' badge values, hovering a row, a hidden row and its "Show N hidden", in Terminals and Chat, see `rows`), `dock` (the plugin line with the card of a plugin for the project; in Light, a dev server's), `dock-drawer` (its Plugins list open), `hidden-alert` (the sidebar hidden, two plugins need you), `terminals`, `chat`, `chat-hidden-sidebar`, `chat-empty`, `chat-rail` (the project tabs rail on: the blank Chat view with two running terminals, one of them pressed and shown alone, and a chat) or `settings` (Settings, General, with the Feature previews card), at 1000 and 640 points.
 pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
     let scene = scene.trim_end_matches("-light");
     if scene == "rows" {
@@ -16,6 +16,9 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
     }
     if scene.starts_with("chat-crumbs") {
         return crumbs(cx, base, out, scene);
+    }
+    if scene == "chat-rail" {
+        return chat_rail(cx, base, out);
     }
     // Chat over a chat-like page, whose slim header is its head: one top row, with Open in <editor> at its end.
     let headed = matches!(scene, "chat" | "chat-hidden-sidebar");
@@ -78,6 +81,44 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
             settle(cx, window, Duration::from_millis(600));
             save(cx, window, &out.join(format!("views-{scene}-experimental{light}-{width}.png")));
         }
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
+fn chat_rail(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let data = Data::temp();
+    data.install("demo", WINGS_VERSION, true, true, Approval::Current, "shot");
+    board_plugins(&data);
+    for width in [1000.0, 640.0] {
+        let mut config = base.clone();
+        config.plugins = Some(data.paths());
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| cx.new(|cx| Workspace::new(config, window, cx)))
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        settle(cx, window, Duration::from_millis(1500));
+        let name = |stage: &str| out.join(format!("views-chat-rail-{stage}-{width}.png"));
+        handle
+            .update(cx, |w, window, cx| {
+                w.shot_chat_rail(cx);
+                w.shot_chat_blank(window, cx);
+            })
+            .unwrap();
+        settle(cx, window, Duration::from_millis(800));
+        handle.update(cx, |w, _, cx| w.shot_chat_rail_running(cx)).unwrap();
+        wait_fake(cx, window, Duration::from_millis(50));
+        save(cx, window, &name("blank"));
+        handle.update(cx, |w, window, cx| w.shot_press_rail_terminal(1, window, cx)).unwrap();
+        settle(cx, window, Duration::from_millis(800));
+        save(cx, window, &name("terminal"));
+        handle
+            .update(cx, |w, window, cx| {
+                w.shot_view(true, Some(("claude-chat", "chat")), false, window, cx);
+                w.open_plugin_view("claude-chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
+            })
+            .unwrap();
+        settle(cx, window, Duration::from_millis(800));
+        save(cx, window, &name("chat"));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }

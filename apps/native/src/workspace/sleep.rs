@@ -16,7 +16,7 @@ use crate::{
     saved::SleepAgents,
 };
 
-use super::{Active, Workspace};
+use super::{Active, Workspace, views::View};
 
 /// The "Sleep after" choices, in minutes.
 pub(super) const MINUTES: [u32; 5] = [5, 10, 15, 30, 60];
@@ -107,7 +107,8 @@ impl Workspace {
                 .terminals
                 .iter()
                 .find(|tab| tab.id == id)
-                .map(|tab| self.shown_panes(tab))
+                // Shown alone in the Chat view, the tab shows the one pane its head is for.
+                .map(|tab| if self.view() == View::Chat { vec![tab.zoomed.unwrap_or(tab.focused)] } else { self.shown_panes(tab) })
                 .unwrap_or_default(),
             // A chat's page shows the terminals its agent opened and the terminal tabs lent to it.
             Active::Plugin(id) => self.page_panes_of(id),

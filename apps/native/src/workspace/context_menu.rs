@@ -31,6 +31,8 @@ pub(super) enum MenuTarget {
     Agent(usize),
     /// A plugin's sidebar page, by its title bar button or its header in the right sidebar.
     Sidebar(super::right_stack::Key),
+    /// The + at the foot of the Chat view's tabs rail.
+    RailNew,
 }
 
 pub(super) struct Menu {
@@ -49,12 +51,12 @@ fn target_path(target: &MenuTarget) -> PathBuf {
     }
 }
 
-type Run = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+pub(super) type Run = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
 /// One item of a menu: its icon, label, whether it destroys something, and what it does, or `None` while it can't.
-struct Item(Icon, SharedString, bool, Option<Run>);
+pub(super) struct Item(pub(super) Icon, pub(super) SharedString, pub(super) bool, pub(super) Option<Run>);
 
-fn run(
+pub(super) fn run(
     action: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
 ) -> Option<Run> {
     Some(Box::new(action))
@@ -102,6 +104,7 @@ impl Workspace {
             MenuTarget::Project(path) => self.project_items(path),
             MenuTarget::Agent(pane) => self.agent_items(*pane),
             MenuTarget::Sidebar(key) => self.sidebar_items(key),
+            MenuTarget::RailNew => self.rail_new_items(),
         };
         let checks = match &target {
             MenuTarget::Project(path) if !self.projects.iter().any(|entry| entry.path == *path && entry.child) => {
@@ -154,6 +157,7 @@ impl Workspace {
             MenuTarget::Project(path) => self.project_items(path),
             MenuTarget::Agent(pane) => self.agent_items(*pane),
             MenuTarget::Sidebar(key) => self.sidebar_items(key),
+            MenuTarget::RailNew => self.rail_new_items(),
         };
         let mut children = Vec::new();
         let mut checks = match &menu.target {

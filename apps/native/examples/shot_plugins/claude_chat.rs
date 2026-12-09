@@ -1728,10 +1728,6 @@ esac"##,
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "changed"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
-        // The rail of the project's tabs down the chat's left (Settings' "Project tabs rail" on): this chat, a chat that waits on
-        // you, a terminal running node and a Browser page, with the Tasks pane open; and a tab too narrow for it, which leaves it out.
-        ("tabs-rail-on", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
-        ("tabs-rail-narrow", panes_session.clone(), None, None, "Review"),
         // The title as the menu of the project's tabs: open, filtered by what is typed, typed past every tab (only Search
         // everything is left); the title's dot for another tab that runs something; and a narrow tab, where the title is cut short.
         ("tabs-menu-open", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
@@ -2232,7 +2228,6 @@ esac"##,
     let rail_default = host_over("fixture-storage-claude-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
     let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
-    let tabs_rail_host = host_over("fixture-storage-claude-chat-tabs-rail", &[("tabs-rail", json!(true))]);
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
@@ -2296,7 +2291,6 @@ esac"##,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
-            "tabs-rail-on" | "tabs-rail-narrow" => &tabs_rail_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -2528,9 +2522,6 @@ esac"##,
         } else if name == "dock-full" {
             // Full screen from the dock's button, which a narrow page has none of: it opens full screen there (`dock-narrow`).
             &[1000.0]
-        } else if name == "tabs-rail-narrow" {
-            // Under 564 points the rail is left out, so the chat keeps its column.
-            &[640.0, 540.0]
         } else if name == "pane-drag" {
             &[1600.0]
         } else if name == "live-drag" {

@@ -272,6 +272,9 @@ pub struct Settings {
     /// Feature preview: the Chat and Terminals views. Absent is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_views: Option<bool>,
+    /// The Chat view's rail of the project's tabs at the left edge. Absent is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_tabs_rail: Option<bool>,
     /// The plugins kept in the sidebar's plugin line, in order (`workspace::dock`). Absent: the first four that have a
     /// status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
