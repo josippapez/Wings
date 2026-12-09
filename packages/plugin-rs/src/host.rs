@@ -138,6 +138,13 @@ pub mod testing {
         super::deliver("broadcast", 0, message.to_string());
     }
 
+    /// Has this frame hear what the host tells it as `kind` for the call `id` (a program's `output`, `sessionFrames`, the
+    /// window's `focus`, an answer), with `value`, and runs what that wakes, as `wings_deliver` does.
+    pub fn deliver(kind: &str, id: u32, value: &Value) {
+        super::deliver(kind, id, value.to_string());
+        if kind == "output" { crate::settle_output() } else { crate::settle() }
+    }
+
     /// Ends every `sleep` that is waiting, as if its time had passed.
     pub fn fire_timers() {
         let waiting: Vec<_> = super::TIMERS.with(|timers| timers.borrow_mut().drain().map(|(_, wait)| wait).collect());

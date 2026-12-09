@@ -68,15 +68,7 @@ fn id_of(calls: &Calls, method: &str) -> u32 {
 
 /// Wings hands the frame a line the program printed, as it does a real one.
 fn print(id: u32, line: &Value) {
-    let put = |text: &str| {
-        let at = wings_plugin::wings_alloc(text.len());
-        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-        at
-    };
-    let text = line.to_string();
-    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-    unsafe { wings_plugin::wings_deliver(put("output"), "output".len(), id, put(&text), text.len()) };
+    wings_plugin::host::testing::deliver("output", id, line);
     block_on(async {});
 }
 

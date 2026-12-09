@@ -54,12 +54,35 @@ struct Run {
     /// The lines Wings dropped for room before this main took the program over.
     lost: u64,
     seq: u64,
-    /// No chat page follows it since this many releases ago (`release`), and none attached since: it stops once
-    /// `RELEASE_GRACE_MS` has passed. Bumped by each release, cleared by an attach.
-    released: Option<u64>,
+    /// The generation of the last release (`release`), counting up from 0 with each one, while no chat page follows the
+    /// program: it stops once `RELEASE_GRACE_MS` has passed since that release, if none has come since. None once a chat
+    /// attaches.
+    release_generation: Option<u64>,
     program: String,
     args: Vec<String>,
     cwd: String,
+}
+
+impl Run {
+    /// A program of `program` with `args` in `cwd`, whose first line this main hears is the one numbered `first` (0 for one
+    /// it started itself).
+    fn new(input: ProcessInput, program: String, args: Vec<String>, cwd: String, first: u64) -> Self {
+        Run {
+            input,
+            claude_session: None,
+            note: Value::Null,
+            lines: VecDeque::new(),
+            base: first,
+            attach_base: first,
+            main_start: first,
+            lost: 0,
+            seq: first,
+            release_generation: None,
+            program,
+            args,
+            cwd,
+        }
+    }
 }
 
 thread_local! {
@@ -127,21 +150,7 @@ fn start_run(params: &Value) -> Result<Value, String> {
     let args: Vec<&str> = BASE_ARGS.iter().copied().chain(flags).collect();
     let heard_key = key.clone();
     let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, params["input"].as_str().unwrap_or(""), move |line| heard(&heard_key, line));
-    let run = Run {
-        input: process.input(),
-        claude_session: None,
-        note: Value::Null,
-        lines: VecDeque::new(),
-        base: 0,
-        attach_base: 0,
-        main_start: 0,
-        lost: 0,
-        seq: 0,
-        released: None,
-        program: program.to_owned(),
-        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-        cwd: folder.to_owned(),
-    };
+    let run = Run::new(process.input(), program.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), folder.to_owned(), 0);
     RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
     watch(key.clone(), process);
     Ok(json!({ "session": key }))
@@ -158,21 +167,9 @@ async fn adopt_left() {
         let acked = left.note["acked"].as_u64().unwrap_or(0);
         let heard_key = key.clone();
         let process = host::adopt(&left.id, move |line| heard(&heard_key, line));
-        let run = Run {
-            input: process.input(),
-            claude_session: left.session,
-            note: left.note["note"].clone(),
-            lines: VecDeque::new(),
-            base: acked,
-            attach_base: acked,
-            main_start: acked,
-            lost: 0,
-            seq: acked,
-            released: None,
-            program: left.program,
-            args: left.args,
-            cwd: left.cwd,
-        };
+        let mut run = Run::new(process.input(), left.program, left.args, left.cwd, acked);
+        run.claude_session = left.session;
+        run.note = left.note["note"].clone();
         RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
         watch(key, process);
     }
@@ -180,29 +177,32 @@ async fn adopt_left() {
 
 /// A line the program printed (or Wings replays): keep it, then pass it on.
 fn heard(key: &str, line: &Value) {
-    let mut frame = json!({ "session": key, "type": "x.claude.line", "line": line });
-    RUNS.with(|runs| {
+    let frame = RUNS.with(|runs| {
         let mut runs = runs.borrow_mut();
-        let Some(run) = runs.get_mut(key) else { return };
+        // A line of a program no run here goes with says nothing: nothing numbers it.
+        let run = runs.get_mut(key)?;
         // Wings dropped lines for room before this one: they come first, and nobody here heard them.
         if let Some(dropped) = line["wingsDropped"].as_u64() {
             run.base += dropped;
             run.lost += dropped;
-            return;
+            return Some(json!({ "session": key, "type": "x.claude.line", "line": line }));
         }
         if line["type"] == "system" && line["subtype"] == "init" {
             if let Some(id) = line["session_id"].as_str() {
                 run.claude_session = Some(id.to_owned());
             }
         }
-        frame["n"] = (run.base + run.lines.len() as u64).into();
+        let n = run.base + run.lines.len() as u64;
         run.lines.push_back(line.clone());
         if run.lines.len() > MAX_LINES {
             run.lines.pop_front();
             run.base += 1;
         }
+        Some(json!({ "session": key, "type": "x.claude.line", "line": line, "n": n }))
     });
-    emit(key, frame);
+    if let Some(frame) = frame {
+        emit(key, frame);
+    }
 }
 
 /// Sends `frame` with the run's next `seq`.
@@ -271,7 +271,7 @@ fn attach(key: &str) -> Value {
         None => json!({ "running": false }),
         Some(run) => {
             run.attach_base = run.base;
-            run.released = None;
+            run.release_generation = None;
             json!({
                 "running": true, "claude_session": run.claude_session, "note": run.note, "heard": run.base,
                 "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd
@@ -283,26 +283,26 @@ fn attach(key: &str) -> Value {
 /// Wings says no chat page follows the session `key` any more: its tab closed. The program stops after
 /// `RELEASE_GRACE_MS` unless a page attaches meanwhile.
 fn release(key: &str) -> Value {
-    let Some(release) = RUNS.with(|runs| {
+    let Some(generation) = RUNS.with(|runs| {
         let mut runs = runs.borrow_mut();
         let run = runs.get_mut(key)?;
-        let release = run.released.map_or(0, |n| n + 1);
-        run.released = Some(release);
-        Some(release)
+        let generation = run.release_generation.map_or(0, |last| last + 1);
+        run.release_generation = Some(generation);
+        Some(generation)
     }) else {
         return Value::Null;
     };
     let key = key.to_owned();
     task::spawn(async move {
         host::sleep(RELEASE_GRACE_MS).await;
-        stop_if_released(&key, release);
+        stop_if_released(&key, generation);
     });
     Value::Null
 }
 
-/// Stops the program of `key` when the release `release` is still the last and no page attached since.
-fn stop_if_released(key: &str, release: u64) {
-    let input = RUNS.with(|runs| runs.borrow().get(key).filter(|run| run.released == Some(release)).map(|run| run.input.clone()));
+/// Stops the program of `key` when the release `generation` is still the last and no page attached since.
+fn stop_if_released(key: &str, generation: u64) {
+    let input = RUNS.with(|runs| runs.borrow().get(key).filter(|run| run.release_generation == Some(generation)).map(|run| run.input.clone()));
     if let Some(input) = input {
         input.stop();
     }
@@ -387,15 +387,7 @@ mod tests {
 
     /// Wings hands the frame a line the program printed, as it does a real one.
     fn print(id: u32, line: &Value) {
-        let put = |text: &str| {
-            let at = wings_plugin::wings_alloc(text.len());
-            // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-            at
-        };
-        let text = line.to_string();
-        // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-        unsafe { wings_plugin::wings_deliver(put("output"), "output".len(), id, put(&text), text.len()) };
+        testing::deliver("output", id, line);
     }
 
     fn end(key: &str, result: Result<Value, String>) {
@@ -459,6 +451,13 @@ mod tests {
         let noted: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "processNote").map(|(_, params)| params.clone()).collect();
         assert_eq!((&noted[0]["note"], &noted[0]["heard"]), (&json!({ "key": key, "note": { "queued": 1 }, "acked": 2 }), &json!(2)));
         assert_eq!((&noted[1]["note"]["acked"], &noted[1]["heard"]), (&json!(3), &json!(3)));
+    }
+
+    #[test]
+    fn a_line_for_a_key_no_run_has_is_sent_to_nobody() {
+        let calls = record(Value::Null);
+        heard("claude-9-9", &json!({ "type": "assistant" }));
+        assert!(frames(&calls).is_empty());
     }
 
     #[test]
