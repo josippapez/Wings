@@ -2666,7 +2666,7 @@ mod panes {
             assert!(tabs_asked(&asked).is_empty(), "nothing moved: {:?}", tabs_asked(&asked));
             assert_eq!(chat::with(|c| crate::dock::full_screen(c)), Some(Pane::Tab(13)));
             let page = drawn();
-            assert!(page.contains("OpenedTab") && page.contains("Back to Claude chat") && page.contains("Close Claude's browser tab"), "{page}");
+            assert!(page.contains("OpenedTab") && page.contains("Back to Chat") && page.contains("Close Claude's browser tab"), "{page}");
             assert!(!page.contains("Looked at Cart"), "in the conversation's place: {page}");
         }
 
@@ -2682,7 +2682,7 @@ mod panes {
             click("Full screen");
             assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(Pane::Tab(13)), None));
             let page = drawn();
-            assert!(page.contains("OpenedTab") && page.contains("Back to Claude chat") && !page.contains("Looked at Cart"), "{page}");
+            assert!(page.contains("OpenedTab") && page.contains("Back to Chat") && !page.contains("Looked at Cart"), "{page}");
             click("Beside the chat");
             assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Tab(13))));
             click("Close");

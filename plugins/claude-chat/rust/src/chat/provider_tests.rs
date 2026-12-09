@@ -247,6 +247,32 @@ fn a_deny_with_no_option_that_denies_sends_no_answer_and_says_so() {
     super::deny("r1");
     wings_plugin::task::block_on(async {});
     assert!(!called(&calls).iter().any(|(method, _)| method == "answer"), "nothing is answered: {:?}", called(&calls));
-    let said = with(|c| matches!(c.session.items.last(), Some(crate::session::Item::Error(said)) if said == "test-agent/agent offers no option to deny this"));
+    let said = with(|c| matches!(c.session.items.last(), Some(crate::session::Item::Error(said)) if said == "Test-agent offers no option to deny this"));
     assert!(said, "the chat says there is no such option");
+}
+
+/// An Antigravity chat speaks of Antigravity, and wears its mark, not Claude's: the message box says whom it replies to and
+/// the header's ring has the provider's sparkles as a star, where Claude Code's chat has three strokes.
+#[test]
+fn an_antigravity_chat_replies_to_antigravity_and_wears_no_claude_mark() {
+    antigravity();
+    host::testing::answer(|method, params| {
+        Ok(match (method, params["method"].as_str()) {
+            ("providers", _) => json!([{ "provider": crate::link::ANTIGRAVITY, "plugin": "antigravity", "id": "agy", "name": "Antigravity", "icon": "sparkles" }]),
+            ("callProvider", Some("start" | "resume")) => json!({ "session": ANTIGRAVITY_SESSION }),
+            _ => Value::Null,
+        })
+    });
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY }), json!({})));
+    let frames = antigravity_frames();
+    let card = frames.iter().position(|frame| frame["type"] == "request.opened").unwrap();
+    antigravity_batch(&frames[..=card]);
+    with(|c| c.session.conversation.usage.context = Some(wings_plugin::session_provider::ContextUsage { used: 40, window: 100 }));
+    let shown = page();
+    assert!(shown.contains("Reply to Antigravity…"), "{shown}");
+    assert!(!shown.contains("Reply to Claude"), "{shown}");
+    assert!(shown.contains("\"label\":\"Account and limits\""), "the ring stands for the context: {shown}");
+    assert!(shown.contains("\"d\":\"M 14.00 8.60 L"), "the sparkles star: {shown}");
+    assert!(!shown.contains("[\"line\",{\"strokeWidth\""), "no strokes of Claude's mark: {shown}");
 }

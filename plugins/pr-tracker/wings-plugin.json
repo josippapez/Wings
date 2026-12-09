@@ -107,7 +107,7 @@
       {
         "name": "pull_request",
         "cliOnly": true,
-        "description": "The pull request for the branch a folder is on, as JSON: number, title, url, state (open, merged, closed), draft, review, check counts and whether it can merge as it stands. found is false when the branch has no pull request. Claude chat's side panel reads it.",
+        "description": "The pull request for the branch a folder is on, as JSON: number, title, url, state (open, merged, closed), draft, review, check counts and whether it can merge as it stands. found is false when the branch has no pull request. the chat's side panel reads it.",
         "inputSchema": {
           "type": "object",
           "properties": {

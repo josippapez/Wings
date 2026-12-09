@@ -376,7 +376,7 @@ fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, rin
 }
 
 fn header(c: &Chat) -> Node {
-    let name = chat::name(c).unwrap_or_else(|| "Claude chat".into());
+    let name = chat::name(c).unwrap_or_else(|| "Chat".into());
     if let Some(item) = crate::dock::full_screen(c) {
         return crate::dock::header(c, item, &name, more_menu(c));
     }
@@ -547,7 +547,10 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
             // A new chat's prompt sits in the middle of the conversation, over a soft glow. Needs Wings 0.2.58. Over a
             // shader it goes without, so one backdrop moves behind it, not two.
             _ => {
-                let new = empty("What should Claude do?", "It works in this folder with your Claude Code setup, and asks here before it does anything you haven't allowed.");
+                let new = match c.provider.as_deref() {
+                    None => empty("What should Claude do?", "It works in this folder with your Claude Code setup, and asks here before it does anything you haven't allowed."),
+                    Some(provider) => empty(&format!("What should {} do?", crate::link::agent_name(Some(provider))), "It works in this folder, and asks here before it does anything you haven't allowed."),
+                };
                 let new = new.prop("fill", true);
                 let new = if c.background_hint && c.backdrop.is_some() { new.child(slot("children", background_hint())) } else { new };
                 let new = if c.backdrop.is_some() { new } else { new.prop("backdrop", "glow") };
@@ -651,7 +654,7 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     }
     match &c.state {
         State::Failed(why) => nodes.push(crate::signin::failed_line(why, c).key("ended")),
-        State::Ended => nodes.push(muted("Claude Code ended. Start a new chat, or pick a past session, to go on.").key("ended")),
+        State::Ended => nodes.push(muted(format!("{} ended. Start a new chat, or pick a past session, to go on.", c.provider.as_deref().map_or_else(|| "Claude Code".to_owned(), |provider| crate::link::agent_name(Some(provider))))).key("ended")),
         _ => {}
     }
 }
@@ -1810,9 +1813,12 @@ fn composer(c: &Chat) -> Node {
     let open = c.state == State::Running;
     // Claude Code's suggested next message shows as grey text in the empty box, and Tab fills the box with it.
     let suggested = chat::suggested(c);
+    let agent = crate::link::agent_name(c.provider.as_deref());
+    let reply = format!("Reply to {agent}…");
+    let reads_after_step = format!("{agent} reads it after its current step (Enter)");
     let field = Node::new("Textarea")
         .prop("label", "Message")
-        .prop("placeholder", suggested.unwrap_or(if c.session.walk().end == 0 { "Ask anything. @ files, / commands" } else { "Reply to Claude…" }))
+        .prop("placeholder", suggested.unwrap_or(if c.session.walk().end == 0 { "Ask anything. @ files, / commands" } else { reply.as_str() }))
         .prop("takesTab", suggested.is_some() || chat::takes_tab(c))
         // Older Wings ignore this and highlight the first command, so Enter inserts it.
         .prop("autoHighlight", chat::mid_matches(c).is_none_or(|(_, found)| found.is_empty()))
@@ -1856,7 +1862,7 @@ fn composer(c: &Chat) -> Node {
         button("", "default", false, chat::send)
             .prop("size", "icon-sm")
             .prop("label", if c.session.working { "Queue" } else { "Send" })
-            .prop("title", if c.session.working { "Claude reads it after its current step (Enter)" } else { "Send (Enter)" })
+            .prop("title", if c.session.working { reads_after_step.as_str() } else { "Send (Enter)" })
             .prop("disabled", !open || !typed)
             .child(icon(14, 2.0, &[SEND]))
     };
@@ -1902,13 +1908,13 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::goal_view::chip(c))
             .maybe(crate::mods_view::above_prompt(c))
             .maybe(queued(c))
+            .maybe(crate::helpers_strip::strip(c))
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)
             .maybe(crate::mods_view::under_prompt(c)),
     )
 }
-            .maybe(crate::helpers_strip::strip(c))
 
 /// Whether the usage capsule is drawn under the session panel's card (the panel is open in the chat); else it sits under the
 /// message box: the panel is collapsed to its rail or put away.

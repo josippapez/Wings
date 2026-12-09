@@ -298,7 +298,7 @@ pub fn view() -> Vec<Node> {
         return Vec::new();
     };
     if session.is_empty() {
-        return vec![Node::new("Page").child(slot("body", empty("No pane open", "Open one from a Claude chat's side panel.")))];
+        return vec![Node::new("Page").child(slot("body", empty("No pane open", "Open one from a chat's side panel.")))];
     }
     let body = if closed {
         empty("This pane was closed", "The plugin that opened it closed it.")

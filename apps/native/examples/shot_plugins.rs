@@ -151,7 +151,7 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--tooltips", help: "a titled Button and Text, each pointed at until its tooltip shows", run: tooltips },
     Scene { flag: "--prompt-rail", help: "a PromptRail of 40 prompts with one pointed at, and one of 300 that has scrolled", run: prompt_rail },
     Scene { flag: "--ui-gallery", help: "the pages the Rust SDK's `ui` builders draw (shot_plugins/ui_gallery.json)", run: ui_gallery },
-    Scene { flag: "--claude-chat", help: "Claude chat over a fake `claude`; --scene <name>[,...] renders those alone, --skip <name>[,...] all but those", run: claude_chat },
+    Scene { flag: "--claude-chat", help: "The chat over a fake `claude`; --scene <name>[,...] renders those alone, --skip <name>[,...] all but those", run: claude_chat },
     Scene { flag: "--tasks", help: "the Issues board, list, issue tab and block", run: tasks },
     Scene { flag: "--worktrees", help: "Worktrees' sidebar over a repo it makes (the scene with no flag)", run: worktrees },
 ];

@@ -1,4 +1,4 @@
-//! The Claude chat page in Wings Settings: the mode a new chat starts in, the view mode chats show and which kinds of fold
+//! The Chat page in Wings Settings: the mode a new chat starts in, the view mode chats show and which kinds of fold
 //! Verbose opens, how big its text is, and what lies behind it. It is laid out as Wings' own Settings panes are: sections of
 //! rows with the name and what it does on the left and the control at the end. Where the page is wide, a made-up chat
 //! session stays in a pane on the left and shows the view options as they are set, with the choices on the right; where it

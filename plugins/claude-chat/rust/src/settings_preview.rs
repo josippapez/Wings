@@ -181,7 +181,7 @@ pub fn remote(on: bool) -> Node {
         .prop("gap", "m")
         .prop("align", "center")
         .key(format!("remote-{on}"))
-        .child(text("Claude chat").prop("weight", "strong").prop("size", "small"))
+        .child(text("Chat").prop("weight", "strong").prop("size", "small"))
         .child(button)
         .child(small(said))
 }

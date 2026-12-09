@@ -162,7 +162,7 @@ fn board_plugins(data: &Data) {
     data.install_script(
         "claude-chat",
         serde_json::json!({ "contributes": {
-            "views": [{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
+            "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],
         } }),
         &main(vec![("chats", chats)], serde_json::Value::Null),
@@ -204,7 +204,7 @@ fn crumbs(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str)
     });
     data.install_script(
         "chatty",
-        serde_json::json!({ "contributes": { "views": [view("chat", "Claude chat"), view("sub", "Subagent"), view("artifact", "Artifact")] } }),
+        serde_json::json!({ "contributes": { "views": [view("chat", "Chat"), view("sub", "Subagent"), view("artifact", "Artifact")] } }),
         &fake::idle("main"),
         &[("chat", &head_chat_page()), ("sub", &head_chat_page()), ("artifact", &artifact)],
         "shot",

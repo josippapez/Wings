@@ -1,4 +1,4 @@
-//! Claude chat (experimental): Claude Code as a chat in a tab instead of a terminal. The crate builds three frames. The
+//! Chat (experimental): a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal. The crate builds three frames. The
 //! main (`--features main`, `main_frame.rs`) puts a Chat badge on Claude's terminals, whose button moves the session
 //! into a chat tab. The chat page (`--features chat`, `chat.rs` and `view.rs`) runs Claude Code headless and draws the
 //! session from what it prints (`session.rs`). The subagent sidebar (`--features subagent`, which is the chat's code with

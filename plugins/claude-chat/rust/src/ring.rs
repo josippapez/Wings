@@ -51,6 +51,10 @@ pub fn cache(c: &Chat, now: u64) -> Option<String> {
 
 /// Whether the ring has anything to say: an account or a number.
 fn has_content(c: &Chat) -> bool {
+    // Another provider's chat has no Claude account or limits: only its context, when it says it.
+    if c.provider.is_some() {
+        return context(c).is_some();
+    }
     !c.accounts.is_empty() || context(c).is_some() || !c.session.conversation.usage.limits.is_empty()
 }
 
@@ -106,7 +110,7 @@ pub fn trigger(c: &Chat, tight: bool) -> Option<Node> {
             .prop("label", "Account and limits")
             .prop("title", title)
             .on("onClick", |_| toggle())
-            .child(face(&rings))
+            .child(face(&rings, c.provider.as_deref()))
             .maybe(numbers.map(|said| text(said).prop("size", "small").prop("weight", "medium")))
             .key("ring"),
     )
@@ -162,7 +166,7 @@ fn numbers(c: &Chat, tight: bool) -> String {
 /// with its percent drawn over it from 12 o'clock clockwise, in the ring's own tone (a shape's `tone`, Wings 0.2.187). With
 /// none or one ring it is one ring round the mark on a faint well, drawn in that ring's tone (info with none, an empty
 /// track), as the button always was. The shapes are fixed by the numbers: nothing in it moves.
-fn face(rings: &[(&str, u64, &str)]) -> Node {
+fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
     let mid = 14.0_f64;
     let round = |n: f64| (n * 100.0).round() / 100.0;
     let arc = |ring: f64, percent: u64| {
@@ -190,10 +194,27 @@ fn face(rings: &[(&str, u64, &str)]) -> Node {
             shapes.push(json!(["path", { "d": arc(ring, *percent) }]));
         }
     }
-    // The mark: three strokes through the middle.
-    for turn in [0.0_f64, 60.0, 120.0] {
-        let (dx, dy) = (reach * turn.to_radians().sin(), reach * turn.to_radians().cos());
-        shapes.push(json!(["line", { "x1": round(mid - dx), "y1": round(mid - dy), "x2": round(mid + dx), "y2": round(mid + dy), "strokeWidth": if many { 1.3 } else { 1.5 } }]));
+    match provider {
+        // The mark of Claude Code: three strokes through the middle.
+        None => {
+            for turn in [0.0_f64, 60.0, 120.0] {
+                let (dx, dy) = (reach * turn.to_radians().sin(), reach * turn.to_radians().cos());
+                shapes.push(json!(["line", { "x1": round(mid - dx), "y1": round(mid - dy), "x2": round(mid + dx), "y2": round(mid + dy), "strokeWidth": if many { 1.3 } else { 1.5 } }]));
+            }
+        }
+        // Another provider's: its manifest's sparkles as a four-pointed star, any other icon (or none) as a dot, never Claude's.
+        Some(provider) => {
+            let star = crate::link::agent_icon(provider).as_deref() == Some("sparkles");
+            shapes.push(if star {
+                let tip = reach + 1.0;
+                let waist = tip * 0.3;
+                let points = [(0.0, -tip), (waist, -waist), (tip, 0.0), (waist, waist), (0.0, tip), (-waist, waist), (-tip, 0.0), (-waist, -waist)];
+                let path: Vec<String> = points.iter().enumerate().map(|(at, (x, y))| format!("{} {:.2} {:.2}", if at == 0 { "M" } else { "L" }, mid + x, mid + y)).collect();
+                json!(["path", { "d": format!("{} Z", path.join(" ")), "strokeLinejoin": "round", "strokeWidth": 1.2 }])
+            } else {
+                json!(["circle", { "cx": mid, "cy": mid, "r": 2.2, "fill": "currentColor", "stroke": "none" }])
+            });
+        }
     }
     Node::new("Svg")
         .prop("viewBox", "0 0 28 28")
@@ -235,6 +256,7 @@ fn popover(c: &Chat) -> Node {
     let accounts: Vec<Node> = c
         .accounts
         .iter()
+        .filter(|_| c.provider.is_none())
         .map(|account| {
             let label = account_label(account, &c.accounts);
             let value = account.name.clone().unwrap_or_else(|| chat::DEFAULT_ACCOUNT.to_owned());
@@ -300,7 +322,7 @@ fn account_label(account: &wings_plugin::host::AccountChoice, accounts: &[wings_
 fn limits(c: &Chat) -> Vec<Node> {
     let mut bars: Vec<Node> = Vec::new();
     if let Some(percent) = context(c) {
-        bars.push(gauge("This chat", percent as f64, (70, 90), Some("How much Claude can keep in mind".into())).key("limit-chat"));
+        bars.push(gauge("This chat", percent as f64, (70, 90), Some(format!("How much {} can keep in mind", crate::link::agent_name(c.provider.as_deref())))).key("limit-chat"));
     }
     let now = host::now();
     for (label, used, resets) in limits_of(c) {
@@ -319,7 +341,7 @@ fn limits(c: &Chat) -> Vec<Node> {
         bars.push(gauge(name, used as f64, (80, 95), Some(note)).key(format!("limit-{label}")));
     }
     if bars.is_empty() {
-        bars.push(muted("Claude Code hasn't said how much is used yet.").prop("size", "small").key("limits-wait"));
+        bars.push(muted(format!("{} hasn't said how much is used yet.", if c.provider.is_some() { crate::link::agent_name(c.provider.as_deref()) } else { "Claude Code".to_owned() })).prop("size", "small").key("limits-wait"));
     }
     bars
 }
@@ -329,7 +351,7 @@ mod tests {
     use super::*;
 
     fn drawn(rings: &[(&str, u64, &str)]) -> serde_json::Value {
-        wings_plugin::ui::tree_json(face(rings))
+        wings_plugin::ui::tree_json(face(rings, None))
     }
 
     fn shapes(face: &serde_json::Value) -> Vec<serde_json::Value> {

@@ -1,9 +1,9 @@
 {
   "id": "claude-chat",
-  "name": "Claude chat",
+  "name": "Chat",
   "version": "0.96.0",
   "minWingsVersion": "0.2.201",
-  "description": "Experimental. Runs Claude Code as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
+  "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
   "main": "dist/native/main.wasm",
   "permissions": {
@@ -73,7 +73,7 @@
     "mcpTools": [
       {
         "name": "open_chat",
-        "description": "Opens a Claude chat tab in one of the user's projects, under a Claude Code account you name, to hand work over: use it when the user asks to open Claude in another tab, switch account, or give a session or task to another account. Give resume (a session id, or \"current\" for your own session) to go on with a session, or prompt (up to 8000 characters, for example a handoff summary) to start a new one, not both. A resumed session on another account has its transcript copied there and goes on as a fork by default, so the session you run in stays untouched; fork false goes on with the session itself, only safe when nothing else runs it. The tab opens in the background, and the answer gives its tabId: send_to_agent with it sends the chat a message. Fails, opening nothing, for an unknown project, account or session, or an account that isn't signed in.",
+        "description": "Opens a chat tab in one of the user's projects, under a Claude Code account you name, to hand work over: use it when the user asks to open Claude in another tab, switch account, or give a session or task to another account. Give resume (a session id, or \"current\" for your own session) to go on with a session, or prompt (up to 8000 characters, for example a handoff summary) to start a new one, not both. A resumed session on another account has its transcript copied there and goes on as a fork by default, so the session you run in stays untouched; fork false goes on with the session itself, only safe when nothing else runs it. The tab opens in the background, and the answer gives its tabId: send_to_agent with it sends the chat a message. Fails, opening nothing, for an unknown project, account or session, or an account that isn't signed in.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -129,7 +129,7 @@
     "views": [
       {
         "id": "chat",
-        "title": "Claude chat",
+        "title": "Chat",
         "icon": "message",
         "page": "dist/native/chat.wasm",
         "opens": [

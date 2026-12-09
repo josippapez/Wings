@@ -74,7 +74,7 @@ fn details(a: &Approval) -> Node {
 fn run_in_label(run_in: RunIn) -> &'static str {
     match run_in {
         RunIn::Terminal => "Terminal",
-        RunIn::Chat => "Claude chat",
+        RunIn::Chat => "Chat",
     }
 }
 

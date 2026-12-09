@@ -131,26 +131,56 @@ struct Followed {
 
 thread_local! {
     static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
-    static PROVIDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PROVIDERS: RefCell<Vec<Listed>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One session provider Wings lists: its `<plugin>/<id>`, and the name and icon its manifest gives it.
+struct Listed {
+    key: String,
+    name: Option<String>,
+    icon: Option<String>,
 }
 
 /// Hears the frames of the session the page follows, and which providers are installed. Once, as the page starts.
 pub fn listen() {
     host::on_session_frames(|provider, frame| heard(provider, frame));
-    host::on_providers(|listed| PROVIDERS.with(|providers| *providers.borrow_mut() = ids(listed)));
+    host::on_providers(|listed| PROVIDERS.with(|providers| *providers.borrow_mut() = listed_of(listed)));
     task::spawn(async {
         let listed = host::providers().await.unwrap_or_default();
-        PROVIDERS.with(|providers| *providers.borrow_mut() = ids(&listed));
+        PROVIDERS.with(|providers| *providers.borrow_mut() = listed_of(&listed));
     });
 }
 
-fn ids(listed: &Value) -> Vec<String> {
-    listed.as_array().into_iter().flatten().filter_map(|provider| provider["provider"].as_str().map(str::to_owned)).collect()
+fn listed_of(listed: &Value) -> Vec<Listed> {
+    let text = |provider: &Value, key: &str| provider[key].as_str().map(str::to_owned);
+    listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| Some(Listed { key: text(provider, "provider")?, name: text(provider, "name"), icon: text(provider, "icon") }))
+        .collect()
 }
 
 /// Whether the provider `provider` (`<plugin>/<id>`) is installed and on, as Wings last listed them.
 pub fn installed(provider: &str) -> bool {
-    PROVIDERS.with(|providers| providers.borrow().iter().any(|known| known == provider))
+    PROVIDERS.with(|providers| providers.borrow().iter().any(|known| known.key == provider))
+}
+
+/// What the chat calls the agent it runs, for its words ("Reply to Antigravity…"): Claude for Claude Code's own, else the
+/// name the provider's manifest gives, or its plugin's id with a capital until Wings has listed it.
+pub fn agent_name(provider: Option<&str>) -> String {
+    let Some(provider) = provider else { return "Claude".to_owned() };
+    if let Some(name) = PROVIDERS.with(|providers| providers.borrow().iter().find(|known| known.key == provider).and_then(|known| known.name.clone())) {
+        return name;
+    }
+    let plugin = provider.split('/').next().unwrap_or(provider);
+    let mut letters = plugin.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// The icon the provider's manifest names, if it has one.
+pub fn agent_icon(provider: &str) -> Option<String> {
+    PROVIDERS.with(|providers| providers.borrow().iter().find(|known| known.key == provider).and_then(|known| known.icon.clone()))
 }
 
 /// The provider that runs Google's Antigravity CLI, which a chat can run instead of Claude Code.

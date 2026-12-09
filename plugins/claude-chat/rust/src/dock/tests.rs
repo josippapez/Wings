@@ -124,10 +124,10 @@ fn full_screen_takes_the_conversations_place_under_a_breadcrumb_back_to_the_chat
     assert_eq!(lent_terminals(slot(split, "start")), ["104"], "in the conversation's place");
     assert!(all(&tree, &|n| n["type"] == "Textarea").len() == 1 && !said(slot(split, "start")).contains("What should Claude do"), "no conversation: {tree}");
     let bar = all(&tree, &|n| n["type"] == "Bar" && n["props"]["variant"] == "slim")[0];
-    assert!(said(bar).starts_with("Claude chat pnpm dev 4"), "the breadcrumb: {}", said(bar));
-    assert!(!all(bar, &|n| n["props"]["label"] == "Back to Claude chat").is_empty());
+    assert!(said(bar).starts_with("Chat pnpm dev 4"), "the breadcrumb: {}", said(bar));
+    assert!(!all(bar, &|n| n["props"]["label"] == "Back to Chat").is_empty());
     assert_eq!(message_box(&docked), message_box(&tree), "the message box keeps its id");
-    press("Back to Claude chat");
+    press("Back to Chat");
     assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Terminal(4))), "back in the dock");
     let (back, _) = page();
     assert_eq!(lent_terminals(slot(pane_split(&back), "end")), ["104"]);
@@ -151,8 +151,8 @@ fn in_a_page_too_narrow_for_the_dock_a_lent_terminal_opens_full_screen() {
     chat::with(|c| (c.full, c.pane) = (None, Some(Pane::Terminal(4))));
     assert_eq!(chat::with(|c| full_screen(c)), Some(Pane::Terminal(4)));
     let (tree, _) = page();
-    assert!(!all(&tree, &|n| n["props"]["label"] == "Back to Claude chat").is_empty());
-    press("Back to Claude chat");
+    assert!(!all(&tree, &|n| n["props"]["label"] == "Back to Chat").is_empty());
+    press("Back to Chat");
     assert_eq!(chat::with(|c| (c.full, c.pane)), (None, None), "the chat, with the dock hidden");
 }
 
@@ -286,7 +286,7 @@ fn a_tab_opened_from_the_sidebar_shows_in_the_dock_with_its_own_title_full_scree
     press("Full screen");
     let (tree, _) = page();
     let bar = all(&tree, &|n| n["type"] == "Bar" && n["props"]["variant"] == "slim")[0];
-    assert!(said(bar).starts_with("Claude chat WIN-214 Fix the cart"), "the breadcrumb: {}", said(bar));
+    assert!(said(bar).starts_with("Chat WIN-214 Fix the cart"), "the breadcrumb: {}", said(bar));
     press("Close");
     assert!(asked.borrow().contains(&("closeProjectTab".to_owned(), json!({ "tab": "31" }))), "{:?}", asked.borrow());
 }

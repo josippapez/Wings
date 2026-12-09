@@ -259,7 +259,7 @@ pub(super) fn plugins_agent(cx: &mut VisualTestAppContext, base: &Config, out: &
     });
     data.install_script(
         "chat",
-        json!({ "name": "Claude chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
+        json!({ "name": "Chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
             "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "button": false }] } }),
         &main,
         &[("chat", &page)],
@@ -336,7 +336,7 @@ pub(super) fn plugins_terminals(cx: &mut VisualTestAppContext, base: &Config, ou
     });
     data.install_script(
         "chat",
-        json!({ "name": "Claude chat", "contributes": { "ui": ["agents", "terminals"], "views": [{ "id": "chat", "title": "Claude",
+        json!({ "name": "Chat", "contributes": { "ui": ["agents", "terminals"], "views": [{ "id": "chat", "title": "Claude",
             "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "button": false }] } }),
         &main,
         &[("chat", &page)],
@@ -552,7 +552,7 @@ pub(super) fn file_page(cx: &mut VisualTestAppContext, base: &Config, out: &Path
     });
     data.install_script(
         "chat",
-        json!({ "name": "Claude chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
+        json!({ "name": "Chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
             "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "button": false }] } }),
         &main,
         &[("chat", &page)],

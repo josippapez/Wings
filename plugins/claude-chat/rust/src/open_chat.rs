@@ -1,4 +1,4 @@
-//! The `open_chat` tool: a coding agent opens a Claude chat tab in one of the user's projects, under a Claude Code account it
+//! The `open_chat` tool: a coding agent opens a chat tab in one of the user's projects, under a Claude Code account it
 //! names, and either goes on with a session or starts with a prompt, so "hand this over to my other account" is one call.
 //! The tab is the chat page (`chat.rs`) opened with the args it already reads: `cwd`, `account`, `resume`, `fork`, `prompt`,
 //! and `bring`, which has Wings copy the session's transcript into the picked account, since Claude Code resumes a session
@@ -147,7 +147,7 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
         Some(tab) => format!("Its tabId is {tab}: send_to_agent with it sends the chat a message."),
         None => "list_sessions shows it under tabs, and send_to_agent with its tabId sends it a message.".to_owned(),
     };
-    Ok(Value::String(format!("Opened a Claude chat tab in {project_name}{under} with {what}, in the background. {reach}")))
+    Ok(Value::String(format!("Opened a chat tab in {project_name}{under} with {what}, in the background. {reach}")))
 }
 
 #[cfg(test)]

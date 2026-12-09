@@ -55,6 +55,7 @@ fn glyph(h: &HarnessStatus) -> AnyElement {
         "codex" => Some((Icon::Codex, theme::foreground())),
         "cursor" => Some((Icon::Cursor, theme::foreground())),
         "grok" => Some((Icon::Grok, theme::foreground())),
+        "antigravity" => Some((Icon::Sparkles, theme::foreground())),
         _ => None,
     };
     match mark {

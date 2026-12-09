@@ -80,7 +80,7 @@ fn the_title_opens_the_projects_tabs_by_kind_then_new_and_search_everything() {
     assert!(items.iter().filter(|n| n["type"] == "Button").all(|n| n["children"].as_array().unwrap().iter().any(|c| c["type"] == "Svg")));
     // The button keeps the title's name, cut short when the header is narrow.
     let trigger = &menu["children"][0];
-    assert_eq!(trigger["props"]["label"], "Claude chat");
+    assert_eq!(trigger["props"]["label"], "Chat");
     assert!(trigger.to_string().contains("\"truncate\":true"), "{trigger}");
     assert_eq!(menu["props"]["shrink"], true);
     // Drawn as a chip, so it reads as a button: the app draws it raised, and the chevron is the page's own.

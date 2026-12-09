@@ -189,7 +189,7 @@ fn only_what_the_app_and_the_plugins_run_is_listed() {
     let plugins = [
         plugin("PR tracker", &["gh pr view [--json]", "git remote get-url []"]),
         plugin("Disk usage", &["df -k -P [-k -P]", "open -R [-R]"]),
-        plugin("Claude chat", &["claude --version [--version]", "../evil x"]),
+        plugin("Chat", &["claude --version [--version]", "../evil x"]),
     ];
     let wants = wants(&plugins);
     let get = |program: &str| wants.iter().find(|w| w.program == program).unwrap();
@@ -197,7 +197,7 @@ fn only_what_the_app_and_the_plugins_run_is_listed() {
     assert!(get("gh").known);
     assert_eq!(get("gh").uses(), "Installing plugins from GitHub, PR tracker");
     assert_eq!(get("git").uses(), "Branches and worktrees, PR tracker");
-    assert_eq!(get("claude").uses(), "Connecting Claude Code to Wings, Claude chat");
+    assert_eq!(get("claude").uses(), "Connecting Claude Code to Wings, Chat");
     // What the app starts is wanted with no plugin at all.
     assert_eq!(get("opencode").uses(), "Connecting OpenCode to Wings");
     // Nothing runs RTK, Ollama, GitLab or Azure's CLI here, so none is wanted.
@@ -298,7 +298,7 @@ fn each_tool_is_found_read_and_compared_with_its_newest() {
         plugin("PR tracker", &["gh pr view []", "git remote get-url []"]),
         plugin("Disk usage", &["df -k []", "dot -V []"]),
         plugin("Schedules", &["az boards query []"]),
-        plugin("Claude chat", &["claude --version []"]),
+        plugin("Chat", &["claude --version []"]),
     ];
     let mut mac = mac();
     mac.web.insert(
@@ -402,7 +402,7 @@ fn a_tool_only_the_app_uses_is_missed_only_when_the_app_cannot_work_without_it()
     assert_eq!(missing(&[]), ["git"]);
     // A plugin that runs one makes it needed.
     assert_eq!(
-        missing(&[plugin("Claude chat", &["claude --version []"]), plugin("PR tracker", &["gh pr view []"])]),
+        missing(&[plugin("Chat", &["claude --version []"]), plugin("PR tracker", &["gh pr view []"])]),
         ["claude", "gh", "git"]
     );
     // Installed, an optional one is listed with nothing needing it but the app.

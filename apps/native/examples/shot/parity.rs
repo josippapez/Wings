@@ -278,7 +278,7 @@ pub(super) fn made_up_tools() -> (Vec<wings_native::tools::ToolStatus>, Vec<wing
         source,
     };
     let tools = vec![
-        tool("claude", "Claude Code", "Claude chat", Some("2.1.329"), Some("2.1.331"), Source::ClaudeInstaller),
+        tool("claude", "Claude Code", "Chat", Some("2.1.329"), Some("2.1.331"), Source::ClaudeInstaller),
         tool("gh", "GitHub CLI", "PR tracker, Changes, Tasks", Some("2.105.0"), Some("2.105.0"), Source::Homebrew("gh".into())),
         tool("opencode", "OpenCode", "Connecting OpenCode to Wings", Some("2.3.0"), Some("2.4.0"), Source::Homebrew("anomalyco/tap/opencode-v2".into())),
         tool("glab", "GitLab CLI", "PR tracker", None, None, Source::Unknown),

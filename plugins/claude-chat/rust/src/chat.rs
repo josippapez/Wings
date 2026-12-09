@@ -770,7 +770,7 @@ fn answer_session(input: &crate::link::Input, request: &str, effects: &[wings_pl
     });
     let Some(option) = option else { return };
     let Some(option) = option else {
-        let provider = input.session().map_or("The provider", |(provider, _)| provider);
+        let provider = input.session().map_or_else(|| "The provider".to_owned(), |(provider, _)| crate::link::agent_name(Some(provider)));
         let to = if effects.contains(&Effect::Deny) { "deny" } else { "answer" };
         return with(|c| c.session.say(Item::Error(format!("{provider} offers no option to {to} this"))));
     };
@@ -1314,7 +1314,7 @@ pub(crate) fn report_agent() {
             c.titled = title.clone();
             title.clone()
         });
-        let agent = (state.to_owned(), title.unwrap_or_else(|| "Claude chat".into()), summary, asking);
+        let agent = (state.to_owned(), title.unwrap_or_else(|| "Chat".into()), summary, asking);
         let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()));
         let agent = (c.agent.as_ref() != Some(&agent) || c.told != told).then(|| {
             c.agent = Some(agent.clone());
@@ -1793,7 +1793,7 @@ pub fn stop() {
     write(|c, n| lines(c.session.provider().interrupt(n)));
 }
 
-/// Opens the Claude chat page in Wings Settings, where the defaults for every chat are.
+/// Opens the Chat page in Wings Settings, where the defaults for every chat are.
 pub fn open_settings() {
     drop(host::open_settings());
 }

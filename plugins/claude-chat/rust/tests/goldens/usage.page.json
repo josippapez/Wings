@@ -24,7 +24,7 @@
                               "children": [
                                 {
                                   "id": 1335336360647351,
-                                  "text": "Claude chat",
+                                  "text": "Chat",
                                   "type": "#text"
                                 }
                               ],
@@ -61,9 +61,9 @@
                           ],
                           "id": 3258721335698933,
                           "props": {
-                            "label": "Claude chat",
+                            "label": "Chat",
                             "size": "sm",
-                            "title": "Claude chat",
+                            "title": "Chat",
                             "variant": "outline"
                           },
                           "type": "Button"
@@ -840,7 +840,7 @@
                                                       "children": [
                                                         {
                                                           "children": [],
-                                                          "id": 1955886487810519,
+                                                          "id": 5862484074258875,
                                                           "props": {
                                                             "autoFocus": true,
                                                             "autoHighlight": true,
@@ -848,9 +848,9 @@
                                                             "grow": true,
                                                             "historyKeys": true,
                                                             "label": "Message",
-                                                            "onChange": "1955886487810519:onChange",
-                                                            "onKeyDown": "1955886487810519:onKeyDown",
-                                                            "onPasteImage": "1955886487810519:onPasteImage",
+                                                            "onChange": "5862484074258875:onChange",
+                                                            "onKeyDown": "5862484074258875:onKeyDown",
+                                                            "onPasteImage": "5862484074258875:onPasteImage",
                                                             "placeholder": "Ask anything. @ files, / commands",
                                                             "rows": 2,
                                                             "submitOnEnter": true,
@@ -862,7 +862,7 @@
                                                           "type": "Textarea"
                                                         }
                                                       ],
-                                                      "id": 2534853290158165,
+                                                      "id": 894716006870537,
                                                       "props": {
                                                         "gap": "s"
                                                       },
@@ -873,13 +873,13 @@
                                                         {
                                                           "children": [
                                                             {
-                                                              "id": 789714039543249,
+                                                              "id": 3579198584427097,
                                                               "text": "",
                                                               "type": "#text"
                                                             },
                                                             {
                                                               "children": [],
-                                                              "id": 4756436323027851,
+                                                              "id": 210701826782787,
                                                               "props": {
                                                                 "fill": "none",
                                                                 "shapes": [
@@ -907,11 +907,11 @@
                                                               "type": "Svg"
                                                             }
                                                           ],
-                                                          "id": 3130294894638329,
+                                                          "id": 4649682854329247,
                                                           "props": {
                                                             "disabled": true,
                                                             "label": "Attach images",
-                                                            "onClick": "3130294894638329:onClick",
+                                                            "onClick": "4649682854329247:onClick",
                                                             "round": true,
                                                             "size": "icon-sm",
                                                             "title": "Attach images",
@@ -921,7 +921,7 @@
                                                         },
                                                         {
                                                           "children": [],
-                                                          "id": 2485439262541965,
+                                                          "id": 2602068848757577,
                                                           "props": {
                                                             "grow": true
                                                           },
@@ -930,13 +930,13 @@
                                                         {
                                                           "children": [
                                                             {
-                                                              "id": 6095145326333097,
+                                                              "id": 7955711570340103,
                                                               "text": "",
                                                               "type": "#text"
                                                             },
                                                             {
                                                               "children": [],
-                                                              "id": 2400323105640371,
+                                                              "id": 7915700911270705,
                                                               "props": {
                                                                 "fill": "none",
                                                                 "shapes": [
@@ -958,11 +958,11 @@
                                                               "type": "Svg"
                                                             }
                                                           ],
-                                                          "id": 4942682810591997,
+                                                          "id": 595489779798443,
                                                           "props": {
                                                             "disabled": true,
                                                             "label": "Send",
-                                                            "onClick": "4942682810591997:onClick",
+                                                            "onClick": "595489779798443:onClick",
                                                             "round": true,
                                                             "size": "icon-sm",
                                                             "title": "Send (Enter)",
@@ -971,7 +971,7 @@
                                                           "type": "Button"
                                                         }
                                                       ],
-                                                      "id": 3601564755012737,
+                                                      "id": 8168155761600633,
                                                       "props": {
                                                         "align": "center",
                                                         "gap": "xs"
@@ -979,7 +979,7 @@
                                                       "type": "Row"
                                                     }
                                                   ],
-                                                  "id": 1930941211776429,
+                                                  "id": 7608009255948041,
                                                   "props": {
                                                     "variant": "well"
                                                   },

@@ -108,7 +108,7 @@ pub(super) fn plugin_settings(cx: &mut VisualTestAppContext, base: &Config, out:
     .expect("read Claude chat's manifest");
     data.install_script(
         "claude-chat",
-        serde_json::json!({ "name": "Claude chat", "contributes": { "settings": chat["contributes"]["settings"] } }),
+        serde_json::json!({ "name": "Chat", "contributes": { "settings": chat["contributes"]["settings"] } }),
         &fake::idle("main"),
         &[("settings", &built("claude-chat", "settings"))],
         "shot",
@@ -136,7 +136,7 @@ pub(super) fn plugin_settings(cx: &mut VisualTestAppContext, base: &Config, out:
         // First, so the dialog takes its larger size and every row of the list is on screen for the clicks after.
         for title in &chat_pages {
             // A narrow window lists the pages by icon, named with the plugin's name before the page's.
-            let label = if width < 800.0 { format!("Claude chat: {title}") } else { title.clone() };
+            let label = if width < 800.0 { format!("Chat: {title}") } else { title.clone() };
             click(cx, window, spot(&format!("settings-nav:{label}")));
             settle(cx, window, Duration::from_millis(5000));
             save(cx, window, &name(&format!("claude-chat-{}", title.to_lowercase().replace(' ', "-"))));

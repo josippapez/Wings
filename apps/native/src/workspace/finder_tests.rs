@@ -830,7 +830,7 @@ fn resuming_plugins() -> crate::installed::fixture::Data {
         view.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         view
     };
-    let views = serde_json::json!([page("chat", serde_json::json!({ "title": "Claude chat", "resumes": ["claude"] })), page("plain", serde_json::json!({}))]);
+    let views = serde_json::json!([page("chat", serde_json::json!({ "title": "Chat", "resumes": ["claude"] })), page("plain", serde_json::json!({}))]);
     data.install_script(
         "chatty",
         serde_json::json!({ "contributes": { "views": views } }),
@@ -846,7 +846,7 @@ fn only_a_view_that_declares_it_is_offered_to_resume_a_session() {
     let data = resuming_plugins();
     let (_app, window, _, _, _) = two_accounts_with("offer", Some(&data));
     let offered = |agent| window.read(|w, _| w.resume_views(agent));
-    assert_eq!(offered(wings_agents::history::Agent::Claude), [("chatty".into(), "chat".into(), "Claude chat".into())]);
+    assert_eq!(offered(wings_agents::history::Agent::Claude), [("chatty".into(), "chat".into(), "Chat".into())]);
     assert!(offered(wings_agents::history::Agent::OpenCode).is_empty());
     // With no plugin running there is nothing to offer.
     let (_app, window, _, _, _) = two_accounts("offer-none");
@@ -888,7 +888,7 @@ fn resuming_here() -> crate::installed::fixture::Data {
             wait.call(cx, "openHistory", serde_json::json!({ "resumeIn": "this tab" }), ());
         }
     });
-    let views = serde_json::json!([{ "id": "chat", "title": "Claude chat", "page": "dist/chat.html", "opens": ["tab"], "resumes": ["claude"] }]);
+    let views = serde_json::json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "resumes": ["claude"] }]);
     data.install_script("chatty", serde_json::json!({ "contributes": { "views": views } }), &fake::idle("main"), &[("chat", &page)], "chatty-scope");
     data
 }

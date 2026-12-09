@@ -220,7 +220,7 @@ pub(super) fn right_splits(cx: &mut VisualTestAppContext, base: &Config, out: &P
 
 pub(super) fn pinned_bar(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
     let data = Data::temp();
-    let titles = ["Changes", "Subagent", "Cyclops tracker", "Disk usage", "Pull requests", "Sprint board", "Claude chat"];
+    let titles = ["Changes", "Subagent", "Cyclops tracker", "Disk usage", "Pull requests", "Sprint board", "Chat"];
     for (n, title) in titles.iter().enumerate() {
         data.install_script(
             &format!("p{n}"),
@@ -273,7 +273,7 @@ pub(super) fn right_named(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     });
     data.install_script(
         "claude-chat",
-        serde_json::json!({ "name": "Claude chat", "contributes": {
+        serde_json::json!({ "name": "Chat", "contributes": {
             "sidebars": [{ "id": "pane", "title": "Claude Code pane", "page": "dist/pane.html" }],
         } }),
         &fake::idle("main"),

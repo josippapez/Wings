@@ -1,5 +1,5 @@
 //! Which Claude Code the chats run, whether a newer one is out, and the button that runs `claude upgrade`. Shown in the
-//! Claude chat page in Wings Settings (`settings_page.rs`) and as a small pill in every chat's header (`pill`).
+//! Chat page in Wings Settings (`settings_page.rs`) and as a small pill in every chat's header (`pill`).
 //!
 //! The installed version is what `claude --version` prints. The newest is what Claude Code itself asks for on a native
 //! install: a plain-text version at `https://downloads.claude.ai/claude-code-releases/latest`. It is kept in the plugin's

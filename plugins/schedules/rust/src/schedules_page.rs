@@ -340,8 +340,8 @@ fn schedule_fields(f: &Form) -> Vec<Node> {
             1,
             field_group(
                 "Run in",
-                Some("A terminal runs claude with the prompt. A Claude chat opens the run as a chat tab that starts with it. If the chat plugin is off, it falls back to a terminal.".into()),
-                chips("Run in", &[("terminal", "Terminal"), ("chat", "Claude chat")], f.run_in.id(), |value| with(|p| p.form.run_in = RunIn::from_id(Some(value)))).segmented(),
+                Some("A terminal runs claude with the prompt. A chat opens the run as a tab that starts with it. If the chat plugin is off, it falls back to a terminal.".into()),
+                chips("Run in", &[("terminal", "Terminal"), ("chat", "Chat")], f.run_in.id(), |value| with(|p| p.form.run_in = RunIn::from_id(Some(value)))).segmented(),
             ),
         );
     }

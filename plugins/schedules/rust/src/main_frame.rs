@@ -156,7 +156,7 @@ async fn start_agent(s: &Schedule) -> Run {
         if s.run_in.for_agent(s.agent) == RunIn::Chat {
             match host::open_plugin_tab_in("claude-chat", "chat", &project.id, &json!({ "cwd": project.path, "prompt": s.prompt })).await {
                 Ok(_) => return Ok::<(Option<String>, Option<String>), String>((None, None)),
-                Err(error) => fell_back = Some(format!("Claude chat didn't open ({error}), so it ran in a terminal.")),
+                Err(error) => fell_back = Some(format!("Chat didn't open ({error}), so it ran in a terminal.")),
             }
         }
         // A terminal types the prompt into a shell: one line, and up to 4 KB, as a chat's longer one with line breaks is not.

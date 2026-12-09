@@ -100,7 +100,7 @@ fn badge(pane: &Value) -> Value {
     json!({
         "label": "Chat",
         "tone": "neutral",
-        "title": "Claude chat (experimental)",
+        "title": "Chat (experimental)",
         "rows": [{ "label": "Open as chat", "value": "Once Claude has finished, ends this terminal and goes on with the session in a chat tab" }],
         "actions": [{ "id": "open", "label": "Open as chat", "primary": true }],
     })

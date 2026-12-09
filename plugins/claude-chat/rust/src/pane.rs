@@ -302,7 +302,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         if crate::live_stack::running(c) {
             face.push(Node::new("Dot").prop("state", "working"));
         }
-        buttons.push(pane_button(c, Pane::Live, "pane-live", "Live", "What Claude is doing now", face));
+        buttons.push(pane_button(c, Pane::Live, "pane-live", "Live", &format!("What {} is doing now", crate::link::agent_name(c.provider.as_deref())), face));
     }
     if let Some((turn, _)) = chat::changes(c) {
         let words = format!("{}, +{} −{}", plural(turn.files.len(), "file"), turn.added, turn.removed);
