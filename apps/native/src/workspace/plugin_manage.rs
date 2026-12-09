@@ -29,6 +29,8 @@ pub(super) struct Manage {
     /// `link` or `file` while that install runs.
     pub(super) installing: Option<&'static str>,
     pub(super) error: Option<String>,
+    /// A companion of an official plugin is downloading.
+    companion_busy: bool,
     /// Plugins being turned on, updated or removed.
     pub(super) busy: HashSet<String>,
     pub(super) row_error: HashMap<String, String>,
@@ -313,6 +315,12 @@ impl Workspace {
             .unwrap()
             .set_enabled(id, enabled, shown)?;
         self.restart_plugin(id, window, cx);
+        // Turning a plugin on turns on the companions the store approved with it.
+        for companion in store::companions_of(id) {
+            if self.plugin_runs(companion) != self.store()?.lock().unwrap().active(companion).is_some() {
+                self.restart_plugin(companion, window, cx);
+            }
+        }
         Ok(view)
     }
 
@@ -703,6 +711,51 @@ impl Workspace {
         self.run_install("available", download, window, cx);
     }
 
+    /// Installs, one after another, the plugins an official plugin needs that aren't installed (the store's
+    /// `missing_companions`), from the Wings repo like the catalogue's Install. The store approves one that asks for
+    /// nothing its parent doesn't; one that asks for more, once its parent is approved, waits for the usual review. A
+    /// failed download is only logged: the next check tries again.
+    pub(super) fn install_missing_companions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.manage.companion_busy {
+            return;
+        }
+        let Ok(store) = self.store() else {
+            return;
+        };
+        let Some(link) = store.lock().unwrap().missing_companions().into_iter().next() else {
+            return;
+        };
+        self.manage.companion_busy = true;
+        let source = self.updates_source();
+        let download = cx.background_executor().spawn({
+            let link = link.clone();
+            async move { source.fetch(&link) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let package = download.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.manage.companion_busy = false;
+                match package.and_then(|(bytes, source)| this.install_package(&bytes, source, None, window, cx)) {
+                    Ok(view) => {
+                        let parent = store::parent_of(&view.manifest.id).and_then(|parent| {
+                            let store = this.store().ok()?;
+                            let view = store.lock().unwrap().view(parent);
+                            view
+                        });
+                        let parent_approved = parent.is_some_and(|parent| parent.approved);
+                        if !view.approved && parent_approved {
+                            this.queue_reviews([view], cx);
+                        }
+                        this.install_missing_companions(window, cx);
+                    }
+                    Err(error) => eprintln!("[plugins] couldn't install {link}: {error}"),
+                }
+                cx.notify_workspace();
+            });
+        })
+        .detach();
+    }
+
     /// Asks for a `.wings-plugin` file and installs it.
     pub(super) fn install_from_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.manage.installing.is_some() {
@@ -817,6 +870,7 @@ impl Workspace {
                         if !view.approved || !view.enabled {
                             this.queue_reviews([view], cx);
                         }
+                        this.install_missing_companions(window, cx);
                     }
                     Err(error) => this.manage.error = Some(error),
                 }
@@ -953,6 +1007,7 @@ impl Workspace {
                             this.manage.row_error.insert(id.clone(), error);
                         }
                     }
+                    this.install_missing_companions(window, cx);
                     cx.notify_workspace();
                 });
             }
@@ -975,7 +1030,8 @@ impl Workspace {
             let mut first = true;
             loop {
                 if this
-                    .update_in(cx, |this, _, cx| {
+                    .update_in(cx, |this, window, cx| {
+                        this.install_missing_companions(window, cx);
                         if this.window_active {
                             this.check_plugin_updates(false, cx);
                         } else {

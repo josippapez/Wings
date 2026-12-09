@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::manifest::Plugin;
+use crate::manifest::{Permissions, Plugin};
 
 /// Whether the plugin may see which local ports the programs in each pane listen on.
 pub fn may_read_ports(plugin: &Plugin) -> bool {
@@ -136,6 +136,25 @@ impl NotifyLog {
     }
 }
 
+/// Whether everything `child` asks for is already granted by `parent`'s permissions: each list entry, map entry and
+/// switch it sets is one the parent has too. Compared field by field over the manifest's own JSON, so a permission added
+/// later is covered by the rule without this changing.
+pub fn covered_by(child: &Permissions, parent: &Permissions) -> bool {
+    use serde_json::Value;
+    fn covered(child: &Value, parent: &Value) -> bool {
+        match (child, parent) {
+            (Value::Null | Value::Bool(false), _) => true,
+            (Value::Array(items), Value::Array(held)) => items.iter().all(|item| held.contains(item)),
+            (Value::Object(entries), Value::Object(held)) => entries.iter().all(|(key, value)| held.get(key) == Some(value)),
+            (child, parent) => child == parent,
+        }
+    }
+    let (Ok(Value::Object(child)), Ok(Value::Object(parent))) = (serde_json::to_value(child), serde_json::to_value(parent)) else {
+        return false;
+    };
+    child.iter().all(|(key, value)| covered(value, parent.get(key).unwrap_or(&Value::Null)))
+}
+
 pub fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -163,6 +182,28 @@ mod tests {
     use crate::{loading::load, test_support::plugin};
     use serde_json::Value;
     use std::{fs, path::Path};
+
+    #[test]
+    fn a_companion_is_covered_by_its_parent_only_when_it_asks_for_nothing_more() {
+        let own = |name: &str| {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins").join(name);
+            serde_json::from_str::<crate::manifest::Manifest>(&fs::read_to_string(dir.join("wings-plugin.json")).unwrap()).unwrap().permissions
+        };
+        let (chat, code) = (own("claude-chat"), own("claude-code"));
+        assert!(covered_by(&code, &chat), "claude-code asks for what claude-chat already holds");
+        assert!(!covered_by(&chat, &code), "and not the other way round");
+
+        let mut more = code.clone();
+        more.processes.push("claude edit-hook-extra []".into());
+        assert!(!covered_by(&more, &chat), "a process the parent lacks");
+        let mut more = code.clone();
+        more.fetch.push("GET https://example.com/".into());
+        assert!(!covered_by(&more, &chat), "a list the parent lacks");
+        let mut more = code.clone();
+        more.disk_usage = true;
+        assert!(!covered_by(&more, &chat), "a switch the parent lacks");
+        assert!(covered_by(&Permissions::default(), &Permissions::default()));
+    }
 
     #[test]
     fn claude_accounts_need_their_permission() {

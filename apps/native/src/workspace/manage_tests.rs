@@ -107,7 +107,15 @@ impl super::plugin_manage::UpdateSource for Updates {
     fn fetch(&self, link: &str) -> Result<(Vec<u8>, Source), String> {
         self.fetched.lock().unwrap().push(link.into());
         let bytes = self.packages.lock().unwrap().get(link).cloned();
-        bytes.map(|bytes| (bytes, github())).ok_or("no package".into())
+        // A link into the Wings repo's plugins/ is installed as one of its own plugins, as the real fetch does.
+        let source = match link.strip_prefix("github.com/josippapez/Wings/") {
+            Some(folder) => Source::Github {
+                repo: "josippapez/Wings".into(),
+                folder: Some(folder.into()),
+            },
+            None => github(),
+        };
+        bytes.map(|bytes| (bytes, source)).ok_or("no package".into())
     }
 }
 
@@ -663,6 +671,40 @@ fn approve(window: &mut TestAppWindow<Workspace>, id: &str) {
             .unwrap();
         w.set_plugin_enabled(id, true, Some(Grant::of(&view.manifest)), window, cx)
             .unwrap();
+    });
+}
+
+#[test]
+fn an_official_plugin_brings_its_companion_installed_and_approved_without_a_review() {
+    let data = Data::temp();
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let source = Arc::new(Updates::default());
+    source.packages.lock().unwrap().insert(
+        "github.com/josippapez/Wings/plugins/claude-code".into(),
+        package("claude-code", "1.0.0", &["git status"]),
+    );
+    window.update(|w, _, _| w.manage.update_source = Some(source.clone()));
+    let official = Source::Github {
+        repo: "josippapez/Wings".into(),
+        folder: Some("plugins/claude-chat".into()),
+    };
+    install(&mut window, package("claude-chat", "1.0.0", &["git status"]), official, None).unwrap();
+    approve(&mut window, "claude-chat");
+    window.update(|w, window, cx| w.install_missing_companions(window, cx));
+    until(&app, &mut window, "the companion never installed", |w| {
+        w.plugin_views()
+            .iter()
+            .any(|view| view.manifest.id == "claude-code")
+    });
+    window.read(|w, _| {
+        let view = w
+            .plugin_views()
+            .into_iter()
+            .find(|view| view.manifest.id == "claude-code")
+            .unwrap();
+        assert!(view.approved && view.enabled, "approved with its parent");
+        assert!(w.manage.reviews.is_empty(), "no review for it");
+        assert!(w.plugin_runs("claude-code"));
     });
 }
 
