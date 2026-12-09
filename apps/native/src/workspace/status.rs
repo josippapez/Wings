@@ -217,7 +217,7 @@ impl Workspace {
             let kind = match agent.kind {
                 AgentKind::Claude => SessionKind::Claude,
                 AgentKind::Opencode => SessionKind::Opencode,
-                AgentKind::Codex | AgentKind::Cursor | AgentKind::Grok => {
+                AgentKind::Codex | AgentKind::Cursor | AgentKind::Grok | AgentKind::Antigravity => {
                     pane.session = None;
                     continue;
                 }

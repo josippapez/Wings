@@ -51,7 +51,20 @@ struct Harness {
 /// - Grok: `grok models` first prints `You are logged in with <host>.` or `You are not authenticated.`, then starts the agent
 ///   to list models (xai-org/grok-build, xai-grok-pager/src/models.rs).
 /// - Cursor: `agent status` isn't documented beyond its purpose, so it isn't run.
-const HARNESSES: [Harness; 5] = [
+/// - Antigravity: no documented sign-in status command, so it isn't run.
+const HARNESSES: [Harness; 6] = [
+    Harness {
+        id: "antigravity",
+        name: "Antigravity CLI",
+        programs: &["agy"],
+        status: None,
+        first_line: false,
+        env: &[],
+        read: |_, _| (Auth::Unknown, None),
+        login: "acp --login",
+        install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        docs: "https://antigravity.google/docs/getting-started",
+    },
     Harness {
         id: "claude",
         name: "Claude Code",
@@ -472,6 +485,7 @@ login) echo "Not logged in"; exit 1;;
 esac"#;
         // `agent` is Cursor's newer name; it has no sign-in check.
         let agent = r#"[ "$1" = --version ] && echo "2025.10.1""#;
+        let agy = r#"[ "$1" = --version ] && echo "1.0.3""#;
         // The PATH the checks give it is the lookup's.
         let opencode = r#"case "$1" in
 --version) case ":$PATH:" in *:/usr/bin:*) echo "opencode v2.1.4";; *) echo "no PATH";; esac;;
@@ -483,14 +497,26 @@ esac"#;
                 ("claude", claude),
                 ("codex", codex),
                 ("agent", agent),
+                ("agy", agy),
                 ("opencode", opencode),
             ],
             TIMEOUT,
         );
         let list = check_all(&lookup);
         let ids: Vec<_> = list.iter().map(|h| h.id.as_str()).collect();
-        assert_eq!(ids, ["claude", "codex", "cursor", "grok", "opencode"]);
-        let [claude, codex, cursor, grok, opencode] = list.try_into().unwrap();
+        assert_eq!(
+            ids,
+            ["antigravity", "claude", "codex", "cursor", "grok", "opencode"]
+        );
+        let [antigravity, claude, codex, cursor, grok, opencode] = list.try_into().unwrap();
+        assert!(antigravity.installed);
+        assert_eq!(antigravity.version.as_deref(), Some("1.0.3"));
+        assert_eq!(antigravity.login, "agy acp --login");
+        assert_eq!(antigravity.auth, Auth::Unknown);
+        assert_eq!(
+            antigravity.note.as_deref(),
+            Some("Installed. Wings can't check its sign-in yet")
+        );
         assert!(claude.installed);
         assert_eq!(claude.version.as_deref(), Some("2.1.312"));
         assert_eq!(
@@ -548,11 +574,11 @@ exec sleep 30"#;
             "{:?}",
             started.elapsed()
         );
-        let claude = &list[0];
+        let claude = &list[1];
         assert_eq!(claude.version.as_deref(), Some("2.0.0"));
         assert_eq!(claude.auth, Auth::Unknown);
         assert_eq!(claude.note.as_deref(), Some("Claude Code didn't answer in 1s"));
-        let grok = &list[3];
+        let grok = &list[4];
         assert_eq!(
             (grok.auth, grok.account.as_deref()),
             (Auth::SignedIn, Some("auth.x.ai"))

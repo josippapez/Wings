@@ -29,7 +29,7 @@ pub enum AgentState {
 }
 
 /// Which agent CLI a pane runs. Serialized as the ids `harnesses.rs` uses. Claude, opencode and Codex report state;
-/// Cursor and Grok are recognised by name and read as idle.
+/// Cursor, Grok and Antigravity are recognised by name and read as idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentKind {
@@ -38,6 +38,7 @@ pub enum AgentKind {
     Codex,
     Cursor,
     Grok,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -314,7 +315,7 @@ impl Detector {
                     let state = self.with_done(&pane.pane_id, raw, focused == Some(pane.pane_id.as_str()));
                     (SessionFile { waiting_for: waiting_for.map(str::to_string), ..Default::default() }, state)
                 }
-                AgentKind::Cursor | AgentKind::Grok => {
+                AgentKind::Cursor | AgentKind::Grok | AgentKind::Antigravity => {
                     self.last.remove(&pane.pane_id);
                     self.unseen_done.remove(&pane.pane_id);
                     (SessionFile::default(), AgentState::Idle)
@@ -455,10 +456,17 @@ fn name_of(processes: &HashMap<Pid, Process>, pid: Pid) -> String {
 }
 
 /// What a process is, from its name and argv. opencode's Homebrew build is a native binary named `opencode`.
+/// The subcommands of `agy` (`agy --help`), which run a tool rather than the agent.
+const ANTIGRAVITY_SUBCOMMANDS: [&str; 15] = [
+    "acp", "agent", "agents", "changelog", "conversations", "help", "install", "mcp", "mic-serve", "models", "plugin", "plugins",
+    "remote-control", "update", "usage",
+];
+
 /// Codex from npm runs as `node …/@openai/codex/bin/codex.js` and its standalone build as `codex`; Grok Build is a
 /// native `grok`. The Cursor CLI's launcher `exec -a`s node, so it is `node` with the name it was started as
 /// (`agent` or `cursor-agent`) in argv0 and `…/cursor-agent/versions/<version>/index.js` in argv: `agent` alone
-/// is a generic name, and Grok Build installs one too, so Cursor needs that path.
+/// is a generic name, and Grok Build installs one too, so Cursor needs that path. Antigravity is a native `agy`; with
+/// one of its subcommands (`agy acp`, `agy models`, …) it is a tool, not the agent in the terminal.
 fn is_agent(name: &OsStr, cmd: &[OsString]) -> Option<AgentKind> {
     let argv0 = cmd.first().map(|a| Path::new(a).file_name().unwrap_or(a));
     let named = |n: &str| name == n || argv0 == Some(OsStr::new(n));
@@ -484,6 +492,8 @@ fn is_agent(name: &OsStr, cmd: &[OsString]) -> Option<AgentKind> {
         Some(AgentKind::Cursor)
     } else if named("grok") {
         Some(AgentKind::Grok)
+    } else if named("agy") && !cmd.get(1).is_some_and(|a| ANTIGRAVITY_SUBCOMMANDS.iter().any(|s| a.to_str() == Some(*s))) {
+        Some(AgentKind::Antigravity)
     } else {
         None
     }
@@ -585,6 +595,9 @@ mod tests {
         assert_eq!(is_agent(OsStr::new("node"), &argv(&["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"])), Some(AgentKind::Codex));
         assert_eq!(is_agent(OsStr::new("grok"), &argv(&["/home/me/.grok/bin/grok"])), Some(AgentKind::Grok));
         assert_eq!(is_agent(OsStr::new("grok-darwin-arm64"), &argv(&["grok"])), Some(AgentKind::Grok));
+        assert_eq!(is_agent(OsStr::new("agy"), &argv(&["agy"])), Some(AgentKind::Antigravity));
+        assert_eq!(is_agent(OsStr::new("agy"), &argv(&["/Users/x/.local/bin/agy"])), Some(AgentKind::Antigravity));
+        assert_eq!(is_agent(OsStr::new("agy"), &argv(&["agy", "acp"])), None);
         // The Cursor launcher: `exec -a "$0" node --use-system-ca …/cursor-agent/versions/<v>/index.js`.
         let cursor = argv(&["/home/me/.local/bin/agent", "--use-system-ca", "/home/me/.local/share/cursor-agent/versions/2026.10.22-27dcf5f/index.js"]);
         assert_eq!(is_agent(OsStr::new("node"), &cursor), Some(AgentKind::Cursor));

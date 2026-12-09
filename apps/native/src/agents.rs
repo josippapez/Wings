@@ -88,6 +88,7 @@ pub fn label(kind: AgentKind) -> &'static str {
         AgentKind::Codex => "Codex",
         AgentKind::Cursor => "Cursor CLI",
         AgentKind::Grok => "Grok Build",
+        AgentKind::Antigravity => "Antigravity",
     }
 }
 
