@@ -1283,7 +1283,7 @@ pub fn adopt(left: &str, on_line: impl Fn(&Value) + 'static) -> Process {
 /// sent with its start (empty for nothing): later writes need your click or key. `on_line` hears each line it prints to
 /// stdout, in order and none lost: as JSON when the line is JSON, and as a string when it isn't.
 pub fn spawn(program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
-    spawn_with(None, false, program, args, cwd, input, on_line)
+    spawn_call(SpawnOptions { account: None, session: None, survive: false }, program, args, cwd, input, on_line)
 }
 
 /// The Claude Code account a `spawn` or `exec` runs under, set as `CLAUDE_CONFIG_DIR`. Wings picks the folder from the
@@ -1357,7 +1357,7 @@ async fn choices(params: Value) -> Result<Vec<AccountChoice>, String> {
 
 /// `spawn` under a Claude Code account.
 pub fn spawn_as(account: &Account, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
-    spawn_with(Some(account), false, program, args, cwd, input, on_line)
+    spawn_call(SpawnOptions { account: Some(account), session: None, survive: false }, program, args, cwd, input, on_line)
 }
 
 /// `spawn_as`, run by Wings' terminal server when it runs one, so the program goes on while Wings quits, restarts or
@@ -1365,7 +1365,7 @@ pub fn spawn_as(account: &Account, program: &str, args: &[&str], cwd: &str, inpu
 /// of Wings' own plugins shown as a tab keeps one; elsewhere, without the server, and in a Wings older than 0.2.47 it
 /// runs as `spawn_as` does.
 pub fn spawn_surviving(account: &Account, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
-    spawn_with(Some(account), true, program, args, cwd, input, on_line)
+    spawn_call(SpawnOptions { account: Some(account), session: None, survive: true }, program, args, cwd, input, on_line)
 }
 
 /// From the main of a built-in integration plugin (one of Wings' own that declares `sessionProviders`): starts the agent
@@ -1374,15 +1374,18 @@ pub fn spawn_surviving(account: &Account, program: &str, args: &[&str], cwd: &st
 /// without a click. No other program of the plugin may start on `session` while it runs. Anywhere else it runs as
 /// `spawn_as` does, or `spawn` without an `account`. Needs Wings 0.2.202.
 pub fn spawn_for_session(account: Option<&Account>, session: &str, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
-    spawn_params(account, Some(session), true, program, args, cwd, input, on_line)
+    spawn_call(SpawnOptions { account, session: Some(session), survive: true }, program, args, cwd, input, on_line)
 }
 
-fn spawn_with(account: Option<&Account>, survive: bool, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
-    spawn_params(account, None, survive, program, args, cwd, input, on_line)
+/// How a `spawn` call starts its program.
+struct SpawnOptions<'a> {
+    account: Option<&'a Account>,
+    session: Option<&'a str>,
+    survive: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_params(account: Option<&Account>, session: Option<&str>, survive: bool, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
+fn spawn_call(options: SpawnOptions<'_>, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
+    let SpawnOptions { account, session, survive } = options;
     let id = next_id();
     let token = format!("process-{id}");
     OUTPUTS.with(|outputs| outputs.borrow_mut().insert(id, Rc::new(on_line)));
