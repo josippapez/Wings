@@ -79,6 +79,12 @@ pub fn may_use_session_chat(plugin: &Plugin) -> bool {
     plugin.manifest.permissions.session_chat
 }
 
+/// Whether the plugin is Wings' own chat: a built-in plugin that may act as the Session chat. A plugin from outside
+/// may not, so it can't call a built-in provider or take the chat's place.
+pub fn is_session_chat(plugin: &Plugin, builtin: bool) -> bool {
+    builtin && may_use_session_chat(plugin)
+}
+
 /// The ids of the session providers the plugin's manifest declares.
 pub fn session_provider_ids(plugin: &Plugin) -> impl Iterator<Item = &str> {
     plugin.manifest.contributes.session_providers.iter().map(|provider| provider.id.as_str())

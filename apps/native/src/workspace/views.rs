@@ -259,9 +259,9 @@ impl Workspace {
     }
 }
 
-/// The plugin that is the chat: the first installed one whose manifest asks for `sessionChat`, whatever its id.
+/// The plugin that is the chat: the first of Wings' own plugins whose manifest asks for `sessionChat`, whatever its id.
 pub(super) fn chat_plugin(plugins: &[Installed]) -> Option<&Installed> {
-    plugins.iter().find(|installed| wings_plugins::permissions::may_use_session_chat(&installed.plugin))
+    plugins.iter().find(|installed| wings_plugins::permissions::is_session_chat(&installed.plugin, installed.builtin))
 }
 
 /// The plugin and page a new chat opens: the chat plugin's view that opens as a tab and is listed as a new tab, else its

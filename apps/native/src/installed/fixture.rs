@@ -262,7 +262,19 @@ impl Data {
             serde_json::to_vec_pretty(&*entries).unwrap(),
         )
         .unwrap();
+        drop(entries);
+        // The chat Wings ships is one of its own plugins.
+        if id == "claude-chat" {
+            self.make_builtin(id);
+        }
         dir
+    }
+
+    /// Has the installed plugin `id` come from the Wings repo's `plugins/` folder, as one of Wings' own does.
+    pub fn make_builtin(&self, id: &str) {
+        let mut entries = self.entries.borrow_mut();
+        entries.get_mut(id).unwrap()["source"] = json!({ "kind": "github", "repo": "josippapez/Wings", "folder": format!("plugins/{id}") });
+        fs::write(&self.paths().state, serde_json::to_vec_pretty(&*entries).unwrap()).unwrap();
     }
 
     /// Installs the plugin whose files are the folder `from`, as a package unpacks: its manifest at the top and what
