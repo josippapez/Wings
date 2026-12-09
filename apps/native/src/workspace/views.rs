@@ -271,7 +271,7 @@ impl Workspace {
     }
 
     /// Chat on a chain of tabs, each opened beside the one before it (`openView` with `after: "self"`), the last shown, as
-    /// `(plugin, view, title)`: what the breadcrumbs lead back through.
+    /// `(plugin, view, title)`: what the head's menu lists.
     pub fn shot_crumbs(&mut self, chain: &[(&str, &str, &str)], hide_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shot_view(true, chain.first().map(|(plugin, view, _)| (*plugin, *view)), hide_sidebar, window, cx);
         if let Some(first) = self.shown.plugin_tabs.last_mut() {

@@ -79,7 +79,7 @@ impl Workspace {
                         .top_0()
                         .left_0()
                         .size_full();
-                        let alone = if self.chat_terminal() == Some(id) { self.chat_terminal_card(tab, cx) } else { None };
+                        let alone = if self.chat_terminal() == Some(id) { self.chat_terminal_card(tab) } else { None };
                         let layout = match (alone, tab.zoomed) {
                             (Some(alone), _) => alone,
                             (None, Some(pane)) => self.pane_card(pane, true, true, tab_width, gpui::Corners::all(pane_card::ROUND), cx),
@@ -145,8 +145,8 @@ impl Workspace {
         let rail = (self.tabs_rail_width(main_width) > 0.0).then(|| self.tabs_rail(cx));
         // In the page's head, which is in the window's top row (`chat_head`), Wings draws Open in <editor> at its end.
         let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(window, cx) } else { None };
-        // And, when the page was opened from another tab, the tabs it leads back to at the head's start.
-        let crumbs = if self.chat_head(cx) && self.loose_page().is_none() { self.head_crumbs(window, cx) } else { None };
+        // And, unless it is a chat's, which draws its own, Wings' dot, pill and project name at the head's start.
+        let head_start = if self.chat_head(cx) && self.loose_page().is_none() { self.head_start(window, cx) } else { None };
         div()
             .size_full()
             .flex()
@@ -178,7 +178,7 @@ impl Workspace {
                                 cx,
                             ))
                             .children(open_in)
-                            .children(crumbs)
+                            .children(head_start)
                             // The terminals floating over the tab draw at this slot in the window's quick layer, over
                             // the panes' terminals (`render`).
                             .child(

@@ -16,7 +16,6 @@ use super::{
     Active, HAIRLINE, NotifyWorkspace, Workspace,
     agent_list::tab_state,
     context_menu::{Item, MenuTarget},
-    pane_card::{HEADER, terminal_slot, TERMINALS},
     project_tab_list::ProjectTab,
     views::View,
 };
@@ -154,56 +153,11 @@ impl Workspace {
             ),
         ]]
     }
-
-    /// A terminal shown alone in the Chat view: the head the chat's side panel has over its terminals, with the terminal in
-    /// all the room under it.
-    pub(super) fn chat_terminal_card(&self, tab: &super::TerminalTab, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pane = tab.zoomed.unwrap_or(tab.focused);
-        if !matches!(self.panes.get(&pane).map(|pane| &pane.view), Some(Ok(_))) {
-            return None;
-        }
-        let said = match (self.pane_info.get(&pane).is_some_and(|info| info.busy), self.opened_for_any_page(pane)) {
-            (true, true) => "Running · Claude's terminal",
-            (false, true) => "Claude's terminal",
-            (true, false) => "Running · your terminal",
-            (false, false) => "Your terminal",
-        };
-        let id = tab.id;
-        let head = div()
-            .id("chat-terminal-head")
-            .children(ui::spot(|| "chat-terminal-head".into()))
-            .h(px(HEADER))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .pl(px(12.0))
-            .pr(px(6.0))
-            .border_b_1()
-            .border_color(theme::rgba(HAIRLINE))
-            .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(self.steady_pane_title(tab.focused)))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child(said))
-            .child(
-                ui::icon_button("chat-terminal-close", Icon::X, "Close the terminal: ends what runs in it", ButtonSize::Sm)
-                    .children(ui::spot(|| "chat-terminal-close".into()))
-                    .on_click(cx.listener(move |this, _, window, cx| this.close_tab_of(Active::Terminal(id), window, cx))),
-            );
-        Some(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(head)
-                // The terminal draws in the window's terminal layer at this slot (`pane_card`).
-                .child(div().relative().flex_1().min_h_0().child(ui::slot(TERMINALS, terminal_slot(pane), None)))
-                .into_any_element(),
-        )
-    }
 }
 
 /// The picture of a tab: a chat's, a terminal's (a panel's while it is lent to the chat in front), else its view's icon
 /// where the rail knows it, else a window.
-fn glyph(tab: &ProjectTab, docked: bool) -> Icon {
+pub(super) fn glyph(tab: &ProjectTab, docked: bool) -> Icon {
     match tab.kind {
         "chat" => Icon::MessageSquareText,
         "terminal" if docked => Icon::PanelRight,

@@ -316,13 +316,15 @@ fn with_the_sidebar_hidden_the_head_keeps_clear_of_the_floating_nav_cluster() {
     let content = spot("page-head-content").expect("the head's content");
     assert!(content.left() >= switch.right() + px(4.0), "the head's content {content:?} starts under the nav cluster ({switch:?})");
     assert!(spot("project-bar").is_none());
-    // The sidebar docked again: the head starts at its edge, with the plain inset.
+    // The sidebar docked again: Wings' head starts at its edge with the plain inset, and the page's own content after it.
     window.update(|w, _, cx| w.toggle_docked(cx));
     app.advance_clock(std::time::Duration::from_secs(2));
     redraw(&mut window);
     redraw(&mut window);
+    let wings = spot("tab-head").expect("Wings' head");
+    assert_eq!(wings.left(), spot("page-head").unwrap().left() + px(14.0));
     let content = spot("page-head-content").unwrap();
-    assert_eq!(content.left(), spot("page-head").unwrap().left() + px(14.0));
+    assert!(content.left() >= wings.right(), "the head's content {content:?} starts after Wings' head ({wings:?})");
 }
 
 #[test]

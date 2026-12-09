@@ -20,9 +20,6 @@ mod dock;
 mod dock_tests;
 mod drag_slot;
 mod chat_head;
-mod crumbs;
-#[cfg(all(test, feature = "test-support"))]
-mod crumbs_tests;
 mod editor;
 pub(crate) mod exits;
 mod toasts;
@@ -44,6 +41,9 @@ mod main_column;
 mod manage_tests;
 mod nav;
 mod opened_tabs;
+mod tab_head;
+#[cfg(all(test, feature = "test-support"))]
+mod tab_head_tests;
 mod tabs_rail;
 #[cfg(all(test, feature = "test-support"))]
 mod tabs_rail_tests;
@@ -320,6 +320,9 @@ pub struct Workspace {
     welcome: bool,
     /// The command palette and the history sheet, one at a time, and the past sessions both search.
     palette: Option<palette::Palette>,
+    /// The menu of the project's tabs the Chat view's head opens, and where its pill is.
+    tabs_menu: Option<tab_head::TabsMenu>,
+    tabs_pill: tab_head::PillBounds,
     sheet: Option<history::Sheet>,
     sessions: history::Sessions,
     /// Makes session names and agent summaries, when the app has the desktop's `ai/` folder.
@@ -517,6 +520,8 @@ impl Workspace {
             next_loose: 0,
             welcome: false,
             palette: None,
+            tabs_menu: None,
+            tabs_pill: Default::default(),
             sheet: None,
             sessions,
             ai,

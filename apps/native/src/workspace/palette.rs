@@ -207,6 +207,19 @@ impl Workspace {
         reply.ok("null".into());
     }
 
+    /// Opens the palette with `query` typed in it, as "Search everything" in the Chat view's head does.
+    pub(super) fn open_palette_typed(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_none() {
+            self.toggle_palette(window, cx);
+        }
+        if let Some(palette) = &self.palette
+            && !query.is_empty()
+        {
+            palette.field.update(cx, |field, _| field.set_text(query.to_owned()));
+            self.palette_typed(cx);
+        }
+    }
+
     /// Closes the palette and gives the keys back to what had them: the pane you were in.
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(palette) = self.palette.take() {

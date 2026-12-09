@@ -68,7 +68,7 @@ fn a_main_column_too_narrow_for_the_chat_beside_it_leaves_the_rail_out() {
 }
 
 #[test]
-fn a_press_on_a_terminal_with_no_chat_in_front_shows_it_alone_in_the_chat_view_with_its_head() {
+fn a_press_on_a_terminal_with_no_chat_in_front_shows_it_alone_in_the_chat_view_under_the_bar() {
     let (_app, mut window, terminals) = blank(true);
     let second = terminals[1];
     press(&mut window, second);
@@ -80,7 +80,7 @@ fn a_press_on_a_terminal_with_no_chat_in_front_shows_it_alone_in_the_chat_view_w
     });
     assert_eq!(window.read(|w, _| w.shown_terminal_panes()), [pane], "the terminal is on screen, alone");
     redraw(&mut window);
-    assert!(spot("chat-terminal-head").is_some(), "no head");
+    assert!(spot("chat-terminal-close").is_some() && spot("chat-terminal-head").is_none(), "Close is in the bar, and there is no pane head");
     assert!(spot("tabs-rail").is_some(), "the rail goes on being drawn");
     // Another terminal pressed takes its place, and the view never leaves Chat.
     press(&mut window, terminals[0]);

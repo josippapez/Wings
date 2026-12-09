@@ -319,6 +319,12 @@ impl Workspace {
             |this, cx| this.menu_layer(window, cx),
             cx,
         );
+        let tabs_menu = self.layer(
+            "tabs-menu",
+            |this| &mut this.tabs_menu,
+            |this, cx| this.tabs_menu_layer(window, cx),
+            cx,
+        );
         let update = self.update_layer(cx);
         let under = [
             dialog("settings", settings),
@@ -337,7 +343,7 @@ impl Workspace {
                 motion::popup_layer("inbox", motion::From::Left, phase, inbox)
             }),
         ];
-        let over = [menu.map(|(menu, _)| menu), dialog("update", update)];
+        let over = [menu.map(|(menu, _)| menu), tabs_menu.map(|(menu, _)| menu), dialog("update", update)];
         (
             under.into_iter().flatten().collect(),
             over.into_iter().flatten().collect(),

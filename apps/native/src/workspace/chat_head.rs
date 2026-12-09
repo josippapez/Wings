@@ -36,7 +36,7 @@ impl Workspace {
         let place = self.chat_head(cx).then(|| HeadPlace {
             // The rail, where there is one, is under the nav cluster, not the head.
             left: ((if self.docked() { 0.0 } else { self.nav_width(window) }) - self.tabs_rail_width(self.main_width(window.viewport_size().width))).max(0.0)
-                + self.head_crumbs_reserve(window),
+                + self.head_start_reserve(window),
             right: self.head_open_in_reserve(window),
         });
         for tab in &self.shown.plugin_tabs {

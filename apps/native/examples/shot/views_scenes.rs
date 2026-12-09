@@ -108,6 +108,12 @@ fn chat_rail(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
         handle.update(cx, |w, _, cx| w.shot_chat_rail_running(cx)).unwrap();
         wait_fake(cx, window, Duration::from_millis(50));
         save(cx, window, &name("blank"));
+        // The head's pill with its menu of the project's tabs open.
+        click(cx, window, spot("tab-head-pill"));
+        settle(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("menu"));
+        click(cx, window, spot("tab-head-pill"));
+        wait_fake(cx, window, Duration::from_millis(300));
         handle.update(cx, |w, window, cx| w.shot_press_rail_terminal(1, window, cx)).unwrap();
         settle(cx, window, Duration::from_millis(800));
         save(cx, window, &name("terminal"));
@@ -181,9 +187,9 @@ fn board_plugins(data: &Data) {
     }
 }
 
-/// `-- <out-dir> views-chat-crumbs[-light]` (a chat, then an artifact tab opened beside it and shown), `views-chat-crumbs-head`
-/// (a subagent chat with a head, opened beside the chat), `views-chat-crumbs-deep` (five tabs deep, the oldest behind "…"),
-/// each also with `-hidden-sidebar`: the breadcrumbs, at 1000 and 640 points.
+/// `-- <out-dir> views-chat-crumbs[-light]` (a chat, then an artifact tab opened beside it and shown, with the head's pill and project name), `views-chat-crumbs-head`
+/// (a subagent chat with a head, opened beside the chat), `views-chat-crumbs-deep` (five tabs deep),
+/// each also with `-hidden-sidebar`: the Chat view's head for a page opened from a chat, at 1000 and 640 points.
 fn crumbs(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
     let scene = scene.trim_end_matches("-light");
     let hidden = scene.ends_with("-hidden-sidebar");

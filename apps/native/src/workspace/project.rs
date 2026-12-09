@@ -10,7 +10,7 @@ use crate::{
     saved, theme,
 };
 
-use super::{Parked, Workspace, crumbs::trail_reserve, editor::EditorForm, project_tabs::ProjectTabs};
+use super::{Parked, Workspace, editor::EditorForm, project_tabs::ProjectTabs};
 
 /// The desktop's `--sidebar-foreground`.
 pub(super) fn sidebar_foreground() -> u32 {
@@ -428,22 +428,20 @@ impl Workspace {
     /// `in_title_bar`: in the Chat view, in the title bar's row, on the window's glass instead of the canvas.
     pub(super) fn project_bar(&self, width: f32, in_title_bar: bool, cx: &mut Context<Self>) -> AnyElement {
         let entry = self.projects.iter().find(|p| p.path == self.config.project);
-        let name = entry.map_or_else(
-            || self.config.project.to_string_lossy().into_owned(),
-            |p| p.name.clone(),
-        );
+        let name = self.project_label();
         let editor = self
             .default_editor()
             .map(|editor| (editor.name.chars().count(), self.editors.len() > 1));
         let (letters, menu) = self.bar_fit();
-        // In Chat, a tab opened from another has the trail of tabs after the project's name, which takes its room first.
-        let name_width = (name.chars().count() as f32 * 8.2 + 4.0).clamp(NAME_MIN, 140.0);
-        let crumbs = if in_title_bar { self.bar_crumbs(width, name_width) } else { Vec::new() };
-        let trail = self.bar_trail(&crumbs, cx);
-        let reserve = if trail.is_empty() { 0.0 } else { trail_reserve(&crumbs) + name_width - NAME_MIN + BAR_GAP };
+        // In Chat, a page that isn't a chat has Wings' head (the dot, the tab's title as a pill, the project's name) in
+        // the place of the name, with the terminal's tools at the end when it is shown alone.
+        let head = in_title_bar && self.tab_head_applies();
+        let tools = if head { self.chat_terminal_tools(cx) } else { None };
+        // The room the head claims when the buttons are picked. Drawn, it takes whatever they leave.
+        let head_room = if head { self.tab_head_width(width * super::tab_head::BAR_SHARE) } else { 0.0 };
+        let reserve = if head { (head_room - NAME_MIN).max(0.0) + self.chat_terminal_reserve() } else { 0.0 };
         let plan = bar_plan((width - reserve).max(0.0), editor, &Plugins { letters: &letters, menu });
-        // The trail is where the branch would go.
-        let branch = entry.and_then(|p| p.branch.clone()).filter(|_| plan.branch && trail.is_empty());
+        let branch = entry.and_then(|p| p.branch.clone()).filter(|_| plan.branch && !head);
         let buttons = self.sidebar_buttons(plan.inline, plan.labels, cx);
         div()
             .id("project-bar")
@@ -458,8 +456,14 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(6.0))
-            // In the title bar the left group already holds 12 points of the project's 18.
-            .pl(px(if in_title_bar { 6.0 } else { 18.0 }))
+            // In the title bar the left group already holds 12 points of the project's 18. Wings' head starts where a
+            // chat's own does: 14 points in from the column's edge, or 8 after the floating nav cluster.
+            .pl(px(match (in_title_bar, head, self.docked()) {
+                (false, ..) => 18.0,
+                (true, false, _) => 6.0,
+                (true, true, true) => 2.0,
+                (true, true, false) => 8.0,
+            }))
             .pr(px(12.0))
             .relative()
             // The canvas's ground, under the title bar's chrome, with the hairline along its foot.
@@ -476,19 +480,20 @@ impl Workspace {
                         .bg(rgba(crate::ui::HAIRLINE)),
                 )
             })
-            // A name cut short in a narrow column says itself on hover.
-            .child(
-                div()
-                    .id("project-name")
-                    .min_w_0()
-                    .when(!trail.is_empty(), |name| name.w(px(name_width)).flex_none())
-                    .truncate()
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .tooltip(crate::ui::tooltip(name.clone(), None))
-                    .child(name),
-            )
-            .children(trail)
+            .children(head.then(|| self.tab_head(None, cx)))
+            .when(!head, |bar| {
+                bar.child(
+                    // A name cut short in a narrow column says itself on hover.
+                    div()
+                        .id("project-name")
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .tooltip(crate::ui::tooltip(name.clone(), None))
+                        .child(name.clone()),
+                )
+            })
             .when_some(branch, |bar, branch| {
                 bar.child(icon(Icon::ChevronRight, 12.0, theme::muted_foreground()).opacity(0.6))
                     .child(
@@ -501,6 +506,7 @@ impl Workspace {
                     )
             })
             .child(div().flex_1())
+            .children(tools)
             .children(self.editor_button(plan.editor, cx))
             // The plugins' sidebar buttons at the right end, as in the desktop's project bar.
             .when(!buttons.is_empty(), |bar| {
@@ -514,6 +520,11 @@ impl Workspace {
                 )
             })
             .into_any_element()
+    }
+
+    /// The project's name as the sidebar lists it, else its folder.
+    pub(super) fn project_label(&self) -> String {
+        self.projects.iter().find(|p| p.path == self.config.project).map_or_else(|| self.config.project.to_string_lossy().into_owned(), |p| p.name.clone())
     }
 
     pub(super) fn project_key(&self) -> String {
