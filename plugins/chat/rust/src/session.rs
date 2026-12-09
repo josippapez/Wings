@@ -271,75 +271,6 @@ pub struct Prompt {
     pub(crate) parent: Option<String>,
 }
 
-/// A tool call whose input is still streaming in: the tool, and as much of its path as the partial JSON has said.
-#[derive(Debug, Default, PartialEq)]
-pub struct Writing {
-    pub tool: String,
-    /// The input read so far, until the path is found or `WRITING_KEPT`.
-    json: String,
-    pub path: Option<String>,
-}
-
-/// How much of a streaming input is searched for the path: it comes first in the tools that name one.
-const WRITING_KEPT: usize = 2_000;
-
-impl Writing {
-    /// Takes in the next piece of the input's JSON. Nothing is kept once the path is known or the cap is hit, so a large
-    /// write costs no more than a small one.
-    fn push(&mut self, piece: &str) {
-        if self.path.is_some() || self.json.len() >= WRITING_KEPT {
-            return;
-        }
-        self.json.push_str(piece);
-        self.path = ["file_path", "notebook_path", "path"].iter().find_map(|key| {
-            let (_, rest) = self.json.split_once(&format!("\"{key}\""))?;
-            let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
-            // The closing quote may not have come yet.
-            let mut end = None;
-            let mut escaped = false;
-            for (at, c) in rest.char_indices() {
-                match (escaped, c) {
-                    (true, _) => escaped = false,
-                    (false, '\\') => escaped = true,
-                    (false, '"') => {
-                        end = Some(at);
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            let raw = &rest[..end?];
-            Some(serde_json::from_str::<String>(&format!("\"{raw}\"")).unwrap_or_else(|_| raw.to_owned()))
-        });
-        if self.path.is_some() {
-            self.json = String::new();
-        }
-    }
-
-    #[cfg(test)]
-    fn json_len(&self) -> usize {
-        self.json.len()
-    }
-
-    /// What the line under the conversation says: "Writing app.rs", "Editing a file", "Writing a command".
-    pub fn label(&self) -> String {
-        let file = self.path.as_deref().map(|path| path.rsplit('/').next().unwrap_or(path));
-        let of = |verb: &str| match file {
-            Some(file) => format!("{verb} {file}"),
-            None => format!("{verb} a file"),
-        };
-        match self.tool.as_str() {
-            "Write" => of("Writing"),
-            "Edit" | "MultiEdit" | "NotebookEdit" => of("Editing"),
-            "Read" => of("Reading"),
-            "Bash" => "Writing a command".into(),
-            "Grep" | "Glob" => "Writing a search".into(),
-            "Task" | "Agent" => "Writing a task for a subagent".into(),
-            tool => doing(tool, ""),
-        }
-    }
-}
-
 /// The rewind dialog, while it is open: the message it goes back to before.
 #[derive(Debug, PartialEq)]
 pub struct Rewind {
@@ -413,160 +344,6 @@ pub struct Output {
     pub text: String,
     pub bytes: u64,
     pub truncated: bool,
-}
-
-/// The input field of a tool's ask that a card lets you edit before allowing: a command, a file's new content, the text
-/// an edit puts in.
-pub fn edit_key(tool: &str) -> Option<&'static str> {
-    match tool {
-        "Bash" => Some("command"),
-        "Write" => Some("content"),
-        "Edit" => Some("new_string"),
-        _ => None,
-    }
-}
-
-/// An option's preview, when it has one with something in it.
-pub fn option_preview(option: &Value) -> Option<&str> {
-    option["preview"].as_str().filter(|preview| !preview.trim().is_empty())
-}
-
-/// What you have picked and typed on a card that isn't answered yet.
-#[derive(Debug, Default)]
-pub struct Draft {
-    /// The words for Claude when you deny, or keep planning.
-    pub feedback: String,
-    /// The proposed text while you edit it before allowing (`edit_key`). None when you are not editing.
-    pub edit: Option<String>,
-    /// The options picked, as (question, option) places.
-    picked: HashSet<(usize, usize)>,
-    /// The "Other" text of each question.
-    other: HashMap<usize, String>,
-    /// The questions whose "Something else" row is picked, which shows its text field.
-    other_open: HashSet<usize>,
-    /// The question shown, when several are asked one at a time.
-    pub step: usize,
-    /// What you typed for Claude beside each question's answer, which goes back as its annotation's notes.
-    notes: HashMap<usize, String>,
-    /// The option of each question whose preview shows: the last one you clicked.
-    focus: HashMap<usize, usize>,
-}
-
-impl Draft {
-    pub fn is_picked(&self, question: usize, option: usize) -> bool {
-        self.picked.contains(&(question, option))
-    }
-
-    /// Whether the "Something else" row of the question is picked: opened, or holding text.
-    pub fn other_picked(&self, question: usize) -> bool {
-        self.other_open.contains(&question) || !self.other(question).trim().is_empty()
-    }
-
-    /// Picks the "Something else" row, or takes it back (and its text). A question that takes one answer drops its options.
-    pub fn toggle_other(&mut self, question: usize, multi: bool) {
-        if self.other_picked(question) {
-            self.other_open.remove(&question);
-            self.other.remove(&question);
-            return;
-        }
-        if !multi {
-            self.picked.retain(|(q, _)| *q != question);
-        }
-        self.other_open.insert(question);
-    }
-
-    pub fn other(&self, question: usize) -> &str {
-        self.other.get(&question).map_or("", String::as_str)
-    }
-
-    /// Picks the option, or takes it back. A question that takes one answer holds one option, and not the other text.
-    pub fn toggle(&mut self, question: usize, option: usize, multi: bool) {
-        self.focus.insert(question, option);
-        if self.picked.remove(&(question, option)) {
-            return;
-        }
-        if !multi {
-            self.picked.retain(|(q, _)| *q != question);
-            self.other.remove(&question);
-            self.other_open.remove(&question);
-        }
-        self.picked.insert((question, option));
-    }
-
-    pub fn set_other(&mut self, question: usize, text: String, multi: bool) {
-        if !multi && !text.trim().is_empty() {
-            self.picked.retain(|(q, _)| *q != question);
-        }
-        self.other.insert(question, text);
-    }
-
-    pub fn notes(&self, question: usize) -> &str {
-        self.notes.get(&question).map_or("", String::as_str)
-    }
-
-    pub fn set_notes(&mut self, question: usize, text: String) {
-        self.notes.insert(question, text);
-    }
-
-    /// The option of `question` whose preview shows: the one you clicked last (None when it has no preview, so another's
-    /// isn't shown for it), before any click the first with a preview. None for a question that has none (`preview` is
-    /// only sent when Claude Code asked for previews).
-    pub fn previewed(&self, question: usize, options: &[wings_plugin::session_provider::QuestionOption]) -> Option<usize> {
-        let has = |o: &usize| options.get(*o).is_some_and(|option| option.preview.is_some());
-        match self.focus.get(&question) {
-            Some(o) => Some(*o).filter(has),
-            None => (0..options.len()).find(has),
-        }
-    }
-
-    /// The annotations that go back with the answers, by question text: the preview of the option picked (a question of
-    /// one answer) and your notes. A question with neither has no entry.
-    pub fn annotations(&self, questions: &Value) -> Map<String, Value> {
-        let mut annotations = Map::new();
-        for (q, question) in questions.as_array().into_iter().flatten().enumerate() {
-            let options = question["options"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let mut note = Map::new();
-            let picked = (0..options.len()).find(|o| self.is_picked(q, *o)).filter(|_| question["multiSelect"] != true);
-            if let Some(preview) = picked.and_then(|o| option_preview(&options[o])) {
-                note.insert("preview".into(), preview.into());
-            }
-            let notes = self.notes(q).trim();
-            if !notes.is_empty() {
-                note.insert("notes".into(), notes.into());
-            }
-            if !note.is_empty() {
-                annotations.insert(question["question"].as_str().unwrap_or_default().to_owned(), Value::Object(note));
-            }
-        }
-        annotations
-    }
-
-    /// Whether question `question` has an option picked or other text.
-    pub fn has_answer(&self, question: usize) -> bool {
-        self.picked.iter().any(|(q, _)| *q == question) || !self.other(question).trim().is_empty()
-    }
-
-    /// Each question's answer, by its text: the labels picked, then the other text, joined by commas. None while a
-    /// question has none.
-    pub fn answers(&self, questions: &Value) -> Option<Map<String, Value>> {
-        let mut answers = Map::new();
-        for (q, question) in questions.as_array()?.iter().enumerate() {
-            let mut said: Vec<String> = question["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter(|(o, _)| self.is_picked(q, *o))
-                .filter_map(|(_, option)| option["label"].as_str().map(str::to_owned))
-                .collect();
-            said.extend(Some(self.other(q).trim().to_owned()).filter(|other| !other.is_empty()));
-            if said.is_empty() {
-                return None;
-            }
-            answers.insert(question["question"].as_str().unwrap_or_default().to_owned(), Value::String(said.join(", ")));
-        }
-        Some(answers)
-    }
 }
 
 /// A model Claude Code offers, as `initialize` lists it.
@@ -1121,17 +898,6 @@ impl Session {
 
 }
 
-/// What Claude Code puts before text it was sent as `isSynthetic`, in the transcript, where it files the message as
-/// `isMeta`: a resumed chat shows the message from what follows it.
-const NOT_USER: &str = "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\n";
-
-/// The `content` of a transcript entry that holds text another agent relayed, without Claude Code's marker. None for any
-/// other entry.
-fn unmarked(content: &Value) -> Option<Value> {
-    let text = content.as_str()?.strip_prefix(NOT_USER)?;
-    Some(json!(text))
-}
-
 /// A message's `content`: the text alone when there are no pictures, else a block for each picture and then the text,
 /// which may be left out when there is none.
 fn content(text: &str, images: &[(String, String)]) -> Value {
@@ -1179,87 +945,6 @@ pub(crate) fn commands(list: &Value) -> Vec<SlashCommand> {
         .collect()
 }
 
-/// A text in your name as the chat shows it: what you wrote, or a note for what Claude Code wrote in your name, which
-/// starts with a tag of its own: a background task's notice, a reminder, a slash command or what it printed. The
-/// caveat Claude Code puts before a command's output says nothing to you, and shows nothing.
-fn said(text: &str) -> Option<Item> {
-    let text = text.trim();
-    let tag = text.strip_prefix('<').and_then(|rest| rest.split_once('>')).map(|(tag, _)| tag).filter(|tag| {
-        tag.starts_with(|c: char| c.is_ascii_lowercase()) && tag.chars().all(|c| c.is_ascii_lowercase() || c == '-')
-    });
-    let Some(tag) = tag else {
-        if let Some(note) = crate::actions::relayed_note(text) {
-            return Some(Item::Notice(note));
-        }
-        if let Some((what, said)) = crate::blocked::allowed(text) {
-            return Some(Item::Allowed(what, said));
-        }
-        return (!text.is_empty()).then(|| Item::User(text.to_owned()));
-    };
-    let inner = |name: &str| text.split_once(&format!("<{name}>"))?.1.split_once(&format!("</{name}>")).map(|(inside, _)| inside.trim());
-    let title = match tag {
-        "local-command-caveat" => return None,
-        "task-notification" => match inner("summary") {
-            Some(summary) => summary.to_owned(),
-            None => "A background task finished".to_owned(),
-        },
-        "system-reminder" => "Reminder".to_owned(),
-        "command-name" | "command-message" => format!("Ran {}", inner("command-name").unwrap_or("a command")),
-        "local-command-stdout" => "Command output".to_owned(),
-        // What a command that failed printed, as the transcript has it as one of your messages.
-        "local-command-stderr" => return Some(Item::Error(format!("Command failed: {}", untagged(text)))),
-        "bash-input" => format!("Ran {}", inner("bash-input").unwrap_or("a shell command")),
-        "bash-stdout" | "bash-stderr" => "Shell output".to_owned(),
-        // A tag of your own, like a bit of HTML you pasted.
-        _ => return Some(Item::User(text.to_owned())),
-    };
-    Some(Item::Note(cut(&title, SUMMARY_KEPT), cut(&untagged(text), OUTPUT_KEPT)))
-}
-
-/// What a slash command that failed says, from the line Claude Code prints for it: the text goes to `stderr`, or its
-/// `local_command_outcome` is `failed`. It names the command, `/boom failed: ...`, as `local_command_run` has it.
-fn local_failure(line: &Value) -> Option<String> {
-    let source = line["local_command_source"].as_str()?;
-    if !source.contains("<local-command-stderr>") && line["local_command_outcome"]["kind"] != "failed" {
-        return None;
-    }
-    let said = untagged(source);
-    let said = if said.is_empty() { texts(line["message"]["content"].as_array()?).join("\n") } else { said };
-    Some(match line["local_command_run"]["command"].as_str().filter(|command| !command.is_empty()) {
-        Some(command) => format!("/{command} failed: {said}"),
-        None => format!("Command failed: {said}"),
-    })
-}
-
-/// Who sent a prompt that isn't yours, and what it said, from the line or attachment that has it (`origin.kind` of Claude Code
-/// 2.1.334: `peer` another session, `channel` an MCP server's channel, `task-notification` with the subkind
-/// `scheduled-trigger` a scheduled task's stored prompt, which also carries `scheduledTaskId`). None for yours, for a
-/// background task's own notice, and for the kinds other parts read (a hand-back, the coordinator's messages).
-fn sent_by(line: &Value, content: &Value) -> Option<(String, String)> {
-    let origin = &line["origin"];
-    let text = match content {
-        Value::String(text) => text.clone(),
-        other => texts(other.as_array()?).join("\n"),
-    };
-    let named = |name: &Value| name.as_str().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
-    let scheduled = origin["subkind"] == "scheduled-trigger" || line["scheduledTaskId"].as_str().is_some();
-    let from = match origin["kind"].as_str()? {
-        "human" => return None,
-        _ if scheduled => "Scheduled task".to_owned(),
-        "peer" if origin["handback"] != true => format!("From {}", named(&origin["name"]).or_else(|| named(&origin["from"])).unwrap_or_else(|| "another session".into())),
-        "channel" => format!("From {}", named(&origin["server"]).unwrap_or_else(|| "a channel".into())),
-        _ => return None,
-    };
-    // The decoded body when Claude Code gives it, else the text inside the `<agent-message>` the envelope wraps it in.
-    let said = origin["body"].as_str().map(str::to_owned).or_else(|| {
-        let (_, rest) = text.split_once("<agent-message")?;
-        Some(rest.split_once('>')?.1.split("</agent-message>").next()?.to_owned())
-    });
-    let said = said.unwrap_or(text);
-    let said = said.trim();
-    (!said.is_empty()).then(|| (from, cut(said, OUTPUT_KEPT)))
-}
-
 /// What a background task is, as the line where it ended names it.
 fn task_kind(kind: &str) -> &'static str {
     match kind {
@@ -1270,104 +955,10 @@ fn task_kind(kind: &str) -> &'static str {
     }
 }
 
-/// `said`, but a background task's notices, which a transcript has as one of your messages, each become the line where the
-/// task ended. A notice with no status, like a monitor's event, stays a note.
-fn said_or_finished(text: &str) -> Vec<Item> {
-    if !text.trim_start().starts_with("<task-notification>") {
-        return said(text).into_iter().collect();
-    }
-    text.split("<task-notification>")
-        .skip(1)
-        .filter_map(|block| {
-            let inner = |name: &str| block.split_once(&format!("<{name}>"))?.1.split_once(&format!("</{name}>")).map(|(inside, _)| inside.trim());
-            let (status, summary) = (inner("status"), inner("summary"));
-            // `Agent "Survey" finished`, `Background command "Build" completed (exit code 0)`: the name is the quoted part.
-            let described = summary.and_then(|summary| {
-                let open = summary.find(['"', '“'])?;
-                let rest = &summary[open..];
-                let (quote, rest) = rest.split_at(rest.chars().next()?.len_utf8());
-                let close = rest.find(if quote == "“" { '”' } else { '"' })?;
-                Some((summary.starts_with("Agent "), summary.starts_with("Monitor"), rest[..close].to_owned()))
-            });
-            let (Some(status), Some((agent, monitor, description))) = (status, described) else {
-                return said(&format!("<task-notification>{block}"));
-            };
-            let kind = if agent { "Agent" } else if monitor { "Monitor" } else { "Command" };
-            // An agent's report reaches Claude as a message of its own, and the notice says it isn't repeated.
-            let report = inner("result").filter(|report| !report.contains("not repeated here")).or(summary.filter(|_| status != "completed")).unwrap_or_default();
-            Some(Item::Finished(Finished {
-                task: inner("task-id").unwrap_or_default().to_owned(),
-                call: inner("tool-use-id").unwrap_or_default().to_owned(),
-                kind,
-                description,
-                status: status.to_owned(),
-                took: inner("duration_ms").and_then(|ms| ms.parse().ok()),
-                report: cut(report, OUTPUT_KEPT),
-            }))
-        })
-        .collect()
-}
-
-/// `text` without its tags, and without the lines they leave empty.
-fn untagged(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('<') {
-        out.push_str(&rest[..open]);
-        match rest[open..].find('>') {
-            Some(close) => rest = &rest[open + close + 1..],
-            None => {
-                rest = &rest[open..];
-                break;
-            }
-        }
-    }
-    out.push_str(rest);
-    out.lines().map(str::trim_end).filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n")
-}
-
 /// A call's result without the `<tool_use_error>` tags Claude Code wraps a refused call's error in.
 fn unwrapped(output: &str) -> &str {
     let trimmed = output.trim();
     trimmed.strip_prefix("<tool_use_error>").and_then(|rest| rest.strip_suffix("</tool_use_error>")).map_or(output, str::trim)
-}
-
-/// The field a tool's summary is made from, as (name, text): the command it runs, the file or the pattern, or else its
-/// first text input.
-fn summarized<'a>(tool: &str, input: &'a Value) -> Option<(&'a str, &'a str)> {
-    let key = match tool {
-        "Bash" => "command",
-        "Read" | "Edit" | "Write" | "NotebookEdit" => "file_path",
-        "Grep" | "Glob" => "pattern",
-        "WebFetch" => "url",
-        "WebSearch" => "query",
-        "Task" | "Agent" => "description",
-        _ => "",
-    };
-    let fields = input.as_object()?;
-    let text = |(name, value): (&'a String, &'a Value)| Some((name.as_str(), value.as_str()?));
-    fields.get_key_value(key).and_then(text).or_else(|| fields.iter().find_map(text))
-}
-
-/// A tool call's input whole, as `Input` keeps it, each part cut at the most a tool's output keeps.
-fn input_of(tool: &str, input: &Value) -> Input {
-    let summarized = summarized(tool, input);
-    let whole = summarized.map(|(_, text)| text.trim()).filter(|text| *text != summary(tool, input)).map(|text| cut(text, OUTPUT_KEPT)).unwrap_or_default();
-    let shown = matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Read" | "TodoWrite" | "TaskCreate" | "TaskUpdate");
-    let fields = input.as_object().filter(|_| !shown).into_iter().flatten().filter(|(name, _)| Some(name.as_str()) != summarized.map(|(name, _)| name));
-    let fields = fields.map(|(name, value)| (name.clone(), cut(&value.as_str().map_or_else(|| value.to_string(), str::to_owned), OUTPUT_KEPT))).collect();
-    Input { whole, fields }
-}
-
-/// What a tool is doing, in one line: the command it runs, the file or the pattern, or else its first text input.
-pub fn summary(tool: &str, input: &Value) -> String {
-    if let Some(said) = crate::scheduled::summary(tool, input) {
-        return said;
-    }
-    let text = summarized(tool, input).map(|(_, text)| text).unwrap_or_default();
-    // A command's indented script or aligned text, said on one line, would show its runs of spaces as gaps.
-    let line: Vec<&str> = text.lines().next().unwrap_or_default().split_whitespace().collect();
-    cut(&line.join(" "), SUMMARY_KEPT)
 }
 
 impl Session {
@@ -1498,179 +1089,11 @@ pub fn model_name(model: &str) -> String {
     name
 }
 
-/// A running tool call in a few words, as Claude Code's own status line puts it: "Running pnpm test", "Calling wings".
-pub(crate) fn doing(tool: &str, summary: &str) -> String {
-    let file = summary.rsplit('/').next().unwrap_or(summary);
-    match tool {
-        "Bash" => format!("Running {}", cut(summary, 60)),
-        "Read" => format!("Reading {file}"),
-        "Edit" | "MultiEdit" | "NotebookEdit" => format!("Editing {file}"),
-        "Write" => format!("Writing {file}"),
-        "Grep" | "Glob" => format!("Searching for {}", cut(summary, 60)),
-        "WebSearch" => "Searching the web".into(),
-        "WebFetch" => format!("Fetching {}", cut(summary, 60)),
-        "Task" | "Agent" => "Running a subagent".into(),
-        crate::shared_files::TOOL => "Sharing files".into(),
-        UNNAMED => "Using a tool with no name".into(),
-        // MCP tools are mcp__<server>__<tool>, and a plugin's server is plugin_<plugin>_<server>.
-        _ => match tool.strip_prefix("mcp__").and_then(|rest| rest.split("__").next()) {
-            Some(server) => format!("Calling {}", if server.starts_with("plugin_") { server.rsplit('_').next().unwrap_or(server) } else { server }),
-            None => format!("Using {tool}"),
-        },
-    }
-}
-
-/// What a tool is asked to do, as a permission card shows it: the whole command, the change an edit makes, the file a
-/// write leaves, else the input as Claude sent it. Whatever else the input holds follows as JSON, so nothing that runs is
-/// left off the card.
-fn ask_detail(tool: &str, input: &Value) -> String {
-    ask_text(tool, input, true)
-}
-
-/// `ask_detail` without the lines of an edit or a write: its path, and what else the input holds. A card that draws the change
-/// as a diff shows this above it.
-pub(crate) fn ask_head(tool: &str, input: &Value) -> String {
-    ask_text(tool, input, false)
-}
-
-fn ask_text(tool: &str, input: &Value, whole: bool) -> String {
-    let field = |key: &str| shown(input[key].as_str().unwrap_or_default(), true);
-    let change = |edit: &Value| {
-        let lines = |key: &str, mark: &str| edit[key].as_str().unwrap_or_default().lines().map(|line| format!("{mark} {}", shown(line, true))).collect::<Vec<_>>();
-        let every = if edit["replace_all"] == true { "Every match of:\n" } else { "" };
-        format!("{every}{}\n{}", lines("old_string", "−").join("\n"), lines("new_string", "+").join("\n"))
-    };
-    let (said, keys): (String, &[&str]) = match tool {
-        // A command's description is Claude's words about it, which don't run.
-        "Bash" => (shown(input["command"].as_str().unwrap_or_default().trim(), false), &["command", "description"]),
-        "Edit" if !whole => (field("file_path"), &["file_path", "old_string", "new_string", "replace_all"]),
-        "MultiEdit" if !whole => (field("file_path"), &["file_path", "edits"]),
-        "Write" if !whole => (field("file_path"), &["file_path", "content"]),
-        "Edit" => (format!("{}\n\n{}", field("file_path"), change(input)), &["file_path", "old_string", "new_string", "replace_all"]),
-        "MultiEdit" => {
-            let edits = input["edits"].as_array().map(Vec::as_slice).unwrap_or_default();
-            (format!("{}\n\n{}", field("file_path"), edits.iter().map(change).collect::<Vec<_>>().join("\n\n")), &["file_path", "edits"])
-        }
-        "Write" => (format!("{}\n\n{}", field("file_path"), shown(input["content"].as_str().unwrap_or_default(), false)), &["file_path", "content"]),
-        _ => (String::new(), &[]),
-    };
-    let rest: serde_json::Map<String, Value> = input.as_object().into_iter().flatten().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect();
-    let rest = (!rest.is_empty()).then(|| shown(&serde_json::to_string_pretty(&rest).unwrap_or_default(), false));
-    let outside = (input["dangerouslyDisableSandbox"] == true).then(|| "Runs outside the sandbox.".to_owned());
-    [outside, Some(said).filter(|said| !said.is_empty()), rest].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
-}
-
-/// `text` as a card can show it truthfully: printable ASCII, letters and digits stay, and every other character is
-/// written out as `\u{…}`, so nothing invisible, nothing that turns text around and nothing that looks like something
-/// else hides in what you allow. A field that is one line, like a path, writes out its line breaks and tabs too.
-pub(crate) fn shown(text: &str, one_line: bool) -> String {
-    let plain = |c: char| {
-        matches!(c, ' '..='~')
-            || (!one_line && matches!(c, '\n' | '\t'))
-            // Hangul fillers are letters that draw nothing.
-            || (!c.is_ascii() && c.is_alphanumeric() && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'))
-    };
-    text.chars().map(|c| if plain(c) { c.to_string() } else { format!("\\u{{{:x}}}", c as u32) }).collect()
-}
-
-/// Why Claude Code asks, in one line: its title, description and reason, without what two of them say alike.
-fn reason(request: &Value) -> Option<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for key in ["title", "description", "decision_reason"] {
-        if let Some(said) = request[key].as_str().map(unescaped).filter(|said| !said.is_empty() && !parts.contains(said)) {
-            parts.push(said);
-        }
-    }
-    (!parts.is_empty()).then(|| cut(&parts.join(" · "), REASON_KEPT))
-}
-
-/// Whether Claude Code marks why it asks as a warning: `decision_reason_type` says a safety check asks, or
-/// `classifier_approvable` is false, which is a check that only you may approve. (`command_reason` and
-/// `protected_file` are sent to Claude Code's VS Code panel alone, so they are not read.)
-fn caution(request: &Value) -> bool {
-    request["decision_reason_type"] == "safetyCheck" || request["classifier_approvable"] == false
-}
-
-/// `text` as one line of plain words: Claude Code's reasons can carry terminal colour codes.
-fn unescaped(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' if chars.peek() == Some(&'[') => {
-                chars.next();
-                for end in chars.by_ref() {
-                    if end.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            c if c.is_control() => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn progress(status: &str) -> Progress {
     match status {
         "in_progress" => Progress::Active,
         "completed" => Progress::Done,
         _ => Progress::Pending,
-    }
-}
-
-/// What a tool call's input holds beyond its summary: the diff of an edit, the start of a file written, a whole
-/// command.
-fn detail(tool: &str, input: &Value) -> Detail {
-    match tool {
-        "Edit" | "MultiEdit" => {
-            let one = [input.clone()];
-            let edits = if tool == "MultiEdit" { input["edits"].as_array().map_or(&[][..], Vec::as_slice) } else { &one[..] };
-            let mut diff = Diff::default();
-            let mut total = 0;
-            for edit in edits {
-                let (old, new) = (edit["old_string"].as_str().unwrap_or_default(), edit["new_string"].as_str().unwrap_or_default());
-                for (added, lines) in [(false, old), (true, new)] {
-                    for line in lines.lines() {
-                        total += 1;
-                        match added {
-                            true => diff.added += 1,
-                            false => diff.removed += 1,
-                        }
-                        if diff.lines.len() < DIFF_KEPT {
-                            diff.lines.push((added, cut(line, SUMMARY_KEPT)));
-                        }
-                    }
-                }
-            }
-            diff.more = total - diff.lines.len();
-            Detail::Diff(diff)
-        }
-        "Write" => {
-            let content = input["content"].as_str().unwrap_or_default();
-            Detail::Write { lines: content.lines().count(), head: content.lines().take(WRITE_KEPT).map(|line| cut(line, SUMMARY_KEPT)).collect() }
-        }
-        "Bash" => Detail::Command(cut(input["command"].as_str().unwrap_or_default(), OUTPUT_KEPT)),
-        "Read" => {
-            let (offset, limit) = (input["offset"].as_u64(), input["limit"].as_u64());
-            Detail::Read(match (offset, limit) {
-                (start, Some(limit)) if limit > 0 => Some(format!("lines {}–{}", start.unwrap_or(1), start.unwrap_or(1) + limit - 1)),
-                (Some(start), None) => Some(format!("from line {start}")),
-                _ => None,
-            })
-        }
-        "Grep" | "Glob" => Detail::Search,
-        name if BROWSE_TOOLS.contains(&name) => Detail::Browsed(input["url"].as_str().unwrap_or_default().to_owned()),
-        crate::findings::TOOL => Detail::Findings(crate::findings::Findings::parse(input)),
-        crate::shared_files::TOOL => {
-            let shared = crate::shared_files::Shared::parse(input);
-            for file in shared.files.iter().filter(|file| crate::shared_files::is_picture(file)) {
-                crate::images::keep_file(file);
-            }
-            Detail::Shared(shared)
-        }
-        _ => Detail::Plain,
     }
 }
 
@@ -1715,9 +1138,11 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
+mod ask;
 mod claude_in;
 mod claude_out;
 mod command;
+mod draft;
 mod event;
 mod frames;
 mod heard;
@@ -1725,7 +1150,18 @@ mod heard;
 mod neutral;
 mod provider;
 mod rows;
+mod tool;
 
+pub use draft::Draft;
+pub use ask::{edit_key, option_preview};
+#[cfg(any(feature = "chat", test))]
+pub(crate) use ask::ask_head;
+pub(crate) use ask::shown;
+use ask::{ask_detail, caution, reason};
+use claude_in::said_or_finished;
+pub(crate) use tool::doing;
+pub use tool::{Writing, summary};
+use tool::{detail, input_of};
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use claude_out::lines;
