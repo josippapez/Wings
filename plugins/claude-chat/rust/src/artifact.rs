@@ -73,10 +73,11 @@ pub fn open_authorize(href: &str, account: Value) {
 }
 
 /// Opens `href` in the `artifact` view beside this tab if it is an artifact link, under `account` (`{ "name": ... }` as
-/// `chat::picked_json` gives it). False for any other link, which the caller opens as before.
+/// `chat::picked_json` gives it), or shows the tab that has it open under that account already. False for any other link,
+/// which the caller opens as before.
 pub fn open_link(href: &str, account: Value) -> bool {
     let Some(url) = artifact_link(href) else { return false };
-    in_chromium(move || drop(host::open_new_tab_beside("artifact", &json!({ "url": url, "account": account }))));
+    in_chromium(move || drop(host::open_tab_beside("artifact", &json!({ "url": url, "account": account }))));
     true
 }
 
@@ -435,6 +436,24 @@ mod tests {
         ] {
             assert_eq!(artifact_link(href), None, "{href}");
         }
+    }
+
+    #[test]
+    fn an_artifact_link_shows_the_tab_that_has_it_open_rather_than_a_second_one() {
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = opened.clone();
+        host::testing::answer(move |method, params| {
+            if method == "openView" {
+                kept.borrow_mut().push(params.clone());
+            }
+            Ok(Value::Null)
+        });
+        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" })));
+        host::testing::settle();
+        assert_eq!(
+            *opened.borrow(),
+            [json!({ "id": "artifact", "as": "tab", "args": { "url": "https://claude.ai/artifact/abc", "account": { "name": "work" } }, "newTab": false, "after": "self" })]
+        );
     }
 
     #[test]
