@@ -181,7 +181,8 @@ pub fn want() {
         return;
     };
     task::spawn(async move {
-        let answer = host::call_tool("tasks__list", &json!({})).await;
+        // Closed issues too: a reference to a finished one is still offered, ranked last.
+        let answer = host::call_tool("tasks__list", &json!({ "status": "all" })).await;
         let found = answer.ok().filter(|answer| answer["isError"] != true).and_then(|answer| answer["text"].as_str().map(parse_tasks)).unwrap_or_default();
         chat::with(|c| {
             c.issues.wings = found;
@@ -302,7 +303,8 @@ mod tests {
     fn read_with(tasks: Result<Value, String>, gh: Result<Value, String>) {
         host::testing::set_now(1_000_000.0);
         host::testing::answer(move |method, params| match (method, params["program"].as_str()) {
-            ("callTool", _) if params["name"] == "tasks__list" => tasks.clone(),
+            // Closed issues are asked for too: the list leaves them out unless status is all.
+            ("callTool", _) if params["name"] == "tasks__list" && params["arguments"] == json!({ "status": "all" }) => tasks.clone(),
             ("exec", Some("gh")) => gh.clone(),
             _ => Ok(Value::Null),
         });
