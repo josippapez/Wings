@@ -312,6 +312,12 @@ impl Workspace {
         );
         #[cfg(not(unix))]
         let stop_server = None;
+        let close_chat = self.layer(
+            "close-chat",
+            |this| &mut this.close_chat.asking,
+            Self::close_chat_dialog,
+            cx,
+        );
         let inbox = self.layer("inbox", |this| &mut this.inbox.open, Self::inbox_layer, cx);
         let menu = self.layer(
             "menu",
@@ -339,6 +345,7 @@ impl Workspace {
             dialog("palette", palette),
             dialog("remove", remove),
             dialog("stop-server", stop_server),
+            dialog("close-chat", close_chat),
             inbox.map(|(inbox, phase)| {
                 motion::popup_layer("inbox", motion::From::Left, phase, inbox)
             }),

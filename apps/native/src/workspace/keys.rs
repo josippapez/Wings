@@ -36,7 +36,7 @@ impl Workspace {
             )
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_terminal(window, cx)))
             .on_action(
-                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab(window, cx)),
+                cx.listener(|this, _: &CloseTab, window, cx| this.close_active_tab_by_key(window, cx)),
             )
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(false, cx)))
             .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(true, cx)))
@@ -74,7 +74,7 @@ impl Workspace {
                     this.close_pane(pane, window, cx);
                 } else {
                     // A page tab (a plugin's, the project page, Issues) is a tab of one pane.
-                    this.close_active_tab(window, cx);
+                    this.close_active_tab_by_key(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
@@ -206,11 +206,17 @@ impl Workspace {
         let Active::Plugin(id) = self.shown.active else {
             return false;
         };
-        let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == id) else {
-            return false;
-        };
-        let page = tab.page.read(cx);
-        (page.has_keyboard(window, cx) || from_page == Some(tab.page.entity_id())) && page.claim_shortcut(keystroke)
+        // A page docked beside the chat in front is on screen with its own keys: a web view in it takes the keyboard from
+        // GPUI's focus, which then still reads as the chat's, so a key it handed Wings is the docked page's before the
+        // chat's.
+        let docked = self.shown.plugin_tabs.iter().filter(|tab| tab.id != id && self.tab_docked(tab, cx));
+        let front = self.shown.plugin_tabs.iter().filter(|tab| tab.id == id);
+        docked.chain(front).any(|tab| {
+            let page = tab.page.read(cx);
+            // A key from the page's own web page is the page's to take even when Wings' focus was left elsewhere, as on a
+            // browser tab since closed.
+            (page.has_keyboard(window, cx) || from_page == Some(tab.page.entity_id())) && page.claim_shortcut(keystroke)
+        })
     }
 
     fn page_scales_text(&self, step: &str, window: &Window, cx: &gpui::App) -> bool {

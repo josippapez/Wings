@@ -20,6 +20,9 @@ mod dock;
 mod dock_tests;
 mod drag_slot;
 mod chat_head;
+mod close_chat;
+#[cfg(all(test, feature = "test-support"))]
+mod close_keys_tests;
 mod editor;
 pub(crate) mod exits;
 mod toasts;
@@ -238,6 +241,8 @@ pub struct Workspace {
     /// Where the project pages are kept, if the desktop's data folder is known.
     project_info: Option<project_page::InfoStore>,
     project_page_focus: FocusHandle,
+    /// The chat whose close waits for you to confirm (`close_chat`).
+    close_chat: close_chat::CloseChat,
     /// The badge whose card is open.
     badge_card: Option<plugin_ui::BadgeCard>,
     /// The running plugins that may read Claude's transcripts, for sending them each entry.
@@ -473,6 +478,7 @@ impl Workspace {
                 .as_deref()
                 .map(project_page::InfoStore::open),
             project_page_focus: cx.focus_handle().tab_stop(true),
+            close_chat: Default::default(),
             badge_card: None,
             transcript_plugins: Vec::new(),
             right: right_stack::Stack::default(),
