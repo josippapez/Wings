@@ -2,6 +2,18 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.201 · 2026-12-09
+
+- **One head across the Chat view**: every page there that isn't a chat now has the chat's own head: a status dot, its title as a pill and the project's name, in place of the breadcrumbs. The pill opens a menu of the project's chats, terminals and pages, with New chat, New terminal and Search everything.
+- **Running terminals with no chat open**: Settings, Experimental, "Project tabs rail" draws the project's tabs down the left of every Chat view page, so terminals are reachable with no chat open. Pressed with a chat in front, a terminal opens beside it, otherwise it shows on its own. Off by default. It replaces Claude chat's own rail setting.
+- **Pages open beside the chat**: with a chat in front, an issue or any page opened from the sidebar opens in the chat's side panel instead of replacing the chat.
+- **The code review sits beside the chat**: in the conversation it's a small card with its counts, Show beside the chat and Apply fixes. The findings list is in the side panel, open ones by file with a Fix button each, and opens there by itself when a review arrives.
+- **Every terminal is a tab**: a terminal Claude opens from a chat is an ordinary terminal tab shown beside the chat, like one you pick, with Full screen and Close. Give back is gone.
+- **A crash in Claude's browser**: answering a request with a fake response (mock_network) could crash Wings.
+- **Plainer browser errors**: a script stopped by the page loading a new document, or still running after 30 s, now says so and what to do.
+- **Tools answer in short plain text**: changes, disk and tasks print a line per item instead of JSON. The tasks list leaves closed issues out unless asked (status=all), changes' changed_files takes all=true for every file, and recent_commits prints full hashes.
+- **Claude chat 0.96.0** brings the above. It needs this Wings. **Browser 0.13.1**, **changes 0.18.0**, **disk 0.4.9** and **tasks 0.34.0** come with it.
+
 ## 0.2.200 · 2026-12-09
 
 - **A turn's end sounds again**: a Claude chat's turn ending plays the notification sound again, also in the chat you're looking at, as a terminal agent's does now. A chat that finishes again before you look sounds once. Stopping a turn yourself sounds too.
