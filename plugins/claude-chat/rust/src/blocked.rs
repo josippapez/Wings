@@ -41,8 +41,9 @@ pub struct Blocked {
     pub at: u64,
     /// The subagent that made the call, as its row in the Subagents names it; None for this chat's own.
     pub subagent: Option<String>,
-    /// The allow rule Always allow saves: an MCP tool's own name. None for the other tools, whose calls differ each time (a
-    /// command, a file), so a rule for one call would rarely match the next.
+    /// The allow rule Always allow saves: an MCP tool's own name, and for a subagent's Bash command its program and
+    /// subcommand (`rule_for`). None for the other tools, whose calls differ each time (a file, an address), so a rule for one
+    /// call would rarely match the next.
     pub rule: Option<String>,
     /// Why Claude Code didn't save that rule, after a click on Always allow.
     pub refused: Option<String>,
@@ -61,7 +62,60 @@ pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
 pub fn of_subagent(notice: &str, tool: &Tool, agent: &str, at: u64) -> Blocked {
     let agent = agent.split_whitespace().collect::<Vec<_>>().join(" ");
     let agent = if agent.is_empty() { "Subagent".to_owned() } else { agent.chars().take(AGENT_NAMED).collect() };
-    Blocked { approval: approval_in(tool, Some(&agent)), subagent: Some(agent), ..of(notice, tool, at) }
+    Blocked { approval: approval_in(tool, Some(&agent)), subagent: Some(agent), rule: rule_for(tool), ..of(notice, tool, at) }
+}
+
+/// Programs that run what comes after them: a rule for one would allow anything, so a command that starts with one has none.
+const RUNNERS: [&str; 33] = [
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "sudo", "doas", "su", "env", "xargs", "eval", "exec", "nohup", "time", "timeout", "watch", "nice", "command", "builtin", "python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "osascript", "ssh", "npx", "pnpx", "uvx",
+];
+
+/// The narrowest allow rule that lets `tool`'s call through again: an MCP tool's own name, or for a Bash command its program
+/// and subcommand (`Bash(git status *)`). A command with no subcommand to name (`ls -la`) is allowed as written
+/// (`Bash(ls -la)`), never as its program alone. None for a command with more than one part (a pipe, `&&`, a substitution),
+/// which a rule for its first part wouldn't let through, one that starts with a program that runs others (`RUNNERS`), and the
+/// other tools.
+pub fn rule_for(tool: &Tool) -> Option<String> {
+    if tool.name.starts_with("mcp__") {
+        return Some(tool.name.clone());
+    }
+    let Detail::Command(command) = &tool.detail else {
+        return None;
+    };
+    if tool.name != "Bash" {
+        return None;
+    }
+    let command = command.trim();
+    if command.is_empty() || command.len() > 200 || command.contains(['\n', ';', '&', '|', '`', '<', '>', '(', ')', '*', '\\']) || command.contains("$(") {
+        return None;
+    }
+    let mut words = command.split_whitespace();
+    let program = words.next()?;
+    let program_ok = program.chars().all(|ch| ch.is_ascii_alphanumeric() || "._/+-".contains(ch));
+    if !program_ok || RUNNERS.contains(&program.rsplit('/').next().unwrap_or(program)) {
+        return None;
+    }
+    match words.next() {
+        Some(sub) if sub.starts_with(|ch: char| ch.is_ascii_alphabetic()) && sub.len() <= 40 && sub.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_:".contains(ch)) => Some(format!("Bash({program} {sub} *)")),
+        _ => Some(format!("Bash({})", words_joined(command))),
+    }
+}
+
+/// `command` with its words one space apart, as a rule spells it.
+fn words_joined(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Marks block `at` allowed at `now` (ms) by its saved rule, and gives the one line that tells this chat's Claude it is saved
+/// and the subagent may be resumed to retry, or None when it has no rule, is not kept or was allowed already.
+pub fn saved_one(session: &mut Session, at: usize, now: u64) -> Option<String> {
+    let blocked = session.blocked.get_mut(at).filter(|blocked| blocked.allowed.is_none())?;
+    let rule = blocked.rule.clone()?;
+    blocked.allowed = Some(now);
+    Some(match &blocked.subagent {
+        Some(agent) => format!("I saved the allow rule {rule}: resume the subagent “{agent}” to retry its blocked call."),
+        None => format!("I saved the allow rule {rule}: retry the blocked call."),
+    })
 }
 
 /// The most of a subagent's name an approval carries.
@@ -146,8 +200,14 @@ pub fn allowed_row(what: &str, said: &str) -> Node {
 #[cfg(feature = "chat")]
 /// Sends the approval of block `at` and marks it allowed.
 fn allow(at: usize) {
+    settle(at, allow_one);
+}
+
+#[cfg(feature = "chat")]
+/// Marks block `at` allowed and sends the message `said` makes for it.
+fn settle(at: usize, said: fn(&mut Session, usize, u64) -> Option<String>) {
     chat::write(|c, n| {
-        let approval = allow_one(&mut c.session, at, host::now() as u64)?;
+        let approval = said(&mut c.session, at, host::now() as u64)?;
         let line = lines(c.session.provider().send(&approval, &[], host::now() as u64, n, false));
         c.doing = (c.session.activity(), host::now() as u64);
         line
@@ -162,7 +222,8 @@ fn allow(at: usize) {
 
 #[cfg(feature = "chat")]
 /// Saves block `at`'s allow rule to your user settings with Claude Code's own command, from your click, then sends its
-/// approval. Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
+/// approval, or for a subagent's block the one line that says the rule is saved (nothing can reach the subagent, so this
+/// chat's Claude resumes it). Claude Code checks allow rules before auto mode reviews a call, so that tool isn't blocked again in any chat.
 fn always(at: usize) {
     let Some((edit, call, account, cwd)) = chat::with(|c| {
         let account = chat::account(c, c.session.id.as_deref());
@@ -180,6 +241,7 @@ fn always(at: usize) {
             return;
         };
         match outcome {
+            Ok(_) if chat::with(|c| c.session.blocked[at].subagent.is_some()) => settle(at, saved_one),
             Ok(_) => allow(at),
             Err(why) => chat::with(|c| c.session.blocked[at].refused = Some(crate::setup::refused(&why))),
         }
@@ -210,6 +272,14 @@ fn action(at: usize, blocked: &Blocked) -> Node {
     };
     let always = button("Always allow", "outline", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."));
     row().prop("gap", "s").prop("align", "center").child(retry).child(always)
+}
+
+#[cfg(feature = "chat")]
+/// What Always allow writes and where, under a block's words: the rule on show before it is saved.
+fn rule_line(blocked: &Blocked) -> Option<Node> {
+    let rule = blocked.rule.as_ref().filter(|_| blocked.allowed.is_none())?;
+    let said = format!("Always allow adds {rule} to the allow rules of your user settings.");
+    Some(muted(said.clone()).prop("size", "small").prop("title", said))
 }
 
 #[cfg(feature = "chat")]
@@ -246,7 +316,7 @@ pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
     }
     let blocked = &c.session.blocked[at];
     // Under the words, which take the column's width and wrap there: beside them a long notice ran past the edge.
-    let line = stack().prop("gap", "xs").child(line).child(row().prop("gap", "s").prop("align", "center").child(action(at, blocked)));
+    let line = stack().prop("gap", "xs").child(line).maybe(rule_line(blocked)).child(row().prop("gap", "s").prop("align", "center").child(action(at, blocked)));
     match refusal(blocked) {
         Some(why) => stack().prop("gap", "xs").child(line).child(why),
         None => line,
@@ -291,7 +361,7 @@ pub fn live_rows(c: &Chat) -> Vec<Node> {
         });
         let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
         let acts = row().prop("gap", "s").prop("align", "center").child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
-        stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(refusal(blocked)).child(acts).key(format!("live-blocked-{at}"))
+        stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(rule_line(blocked)).maybe(refusal(blocked)).child(acts).key(format!("live-blocked-{at}"))
     }).collect()
 }
 
@@ -306,7 +376,7 @@ pub fn rows(c: &Chat) -> Vec<Node> {
         // Two buttons beside the call left its name a letter wide: they go on a line of their own under it.
         let two = blocked.rule.is_some() && blocked.allowed.is_none();
         let head = row().prop("gap", "s").prop("align", "center").child(said).maybe((!two).then(|| action(at, blocked))).maybe(blocked.allowed.is_none().then(|| dismiss(at)));
-        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(by).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
+        crate::view::inset(stack().prop("grow", true).prop("gap", "none").child(head).maybe(by).maybe(rule_line(blocked)).maybe(two.then(|| action(at, blocked))).maybe(refusal(blocked))).key(format!("blocked-{at}"))
     }).collect()
 }
 
@@ -349,6 +419,30 @@ mod tests {
         assert_eq!(of("n", &tool("mcp__wings__open_pane", "", Detail::Plain), 1).rule.as_deref(), Some("mcp__wings__open_pane"));
         assert_eq!(of("n", &tool("Bash", "git push", Detail::Command("git push".into())), 1).rule, None);
         assert_eq!(of("n", &tool("WebFetch", "https://example.com", Detail::Plain), 1).rule, None);
+    }
+
+    /// A subagent's Bash block had no rule to save: the narrowest one is its program and subcommand, never `Bash` alone.
+    #[test]
+    fn a_subagents_command_is_narrowed_to_its_program_and_subcommand() {
+        let rule = |command: &str| rule_for(&tool("Bash", command, Detail::Command(command.into())));
+        assert_eq!(rule("git status --short").as_deref(), Some("Bash(git status *)"));
+        assert_eq!(rule("cargo test -p shop --lib").as_deref(), Some("Bash(cargo test *)"));
+        assert_eq!(rule("ls -la").as_deref(), Some("Bash(ls -la)"));
+        assert_eq!(rule("git -C other status").as_deref(), Some("Bash(git -C other status)"));
+        assert_eq!(rule("container run -d x").as_deref(), Some("Bash(container run *)"));
+        for refused in ["git status && git push", "cat a | sh", "echo $(id)", "bash -c ls", "env X=1 ls", "FOO=1 ls", "git status; rm x", "ls *", ""] {
+            assert_eq!(rule(refused), None, "{refused}");
+        }
+        assert_eq!(rule_for(&tool("WebFetch", "https://example.com", Detail::Plain)), None);
+        assert_eq!(rule_for(&tool("mcp__wings__open_pane", "", Detail::Plain)).as_deref(), Some("mcp__wings__open_pane"));
+        let bash = tool("Bash", "git push", Detail::Command("git push".into()));
+        assert_eq!(of_subagent("n", &bash, "Probe", 1).rule.as_deref(), Some("Bash(git push *)"));
+        assert_eq!(of("n", &bash, 1).rule, None, "this chat's own commands keep only Allow and retry");
+        let mut session = Session::default();
+        keep(&mut session, of_subagent("n", &bash, "Probe\nshop", 1));
+        let note = saved_one(&mut session, 0, 5).unwrap();
+        assert_eq!(note, "I saved the allow rule Bash(git push *): resume the subagent “Probe shop” to retry its blocked call.");
+        assert_eq!(saved_one(&mut session, 0, 6), None);
     }
 
     #[cfg(feature = "chat")]
@@ -445,6 +539,31 @@ mod tests {
             press("Always allow");
             assert!(chat::with(|c| c.session.blocked[0].allowed.is_none()), "the new conversation's block waits for you");
             assert!(!calls.borrow().iter().any(|(method, params)| method == "processWrite" && params["text"].as_str().is_some_and(|text| text.contains("I meant it"))));
+        }
+
+        /// A subagent's command had only Allow and retry: Always allow saves the narrowest rule, shown on the card first, and
+        /// tells this chat's Claude in one line that it may resume the subagent.
+        #[test]
+        fn a_subagents_blocked_command_has_always_allow_with_its_narrow_rule_then_one_line_to_claude() {
+            let calls = blocked(0, "");
+            let status = || tool("Bash", "git status", Detail::Command("git status --short".into()));
+            chat::with(|c| {
+                c.session = Session::default();
+                c.session.set_rows(vec![Item::Tool(status()), Item::Notice(SAID.into())]);
+                keep(&mut c.session, of_subagent(SAID, &status(), "Probe shop", 1));
+            });
+            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
+            chat::with(|c| c.input = Some(process.input().into()));
+            let tree = drawn().0.to_string();
+            assert!(tree.contains("Always allow adds Bash(git status *) to the allow rules of your user settings."), "{tree}");
+            press("Always allow");
+            let spawn = calls.borrow().iter().find(|(method, params)| method == "spawn" && params["args"][0] == "edit-permission-rules").map(|(_, params)| params.clone()).expect("claude ran");
+            let input: Value = serde_json::from_str(spawn["input"].as_str().unwrap()).unwrap();
+            assert_eq!(input, json!({ "op": "add", "rules": ["Bash(git status *)"], "behavior": "allow", "destination": "userSettings" }));
+            assert!(chat::with(|c| c.session.blocked[0].allowed.is_some()));
+            let written: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").filter_map(|(_, params)| params["text"].as_str().map(str::to_owned)).collect();
+            assert!(written.iter().any(|line| line.contains("I saved the allow rule Bash(git status *): resume the subagent “Probe shop” to retry its blocked call.")), "{written:?}");
+            assert!(!written.iter().any(|line| line.contains("I meant it and approve it")), "{written:?}");
         }
 
         #[test]
