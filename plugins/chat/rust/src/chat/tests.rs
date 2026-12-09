@@ -579,6 +579,18 @@ fn a_saved_folder_wins_over_the_transcript_and_a_new_chat_without_one_starts_in_
     assert_eq!(spawns(&calls)[0]["folder"], "/work/shown");
 }
 
+/// A tab saved by 0.2.202 keeps the Claude Code plugin's session key as "provider", which an update must still follow.
+#[test]
+fn a_tab_saved_with_the_old_session_key_follows_its_claude_code_again() {
+    let saved = json!({ "provider": "k1", "cwd": "/work/shop" });
+    let calls = wings_with_tab(saved.clone());
+    // It follows until Claude Code ends, which it doesn't here.
+    wings_plugin::task::spawn(super::open_with(json!({ "cwd": "/work/shop" }), saved));
+    wings_plugin::task::block_on(async {});
+    assert_eq!(asked(&calls, "followSession")[0], json!({ "provider": crate::link::PROVIDER, "session": "k1" }));
+    assert!(spawns(&calls).is_empty());
+}
+
 #[test]
 fn a_tab_saves_the_folder_it_runs_in() {
     let calls = wings_with_tab(json!({}));
