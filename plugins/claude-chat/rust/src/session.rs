@@ -1446,6 +1446,15 @@ impl Session {
         })
     }
 
+    /// The ids of the subagent calls the turn under way started.
+    #[cfg(any(feature = "chat", test))]
+    pub fn turn_helper_ids(&self) -> Vec<&str> {
+        self.turn().into_iter().filter_map(|row| match row {
+            Row::Call(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => Some(tool.id.as_str()),
+            _ => None,
+        }).collect()
+    }
+
     /// How many subagents the turn waits on, when it waits on nothing else: every call still running is a subagent's, and
     /// Claude neither thinks nor writes. None otherwise.
     #[cfg(any(feature = "chat", test))]
@@ -1479,7 +1488,7 @@ pub fn model_name(model: &str) -> String {
 }
 
 /// A running tool call in a few words, as Claude Code's own status line puts it: "Running pnpm test", "Calling wings".
-fn doing(tool: &str, summary: &str) -> String {
+pub(crate) fn doing(tool: &str, summary: &str) -> String {
     let file = summary.rsplit('/').next().unwrap_or(summary);
     match tool {
         "Bash" => format!("Running {}", cut(summary, 60)),

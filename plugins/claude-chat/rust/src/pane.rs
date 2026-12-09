@@ -338,7 +338,17 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
             0 => format!("{} Claude started", plural(listed.len(), "helper")),
             running => format!("{} Claude started, {running} running", plural(listed.len(), "helper")),
         };
-        buttons.push(pane_button(c, Pane::Helpers, "pane-helpers", "Helpers", &title, face));
+        // It folds and unfolds the strip over the message box, not a pane.
+        let lit = crate::helpers_strip::is_open();
+        let title = format!("{} the helpers above the message box. {title}", if lit { "Hide" } else { "Show" });
+        buttons.push(
+            button("", if lit { "secondary" } else { "ghost" }, false, crate::helpers_strip::toggle)
+                .prop("size", "sm")
+                .prop("label", "Helpers")
+                .prop("title", title)
+                .child(row().prop("gap", "s").prop("align", "center").children(face))
+                .key("pane-helpers"),
+        );
     }
     // What auto mode blocked, while any waits for you: it was only in the Session pane, behind the More menu.
     let blocked = crate::blocked::waiting(c);

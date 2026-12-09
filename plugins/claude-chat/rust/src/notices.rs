@@ -124,7 +124,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
                     let name = name.as_deref().unwrap_or_default();
                     let blocked = session.subagents.get(&call).and_then(|sub| {
                         sub.items.iter().find_map(|item| match item {
-                            Item::Tool(tool) if tool.id == id => Some(crate::blocked::of_subagent(&said, tool, name, session.now)),
+                            Item::Tool(tool) if tool.id == id => Some(crate::blocked::of_subagent(&said, tool, name, session.now).of_helper(&call)),
                             _ => None,
                         })
                     });

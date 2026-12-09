@@ -41,6 +41,8 @@ pub struct Blocked {
     pub at: u64,
     /// The subagent that made the call, as its row in the Subagents names it; None for this chat's own.
     pub subagent: Option<String>,
+    /// The id of the call that started that subagent: how the Helpers strip says which helper needs you.
+    pub helper: Option<String>,
     /// The allow rule Always allow saves: an MCP tool's own name, and for a subagent's Bash command its program and
     /// subcommand (`rule_for`). None for the other tools, whose calls differ each time (a file, an address), so a rule for one
     /// call would rarely match the next.
@@ -55,7 +57,7 @@ pub const LISTED_FOR: u64 = 5 * 60 * 1000;
 
 /// A block the classifier made on `tool` at `at` (ms), said as `notice`.
 pub fn of(notice: &str, tool: &Tool, at: u64) -> Blocked {
-    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: None, dismissed: false, at, subagent: None, rule: tool.name.starts_with("mcp__").then(|| tool.name.clone()), refused: None }
+    Blocked { tool_id: tool.id.clone(), notice: notice.to_owned(), summary: format!("{} {}", tool.name, tool.summary).trim().to_owned(), approval: approval(tool), allowed: None, dismissed: false, at, subagent: None, helper: None, rule: tool.name.starts_with("mcp__").then(|| tool.name.clone()), refused: None }
 }
 
 /// A block the classifier made on `tool`, a call of the subagent `agent` (the description its row shows) at `at` (ms).
@@ -63,6 +65,13 @@ pub fn of_subagent(notice: &str, tool: &Tool, agent: &str, at: u64) -> Blocked {
     let agent = agent.split_whitespace().collect::<Vec<_>>().join(" ");
     let agent = if agent.is_empty() { "Subagent".to_owned() } else { agent.chars().take(AGENT_NAMED).collect() };
     Blocked { approval: approval_in(tool, Some(&agent)), subagent: Some(agent), rule: rule_for(tool), ..of(notice, tool, at) }
+}
+
+impl Blocked {
+    /// This block is a call of the helper that the call `call` started.
+    pub fn of_helper(self, call: &str) -> Self {
+        Blocked { helper: Some(call.to_owned()), ..self }
+    }
 }
 
 /// Programs that run what comes after them: a rule for one would allow anything, so a command that starts with one has none.

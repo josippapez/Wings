@@ -198,6 +198,8 @@ mod usage_view;
 #[cfg(feature = "chat")]
 mod view;
 #[cfg(feature = "chat")]
+mod helpers_strip;
+#[cfg(feature = "chat")]
 mod live_stack;
 #[cfg(feature = "chat")]
 mod pane;

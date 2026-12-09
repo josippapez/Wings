@@ -1,15 +1,16 @@
-//! The Live pane's body: a stack of cards, one per thing Claude is doing (a blocked call, the checklist, the helpers, the
-//! changes). Each card's header is a button that opens that thing's full pane; a blocked call that waits comes first, then
-//! the checklist, then the rest newest first; helpers that are all done and blocked calls already handled go last and fold to
-//! their header. The pane comes in by itself when something starts and goes when nothing runs (`arrive`).
+//! The Live pane's body: a stack of cards, one per thing Claude is doing (a blocked call, the checklist, the changes). Each
+//! card's header is a button that opens that thing's full pane; a blocked call that waits comes first, then the checklist,
+//! then the rest newest first; blocked calls already handled go last and fold to their header. The helpers aren't here: they
+//! have their strip over the message box (`helpers_strip`), and Live is for the quick work. The pane comes in by itself when
+//! something starts and goes when nothing runs (`arrive`).
 //!
-//! Nothing here moves on a timer: a running helper's time is a text with `since` and its mark a `Spinner`, which the app draws
+//! Nothing here moves on a timer: a running call's time is a text with `since` and its mark a `Spinner`, which the app draws
 //! in its layers.
 
 use wings_plugin::{
-    format::{plural, truncate},
+    format::plural,
     session_provider::TaskStatus,
-    ui::{Entry, Node, card, entry, icon, muted, row, stack, text},
+    ui::{Node, card, icon, muted, row, stack, text},
 };
 
 use crate::{
@@ -17,19 +18,15 @@ use crate::{
     edits::relative,
     edits_view,
     pane::{self, Pane},
-    session::Tool,
     view,
 };
 
-/// Lucide's `users`, on the Helpers card.
-const USERS: [&str; 4] = ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"];
-/// The most changed files, helpers and checklist lines a card lists; the card's header opens the rest.
+/// The most changed files and checklist lines a card lists; the card's header opens the rest.
 const FILES_LISTED: usize = 3;
-const HELPERS_LISTED: usize = 4;
 const TODOS_LISTED: usize = 8;
 
 /// The things that can be in the stack.
-pub const THINGS: [Pane; 4] = [Pane::Blocked, Pane::Tasks, Pane::Helpers, Pane::Changes];
+pub const THINGS: [Pane; 3] = [Pane::Blocked, Pane::Tasks, Pane::Changes];
 
 /// The things that have something to show now, in no order.
 pub fn things(c: &Chat) -> Vec<Pane> {
@@ -40,7 +37,6 @@ pub fn things(c: &Chat) -> Vec<Pane> {
         .filter(|pane| match pane {
             Pane::Blocked => crate::blocked::any(c),
             Pane::Tasks => !c.session.conversation.tasks.is_empty(),
-            Pane::Helpers => !pane::helpers(c).is_empty(),
             _ => chat::changes(c).is_some(),
         })
         .collect();
@@ -60,11 +56,10 @@ fn background(c: &Chat) -> usize {
     c.session.tasks.iter().filter(|task| task.ended.is_none() && !task.ambient && !helpers.iter().any(|tool| tool.id == task.call)).count()
 }
 
-/// Whether the card is only its header: the helpers are all done, or no blocked call waits.
+/// Whether the card is only its header: no blocked call waits.
 fn folded(c: &Chat, pane: Pane) -> bool {
     match pane {
         Pane::Blocked => crate::blocked::waiting(c) == 0,
-        Pane::Helpers => !pane::helpers(c).iter().any(|tool| view::subagent_runs(tool, c)),
         _ => false,
     }
 }
@@ -115,11 +110,6 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
             let todos = &c.session.conversation.tasks;
             let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
             ("tasks", "Tasks", &pane::TASKS, format!("{done} of {}", todos.len()), None)
-        }
-        Pane::Helpers => {
-            let listed = pane::helpers(c);
-            let running = listed.iter().filter(|tool| view::subagent_runs(tool, c)).count();
-            ("helpers", "Helpers", &USERS, if running > 0 { format!("{running} running") } else { format!("{} done", listed.len()) }, None)
         }
         _ => {
             let (turn, _) = chat::changes(c).expect("changes has something");
@@ -189,15 +179,6 @@ fn rows_of(c: &Chat, pane: Pane) -> Vec<Node> {
             }
             rows
         }
-        Pane::Helpers => {
-            let listed = pane::helpers_in_order(c);
-            let more = listed.len().saturating_sub(HELPERS_LISTED);
-            let mut rows: Vec<Node> = listed.iter().take(HELPERS_LISTED).map(|tool| helper_line(tool, c)).collect();
-            if more > 0 {
-                rows.push(muted(format!("{} more", plural(more, "helper"))).prop("size", "small"));
-            }
-            rows
-        }
         _ => {
             let Some((turn, _)) = chat::changes(c) else { return Vec::new() };
             let more = turn.files.len().saturating_sub(FILES_LISTED);
@@ -223,48 +204,12 @@ fn rows_of(c: &Chat, pane: Pane) -> Vec<Node> {
     }
 }
 
-/// A helper's row: its state, its name, one line of what it does while it runs or what it found, and its time.
-fn helper_line(tool: &Tool, c: &Chat) -> Node {
-    let running = view::subagent_runs(tool, c);
-    let failed = !running && matches!(tool.output, Some((_, true)));
-    let mark = match (running, failed) {
-        (true, _) => wings_plugin::ui::spinner(),
-        (false, true) => text("✗").prop("tone", "danger"),
-        (false, false) => text("✓").prop("tone", "success"),
-    };
-    let name = if tool.summary.is_empty() { "Subagent" } else { tool.summary.as_str() };
-    let seen = c.session.meter.agents.get(&tool.id);
-    let sub = if running {
-        seen.and_then(|seen| seen.summary.clone().or_else(|| seen.last_tool.clone())).unwrap_or_else(|| "Working".to_owned())
-    } else {
-        // What it found: the first line of its result, unless that is only Claude Code's receipt for a background start.
-        tool.output
-            .as_ref()
-            .map(|(output, _)| output.as_str())
-            .filter(|output| !output.starts_with("Async agent launched"))
-            .and_then(|output| output.lines().map(str::trim).find(|line| !line.is_empty()))
-            .map_or_else(|| "Done".to_owned(), |line| truncate(line, 120))
-    };
-    let sub_node = muted(sub.clone()).prop("size", "small").prop("clamp", true).prop("title", sub).prop("shimmer", running);
-    let background = c.session.tasks.iter().find(|task| !task.call.is_empty() && task.call == tool.id);
-    let session = c.session.subagents.get(&tool.id).filter(|sub| sub.started > 0);
-    let time = match (running, session) {
-        (true, Some(sub)) => Some(muted("").prop("since", background.filter(|task| task.started > 0).map_or(sub.started, |task| task.started))),
-        (false, Some(sub)) if sub.last.saturating_sub(sub.started) >= 1000 => Some(muted(view::took(sub.last - sub.started))),
-        _ => None,
-    }
-    .map(|time| time.prop("size", "small"));
-    // A list row, as the Helpers view draws it, so a click can open its conversation in the sidebar.
-    let line = entry(Entry { lead: Some(mark), title: text(name).prop("size", "small").prop("clamp", true).prop("title", name), detail: Some(sub_node), trailing: time }).key(format!("live-helper-{}", tool.id));
-    view::opens_in_sidebar(line, c, &tool.id)
-}
-
-/// How many helpers run and blocked calls wait: what Live shows that is going on, besides Claude's own turn.
+/// How many blocked calls wait and background tasks run: what Live shows that is going on, besides Claude's own turn.
 pub fn busy(c: &Chat) -> usize {
-    pane::helpers(c).iter().filter(|tool| view::subagent_runs(tool, c)).count() + crate::blocked::waiting(c) + background(c)
+    crate::blocked::waiting(c) + background(c)
 }
 
-/// Whether anything Live shows runs now: Claude's turn, a helper, a blocked call that waits.
+/// Whether anything Live shows runs now: Claude's turn, a background task, a blocked call that waits.
 pub fn running(c: &Chat) -> bool {
     c.session.working || busy(c) > 0
 }
@@ -287,7 +232,7 @@ pub fn arrive(c: &mut Chat, before: &[Pane], ran: usize) {
     }
     let waiting = busy(c);
     let started = waiting > ran;
-    let trigger = started || fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Helpers | Pane::Blocked | Pane::Tab(_)));
+    let trigger = started || fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Blocked | Pane::Tab(_)));
     if c.live_came && c.pane != Some(Pane::Live) {
         c.live_came = false;
     }

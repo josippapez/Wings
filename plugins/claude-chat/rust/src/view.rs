@@ -627,8 +627,7 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
             Some(n) => row()
                 .prop("gap", "s")
                 .prop("align", "center")
-                .child(text(format!("Waiting on {}", plural(n, "subagent"))).prop("tone", "muted").prop("shimmer", true).prop("since", c.doing.1))
-                .child(button("Stop", "outline", false, chat::stop).prop("size", "sm")),
+                .child(text(format!("Waiting on {}", plural(n, "subagent"))).prop("tone", "muted").prop("shimmer", true).prop("since", c.doing.1)),
             None => {
                 // A mod may draw the line, or reword it.
                 let (drawn, said) = crate::mods_view::spinner(c);
@@ -647,18 +646,8 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
                 row().prop("gap", "s").prop("align", "center").child(line).maybe(tokens).maybe(crate::actions_view::status_button(c))
             }
         };
-        // While subagents of the turn run, how many, over the status line.
-        let (started, running) = c.session.turn_subagents();
-        // Waiting on subagents already says how many, and the line has its Stop beside it.
-        nodes.push(match running {
-            0 => status.key("working"),
-            _ if c.session.waiting_on_subagents().is_some() => status.key("working"),
-            _ => stack()
-                .prop("gap", "xs")
-                .child(muted(format!("{} · {running} working", plural(started, "subagent"))).prop("size", "small"))
-                .child(status)
-                .key("working"),
-        });
+        // The helpers are listed in the strip over the message box, which also has the Stop that sat beside the wait.
+        nodes.push(status.key("working"));
     }
     match &c.state {
         State::Failed(why) => nodes.push(crate::signin::failed_line(why, c).key("ended")),
@@ -1919,6 +1908,7 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::mods_view::under_prompt(c)),
     )
 }
+            .maybe(crate::helpers_strip::strip(c))
 
 /// Whether the usage capsule is drawn under the session panel's card (the panel is open in the chat); else it sits under the
 /// message box: the panel is collapsed to its rail or put away.

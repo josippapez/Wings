@@ -1775,10 +1775,10 @@ mod panes {
         with_todos();
         with_helper();
         click("Changes");
-        click("Helpers");
-        assert_eq!(chat::with(|c| c.pane), Some(Pane::Helpers));
+        click("Tasks");
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Tasks));
         assert_eq!(variant("Changes"), "ghost");
-        assert_eq!(variant("Helpers"), "secondary");
+        assert_eq!(variant("Tasks"), "secondary");
     }
 
     #[test]
@@ -1990,15 +1990,25 @@ mod panes {
         let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
         assert!(face.contains("2 running"), "the button says how many run: {face}");
         assert!(face.contains("working"), "with a working dot: {face}");
+        // The pill folds and unfolds the strip over the message box, not a pane.
+        let tip = |label: &str| {
+            let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+            find(&tree[0], label).expect("the pill")["props"]["title"].as_str().unwrap_or_default().to_owned()
+        };
+        assert_eq!(tip("Helpers"), "Show the helpers above the message box. 4 helpers Claude started, 2 running");
+        assert!(!chat::with(|c| page_text(c)).contains("Second running"), "folded: the rows aren't drawn");
         click("Helpers");
+        assert_eq!(chat::with(|c| c.pane), None, "no pane opens");
+        assert_eq!(variant("Helpers"), "secondary", "lit while the strip is open");
+        assert_eq!(tip("Helpers"), "Hide the helpers above the message box. 4 helpers Claude started, 2 running");
         let page = chat::with(|c| page_text(c));
         let at = |name: &str| page.find(name).unwrap_or_else(|| panic!("{name} is listed: {page}"));
-        assert!(at("Second running") < at("First running"), "the newest running first");
-        assert!(at("First running") < at("Newest done"), "running before done");
-        assert!(at("Newest done") < at("Oldest done"), "then the newest done");
-        assert!(page.contains("2 running · 2 done"), "{page}");
+        assert!(at("Working · 2") < at("First running") && at("First running") < at("Finished · 2"), "{page}");
+        assert!(at("Newest done") < at("Oldest done"), "the newest finished first");
         // A row each: no result (a background helper's is only Claude Code's receipt) and no button per helper.
         assert!(!page.contains("Async agent launched") && !page.contains("Open its chat"), "{page}");
+        click("Helpers");
+        assert!(!chat::with(|c| page_text(c)).contains("Second running"), "a second click folds it");
     }
 
     #[test]
@@ -2025,6 +2035,7 @@ mod panes {
                 dismissed: false,
                 at: 1,
                 subagent: None,
+                helper: None,
                 rule: None,
                 refused: None,
             })
@@ -2245,10 +2256,12 @@ mod panes {
         }
 
         #[test]
-        fn it_comes_in_on_the_first_helper() {
+        fn a_helper_does_not_bring_it_in_it_has_its_own_strip() {
             fresh(Some(false));
             heard(started("a1", "Survey the cart"));
-            assert_eq!(pane_now(), Some(Pane::Live));
+            assert_eq!(pane_now(), None);
+            assert_eq!(chat::with(|c| crate::live_stack::count(c)), 0, "Live holds no helper");
+            assert!(live_button().is_none(), "and has nothing to show for one");
         }
 
         #[test]
@@ -2308,17 +2321,17 @@ mod panes {
         }
 
         #[test]
-        fn it_comes_in_again_when_a_helper_starts_in_a_later_turn() {
+        fn it_comes_in_again_when_a_call_is_blocked_in_a_later_turn() {
             fresh(Some(false));
             turn_starts();
-            heard(started("a1", "Survey the cart"));
+            blocked("b1");
             assert_eq!(pane_now(), Some(Pane::Live));
-            heard(finished("a1"));
+            chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
             turn_ends();
             assert_eq!(pane_now(), None, "it went when the turn ended");
             turn_starts();
-            heard(started("a2", "Check the totals"));
-            assert_eq!(pane_now(), Some(Pane::Live), "a second turn's helper brings it in again");
+            blocked("b2");
+            assert_eq!(pane_now(), Some(Pane::Live), "a second turn's block brings it in again");
         }
 
         #[test]
@@ -2344,7 +2357,7 @@ mod panes {
         }
 
         #[test]
-        fn a_helper_row_in_the_live_pane_opens_its_conversation_in_the_sidebar() {
+        fn a_helper_row_in_the_strip_opens_its_conversation_in_the_sidebar() {
             use std::{cell::RefCell, rc::Rc};
             fresh(Some(false));
             let calls = Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
@@ -2357,7 +2370,8 @@ mod panes {
             turn_starts();
             heard(started("a1", "Survey the cart"));
             heard(json!({ "type": "system", "subtype": "task_started", "task_id": "a1b2c3d4e5f60718a", "tool_use_id": "a1", "description": "Survey the cart", "task_type": "local_agent" }));
-            assert_eq!(pane_now(), Some(Pane::Live));
+            assert_eq!(pane_now(), None, "Live doesn't hold it");
+            click("Helpers");
             let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
             let row = row_with(&tree[0], "Survey the cart").expect("the helper's row");
             assert_eq!(row["props"]["title"], "Its conversation, in the sidebar");
@@ -2368,14 +2382,14 @@ mod panes {
         }
 
         #[test]
-        fn a_running_helper_keeps_it_open_after_the_turn_ends() {
+        fn a_running_helper_does_not_keep_it_open_after_the_turn_ends() {
             fresh(Some(false));
             turn_starts();
+            heard(plan(&[("Find it", "in_progress")]));
             heard(started("a1", "Survey the cart"));
+            assert_eq!(pane_now(), Some(Pane::Live));
             turn_ends();
-            assert_eq!(pane_now(), Some(Pane::Live), "the helper still runs");
-            heard(finished("a1"));
-            assert_eq!(pane_now(), None);
+            assert_eq!(pane_now(), None, "the helper still runs, but it is in the strip, not in Live");
         }
 
         #[test]
@@ -2411,7 +2425,7 @@ mod panes {
             turn_ends();
             assert_eq!(pane_now(), None);
             turn_starts();
-            heard(started("a2", "Check the totals"));
+            blocked("b2");
             assert_eq!(pane_now(), Some(Pane::Live), "the next turn brings it back");
         }
 
@@ -2451,12 +2465,13 @@ mod panes {
             fresh(Some(false));
             heard(plan(&[("Find it", "pending")]));
             assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 thing");
+            // A helper that runs is not counted: it is in the strip.
             heard(started("a1", "Survey the cart"));
-            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 running");
+            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 thing");
             blocked("b1");
-            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 running · 1 needs you");
+            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "2 things · 1 needs you");
             let page = chat::with(|c| page_text(c));
-            assert!(page.contains("Live") && page.contains("1 running · 1 needs you"), "{page}");
+            assert!(page.contains("Live") && page.contains("2 things · 1 needs you"), "{page}");
         }
 
         #[test]
@@ -2467,43 +2482,41 @@ mod panes {
             // An edit's result, as `chat::hear` takes it: a changed file is the newest thing.
             heard(json!({ "type": "user", "tool_use_result": { "filePath": "/shop/src/a.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+x"] }] }, "message": { "content": [] } }));
             chat::with(|c| c.cwd = "/shop".into());
-            assert_eq!(stack(), [Pane::Tasks, Pane::Changes, Pane::Helpers], "tasks, then the changes that came last, then the helper that came first");
+            assert_eq!(stack(), [Pane::Tasks, Pane::Changes], "tasks, then the changes; the helper is in its strip");
             blocked("b1");
-            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks, Pane::Changes, Pane::Helpers]);
+            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks, Pane::Changes]);
         }
 
         #[test]
-        fn done_helpers_and_handled_blocks_go_last_and_fold_to_their_header() {
+        fn handled_blocks_go_last_and_fold_to_their_header() {
             fresh(Some(false));
             heard(started("a1", "Survey the cart"));
             blocked("b1");
             heard(plan(&[("Find it", "pending")]));
-            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks, Pane::Helpers]);
+            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks]);
             let page = chat::with(|c| page_text(c));
-            assert!(page.contains("rm -rf node_modules/.vite") && page.contains("Allow and retry") && page.contains("Survey the cart"), "{page}");
+            assert!(page.contains("rm -rf node_modules/.vite") && page.contains("Allow and retry"), "{page}");
             chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
             heard(finished("a1"));
             // Nothing runs now, so the pane went by itself: open it again to look at the folded cards.
             pane::show(Pane::Live);
-            assert_eq!(stack(), [Pane::Tasks, Pane::Blocked, Pane::Helpers], "handled and done go below, tasks stay second, the newest of them first");
+            assert_eq!(stack(), [Pane::Tasks, Pane::Blocked], "handled ones go below, tasks stay second");
             let page = chat::with(|c| page_text(c));
-            assert!(!page.contains("Allow and retry") && !page.contains("Survey the cart") && !page.contains("Found it in cart.ts"), "folded to their headers: {page}");
-            assert!(page.contains("Blocked by auto mode") && page.contains("allowed") && page.contains("1 done"), "{page}");
+            assert!(!page.contains("Allow and retry") && !page.contains("Found it in cart.ts"), "folded to their headers: {page}");
+            assert!(page.contains("Blocked by auto mode") && page.contains("allowed"), "{page}");
         }
 
         #[test]
         fn a_card_header_opens_its_full_view_and_the_back_button_returns_to_the_stack() {
             fresh(Some(false));
+            turn_starts();
             heard(plan(&[("Find it", "completed"), ("Fix it", "pending")]));
-            heard(started("a1", "Survey the cart"));
             assert!(chat::with(|c| page_text(c)).contains("1 of 2"));
             click("Show tasks");
             assert_eq!(pane_now(), Some(Pane::Tasks));
             assert!(has("Back to live"), "the full view has a way back");
             click("Back to live");
             assert_eq!(pane_now(), Some(Pane::Live));
-            click("Show helpers");
-            assert_eq!(pane_now(), Some(Pane::Helpers));
             // The strip's buttons still open one full view each.
             click("Tasks");
             assert_eq!(pane_now(), Some(Pane::Tasks));

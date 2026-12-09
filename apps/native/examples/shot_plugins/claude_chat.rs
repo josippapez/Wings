@@ -1393,6 +1393,24 @@ esac"##,
         json!({ "type": "system", "subtype": "permission_denied", "tool_name": "mcp__wings__open_pane", "tool_use_id": "bm1", "decision_reason_type": "classifier", "decision_reason": "Unrequested Process" }),
     ];
     let refused = opened(refused_lines);
+    // The Helpers strip over the message box: one helper waits on a blocked command, two work, one is done and one failed.
+    let helpers_lines = opened(vec![
+        init.clone(),
+        user("Why does the checkout test fail on CI?"),
+        turn_start.clone(),
+        text("I'll look at this from five sides at once."),
+        tool("hs1", "Agent", json!({ "description": "Run the plugin tests", "subagent_type": "general-purpose", "prompt": "Run them." })),
+        within("hs1", haiku(json!([{ "type": "tool_use", "id": "hc1", "name": "Bash", "input": { "command": "pnpm test" } }]))),
+        within("hs1", output("hc1", "Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Unrequested Process]. If you have other tasks that don't depend on this action, continue working on those.", true)),
+        tool("hs2", "Agent", json!({ "description": "Find where the session file is written", "subagent_type": "Explore", "prompt": "Search." })),
+        within("hs2", haiku(json!([{ "type": "tool_use", "id": "hc2", "name": "Read", "input": { "file_path": "/work/shop/src/subagents.rs" } }]))),
+        tool("hs3", "Agent", json!({ "description": "Check the rounding in the cart", "subagent_type": "Explore", "prompt": "Search." })),
+        within("hs3", haiku(json!([{ "type": "tool_use", "id": "hc3", "name": "Grep", "input": { "pattern": "Math.round", "path": "src" } }]))),
+        tool("hs4", "Agent", json!({ "description": "List the discount tests", "subagent_type": "Explore", "prompt": "List." })),
+        output("hs4", "Found 4 tests in 2 files\n\nsrc/discount.test.ts has three.", false),
+        tool("hs5", "Agent", json!({ "description": "Audit the discount code", "subagent_type": "general-purpose", "prompt": "Audit." })),
+        output("hs5", "Could not read the folder: permission denied", true),
+    ]);
     // Two replies of a session read back, with the times its transcript has.
     let timed = opened(vec![
         init.clone(),
@@ -1676,6 +1694,9 @@ esac"##,
             tool("w1", "Task", json!({ "description": "Check the rounding in the cart", "subagent_type": "Explore", "prompt": "Does the cart round?" })),
             json!({ "type": "system", "subtype": "task_progress", "task_id": "w1a", "tool_use_id": "w1", "description": "Check the rounding", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading how the cart rounds a discount", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }),
         ]), None, None, "Reading how the cart rounds a discount"),
+        // The helpers strip over the message box, folded, and open by the header's helpers pill: Needs you, Working and Finished.
+        ("helpers-strip", helpers_lines.clone(), None, None, "2 working"),
+        ("helpers-strip-open", helpers_lines, None, Some("press:Helpers"), "Needs you"),
         // The Changes pane counts and shows only what Claude changed in this session's folder, not the note it wrote elsewhere.
         ("session-changes", edited_elsewhere, None, Some("press:Changes"), "changed"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),

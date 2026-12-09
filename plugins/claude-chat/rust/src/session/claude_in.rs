@@ -113,7 +113,7 @@ impl Session {
                     Item::Tool(tool) if tool.id == refusal.tool_id => Some(tool),
                     _ => None,
                 })?;
-                Some(crate::blocked::of_subagent(&format!("Auto mode blocked {}: {}", refusal.tool, refusal.reason), tool, name.unwrap_or_default(), self.now))
+                Some(crate::blocked::of_subagent(&format!("Auto mode blocked {}: {}", refusal.tool, refusal.reason), tool, name.unwrap_or_default(), self.now).of_helper(parent))
             })
             .collect();
         for blocked in found {
