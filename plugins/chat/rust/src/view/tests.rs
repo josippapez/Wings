@@ -2005,7 +2005,10 @@ mod panes {
         let page = chat::with(|c| page_text(c));
         let at = |name: &str| page.find(name).unwrap_or_else(|| panic!("{name} is listed: {page}"));
         assert!(at("Working · 2") < at("First running") && at("First running") < at("Finished · 2"), "{page}");
-        assert!(at("Newest done") < at("Oldest done"), "the newest finished first");
+        assert!(!page.contains("Newest done"), "the finished ones are one line until it is unfolded: {page}");
+        click("List the finished helpers");
+        let page = chat::with(|c| page_text(c));
+        assert!(page.contains("Newest done") && page.find("Newest done") < page.find("Oldest done"), "the newest finished first: {page}");
         // A row each: no result (a background helper's is only Claude Code's receipt) and no button per helper.
         assert!(!page.contains("Async agent launched") && !page.contains("Open its chat"), "{page}");
         click("Helpers");
@@ -2349,9 +2352,9 @@ mod panes {
             assert!(live_button().is_some(), "what it held is still there behind the button");
         }
 
-        /// The first `ListRow` under `node` whose drawing mentions `words`.
+        /// The first `ListButton` under `node` whose drawing mentions `words`.
         fn row_with<'a>(node: &'a Value, words: &str) -> Option<&'a Value> {
-            if node["type"] == "ListRow" && node.to_string().contains(words) {
+            if node["type"] == "ListButton" && node.to_string().contains(words) {
                 return Some(node);
             }
             node["children"].as_array()?.iter().find_map(|child| row_with(child, words))

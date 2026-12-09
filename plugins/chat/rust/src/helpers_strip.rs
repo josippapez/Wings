@@ -1,7 +1,9 @@
 //! The Helpers strip, pinned above the message box: the helpers (Task and Agent calls) of the turn under way, and any still
 //! running from an earlier one. Folded it is one line, "Helpers · 2 working · 1 needs you"; open it lists them under "Needs
-//! you", "Working" and "Finished", each a row of a mark, the helper's name, what it does now (or what it found) and its time.
-//! A click on a row opens the helper's conversation in the sidebar, as the Open on its call does.
+//! you" and "Working", each a one-line row of a mark, the helper's name, what it does now (or what it found) and its time.
+//! The finished ones are one line, "Finished · 10 · 1 failed", that a click unfolds into their rows. When nothing works or
+//! needs you any more the strip folds again by itself. A click on a row opens the helper's conversation in the sidebar, as
+//! the Open on its call does.
 //!
 //! Nothing here moves on a timer: a working helper's mark is a `Spinner` and its time a text with `since`, which the app
 //! draws in its layers (`.claude/rules/moving-parts.md`). A finished helper's time is how long it took, fixed.
@@ -15,7 +17,7 @@ use std::cell::Cell;
 
 use wings_plugin::{
     format::truncate,
-    ui::{Entry, Node, button, card, entry, icon, icons, muted, row, scroll_within, spinner, stack, text},
+    ui::{Node, button, card, icon, icons, muted, row, scroll_within, spinner, stack, text},
 };
 
 use crate::{
@@ -26,8 +28,8 @@ use crate::{
 
 /// Lucide's `users`, on the strip's header when nothing works.
 const USERS: [&str; 4] = ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"];
-/// How tall the open list is at most, in points: about six rows. Past it the list scrolls inside.
-const LIST_HEIGHT: u32 = 280;
+/// How tall the open list is at most, in points: about four rows. Past it the list scrolls inside.
+const LIST_HEIGHT: u32 = 120;
 /// The most helpers of earlier turns an opened strip lists when this turn has none.
 const HELPERS_LISTED: usize = 10;
 /// The most of a result's first line a row shows.
@@ -36,6 +38,10 @@ const RESULT_KEPT: usize = 120;
 thread_local! {
     /// Whether the strip is open. It starts folded: the header already says what needs you.
     static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether the finished helpers are listed, or only the one line that counts them.
+    static FINISHED_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Whether a helper worked or needed you when the strip was last drawn, to fold it when that stops.
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether the strip is open.
@@ -46,6 +52,22 @@ pub fn is_open() -> bool {
 /// The header's helpers pill: fold or unfold the strip.
 pub fn toggle() {
     OPEN.set(!OPEN.get());
+}
+
+/// Unfold or fold the finished helpers' rows.
+fn toggle_finished() {
+    FINISHED_OPEN.set(!FINISHED_OPEN.get());
+}
+
+/// Fold the strip, and the finished helpers in it, when the last helper that worked or needed you has stopped. Opened again
+/// afterwards, by a click or the header's pill, it stays open.
+pub fn settle(c: &Chat) {
+    let active = turn_lines(c).iter().any(|line| matches!(line.phase, Phase::Working | Phase::Needs));
+    if ACTIVE.get() && !active {
+        OPEN.set(false);
+        FINISHED_OPEN.set(false);
+    }
+    ACTIVE.set(active);
 }
 
 /// Where a helper stands, in the order the groups are listed.
@@ -85,13 +107,19 @@ pub enum Need {
 
 /// The helpers the strip lists: those the turn under way started, and any that still run from before it.
 pub fn lines(c: &Chat) -> Vec<Line> {
-    let turn = c.session.turn_helper_ids();
-    let lines: Vec<Line> = c.session.helper_calls().filter(|tool| view::subagent_runs(tool, c) || turn.contains(&tool.id.as_str()) || need_of(tool, c).is_some()).map(|tool| line_of(tool, c)).collect();
+    settle(c);
+    let lines = turn_lines(c);
     // The header's pill counts every helper of the session: opened by it with none in this turn, the strip lists the newest.
     if lines.is_empty() && OPEN.get() {
         return c.session.helper_calls().rev().take(HELPERS_LISTED).map(|tool| line_of(tool, c)).collect::<Vec<_>>().into_iter().rev().collect();
     }
     lines
+}
+
+/// The helpers of the turn under way and those still running, whether the strip is open or not.
+fn turn_lines(c: &Chat) -> Vec<Line> {
+    let turn = c.session.turn_helper_ids();
+    c.session.helper_calls().filter(|tool| view::subagent_runs(tool, c) || turn.contains(&tool.id.as_str()) || need_of(tool, c).is_some()).map(|tool| line_of(tool, c)).collect()
 }
 
 fn line_of(tool: &Tool, c: &Chat) -> Line {
@@ -250,24 +278,42 @@ fn needs_group(lines: &[Line], c: &Chat) -> Option<Node> {
     Some(stack().prop("gap", "xs").children(body).key("helpers-needs"))
 }
 
-/// The open list: a group for each phase that has helpers, a small muted label over its rows. None when it has no rows.
+/// The open list: the working helpers under a small muted label, then the finished ones as one line that unfolds into their
+/// rows. None when it has no rows.
 fn groups(lines: &[Line], c: &Chat) -> Option<Node> {
     let mut body: Vec<Node> = Vec::new();
-    for (label, phases) in [("Working", &[Phase::Working][..]), ("Finished", &[Phase::Done, Phase::Failed])] {
-        let mut mine: Vec<&Line> = lines.iter().filter(|line| phases.contains(&line.phase)).collect();
-        if mine.is_empty() {
-            continue;
+    let working: Vec<&Line> = lines.iter().filter(|line| line.phase == Phase::Working).collect();
+    if !working.is_empty() {
+        body.push(view::inset(muted(format!("Working · {}", working.len())).prop("size", "small")).key("helpers-group-Working"));
+        body.extend(working.into_iter().map(|line| row_of(line, c)));
+    }
+    // The helper that ended last first: that is the one you look for.
+    let finished: Vec<&Line> = lines.iter().rev().filter(|line| matches!(line.phase, Phase::Done | Phase::Failed)).collect();
+    if !finished.is_empty() {
+        let open = FINISHED_OPEN.get();
+        body.push(finished_line(&finished, open));
+        if open {
+            body.extend(finished.into_iter().map(|line| row_of(line, c)));
         }
-        // The helper that ended last first: that is the one you look for.
-        if label == "Finished" {
-            mine.reverse();
-        }
-        body.push(view::inset(muted(format!("{label} · {}", mine.len())).prop("size", "small")).key(format!("helpers-group-{label}")));
-        body.extend(mine.into_iter().map(|line| row_of(line, c)));
     }
     (!body.is_empty()).then(|| scroll_within(LIST_HEIGHT, [stack().prop("gap", "xs").children(body)]).key("helpers-list"))
 }
 
+/// "Finished · 10 · 1 failed", a button that unfolds the finished helpers' rows.
+fn finished_line(finished: &[&Line], open: bool) -> Node {
+    let failed = finished.iter().filter(|line| line.phase == Phase::Failed).count();
+    let mut said = format!("Finished · {}", finished.len());
+    if failed > 0 {
+        said.push_str(&format!(" · {failed} failed"));
+    }
+    // `aria-expanded` has the app draw the twisty.
+    wings_plugin::ui::list_button([muted(said).prop("size", "small")], toggle_finished)
+        .prop("aria-expanded", open)
+        .prop("label", if open { "Fold the finished helpers" } else { "List the finished helpers" })
+        .key("helpers-group-Finished")
+}
+
+/// One helper on one line: its mark, its name, what it does or found (nothing for a bare "Done") and its time at the end.
 fn row_of(line: &Line, c: &Chat) -> Node {
     let mark = match line.phase {
         Phase::Working => spinner(),
@@ -275,16 +321,29 @@ fn row_of(line: &Line, c: &Chat) -> Node {
         Phase::Done => icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"),
         Phase::Failed => icon(24, 2.0, &icons::CLOSE).prop("size", 13).prop("tone", "danger"),
     };
-    let doing = muted(line.doing.clone()).prop("size", "small").prop("clamp", true).prop("title", line.doing.clone()).prop("shimmer", line.phase == Phase::Working);
+    let title = text(line.title.as_str()).prop("weight", "strong").prop("size", "small").prop("truncate", true).prop("title", line.title.as_str());
+    let said = line.doing.trim();
+    let doing = (!said.is_empty() && !(line.phase == Phase::Done && said == "Done")).then(|| muted(said).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", said).prop("shimmer", line.phase == Phase::Working));
     let age = match (line.since, line.took) {
         (Some(since), _) => Some(muted("").prop("since", since)),
         (None, Some(ms)) => Some(muted(view::took(ms))),
         (None, None) => None,
     }
     .map(|age| age.prop("size", "small"));
-    let title = text(line.title.as_str()).prop("weight", "strong").prop("size", "small").prop("clamp", true).prop("title", line.title.as_str());
-    let row = entry(Entry { lead: Some(mark), title, detail: Some(doing), trailing: age }).key(format!("helper-{}", line.id));
-    view::opens_in_sidebar(row, c, &line.id)
+    let mut content = row().prop("gap", "m").prop("align", "center").child(view::lead(mark)).child(title);
+    content = match doing {
+        Some(doing) => content.child(doing),
+        // Nothing to say: a spacer keeps the time at the end.
+        None => content.child(stack().prop("grow", true)),
+    };
+    content = content.maybe(age);
+    let key = format!("helper-{}", line.id);
+    let id = line.id.clone();
+    if crate::subagent_relay::can_open(c, &line.id) {
+        wings_plugin::ui::list_button([content], move || crate::tasks_view::open_subagent(&id)).prop("title", "Its conversation, in the sidebar").key(key)
+    } else {
+        view::inset(content).key(key)
+    }
 }
 
 /// Each listed helper's name and phase.
@@ -429,6 +488,55 @@ mod tests {
             OPEN.set(false);
             said
         })
+    }
+
+    /// `n` finished helpers ("Helper 0" ... ), the second one failed, and one working helper if `working`.
+    fn finished_session(n: usize, working: bool) -> Session {
+        let mut session = Session::default();
+        hear(&mut session, json!({ "type": "user", "message": { "role": "user", "content": "Survey it" } }));
+        for i in 0..n {
+            let id = format!("f{i}");
+            call(&mut session, &id, &format!("Helper {i}"));
+            match i {
+                1 => result(&mut session, &id, "Could not read the folder", true),
+                2 => result(&mut session, &id, "Found 4 tests in 2 files", false),
+                _ => result(&mut session, &id, "", false),
+            }
+        }
+        if working {
+            call(&mut session, "w1", "Still going");
+        }
+        session
+    }
+
+    #[test]
+    fn the_finished_helpers_are_one_line_that_counts_them_until_it_is_unfolded() {
+        let folded = strip_text(finished_session(10, true), true);
+        assert!(folded.contains("Finished · 10 · 1 failed") && folded.contains("Still going"), "{folded}");
+        assert!(!folded.contains("Helper 3") && !folded.contains("Found 4 tests"), "{folded}");
+        // The line unfolds them: each one line, a bare "Done" left unsaid, a result after its title.
+        FINISHED_OPEN.set(true);
+        let unfolded = strip_text(finished_session(10, true), true);
+        FINISHED_OPEN.set(false);
+        assert!(unfolded.contains("Helper 3") && unfolded.contains("Found 4 tests in 2 files") && unfolded.contains("Could not read the folder"), "{unfolded}");
+        assert!(!unfolded.contains("\"Done\""), "a bare Done is not shown: {unfolded}");
+        assert!(!unfolded.contains("ListRow"), "a row is one line, with no detail under its title: {unfolded}");
+    }
+
+    #[test]
+    fn the_strip_folds_by_itself_when_nothing_works_or_needs_you_and_opens_again_by_a_click() {
+        chat::with(|c| {
+            c.session = finished_session(3, true);
+            OPEN.set(true);
+            assert!(strip(c).is_some() && is_open(), "a helper works: it stays open");
+            // The last helper ends.
+            result(&mut c.session, "w1", "ok", false);
+            assert!(strip(c).is_some());
+            assert!(!is_open(), "nothing works: folded");
+            toggle();
+            assert!(strip(c).is_some() && is_open(), "opened again, it stays open");
+            OPEN.set(false);
+        });
     }
 
     /// The block was in the Live stack and the strip both: now only in the strip, whose row has the Live card's buttons, also while

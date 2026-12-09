@@ -336,6 +336,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
             running => format!("{} {agent} started, {running} running", plural(listed.len(), "helper")),
         };
         // It folds and unfolds the strip over the message box, not a pane.
+        crate::helpers_strip::settle(c);
         let lit = crate::helpers_strip::is_open();
         let title = format!("{} the helpers above the message box. {title}", if lit { "Hide" } else { "Show" });
         buttons.push(

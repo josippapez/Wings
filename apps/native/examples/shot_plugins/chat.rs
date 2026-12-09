@@ -124,7 +124,7 @@ pub(super) fn chat(out: PathBuf) {
         bin.join("cat"),
         r##"case "$1" in /home/me/.claude/CLAUDE.md) printf '# How I work\n\n- Keep answers short, and say what you changed.\n- Run the tests before saying a change is done.\n- Ask before adding a dependency.\n';; *) exec /bin/cat "$@";; esac"##,
     );
-    std::fs::write(root.join("available.json"), include_str!("../../../../plugins/chat/rust/tests/available.json")).unwrap();
+    std::fs::write(root.join("available.json"), include_str!("../../../../plugins/claude-code/parse/tests/available.json")).unwrap();
     script(
         bin.join("claude"),
         r##"case "$1" in --version) if [ -f "$CHAT_FIXTURE.upgraded" ]; then echo '2.1.331 (Claude Code)'; else echo '2.1.329 (Claude Code)'; fi; exit 0;; upgrade) touch "$CHAT_FIXTURE.upgraded"; echo 'Successfully updated to 2.1.331'; exit 0;; esac
@@ -575,7 +575,7 @@ esac"##,
         .as_array_mut()
         .unwrap()
         .extend(["toolbox:lint", "toolbox:format", "release-notes:write"].map(|name| json!({ "name": name, "description": "", "argumentHint": "" })));
-    let installed: Vec<serde_json::Value> = include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let installed: Vec<serde_json::Value> = include_str!("../../../../plugins/claude-code/parse/tests/plugins.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let plugins = opened([init.clone(), skilled].into_iter().chain(installed).collect());
     // Two commands Claude started in the background, still running, as Claude Code lists them. The fake has already
     // answered the read of the second one's output, which a click on its row in the side panel shows.
@@ -882,7 +882,7 @@ esac"##,
     let long_draft = format!("type:{}", (1..=30).map(|n| format!("draft line {n} of a long message")).collect::<Vec<_>>().join("\n"));
     // /mcp with a server that wants a sign-in in a browser, next to the one that failed and the one that is connected.
     let mut signed_out: Vec<serde_json::Value> = vec![init.clone()];
-    signed_out.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    signed_out.extend(include_str!("../../../../plugins/claude-code/parse/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             line["response"]["response"]["mcpServers"].as_array_mut().unwrap().push(json!({ "name": "issues", "status": "needs-auth", "scope": "user", "transport": "http" }));
@@ -892,7 +892,7 @@ esac"##,
     let signed_out = opened(signed_out);
     // /mcp with ten more claude.ai connectors that need a sign-in, which fold with the fixture's Calendar under one line.
     let mut mcp_crowded: Vec<serde_json::Value> = vec![init.clone()];
-    mcp_crowded.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    mcp_crowded.extend(include_str!("../../../../plugins/claude-code/parse/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             let servers = line["response"]["response"]["mcpServers"].as_array_mut().unwrap();
@@ -905,7 +905,7 @@ esac"##,
     let mcp_crowded = opened(mcp_crowded);
     // /mcp with a project server of 45 tools: its list shows 40, then "Show 5 more" for the rest.
     let mut many_tools: Vec<serde_json::Value> = vec![init.clone()];
-    many_tools.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    many_tools.extend(include_str!("../../../../plugins/claude-code/parse/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             for server in line["response"]["response"]["mcpServers"].as_array_mut().unwrap() {
@@ -1412,6 +1412,21 @@ esac"##,
         output("hs5", "Could not read the folder: permission denied", true),
     ];
     let helpers_lines = opened(helpers_base.clone());
+    // Ten helpers that all ended and none works: the strip is one line, and the Helpers pill opens it onto "Finished · 10".
+    let helpers_finished = opened({
+        let mut lines = vec![init.clone(), user("Survey every module of the cart."), turn_start.clone(), text("Ten helpers went through the modules.")];
+        for i in 0..10 {
+            let id = format!("hf{i}");
+            let title = ["Survey the cart module", "Survey the checkout module", "Survey the discount module", "Survey the tax module", "Survey the shipping module", "Survey the stock module", "Survey the refund module", "Survey the coupon module", "Survey the invoice module", "Survey the session module"][i];
+            lines.push(tool(&id, "Agent", json!({ "description": title, "subagent_type": "Explore", "prompt": "Survey." })));
+            match i {
+                3 => lines.push(output(&id, "Could not read the folder: permission denied", true)),
+                5 | 7 => lines.push(output(&id, "Found 4 tests in 2 files\n\nsrc/stock.test.ts has three.", false)),
+                _ => lines.push(output(&id, "Done", false)),
+            }
+        }
+        lines
+    });
     // The same, with a permission card for a call inside a helper: it is that helper's Needs you, with the card's buttons.
     let helpers_ask = opened({
         let mut lines = helpers_base;
@@ -1704,7 +1719,11 @@ esac"##,
         ]), None, Some("press:Helpers"), "Reading how the cart rounds a discount"),
         // The helpers strip over the message box, folded, and open by the header's helpers pill: Needs you, Working and Finished.
         ("helpers-strip", helpers_lines.clone(), None, None, "2 working"),
-        ("helpers-strip-open", helpers_lines, None, Some("press:Helpers"), "Needs you"),
+        ("helpers-strip-open", helpers_lines.clone(), None, Some("press:Helpers"), "Needs you"),
+        ("helpers-strip-finished-open", helpers_lines, None, Some("press:Helpers;row:Finished · "), "Finished · 2 · 1 failed"),
+        ("helpers-finished", helpers_finished.clone(), None, None, "9 finished · 1 failed"),
+        ("helpers-finished-open", helpers_finished.clone(), None, Some("press:Helpers"), "Finished · 10 · 1 failed"),
+        ("helpers-finished-unfolded", helpers_finished, None, Some("press:Helpers;row:Finished · "), "Survey the cart module"),
         ("helpers-ask", helpers_ask, None, None, "make deploy-preview"),
         // The Changes pane counts and shows only what Claude changed in this session's folder, not the note it wrote elsewhere.
         ("session-changes", edited_elsewhere, None, Some("press:Changes"), "changed"),
@@ -2437,7 +2456,7 @@ esac"##,
         }
         // Claude Code's answers to the reads of /hooks, /memory and /permissions, made up, each under the subtype it answers.
         if ["hooks", "memory", "permissions"].iter().any(|dialog| name.starts_with(dialog)) {
-            for line in include_str!("../../../../plugins/chat/rust/tests/setup.jsonl").lines() {
+            for line in include_str!("../../../../plugins/claude-code/parse/tests/setup.jsonl").lines() {
                 let id = serde_json::from_str::<serde_json::Value>(line).unwrap()["response"]["request_id"].as_str().unwrap().to_owned();
                 let subtype = match id.as_str() {
                     "hooks-listing" => "get_hooks_listing",
