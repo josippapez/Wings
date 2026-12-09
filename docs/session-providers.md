@@ -83,6 +83,36 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 `cost`, `transcript`, `streams_tool_output`, `turn_ids` (`strong` \| `weak` \| `none`). The chat leaves out what a provider
 lacks instead of naming providers.
 
+## Claude Code's own (`x.claude.*` and `ext`)
+
+Additive to the contract above. A provider's own frame types start with `x.<provider>.`, and a chat skips the ones it
+doesn't know, so another chat ignores these. `claude-code/claude` is a process host: it runs the `claude -p` programs
+and streams each stdout line as it is, and the chat reads the lines itself.
+
+Calls it adds, `ext` being a provider-defined call, `{ session, name, ... }`, that fails with "No Claude Code runs
+session <key>" for a key it doesn't run (`attach` answers `{ running: false }` instead):
+
+| call | in | out |
+|---|---|---|
+| `start` | `folder`, `program?` (`claude` or `claude-rtk`), `flags[]` (each `--x` or `--x=y`), `input` (the opening lines, may be empty), `resume?` (refused when a run here already goes on with that session), `account` `{ session?, name?, pick, bring }` | `{ session }`: the key every frame and `ext` of this program uses. The program's arguments are `-p --input-format=stream-json --output-format=stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool=stdio --replay-user-messages --prompt-suggestions=true`, then `flags` |
+| `ext` `write` | `text` (as it is, with its trailing `\n`) | |
+| `ext` `stop` | | closes the program's input |
+| `ext` `note` | `note` (kept with the program), `heard?` (once a turn has ended: the lines the chat has heard since its last start or attach, which the plugin and Wings may then let go of), `claude_session?` | |
+| `ext` `attach` | | `{ running, claude_session, note, heard, lines[], program, args[], cwd }`: `heard` is the absolute index of `lines[0]`, and `lines` the ones not acknowledged. `{ running: false }` when it doesn't run |
+
+Frames, with the key as `session` and a rising `seq`:
+
+| type | fields |
+|---|---|
+| `x.claude.line` | `line` (one stdout line: JSON, or text when it isn't), `n` (its absolute index for the program, from 0 at spawn and on across restarts of the plugin). A `{ "wingsDropped": n }` line (Wings let go of lines for room) comes without an `n` |
+| `x.claude.exit` | `exit` (`{ code, stderr }`) or `error` |
+
+After a restart of Wings or of the plugin the program goes on and its next main takes it over: `attach` gives the chat
+the lines it hasn't acknowledged.
+
+Its main writes to the program without a click (a built-in integration plugin's), so Wings lets only one of its own
+chats call `claude-code/claude` or follow its sessions; a chat from outside reaches providers from outside only.
+
 ## Where a provider adds its own
 
 Header chips (Claude Code's Remote Control), composer chips (fast mode), side panel sections (Claude limits, OpenCode

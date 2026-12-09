@@ -36,6 +36,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "claude-code"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wings-plugin",
+]
+
+[[package]]
 name = "dev-servers"
 version = "0.0.0"
 dependencies = [

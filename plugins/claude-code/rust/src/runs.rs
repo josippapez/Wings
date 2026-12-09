@@ -1,0 +1,471 @@
+//! The `claude -p` programs this plugin runs for the chat, and the provider calls that start, feed and watch them.
+//!
+//! Every line a program prints goes to the chat as an `x.claude.line` frame, and is kept here until the chat says it has
+//! it (`ext note`), so a chat that comes back after a restart of Wings or of its own plugin can ask for the rest
+//! (`ext attach`).
+//!
+//! Counting lines. Each line has an absolute index for its program: 0 for the first it printed, going on across
+//! restarts of this main. `Run::base` is the absolute index of `lines[0]`. The chat counts what it has heard since its
+//! last start or attach, so the absolute count it has acknowledged is `attach_base + heard`. Wings lets go of the lines a
+//! main has heard when that main passes `heard` to `processNote`, and replays the rest to the next main; that count is
+//! of lines this main heard, so it is the acknowledged count minus the absolute index of the first line this main heard
+//! (`main_start`, plus the lines Wings dropped for room before this main took the program over, `lost`, which nobody
+//! here heard). The note keeps the absolute count (`acked`) for the next main: the lines it is replayed start there.
+
+use serde_json::{Value, json};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}};
+use wings_plugin::{
+    host::{self, Account, Process, ProcessInput, on_provider_call, send_frame},
+    task,
+};
+
+/// What every program is started with, in this order.
+const BASE_ARGS: [&str; 9] = [
+    "-p",
+    "--input-format=stream-json",
+    "--output-format=stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--include-hook-events",
+    "--permission-prompt-tool=stdio",
+    "--replay-user-messages",
+    "--prompt-suggestions=true",
+];
+const PROGRAMS: [&str; 2] = ["claude", "claude-rtk"];
+/// The lines kept for a chat that hasn't acknowledged them. Past this the oldest go, as a chat that is this far behind
+/// reads its session's transcript instead.
+const MAX_LINES: usize = 20_000;
+
+struct Run {
+    input: ProcessInput,
+    claude_session: Option<String>,
+    note: Value,
+    /// The lines the chat hasn't acknowledged.
+    lines: VecDeque<Value>,
+    /// The absolute index of `lines[0]`.
+    base: u64,
+    /// What `base` was when the chat last attached: its `heard` counts from there.
+    attach_base: u64,
+    /// The absolute index of the first line this main could hear (0 when it started the program).
+    main_start: u64,
+    /// The lines Wings dropped for room before this main took the program over.
+    lost: u64,
+    seq: u64,
+    program: String,
+    args: Vec<String>,
+    cwd: String,
+}
+
+thread_local! {
+    static RUNS: RefCell<HashMap<String, Run>> = RefCell::new(HashMap::new());
+    static MINTED: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn start() {
+    on_provider_call(|method, params| async move { call(&method, &params).await });
+    task::spawn(adopt_left());
+}
+
+async fn call(method: &str, params: &Value) -> Result<Value, String> {
+    match method {
+        "describe" => Ok(describe()),
+        "start" => start_run(params),
+        "ext" => ext(params).await,
+        other => Err(format!("claude-code/claude has no {other}")),
+    }
+}
+
+fn describe() -> Value {
+    json!({
+        "id": "claude",
+        "name": "Claude Code",
+        "icon": "terminal",
+        "version": env!("CARGO_PKG_VERSION"),
+        "capabilities": {
+            "fork": true, "steer": true, "resume": true, "compact": true, "revert": true, "questions": true,
+            "plans": true, "edit_before_allow": true, "limits": true, "cost": true, "transcript": true,
+            "streams_tool_output": true, "turn_ids": "none"
+        }
+    })
+}
+
+fn start_run(params: &Value) -> Result<Value, String> {
+    let folder = params["folder"].as_str().filter(|folder| !folder.is_empty()).ok_or("start needs a folder")?;
+    let program = params["program"].as_str().unwrap_or("claude");
+    if !PROGRAMS.contains(&program) {
+        return Err(format!("Claude Code is not started as {program}."));
+    }
+    let mut flags = Vec::new();
+    for flag in params["flags"].as_array().into_iter().flatten() {
+        let flag = flag.as_str().ok_or("flags are text")?;
+        if !flag.starts_with("--") && !BASE_ARGS.contains(&flag) {
+            return Err(format!("{flag} is not a flag Claude Code is started with."));
+        }
+        if !BASE_ARGS.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    let wanted = params["resume"].as_str();
+    if wanted.is_some() && RUNS.with(|runs| runs.borrow().values().any(|run| run.claude_session.as_deref() == wanted)) {
+        return Err("Claude Code is already running this session elsewhere in Wings.".into());
+    }
+    let account = &params["account"];
+    let (session, name) = (account["session"].as_str(), account["name"].as_str());
+    let account = match (account["pick"] == true, account["bring"] == true) {
+        (false, _) => Account::of_session(session),
+        (true, false) => Account::picked(session, name),
+        (true, true) => Account::picked_bringing(session, name),
+    };
+    let key = format!("claude-{}-{}", host::now() as u64, MINTED.with(|minted| minted.replace(minted.get() + 1) + 1));
+    let args: Vec<&str> = BASE_ARGS.iter().copied().chain(flags).collect();
+    let heard_key = key.clone();
+    let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, params["input"].as_str().unwrap_or(""), move |line| heard(&heard_key, line));
+    let run = Run {
+        input: process.input(),
+        claude_session: None,
+        note: Value::Null,
+        lines: VecDeque::new(),
+        base: 0,
+        attach_base: 0,
+        main_start: 0,
+        lost: 0,
+        seq: 0,
+        program: program.to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd: folder.to_owned(),
+    };
+    RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
+    watch(key.clone(), process);
+    Ok(json!({ "session": key }))
+}
+
+/// Takes over the `claude -p` programs a main before this one left, by the key its note kept.
+async fn adopt_left() {
+    let Ok(left) = host::processes().await else { return };
+    for left in left {
+        let Some(key) = left.note["key"].as_str().map(str::to_owned) else { continue };
+        if !left.program.starts_with("claude") || !left.args.iter().any(|arg| arg == "-p") {
+            continue;
+        }
+        let acked = left.note["acked"].as_u64().unwrap_or(0);
+        let heard_key = key.clone();
+        let process = host::adopt(&left.id, move |line| heard(&heard_key, line));
+        let run = Run {
+            input: process.input(),
+            claude_session: left.session,
+            note: left.note["note"].clone(),
+            lines: VecDeque::new(),
+            base: acked,
+            attach_base: acked,
+            main_start: acked,
+            lost: 0,
+            seq: acked,
+            program: left.program,
+            args: left.args,
+            cwd: left.cwd,
+        };
+        RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
+        watch(key, process);
+    }
+}
+
+/// A line the program printed (or Wings replays): keep it, then pass it on.
+fn heard(key: &str, line: &Value) {
+    let mut frame = json!({ "session": key, "type": "x.claude.line", "line": line });
+    RUNS.with(|runs| {
+        let mut runs = runs.borrow_mut();
+        let Some(run) = runs.get_mut(key) else { return };
+        // Wings dropped lines for room before this one: they come first, and nobody here heard them.
+        if let Some(dropped) = line["wingsDropped"].as_u64() {
+            run.base += dropped;
+            run.lost += dropped;
+            return;
+        }
+        if line["type"] == "system" && line["subtype"] == "init" {
+            if let Some(id) = line["session_id"].as_str() {
+                run.claude_session = Some(id.to_owned());
+            }
+        }
+        frame["n"] = (run.base + run.lines.len() as u64).into();
+        run.lines.push_back(line.clone());
+        if run.lines.len() > MAX_LINES {
+            run.lines.pop_front();
+            run.base += 1;
+        }
+    });
+    emit(key, frame);
+}
+
+/// Sends `frame` with the run's next `seq`.
+fn emit(key: &str, mut frame: Value) {
+    frame["seq"] = RUNS.with(|runs| runs.borrow_mut().get_mut(key).map_or(0, |run| {
+        run.seq += 1;
+        run.seq
+    })).into();
+    drop(send_frame(&frame));
+}
+
+/// Tells the chat how the program ended, and forgets it.
+fn watch(key: String, process: Process) {
+    task::spawn(async move {
+        let result = ended(&key, process).await;
+        let mut frame = json!({ "session": key, "type": "x.claude.exit" });
+        match result {
+            Ok(exit) => frame["exit"] = exit,
+            Err(error) => frame["error"] = error.into(),
+        }
+        emit(&key, frame);
+        RUNS.with(|runs| runs.borrow_mut().remove(&key));
+    });
+}
+
+#[cfg(not(test))]
+async fn ended(_key: &str, process: Process) -> Result<Value, String> {
+    process.await
+}
+
+/// The fake host answers a spawn at once, which would end every program in a test: a test ends one with `end`.
+#[cfg(test)]
+async fn ended(key: &str, process: Process) -> Result<Value, String> {
+    drop(process);
+    let (end, ended) = task::oneshot();
+    tests::ENDS.with(|ends| ends.borrow_mut().insert(key.to_owned(), end));
+    ended.await.unwrap_or_else(|| Err("never ended".into()))
+}
+
+async fn ext(params: &Value) -> Result<Value, String> {
+    let key = params["session"].as_str().unwrap_or_default();
+    let name = params["name"].as_str().ok_or("ext needs a name")?;
+    if name == "attach" {
+        return Ok(attach(key));
+    }
+    let input = RUNS.with(|runs| runs.borrow().get(key).map(|run| run.input.clone())).ok_or_else(|| format!("No Claude Code runs session {key}"))?;
+    match name {
+        "write" => {
+            let text = params["text"].as_str().ok_or("write needs text")?;
+            input.write(text).await.map(|_| Value::Null)
+        }
+        "stop" => {
+            input.stop();
+            Ok(Value::Null)
+        }
+        "note" => {
+            note(key, params, &input)?;
+            Ok(Value::Null)
+        }
+        other => Err(format!("claude-code/claude has no ext {other}")),
+    }
+}
+
+fn attach(key: &str) -> Value {
+    RUNS.with(|runs| match runs.borrow_mut().get_mut(key) {
+        None => json!({ "running": false }),
+        Some(run) => {
+            run.attach_base = run.base;
+            json!({
+                "running": true, "claude_session": run.claude_session, "note": run.note, "heard": run.base,
+                "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd
+            })
+        }
+    })
+}
+
+/// The chat keeps `note`, and, once a turn has ended, says it has what it needs of the `heard` lines it heard since it
+/// last attached: drop them here, and tell Wings what it may let go of (see the top of this file). Without `heard` only
+/// the note changes.
+fn note(key: &str, params: &Value, input: &ProcessInput) -> Result<(), String> {
+    let heard = params["heard"].as_u64();
+    let (note, acked, here, session) = RUNS.with(|runs| {
+        let mut runs = runs.borrow_mut();
+        let run = runs.get_mut(key)?;
+        run.note = params["note"].clone();
+        if let Some(session) = params["claude_session"].as_str() {
+            run.claude_session = Some(session.to_owned());
+        }
+        let first_heard = run.main_start + run.lost;
+        let here = heard.map(|heard| {
+            let acked = (run.attach_base + heard).max(first_heard);
+            let drop = (acked.saturating_sub(run.base) as usize).min(run.lines.len());
+            run.lines.drain(..drop);
+            run.base += drop as u64;
+            acked - first_heard
+        });
+        Some((run.note.clone(), run.base, here, run.claude_session.clone()))
+    }).ok_or_else(|| format!("No Claude Code runs session {key}"))?;
+    input.note_session(&json!({ "key": key, "note": note, "acked": acked }), here, session.as_deref());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::rc::Rc;
+    use wings_plugin::{host::testing, task::block_on};
+
+    type Ends = RefCell<HashMap<String, task::Sender<Result<Value, String>>>>;
+    type Calls = Rc<RefCell<Vec<(String, Value)>>>;
+
+    thread_local! {
+        pub(super) static ENDS: Ends = RefCell::new(HashMap::new());
+    }
+
+    /// Answers every call with null, except `processes`, and keeps them.
+    fn record(left: Value) -> Calls {
+        let calls = Calls::default();
+        let kept = calls.clone();
+        testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(if method == "processes" { left.clone() } else { Value::Null })
+        });
+        calls
+    }
+
+    fn run(method: &str, params: Value) -> Result<Value, String> {
+        let method = method.to_owned();
+        block_on(async move { call(&method, &params).await })
+    }
+
+    fn call_ok(method: &str, params: Value) -> Value {
+        run(method, params).unwrap()
+    }
+
+    fn ext_ok(key: &str, name: &str, more: Value) -> Value {
+        let mut params = json!({ "session": key, "name": name });
+        params.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        call_ok("ext", params)
+    }
+
+    fn started(input: &str) -> String {
+        let params = json!({ "folder": "/repo", "flags": ["--resume=s1"], "input": input, "account": { "session": "s1", "name": null, "pick": false, "bring": false } });
+        call_ok("start", params)["session"].as_str().unwrap().to_owned()
+    }
+
+    /// The call a process's token names, as the id Wings sends its output under.
+    fn id_of(calls: &Calls, method: &str) -> u32 {
+        let calls = calls.borrow();
+        let token = calls.iter().find(|(name, _)| name == method).unwrap().1["token"].as_str().unwrap().to_owned();
+        token.trim_start_matches("process-").parse().unwrap()
+    }
+
+    /// Wings hands the frame a line the program printed, as it does a real one.
+    fn print(id: u32, line: &Value) {
+        let put = |text: &str| {
+            let at = wings_plugin::wings_alloc(text.len());
+            // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
+            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
+            at
+        };
+        let text = line.to_string();
+        // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
+        unsafe { wings_plugin::wings_deliver(put("output"), "output".len(), id, put(&text), text.len()) };
+    }
+
+    fn end(key: &str, result: Result<Value, String>) {
+        ENDS.with(|ends| ends.borrow_mut().remove(key)).unwrap().send(result);
+        // Runs what the end woke.
+        block_on(async {});
+    }
+
+    fn frames(calls: &Calls) -> Vec<Value> {
+        calls.borrow().iter().filter(|(method, _)| method == "sendFrame").map(|(_, params)| params["frame"].clone()).collect()
+    }
+
+    #[test]
+    fn a_start_spawns_the_program_for_the_session_and_answers_its_key() {
+        let calls = record(Value::Null);
+        let key = started("{\"hello\":1}\n");
+        assert_eq!(key, "claude-0-1");
+        let (method, spawn) = calls.borrow()[0].clone();
+        assert_eq!(method, "spawn");
+        let mut args: Vec<Value> = BASE_ARGS.iter().map(|arg| json!(arg)).collect();
+        args.push(json!("--resume=s1"));
+        assert_eq!(
+            (spawn["program"].clone(), spawn["args"].clone(), spawn["cwd"].clone(), spawn["input"].clone()),
+            (json!("claude"), json!(args), json!("/repo"), json!("{\"hello\":1}\n"))
+        );
+        assert_eq!((&spawn["survive"], &spawn["session"], &spawn["account"]), (&json!(true), &json!(key), &json!({ "session": "s1" })));
+        assert!(run("start", json!({ "folder": "/repo", "flags": ["-x"], "account": {} })).is_err());
+        assert!(run("start", json!({ "folder": "/repo", "program": "sh", "flags": [], "account": {} })).is_err());
+    }
+
+    #[test]
+    fn a_printed_line_becomes_a_numbered_frame_and_the_init_line_names_the_session() {
+        let calls = record(Value::Null);
+        let key = started("");
+        let id = id_of(&calls, "spawn");
+        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc" }));
+        print(id, &json!({ "type": "assistant" }));
+        let sent = frames(&calls);
+        assert_eq!((&sent[0]["type"], &sent[0]["seq"], &sent[0]["n"]), (&json!("x.claude.line"), &json!(1), &json!(0)));
+        assert_eq!((&sent[1]["seq"], &sent[1]["n"], &sent[1]["line"]), (&json!(2), &json!(1), &json!({ "type": "assistant" })));
+        let attached = ext_ok(&key, "attach", json!({}));
+        assert_eq!((&attached["running"], &attached["claude_session"]), (&json!(true), &json!("abc")));
+    }
+
+    #[test]
+    fn a_write_reaches_the_program_and_a_note_drops_what_the_chat_heard() {
+        let calls = record(Value::Null);
+        let key = started("");
+        let id = id_of(&calls, "spawn");
+        ext_ok(&key, "write", json!({ "text": "{\"a\":1}\n" }));
+        assert_eq!(calls.borrow().iter().find(|(method, _)| method == "processWrite").unwrap().1["text"], "{\"a\":1}\n");
+        for n in 0..3 {
+            print(id, &json!({ "n": n }));
+        }
+        assert_eq!(ext_ok(&key, "attach", json!({}))["lines"].as_array().unwrap().len(), 3);
+        ext_ok(&key, "note", json!({ "note": { "queued": 1 }, "heard": 2 }));
+        let attached = ext_ok(&key, "attach", json!({}));
+        assert_eq!((&attached["heard"], &attached["lines"], &attached["note"]), (&json!(2), &json!([{ "n": 2 }]), &json!({ "queued": 1 })));
+        // The chat heard one more since it attached: 2 + 1 lines are acknowledged.
+        ext_ok(&key, "note", json!({ "note": {}, "heard": 1 }));
+        let noted: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "processNote").map(|(_, params)| params.clone()).collect();
+        assert_eq!((&noted[0]["note"], &noted[0]["heard"]), (&json!({ "key": key, "note": { "queued": 1 }, "acked": 2 }), &json!(2)));
+        assert_eq!((&noted[1]["note"]["acked"], &noted[1]["heard"]), (&json!(3), &json!(3)));
+    }
+
+    #[test]
+    fn a_session_a_run_already_goes_on_with_is_not_started_again() {
+        let calls = record(Value::Null);
+        started("");
+        print(id_of(&calls, "spawn"), &json!({ "type": "system", "subtype": "init", "session_id": "s1" }));
+        let again = run("start", json!({ "folder": "/repo", "flags": [], "resume": "s1", "account": {} }));
+        assert_eq!(again, Err("Claude Code is already running this session elsewhere in Wings.".into()));
+    }
+
+    #[test]
+    fn a_program_left_by_the_main_before_is_taken_over_with_its_replayed_lines() {
+        let left = json!([
+            { "id": "left-0", "program": "claude", "args": ["-p"], "cwd": "/repo", "kept": 2, "session": "s1", "note": { "key": "claude-5-1", "note": { "queued": 1 }, "acked": 4 } },
+            { "id": "left-1", "program": "claude", "args": ["-p"], "cwd": "/repo", "note": {} }
+        ]);
+        let calls = record(left);
+        block_on(adopt_left());
+        let id = id_of(&calls, "adopt");
+        print(id, &json!({ "wingsDropped": 3 }));
+        print(id, &json!({ "type": "assistant" }));
+        let attached = ext_ok("claude-5-1", "attach", json!({}));
+        assert_eq!(
+            (&attached["running"], &attached["claude_session"], &attached["note"], &attached["heard"], &attached["lines"]),
+            (&json!(true), &json!("s1"), &json!({ "queued": 1 }), &json!(7), &json!([{ "type": "assistant" }]))
+        );
+        // The dropped marker still reaches the chat, and the line after it is number 7.
+        let sent = frames(&calls);
+        assert_eq!((&sent[0]["line"], sent[0].get("n"), &sent[1]["n"]), (&json!({ "wingsDropped": 3 }), None, &json!(7)));
+        // The chat has now heard 8 of 8: the 3 Wings dropped were never heard here, so this main heard 1 line.
+        ext_ok("claude-5-1", "note", json!({ "note": {}, "heard": 1 }));
+        let noted = calls.borrow().iter().find(|(method, _)| method == "processNote").unwrap().1.clone();
+        assert_eq!((&noted["note"]["acked"], &noted["heard"]), (&json!(8), &json!(1)));
+    }
+
+    #[test]
+    fn an_ended_program_sends_its_exit_and_is_forgotten() {
+        let calls = record(Value::Null);
+        let key = started("");
+        end(&key, Ok(json!({ "code": 0, "stderr": "" })));
+        let sent = frames(&calls);
+        let exit = sent.last().unwrap();
+        assert_eq!((&exit["type"], &exit["exit"], &exit["session"]), (&json!("x.claude.exit"), &json!({ "code": 0, "stderr": "" }), &json!(key)));
+        assert_eq!(ext_ok(&key, "attach", json!({})), json!({ "running": false }));
+        assert!(run("ext", json!({ "session": key, "name": "stop" })).is_err());
+    }
+}

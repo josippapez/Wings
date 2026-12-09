@@ -400,6 +400,34 @@ fn claude_chat_may_read_claude_codes_trust_and_start_it_without_the_folders() {
     }
 }
 
+/// Claude Code's plugin starts `claude`, or the wrapper, with the arguments the chat's start flags make.
+#[test]
+fn claude_code_may_start_claude_with_the_base_arguments_and_the_chat_flags() {
+    let p = own_plugin("claude-code");
+    let args: Vec<String> = [
+        "-p",
+        "--input-format=stream-json",
+        "--output-format=stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--include-hook-events",
+        "--permission-prompt-tool=stdio",
+        "--replay-user-messages",
+        "--prompt-suggestions=true",
+        "--resume=s1",
+        "--fork-session",
+        "--add-dir=/other",
+        "--agent=reviewer",
+        "--ignore-persisted-trust",
+    ]
+    .map(String::from)
+    .to_vec();
+    for program in ["claude", "claude-rtk"] {
+        assert_eq!(crate::process::check(&p, program, &args, Path::new("/tmp")), Ok(()));
+    }
+    assert!(crate::process::check(&p, "sh", &args, Path::new("/tmp")).is_err());
+}
+
 #[test]
 fn schedules_calls_pass_its_own_manifest() {
     let p = own_plugin("schedules");
