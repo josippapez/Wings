@@ -2124,6 +2124,12 @@ pub fn new_chat() {
     }
 }
 
+/// A new chat that runs Google's Antigravity CLI through its plugin, in a new tab beside this one, in its folder.
+pub fn new_antigravity_chat() {
+    let args = with(|c| json!({ "cwd": c.cwd, "provider": crate::link::ANTIGRAVITY }));
+    open_beside(&args);
+}
+
 /// The line that turns Remote Control on as the chat starts, with your setting on; nothing with it off.
 fn remote_on_start(c: &mut Chat) -> String {
     if prefs::remote_on_start().get() { crate::remote::connect(&mut c.session.remote, None) } else { String::new() }

@@ -434,7 +434,7 @@ pub(crate) fn menu_glyph(paths: &[&str]) -> Node {
 /// The More menu row named `label`'s icon, none for a row that is not in it.
 fn menu_icon(label: &str) -> Option<Node> {
     let paths: &[&str] = match label {
-        "New chat" => &icons::PLUS,
+        "New chat" | "New Antigravity chat" => &icons::PLUS,
         "Past sessions" => &HISTORY,
         "Search" | "Close search" => &icons::SEARCH,
         "Session details" | "Hide session details" => &icons::PANEL_RIGHT,
@@ -480,6 +480,7 @@ fn more_menu(c: &Chat) -> Node {
     let new_chat_title = if chat::in_use(c) { "New chat in a new tab, this one keeps running" } else { "New chat" };
     let items: Vec<Node> = [
         Some(menu_item("New chat", chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
+        crate::link::installed(crate::link::ANTIGRAVITY).then(|| menu_item("New Antigravity chat", chat::new_antigravity_chat).prop("title", "A chat with Google's Antigravity CLI in a new tab")),
         Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
         Some(crate::search::menu_item(c)),
         remote_item(c),

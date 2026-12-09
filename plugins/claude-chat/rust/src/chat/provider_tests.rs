@@ -127,3 +127,95 @@ fn a_turn_told_only_in_shared_frames_shows_in_the_chat_and_its_answers_go_back_a
     assert_eq!(called(&calls).last(), Some(&("interrupt".to_owned(), json!({ "session": "s1" }))));
     assert!(!calls.borrow().iter().any(|(method, _)| method == "processWrite"), "nothing is written as Claude Code's lines");
 }
+
+const ANTIGRAVITY_SESSION: &str = "70f9b67f-849a-4e09-aacb-447e9473a545";
+
+/// The frames the Antigravity plugin makes of a session recorded with `agy acp`: its own test checks it makes these.
+fn antigravity_frames() -> Vec<Value> {
+    include_str!("../../../../antigravity/rust/fixtures/frames.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+/// Wings with the Antigravity plugin on: its `start` answers the recorded session. Every call is kept.
+fn antigravity() -> Calls {
+    let calls = Calls::default();
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(match (method, params["method"].as_str()) {
+            ("callProvider", Some("start" | "resume")) => json!({ "session": ANTIGRAVITY_SESSION }),
+            _ => Value::Null,
+        })
+    });
+    calls
+}
+
+fn antigravity_batch(frames: &[Value]) {
+    let batch: Vec<Value> = frames.iter().map(|frame| json!({ "provider": crate::link::ANTIGRAVITY, "frame": frame })).collect();
+    let put = |text: &str| {
+        let at = wings_plugin::wings_alloc(text.len());
+        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
+        at
+    };
+    let text = Value::Array(batch).to_string();
+    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
+    unsafe { wings_plugin::wings_deliver(put("sessionFrames"), "sessionFrames".len(), 0, put(&text), text.len()) };
+    wings_plugin::task::block_on(async {});
+}
+
+#[test]
+fn an_antigravity_session_shows_in_the_chat_and_its_card_is_answered_through_the_plugin() {
+    let calls = antigravity();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY }), json!({})));
+    let provider_calls = |calls: &Calls| -> Vec<(String, Value)> {
+        calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["provider"] == crate::link::ANTIGRAVITY).map(|(_, params)| (params["method"].as_str().unwrap_or_default().to_owned(), params["params"].clone())).collect()
+    };
+    assert_eq!(provider_calls(&calls).first(), Some(&("start".to_owned(), json!({ "folder": "/work/demo" }))));
+
+    let frames = antigravity_frames();
+    let card = frames.iter().position(|frame| frame["type"] == "request.opened").unwrap();
+    antigravity_batch(&frames[..=card]);
+    let shown = page();
+    for said in ["say hi in five words", "Hi, nice to meet you!", "Create a file named hello.txt", "Antigravity wants to edit a file", "/work/demo/hello.txt", "Allow", "Deny"] {
+        assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
+    }
+    super::allow("perm-1", false);
+    wings_plugin::task::block_on(async {});
+    assert_eq!(provider_calls(&calls).last(), Some(&("answer".to_owned(), json!({ "session": ANTIGRAVITY_SESSION, "request": "perm-1", "option": "allow" }))));
+
+    antigravity_batch(&frames[card + 1..]);
+    let shown = page();
+    for said in ["Created [hello.txt]", "Count slowly from 1 to 200", "Run the shell command"] {
+        assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
+    }
+    assert!(!shown.contains("Antigravity wants to"), "every card went once it closed: {shown}");
+    assert!(with(|c| !c.session.working && c.session.id.as_deref() == Some(ANTIGRAVITY_SESSION)));
+    assert_eq!(with(|c| c.session.title.clone()).as_deref(), Some("Saying Hello In Five Words"));
+}
+
+/// A tab that opens again on its saved Antigravity session follows it before it asks to go on with it, and names its
+/// folder: the plugin loads the session there and tells the chat its conversation as it does.
+#[test]
+fn an_antigravity_chat_that_opens_again_follows_its_session_before_it_goes_on_with_it() {
+    let calls = antigravity();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY }), json!({ "sessionId": ANTIGRAVITY_SESSION, "cwd": "/work/demo" })));
+    let order: Vec<String> = calls.borrow().iter().filter(|(method, params)| method == "followSession" || (method == "callProvider" && params["provider"] == crate::link::ANTIGRAVITY)).map(|(method, params)| params["method"].as_str().unwrap_or(method).to_owned()).collect();
+    assert_eq!(order, ["followSession", "resume"]);
+    let resume = calls.borrow().iter().find(|(method, params)| method == "callProvider" && params["method"] == "resume").unwrap().1["params"].clone();
+    assert_eq!(resume, json!({ "session": ANTIGRAVITY_SESSION, "folder": "/work/demo" }));
+}
+
+#[test]
+fn the_more_menu_offers_an_antigravity_chat_once_its_plugin_is_on() {
+    host::testing::answer(|method, _| Ok(match method {
+        "providers" => json!([{ "provider": crate::link::ANTIGRAVITY, "plugin": "antigravity", "id": "agy", "name": "Antigravity" }]),
+        _ => Value::Null,
+    }));
+    assert!(!crate::link::installed(crate::link::ANTIGRAVITY));
+    crate::link::listen();
+    wings_plugin::task::block_on(async {});
+    assert!(crate::link::installed(crate::link::ANTIGRAVITY));
+    assert!(page().contains("New Antigravity chat"));
+}

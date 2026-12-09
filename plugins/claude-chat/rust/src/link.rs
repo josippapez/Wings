@@ -131,12 +131,30 @@ struct Followed {
 
 thread_local! {
     static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
+    static PROVIDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Hears the frames of the session the page follows. Once, as the page starts.
+/// Hears the frames of the session the page follows, and which providers are installed. Once, as the page starts.
 pub fn listen() {
     host::on_session_frames(|provider, frame| heard(provider, frame));
+    host::on_providers(|listed| PROVIDERS.with(|providers| *providers.borrow_mut() = ids(listed)));
+    task::spawn(async {
+        let listed = host::providers().await.unwrap_or_default();
+        PROVIDERS.with(|providers| *providers.borrow_mut() = ids(&listed));
+    });
 }
+
+fn ids(listed: &Value) -> Vec<String> {
+    listed.as_array().into_iter().flatten().filter_map(|provider| provider["provider"].as_str().map(str::to_owned)).collect()
+}
+
+/// Whether the provider `provider` (`<plugin>/<id>`) is installed and on, as Wings last listed them.
+pub fn installed(provider: &str) -> bool {
+    PROVIDERS.with(|providers| providers.borrow().iter().any(|known| known == provider))
+}
+
+/// The provider that runs Google's Antigravity CLI, which a chat can run instead of Claude Code.
+pub const ANTIGRAVITY: &str = "antigravity/agy";
 
 fn heard(provider: &str, frame: &Value) {
     let ours = FOLLOWED.with(|followed| {
@@ -234,13 +252,25 @@ pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, re
 /// Starts a session of `provider`, one that answers the contract's calls itself, in `folder`, or goes on with `resume`,
 /// and follows it for the start `run`: its input, and what ends the following (a later start does).
 pub async fn start_session(run: u32, provider: &str, folder: &str, resume: Option<&str>) -> Result<(Input, impl Future<Output = Result<Value, String>> + use<>), String> {
-    let answer = match resume {
-        Some(session) => host::call_provider(provider, "resume", &json!({ "session": session })).await?,
-        None => host::call_provider(provider, "start", &json!({ "folder": folder })).await?,
+    let follow = |session: &str| {
+        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, provider: provider.to_owned(), key: session.to_owned(), from: 0, taken_over: false, held: None, ended: None }));
+        host::follow_session(provider, session)
     };
-    let session = answer["session"].as_str().ok_or_else(|| format!("{provider} started no session"))?.to_owned();
-    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, provider: provider.to_owned(), key: session.clone(), from: 0, taken_over: false, held: None, ended: None }));
-    host::follow_session(provider, &session).await?;
+    let session = match resume {
+        // Followed first: a provider tells what the session holds as it goes on with it (Antigravity's `session/load`
+        // replays the conversation), and the folder lets it load one it doesn't run.
+        Some(session) => {
+            follow(session).await?;
+            host::call_provider(provider, "resume", &json!({ "session": session, "folder": folder })).await?;
+            session.to_owned()
+        }
+        None => {
+            let answer = host::call_provider(provider, "start", &json!({ "folder": folder })).await?;
+            let session = answer["session"].as_str().ok_or_else(|| format!("{provider} started no session"))?.to_owned();
+            follow(&session).await?;
+            session
+        }
+    };
     let (ended, end) = task::oneshot();
     FOLLOWED.with(|followed| followed.borrow_mut().as_mut().map(|followed| followed.ended = Some(ended)));
     Ok((Input::Session(provider.to_owned(), session), async move { end.await.unwrap_or_else(|| Err("The session ended".into())) }))
