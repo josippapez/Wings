@@ -34,8 +34,8 @@ fn common_folder<'a>(paths: &[&'a str]) -> &'a str {
 
 /// The changed files: a header with the branch, what they are against and the totals, then `status path +added -removed`.
 /// Untracked files in a folder with no tracked change fold into one line for that folder once there are `FOLD_AT` of them,
-/// as `git status` shows an untracked folder.
-pub fn files_text(c: &Changes) -> String {
+/// as `git status` shows an untracked folder. `all` lists every file instead, with no folding and no limit.
+pub fn files_text(c: &Changes, all: bool) -> String {
     let tracked: Vec<&str> = c.files.iter().filter(|f| !f.untracked).map(|f| f.path.as_str()).collect();
     // Each untracked file's outermost folder that holds no tracked change; none when every folder it is in has one.
     let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -47,7 +47,7 @@ pub fn files_text(c: &Changes) -> String {
     let mut folded = vec![false; c.files.len()];
     // Lines by the path they sort at, so a folded folder stands where its files would.
     let mut lines: Vec<(String, String)> = Vec::new();
-    for members in groups.values().filter(|m| m.len() >= FOLD_AT) {
+    for members in groups.values().filter(|m| !all && m.len() >= FOLD_AT) {
         let paths: Vec<&str> = members.iter().map(|&i| c.files[i].path.as_str()).collect();
         let folder = common_folder(&paths);
         let added: u64 = members.iter().filter_map(|&i| c.files[i].added).sum();
@@ -66,10 +66,13 @@ pub fn files_text(c: &Changes) -> String {
         0 => format!("{} on {}, {}: no changes", c.root, c.branch, c.against),
         _ => format!("{} on {}, {}: {total} {}, +{} -{}", c.root, c.branch, c.against, if total == 1 { "file" } else { "files" }, c.added, c.removed),
     }];
-    let shown = lines.len().min(FILE_LINES);
+    let shown = if all { lines.len() } else { lines.len().min(FILE_LINES) };
     out.extend(lines.iter().take(shown).map(|(_, line)| line.clone()));
     if lines.len() > shown {
         out.push(format!("{} more lines left out.", lines.len() - shown));
+    }
+    if lines.len() > shown || folded.contains(&true) {
+        out.push("all=true lists every file.".into());
     }
     if c.partial {
         out.push("Too many untracked files to count all their lines.".into());
@@ -133,14 +136,18 @@ mod tests {
         renamed.old_path = Some("src/a.rs".into());
         files.push(renamed);
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        let text = files_text(&changes(files));
+        let c = changes(files);
+        let text = files_text(&c, false);
         assert_eq!(
             text,
             "/work/app on main, Working tree against HEAD: 206 files, +18 -0\n\
              ? notes/0.md +1\n? notes/1.md +1\n? notes/2.md +1\n\
              ? shots/run/ (200 untracked files, +0)\n\
-             R src/b.rs (from src/a.rs) +1 -0\nM src/lib.rs +5 -0\n? src/new.rs +9"
+             R src/b.rs (from src/a.rs) +1 -0\nM src/lib.rs +5 -0\n? src/new.rs +9\n\
+             all=true lists every file."
         );
+        let every = files_text(&c, true);
+        assert!(every.contains("? shots/run/199.png") && !every.contains("untracked files") && !every.contains("all=true"), "{every}");
     }
 
     #[test]

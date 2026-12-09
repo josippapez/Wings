@@ -139,11 +139,11 @@ fn register_tools() {
     let folder = json!({ "type": "string", "description": "An absolute path to a folder inside the repo." });
     tools::register(
         "changed_files",
-        json!({ "type": "object", "properties": { "cwd": folder, "against": { "type": "string", "enum": ["uncommitted", "branch"] } }, "required": ["cwd"], "additionalProperties": false }),
+        json!({ "type": "object", "properties": { "cwd": folder, "against": { "type": "string", "enum": ["uncommitted", "branch"] }, "all": { "type": "boolean", "description": "List every file: no untracked folder folded into one line and no limit on the lines." } }, "required": ["cwd"], "additionalProperties": false }),
         |input, _| async move {
             let root = root_of(input["cwd"].as_str().unwrap_or_default()).await?;
             let c = changes(&root, Mode::named(input["against"].as_str().unwrap_or_default()), true).await?;
-            Ok(Value::String(files_text(&c)))
+            Ok(Value::String(files_text(&c, input["all"] == true)))
         },
     );
     tools::register(

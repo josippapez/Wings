@@ -51,12 +51,12 @@
       {
         "name": "changed_files",
         "cliOnly": true,
-        "description": "Lists the files changed in the git repo containing a folder, as text: a line with the branch and the totals, then one line per file with its status (M modified, A added, D deleted, R renamed, ? untracked) and added and removed line counts. Untracked files in a folder with no tracked change show as that folder with their count. `against` is \"uncommitted\" (the working tree, staged and untracked included, against HEAD; the default) or \"branch\" (everything since this branch left the default branch). Read-only.",
+        "description": "Lists the files changed in the git repo containing a folder, as text: a line with the branch and the totals, then one line per file with its status (M modified, A added, D deleted, R renamed, ? untracked) and added and removed line counts. Untracked files in a folder with no tracked change show as that folder with their count, and at most 300 lines are listed; all=true lists every file. `against` is \"uncommitted\" (the working tree, staged and untracked included, against HEAD; the default) or \"branch\" (everything since this branch left the default branch). Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "cwd": { "type": "string", "description": "An absolute path to a folder inside the repo." },
-            "against": { "type": "string", "enum": ["uncommitted", "branch"] }
+            "against": { "type": "string", "enum": ["uncommitted", "branch"] }, "all": { "type": "boolean", "description": "List every file: no untracked folder folded into one line and no limit on the lines." }
           },
           "required": ["cwd"],
           "additionalProperties": false
