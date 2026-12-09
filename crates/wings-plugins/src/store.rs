@@ -195,8 +195,15 @@ impl Store {
 
     /// One of Wings' own plugins: installed from a folder of the Wings repo's `plugins/`, or loaded from it by a dev build.
     pub fn is_builtin(&self, id: &str) -> bool {
-        self.dev.contains(id)
-            || matches!(self.source(id), Some(Source::Github { repo, folder: Some(folder) }) if repo.eq_ignore_ascii_case(OFFICIAL_REPO) && folder.starts_with("plugins/"))
+        self.dev.contains(id) || self.official_folder(id).is_some_and(|folder| folder.starts_with("plugins/"))
+    }
+
+    /// The folder of the Wings repo that `id` is installed from, `None` for an install from anywhere else.
+    fn official_folder(&self, id: &str) -> Option<&str> {
+        match &self.entries.get(id)?.source {
+            Source::Github { repo, folder: Some(folder) } if is_official_repo(repo) => Some(folder),
+            _ => None,
+        }
     }
 
     /// Unpacks a package and installs it, replacing an older version. The previous approval carries over only
@@ -335,10 +342,7 @@ impl Store {
         let retired: Vec<&str> = RETIRED
             .iter()
             .copied()
-            .filter(|id| {
-                matches!(self.source(id), Some(Source::Github { repo, folder: Some(folder) })
-                    if repo.eq_ignore_ascii_case(OFFICIAL_REPO) && folder == format!("plugins/{id}"))
-            })
+            .filter(|id| self.official_install(id))
             .collect();
         retired.into_iter().map(|id| self.remove(id).map(|secrets| (id.to_string(), secrets))).collect()
     }
@@ -420,8 +424,7 @@ impl Store {
 
     /// Installed from the Wings repo's own `plugins/<id>` folder, by an install or an update.
     fn official_install(&self, id: &str) -> bool {
-        matches!(self.source(id), Some(Source::Github { repo, folder: Some(folder) })
-            if repo.eq_ignore_ascii_case(OFFICIAL_REPO) && folder == format!("plugins/{id}"))
+        self.official_folder(id).is_some_and(|folder| folder == format!("plugins/{id}"))
     }
 
     /// Approves each companion that came from the Wings repo, without asking, when its parent is approved and the
@@ -435,7 +438,11 @@ impl Store {
                 continue;
             }
             let parent_permissions = &self.plugins[*parent].manifest.permissions;
-            if !self.dev.contains(*parent) && !self.official_install(parent) || !permissions::covered_by(&child_plugin.manifest.permissions, parent_permissions) {
+            // A dev build's copy of the parent is as official as an installed one. The child's is already approved and has
+            // no install to grant: only an installed child gets a grant.
+            let parent_trusted = self.dev.contains(*parent) || self.official_install(parent);
+            let covered = permissions::covered_by(&child_plugin.manifest.permissions, parent_permissions);
+            if !parent_trusted || !covered {
                 continue;
             }
             let grant = Grant::of(&child_plugin.manifest);
@@ -980,9 +987,9 @@ mod tests {
     #[test]
     fn the_chat_installed_as_claude_chat_becomes_chat_with_its_scope_secrets_and_approval() {
         let (mut s, dir) = store();
-        let parent = companion_package("claude-chat", &["claude [-p]"], serde_json::json!({}));
+        let parent = parent_package("claude-chat", &["claude [-p]"]);
         s.install(&parent, official("claude-chat"), None).unwrap();
-        s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), Some("claude-code")).unwrap();
+        s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), Some("claude-code")).unwrap();
         for id in ["claude-chat", "claude-code"] {
             s.set_enabled(id, true, Some(Grant::of(&s.plugins[id].manifest))).unwrap();
         }
@@ -1010,7 +1017,7 @@ mod tests {
         assert!(s.missing_companions().is_empty());
         assert!(s.active("claude-code").is_some());
         // The next update from the new folder is an update of the same install.
-        s.install(&companion_package("chat", &["claude [-p]"], serde_json::json!({})), official("chat"), Some("chat")).unwrap();
+        s.install(&parent_package("chat", &["claude [-p]"]), official("chat"), Some("chat")).unwrap();
         assert_eq!((s.known_storage_scope("chat"), s.entries["chat"].secrets.clone()), (Some(scope), vec!["token".to_string()]));
         assert!(s.adopt_renamed().is_empty());
         let _ = fs::remove_dir_all(dir);
@@ -1069,26 +1076,31 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
-    fn companion_package(id: &str, processes: &[&str], extra: serde_json::Value) -> Vec<u8> {
-        let mut m = serde_json::json!({ "id": id, "name": id, "version": "1.0.0", "api": 1, "main": "main.js", "permissions": { "processes": processes, "claudeAccounts": true } });
+    /// A plugin that may run `processes` and ask for `extra` besides.
+    fn child_package(id: &str, processes: &[&str], extra: serde_json::Value) -> Vec<u8> {
+        let mut m = serde_json::json!({ "id": id, "name": id, "version": "1.0.0", "api": 1, "main": "main.js", "permissions": { "processes": processes } });
         m["permissions"].as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        m["contributes"] = serde_json::json!({ "sessionProviders": [{ "id": "claude", "name": "Claude Code", "icon": "terminal" }] });
         package(&[("wings-plugin.json", &m.to_string()), ("main.js", "")])
     }
 
+    /// The parent of a companion, which holds the permissions of `processes` and nothing more.
+    fn parent_package(id: &str, processes: &[&str]) -> Vec<u8> {
+        child_package(id, processes, serde_json::json!({}))
+    }
+
     fn official(id: &str) -> Source {
-        Source::Github { repo: "josippapez/Wings".into(), folder: Some(format!("plugins/{id}")) }
+        Source::Github { repo: OFFICIAL_REPO.into(), folder: Some(format!("plugins/{id}")) }
     }
 
     #[test]
     fn the_companion_of_an_official_plugin_is_wanted_until_installed_and_approved_with_it_when_covered() {
         let (mut s, dir) = store();
         assert!(s.missing_companions().is_empty(), "no parent, nothing to bring");
-        s.install(&companion_package("chat", &["claude [-p]", "claude edit-hook []"], serde_json::json!({})), official("chat"), None).unwrap();
+        s.install(&parent_package("chat", &["claude [-p]", "claude edit-hook []"]), official("chat"), None).unwrap();
         assert_eq!(s.missing_companions(), ["github.com/josippapez/Wings/plugins/claude-code"]);
 
         // The parent isn't approved yet: the companion installs but waits, like any plugin.
-        let child = s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), Some("claude-code")).unwrap().0;
+        let child = s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), Some("claude-code")).unwrap().0;
         assert!(s.missing_companions().is_empty());
         assert!(!child.approved && !child.enabled);
 
@@ -1097,7 +1109,7 @@ mod tests {
         assert!(s.active("claude-code").is_some());
 
         // An update of the companion that asks for no more stays approved, even after a restart.
-        s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({ "notify": false })), official("claude-code"), Some("claude-code")).unwrap();
+        s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({ "notify": false })), official("claude-code"), Some("claude-code")).unwrap();
         assert!(Store::load(dir.join("plugins"), dir.join("plugins.json"), None).active("claude-code").is_some());
         let _ = fs::remove_dir_all(dir);
     }
@@ -1105,9 +1117,9 @@ mod tests {
     #[test]
     fn a_companion_installed_after_an_approved_parent_is_on_at_once() {
         let (mut s, dir) = store();
-        s.install(&companion_package("chat", &["claude [-p]"], serde_json::json!({})), official("chat"), None).unwrap();
+        s.install(&parent_package("chat", &["claude [-p]"]), official("chat"), None).unwrap();
         s.set_enabled("chat", true, Some(Grant::of(&s.plugins["chat"].manifest))).unwrap();
-        let child = s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), None).unwrap().0;
+        let child = s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), None).unwrap().0;
         assert!(child.approved && child.enabled);
         let _ = fs::remove_dir_all(dir);
     }
@@ -1115,18 +1127,18 @@ mod tests {
     #[test]
     fn a_companion_that_asks_for_more_than_its_parent_or_comes_from_elsewhere_still_asks() {
         let (mut s, dir) = store();
-        s.install(&companion_package("chat", &["claude [-p]"], serde_json::json!({})), official("chat"), None).unwrap();
+        s.install(&parent_package("chat", &["claude [-p]"]), official("chat"), None).unwrap();
         s.set_enabled("chat", true, Some(Grant::of(&s.plugins["chat"].manifest))).unwrap();
-        let more = s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({ "diskUsage": true })), official("claude-code"), None).unwrap().0;
+        let more = s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({ "diskUsage": true })), official("claude-code"), None).unwrap().0;
         assert!(!more.approved && !more.enabled, "an extra permission");
         let elsewhere = Source::Github { repo: "someone/Wings".into(), folder: Some("plugins/claude-code".into()) };
-        let fork = s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), elsewhere, None).unwrap().0;
+        let fork = s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({})), elsewhere, None).unwrap().0;
         assert!(!fork.approved, "not from the Wings repo");
-        let file = s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), Source::File, None).unwrap().0;
+        let file = s.install(&child_package("claude-code", &["claude [-p]"], serde_json::json!({})), Source::File, None).unwrap().0;
         assert!(!file.approved, "a file");
         // A parent from elsewhere brings nothing.
         let (mut s, dir2) = store();
-        s.install(&companion_package("chat", &["claude [-p]"], serde_json::json!({})), Source::File, None).unwrap();
+        s.install(&parent_package("chat", &["claude [-p]"]), Source::File, None).unwrap();
         assert!(s.missing_companions().is_empty());
         let _ = fs::remove_dir_all(dir);
         let _ = fs::remove_dir_all(dir2);
