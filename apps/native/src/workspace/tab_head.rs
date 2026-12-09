@@ -57,6 +57,8 @@ const HEAD_KEEPS: f32 = 210.0;
 const TERMINAL_TOOLS: f32 = 150.0;
 /// How tall the menu's list is at most before it scrolls, and the field's row with the line under it.
 const MAX_LIST_HEIGHT: f32 = 360.0;
+/// The menu's widest, as the app's other cards cap theirs (the inbox's, a plugin's popover): a long title is cut in it.
+const MAX_MENU_WIDTH: f32 = 384.0;
 const MAX_QUERY_CHARS: usize = 200;
 
 /// The open menu of tabs: its field and the line the arrow keys are on, by its index in `Workspace::tabs_menu_lines`.
@@ -637,6 +639,7 @@ impl Workspace {
         let scroll = menu.scroll.clone();
         let panel = ui::menu("tabs-menu", "Tabs")
             .min_w(px(240.0))
+            .max_w(px(MAX_MENU_WIDTH))
             .child(field_row)
             .child(ui::menu_separator())
             .child(div().relative().flex().flex_col().children(ui::spot(|| "tabs-menu-rows".into())).child(list))

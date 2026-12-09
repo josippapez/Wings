@@ -228,3 +228,17 @@ fn a_narrow_window_with_room_to_spare_draws_the_head_whole() {
     assert!(head.right() < bar.right() - px(100.0), "the bar had no room to spare: {head:?} in {bar:?}");
     assert_eq!(head.size.width, wide, "the head is cut short at 640 points");
 }
+
+#[test]
+fn a_terminal_with_a_very_long_title_does_not_stretch_the_tabs_menu() {
+    let (_app, mut window, terminals) = blank();
+    let long = "pnpm exec nx affected -t lint,typecheck,test,build --base=origin/main --head=HEAD --outputStyle=static 2>&1 | tee /private/tmp/affected.log ".repeat(3);
+    window.update(|w, _, _| {
+        w.panes.get_mut(&w.shown.terminals.iter().find(|tab| tab.id == terminals[0]).unwrap().focused).unwrap().name = Some(long.clone().into());
+    });
+    click(&mut window, "tab-head-pill");
+    let row = spot(&format!("tabs-menu-row:{long}")).expect("the long row");
+    let close = spot(&format!("tabs-menu-close:{long}")).expect("its X");
+    assert!(row.size.width <= px(384.0), "the row is {:?} wide", row.size.width);
+    assert!(close.right() <= row.right(), "the X is past the row: {close:?} {row:?}");
+}

@@ -186,7 +186,7 @@ impl Workspace {
             self.add_terminal(cx);
         }
         let panes: Vec<usize> = self.shown.terminals.iter().map(|tab| tab.focused).collect();
-        for (pane, command) in panes.into_iter().zip(["pnpm dev", "pnpm test"]) {
+        for (pane, command) in panes.into_iter().zip(["pnpm dev", "pnpm exec nx affected -t lint,typecheck,test,build --base=origin/main --head=HEAD --outputStyle=static 2>&1 | tee /private/tmp/affected.log"]) {
             if let Some(entry) = self.panes.get_mut(&pane) {
                 entry.name = Some(command.into());
             }
