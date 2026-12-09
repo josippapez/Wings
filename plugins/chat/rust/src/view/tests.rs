@@ -3258,3 +3258,26 @@ fn a_chat_on_another_provider_names_it_where_the_words_said_claude() {
     }
     assert!(!other.contains("Claude"), "nothing says Claude on another provider: {other}");
 }
+
+/// A picture pasted into the message box shows above its text as a chip before it is sent, while Claude works too.
+#[test]
+fn a_pasted_picture_shows_in_the_message_box_before_it_is_sent() {
+    fn find(node: &serde_json::Value) -> Option<String> {
+        node["props"]["onPasteImage"].as_str().map(str::to_owned).or_else(|| node["children"].as_array()?.iter().find_map(find))
+    }
+    for working in [false, true] {
+        chat::with(|c| {
+            c.state = chat::State::Running;
+            c.draft = "and now I pasted the image".into();
+            c.images.clear();
+            c.session.working = working;
+        });
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let paste = find(&tree[0]).expect("the message box takes pasted pictures");
+        assert!(handlers.call(&paste, &serde_json::json!({ "mediaType": "image/png", "data": "AAAA" })));
+        assert_eq!(chat::with(|c| c.images.len()), 1);
+        let page = chat::with(|c| page_text(c));
+        assert!(page.contains("Remove image 1") && page.contains("Image 1"), "working {working}: {page}");
+        chat::with(|c| (c.images.clear(), c.draft.clear(), c.session.working = false));
+    }
+}
