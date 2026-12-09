@@ -24,7 +24,7 @@ struct Hears(mpsc::Sender<(String, Value)>);
 
 impl Guest for Hears {
     fn deliver(&mut self, _cx: &mut Cx<'_>, kind: &str, _id: u32, text: &str) {
-        if matches!(kind, "providers" | "providerFrame") {
+        if matches!(kind, "providers" | "providerFrame" | "providerCall") {
             let _ = self.0.send((kind.into(), serde_json::from_str(text).unwrap()));
         }
     }
@@ -437,6 +437,23 @@ fn only_a_page_of_the_chat_follows_a_session() {
     let main_only = "Only a page follows a session; main hears every frame already".to_owned();
     assert_eq!(call_from_main(&chat.host, "followSession", params.clone()), Err(main_only.clone()));
     assert_eq!(call_from_main(&chat.host, "unfollowSession", params), Err(main_only));
+}
+
+/// A session the last page that followed it stops following as it closes (its tab closed) is the provider's to let go of:
+/// its main is called `release`. Not while another page still follows it.
+#[test]
+fn a_session_no_page_follows_once_its_page_closes_is_released_to_its_provider() {
+    let world = World::new();
+    let agent = world.start("agent", true, false, false);
+    let chat = world.chat();
+    let (first, second) = (Page::open(&chat.host), Page::open(&chat.host));
+    assert_eq!(first.follow("s1"), Ok(json!(null)));
+    assert_eq!(second.follow("s1"), Ok(json!(null)));
+    drop(first);
+    assert!(agent.hears_nothing(), "the other page still follows it");
+    drop(second);
+    let (kind, call) = agent.next();
+    assert_eq!((kind.as_str(), &call["provider"], &call["method"], &call["params"]), ("providerCall", &json!("claude"), &json!("release"), &json!({ "session": "s1" })));
 }
 
 /// A page that closes stops following: nothing waits for it, so a stream past what may wait for a page still goes.

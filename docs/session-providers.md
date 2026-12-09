@@ -78,6 +78,7 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 | `commands` | `session?` | `[{name, description?, hint?}]` |
 | `usage` | `session` | the `usage` frame's fields |
 | `diff` | `session`, `turn?` | `[{path, change, patch, added, removed}]` |
+| `release` | `session` | Wings calls it, not the chat: the last chat page that followed the session closed (its tab closed). A provider that runs the agent itself may stop it after a grace, unless a page follows it again meanwhile (the page that opens in place of the closed one after an update). Claude Code's waits 60 s |
 
 `capabilities`: `fork`, `steer`, `resume`, `compact`, `revert`, `questions`, `plans`, `edit_before_allow`, `limits`,
 `cost`, `transcript`, `streams_tool_output`, `turn_ids` (`strong` \| `weak` \| `none`). The chat leaves out what a provider

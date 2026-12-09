@@ -141,12 +141,16 @@ impl Follows {
         self.0.lock().unwrap().len()
     }
 
-    /// The page `frame` closed: it follows nothing more.
-    pub(super) fn forget(&self, frame: u64) {
-        let follower = self.0.lock().unwrap().remove(&frame);
-        if let Some(follower) = follower {
-            end(follower.held.lock().unwrap(), &follower);
-        }
+    /// The page `frame` closed: it follows nothing more. Answers the sessions it followed that no other page of the plugin
+    /// follows now, which their providers are told of (`release`).
+    pub(super) fn forget(&self, frame: u64) -> Vec<(String, String)> {
+        let mut pages = self.0.lock().unwrap();
+        let Some(follower) = pages.remove(&frame) else { return Vec::new() };
+        let held = follower.held.lock().unwrap();
+        let mut released: Vec<(String, String)> = held.sessions.iter().cloned().collect();
+        released.retain(|key| !pages.values().any(|other| other.held.lock().unwrap().sessions.contains(key)));
+        end(held, &follower);
+        released
     }
 
     /// Hands `text`, the JSON `{ provider, frame }` of a frame of `session` that `provider` streamed, to every page that

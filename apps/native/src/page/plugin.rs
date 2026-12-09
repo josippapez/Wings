@@ -733,7 +733,15 @@ impl Drop for Membership {
             .lock()
             .unwrap()
             .retain(|frame| frame.id != self.id);
-        self.shared.follows.forget(self.id);
+        // A session no page follows any more is the provider's to let go of: its tab closed. Its provider waits a while
+        // before it stops the agent, as the page that opens in place of this one after an update follows it again.
+        let released = self.shared.follows.forget(self.id);
+        if let Some(access) = &self.shared.access {
+            for (provider, session) in released {
+                let (reply, _answer) = crate::page::runtime::Reply::channel();
+                access.env.call_provider(&provider, "release", serde_json::json!({ "session": session }), reply);
+            }
+        }
     }
 }
 
