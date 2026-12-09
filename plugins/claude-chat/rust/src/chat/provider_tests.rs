@@ -219,3 +219,34 @@ fn the_more_menu_offers_an_antigravity_chat_once_its_plugin_is_on() {
     assert!(crate::link::installed(crate::link::ANTIGRAVITY));
     assert!(page().contains("New Antigravity chat"));
 }
+
+/// Opens a chat on the provider with a permission card `r1` offering `options` as (id, effect).
+fn with_card(options: &[(&str, &str)]) -> Calls {
+    let calls = wings();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "provider": PROVIDER }), json!({})));
+    let options: Vec<Value> = options.iter().map(|(id, effect)| json!({ "id": id, "label": id, "effect": effect })).collect();
+    frames(&[
+        frame(1, "session.started", json!({ "folder": "/work/shop", "model": "agent-1", "mode": "default" })),
+        frame(2, "request.opened", json!({ "request": { "id": "r1", "kind": "permission", "title": "Run a command", "options": options } })),
+    ]);
+    calls
+}
+
+#[test]
+fn a_deny_picks_the_option_that_denies_and_stops_never_the_first_option() {
+    let calls = with_card(&[("go", "allow_once"), ("stop", "deny_and_stop")]);
+    super::deny("r1");
+    wings_plugin::task::block_on(async {});
+    assert_eq!(called(&calls).last(), Some(&("answer".to_owned(), json!({ "session": "s1", "request": "r1", "option": "stop" }))));
+}
+
+#[test]
+fn a_deny_with_no_option_that_denies_sends_no_answer_and_says_so() {
+    let calls = with_card(&[("go", "allow_once")]);
+    super::deny("r1");
+    wings_plugin::task::block_on(async {});
+    assert!(!called(&calls).iter().any(|(method, _)| method == "answer"), "nothing is answered: {:?}", called(&calls));
+    let said = with(|c| matches!(c.session.items.last(), Some(crate::session::Item::Error(said)) if said == "test-agent/agent offers no option to deny this"));
+    assert!(said, "the chat says there is no such option");
+}

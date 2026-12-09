@@ -761,12 +761,19 @@ fn call_session(input: &crate::link::Input, method: &str, params: Value) {
 /// Answers the request `request` of such a provider with the option that does `effect` (or, for a plan, the one named
 /// `named`), with the words typed and the questions' answers.
 fn answer_session(input: &crate::link::Input, request: &str, effects: &[wings_plugin::session_provider::Effect], named: Option<&str>, feedback: &str, values: Option<Value>) {
+    use wings_plugin::session_provider::Effect;
     let option = with(|c| {
         let asked = c.session.conversation.requests.iter().find(|open| open.id == request)?;
         let option = named.and_then(|named| asked.options.iter().find(|option| option.id == named)).or_else(|| effects.iter().find_map(|effect| asked.options.iter().find(|option| option.effect == *effect)));
-        Some(option.or(asked.options.first()).map(|option| option.id.clone()).unwrap_or_default())
+        // Never the first option as a stand-in: a deny that finds none must not send an Allow.
+        Some(option.map(|option| option.id.clone()))
     });
     let Some(option) = option else { return };
+    let Some(option) = option else {
+        let provider = input.session().map_or("The provider", |(provider, _)| provider);
+        let to = if effects.contains(&Effect::Deny) { "deny" } else { "answer" };
+        return with(|c| c.session.say(Item::Error(format!("{provider} offers no option to {to} this"))));
+    };
     with(|c| c.drafts.remove(request));
     let mut params = json!({ "request": request, "option": option });
     if !feedback.trim().is_empty() {
@@ -1706,7 +1713,7 @@ pub fn edit_proposal_text(request: &str, said: String) {
 pub fn deny(request: &str) {
     if let Some(input) = session_input() {
         let feedback = with(|c| c.drafts.get(request).map(|draft| draft.feedback.clone()).unwrap_or_default());
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny], None, &feedback, None);
+        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, &feedback, None);
     }
     write(|c, _| {
         let draft = c.drafts.remove(request).unwrap_or_default();
@@ -1732,7 +1739,7 @@ pub fn submit(request: &str) {
 /// Declines to answer the questions.
 pub fn skip(request: &str) {
     if let Some(input) = session_input() {
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny], None, "", None);
+        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, "", None);
     }
     write(|c, _| {
         c.drafts.remove(request);
@@ -1756,7 +1763,7 @@ pub fn approve_plan(request: &str, mode: &str) {
 pub fn keep_planning(request: &str) {
     if let Some(input) = session_input() {
         let feedback = with(|c| c.drafts.get(request).map(|draft| draft.feedback.clone()).unwrap_or_default());
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny], None, &feedback, None);
+        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, &feedback, None);
     }
     write(|c, _| {
         let draft = c.drafts.remove(request).unwrap_or_default();
