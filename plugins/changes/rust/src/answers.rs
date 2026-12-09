@@ -9,8 +9,6 @@ use wings_plugin::format::iso_of;
 const FILE_LINES: usize = 300;
 /// Untracked files under a folder with no tracked change show as that folder once there are this many.
 const FOLD_AT: usize = 4;
-/// A commit hash as short as git takes it and still unique in a big repo.
-const HASH: usize = 9;
 
 /// `+12 -3`, or nothing for a file git can't count, like a binary one.
 fn counts(added: Option<u64>, removed: Option<u64>) -> String {
@@ -85,7 +83,7 @@ fn minute(at: f64) -> String {
     format!("{}Z", &iso_of(at.floor() * 1000.0)[..16])
 }
 
-/// The commits, newest first, one line each: short hash, time, author (only when they aren't all one person's), subject,
+/// The commits, newest first, one line each: hash, time, author (only when they aren't all one person's), subject,
 /// refs and whether it is a merge. `refs` are already readable, like `HEAD -> main`.
 pub fn commits_text(root: &str, branch: &str, commits: &[(Commit, Vec<String>)]) -> String {
     if commits.is_empty() {
@@ -98,7 +96,7 @@ pub fn commits_text(root: &str, branch: &str, commits: &[(Commit, Vec<String>)])
         let author = if one { String::new() } else { format!(" {}:", c.author) };
         let refs = if refs.is_empty() { String::new() } else { format!(" ({})", refs.join(", ")) };
         let merge = if c.parents.len() > 1 { " [merge]" } else { "" };
-        format!("{} {}{author} {}{refs}{merge}", &c.hash[..c.hash.len().min(HASH)], minute(c.at), c.subject)
+        format!("{} {}{author} {}{refs}{merge}", c.hash, minute(c.at), c.subject)
     }));
     out.join("\n")
 }
@@ -151,12 +149,13 @@ mod tests {
     }
 
     #[test]
-    fn commits_are_one_line_each_with_a_short_hash_and_the_author_named_once() {
+    fn commits_are_one_line_each_with_the_author_named_once() {
         let commit = |hash: &str, author: &str, parents: usize| Commit { hash: hash.repeat(40), parents: vec!["p".into(); parents], author: author.into(), at: 1_794_477_780.4, ct: 0.0, refs: vec![], subject: "Fix it".into() };
         let one = commits_text("/r", "main", &[(commit("a", "Ada", 1), vec!["HEAD -> main".into(), "origin/main".into()]), (commit("b", "Ada", 2), vec![])]);
-        assert_eq!(one, "/r on main, newest 2 commits, all by Ada:\naaaaaaaaa 2026-11-12T10:03Z Fix it (HEAD -> main, origin/main)\nbbbbbbbbb 2026-11-12T10:03Z Fix it [merge]");
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        assert_eq!(one, format!("/r on main, newest 2 commits, all by Ada:\n{a} 2026-11-12T10:03Z Fix it (HEAD -> main, origin/main)\n{b} 2026-11-12T10:03Z Fix it [merge]"));
         let two = commits_text("/r", "main", &[(commit("a", "Ada", 1), vec![]), (commit("b", "Bo", 1), vec![])]);
-        assert!(two.ends_with("\nbbbbbbbbb 2026-11-12T10:03Z Bo: Fix it"), "{two}");
+        assert!(two.ends_with(&format!("\n{b} 2026-11-12T10:03Z Bo: Fix it")), "{two}");
         assert_eq!(commits_text("/r", "main", &[]), "/r on main: no commits yet");
     }
 }

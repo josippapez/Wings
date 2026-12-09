@@ -65,7 +65,7 @@
       {
         "name": "recent_commits",
         "cliOnly": true,
-        "description": "Lists the newest commits on the current branch of the git repo containing a folder, one line each: short hash, UTC time to the minute, author (named once in the header when all are one person's), subject, refs (branches and tags pointing at it) and [merge] for a merge. `limit` is 1 to 200, 20 by default. Read-only.",
+        "description": "Lists the newest commits on the current branch of the git repo containing a folder, one line each: full hash, UTC time to the minute, author (named once in the header when all are one person's), subject, refs (branches and tags pointing at it) and [merge] for a merge. `limit` is 1 to 200, 20 by default. Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
