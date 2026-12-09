@@ -354,6 +354,15 @@ impl Storage {
 
     /// Deletes everything the plugin stored in this scope, when it's removed or replaced by a plugin from
     /// somewhere else. The scope is refused from then on.
+    /// Moves what `from` stored under `scope` to the id `to`, for a plugin that was renamed. Only before either is in use.
+    pub fn rename(&self, from: &str, to: &str, scope: &str) -> Result<(), String> {
+        let (old, new) = (self.paths(from, scope)?, self.paths(to, scope)?);
+        for (old, new) in [(old.dir, new.dir), (old.old, new.old), (old.migrated, new.migrated), (old.split, new.split)] {
+            not_found_ok(fs::rename(old, new))?;
+        }
+        Ok(())
+    }
+
     pub fn remove(&self, plugin_id: &str, scope: &str) -> Result<(), String> {
         let paths = self.paths(plugin_id, scope)?;
         let bucket = self.bucket(&paths);
@@ -648,6 +657,22 @@ mod tests {
         assert_eq!(s.get("other", "s1", "token-history").unwrap(), None);
         // Ids and scopes name the folder, so they can't point anywhere else.
         assert!(s.get("../demo", "s1", "k").is_err() && s.get("demo", "s1/../s2", "k").is_err() && s.get("demo", "", "k").is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_renamed_plugin_finds_what_it_stored_and_another_scope_stays_put() {
+        let (s, dir) = storage();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("demo.s1.json"), br#"{"old":1}"#).unwrap();
+        s.set("demo", "s1", "k", json!(1)).unwrap();
+        s.set("demo", "s2", "k", json!(2)).unwrap();
+        let again = Storage::new(dir.clone());
+        again.rename("demo", "renamed", "s1").unwrap();
+        assert_eq!(files(&dir), ["demo.s2", "renamed.s1", "renamed.s1.json.migrated"]);
+        assert_eq!((again.get("renamed", "s1", "k").unwrap(), again.get("renamed", "s1", "old").unwrap()), (Some(json!(1)), Some(json!(1))));
+        assert_eq!(again.get("demo", "s2", "k").unwrap(), Some(json!(2)));
+        again.rename("nothing", "else", "s1").unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 

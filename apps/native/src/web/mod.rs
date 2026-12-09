@@ -482,6 +482,9 @@ pub struct Profile {
 impl Profile {
     /// The profile of the plugin `plugin` installed as `scope`, whose storage is kept under `storage_root`.
     pub fn of(plugin: &str, scope: &str, storage_root: &std::path::Path) -> Self {
+        // A renamed plugin goes on under the id it had, whose name its folder, WebKit's store (`uuid`) and Chromium's
+        // folders carry and can't be renamed, so its sign-ins survive the rename (`wings_plugins::store::renamed_from`).
+        let plugin = wings_plugins::store::renamed_from(plugin).unwrap_or(plugin);
         let base = storage_root.parent().unwrap_or(storage_root);
         Self { plugin: plugin.into(), scope: scope.into(), dir: base.join("plugin-web").join(format!("{plugin}.{scope}")), partition: String::new() }
     }
@@ -543,17 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_plugin_keeps_the_web_store_it_had_under_its_old_id() {
+        let storage = std::path::Path::new("/data/plugin-storage");
+        let (new, old) = (Profile::of("chat", "s", storage), Profile::of("claude-chat", "s", storage));
+        assert_eq!(new, old);
+        assert_eq!(new.dir, std::path::Path::new("/data/plugin-web/claude-chat.s"));
+        assert_ne!(Profile::of("chat", "t", storage).uuid(), new.uuid());
+    }
+
+    #[test]
     fn a_partition_has_a_store_of_its_own_and_none_is_the_plugins_one() {
-        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let base = Profile::of("demo", "s", std::path::Path::new("/data/plugin-storage"));
         let (a, b) = (base.with_partition("a"), base.with_partition("b"));
-        assert_eq!(a.dir, std::path::Path::new("/data/plugin-web/chat.s/partitions/a"));
+        assert_eq!(a.dir, std::path::Path::new("/data/plugin-web/demo.s/partitions/a"));
         assert_ne!((a.dir.clone(), a.uuid()), (b.dir.clone(), b.uuid()));
         assert_ne!(a.uuid(), base.uuid());
         // None is today's profile, with the id WebKit's stores made before partitions have.
         let none = base.with_partition("");
         assert_eq!((&none, none.uuid()), (&base, base.uuid()));
         use sha2::{Digest, Sha256};
-        assert_eq!(base.uuid()[..6], Sha256::digest("wings-web\0chat\0s")[..6], "the digest input of a plugin's one store is as it was");
+        assert_eq!(base.uuid()[..6], Sha256::digest("wings-web\0demo\0s")[..6], "the digest input of a plugin's one store is as it was");
         // A partition of a partition is of the plugin, and its folder is found from either.
         assert_eq!(a.with_partition("b"), b);
         assert_eq!(a.base_dir(), base.dir);
@@ -562,9 +574,9 @@ mod tests {
     #[cfg(all(feature = "ui", target_os = "macos"))]
     #[test]
     fn chromium_keeps_each_partition_in_a_folder_of_its_own() {
-        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let base = Profile::of("demo", "s", std::path::Path::new("/data/plugin-storage"));
         let name = |partition: &str| chromium::runtime::dir_name(&base.with_partition(partition));
-        assert_eq!((name("").as_str(), name("a").as_str(), name("b").as_str()), ("chat.s", "chat.s~a", "chat.s~b"));
+        assert_eq!((name("").as_str(), name("a").as_str(), name("b").as_str()), ("demo.s", "demo.s~a", "demo.s~b"));
     }
 
     /// Opening a Browser tab in a debug build quit the app: `NSUUID::from_bytes` failed objc2's argument type check.

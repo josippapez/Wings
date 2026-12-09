@@ -916,7 +916,7 @@ mod tests {
     fn a_window_that_held_only_its_download_closes_when_it_is_over() {
         let (sender, heard) = async_channel::unbounded();
         let tell = Tell::new(sender, EntityId::from(1u64), Some("pop".into()));
-        let profile = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let profile = Profile::of("demo", "s", std::path::Path::new("/data/plugin-storage"));
         let closed = |heard: &async_channel::Receiver<(SharedString, Heard)>| std::iter::from_fn(|| heard.try_recv().ok()).any(|(_, heard)| matches!(heard, Heard::Closed));
         let start = |close: bool| super::super::downloads::begin(&tell, &profile, "https://a.com/x.zip", "", "x.zip", close, std::rc::Rc::new(|| {})).expect("a downloads folder").0;
         let id = start(true);
@@ -939,7 +939,7 @@ mod tests {
     /// not keep two accounts of a site signed in at once.
     #[test]
     fn web_views_of_different_partitions_have_different_profiles() {
-        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let base = Profile::of("demo", "s", std::path::Path::new("/data/plugin-storage"));
         let spec = |name: &str, partition: &str| Spec {
             name: name.to_owned().into(),
             url: None,
@@ -972,7 +972,7 @@ mod tests {
             fn place(&mut self, _: &Window, _: Option<Bounds<Pixels>>) {}
             fn go(&mut self, _: &WebGo, _: u64) {}
         }
-        let base = Profile::of("chat", "s", std::path::Path::new("/data/plugin-storage"));
+        let base = Profile::of("demo", "s", std::path::Path::new("/data/plugin-storage"));
         let spec = |name: &str, partition: &str, popup: Option<u64>| Spec {
             name: name.to_owned().into(),
             url: None,
@@ -1003,7 +1003,7 @@ mod tests {
     #[test]
     fn a_kept_partition_is_listed_for_removal_and_one_kept_only_while_wings_runs_is_not() {
         let storage = tempfile::tempdir().unwrap();
-        let base = Profile::of("chat", "s", &storage.path().join("plugin-storage"));
+        let base = Profile::of("demo", "s", &storage.path().join("plugin-storage"));
         let spec = |name: &str, partition: &str, keep_data: bool| Spec {
             name: name.to_owned().into(),
             url: None,

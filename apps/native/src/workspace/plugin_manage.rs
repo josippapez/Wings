@@ -339,6 +339,38 @@ impl Workspace {
         Ok(())
     }
 
+    /// Follows up on what the store did with plugins that have a new id (`Store::adopt_renamed`), once as the app starts.
+    /// A renamed one's storage and keychain secrets are keyed by its id and scope, so they move to the new id. Its web
+    /// data stays where it is, since `web::Profile` keeps naming it by its old id. The old copy of one that was installed
+    /// under both ids is forgotten like a removed plugin.
+    pub(super) fn adopt_renamed_plugins(&self, renamed: Vec<Result<store::Renamed, String>>) {
+        for result in renamed {
+            match result {
+                Ok(store::Renamed::Moved { from, to, scope, secrets }) => {
+                    if let Some(paths) = &self.config.plugins
+                        && let Err(error) = wings_plugin_storage::Storage::new(paths.storage.clone()).rename(from, to, &scope)
+                    {
+                        eprintln!("[plugins] couldn't move {from} storage to {to}: {error}");
+                    }
+                    for name in secrets {
+                        match crate::secrets::get(from, &scope, &name) {
+                            Ok(Some(value)) => match crate::secrets::set(to, &scope, &name, &value) {
+                                Ok(()) => {
+                                    let _ = crate::secrets::delete(from, &scope, &name);
+                                }
+                                Err(error) => eprintln!("[plugins] couldn't move {from} secret {name} to {to}: {error}"),
+                            },
+                            Ok(None) => {}
+                            Err(error) => eprintln!("[plugins] couldn't read {from} secret {name}: {error}"),
+                        }
+                    }
+                }
+                Ok(store::Renamed::Dropped { from, old }) => self.forget_plugin_data(from, &old),
+                Err(error) => eprintln!("Couldn't rename a plugin: {error}"),
+            }
+        }
+    }
+
     /// Deletes the secrets and storage of a scope nothing can reach any more. A failure only leaves an orphan.
     pub(super) fn forget_plugin_data(&self, id: &str, old: &SecretScope) {
         for name in &old.names {

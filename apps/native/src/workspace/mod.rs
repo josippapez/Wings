@@ -620,6 +620,8 @@ impl Workspace {
                 if let Err(error) = store.lock().unwrap().adopt_moved_in() {
                     eprintln!("Couldn't point a plugin at its new place in the Wings repo: {error}");
                 }
+                let renamed = store.lock().unwrap().adopt_renamed();
+                this.adopt_renamed_plugins(renamed);
                 let found = installed::discover_in(&store.lock().unwrap());
                 installed::start(found, paths, &env)
             }

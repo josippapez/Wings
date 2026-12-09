@@ -453,8 +453,60 @@ struct File {
 }
 
 fn read(path: &Path) -> Option<File> {
-    let file: File = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let mut file: File = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    rename_plugins(&mut file);
     (file.version == VERSION).then_some(file)
+}
+
+/// Every place the file names a plugin that has a new id (`wings_plugins::store::renamed_to`: `claude-chat` is `chat`),
+/// as the plugin's id alone or as the start of `plugin:page`: its tabs, its right sidebar pages, the new tab choice, the
+/// sections turned off, the pins in the dock and the project bar, and the plugins announced. Read again on every load,
+/// and the next save writes the new names. Can go once everyone has updated past the release that renamed it.
+fn rename_plugins(file: &mut File) {
+    fn rename(key: &mut String) {
+        let (id, rest) = key
+            .split_once(':')
+            .map_or((key.as_str(), None), |(id, rest)| (id, Some(rest)));
+        if let Some(to) = wings_plugins::store::renamed_to(id) {
+            *key = rest.map_or_else(|| to.to_owned(), |rest| format!("{to}:{rest}"));
+        }
+    }
+    let settings = &mut file.settings;
+    for key in settings
+        .dock_pins
+        .iter_mut()
+        .flatten()
+        .chain(&mut settings.new_tab)
+        .chain(settings.pinned_buttons.iter_mut().flatten())
+        .chain(&mut settings.seen_plugins)
+    {
+        rename(key);
+    }
+    let hidden = std::mem::take(&mut settings.sections_hidden);
+    settings.sections_hidden = hidden
+        .into_iter()
+        .map(|mut key| {
+            rename(&mut key);
+            key
+        })
+        .collect();
+    for off in settings.sections_off.values_mut() {
+        *off = std::mem::take(off)
+            .into_iter()
+            .map(|mut key| {
+                rename(&mut key);
+                key
+            })
+            .collect();
+    }
+    for project in file.projects.values_mut() {
+        for tab in &mut project.plugin_tabs {
+            rename(&mut tab.plugin);
+        }
+        for split in project.right.iter_mut().flatten() {
+            rename(&mut split.plugin);
+        }
+    }
 }
 
 /// Every project's entry and the settings, for moving them to another file (`data_dir::migrate`).
@@ -894,6 +946,74 @@ mod tests {
         );
         save(&path, "/a", split(), settings(13.0)).unwrap();
         assert_eq!(load(&path, "/a"), Some(split()));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_names_the_plugin_by_its_old_id_loads_with_the_new_one() {
+        let path = temp_file("renamed");
+        let old = serde_json::json!({
+            "version": 1,
+            "dock_pins": ["tasks", "claude-chat"],
+            "new_tab": "claude-chat:chat",
+            "sections_hidden": ["claude-chat:chats", "tasks:board"],
+            "sections_off": { "/a": ["claude-chat:chats"] },
+            "pinned_buttons": ["claude-chat:helpers", "claude-chat-notes:x"],
+            "seen_plugins": ["claude-chat"],
+            "projects": { "/a": {
+                "tabs": [],
+                "active": null,
+                "plugin_tabs": [{ "plugin": "claude-chat", "view": "chat", "args": { "n": 1 } }, { "plugin": "tasks", "view": "board" }],
+                "right": [{ "plugin": "claude-chat", "page": "session" }],
+            } },
+        });
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, old.to_string()).unwrap();
+        let (settings, projects) = read_all(&path).unwrap();
+        assert_eq!(
+            settings.dock_pins,
+            Some(vec!["tasks".into(), "chat".into()])
+        );
+        assert_eq!(settings.new_tab.as_deref(), Some("chat:chat"));
+        assert_eq!(
+            settings.sections_hidden,
+            BTreeSet::from(["chat:chats".to_owned(), "tasks:board".to_owned()])
+        );
+        assert_eq!(
+            settings.sections_off["/a"],
+            BTreeSet::from(["chat:chats".to_owned()])
+        );
+        assert_eq!(
+            settings.pinned_buttons,
+            Some(vec!["chat:helpers".into(), "claude-chat-notes:x".into()])
+        );
+        assert_eq!(settings.seen_plugins, ["chat"]);
+        let project = &projects["/a"];
+        let tabs: Vec<_> = project
+            .plugin_tabs
+            .iter()
+            .map(|tab| (tab.plugin.as_str(), tab.view.as_str()))
+            .collect();
+        assert_eq!(tabs, [("chat", "chat"), ("tasks", "board")]);
+        assert_eq!(
+            project.plugin_tabs[0].args,
+            Some(serde_json::json!({ "n": 1 }))
+        );
+        assert_eq!(project.right.as_ref().unwrap()[0].plugin, "chat");
+        // Saving writes the new names, and the file loads the same again.
+        save(
+            &path,
+            "/a",
+            load(&path, "/a").unwrap(),
+            load_settings(&path),
+        )
+        .unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("claude-chat:")
+        );
+        assert_eq!(load(&path, "/a").unwrap().plugin_tabs[0].plugin, "chat");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

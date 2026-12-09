@@ -358,6 +358,55 @@ impl Store {
         if moved { self.save() } else { Ok(()) }
     }
 
+    /// Installs the plugins renamed in the Wings repo (`RENAMED`) under their new id, in place, so they keep what the user
+    /// set up: an installed copy from the repo's `plugins/<old id>` becomes `<new id>` from `plugins/<new id>` with its
+    /// folder, enabled state, approval, scope and secret names, and a later update brings the new code. The manifest of the
+    /// copy gets its new id, so it loads as the new plugin on this start with the access it was approved for. One installed
+    /// from a file, a link or somewhere else keeps its id. When the new id is installed already, the old copy is removed
+    /// and the new one left as it is.
+    pub fn adopt_renamed(&mut self) -> Vec<Result<Renamed, String>> {
+        let ours: Vec<_> = RENAMED.iter().copied().filter(|(from, _)| self.official_install(from)).collect();
+        ours.into_iter().map(|(from, to)| self.rename(from, to)).collect()
+    }
+
+    fn rename(&mut self, from: &'static str, to: &'static str) -> Result<Renamed, String> {
+        let (old_dir, new_dir) = (self.root.join(from), self.root.join(to));
+        if self.entries.contains_key(to) || self.dev.contains(to) {
+            match fs::remove_dir_all(&old_dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("couldn't remove {from}: {e}")),
+                _ => {}
+            }
+            self.plugins.remove(from);
+            let entry = self.entries.remove(from).expect("an official install has an entry");
+            self.save()?;
+            return Ok(Renamed::Dropped { from, old: SecretScope { scope: entry.scope, names: entry.secrets } });
+        }
+        if old_dir.is_dir() {
+            // A folder with the new id and no entry belongs to nobody: an install replaces it the same way.
+            let _ = fs::remove_dir_all(&new_dir);
+            fs::rename(&old_dir, &new_dir).map_err(|e| format!("couldn't move {from} to {to}: {e}"))?;
+            if let Err(e) = set_manifest_id(&new_dir, to) {
+                let _ = fs::rename(&new_dir, &old_dir);
+                return Err(format!("couldn't rename {from} to {to}: {e}"));
+            }
+        }
+        let mut entry = self.entries.remove(from).expect("an official install has an entry");
+        if let Source::Github { folder, .. } = &mut entry.source {
+            *folder = Some(format!("plugins/{to}"));
+        }
+        let moved = Renamed::Moved { from, to, scope: entry.scope.clone(), secrets: entry.secrets.clone() };
+        self.plugins.remove(from);
+        match loading::load(&new_dir) {
+            Ok(plugin) => {
+                self.plugins.insert(to.into(), plugin);
+            }
+            Err(e) => log_line!("[plugins] skipped renamed {to}: {e}"),
+        }
+        self.entries.insert(to.into(), entry);
+        self.save()?;
+        Ok(moved)
+    }
+
     /// Links of the companions an official plugin needs that aren't installed: for each `COMPANIONS` pair whose first
     /// is installed from the Wings repo, the second's folder there, unless it's installed, from anywhere, or loaded from
     /// the repo by a dev build.
@@ -438,6 +487,14 @@ impl Store {
         let tmp = self.state_file.with_extension("json.tmp");
         fs::write(&tmp, json).and_then(|()| fs::rename(&tmp, &self.state_file)).map_err(|e| e.to_string())
     }
+}
+
+/// Writes `id` as the id in the manifest of the plugin in `dir`, leaving the rest of it as it is.
+fn set_manifest_id(dir: &Path, id: &str) -> Result<(), String> {
+    let file = dir.join("wings-plugin.json");
+    let mut manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    manifest["id"] = id.into();
+    fs::write(&file, serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 /// Extracts the folder that holds `wings-plugin.json`. Refuses paths that leave the folder and oversized packages.
@@ -718,8 +775,33 @@ pub fn parent_of(child: &str) -> Option<&'static str> {
     COMPANIONS.iter().find(|(_, second)| *second == child).map(|(first, _)| *first)
 }
 
-/// Wings' own plugins that are no longer in the repo: Notes became the Project page, and `claude-chat` is `chat` now.
-const RETIRED: &[&str] = &["notes", "claude-chat"];
+/// Wings' own plugins that are no longer in the repo: Notes became the Project page.
+const RETIRED: &[&str] = &["notes"];
+/// Wings' own plugins whose id changed: each one's old id and new id. The new one's folder in the repo's `plugins/` is
+/// named after it. `adopt_renamed` moves an installed copy over, with its data. Can go once everyone has updated past
+/// the release that renamed `claude-chat` to `chat`: the entry in `RENAMED`, `Store::adopt_renamed`, `Storage::rename`'s
+/// call, the id lists in `saved::rename_plugins`, and the web profile's and job claim's use of `renamed_from`.
+const RENAMED: &[(&str, &str)] = &[("claude-chat", "chat")];
+
+/// The id an official plugin was installed under before it was renamed to `id`.
+pub fn renamed_from(id: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|(_, to)| *to == id).map(|(from, _)| *from)
+}
+
+/// The id an official plugin installed as `id` is called now, if it was renamed.
+pub fn renamed_to(id: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|(from, _)| *from == id).map(|(_, to)| *to)
+}
+
+/// What `Store::adopt_renamed` did with a plugin that has a new id.
+#[derive(Debug)]
+pub enum Renamed {
+    /// Installed as `to` now, with its approval, enabled state and scope as they were. What is stored under the id
+    /// (its storage, its keychain secrets named in `secrets`) is for the caller to move.
+    Moved { from: &'static str, to: &'static str, scope: String, secrets: Vec<String> },
+    /// `to` was installed already, so the old copy is gone. Its data is for the caller to delete.
+    Dropped { from: &'static str, old: SecretScope },
+}
 /// Wings' own plugins that started in a repo of their own: each one's id and that repo.
 const MOVED_IN: &[(&str, &str)] = &[("claude-accounts", "josippapez/wings-claude-accounts")];
 
@@ -896,17 +978,73 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_installed_as_claude_chat_is_uninstalled_and_the_chat_beside_it_stays() {
+    fn the_chat_installed_as_claude_chat_becomes_chat_with_its_scope_secrets_and_approval() {
         let (mut s, dir) = store();
-        let official = |id: &str| Source::Github { repo: "josippapez/Wings".into(), folder: Some(format!("plugins/{id}")) };
+        let parent = companion_package("claude-chat", &["claude [-p]"], serde_json::json!({}));
+        s.install(&parent, official("claude-chat"), None).unwrap();
+        s.install(&companion_package("claude-code", &["claude [-p]"], serde_json::json!({})), official("claude-code"), Some("claude-code")).unwrap();
+        for id in ["claude-chat", "claude-code"] {
+            s.set_enabled(id, true, Some(Grant::of(&s.plugins[id].manifest))).unwrap();
+        }
+        s.note_secret("claude-chat", "token", true).unwrap();
+        let scope = s.storage_scope("claude-chat").unwrap();
+
+        let done = s.adopt_renamed();
+        assert_eq!(done.len(), 1);
+        match done[0].as_ref().unwrap() {
+            Renamed::Moved { from, to, scope: moved, secrets } => assert_eq!((*from, *to, moved, secrets), ("claude-chat", "chat", &scope, &vec!["token".to_string()])),
+            other => panic!("{other:?}"),
+        }
+        let check = |s: &Store| {
+            assert!(s.source("claude-chat").is_none() && s.dir("claude-chat").is_none(), "no claude-chat left");
+            assert_eq!(s.source("chat"), Some(official("chat")));
+            assert!(s.active("chat").is_some(), "on and approved, with no new prompt");
+            assert_eq!(s.known_storage_scope("chat"), Some(scope.clone()));
+            assert_eq!(s.entries["chat"].secrets, ["token"]);
+            assert!(s.is_builtin("chat"));
+        };
+        check(&s);
+        assert!(!dir.join("plugins/claude-chat").exists() && dir.join("plugins/chat").is_dir());
+        check(&Store::load(dir.join("plugins"), dir.join("plugins.json"), None));
+        // Its companion still counts as its companion, and isn't asked for again.
+        assert!(s.missing_companions().is_empty());
+        assert!(s.active("claude-code").is_some());
+        // The next update from the new folder is an update of the same install.
+        s.install(&companion_package("chat", &["claude [-p]"], serde_json::json!({})), official("chat"), Some("chat")).unwrap();
+        assert_eq!((s.known_storage_scope("chat"), s.entries["chat"].secrets.clone()), (Some(scope), vec!["token".to_string()]));
+        assert!(s.adopt_renamed().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn with_chat_installed_too_the_old_claude_chat_is_removed_and_chat_is_left_as_it_was() {
+        let (mut s, dir) = store();
         let pkg = |id: &str| package(&[("wings-plugin.json", &manifest(id, &[])), ("main.js", "")]);
         s.install(&pkg("claude-chat"), official("claude-chat"), None).unwrap();
         s.install(&pkg("chat"), official("chat"), None).unwrap();
-        let removed = s.remove_retired();
-        assert_eq!(removed.len(), 1);
-        assert_eq!(removed[0].as_ref().unwrap().0, "claude-chat");
+        s.set_enabled("chat", true, Some(Grant::of(&s.plugins["chat"].manifest))).unwrap();
+        s.note_secret("claude-chat", "old", true).unwrap();
+        s.note_secret("chat", "new", true).unwrap();
+        let (old_scope, scope) = (s.storage_scope("claude-chat").unwrap(), s.storage_scope("chat").unwrap());
+        let done = s.adopt_renamed();
+        match done[0].as_ref().unwrap() {
+            Renamed::Dropped { from, old } => assert_eq!((*from, &old.scope, &old.names), ("claude-chat", &old_scope, &vec!["old".to_string()])),
+            other => panic!("{other:?}"),
+        }
         assert!(s.source("claude-chat").is_none() && !dir.join("plugins/claude-chat").exists());
-        assert!(s.source("chat").is_some());
+        assert!(s.active("chat").is_some());
+        assert_eq!((s.known_storage_scope("chat"), s.entries["chat"].secrets.clone()), (Some(scope), vec!["new".to_string()]));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_claude_chat_from_a_file_or_another_repo_keeps_its_id() {
+        let (mut s, dir) = store();
+        let pkg = || package(&[("wings-plugin.json", &manifest("claude-chat", &[])), ("main.js", "")]);
+        s.install(&pkg(), Source::File, None).unwrap();
+        assert!(s.adopt_renamed().is_empty() && s.source("claude-chat").is_some() && s.source("chat").is_none());
+        s.install(&pkg(), Source::Github { repo: "someone/claude-chat".into(), folder: None }, None).unwrap();
+        assert!(s.adopt_renamed().is_empty() && s.source("claude-chat").is_some() && s.source("chat").is_none());
         let _ = fs::remove_dir_all(dir);
     }
 

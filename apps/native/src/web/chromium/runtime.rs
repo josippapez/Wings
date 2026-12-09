@@ -964,10 +964,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let browser = crate::web::Profile::of("browser", "b", std::path::Path::new("/data/plugin-storage"));
-        let work = crate::web::Profile::of("chat", "c", std::path::Path::new("/data/plugin-storage")).with_partition("work");
+        let work = crate::web::Profile::of("demo", "c", std::path::Path::new("/data/plugin-storage")).with_partition("work");
         super::super::homes::make_global(root, &super::dir_name(&browser)).unwrap();
         assert_eq!(super::last_used_name(root, &browser), "Default");
-        assert_eq!(super::last_used_name(root, &work), "chat.c~work");
+        assert_eq!(super::last_used_name(root, &work), "demo.c~work");
         super::super::homes::make_global(root, &super::dir_name(&work)).unwrap();
         assert_eq!((super::last_used_name(root, &work).as_str(), super::last_used_name(root, &browser).as_str()), ("Default", "browser.b"));
     }

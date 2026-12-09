@@ -416,4 +416,9 @@ fn jobs_of_a_plugin_are_taken_once_and_leave_the_others() {
     assert_eq!(taken, [1, 3]);
     assert!(servers.claim_jobs("chat").is_empty());
     assert_eq!(servers.claim_jobs("other").len(), 1);
+    // A job the plugin's old id started before the rename is the renamed plugin's, and says so from then on.
+    *servers.jobs.lock().unwrap() = vec![job(4, "claude-chat"), job(5, "other")];
+    let taken = servers.claim_jobs("chat");
+    assert_eq!(taken.iter().map(|(_, job)| (job.job, job.owner["plugin"].as_str().unwrap())).collect::<Vec<_>>(), [(4, "chat")]);
+    assert_eq!(servers.claim_jobs("claude-chat").len(), 0);
 }

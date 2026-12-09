@@ -833,10 +833,17 @@ impl Servers {
     }
 
     /// Takes the jobs the servers ran for the plugin `plugin` when the app started, once.
+    /// A renamed plugin takes the jobs its old id started before the app updated (`store::renamed_from`), which would
+    /// otherwise be stopped, and they are its own from then on.
     pub fn claim_jobs(&self, plugin: &str) -> Vec<(PathBuf, JobInfo)> {
+        let old = wings_plugins::store::renamed_from(plugin);
         let mut jobs = self.jobs.lock().unwrap();
-        let (theirs, others) = std::mem::take(&mut *jobs).into_iter().partition(|(_, job)| job.owner["plugin"] == plugin);
+        let (mut theirs, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *jobs).into_iter().partition(|(_, job)| job.owner["plugin"] == plugin || old.is_some_and(|old| job.owner["plugin"] == old));
         *jobs = others;
+        for (_, job) in &mut theirs {
+            job.owner["plugin"] = plugin.into();
+        }
         theirs
     }
 
