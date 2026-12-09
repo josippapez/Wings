@@ -264,6 +264,9 @@ pub fn closed(tokens: &[u64]) {
 /// What a command answers that got no answer in time. It may still be carried out.
 const SLOW: &str = "The page took too long to answer. It may be busy loading: wait_for it, then try again.";
 
+/// What `eval` answers when its script is still running at `RESULT_MS`: a script that polls the page, not a page that loads.
+const EVAL_SLOW: &str = "The script ran past 30 s, so Wings stopped waiting for it. To wait for something on the page, use wait_for.";
+
 /// How long a memory snapshot may take: a big page's is hundreds of MB.
 const MEMORY_MS: u32 = 100_000;
 
@@ -1028,7 +1031,9 @@ pub async fn run(op: Value) -> Result<Value, String> {
         "scroll" => helper(&tab, "scroll", &[json!({ "ref": op["ref"], "to": op["to"], "x": op["x"], "y": op["y"] })]).await,
         "drag" => and_then(&tab, &key, drag(&tab, &op)).await,
         "network" => network(&tab, &op).await,
-        "eval" => command(&tab, |token| wings_plugin::ui::web_eval(&agent_js::returning(op["script"].as_str().unwrap_or_default()), true, token)).await,
+        "eval" => command(&tab, |token| wings_plugin::ui::web_eval(&agent_js::returning(op["script"].as_str().unwrap_or_default()), true, token))
+            .await
+            .map_err(|why| if why == SLOW { EVAL_SLOW.to_owned() } else { why }),
         "logs" => command(&tab, |token| json!({ "action": "logs", "token": token })).await,
         "dialog" => {
             let accept = op["accept"].as_bool().ok_or("dialog takes accept: true for OK or false for Cancel")?;
@@ -1327,6 +1332,16 @@ mod tests {
         with(|page| page.tabs.active_mut().state = state(true));
         let told = status();
         assert_eq!((told["url"].as_str(), told["title"].as_str()), (Some("https://mail.example.com:8443"), Some("")));
+    }
+
+    /// A script that polls the page past the wait was told the page might be loading, and wrote the same loop again.
+    #[test]
+    fn a_script_still_running_at_the_wait_says_it_ran_too_long_and_points_at_wait_for() {
+        record();
+        let out = run_op(json!({ "op": "eval", "script": "for (;;) await new Promise(r => setTimeout(r, 2000));" }));
+        testing::fire_timers();
+        testing::settle();
+        assert_eq!(out.borrow().clone(), Some(Err(EVAL_SLOW.into())));
     }
 
     #[test]

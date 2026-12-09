@@ -55,6 +55,9 @@ const GUARD_BINDING: &str = "wingsGuard";
 
 /// What a script returned that isn't JSON, as WebKit says it (`mac::json_of`).
 const NOT_JSON: &str = "The script returned something that isn't JSON: return plain values, arrays and objects";
+/// What Chromium answers a script that was still running when the page went to a new document or closed, word for word
+/// (`content/browser/devtools/devtools_session.cc`), often before Wings hears of the new document.
+const TARGET_CLOSED: &str = "Inspected target navigated or closed";
 
 /// A page's side of the agent's commands.
 #[derive(Default)]
@@ -407,7 +410,7 @@ fn evaluate(expression: &str, unique: &str) -> Value {
 
 /// What `Runtime.evaluate` answered, as a script's answer: its value as JSON, `null` for none, or why it failed.
 pub fn value_of(answer: Result<Value, String>) -> Result<Value, String> {
-    let answer = answer?;
+    let answer = answer.map_err(|why| if why == TARGET_CLOSED { MOVED_ON.to_owned() } else { why })?;
     if let Some(details) = answer.get("exceptionDetails") {
         return Err(exception_text(details));
     }
@@ -2258,6 +2261,7 @@ mod tests {
         assert_eq!(threw(json!({ "type": "object", "description": "TypeError: x is not a function\n    at f" })), Err("TypeError: x is not a function".into()));
         assert_eq!(threw(json!({ "type": "string", "value": "plain" })), Err("plain".into()));
         assert_eq!(value_of(Err("Cannot find context with specified id".into())), Err("Cannot find context with specified id".into()));
+        assert_eq!(value_of(Err(TARGET_CLOSED.into())), Err(MOVED_ON.into()), "a reload mid-script says so in plain words");
     }
 
     #[test]

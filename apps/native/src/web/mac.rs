@@ -973,7 +973,7 @@ fn eval(view: &WKWebView, script: &str, world: &WKContentWorld, told: &Tell, obs
 }
 
 /// Why a script's answer was thrown away.
-pub(in crate::web) const MOVED_ON: &str = "The page moved on while the script ran, so its answer was dropped: try again";
+pub(in crate::web) const MOVED_ON: &str = "The page went to a new document while the script ran, so the script stopped: wait_for the page, then run it again";
 
 /// What a script returned, as JSON, read by Foundation from what WebKit made of it. One that isn't JSON (a date, a node)
 /// is an error rather than an exception, which would end the app: Foundation checks it first, inside an array, so a
