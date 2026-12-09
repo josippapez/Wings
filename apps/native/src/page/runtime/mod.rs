@@ -30,19 +30,19 @@ const HEAP_BYTES: usize = 64 * 1024 * 1024;
 /// How much memory a page may grow to: it holds what it shows, and a long Claude chat with its screenshots (a 36 MB
 /// transcript) ran out at 64 MB and stopped. Memory is only taken as a page grows; this is where a runaway one stops.
 const PAGE_HEAP_BYTES: usize = 512 * 1024 * 1024;
-/// How much memory the main of a plugin that provides sessions may grow to (`Link::big_heap`): it runs the chats' agent
-/// CLIs and keeps each session it streams, which outgrew a main's 64 MB as the chat's page did.
-const INTEGRATION_HEAP_BYTES: usize = 512 * 1024 * 1024;
+/// How much memory the main of a plugin that provides sessions, an outside one too, may grow to (`Link::big_heap`): it
+/// runs the chats' agent CLIs and keeps each session it streams, which outgrew a main's 64 MB as the chat's page did.
+const PROVIDER_MAIN_HEAP_BYTES: usize = 512 * 1024 * 1024;
 const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
 /// Clicks and messages waiting for a frame that is busy. More than this are dropped, as a stuck frame can't use them
 /// anyway, and the sender never waits for it; a broadcast waits on a thread instead (`Inbox::deliver`).
 const QUEUED_COMMANDS: usize = 256;
 /// Broadcasts that wait for room in the queue of a frame that is behind. More are dropped, as a frame this far behind
 /// misses what `Inbox::send` tells it: a frame broadcasting in a loop to a busy one grew the host's memory without bound.
-const MAX_BROADCASTS_BEHIND: usize = 1024;
+pub(crate) const MAX_BROADCASTS_BEHIND: usize = 1024;
 /// ... and the bytes of those broadcasts: a broadcast may be 1,000,000 characters, so 1,024 of them are far more than a
 /// frame this far behind is worth. More than this waiting are dropped as well.
-const MAX_BROADCAST_BYTES_BEHIND: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_BROADCAST_BYTES_BEHIND: usize = 64 * 1024 * 1024;
 const MAX_MESSAGE_CHARS: usize = 500;
 
 #[derive(Debug, PartialEq)]

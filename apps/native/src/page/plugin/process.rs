@@ -397,7 +397,7 @@ fn session_id(value: Option<&Value>) -> Result<Option<String>, String> {
     }
 }
 
-const SESSION_TAKEN: &str = "Claude Code is already running this session elsewhere in Wings. Open it again here once it has finished.";
+const SESSION_TAKEN: &str = "This session is already running elsewhere in Wings. Open it again here once it has finished.";
 
 /// A program a frame left running when the plugin was updated or restarted, until a frame takes it over.
 pub(super) struct Orphan {
@@ -512,34 +512,25 @@ impl Shared {
                 reloaded: Mutex::default(),
             })
         };
-        // Only a place that comes back after a restart keeps a program running once Wings has quit: a tab's page of one
-        // of Wings' own plugins, or the main of a built-in integration plugin, for the session it runs.
+        // A main keeps a program through a restart of Wings for the session it runs, which its next main takes over.
+        if survive && matches!(place, Some(Place::Main)) && access.integration() && session.is_none() {
+            return Err("A program a main keeps through a restart of Wings needs the session it runs".into());
+        }
         #[cfg(unix)]
-        let owned_by = match (&place, survive) {
-            (Some(Place::Page(state)), true) if access.builtin && state.is_tab() => Some(("tab", json!(state.key()))),
-            (Some(Place::Main), true) if access.integration() => {
-                if session.is_none() {
-                    return Err("A program main keeps running through a restart of Wings needs the session it runs".into());
-                }
-                Some(("main", json!(true)))
-            }
-            _ => None,
-        };
-        #[cfg(unix)]
-        if let Some((key, owned_by)) = owned_by
+        if let Some(owner) = server::Owner::keeping(place.as_ref(), survive, &access)
             && let Some(socket) = access.env.job_server()
         {
             self.room(&self.processes.lock().unwrap(), &token)?;
             let launch = || process::launch(&access.plugin, &program, &args, &cwd, config_dir.as_deref(), notifications);
-            let mut owner = json!({
+            let mut record = json!({
                 "plugin": self.config.id, "token": shown(&token), "program": program, "args": args,
                 "cwd": cwd.to_string_lossy(), "session": session,
             });
-            owner[key] = owned_by;
+            owner.write_to(&mut record);
             // A server that stopped answering (killed, say) is replaced, as for a pane, and the program tried there once.
-            let started = server::start(&socket, launch()?, owner.clone(), input.as_deref()).or_else(|error| {
+            let started = server::start(&socket, launch()?, record.clone(), input.as_deref()).or_else(|error| {
                 let again = access.env.replace_job_server(&socket, &error.to_string()).ok_or(error)?;
-                server::start(&again, launch().map_err(std::io::Error::other)?, owner, input.as_deref())
+                server::start(&again, launch().map_err(std::io::Error::other)?, record, input.as_deref())
             });
             match started {
                 Ok((job, events)) => {

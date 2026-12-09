@@ -725,3 +725,33 @@ fn a_plugins_calls_share_its_threads_instead_of_starting_one_each() {
     // Room for what other tests start meanwhile.
     assert!(grew < 250, "600 calls started {grew} threads");
 }
+
+/// Whether the main of a plugin of `kind` may grow its memory to `bytes`.
+fn main_may_grow_to(kind: super::testing::Kind, bytes: usize) -> bool {
+    struct Grows(usize, mpsc::Sender<bool>);
+    impl Guest for Grows {
+        fn start(&mut self, cx: &mut Cx<'_>) {
+            let _ = self.1.send(cx.may_grow_to(self.0));
+        }
+    }
+    let manifest = json!({ "contributes": kind.contributes() });
+    let rig = super::testing::Rig::with(super::testing::plugin(manifest), kind.builtin(), vec![]);
+    let (sender, grown) = mpsc::channel();
+    let source = fake::source("main", move || Box::new(Grows(bytes, sender.clone())));
+    rig.host.start_main(&source, |_| {}).unwrap();
+    grown.recv_timeout(WAIT).expect("the main to start")
+}
+
+/// A provider's main keeps the sessions it streams: one of Wings' own or from outside, it may grow past the 64 MB another
+/// main keeps to.
+#[test]
+fn a_session_providers_main_may_grow_past_the_64_mb_another_main_keeps_to() {
+    use super::testing::Kind;
+    const MB: usize = 1024 * 1024;
+    assert!(main_may_grow_to(Kind::OwnProvider, 500 * MB));
+    assert!(!main_may_grow_to(Kind::OwnProvider, 513 * MB));
+    assert!(main_may_grow_to(Kind::OutsideProvider, 500 * MB));
+    assert!(!main_may_grow_to(Kind::OwnPlain, 65 * MB));
+    assert!(!main_may_grow_to(Kind::OutsidePlain, 65 * MB));
+    assert!(main_may_grow_to(Kind::OutsidePlain, 64 * MB));
+}

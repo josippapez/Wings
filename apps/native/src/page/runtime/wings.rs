@@ -12,7 +12,7 @@ pub trait Link: Send + Sync + 'static {
     /// it starts is answered at once, and an answer sent before the host listed the page was lost.
     fn wait_to_join(&self) {}
     fn set_visible(&self, _visible: bool) {}
-    /// Whether the frame is the main of a plugin that provides sessions, which may grow to `INTEGRATION_HEAP_BYTES`.
+    /// Whether the frame is the main of a plugin that provides sessions, which may grow to `PROVIDER_MAIN_HEAP_BYTES`.
     fn big_heap(&self) -> bool {
         false
     }

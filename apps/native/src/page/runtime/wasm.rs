@@ -20,7 +20,7 @@
 //! (`keep_compiled_in`); the code of modules no installed plugin has is removed as the app starts (`prune_compiled`).
 
 use super::{
-    Command, Event, HEAP_BYTES, INTEGRATION_HEAP_BYTES, Inbox, Job, Link, Message, PAGE_HEAP_BYTES, PageRuntime, QUEUED_COMMANDS, Queue,
+    Command, Event, HEAP_BYTES, Inbox, Job, Link, Message, PAGE_HEAP_BYTES, PROVIDER_MAIN_HEAP_BYTES, PageRuntime, QUEUED_COMMANDS, Queue,
     Reply, Role, Store as StorageCall, THREAD_STACK_BYTES, Tree, message, overran,
 };
 use std::{
@@ -87,7 +87,7 @@ pub(super) struct Host {
     waiting: usize,
     /// What the frame said as it panicked (`PANICKED`), for the trap that follows.
     panicked: Option<String>,
-    pub(super) limits: StoreLimits,
+    limits: StoreLimits,
 }
 
 /// What one turn of a frame may run: a page's more than a main's.
@@ -95,14 +95,23 @@ fn turn_fuel(page: bool) -> u64 {
     if page { PAGE_TURN_FUEL } else { TURN_FUEL }
 }
 
-/// What a frame's memory may grow to, a page's or a session provider's main's (`big`) more than another
-/// main's, and its one memory and one table, as a Rust module has. The size is each memory's, and wasmtime takes modules
+/// What a frame is, for how much memory it may grow to.
+#[derive(Clone, Copy)]
+enum FrameKind {
+    Page,
+    /// The main of a plugin that provides sessions.
+    ProviderMain,
+    Main,
+}
+
+/// What a frame's memory may grow to, a page's or a session provider's main's more than another main's, and its one
+/// memory and one table, as a Rust module has. The size is each memory's, and wasmtime takes modules
 /// with the multi-memory proposal by default: a module could have declared ten thousand memories of that size.
-fn limits(page: bool, big: bool) -> StoreLimits {
-    let heap = match (page, big) {
-        (true, _) => PAGE_HEAP_BYTES,
-        (false, true) => INTEGRATION_HEAP_BYTES,
-        (false, false) => HEAP_BYTES,
+fn limits(frame: FrameKind) -> StoreLimits {
+    let heap = match frame {
+        FrameKind::Page => PAGE_HEAP_BYTES,
+        FrameKind::ProviderMain => PROVIDER_MAIN_HEAP_BYTES,
+        FrameKind::Main => HEAP_BYTES,
     };
     StoreLimitsBuilder::new()
         .memory_size(heap)
@@ -123,7 +132,14 @@ fn config() -> Config {
 
 impl Host {
     pub(super) fn new(render: bool, link: Arc<dyn Link>, queue: Queue, emit: Emit) -> Self {
-        let limits = limits(render, link.big_heap());
+        let frame = if render {
+            FrameKind::Page
+        } else if link.big_heap() {
+            FrameKind::ProviderMain
+        } else {
+            FrameKind::Main
+        };
+        let limits = limits(frame);
         Self {
             render,
             link,
@@ -134,6 +150,12 @@ impl Host {
             panicked: None,
             limits,
         }
+    }
+
+    /// Whether the frame's memory may grow to `bytes`, as its limits say when a module grows it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn may_grow_to(&mut self, bytes: usize) -> bool {
+        wasmtime::ResourceLimiter::memory_growing(&mut self.limits, 0, bytes, None).unwrap_or(false)
     }
 
     /// The `render` import: the page's tree as JSON.
@@ -865,26 +887,17 @@ mod tests {
 mod heap_tests {
     use wasmtime::ResourceLimiter;
 
-    use super::{limits, turn_fuel};
+    use super::{FrameKind, limits, turn_fuel};
 
     /// A page may grow past the 64 MB a main keeps to: a long chat's page ran out there and stopped.
     #[test]
     fn a_page_may_grow_to_512_mb_and_a_main_to_64() {
         const MB: usize = 1024 * 1024;
-        let (mut page, mut main) = (limits(true, false), limits(false, false));
+        let (mut page, mut main) = (limits(FrameKind::Page), limits(FrameKind::Main));
         assert!(page.memory_growing(0, 500 * MB, None).unwrap());
         assert!(!page.memory_growing(0, 513 * MB, None).unwrap());
         assert!(main.memory_growing(0, 64 * MB, None).unwrap());
         assert!(!main.memory_growing(0, 65 * MB, None).unwrap());
-    }
-
-    /// A session provider's main keeps the sessions it streams, and may grow as a page does.
-    #[test]
-    fn a_providers_main_may_grow_to_512_mb() {
-        const MB: usize = 1024 * 1024;
-        let mut main = limits(false, true);
-        assert!(main.memory_growing(0, 500 * MB, None).unwrap());
-        assert!(!main.memory_growing(0, 513 * MB, None).unwrap());
     }
 
     /// A page's turn may run ten times a main's: a long chat's read-back passed a main's second and was stopped.

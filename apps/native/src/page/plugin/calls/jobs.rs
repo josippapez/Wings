@@ -14,11 +14,11 @@ use wings_ptyd::{
 
 use crate::page::plugin::{
     FrameState, StatePlace,
-    testing::{Caller, Heard, Rig, pane, plugin},
+    testing::{Caller, Heard, Kind, Rig, pane, plugin},
 };
 
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
-const TAKEN: &str = "Claude Code is already running this session elsewhere in Wings. Open it again here once it has finished.";
+const TAKEN: &str = "This session is already running elsewhere in Wings. Open it again here once it has finished.";
 
 fn tmp() -> PathBuf {
     std::env::temp_dir().canonicalize().unwrap()
@@ -277,12 +277,10 @@ fn a_tabs_program_runs_in_a_new_terminal_server_once_the_one_it_had_stopped_answ
 
 const CLICK: &str = "A page can write to a program only right after you click or type in it";
 
-/// A plugin that may run `script` with `sh`, one of Wings' own when `builtin`, declaring a session provider when
-/// `provider`, in a fake app whose terminal server listens at `server`.
-fn provider_rig(script: &str, server: &Path, builtin: bool, provider: bool) -> Rig {
-    let contributes = if provider { json!({ "sessionProviders": [{ "id": "agent", "name": "Agent" }] }) } else { json!({}) };
-    let manifest = json!({ "permissions": { "processes": [format!("sh {script} []")] }, "contributes": contributes });
-    let rig = Rig::with(plugin(manifest), builtin, vec![pane("1", "/a")]);
+/// A plugin of `kind` that may run `script` with `sh`, in a fake app whose terminal server listens at `server`.
+fn provider_rig(script: &str, server: &Path, kind: Kind) -> Rig {
+    let manifest = json!({ "permissions": { "processes": [format!("sh {script} []")] }, "contributes": kind.contributes() });
+    let rig = Rig::with(plugin(manifest), kind.builtin(), vec![pane("1", "/a")]);
     *rig.env.projects.lock().unwrap() = vec![tmp()];
     *rig.env.job_server.lock().unwrap() = Some(server.to_owned());
     rig
@@ -299,7 +297,7 @@ fn an_integration_plugins_main_writes_to_the_program_it_started_without_a_click(
     let (server, _host) = test_host(Config::default());
     let marker = tmp().join(format!("wings-job-main-write-{}", std::process::id()));
     let script = marks_its_end(&marker, "main-write");
-    let rig = provider_rig(&script, &server, true, true);
+    let rig = provider_rig(&script, &server, Kind::OwnProvider);
     let main = Caller::main(&rig.host);
     main.send("spawn", main_spawn("agent", &script, None, false));
     // No click reaches main: the write goes because the plugin is a built-in integration plugin.
@@ -322,8 +320,8 @@ fn an_outside_providers_main_and_a_main_that_provides_nothing_still_cant_write_w
     let (server, _host) = test_host(Config::default());
     let marker = tmp().join(format!("wings-job-main-refused-{}", std::process::id()));
     let script = marks_its_end(&marker, "main-refused");
-    for (builtin, provider, what) in [(false, true, "an outside plugin that provides sessions"), (true, false, "one of Wings' own that provides none")] {
-        let rig = provider_rig(&script, &server, builtin, provider);
+    for (kind, what) in [(Kind::OutsideProvider, "an outside plugin that provides sessions"), (Kind::OwnPlain, "one of Wings' own that provides none")] {
+        let rig = provider_rig(&script, &server, kind);
         let main = Caller::main(&rig.host);
         main.send("spawn", main_spawn("agent", &script, None, false));
         assert_eq!(main.call("processWrite", json!({ "token": "agent", "text": "x\n" })), Err(CLICK.into()), "{what}");
@@ -339,7 +337,7 @@ fn an_integration_mains_program_runs_on_through_a_restart_of_wings_and_its_next_
     let (server, _host) = test_host(Config::default());
     let flag = tmp().join(format!("wings-job-main-flag-{}", std::process::id()));
     let script = waits_for(&flag, "main-restart");
-    let rig = provider_rig(&script, &server, true, true);
+    let rig = provider_rig(&script, &server, Kind::OwnProvider);
     let before = Caller::main(&rig.host);
     before.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
     before.send("processWrite", json!({ "token": "agent", "text": "first\n" }));
@@ -387,20 +385,20 @@ fn only_an_integration_mains_program_for_a_session_outlives_wings() {
     let marker = tmp().join(format!("wings-job-main-here-{}", std::process::id()));
     let script = marks_its_end(&marker, "main-here");
     // An outside provider's main, and the main of one of Wings' own that provides nothing, run it in the app.
-    for (builtin, provider) in [(false, true), (true, false)] {
-        let rig = provider_rig(&script, &server, builtin, provider);
+    for kind in [Kind::OutsideProvider, Kind::OwnPlain] {
+        let rig = provider_rig(&script, &server, kind);
         let main = Caller::main(&rig.host);
         main.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
         main.send("processStop", json!({ "token": "agent" }));
         assert!(hear(&main, 2).1.iter().all(Result::is_ok));
-        assert!(Control::connect(&server).unwrap().jobs().unwrap().is_empty(), "builtin {builtin}, provider {provider}");
+        assert!(Control::connect(&server).unwrap().jobs().unwrap().is_empty(), "{kind:?}");
     }
     // An integration plugin's main names the session the program is kept for.
-    let rig = provider_rig(&script, &server, true, true);
+    let rig = provider_rig(&script, &server, Kind::OwnProvider);
     let main = Caller::main(&rig.host);
     assert_eq!(
         main.call("spawn", main_spawn("agent", &script, None, true)),
-        Err("A program main keeps running through a restart of Wings needs the session it runs".into())
+        Err("A program a main keeps through a restart of Wings needs the session it runs".into())
     );
     assert!(Control::connect(&server).unwrap().jobs().unwrap().is_empty());
     let _ = std::fs::remove_file(&marker);
@@ -412,7 +410,7 @@ fn a_mains_program_kept_through_a_restart_is_stopped_when_its_plugin_is_no_longe
     let (server, _host) = test_host(Config::default());
     let marker = tmp().join(format!("wings-job-main-demoted-{}", std::process::id()));
     let script = marks_its_end(&marker, "main-demoted");
-    let rig = provider_rig(&script, &server, true, true);
+    let rig = provider_rig(&script, &server, Kind::OwnProvider);
     let main = Caller::main(&rig.host);
     main.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
     main.send("processWrite", json!({ "token": "agent", "text": "first\n" }));
@@ -431,34 +429,4 @@ fn a_mains_program_kept_through_a_restart_is_stopped_when_its_plugin_is_no_longe
     assert_eq!(Caller::main(&next).call("processes", json!({})), Ok(json!([])));
     std::fs::remove_file(&marker).unwrap();
     std::fs::remove_file(&script).unwrap();
-}
-
-/// Whether the main of a plugin, one of Wings' own when `builtin`, declaring a session provider when `provider`, may grow
-/// its memory to `bytes`.
-fn main_may_grow_to(builtin: bool, provider: bool, bytes: usize) -> bool {
-    use crate::page::runtime::fake::{self, Cx, Guest};
-    struct Grows(usize, std::sync::mpsc::Sender<bool>);
-    impl Guest for Grows {
-        fn start(&mut self, cx: &mut Cx<'_>) {
-            let _ = self.1.send(cx.may_grow_to(self.0));
-        }
-    }
-    let rig = provider_rig("x", &tmp().join("no-server.sock"), builtin, provider);
-    let (sender, grown) = std::sync::mpsc::channel();
-    let source = fake::source("main", move || Box::new(Grows(bytes, sender.clone())));
-    rig.host.start_main(&source, |_| {}).unwrap();
-    grown.recv_timeout(Duration::from_secs(10)).expect("the main to start")
-}
-
-/// A provider's main keeps the sessions it streams: one of Wings' own or from outside, it may grow past the 64 MB another
-/// main keeps to (the user decided on 2026-12-09).
-#[test]
-fn a_session_providers_main_may_grow_past_the_64_mb_another_main_keeps_to() {
-    const MB: usize = 1024 * 1024;
-    assert!(main_may_grow_to(true, true, 500 * MB));
-    assert!(!main_may_grow_to(true, true, 513 * MB));
-    assert!(main_may_grow_to(false, true, 500 * MB), "an outside provider's main");
-    assert!(!main_may_grow_to(true, false, 65 * MB), "a main of Wings' own that provides nothing");
-    assert!(!main_may_grow_to(false, false, 65 * MB), "an outside main that provides nothing");
-    assert!(main_may_grow_to(false, false, 64 * MB));
 }

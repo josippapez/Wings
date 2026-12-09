@@ -571,6 +571,29 @@ pub(super) fn pane(id: &str, cwd: &str) -> PaneEntry {
     }
 }
 
+/// What a plugin of a test is: one of Wings' own or from outside, providing sessions to the chat or not.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Kind {
+    OwnProvider,
+    OutsideProvider,
+    OwnPlain,
+    OutsidePlain,
+}
+
+impl Kind {
+    pub fn builtin(self) -> bool {
+        matches!(self, Kind::OwnProvider | Kind::OwnPlain)
+    }
+
+    /// What its manifest contributes: a session provider, or nothing.
+    pub fn contributes(self) -> Value {
+        match self {
+            Kind::OwnProvider | Kind::OutsideProvider => json!({ "sessionProviders": [{ "id": "agent", "name": "Agent" }] }),
+            Kind::OwnPlain | Kind::OutsidePlain => json!({}),
+        }
+    }
+}
+
 /// A host for `plugin`, in a fake app, with the panes `panes`.
 pub(super) struct Rig {
     pub host: PluginHost,

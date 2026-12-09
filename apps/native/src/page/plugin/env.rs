@@ -778,12 +778,12 @@ pub trait Env: Send + Sync + 'static {
     /// The plugin narrowed its link `link` to `words`, or with `None` let its pattern alone say again. The host has checked
     /// the plugin declares the link, and the words.
     fn set_link_words(&self, _plugin: &str, _link: &str, _words: Option<std::collections::HashSet<String>>) {}
-    /// The socket of the terminal server that runs the programs a tab's page asks to keep through a restart of Wings
-    /// (`spawn`'s `survive`), while one runs. `None` runs them in the app.
+    /// The socket of the terminal server that runs the programs a tab's page, or an integration plugin's main, asks to
+    /// keep through a restart of Wings (`spawn`'s `survive`), while one runs. `None` runs them in the app.
     fn job_server(&self) -> Option<PathBuf> {
         None
     }
-    /// The terminal server at `gone` couldn't start a program a tab asked to keep (`error`): the app says so in the
+    /// The terminal server at `gone` couldn't start a program a tab's page or a main asked to keep (`error`): the app says so in the
     /// terminal server's log and, when that server no longer answers, starts another, as it does for a pane. The
     /// server to try once more, `None` to run the program in the app.
     fn replace_job_server(&self, _gone: &std::path::Path, _error: &str) -> Option<PathBuf> {
@@ -796,7 +796,7 @@ pub trait Env: Send + Sync + 'static {
     }
 }
 
-/// A program a plugin's tab ran in the terminal server, which Wings' run before this one left running.
+/// A program a plugin's tab page or main ran in the terminal server, which Wings' run before this one left running.
 #[derive(Clone, Debug)]
 pub struct LeftJob {
     pub socket: PathBuf,
@@ -813,12 +813,17 @@ pub struct Access {
 }
 
 impl Access {
+    /// Whether the plugin declares `sessionProviders`: it provides sessions to the chat, one of Wings' own or from outside.
+    pub fn provides_sessions(&self) -> bool {
+        wings_plugins::permissions::session_provider_ids(&self.plugin).next().is_some()
+    }
+
     /// Whether the plugin is a built-in integration plugin: one of Wings' own that runs a coding agent's CLI for the chat
-    /// (it declares `sessionProviders`). Its main writes to the programs it starts without a click, keeps them running
+    /// (it provides sessions). Its main writes to the programs it starts without a click, keeps them running
     /// through a restart of Wings. Any other plugin, an outside provider included, keeps the limits
     /// every plugin has.
     pub fn integration(&self) -> bool {
-        self.builtin && wings_plugins::permissions::session_provider_ids(&self.plugin).next().is_some()
+        self.builtin && self.provides_sessions()
     }
 
     /// The folder for `CLAUDE_CONFIG_DIR` in a program the plugin runs in `cwd` with `account`, `None` to leave it as it

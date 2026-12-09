@@ -74,18 +74,24 @@ impl Running {
     }
 }
 
+/// What a plugin the world starts is: a provider of `claude`, which may act as the chat, answers what it is asked, or is
+/// one of Wings' own.
+#[derive(Default)]
+struct Setup {
+    provider: bool,
+    chat: bool,
+    answers: bool,
+    builtin: bool,
+}
+
 impl World {
     fn new() -> Self {
         Self { env: FakeEnv::new(), root: Root::new() }
     }
 
-    /// Starts the plugin `id`, a provider of `claude` when `provider`, which may act as the chat when `chat`.
-    fn start(&self, id: &str, provider: bool, chat: bool, answers: bool) -> Running {
-        self.start_as(id, provider, chat, answers, false)
-    }
-
-    /// `start`, as one of Wings' own plugins when `builtin`.
-    fn start_as(&self, id: &str, provider: bool, chat: bool, answers: bool, builtin: bool) -> Running {
+    /// Starts the plugin `id` as `setup` says.
+    fn start(&self, id: &str, setup: Setup) -> Running {
+        let Setup { provider, chat, answers, builtin } = setup;
         let contributes = if provider { json!({ "sessionProviders": [{ "id": "claude", "name": "Claude Code" }] }) } else { json!({}) };
         let plugin = plugin(json!({ "id": id, "permissions": { "sessionChat": chat }, "contributes": contributes }));
         let host = Arc::new(PluginHost::with_access(
@@ -100,11 +106,11 @@ impl World {
     }
 
     fn chat(&self) -> Running {
-        self.start("chat", false, true, false)
+        self.start("chat", Setup { chat: true, ..Setup::default() })
     }
 
     fn agent(&self) -> Running {
-        self.start("agent", true, false, true)
+        self.start("agent", Setup { provider: true, answers: true, ..Setup::default() })
     }
 }
 
@@ -121,7 +127,7 @@ fn a_plugin_without_the_chat_permission_is_refused_the_list_the_calls_and_the_fr
     let call = json!({ "provider": "agent/claude", "method": "echo", "params": {} });
     assert_eq!(agent.call("callProvider", call.clone()), Err("agent may not use session providers".into()));
     // A plugin that holds only the other plugin permissions is refused the same.
-    let other = world.start("tools", false, false, false);
+    let other = world.start("tools", Setup::default());
     assert_eq!(other.call("callProvider", call), Err("tools may not use session providers".into()));
     // The chat hears the frame, and the plugin without the permission nothing, nor a change of the list.
     let chat = world.chat();
@@ -164,7 +170,7 @@ fn a_call_reaches_the_named_provider_and_its_answer_comes_back() {
 #[test]
 fn only_wings_own_chat_drives_wings_own_provider() {
     let world = World::new();
-    let _own = world.start_as("claude-code", true, false, true, true);
+    let _own = world.start("claude-code", Setup { provider: true, answers: true, builtin: true, ..Setup::default() });
     let _outside_provider = world.agent();
     let outside = world.chat();
     let call = json!({ "provider": "claude-code/claude", "method": "echo", "params": {} });
@@ -172,7 +178,7 @@ fn only_wings_own_chat_drives_wings_own_provider() {
     assert_eq!(outside.call("callProvider", call.clone()), refused);
     assert_eq!(Page::open(&outside.host).call("followSession", json!({ "provider": "claude-code/claude", "session": "k1" })), refused);
     assert!(outside.call("callProvider", json!({ "provider": "agent/claude", "method": "echo" })).is_ok());
-    let own = world.start_as("chat", false, true, false, true);
+    let own = world.start("chat", Setup { chat: true, builtin: true, ..Setup::default() });
     assert_eq!(own.call("callProvider", call), Ok(json!({ "provider": "claude", "method": "echo", "params": {} })));
 }
 
@@ -211,7 +217,7 @@ fn frames_reach_the_chat_in_order_tagged_with_the_provider() {
         assert_eq!(chat.next(), ("providerFrame".to_owned(), json!({ "provider": "agent/claude", "frame": frame(seq) })));
     }
     // A second chat hears them too.
-    let second = world.start("chat-two", false, true, false);
+    let second = world.start("chat-two", Setup { chat: true, ..Setup::default() });
     assert_eq!(streaming.call("sendFrame", json!({ "provider": "claude", "frame": frame(40) })), Ok(json!(null)));
     assert_eq!(chat.next().1["frame"]["seq"], 40);
     assert_eq!(second.next().1["frame"]["seq"], 40);
@@ -250,7 +256,7 @@ fn the_list_updates_when_a_provider_plugin_is_added_or_removed() {
     assert_eq!(chat.next(), ("providers".to_owned(), listed.clone()));
     assert_eq!(chat.call("providers", json!({})), Ok(listed));
     // A plugin that provides nothing changes nothing, and removing the provider empties the list.
-    let _other = world.start("tools", false, false, false);
+    let _other = world.start("tools", Setup::default());
     drop(agent);
     world.env.running.remove("agent");
     assert_eq!(chat.next(), ("providers".to_owned(), json!([])));
@@ -428,7 +434,7 @@ fn a_burst_of_frames_reaches_a_following_page_in_a_few_paced_batches() {
 fn only_a_page_of_the_chat_follows_a_session() {
     let world = World::new();
     let (_agent, chat) = (world.agent(), world.chat());
-    let tools = world.start("tools", false, false, false);
+    let tools = world.start("tools", Setup::default());
     let params = json!({ "provider": "agent/claude", "session": "s1" });
     assert_eq!(Page::open(&tools.host).call("followSession", params.clone()), Err("tools may not use session providers".into()));
     let page = Page::open(&chat.host);
@@ -444,7 +450,7 @@ fn only_a_page_of_the_chat_follows_a_session() {
 #[test]
 fn a_session_no_page_follows_once_its_page_closes_is_released_to_its_provider() {
     let world = World::new();
-    let agent = world.start("agent", true, false, false);
+    let agent = world.start("agent", Setup { provider: true, ..Setup::default() });
     let chat = world.chat();
     let (first, second) = (Page::open(&chat.host), Page::open(&chat.host));
     assert_eq!(first.follow("s1"), Ok(json!(null)));
@@ -461,7 +467,7 @@ fn a_session_no_page_follows_once_its_page_closes_is_released_to_its_provider() 
 #[test]
 fn a_session_the_last_page_unfollows_is_released_to_its_provider() {
     let world = World::new();
-    let agent = world.start("agent", true, false, false);
+    let agent = world.start("agent", Setup { provider: true, ..Setup::default() });
     let chat = world.chat();
     let (first, second) = (Page::open(&chat.host), Page::open(&chat.host));
     let params = json!({ "provider": "agent/claude", "session": "s1" });
