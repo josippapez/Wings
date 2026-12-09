@@ -81,6 +81,53 @@ pub fn open_link(href: &str, account: Value) -> bool {
     true
 }
 
+/// Whether `href` is a claude.ai page the artifact view has no use for and that is a chat: the "Ask Claude" button's. Any
+/// claude.ai page the view doesn't show (`claude_page`) counts, except the pages that sign in or out and claude.ai's own API,
+/// which keep going where they went. The button's exact address isn't known, so this doesn't look for one.
+pub fn chat_link(href: &str) -> bool {
+    let Some(rest) = href.trim().strip_prefix("https://") else { return false };
+    let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    if !matches!(host, "claude.ai" | "www.claude.ai") || claude_page(href).is_some() {
+        return false;
+    }
+    let first = path.trim_start_matches('/').split(['/', '?', '#']).next().unwrap_or_default();
+    !matches!(first, "login" | "logout" | "oauth" | "api" | "magic-link")
+}
+
+/// `text` with its `%XX` escapes and `+` read as the bytes and spaces they stand for.
+fn unescaped(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let (mut out, mut at) = (Vec::new(), 0);
+    while at < bytes.len() {
+        let hex = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok()).and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[at], hex) {
+            (b'%', Some(byte)) => (out.push(byte), at += 3).1,
+            (b'+', _) => (out.push(b' '), at += 1).1,
+            (byte, _) => (out.push(byte), at += 1).1,
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What the composer of the chat "Ask Claude" opens starts with: the artifact (its title when known, and its address), then
+/// the prompt the button's address carries in its `q` or `prompt`, if it does.
+pub fn ask_draft(artifact: &str, title: &str, href: &str) -> String {
+    let title = title.trim();
+    let named = if title.is_empty() || title == "Claude" { artifact.to_owned() } else { format!("{title} {artifact}") };
+    let query = href.split('#').next().unwrap_or_default().split_once('?').map_or("", |(_, query)| query);
+    let prompt = query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, value)| matches!(*key, "q" | "prompt") && !value.is_empty()).map(|(_, value)| unescaped(value));
+    match prompt {
+        Some(prompt) => format!("About this artifact: {named}\n\n{}", prompt.trim()),
+        None => format!("About this artifact: {named}\n\n"),
+    }
+}
+
+/// "Ask Claude" on an artifact page, which claude.ai would answer in its web chat: opens a chat of Claude Code in a tab beside
+/// this one (the same project), under `account` (`{ "name": ... }`), with the artifact in the message box for you to ask about.
+pub fn ask_here(artifact: &str, title: &str, href: &str, account: Value) {
+    drop(host::open_new_tab_beside("chat", &json!({ "account": account, "draft": ask_draft(artifact, title, href) })));
+}
+
 /// Opens claude.ai's sign-in in the `artifact` view under the account `name` (None is the default one), or shows the tab
 /// that has it open already. Signed in there, that account's artifacts open signed in.
 pub fn sign_in(name: Option<String>) {
@@ -492,6 +539,18 @@ mod tests {
         ] {
             assert_eq!(claude_page(&href), None, "{href}");
         }
+    }
+
+    #[test]
+    fn a_chat_link_is_any_claude_page_the_tab_does_not_show_but_the_sign_in_ones() {
+        for href in ["https://claude.ai/new", "https://claude.ai/chat/abc?q=hi", "https://www.claude.ai/new?q=a", "https://claude.ai/projects"] {
+            assert!(chat_link(href), "{href}");
+        }
+        for href in ["https://claude.ai/", "https://claude.ai/login", "https://claude.ai/login?next=%2Fnew", "https://claude.ai/artifact/abc", "https://claude.ai/api/x", "https://claude.com/new", "http://claude.ai/new", "https://example.com/new"] {
+            assert!(!chat_link(href), "{href}");
+        }
+        assert_eq!(ask_draft("https://claude.ai/artifact/a", "Deck", "https://claude.ai/new"), "About this artifact: Deck https://claude.ai/artifact/a\n\n");
+        assert_eq!(ask_draft("https://claude.ai/artifact/a", "", "https://claude.ai/new?prompt=Why%3F+Now#x"), "About this artifact: https://claude.ai/artifact/a\n\nWhy? Now");
     }
 
     #[test]

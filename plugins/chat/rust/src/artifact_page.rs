@@ -13,7 +13,7 @@ use wings_plugin::{
 };
 
 use crate::{
-    artifact::{HOME, account_key, authorize_link, claude_page, signed_in_by},
+    artifact::{HOME, account_key, artifact_link, ask_here, authorize_link, chat_link, claude_page, signed_in_by},
     prefs,
 };
 
@@ -45,6 +45,10 @@ struct Page {
     downloads: downloads::List,
     download_action: Option<(&'static str, u64, u64)>,
     problem: Option<String>,
+    /// The artifact the page shows or last showed, and its title when the page has told it: what "Ask Claude" is about.
+    artifact: Option<(String, String)>,
+    /// The chat address the page last went to, so the several states of one navigation ask once.
+    asked: Option<String>,
 }
 
 thread_local! {
@@ -75,6 +79,7 @@ async fn open() {
     }
     with(|page| {
         page.ready = true;
+        page.artifact = url.clone().filter(|url| artifact_link(url).is_some()).map(|url| (url, String::new()));
         page.url = url;
         page.account = account;
         page.email = email;
@@ -124,6 +129,9 @@ fn view() -> Vec<Node> {
         .prop("fill", true)
         .on("onState", |event| {
             let state = WebState::from_event(event);
+            if asked_claude(&state) {
+                return;
+            }
             let changed = with(|p| {
                 (p.can_go_back, p.can_go_forward) = (state.can_go_back, state.can_go_forward);
                 p.extensions = state.extensions.clone();
@@ -252,11 +260,44 @@ fn signed_in_seen(state: &WebState) -> Option<bool> {
     if state.loading || state.error.is_some() { None } else { signed_in_by(&state.url, &state.title) }
 }
 
+/// The artifact's page going to a claude.ai chat in this same view (its "Ask Claude" button, if that navigates): the view goes
+/// back to the artifact, and the chat opens in Wings instead. True when it did, once for each such address.
+fn asked_claude(state: &WebState) -> bool {
+    let go_ask = with(|p| {
+        if let Some(title) = artifact_link(&state.url).map(|_| &state.title) {
+            let kept = p.artifact.take().filter(|(url, _)| *url == state.url).map(|(_, kept)| kept).unwrap_or_default();
+            p.artifact = Some((state.url.clone(), if title.is_empty() || title == "Claude" { kept } else { title.clone() }));
+        }
+        if !chat_link(&state.url) {
+            p.asked = None;
+            return None;
+        }
+        if p.asked.as_deref() == Some(state.url.as_str()) {
+            return Some(None);
+        }
+        let artifact = p.artifact.clone()?;
+        p.asked = Some(state.url.clone());
+        Some(Some((artifact, p.account.clone())))
+    });
+    match go_ask {
+        Some(Some(((artifact, title), account))) => {
+            go("back");
+            ask_here(&artifact, &title, &state.url, json!({ "name": account }));
+            true
+        }
+        Some(None) => true,
+        None => false,
+    }
+}
+
 /// A window the page opened: Google and SSO sign-in come as one, shown over the artifact until it closes itself. A plain new
 /// tab (a link that opens one) goes to the system browser, which is where its other links go too.
 fn popup_opened(popup: WebPopup) {
     if popup.blocked {
         return;
+    }
+    if chat_link(&popup.url) && let Some((artifact, title)) = with(|p| p.artifact.clone()) {
+        return ask_here(&artifact, &title, &popup.url, json!({ "name": with(|p| p.account.clone()) }));
     }
     match popup.popup {
         Some(id) => with(|p| p.popups.push(id)),
@@ -395,6 +436,74 @@ mod tests {
         assert_eq!(artifact["props"]["command"], web_download("reveal", 4, 1));
         assert!(handlers.call(artifact["props"]["onResult"].as_str().unwrap(), &json!({ "token": 1, "error": "The file isn't in Downloads any more" })));
         assert!(text_of(view()).contains("isn't in Downloads any more"));
+    }
+
+    /// Wings answering, and keeping every view it is asked to open and every address it is asked to open outside.
+    fn wings() -> std::rc::Rc<RefCell<Vec<(String, Value)>>> {
+        let calls = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(Value::Null)
+        });
+        calls
+    }
+
+    fn on_artifact() {
+        with(|p| *p = Page { ready: true, url: Some("https://claude.ai/artifact/abc".into()), account: Some("Work".into()), artifact: Some(("https://claude.ai/artifact/abc".into(), "Q3 deck".into())), ..Page::default() });
+    }
+
+    fn chats(calls: &std::rc::Rc<RefCell<Vec<(String, Value)>>>) -> (Vec<Value>, usize) {
+        let calls = calls.borrow();
+        (calls.iter().filter(|(m, _)| m == "openView").map(|(_, p)| p.clone()).collect(), calls.iter().filter(|(m, _)| m == "openUrl").count())
+    }
+
+    #[test]
+    fn a_popup_to_a_claude_chat_opens_a_wings_chat_with_the_artifact_in_its_message_box() {
+        let calls = wings();
+        on_artifact();
+        popup_opened(WebPopup { url: "https://claude.ai/new".into(), popup: None, ..WebPopup::default() });
+        host::testing::settle();
+        let (views, browser) = chats(&calls);
+        assert_eq!(browser, 0, "not the system browser");
+        assert_eq!(views.len(), 1, "{views:?}");
+        assert_eq!((views[0]["id"].clone(), views[0]["newTab"].clone(), views[0]["after"].clone()), (json!("chat"), json!(true), json!("self")));
+        assert_eq!(views[0]["args"], json!({ "account": { "name": "Work" }, "draft": "About this artifact: Q3 deck https://claude.ai/artifact/abc\n\n" }));
+    }
+
+    #[test]
+    fn a_navigation_to_a_claude_chat_goes_back_and_opens_the_chat_once() {
+        let calls = wings();
+        on_artifact();
+        let state = |url: &str| WebState { url: url.into(), title: "Claude".into(), ..WebState::default() };
+        assert!(!asked_claude(&state("https://claude.ai/artifact/abc")));
+        assert!(asked_claude(&state("https://claude.ai/chat/9?q=what+is+this%3F")));
+        assert!(asked_claude(&state("https://claude.ai/chat/9?q=what+is+this%3F")), "the same navigation's next state");
+        host::testing::settle();
+        let (views, _) = chats(&calls);
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0]["args"]["draft"], "About this artifact: Q3 deck https://claude.ai/artifact/abc\n\nwhat is this?");
+        assert_eq!(with(|p| p.command), Some(("back", 1)));
+    }
+
+    #[test]
+    fn other_claude_pages_and_other_sites_go_where_they_went() {
+        let calls = wings();
+        on_artifact();
+        for url in ["https://claude.ai/login", "https://claude.ai/login?next=%2Fnew", "https://claude.ai/artifact/other", "https://claude.ai/", "https://example.com/new"] {
+            assert!(!asked_claude(&WebState { url: url.into(), ..WebState::default() }), "{url}");
+        }
+        popup_opened(WebPopup { url: "https://claude.ai/login?next=%2Fnew".into(), ..WebPopup::default() });
+        popup_opened(WebPopup { url: "https://example.com/docs".into(), ..WebPopup::default() });
+        popup_opened(WebPopup { url: "https://accounts.google.com/signin".into(), popup: Some(3), ..WebPopup::default() });
+        host::testing::settle();
+        let (views, browser) = chats(&calls);
+        assert!(views.is_empty());
+        assert_eq!(browser, 2, "the two plain links go to the system browser");
+        assert_eq!(with(|p| p.popups.clone()), [3]);
+        // From the start page (no artifact shown) a chat is claude.ai's to show.
+        with(|p| p.artifact = None);
+        assert!(!asked_claude(&WebState { url: "https://claude.ai/new".into(), ..WebState::default() }));
     }
 
     #[test]

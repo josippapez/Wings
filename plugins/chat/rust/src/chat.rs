@@ -576,6 +576,10 @@ async fn open_with(args: Value, saved: Value) {
         c.review = crate::review::from_json(&saved["reviewComments"]);
         c.first_prompt = prompt;
         c.first_relayed = args["relayed"] == true;
+        // A chat opened with a `draft` (the artifact's "Ask Claude") starts with it in the message box, unsent.
+        if let Some(draft) = args["draft"].as_str().filter(|_| saved["sessionId"].is_null()) {
+            c.draft = draft.to_owned();
+        }
         c.folder = basename(&cwd).to_owned();
         c.cwd = cwd;
         c.program = program;
