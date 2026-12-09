@@ -3,8 +3,8 @@
 //! program }` it continues a session that ran in a terminal. The tab keeps the session's id, so after Wings restarts it
 //! continues that session again. Past sessions of the project open in the same tab, and so does a new chat.
 //!
-//! Everything the chat writes to Claude Code is your doing (a message, an answer, a pick, Stop), which Wings checks:
-//! what it asks as Claude Code starts goes with the start.
+//! Everything the chat writes to Claude Code is your doing (a message, an answer, a pick, Stop); what it asks as Claude
+//! Code starts goes with the start. The Claude Code plugin writes it without a click of its own (`link.rs`).
 
 use std::{cell::RefCell, collections::{HashMap, HashSet}};
 
@@ -14,7 +14,9 @@ use wings_plugin::{
     format::{basename, truncate},
     git,
     host,
-    messages, task,
+    messages,
+    session_provider::Effect,
+    task,
 };
 
 use crate::{
@@ -29,8 +31,6 @@ use crate::{
     usage::Panel,
 };
 
-/// What a chat may run Claude Code as: Claude Code itself, or the wrapper a terminal started it through.
-const PROGRAMS: [&str; 2] = ["claude", "claude-rtk"];
 /// How many of the newest items the chat shows at first, and how many more each scroll up to the top adds.
 pub const PAGE: usize = 80;
 /// How many entries of a resumed session's transcript are read back.
@@ -566,7 +566,8 @@ async fn open_with(args: Value, saved: Value) {
             None => return with(|c| c.state = State::Failed("Open a project first. A chat runs Claude Code in a project's folder.".into())),
         },
     };
-    let program = args["program"].as_str().filter(|program| PROGRAMS.contains(program)).unwrap_or("claude").to_owned();
+    // An unknown program is refused by the Claude Code plugin's `start`, which names it.
+    let program = args["program"].as_str().unwrap_or("claude").to_owned();
     let picked = picked_of(&saved, &args);
     let prompt = first_prompt(&saved, &args, &how);
     with(|c| {
@@ -592,7 +593,9 @@ async fn open_with(args: Value, saved: Value) {
         return;
     }
     // One the Claude Code plugin runs for it goes on too: the chat follows it again.
-    let key = saved["provider"].as_str().filter(|_| !how.fork);
+    // Tabs saved by 0.2.202 keep the key as "provider": read that too for one release (then delete it), or an update drops
+    // the chats running.
+    let key = saved["claudeCodeSession"].as_str().or(saved["provider"].as_str()).filter(|_| !how.fork);
     if let Some(key) = key
         && crate::reattach::follow_again(key, resume.clone()).await
     {
@@ -679,9 +682,8 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     };
     let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
     let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get()) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
-    // A chat opened with a prompt sends it with its start, as your first message, since a page may write later only on a click or a key.
-    // The model and effort you last picked go with the start too, before it: a start with no click, as Schedules' or one after
-    // a sign-in, could not write them after.
+    // A chat opened with a prompt sends it with its start, as your first message: the start's input is what Claude Code reads
+    // first. The model and effort you last picked go with the start too, before it.
     let accounts = match resume {
         None => host::accounts_under(&account, &cwd).await.unwrap_or_default(),
         Some(_) => Vec::new(),
@@ -760,8 +762,7 @@ fn call_session(input: &crate::link::Input, method: &str, params: Value) {
 
 /// Answers the request `request` of such a provider with the option that does `effect` (or, for a plan, the one named
 /// `named`), with the words typed and the questions' answers.
-fn answer_session(input: &crate::link::Input, request: &str, effects: &[wings_plugin::session_provider::Effect], named: Option<&str>, feedback: &str, values: Option<Value>) {
-    use wings_plugin::session_provider::Effect;
+fn answer_session(input: &crate::link::Input, request: &str, effects: &[Effect], named: Option<&str>, feedback: &str, values: Option<Value>) {
     let option = with(|c| {
         let asked = c.session.conversation.requests.iter().find(|open| open.id == request)?;
         let option = named.and_then(|named| asked.options.iter().find(|option| option.id == named)).or_else(|| effects.iter().find_map(|effect| asked.options.iter().find(|option| option.effect == *effect)));
@@ -800,6 +801,114 @@ fn session_values(c: &Chat, request: &str) -> Option<Value> {
         values.insert(question.id.clone(), if question.multiple { Value::Array(said) } else { said.swap_remove(0) });
     }
     Some(Value::Object(values))
+}
+
+/// What a click or a key asks of the agent the chat runs. `act` turns it into lines of Claude Code's own protocol, or, for
+/// a session of a provider that answers the contract's calls itself, into those calls. Every other thing a page writes to
+/// Claude Code goes through `write`, which a provider's session refuses quietly.
+enum Action<'a> {
+    Send,
+    Allow { request: &'a str, always: bool },
+    Deny { request: &'a str },
+    Submit { request: &'a str },
+    Skip { request: &'a str },
+    ApprovePlan { request: &'a str, mode: &'a str },
+    KeepPlanning { request: &'a str },
+    Interrupt,
+    SetModel(&'a str),
+    SetEffort(&'a str),
+    SetMode(&'a str),
+}
+
+fn act(action: Action) {
+    match session_input() {
+        Some(input) => act_on_session(&input, action),
+        None => act_on_claude(action),
+    }
+}
+
+/// `action` as the contract's calls on the session of a provider that answers them itself.
+fn act_on_session(input: &crate::link::Input, action: Action) {
+    let refuse = [Effect::Deny, Effect::DenyAndStop];
+    let feedback = |request: &str| with(|c| c.drafts.get(request).map(|draft| draft.feedback.clone()).unwrap_or_default());
+    match action {
+        Action::Send => send_to_session(input),
+        Action::Allow { request, always } => {
+            let effects = if always { [Effect::AllowAlways, Effect::AllowSession, Effect::AllowOnce] } else { [Effect::AllowOnce, Effect::AllowSession, Effect::AllowAlways] };
+            answer_session(input, request, &effects, None, "", None);
+        }
+        Action::Deny { request } | Action::KeepPlanning { request } => answer_session(input, request, &refuse, None, &feedback(request), None),
+        Action::Submit { request } => {
+            let Some(values) = with(|c| session_values(c, request)) else { return };
+            answer_session(input, request, &[Effect::AllowOnce, Effect::Other], None, "", Some(values));
+        }
+        Action::Skip { request } => answer_session(input, request, &refuse, None, "", None),
+        Action::ApprovePlan { request, mode } => answer_session(input, request, &[Effect::AllowOnce, Effect::AllowSession], Some(mode), "", None),
+        Action::Interrupt => call_session(input, "interrupt", json!({})),
+        // Shown at once: the contract's `set` has no line to echo the pick back. Not kept for the next chat, as a Claude
+        // chat's are (`keep_choice`): those are Claude's own model names and efforts, which another provider's are not.
+        Action::SetModel(model) => {
+            with(|c| c.session.model = Some(model.to_owned()));
+            call_session(input, "set", json!({ "model": model }));
+        }
+        Action::SetEffort(effort) => {
+            with(|c| c.session.effort = Some(effort.to_owned()));
+            call_session(input, "set", json!({ "effort": effort }));
+        }
+        Action::SetMode(mode) => {
+            with(|c| c.session.mode = Some(mode.to_owned()));
+            call_session(input, "set", json!({ "mode": mode }));
+        }
+    }
+}
+
+/// `action` as the lines of Claude Code's own protocol.
+fn act_on_claude(action: Action) {
+    match action {
+        Action::Send => send_to_claude(),
+        Action::Allow { request, always } => write(|c, _| {
+            let edited = c.drafts.remove(request).and_then(|draft| draft.edit);
+            c.session.allow_edited(request, always, edited.as_deref())
+        }),
+        Action::Deny { request } => write(|c, _| {
+            let draft = c.drafts.remove(request).unwrap_or_default();
+            c.session.deny(request, &draft.feedback)
+        }),
+        Action::Submit { request } => write(|c, _| {
+            let draft = c.drafts.get(request)?;
+            let line = c.session.submit(request, draft)?;
+            c.drafts.remove(request);
+            Some(line)
+        }),
+        Action::Skip { request } => write(|c, _| {
+            c.drafts.remove(request);
+            c.session.deny(request, "The user skipped these questions without answering.")
+        }),
+        Action::ApprovePlan { request, mode } => write(|c, n| {
+            c.drafts.remove(request);
+            c.session.approve_plan(request, mode, n)
+        }),
+        Action::KeepPlanning { request } => {
+            write(|c, _| {
+                let draft = c.drafts.remove(request).unwrap_or_default();
+                let said = if draft.feedback.trim().is_empty() { "The user wants you to keep planning. Don't start the work yet." } else { draft.feedback.as_str() };
+                // The comments left on the plan are what to change.
+                let said = crate::review::message(said, &crate::plan_doc::take(&mut c.review));
+                c.session.deny(request, &said)
+            });
+            save_tab();
+        }
+        Action::Interrupt => write(|c, n| lines(c.session.provider().interrupt(n))),
+        Action::SetModel(model) => {
+            write(|c, n| lines(c.session.provider().pick_model(model, n)));
+            keep_choice("model", model);
+        }
+        Action::SetEffort(effort) => {
+            write(|c, n| lines(c.session.provider().pick_effort(effort, n)));
+            keep_choice("effort", effort);
+        }
+        Action::SetMode(mode) => write(|c, n| lines(c.session.provider().set_mode(mode, n))),
+    }
 }
 
 /// Said in place of a chat when the Claude Code plugin, which runs Claude Code for it, is turned off or not installed.
@@ -907,7 +1016,7 @@ pub(crate) fn save_tab() {
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
     // The Claude Code plugin's session the chat follows, which a page that opens in its place follows again.
-    state["provider"] = with(|c| crate::link::key(&c.input).map(str::to_owned)).into();
+    state["claudeCodeSession"] = with(|c| crate::link::key(&c.input).map(str::to_owned)).into();
     // A hit usage limit's reset, armed or not, so its card comes back after Wings or the chat restarts.
     state["limitArmed"] = with(|c| c.session.limit.kept(&c.session.limits)).into();
     // Comments left in the diff viewer and not sent yet stay across a restart.
@@ -959,7 +1068,7 @@ pub(crate) fn check_edited_files() {
 }
 
 /// Lists the project's files for @-mentions: git's own list, so ignored files stay out. Done here, not by Claude Code's
-/// file suggestions, because Wings lets the page write to Claude Code only on a click or a key.
+/// file suggestions.
 pub(crate) fn load_files(run: u32, cwd: String) {
     task::spawn(async move {
         // Not a git folder, or no git: no menu, and nothing to tell.
@@ -1351,10 +1460,11 @@ pub fn name(c: &Chat) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// Writes what `make` makes of the chat and the next request number, while Claude Code runs.
+/// Writes what `make` makes of the chat and the next request number, while Claude Code runs. A session of a provider that
+/// answers the contract's calls itself takes none of Claude Code's lines, so it gets nothing, and no error either.
 pub(crate) fn write(make: impl FnOnce(&mut Chat, u32) -> Option<String>) {
     let written = with(|c| {
-        let input = c.input.clone()?;
+        let input = c.input.clone().filter(|input| input.session().is_none())?;
         c.requests += 1;
         let n = c.requests;
         Some((input, make(c, n)?))
@@ -1405,7 +1515,7 @@ fn open_builtin(c: &mut Chat, local: crate::builtin::Local) -> String {
 /// Sends the draft as your message, or queues it while Claude works. A `/name` the chat answers itself, or one Claude Code
 /// runs only in its terminal, isn't sent (`builtin.rs`).
 pub fn send() {
-    use crate::builtin::{Found, Local};
+    use crate::builtin::Local;
     // Whatever goes out answers the suggestion, so the emptied box doesn't offer it again.
     with(|c| {
         if !c.draft.trim().is_empty() || !c.images.is_empty() {
@@ -1459,8 +1569,7 @@ pub fn send() {
             with(|c| c.draft.clear());
             return host::open_url(url);
         }
-        // /help lists every command, and asks Claude Code to look for skills on disk again with the key that opened it:
-        // typing doesn't let a page write. Claude Code sends the whole list again first when it changed.
+        // /help lists every command, and asks Claude Code to look for skills on disk again. Claude Code sends the whole list again first when it changed.
         Some((None, Some((Local::Help, query)))) => {
             with(|c| {
                 c.help = Some(query);
@@ -1478,19 +1587,27 @@ pub fn send() {
     if crate::terminals::read_first(&with(|c| c.draft.trim().to_owned()), send) {
         return;
     }
-    if let Some(input) = session_input() {
-        let text = with(|c| {
-            let text = crate::review::message(c.draft.trim(), &std::mem::take(&mut c.review));
-            c.draft.clear();
-            text
-        });
-        composer::forget();
-        if !text.trim().is_empty() {
-            let delivery = if with(|c| c.session.working) { "steer" } else { "queue" };
-            call_session(&input, "send", json!({ "text": text, "files": [], "delivery": delivery }));
-        }
-        return report_agent();
+    act(Action::Send);
+}
+
+/// Sends the draft to the session of a provider that answers the contract's calls itself.
+fn send_to_session(input: &crate::link::Input) {
+    let text = with(|c| {
+        let text = crate::review::message(c.draft.trim(), &std::mem::take(&mut c.review));
+        c.draft.clear();
+        text
+    });
+    composer::forget();
+    if !text.trim().is_empty() {
+        let delivery = if with(|c| c.session.working) { "steer" } else { "queue" };
+        call_session(input, "send", json!({ "text": text, "files": [], "delivery": delivery }));
     }
+    report_agent();
+}
+
+/// Sends the draft to Claude Code as your message, or queues it while Claude works.
+fn send_to_claude() {
+    use crate::builtin::{Found, Local};
     let had_review = with(|c| !c.review.is_empty());
     write(|c, n| {
         let text = c.draft.trim().to_owned();
@@ -1680,15 +1797,7 @@ pub fn edit(request: &str, change: impl FnOnce(&mut Draft)) {
 
 /// Allows what Claude asked to do, once or, with `always`, for the rules Claude Code suggested too.
 pub fn allow(request: &str, always: bool) {
-    use wings_plugin::session_provider::Effect;
-    if let Some(input) = session_input() {
-        let effects = if always { [Effect::AllowAlways, Effect::AllowSession, Effect::AllowOnce] } else { [Effect::AllowOnce, Effect::AllowSession, Effect::AllowAlways] };
-        return answer_session(&input, request, &effects, None, "", None);
-    }
-    write(|c, _| {
-        let edited = c.drafts.remove(request).and_then(|draft| draft.edit);
-        c.session.allow_edited(request, always, edited.as_deref())
-    });
+    act(Action::Allow { request, always });
 }
 
 /// Opens the proposed text of the card for `request` as a field to change, filled with Claude's, or closes it and puts
@@ -1711,68 +1820,27 @@ pub fn edit_proposal_text(request: &str, said: String) {
 
 /// Denies it, with the words you wrote for Claude.
 pub fn deny(request: &str) {
-    if let Some(input) = session_input() {
-        let feedback = with(|c| c.drafts.get(request).map(|draft| draft.feedback.clone()).unwrap_or_default());
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, &feedback, None);
-    }
-    write(|c, _| {
-        let draft = c.drafts.remove(request).unwrap_or_default();
-        c.session.deny(request, &draft.feedback)
-    });
+    act(Action::Deny { request });
 }
 
 /// Answers the questions Claude asked with what you picked and typed.
 pub fn submit(request: &str) {
-    if let Some(input) = session_input() {
-        let Some(values) = with(|c| session_values(c, request)) else { return };
-        let effects = [wings_plugin::session_provider::Effect::AllowOnce, wings_plugin::session_provider::Effect::Other];
-        return answer_session(&input, request, &effects, None, "", Some(values));
-    }
-    write(|c, _| {
-        let draft = c.drafts.get(request)?;
-        let line = c.session.submit(request, draft)?;
-        c.drafts.remove(request);
-        Some(line)
-    });
+    act(Action::Submit { request });
 }
 
 /// Declines to answer the questions.
 pub fn skip(request: &str) {
-    if let Some(input) = session_input() {
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, "", None);
-    }
-    write(|c, _| {
-        c.drafts.remove(request);
-        c.session.deny(request, "The user skipped these questions without answering.")
-    });
+    act(Action::Skip { request });
 }
 
 /// Approves the plan and goes on in `mode`.
 pub fn approve_plan(request: &str, mode: &str) {
-    if let Some(input) = session_input() {
-        let effects = [wings_plugin::session_provider::Effect::AllowOnce, wings_plugin::session_provider::Effect::AllowSession];
-        return answer_session(&input, request, &effects, Some(mode), "", None);
-    }
-    write(|c, n| {
-        c.drafts.remove(request);
-        c.session.approve_plan(request, mode, n)
-    });
+    act(Action::ApprovePlan { request, mode });
 }
 
 /// Sends the plan back, with what you want changed.
 pub fn keep_planning(request: &str) {
-    if let Some(input) = session_input() {
-        let feedback = with(|c| c.drafts.get(request).map(|draft| draft.feedback.clone()).unwrap_or_default());
-        return answer_session(&input, request, &[wings_plugin::session_provider::Effect::Deny, wings_plugin::session_provider::Effect::DenyAndStop], None, &feedback, None);
-    }
-    write(|c, _| {
-        let draft = c.drafts.remove(request).unwrap_or_default();
-        let said = if draft.feedback.trim().is_empty() { "The user wants you to keep planning. Don't start the work yet." } else { draft.feedback.as_str() };
-        // The comments left on the plan are what to change.
-        let said = crate::review::message(said, &crate::plan_doc::take(&mut c.review));
-        c.session.deny(request, &said)
-    });
-    save_tab();
+    act(Action::KeepPlanning { request });
 }
 
 /// Passes on to Wings the limits Claude Code last reported to this chat, for the account it runs under, once the chat
@@ -1787,10 +1855,7 @@ fn report_usage() {
 
 /// Asks Claude to stop the turn it is on.
 pub fn stop() {
-    if let Some(input) = session_input() {
-        return call_session(&input, "interrupt", json!({}));
-    }
-    write(|c, n| lines(c.session.provider().interrupt(n)));
+    act(Action::Interrupt);
 }
 
 /// Opens the Chat page in Wings Settings, where the defaults for every chat are.
@@ -1812,22 +1877,12 @@ pub fn dismiss_background_hint() {
 
 /// Switches to a model, from the Model group of the menu in the message box, keeping the effort where it takes it.
 pub fn pick_model(model: &str) {
-    if let Some(input) = session_input() {
-        with(|c| c.session.model = Some(model.to_owned()));
-        return call_session(&input, "set", json!({ "model": model }));
-    }
-    write(|c, n| lines(c.session.provider().pick_model(model, n)));
-    keep_choice("model", model);
+    act(Action::SetModel(model));
 }
 
 /// Sets how hard Claude thinks, from the Effort group of the model menu.
 pub fn pick_effort(effort: &str) {
-    if let Some(input) = session_input() {
-        with(|c| c.session.effort = Some(effort.to_owned()));
-        return call_session(&input, "set", json!({ "effort": effort }));
-    }
-    write(|c, n| lines(c.session.provider().pick_effort(effort, n)));
-    keep_choice("effort", effort);
+    act(Action::SetEffort(effort));
 }
 
 /// Keeps what you picked for the chat's account, for the next new chat under it, and for the chat's own session, for when
@@ -1877,11 +1932,7 @@ pub fn toggle_ultracode() {
 }
 
 pub fn pick_mode(mode: &str) {
-    if let Some(input) = session_input() {
-        with(|c| c.session.mode = Some(mode.to_owned()));
-        return call_session(&input, "set", json!({ "mode": mode }));
-    }
-    write(|c, n| lines(c.session.provider().set_mode(mode, n)));
+    act(Action::SetMode(mode));
 }
 
 /// Shift-Tab: the next permission mode, as the mode menu lists them.

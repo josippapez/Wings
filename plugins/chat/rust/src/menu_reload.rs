@@ -1,6 +1,7 @@
 //! Asks Claude Code to look for skills on disk again when the slash menu opens, so one installed from a terminal outside
-//! the chat shows up without /reload-plugins or a new chat. Typing in a field isn't a gesture a page may write on, so
-//! Wings lets this one request go unasked, at most one every 10 s (`RELOAD_EVERY_MS` in the app's `process.rs`).
+//! the chat shows up without /reload-plugins or a new chat. Typing in a field isn't a click, which a page that runs
+//! Claude Code itself needs to write, so Wings lets this one request of such a page go unasked, at most one every 10 s
+//! (`RELOAD_EVERY_MS` in the app's `process.rs`). The Claude Code plugin writes without a click, and is held to the same pace.
 
 /// The shortest time between two asks: Wings refuses a request sooner, which the chat would show as an error.
 const EVERY_MS: u64 = 10_000;
