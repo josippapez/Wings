@@ -102,6 +102,8 @@ pub struct Frames {
     creating: Vec<(String, String, Option<String>)>,
     /// The requests open, and whether each is an MCP server's form.
     open: Vec<(String, bool)>,
+    /// What each open request asks, which an answer's option follows from (`answered_by`).
+    kinds: HashMap<String, RequestKind>,
     /// A turn is open: from its first request to its end.
     turn_open: bool,
     /// The person asked to stop the turn, which then ends as interrupted, not failed.
@@ -154,6 +156,7 @@ impl Frames {
             };
             self.session = id.to_owned();
             (self.checklist, self.creating) = (Vec::new(), Vec::new());
+            self.kinds.clear();
             // The calls it asked to allow are gone with it; what an MCP server asks waits on.
             let (forms, asks): (Vec<_>, Vec<_>) = std::mem::take(&mut self.open).into_iter().partition(|(_, form)| *form);
             self.open = forms;
@@ -226,7 +229,24 @@ impl Frames {
             return Vec::new();
         };
         self.open.remove(at);
+        self.kinds.remove(id);
         self.frames(vec![wire::Event::RequestClosed { id: id.to_owned(), outcome, option }])
+    }
+
+    /// The request `id` was answered as Claude Code is told it: allowed (with `always` when the rules came along, and the
+    /// permission `mode` an approved plan goes on in) or denied. It closes with the option its kind offers for that.
+    /// Nothing for a request that isn't open.
+    pub fn answered_by(&mut self, id: &str, allow: bool, always: bool, mode: Option<&str>) -> Vec<wire::Frame> {
+        let option = match (self.kinds.get(id), allow) {
+            (Some(RequestKind::Question), true) => "submit".to_owned(),
+            (Some(RequestKind::Question), false) => "skip".to_owned(),
+            (Some(RequestKind::Plan), true) => mode.unwrap_or("default").to_owned(),
+            (Some(RequestKind::Plan), false) => "keep".to_owned(),
+            (_, true) if always => "always".to_owned(),
+            (_, true) => "allow".to_owned(),
+            (_, false) => "deny".to_owned(),
+        };
+        self.answered(id, Some(option))
     }
 
     /// The frames one event makes.
@@ -304,7 +324,9 @@ impl Frames {
             }
             Event::Permission(asked) => {
                 self.open.push((asked.request.clone(), false));
-                vec![wire::Event::RequestOpened(request(asked, now))]
+                let request = request(asked, now);
+                self.kinds.insert(request.id.clone(), request.kind);
+                vec![wire::Event::RequestOpened(request)]
             }
             Event::Elicitation(asked) => {
                 self.open.push((asked.request.clone(), true));
@@ -313,6 +335,7 @@ impl Frames {
             Event::Cancelled { request } => match self.open.iter().position(|(open, _)| open == request) {
                 Some(at) => {
                     self.open.remove(at);
+                    self.kinds.remove(request);
                     vec![wire::Event::RequestClosed { id: request.clone(), outcome: wire::Outcome::Cancelled, option: None }]
                 }
                 None => Vec::new(),

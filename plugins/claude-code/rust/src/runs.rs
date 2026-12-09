@@ -2,7 +2,8 @@
 //!
 //! Every line a program prints goes to the chat as an `x.claude.line` frame, and is kept here until the chat says it has
 //! it (`ext note`), so a chat that comes back after a restart of Wings or of its own plugin can ask for the rest
-//! (`ext attach`).
+//! (`ext attach`). Beside each line go the neutral frames it makes (`neutral.rs`), and beside each write the frames of
+//! what it says.
 //!
 //! Counting lines. Each line has an absolute index for its program: 0 for the first it printed, going on across
 //! restarts of this main. `Run::base` is the absolute index of `lines[0]`. The chat counts what it has heard since its
@@ -13,6 +14,8 @@
 //! here heard). The note keeps the absolute count (`acked`) for the next main: the lines it is replayed start there.
 
 use serde_json::{Value, json};
+use crate::neutral::Neutral;
+use wings_plugin::session_provider::Frame;
 use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}};
 use wings_plugin::{
     host::{self, Account, Process, ProcessInput, on_provider_call, send_frame},
@@ -54,6 +57,8 @@ struct Run {
     /// The lines Wings dropped for room before this main took the program over.
     lost: u64,
     seq: u64,
+    /// What the lines and the writes say as `wings.session.v1` frames.
+    neutral: Neutral,
     /// The generation of the last release (`release`), counting up from 0 with each one, while no chat page follows the
     /// program: it stops once `RELEASE_GRACE_MS` has passed since that release, if none has come since. None once a chat
     /// attaches.
@@ -77,6 +82,7 @@ impl Run {
             main_start: first,
             lost: 0,
             seq: first,
+            neutral: Neutral::new(&cwd),
             release_generation: None,
             program,
             args,
@@ -150,8 +156,11 @@ fn start_run(params: &Value) -> Result<Value, String> {
     let args: Vec<&str> = BASE_ARGS.iter().copied().chain(flags).collect();
     let heard_key = key.clone();
     let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, params["input"].as_str().unwrap_or(""), move |line| heard(&heard_key, line));
-    let run = Run::new(process.input(), program.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), folder.to_owned(), 0);
+    let mut run = Run::new(process.input(), program.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), folder.to_owned(), 0);
+    // What it starts with is the first message, which no write says.
+    let opening = run.neutral.written(params["input"].as_str().unwrap_or(""), host::now() as u64);
     RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
+    emit_neutral(&key, opening);
     watch(key.clone(), process);
     Ok(json!({ "session": key }))
 }
@@ -177,7 +186,7 @@ async fn adopt_left() {
 
 /// A line the program printed (or Wings replays): keep it, then pass it on.
 fn heard(key: &str, line: &Value) {
-    let frame = RUNS.with(|runs| {
+    let frames = RUNS.with(|runs| {
         let mut runs = runs.borrow_mut();
         // A line of a program no run here goes with says nothing: nothing numbers it.
         let run = runs.get_mut(key)?;
@@ -185,7 +194,7 @@ fn heard(key: &str, line: &Value) {
         if let Some(dropped) = line["wingsDropped"].as_u64() {
             run.base += dropped;
             run.lost += dropped;
-            return Some(json!({ "session": key, "type": "x.claude.line", "line": line }));
+            return Some((json!({ "session": key, "type": "x.claude.line", "line": line }), Vec::new()));
         }
         if line["type"] == "system" && line["subtype"] == "init" {
             if let Some(id) = line["session_id"].as_str() {
@@ -198,9 +207,23 @@ fn heard(key: &str, line: &Value) {
             run.lines.pop_front();
             run.base += 1;
         }
-        Some(json!({ "session": key, "type": "x.claude.line", "line": line, "n": n }))
+        let neutral = run.neutral.line(line, host::now() as u64);
+        Some((json!({ "session": key, "type": "x.claude.line", "line": line, "n": n }), neutral))
     });
-    if let Some(frame) = frame {
+    if let Some((frame, neutral)) = frames {
+        emit(key, frame);
+        emit_neutral(key, neutral);
+    }
+}
+
+/// Sends the neutral `frames` of the program `key` after the line or the write that made them: they go under its key, which
+/// is the session the chat follows, whatever session id they were made with.
+fn emit_neutral(key: &str, frames: Vec<Frame>) {
+    // The pictures they name go to Wings first.
+    claude_code_parse::images::flush();
+    for frame in frames {
+        let mut frame = frame.to_json();
+        frame["session"] = key.into();
         emit(key, frame);
     }
 }
@@ -252,7 +275,10 @@ async fn ext(params: &Value) -> Result<Value, String> {
     match name {
         "write" => {
             let text = params["text"].as_str().ok_or("write needs text")?;
-            input.write(text).await.map(|_| Value::Null)
+            input.write(text).await?;
+            let neutral = RUNS.with(|runs| runs.borrow_mut().get_mut(key).map(|run| run.neutral.written(text, host::now() as u64)));
+            emit_neutral(key, neutral.unwrap_or_default());
+            Ok(Value::Null)
         }
         "stop" => {
             input.stop();
@@ -400,6 +426,11 @@ mod tests {
         calls.borrow().iter().filter(|(method, _)| method == "sendFrame").map(|(_, params)| params["frame"].clone()).collect()
     }
 
+    /// The `x.claude.*` frames, the lines and the end.
+    fn claude_frames(calls: &Calls) -> Vec<Value> {
+        frames(calls).into_iter().filter(|frame| frame["type"].as_str().is_some_and(|kind| kind.starts_with("x.claude."))).collect()
+    }
+
     #[test]
     fn a_start_spawns_the_program_for_the_session_and_answers_its_key() {
         let calls = record(Value::Null);
@@ -425,9 +456,11 @@ mod tests {
         let id = id_of(&calls, "spawn");
         print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc" }));
         print(id, &json!({ "type": "assistant" }));
-        let sent = frames(&calls);
+        // The init line's neutral frame comes right after it, and the seq counts both.
+        let sent = claude_frames(&calls);
         assert_eq!((&sent[0]["type"], &sent[0]["seq"], &sent[0]["n"]), (&json!("x.claude.line"), &json!(1), &json!(0)));
-        assert_eq!((&sent[1]["seq"], &sent[1]["n"], &sent[1]["line"]), (&json!(2), &json!(1), &json!({ "type": "assistant" })));
+        assert_eq!((&sent[1]["seq"], &sent[1]["n"], &sent[1]["line"]), (&json!(3), &json!(1), &json!({ "type": "assistant" })));
+        assert_eq!((&frames(&calls)[1]["type"], &frames(&calls)[1]["seq"]), (&json!("session.started"), &json!(2)));
         let attached = ext_ok(&key, "attach", json!({}));
         assert_eq!((&attached["running"], &attached["claude_session"]), (&json!(true), &json!("abc")));
     }
@@ -486,7 +519,7 @@ mod tests {
             (&json!(true), &json!("s1"), &json!({ "queued": 1 }), &json!(7), &json!([{ "type": "assistant" }]))
         );
         // The dropped marker still reaches the chat, and the line after it is number 7.
-        let sent = frames(&calls);
+        let sent = claude_frames(&calls);
         assert_eq!((&sent[0]["line"], sent[0].get("n"), &sent[1]["n"]), (&json!({ "wingsDropped": 3 }), None, &json!(7)));
         // The chat has now heard 8 of 8: the 3 Wings dropped were never heard here, so this main heard 1 line.
         ext_ok("claude-5-1", "note", json!({ "note": {}, "heard": 1 }));
@@ -518,5 +551,84 @@ mod tests {
         assert_eq!((&exit["type"], &exit["exit"], &exit["session"]), (&json!("x.claude.exit"), &json!({ "code": 0, "stderr": "" }), &json!(key)));
         assert_eq!(ext_ok(&key, "attach", json!({})), json!({ "running": false }));
         assert!(run("ext", json!({ "session": key, "name": "stop" })).is_err());
+    }
+
+    /// The recorded Claude Code streams the chat's tests read (`claude-code-parse/tests`), each one a program.
+    const FIXTURES: [(&str, &str); 5] = [
+        ("turn", include_str!("../../parse/tests/turn.jsonl")),
+        ("image_turn", include_str!("../../parse/tests/image_turn.jsonl")),
+        ("handback", include_str!("../../parse/tests/handback.jsonl")),
+        ("failed_command", include_str!("../../parse/tests/failed_command.jsonl")),
+        ("replies", include_str!("../../parse/tests/replies.jsonl")),
+    ];
+
+    /// The ids of the programs spawned so far, as Wings sends their output under.
+    fn spawned_ids(calls: &Calls) -> Vec<u32> {
+        let ids = calls.borrow().iter().filter(|(method, _)| method == "spawn").map(|(_, params)| params["token"].as_str().unwrap().trim_start_matches("process-").parse().unwrap()).collect();
+        ids
+    }
+
+    /// What the neutral frames of every fixture come to, as `fixtures/frames.jsonl` holds them, in the order they were sent.
+    /// `WINGS_UPDATE_FRAMES=1` writes it anew; read the diff before keeping it.
+    #[test]
+    fn the_recorded_streams_come_to_the_neutral_frames_the_golden_holds() {
+        let calls = record(Value::Null);
+        for (_, stream) in FIXTURES {
+            let key = started("");
+            let id = *spawned_ids(&calls).last().unwrap();
+            for line in stream.lines().filter(|line| !line.trim().is_empty()) {
+                print(id, &serde_json::from_str(line).unwrap());
+            }
+            end(&key, Ok(json!({ "code": 0, "stderr": "" })));
+        }
+        let made: String = frames(&calls).iter().filter(|frame| !frame["type"].as_str().unwrap().starts_with("x.")).map(|frame| frame.to_string() + "\n").collect();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/frames.jsonl");
+        if std::env::var_os("WINGS_UPDATE_FRAMES").is_some() {
+            std::fs::write(path, &made).unwrap();
+        }
+        assert_eq!(made, std::fs::read_to_string(path).unwrap_or_default());
+    }
+
+    /// The neutral frames come under the key of the program, in the one numbering with the lines, and say what the chat
+    /// wrote, which no line says: its message, Stop and the answer to a card.
+    #[test]
+    fn a_write_is_a_message_a_stop_or_an_answer_in_the_neutral_frames() {
+        let calls = record(Value::Null);
+        let key = started("");
+        let id = id_of(&calls, "spawn");
+        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc", "model": "claude-opus-5-5", "permissionMode": "default" }));
+        let ask = json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "c1", "input": { "command": "ls" }, "permission_suggestions": [{ "rule": 1 }] } });
+        print(id, &ask);
+        let before = frames(&calls).len();
+        let message = json!({ "type": "user", "message": { "role": "user", "content": "run it" }, "parent_tool_use_id": null, "uuid": "u1" });
+        let allow = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "r1", "response": { "behavior": "allow", "updatedInput": {}, "updatedPermissions": [{ "rule": 1 }] } } });
+        ext_ok(&key, "write", json!({ "text": format!("{message}\n{allow}\n") }));
+        let sent = frames(&calls);
+        let made: Vec<(&str, Value)> = sent[before..].iter().map(|frame| (frame["type"].as_str().unwrap(), frame["session"].clone())).collect();
+        assert_eq!(made, [("turn.started", json!(key)), ("item.updated", json!(key)), ("request.closed", json!(key))]);
+        assert_eq!((&sent[before + 1]["item"]["kind"], &sent[before + 1]["item"]["id"], &sent[before + 1]["item"]["text"]), (&json!("user_message"), &json!("u1"), &json!("run it")));
+        assert_eq!((&sent[before + 2]["id"], &sent[before + 2]["outcome"], &sent[before + 2]["option"]), (&json!("r1"), &json!("answered"), &json!("always")));
+        assert!(sent.windows(2).all(|pair| pair[1]["seq"].as_u64() > pair[0]["seq"].as_u64()));
+    }
+
+    /// Lines per second through the main, which now reads each line as well as keeping and sending it: `cargo test --release
+    /// -p claude-code --all-features -- --ignored --nocapture lines_per_second`.
+    #[test]
+    #[ignore]
+    fn lines_per_second() {
+        let calls = record(Value::Null);
+        started("");
+        let id = id_of(&calls, "spawn");
+        let lines: Vec<Value> = FIXTURES[0].1.lines().filter(|line| !line.trim().is_empty()).map(|line| serde_json::from_str(line).unwrap()).collect();
+        let mut count = 0;
+        let start = std::time::Instant::now();
+        while count < 20_000 {
+            for line in &lines {
+                print(id, line);
+                count += 1;
+            }
+        }
+        let took = start.elapsed().as_secs_f64();
+        println!("{count} lines in {took:.3}s: {:.0} lines/s, {} frames sent", count as f64 / took, frames(&calls).len());
     }
 }

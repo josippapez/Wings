@@ -208,11 +208,13 @@ fn heard(provider: &str, frame: &Value) {
             held.push(frame.clone());
             return None;
         }
-        Some(followed.run)
+        Some((followed.run, matches!(followed.following, Following::Claude { .. })))
     });
-    let Some(run) = ours else { return };
+    let Some((run, claude)) = ours else { return };
     match frame["type"].as_str() {
         Some("x.claude.line" | "x.claude.exit") => heard_claude(run, frame),
+        // The Claude Code plugin sends its neutral frames beside the lines; the chat reads the lines for now, so these would draw twice.
+        _ if claude => {}
         // A provider's own frames another chat would know: none here but Claude Code's.
         Some(kind) if kind.starts_with("x.") => {}
         _ => crate::chat::hear_frame(run, frame),

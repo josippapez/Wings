@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wings-plugin = { path = "../../../packages/plugin-rs" }
+claude-code-parse = { path = "../parse" }
 serde_json = "1"
 
 [features]

@@ -638,6 +638,29 @@ mod page {
             assert!(chat::with(|c| c.input.is_none() && matches!(c.state, chat::State::Ended)));
         }
 
+        /// The Claude Code plugin sends neutral frames beside its lines; a chat that reads the lines doesn't draw them too.
+        #[test]
+        fn the_neutral_frames_beside_the_lines_are_not_drawn_twice() {
+            wings_with_provider(json!([]), json!({ "running": true, "heard": 0, "lines": [], "args": [] }));
+            crate::link::listen();
+            chat::launch_with(None, crate::fork::Launch::default());
+            task::block_on(async {});
+            frames(json!([line(0, init(SESSION))]));
+            task::block_on(async {});
+            let before = chat::with(|c| c.session.items.len());
+            let neutral = |seq: u64, kind: &str, extra: Value| {
+                let mut frame = json!({ "session": "k1", "seq": seq, "type": kind });
+                frame.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                json!({ "provider": crate::link::PROVIDER, "frame": frame })
+            };
+            frames(json!([
+                neutral(5, "turn.started", json!({})),
+                neutral(6, "item.updated", json!({ "item": { "id": "m1", "kind": "agent_message", "text": "hello" } })),
+            ]));
+            task::block_on(async {});
+            assert_eq!(chat::with(|c| c.session.items.len()), before);
+        }
+
         /// A tab whose page closed while the Claude Code plugin ran its Claude Code (an update of the chat, a restart of
         /// Wings) follows it again: from the lines no page said it had, with the note the page before kept, and starts
         /// none.
