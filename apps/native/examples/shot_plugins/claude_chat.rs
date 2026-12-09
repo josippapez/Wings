@@ -139,6 +139,9 @@ while IFS= read -r line; do for answer in "$CHAT_ANSWERS"/*; do name=${answer##*
 for answer in "$CHAT_ANSWERS"/instance-*; do [ -f "$answer" ] && case "$line" in *"\"instance_id\":\"${answer##*/instance-}\""*) reply "$answer";; esac; done
 for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer##*/component-} && case "$line" in *"\"component\":\"${name%%-*}\",\"instance_id\":\"${name#*-}\""*) reply "$answer";; esac; done; done"##,
     );
+    // `agy acp`, as the Antigravity plugin runs it for the `antigravity` scenes: it prints what the real one answered to the
+    // plugin's `initialize` and `session/load` (`$AGY_FIXTURE`), and stays up until the plugin stops it.
+    script(bin.join("agy"), r#"/bin/cat "$AGY_FIXTURE"; exec /bin/cat >/dev/null"#);
     // `git` answers the branch switcher's reads and its switch from `$CHAT_BRANCHES`, a made-up list of refs, when a scene sets it:
     // the folder is on main, and a switch is refused as git refuses one with changes in the way. Else it is the Mac's own git.
     // `$CHAT_HEAD`, when a scene sets it, is the branch the folder is on.
@@ -1679,6 +1682,10 @@ esac"##,
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("row:Ran 1 command"), "Odgovor"),
         ("long", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, None, "Step 99 passes"),
+        // An Antigravity chat that opens again: the plugin loads its session from the fake `agy`, and with `-ask` the agent
+        // then asks to run a command.
+        ("antigravity", Vec::new(), None, None, "Hi, nice to meet you!"),
+        ("antigravity-ask", Vec::new(), None, None, "Antigravity wants to"),
         // A click on the first prompt's tick on the rail of the long session, timed.
         ("long-rail", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, Some("rail:0"), "Step 0 passes"),
         // The same click while Claude Code streams a reply.
@@ -2263,6 +2270,49 @@ esac"##,
         running.add(&chat_plugin, true, host);
         *code_host.borrow_mut() = Some(code);
     };
+    // The Antigravity plugin's main, for the `antigravity` scenes alone: with it on, the chat's More menu offers an
+    // Antigravity chat, which the other scenes don't show. It runs the fake `agy` above.
+    let agy_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/antigravity");
+    let agy_manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/antigravity/wings-plugin.json")).unwrap();
+    let agy_plugin = wings_plugins::manifest::Plugin { manifest: agy_manifest, dir: root.clone(), icon_svg: None };
+    let agy_storage = out.join("fixture-storage-antigravity");
+    let agy_main = agy_dir.join("dist/native/main.wasm").canonicalize().expect("antigravity is built, in plugins/");
+    wings_native::page::runtime::wasm::compile_now(&agy_main.to_string_lossy()).unwrap();
+    let agy_host: std::cell::RefCell<Option<std::sync::Arc<PluginHost>>> = Default::default();
+    let route_agy = |on: bool| {
+        drop(agy_host.borrow_mut().take());
+        running.remove("antigravity");
+        if !on {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&agy_storage);
+        let agy = std::sync::Arc::new(PluginHost::with_access(
+            PluginConfig { id: "antigravity".into(), root: agy_storage.clone(), scope: "shot".into() },
+            Access { plugin: agy_plugin.clone(), builtin: true, env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())) },
+        ));
+        agy.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        agy.start_main(&format!("{}{}", wings_native::page::runtime::wasm::MARKER, agy_main.display()), fail_on_error).unwrap();
+        running.add(&agy_plugin, true, &agy);
+        *agy_host.borrow_mut() = Some(agy);
+    };
+    // What the fake `agy` prints: the real run's answers to `initialize` and `session/load` (the plugin's fixture, its folder
+    // the scene's), and for `antigravity-ask` the request the real one made before it ran `ls -la`, made again.
+    const AGY_SESSION: &str = "70f9b67f-849a-4e09-aacb-447e9473a545";
+    let agy_said = |fixture: &str, lines: std::ops::RangeInclusive<usize>| -> String {
+        fixture
+            .lines()
+            .enumerate()
+            .filter(|(at, _)| lines.contains(&(at + 1)))
+            .filter_map(|(_, line)| {
+                let line: serde_json::Value = serde_json::from_str(line).unwrap();
+                let msg = &line["msg"];
+                (line["dir"] == "in" && msg["id"] != "mode-3").then(|| format!("{msg}\n"))
+            })
+            .collect::<String>()
+            .replace("/work/demo", &project)
+    };
+    let agy_load = agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/load.jsonl"), 1..=usize::MAX);
+    let agy_ask = format!("{agy_load}{}", agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/live.jsonl"), 37..=39).replace("call_2282944703589352470", "call_ask"));
     let mut cx = app();
     // The links Wings gives the pages with Issues and Dev servers on: the keys of the issues there are, and local addresses.
     let link = |id: &str, pattern: &str| wings_plugins::manifest::Link {
@@ -2479,6 +2529,8 @@ esac"##,
         };
         let found = format!(r##"{{"supported":true,"found":true,"provider":"GitHub","github":true,"number":214,"ref":"#214","title":"Add the checkout rounding","url":"https://github.com/acme/shop/pull/214","state":"open","draft":false,"label":"Approved","tone":"success","review":"{review}","checks":{checks},"mergeable":{mergeable}}}"##);
         std::fs::write(&pull, if name == "pull-request-none" { r#"{"supported":true,"found":false}"#.to_owned() } else { found }).unwrap();
+        let agy_fixture = root.join(format!("agy-{name}.jsonl"));
+        std::fs::write(&agy_fixture, if name == "antigravity-ask" { &agy_ask } else { &agy_load }).unwrap();
         let drip = root.join(format!("drip-{name}.jsonl"));
         if name == "long-rail-streaming" {
             std::fs::write(&drip, format!("{}\n", delta("and the next few words of the reply as they stream in, "))).unwrap();
@@ -2493,6 +2545,7 @@ esac"##,
             std::env::set_var("CHAT_HEAD", if name == "header-crowded" { "feature/1972-round-the-discount-once-per-order" } else { "" });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);
+            std::env::set_var("AGY_FIXTURE", &agy_fixture);
             std::env::set_var("CHAT_ANSWERS", &answers);
             std::env::set_var("CHAT_EXIT", exit.map_or("", |(code, _)| code));
             std::env::set_var("CHAT_STDERR", exit.map_or("", |(_, said)| said));
@@ -2573,6 +2626,7 @@ esac"##,
         let mut kept_hosts = Vec::new();
         for &width in widths {
             route(host);
+            route_agy(name.starts_with("antigravity"));
             // The fake `claude` says it is on 2.1.331 once `claude upgrade` ran in this scene, so each width starts before that.
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
@@ -2592,6 +2646,7 @@ esac"##,
             });
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
+            let args = if name.starts_with("antigravity") { Some(json!({ "resume": AGY_SESSION, "cwd": project, "provider": "antigravity/agy" })) } else { args };
             // The comments the tab kept, as a restart reads them.
             let kept = (name == "review-comments").then(|| json!({ "reviewComments": [
                 { "id": "1:-1", "path": "src/config.rs", "old": false, "line": 3, "quote": "    let timeout = 30;", "body": "Why 30? The load balancer drops idle connections after 25 s." },
