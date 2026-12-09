@@ -1,4 +1,4 @@
-//! What the typing bench (`shot_plugins --claude-chat` with `CHAT_TYPING`) reads of a page and does to it: an outline of
+//! What the typing bench (`shot_plugins --chat` with `CHAT_TYPING`) reads of a page and does to it: an outline of
 //! its tree with how many nodes each part holds, and parts it leaves out of the draw, so a key's frame can be told apart
 //! by what the page shows.
 

@@ -309,16 +309,16 @@ mod tests {
     fn two_loads_for_two_profiles_never_are_out_at_once() {
         let (fake, queue) = chromium();
         let loaded = Rc::new(RefCell::new(Vec::new()));
-        for (name, path) in [("claude-chat.c~work", "/vault"), ("Default", "/reader")] {
+        for (name, path) in [("chat.c~work", "/vault"), ("Default", "/reader")] {
             let loaded = loaded.clone();
             queue.load(name, path, nowhere(), move |id| loaded.borrow_mut().push(id));
         }
-        assert_eq!(*fake.sent.borrow(), ["pin claude-chat.c~work", "Extensions.loadUnpacked /vault"], "the second waits");
+        assert_eq!(*fake.sent.borrow(), ["pin chat.c~work", "Extensions.loadUnpacked /vault"], "the second waits");
         fake.handle_all();
         assert_eq!(fake.out_most.get(), 1);
-        assert_eq!(*fake.sent.borrow(), ["pin claude-chat.c~work", "Extensions.loadUnpacked /vault", "pin Default", "Extensions.loadUnpacked /reader"]);
+        assert_eq!(*fake.sent.borrow(), ["pin chat.c~work", "Extensions.loadUnpacked /vault", "pin Default", "Extensions.loadUnpacked /reader"]);
         assert_eq!(*loaded.borrow(), [Ok("vault".to_owned()), Ok("reader".to_owned())]);
-        assert_eq!((fake.held("claude-chat.c~work"), fake.held("Default")), (vec!["vault".to_owned()], vec!["reader".to_owned()]));
+        assert_eq!((fake.held("chat.c~work"), fake.held("Default")), (vec!["vault".to_owned()], vec!["reader".to_owned()]));
     }
 
     /// A window of another plugin's page activates as Bitwarden loads for an artifact's partition: Chromium loads it in
@@ -330,14 +330,14 @@ mod tests {
         fake.activate.borrow_mut().push_back(Some("notes.n".into()));
         let loaded = Rc::new(RefCell::new(None));
         let heard = loaded.clone();
-        queue.load("claude-chat.c~work", "/vault", nowhere(), move |id| *heard.borrow_mut() = Some(id));
+        queue.load("chat.c~work", "/vault", nowhere(), move |id| *heard.borrow_mut() = Some(id));
         fake.handle_all();
         assert_eq!(
             *fake.sent.borrow(),
-            ["pin claude-chat.c~work", "Extensions.loadUnpacked /vault", "pin notes.n", "Extensions.uninstall vault", "pin claude-chat.c~work", "Extensions.loadUnpacked /vault"],
+            ["pin chat.c~work", "Extensions.loadUnpacked /vault", "pin notes.n", "Extensions.uninstall vault", "pin chat.c~work", "Extensions.loadUnpacked /vault"],
         );
         assert_eq!(*loaded.borrow(), Some(Ok("vault".to_owned())));
-        assert_eq!(fake.held("claude-chat.c~work"), ["vault"]);
+        assert_eq!(fake.held("chat.c~work"), ["vault"]);
         assert!(fake.held("notes.n").is_empty(), "nothing stays in a profile without the permission");
     }
 
@@ -352,11 +352,11 @@ mod tests {
         let holds: Holds = Rc::new(|name, id| name == "Default" && id == "vault");
         let loaded = Rc::new(RefCell::new(None));
         let heard = loaded.clone();
-        queue.load("claude-chat.c~work", "/vault", holds, move |id| *heard.borrow_mut() = Some(id));
+        queue.load("chat.c~work", "/vault", holds, move |id| *heard.borrow_mut() = Some(id));
         fake.handle_all();
         assert!(loaded.borrow().as_ref().is_some_and(Result::is_err), "{:?}", fake.sent.borrow());
         assert!(fake.held("notes.n").is_empty(), "{:?}", fake.sent.borrow());
-        assert!(fake.held("claude-chat.c~work").is_empty(), "{:?}", fake.sent.borrow());
+        assert!(fake.held("chat.c~work").is_empty(), "{:?}", fake.sent.borrow());
         assert_eq!(fake.held("Default"), ["vault"], "the Browser keeps its own");
     }
 
@@ -364,13 +364,13 @@ mod tests {
     #[test]
     fn an_uninstall_that_may_have_acted_elsewhere_is_asked_again() {
         let (fake, queue) = chromium();
-        fake.held.borrow_mut().insert("claude-chat.c~work".into(), BTreeSet::from(["vault".to_owned()]));
+        fake.held.borrow_mut().insert("chat.c~work".into(), BTreeSet::from(["vault".to_owned()]));
         fake.activate.borrow_mut().push_back(Some("notes.n".into()));
         let done = Rc::new(Cell::new(false));
         let heard = done.clone();
-        queue.uninstall("claude-chat.c~work", "vault", move |result| heard.set(result.is_ok()));
+        queue.uninstall("chat.c~work", "vault", move |result| heard.set(result.is_ok()));
         fake.handle_all();
         assert!(done.get());
-        assert!(fake.held("claude-chat.c~work").is_empty());
+        assert!(fake.held("chat.c~work").is_empty());
     }
 }

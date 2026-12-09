@@ -9,7 +9,7 @@
   "main": "dist/native/main.wasm",
   "permissions": {
     "events": [
-      "claude-chat open-changes"
+      "chat open-changes"
     ],
     "exec": [
       "git rev-parse [--show-toplevel --abbrev-ref --verify --quiet]",

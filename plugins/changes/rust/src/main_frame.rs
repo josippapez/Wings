@@ -237,7 +237,7 @@ pub fn start() {
     });
     // The Claude chat's Changes row opens this sidebar, as a plugin can't open another's page itself.
     host::on("pluginEvent", |_, event| {
-        if event["from"] == "claude-chat" && event["name"] == "open-changes" {
+        if event["from"] == "chat" && event["name"] == "open-changes" {
             host::open_view("changes");
             // The chat's Review changes: the viewer on every change in its folder, as the sidebar's View all opens it.
             if let Some(cwd) = review_cwd(&event["data"]) {

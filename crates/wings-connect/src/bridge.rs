@@ -27,7 +27,7 @@ a watcher, a long build or test run) with open_pane and run, not Bash in the bac
 stop it. Read its output with read_pane. To hear when it finishes, run the waitCommand from open_pane's reply with Bash in \
 the background instead of polling. Close a tab you opened with close_pane once you're done with it, unless the user \
 should keep it, like a dev server they're using. Keep Bash for quick commands. Tools from the plugins turned on in Wings are named \
-<plugin>__<tool>, like claude-chat__open_chat. More Wings commands run through Bash: `wings tools` lists them, for example \
+<plugin>__<tool>, like chat__open_chat. More Wings commands run through Bash: `wings tools` lists them, for example \
 `wings disk folder_usage path=…`, `wings pr-tracker failing_checks`, `wings call create_worktree branch=…` (not git worktree add). \
 With Wings closed there are none.";
 /// Claude Code cuts a server's instructions at this many characters.

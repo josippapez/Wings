@@ -18,22 +18,22 @@ fn install(data: &Data, id: &str, session_chat: bool) {
 }
 
 #[test]
-fn a_plugin_asking_for_session_chat_is_the_chat_whatever_its_id_and_one_named_claude_chat_without_it_is_not() {
+fn a_plugin_asking_for_session_chat_is_the_chat_whatever_its_id_and_one_named_chat_without_it_is_not() {
     let data = Data::temp();
-    install(&data, "claude-chat", false);
+    install(&data, "chat", false);
     install(&data, "session-chat", true);
     data.make_builtin("session-chat");
     let (_app, window) = open_plugins(&data, &std::sync::Arc::default(), |_| {});
     window.read(|w, _| {
         assert!(w.has_chat());
         assert!(w.is_chat_page("session-chat", "chat"));
-        assert!(!w.is_chat_page("claude-chat", "chat"));
+        assert!(!w.is_chat_page("chat", "chat"));
         assert!(w.is_chats_section(&section_key("session-chat", "chats")));
-        assert!(!w.is_chats_section(&section_key("claude-chat", "chats")));
+        assert!(!w.is_chats_section(&section_key("chat", "chats")));
     });
 
     let data = Data::temp();
-    install(&data, "claude-chat", false);
+    install(&data, "chat", false);
     let (_app, window) = open_plugins(&data, &std::sync::Arc::default(), |_| {});
     window.read(|w, _| assert!(!w.has_chat(), "no plugin asks to be the chat"));
 }

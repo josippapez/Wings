@@ -74,7 +74,7 @@ pub struct Permissions {
     /// `<plugin> <tool>` for one, like `tasks list`.
     pub call_tools: Vec<String>,
     /// Views of other plugins the plugin may open as a tab with `wings.openView`'s `plugin`: `<plugin> <view>`, like
-    /// `claude-chat chat`. Only between Wings' own plugins, and the other plugin has to be on.
+    /// `chat chat`. Only between Wings' own plugins, and the other plugin has to be on.
     pub open_views: Vec<String>,
     /// Events from other plugins the plugin hears with `wings.onEvent`: `<plugin> <event>`, like `pr-tracker pr-state`.
     pub events: Vec<String>,

@@ -1,5 +1,5 @@
 //! What a key typed in a long chat's message box costs, over a real session's transcript: `CHAT_TYPING=<session.jsonl>`
-//! with `--claude-chat` resumes that session in a tab drawn as the workspace draws one (the page kept as last drawn in the
+//! with `--chat` resumes that session in a tab drawn as the workspace draws one (the page kept as last drawn in the
 //! main column's piece, itself kept as last drawn under the window's root, with the window's field layer over it), types
 //! keys into the message box and prints the median ms of a key's frame. Then it prints the page's outline, and the same
 //! measure with each big part of the page left out, which is what that part costs a key.

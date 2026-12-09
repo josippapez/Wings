@@ -264,7 +264,7 @@ impl Data {
         .unwrap();
         drop(entries);
         // The chat Wings ships is one of its own plugins.
-        if id == "claude-chat" {
+        if id == "chat" {
             self.make_builtin(id);
         }
         dir

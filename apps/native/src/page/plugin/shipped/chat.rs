@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn claude_chat_badges_claude_panes_and_its_button_moves_the_session_into_a_chat_tab() {
+fn chat_badges_claude_panes_and_its_button_moves_the_session_into_a_chat_tab() {
     let mut claude = pane("1", "/work");
     claude.session = Some(SessionEntry {
         session_id: "3c21b0c5-8113-4f55-9493-fa156c3fa369".into(),
@@ -14,9 +14,9 @@ fn claude_chat_badges_claude_panes_and_its_button_moves_the_session_into_a_chat_
     });
     let mut working = claude.clone();
     working.session.as_mut().unwrap().state = "working".into();
-    let rig = Rig::with(load("claude-chat"), false, vec![working, pane("2", "/work")]);
+    let rig = Rig::with(load("chat"), false, vec![working, pane("2", "/work")]);
     let (on_event, main_errors) = errors();
-    rig.host.start_main(&module("claude-chat", "main"), on_event).unwrap();
+    rig.host.start_main(&module("chat", "main"), on_event).unwrap();
     let seen = rig.env.wait("the badges", |seen| seen.iter().any(|seen| matches!(seen, Seen::Badge(_, pane, Some(_)) if pane == "1")));
     assert!(!seen.iter().any(|seen| matches!(seen, Seen::Badge(_, pane, Some(_)) if pane == "2")), "{seen:?}");
     // Closing the terminal would end the turn Claude is on.
@@ -47,10 +47,10 @@ fn claude_chat_badges_claude_panes_and_its_button_moves_the_session_into_a_chat_
 /// Near the plan's limit, Claude chat's main tells every Claude Code session to pause: with each message, and before a
 /// run of commands once; under it, nothing.
 #[test]
-fn claude_chat_tells_claude_to_pause_near_the_plan_limit() {
-    let rig = Rig::with(load("claude-chat"), false, vec![]);
+fn chat_tells_claude_to_pause_near_the_plan_limit() {
+    let rig = Rig::with(load("chat"), false, vec![]);
     let (on_event, _errors) = errors();
-    rig.host.start_main(&module("claude-chat", "main"), on_event).unwrap();
+    rig.host.start_main(&module("chat", "main"), on_event).unwrap();
     let session = "3c21b0c5-8113-4f55-9493-fa156c3fa369";
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let report = |five: u64| {
@@ -85,19 +85,19 @@ fn claude_chat_tells_claude_to_pause_near_the_plan_limit() {
 /// An agent calls Claude chat's `open_chat`: the tool's schema is the manifest's, the chat tab opens in the project it names,
 /// in the folder the session ran in, with the args the chat page reads, and an unknown account or session opens nothing.
 #[test]
-fn claude_chat_open_chat_opens_a_chat_tab_in_the_named_project_and_refuses_what_it_cannot_find() {
+fn chat_open_chat_opens_a_chat_tab_in_the_named_project_and_refuses_what_it_cannot_find() {
     let claude = claude_with_session();
     fs::write(
         claude.join(format!("projects/-x/{SESSION}.jsonl")),
         json!({ "type": "user", "uuid": "u1", "timestamp": iso(1000), "cwd": "/work/api/web", "message": { "role": "user", "content": "hi" } }).to_string(),
     )
     .unwrap();
-    let rig = Rig::with(load("claude-chat"), false, vec![]);
+    let rig = Rig::with(load("chat"), false, vec![]);
     *rig.env.claude.lock().unwrap() = vec![claude.clone()];
     *rig.env.projects.lock().unwrap() = vec![PathBuf::from("/work/api")];
     rig.host.publish_projects(vec![Project { id: "/work/api".into(), path: "/work/api".into(), name: "Api".into(), parent_id: None, hidden_sections: Vec::new() }]);
     let (on_event, main_errors) = errors();
-    rig.host.start_main(&module("claude-chat", "main"), on_event).unwrap();
+    rig.host.start_main(&module("chat", "main"), on_event).unwrap();
     let caller = super::super::ClaudeCaller { pane_id: Some("p1".into()), project: json!({ "id": "/work/api", "name": "Api", "path": "/work/api" }), session: json!({ "id": SESSION }) };
     // A call that comes before main has set up its tools gets no answer: ask until it has.
     let call = |input: serde_json::Value| -> serde_json::Value {
@@ -116,7 +116,7 @@ fn claude_chat_open_chat_opens_a_chat_tab_in_the_named_project_and_refuses_what_
     assert!(said["isError"] != true, "{said}");
     let open = opened(&rig);
     assert_eq!(open.len(), 1);
-    assert_eq!((open[0].plugin.as_str(), open[0].id.as_str(), open[0].place.as_str(), open[0].new_tab), ("claude-chat", "chat", "tab", true));
+    assert_eq!((open[0].plugin.as_str(), open[0].id.as_str(), open[0].place.as_str(), open[0].new_tab), ("chat", "chat", "tab", true));
     assert_eq!(open[0].project, Some(PathBuf::from("/work/api")));
     // The prompt is the calling agent's, so the chat sends it to Claude Code marked as not the user's.
     assert_eq!(open[0].args, Some(json!({ "cwd": "/work/api", "prompt": "Take over the retry work", "relayed": true })));

@@ -172,7 +172,7 @@ fn only_wings_own_chat_drives_wings_own_provider() {
     assert_eq!(outside.call("callProvider", call.clone()), refused);
     assert_eq!(Page::open(&outside.host).call("followSession", json!({ "provider": "claude-code/claude", "session": "k1" })), refused);
     assert!(outside.call("callProvider", json!({ "provider": "agent/claude", "method": "echo" })).is_ok());
-    let own = world.start_as("claude-chat", false, true, false, true);
+    let own = world.start_as("chat", false, true, false, true);
     assert_eq!(own.call("callProvider", call), Ok(json!({ "provider": "claude", "method": "echo", "params": {} })));
 }
 

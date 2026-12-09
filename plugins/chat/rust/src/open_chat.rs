@@ -129,7 +129,7 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
     let (project_id, project_name) = (project["id"].as_str().unwrap_or_default().to_owned(), project["name"].as_str().unwrap_or_default().to_owned());
     let fork = input["fork"] != false;
     let args = tab_args(&cwd, account.clone(), resume.as_deref(), fork, prompt.as_deref());
-    let opened = host::open_plugin_tab_in("claude-chat", "chat", &project_id, &args).await.map_err(|why| format!("Wings couldn't open the chat: {why}"))?;
+    let opened = host::open_plugin_tab_in("chat", "chat", &project_id, &args).await.map_err(|why| format!("Wings couldn't open the chat: {why}"))?;
     // Wings 0.2.101 answers the tab's id; an older one answers nothing, and the tab is found in list_sessions.
     let tab = opened["tabId"].as_str().map(str::to_owned);
     let under = match &account {
@@ -205,7 +205,7 @@ mod tests {
         assert!(said.as_str().unwrap().contains("under the account personal"), "{said}");
         let open = opened(&calls);
         assert_eq!(open.len(), 1);
-        assert_eq!((open[0]["plugin"].as_str(), open[0]["id"].as_str(), open[0]["projectId"].as_str(), open[0]["newTab"].clone()), (Some("claude-chat"), Some("chat"), Some("/work/shop"), json!(true)));
+        assert_eq!((open[0]["plugin"].as_str(), open[0]["id"].as_str(), open[0]["projectId"].as_str(), open[0]["newTab"].clone()), (Some("chat"), Some("chat"), Some("/work/shop"), json!(true)));
         assert_eq!(open[0]["args"], json!({ "cwd": "/work/shop", "account": { "name": "personal" }, "prompt": "Take over the retry work", "relayed": true }));
     }
 

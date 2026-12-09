@@ -19,7 +19,7 @@ class Guard(unittest.TestCase):
             "RUST_LOG=debug cargo test --lib x",
             "timeout 600 cargo test",
             "nice -n 10 cargo +nightly build",
-            "sh plugins/build-rust.sh claude-chat",
+            "sh plugins/build-rust.sh chat",
             "cd plugins && sh build-rust.sh --quick hud",
             "pnpm --dir plugins shot /tmp/x --hud",
             "bash -c 'cd apps/native && cargo check'",
@@ -33,7 +33,7 @@ class Guard(unittest.TestCase):
     def test_the_queue_and_commands_that_only_mention_a_build_pass(self):
         for command in [
             "sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --lib x",
-            "sh scripts/build.sh sh plugins/build-rust.sh claude-chat",
+            "sh scripts/build.sh sh plugins/build-rust.sh chat",
             "cd /repo && sh scripts/build.sh pnpm --dir plugins shot /tmp/x --hud",
             'rg -n "cargo test" .claude',
             "grep -n 'build-rust.sh' plugins/README.md",

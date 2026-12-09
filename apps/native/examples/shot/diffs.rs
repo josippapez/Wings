@@ -272,13 +272,13 @@ pub(super) fn right_named(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
         }
     });
     data.install_script(
-        "claude-chat",
+        "chat",
         serde_json::json!({ "name": "Chat", "contributes": {
             "sidebars": [{ "id": "pane", "title": "Claude Code pane", "page": "dist/pane.html" }],
         } }),
         &fake::idle("main"),
         &[("pane", &page)],
-        "claude-chat-scope",
+        "chat-scope",
     );
     let mut config = base.clone();
     config.plugins = Some(data.paths());
@@ -291,7 +291,7 @@ pub(super) fn right_named(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
             .expect("open an offscreen window");
         let window: AnyWindowHandle = handle.into();
         settle(cx, window, Duration::from_secs(1));
-        handle.update(cx, |w, _, cx| w.shot_sidebar("claude-chat", "pane", cx)).unwrap();
+        handle.update(cx, |w, _, cx| w.shot_sidebar("chat", "pane", cx)).unwrap();
         settle(cx, window, Duration::from_millis(800));
         save(cx, window, &out.join(format!("right-named-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());

@@ -59,18 +59,18 @@ fn browser_page() -> String {
     })
 }
 
-/// The Chat view with the chat (`claude-chat`) in front, and a browser tab opened for it and docked beside it.
+/// The Chat view with the chat (`chat`) in front, and a browser tab opened for it and docked beside it.
 fn chat_with_browser() -> (Data, TestApp, TestAppWindow<Workspace>, usize, usize) {
     let data = Data::temp();
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
-    data.install_script("claude-chat", json!({ "permissions": { "sessionChat": true }, "contributes": { "ui": ["tabs"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
+    data.install_script("chat", json!({ "permissions": { "sessionChat": true }, "contributes": { "ui": ["tabs"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
     let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("browser", json!({ "contributes": { "views": views } }), &idle("main"), &[("web", &browser_page())], "browser-scope");
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     preview_on(&mut window);
     set_view(&mut window, View::Chat);
     let chat = window.update(|w, window, cx| {
-        assert!(w.open_plugin_view("claude-chat", "chat", Some(json!({ "n": 1 })), window, cx));
+        assert!(w.open_plugin_view("chat", "chat", Some(json!({ "n": 1 })), window, cx));
         let chat = w.shown.plugin_tabs.last().unwrap().id;
         w.show(Active::Plugin(chat), window, cx);
         chat

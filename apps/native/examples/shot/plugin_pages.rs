@@ -103,14 +103,14 @@ pub(super) fn plugin_settings(cx: &mut VisualTestAppContext, base: &Config, out:
     );
     // Claude chat splits its settings in pages, each its own entry under the plugin.
     let chat: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../plugins/claude-chat/wings-plugin.json"
+        "../../../../plugins/chat/wings-plugin.json"
     ))
     .expect("read Claude chat's manifest");
     data.install_script(
-        "claude-chat",
+        "chat",
         serde_json::json!({ "name": "Chat", "contributes": { "settings": chat["contributes"]["settings"] } }),
         &fake::idle("main"),
-        &[("settings", &built("claude-chat", "settings"))],
+        &[("settings", &built("chat", "settings"))],
         "shot",
     );
     let chat_pages: Vec<String> = chat["contributes"]["settings"]["pages"]
@@ -139,7 +139,7 @@ pub(super) fn plugin_settings(cx: &mut VisualTestAppContext, base: &Config, out:
             let label = if width < 800.0 { format!("Chat: {title}") } else { title.clone() };
             click(cx, window, spot(&format!("settings-nav:{label}")));
             settle(cx, window, Duration::from_millis(5000));
-            save(cx, window, &name(&format!("claude-chat-{}", title.to_lowercase().replace(' ', "-"))));
+            save(cx, window, &name(&format!("chat-{}", title.to_lowercase().replace(' ', "-"))));
         }
         for (state, row) in [
             ("plugin-issues", "Issues"),

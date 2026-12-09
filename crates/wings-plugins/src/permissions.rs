@@ -195,8 +195,8 @@ mod tests {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins").join(name);
             serde_json::from_str::<crate::manifest::Manifest>(&fs::read_to_string(dir.join("wings-plugin.json")).unwrap()).unwrap().permissions
         };
-        let (chat, code) = (own("claude-chat"), own("claude-code"));
-        assert!(covered_by(&code, &chat), "claude-code asks for what claude-chat already holds");
+        let (chat, code) = (own("chat"), own("claude-code"));
+        assert!(covered_by(&code, &chat), "claude-code asks for what chat already holds");
         assert!(!covered_by(&chat, &code), "and not the other way round");
 
         let mut more = code.clone();
@@ -354,14 +354,14 @@ mod tests {
             fs::write(dir.join("wings-plugin.json"), m.to_string()).unwrap();
             load(&dir).unwrap()
         };
-        assert!(!may_open_view(&manifest(serde_json::json!({})), "claude-chat", "chat"));
+        assert!(!may_open_view(&manifest(serde_json::json!({})), "chat", "chat"));
         // The tools permission doesn't grant views.
-        assert!(!may_open_view(&manifest(serde_json::json!({ "callTools": ["claude-chat"] })), "claude-chat", "chat"));
-        let caller = manifest(serde_json::json!({ "openViews": ["claude-chat chat"] }));
-        assert!(may_open_view(&caller, "claude-chat", "chat"));
-        assert!(!may_open_view(&caller, "claude-chat", "history") && !may_open_view(&caller, "tasks", "chat"));
+        assert!(!may_open_view(&manifest(serde_json::json!({ "callTools": ["chat"] })), "chat", "chat"));
+        let caller = manifest(serde_json::json!({ "openViews": ["chat chat"] }));
+        assert!(may_open_view(&caller, "chat", "chat"));
+        assert!(!may_open_view(&caller, "chat", "history") && !may_open_view(&caller, "tasks", "chat"));
         // A bare plugin id names no view.
-        assert!(!may_open_view(&manifest(serde_json::json!({ "openViews": ["claude-chat"] })), "claude-chat", "chat"));
+        assert!(!may_open_view(&manifest(serde_json::json!({ "openViews": ["chat"] })), "chat", "chat"));
         let _ = fs::remove_dir_all(&dir);
     }
 

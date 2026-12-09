@@ -154,7 +154,7 @@ async fn start_agent(s: &Schedule) -> Run {
         let project = projects.iter().find(|p| p.id == s.project_id).ok_or("The project is no longer in Wings.")?;
         let mut fell_back = None;
         if s.run_in.for_agent(s.agent) == RunIn::Chat {
-            match host::open_plugin_tab_in("claude-chat", "chat", &project.id, &json!({ "cwd": project.path, "prompt": s.prompt })).await {
+            match host::open_plugin_tab_in("chat", "chat", &project.id, &json!({ "cwd": project.path, "prompt": s.prompt })).await {
                 Ok(_) => return Ok::<(Option<String>, Option<String>), String>((None, None)),
                 Err(error) => fell_back = Some(format!("Chat didn't open ({error}), so it ran in a terminal.")),
             }
@@ -354,13 +354,13 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_chat_run_opens_the_chat_tab_in_the_project_with_the_prompt_and_starts_no_terminal() {
+    fn a_chat_run_opens_the_chat_tab_in_the_project_with_the_prompt_and_starts_no_terminal() {
         let calls = wings(Ok(Value::Null), Ok(json!({ "paneId": "9" })));
         let run = block_on(open_agent(Box::leak(Box::new(schedule(crate::schedule::Agent::Claude, RunIn::Chat)))));
         assert_eq!((run.ok, run.error, run.pane_id), (true, None, None));
         assert_eq!(methods(&calls), ["openView"]);
         let (_, params) = calls.borrow().iter().find(|(method, _)| method == "openView").cloned().unwrap();
-        assert_eq!(params, json!({ "plugin": "claude-chat", "id": "chat", "as": "tab", "args": { "cwd": "/work", "prompt": "Review the open PRs" }, "newTab": true, "projectId": "p" }));
+        assert_eq!(params, json!({ "plugin": "chat", "id": "chat", "as": "tab", "args": { "cwd": "/work", "prompt": "Review the open PRs" }, "newTab": true, "projectId": "p" }));
     }
 
     #[test]
@@ -380,12 +380,12 @@ mod tests {
 
     #[test]
     fn a_chat_that_cannot_open_falls_back_to_a_terminal_and_the_run_says_why() {
-        let calls = wings(Err("claude-chat is turned off or not installed".into()), Ok(json!({ "paneId": "9" })));
+        let calls = wings(Err("chat is turned off or not installed".into()), Ok(json!({ "paneId": "9" })));
         let run = block_on(open_agent(Box::leak(Box::new(schedule(crate::schedule::Agent::Claude, RunIn::Chat)))));
         assert_eq!(methods(&calls), ["openView", "openPane"]);
         assert!(run.ok && run.pane_id.as_deref() == Some("9"));
         let why = run.error.unwrap();
-        assert!(why.contains("claude-chat is turned off or not installed") && why.contains("ran in a terminal"), "{why}");
+        assert!(why.contains("chat is turned off or not installed") && why.contains("ran in a terminal"), "{why}");
         // Both failing is a failed run that names both.
         wings(Err("no chat".into()), Err("no terminal".into()));
         let run = block_on(open_agent(Box::leak(Box::new(schedule(crate::schedule::Agent::Claude, RunIn::Chat)))));

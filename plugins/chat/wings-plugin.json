@@ -1,5 +1,5 @@
 {
-  "id": "claude-chat",
+  "id": "chat",
   "name": "Chat",
   "version": "0.96.0",
   "minWingsVersion": "0.2.201",
@@ -69,7 +69,7 @@
   },
   "contributes": {
     "hooks": ["UserPromptSubmit", "PreToolUse"],
-    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call claude-chat__open_chat (project, account by name or email, resume a session id or \"current\", or prompt), or run `wings claude-chat open_chat account=<name>`.",
+    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call chat__open_chat (project, account by name or email, resume a session id or \"current\", or prompt), or run `wings chat open_chat account=<name>`.",
     "mcpTools": [
       {
         "name": "open_chat",

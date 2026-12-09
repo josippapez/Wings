@@ -4,8 +4,8 @@
 # of several GB and filled the disk. Cargo locks a target folder only while it compiles, so two commands in the same
 # folder take turns compiling and then run their tests or screenshots side by side. A third waits for one to finish.
 #   sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support --lib <filter>
-#   sh scripts/build.sh sh plugins/build-rust.sh claude-chat
-#   sh scripts/build.sh pnpm --dir plugins shot /tmp/shots --claude-chat
+#   sh scripts/build.sh sh plugins/build-rust.sh chat
+#   sh scripts/build.sh pnpm --dir plugins shot /tmp/shots --chat
 set -eu
 # The main checkout, from git, whichever copy of this script runs: a worktree's own copy builds there too.
 root=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P)

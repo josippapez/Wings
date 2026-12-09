@@ -50,9 +50,9 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
                 "chat-empty" => w.shot_chat_blank(window, cx),
                 "settings" => w.shot_view(false, None, false, window, cx),
                 name if headed => {
-                    w.shot_view(true, Some(("claude-chat", "chat")), name.ends_with("hidden-sidebar"), window, cx);
+                    w.shot_view(true, Some(("chat", "chat")), name.ends_with("hidden-sidebar"), window, cx);
                     // The chat of the sidebar's first row, which that row marks as the one open.
-                    w.open_plugin_view("claude-chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
+                    w.open_plugin_view("chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
                 }
                 name => w.shot_view(name.starts_with("chat"), Some(("demo", "fixture")), name.ends_with("hidden-sidebar"), window, cx),
             })
@@ -119,8 +119,8 @@ fn chat_rail(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
         save(cx, window, &name("terminal"));
         handle
             .update(cx, |w, window, cx| {
-                w.shot_view(true, Some(("claude-chat", "chat")), false, window, cx);
-                w.open_plugin_view("claude-chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
+                w.shot_view(true, Some(("chat", "chat")), false, window, cx);
+                w.open_plugin_view("chat", "chat", Some(serde_json::json!({ "resume": "s1" })), window, cx);
             })
             .unwrap();
         settle(cx, window, Duration::from_millis(800));
@@ -160,7 +160,7 @@ fn board_plugins(data: &Data) {
         })
     };
     data.install_script(
-        "claude-chat",
+        "chat",
         serde_json::json!({ "contributes": {
             "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],

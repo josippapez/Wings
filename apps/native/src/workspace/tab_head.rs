@@ -1,5 +1,5 @@
 //! The Chat view's head for every page but a chat, which draws its own: a status dot, the shown tab's title as a pill
-//! with a chevron, and the project's name, muted, as the chat's head has them (`claude-chat`'s `title_menu`). The pill
+//! with a chevron, and the project's name, muted, as the chat's head has them (`chat`'s `title_menu`). The pill
 //! opens the same searchable menu of the project's tabs: Chats, Terminals and Pages with the shown one checked and an X
 //! on the others, then New chat, New terminal and "Search everything", which takes what was typed to the palette.
 //!

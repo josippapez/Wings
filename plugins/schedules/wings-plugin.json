@@ -40,7 +40,7 @@
       "tasks update"
     ],
     "openViews": [
-      "claude-chat chat"
+      "chat chat"
     ]
   },
   "contributes": {

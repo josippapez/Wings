@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn a_claude_code_that_cannot_say_starts_as_before() {
-        for said in [Err("claude-chat may not run claude workspace-trust".to_owned()), Ok(json!({ "code": 1, "stdout": "", "stderr": "error: unknown command" })), printed("not json")] {
+        for said in [Err("chat may not run claude workspace-trust".to_owned()), Ok(json!({ "code": 1, "stdout": "", "stderr": "error: unknown command" })), printed("not json")] {
             let calls = wings(said);
             open();
             let spawned = spawns(&calls);

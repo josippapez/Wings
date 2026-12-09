@@ -1114,7 +1114,7 @@ mod tests {
             id: id.into(),
             space_id: "s1".into(),
             cwd: "/work/app".into(),
-            plugin: "claude-chat".into(),
+            plugin: "chat".into(),
             title: "Fix login".into(),
             state,
             name: "Fix login".into(),

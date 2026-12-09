@@ -1,7 +1,7 @@
 //! The plugins of the repo's `plugins/` that ship a native build, run as the app runs them: their `dist/native` bundles
 //! against a fake app and the manifest they declare, so a call a plugin makes meets the permission its manifest grants.
 
-mod claude_chat;
+mod chat;
 mod dev_servers_share;
 mod disk;
 mod hud;

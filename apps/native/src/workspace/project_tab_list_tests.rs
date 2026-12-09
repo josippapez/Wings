@@ -56,22 +56,22 @@ fn chat_page() -> String {
     })
 }
 
-/// `claude-chat`, whose chat page may see its project's tabs, and draws terminals when `terminals`, and `board`, whose page
+/// `chat`, whose chat page may see its project's tabs, and draws terminals when `terminals`, and `board`, whose page
 /// may not.
 pub(super) fn install(data: &Data, terminals: bool) {
     let chat = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     let ui = if terminals { json!(["terminals"]) } else { json!([]) };
-    data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true, "sessionChat": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
+    data.install_script("chat", json!({ "permissions": { "projectTabs": true, "sessionChat": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
     let board = json!([{ "id": "board", "title": "Board", "page": "dist/board.html", "icon": "list", "opens": ["tab"] }]);
     data.install_script("board", json!({ "contributes": { "views": board } }), &idle("main"), &[("board", &chat_page())], "board-scope");
 }
 
 pub(super) fn heard(data: &Data) -> Option<Value> {
-    data.saved("claude-chat", "chat-scope", "heard")
+    data.saved("chat", "chat-scope", "heard")
 }
 
 fn answers(data: &Data) -> Vec<Value> {
-    data.saved("claude-chat", "chat-scope", "answers").and_then(|answers| answers.as_array().cloned()).unwrap_or_default()
+    data.saved("chat", "chat-scope", "answers").and_then(|answers| answers.as_array().cloned()).unwrap_or_default()
 }
 
 /// The window in `project` with its terminal, a chat (drawing terminals when `terminals`) and a board after it, the chat in
@@ -84,7 +84,7 @@ pub(super) fn open_chat(data: &Data, project: Option<std::path::PathBuf>, termin
         }
     });
     let (terminal, chat, board) = window.update(|w, window, cx| {
-        assert!(w.open_plugin_view("claude-chat", "chat", None, window, cx));
+        assert!(w.open_plugin_view("chat", "chat", None, window, cx));
         let chat = w.shown.plugin_tabs.last().unwrap().id;
         let board = w.new_plugin_tab("board", "board", None, cx).unwrap();
         w.show(Active::Plugin(chat), window, cx);
@@ -119,7 +119,7 @@ fn a_chat_page_hears_its_projects_tabs_in_strip_order_with_its_own_current() {
         heard(&data).unwrap()["list"],
         json!([
             { "tab": terminal.to_string(), "kind": "terminal", "title": title, "state": null, "running": [], "current": false },
-            { "tab": chat.to_string(), "kind": "chat", "plugin": "claude-chat", "view": "chat", "title": "Chat", "state": null, "running": [], "current": true },
+            { "tab": chat.to_string(), "kind": "chat", "plugin": "chat", "view": "chat", "title": "Chat", "state": null, "running": [], "current": true },
             { "tab": board.to_string(), "kind": "page", "plugin": "board", "view": "board", "title": "Board", "icon": "list", "state": null, "running": [], "current": false },
         ])
     );
@@ -173,7 +173,7 @@ fn show(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Resul
     let (reply, answer) = Reply::channel();
     window.update(|w, window, cx| {
         let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
-        w.show_project_tab("claude-chat", frame, tab as u64, reply, window, cx)
+        w.show_project_tab("chat", frame, tab as u64, reply, window, cx)
     });
     answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
 }
@@ -234,7 +234,7 @@ fn undock(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Res
     let (reply, answer) = Reply::channel();
     window.update(|w, _, cx| {
         let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
-        w.undock_project_tab("claude-chat", frame, tab as u64, reply, cx)
+        w.undock_project_tab("chat", frame, tab as u64, reply, cx)
     });
     answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
 }
@@ -247,7 +247,7 @@ pub(super) fn in_chat_view(window: &mut TestAppWindow<Workspace>, chat: usize) {
 }
 
 fn terminals_heard(data: &Data) -> Value {
-    data.saved("claude-chat", "chat-scope", "terminals").unwrap_or(Value::Null)
+    data.saved("chat", "chat-scope", "terminals").unwrap_or(Value::Null)
 }
 
 /// In the Chat view a click on a terminal lends it to the chat: the window stays in Chat with the chat in front, the
@@ -340,8 +340,8 @@ fn the_last_chat_to_pick_a_terminal_has_it() {
     let (_app, mut window, terminal, chat, _) = open_chat(&data, None, true);
     in_chat_view(&mut window, chat);
     let second = window.update(|w, window, cx| {
-        assert!(w.open_plugin_view("claude-chat", "chat", None, window, cx));
-        w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "claude-chat").last().unwrap().id
+        assert!(w.open_plugin_view("chat", "chat", None, window, cx));
+        w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "chat").last().unwrap().id
     });
     assert_ne!(second, chat);
     show(&mut window, chat, terminal).expect("docked in the first");
@@ -437,7 +437,7 @@ fn close(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Resu
     let (reply, answer) = Reply::channel();
     window.update(|w, window, cx| {
         let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
-        w.close_project_tab("claude-chat", frame, tab as u64, reply, window, cx)
+        w.close_project_tab("chat", frame, tab as u64, reply, window, cx)
     });
     answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
 }

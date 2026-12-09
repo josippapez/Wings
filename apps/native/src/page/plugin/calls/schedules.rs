@@ -208,17 +208,17 @@ fn worktree_calls_are_refused_without_the_permission() {
     }
 }
 
-/// A running plugin `claude-chat` with a `chat` view that opens as a tab, a `side` one that is a sidebar only and no other.
+/// A running plugin `chat` with a `chat` view that opens as a tab, a `side` one that is a sidebar only and no other.
 fn chat_plugin(rig: &Rig, builtin: bool) -> Arc<PluginHost> {
     let chat = plugin(json!({
-        "id": "claude-chat",
+        "id": "chat",
         "contributes": { "views": [
             { "id": "chat", "title": "Chat", "page": "chat.wasm", "opens": ["tab"] },
             { "id": "side", "title": "Side", "page": "side.wasm", "opens": ["sidebar"] },
         ] },
     }));
     let host = Arc::new(PluginHost::with_access(
-        rig.root.config("claude-chat"),
+        rig.root.config("chat"),
         Access { plugin: chat.clone(), builtin, env: rig.env.clone() },
     ));
     rig.env.running.add(&chat, builtin, &host);
@@ -234,39 +234,39 @@ fn open_other(plugin: &str, id: &str, extra: Value) -> Value {
 
 #[test]
 fn another_plugins_view_opens_as_a_new_tab_with_its_args_only_with_the_manifest_entry() {
-    let rig = caller(json!({ "openViews": ["claude-chat chat"] }), true);
+    let rig = caller(json!({ "openViews": ["chat chat"] }), true);
     let _chat = chat_plugin(&rig, true);
-    assert_eq!(rig.allows("openView", open_other("claude-chat", "chat", json!({}))), Value::Null);
+    assert_eq!(rig.allows("openView", open_other("chat", "chat", json!({}))), Value::Null);
     let Seen::OpenView(plan) = rig.env.seen().last().cloned().unwrap() else { panic!("no view plan") };
-    assert_eq!(plan.plugin, "claude-chat");
+    assert_eq!(plan.plugin, "chat");
     assert_eq!(plan.id, "chat");
     assert_eq!(plan.place, "tab");
     assert_eq!(plan.args, Some(json!({ "cwd": "/work", "prompt": "hi" })));
     assert!(plan.new_tab);
     // Without `as` it is a tab all the same, the only place it can open from here.
-    let mut bare = open_other("claude-chat", "chat", json!({}));
+    let mut bare = open_other("chat", "chat", json!({}));
     bare.as_object_mut().unwrap().remove("as");
     rig.allows("openView", bare);
 
     // A view the manifest doesn't name, and the same view without any entry, are refused.
     assert_eq!(
-        rig.refuses("openView", open_other("claude-chat", "side", json!({}))),
-        "probe may not open claude-chat's side"
+        rig.refuses("openView", open_other("chat", "side", json!({}))),
+        "probe may not open chat's side"
     );
-    let none = caller(json!({ "callTools": ["claude-chat"] }), true);
+    let none = caller(json!({ "callTools": ["chat"] }), true);
     let _chat = chat_plugin(&none, true);
     assert_eq!(
-        none.refuses("openView", open_other("claude-chat", "chat", json!({}))),
-        "probe may not open claude-chat's chat"
+        none.refuses("openView", open_other("chat", "chat", json!({}))),
+        "probe may not open chat's chat"
     );
     // Only a tab: not a sidebar, a window, or a tab placed after the caller's.
-    let rig = caller(json!({ "openViews": ["claude-chat chat", "claude-chat side"] }), true);
+    let rig = caller(json!({ "openViews": ["chat chat", "chat side"] }), true);
     let _chat = chat_plugin(&rig, true);
     assert_eq!(
-        rig.refuses("openView", open_other("claude-chat", "side", json!({}))),
-        "claude-chat has no view side that opens as a tab"
+        rig.refuses("openView", open_other("chat", "side", json!({}))),
+        "chat has no view side that opens as a tab"
     );
-    assert!(!rig.refuses("openView", open_other("claude-chat", "chat", json!({ "as": "window" }))).is_empty());
+    assert!(!rig.refuses("openView", open_other("chat", "chat", json!({ "as": "window" }))).is_empty());
     // Views of a plugin that isn't there or isn't on are refused even with the entry.
     assert_eq!(
         rig.refuses("openView", open_other("tasks", "chat", json!({}))),
@@ -278,22 +278,22 @@ fn another_plugins_view_opens_as_a_new_tab_with_its_args_only_with_the_manifest_
 
 #[test]
 fn another_plugins_view_is_refused_for_a_caller_or_a_target_that_is_not_wings_own_or_not_running() {
-    let permitted = json!({ "openViews": ["claude-chat chat"] });
+    let permitted = json!({ "openViews": ["chat chat"] });
     let third_party = caller(permitted.clone(), false);
     let _chat = chat_plugin(&third_party, true);
     assert_eq!(
-        third_party.refuses("openView", open_other("claude-chat", "chat", json!({}))),
+        third_party.refuses("openView", open_other("chat", "chat", json!({}))),
         "Only Wings' own plugins can open each other's views"
     );
     let not_running = caller(permitted.clone(), true);
     assert_eq!(
-        not_running.refuses("openView", open_other("claude-chat", "chat", json!({}))),
+        not_running.refuses("openView", open_other("chat", "chat", json!({}))),
         "Only Wings' own plugins can open each other's views"
     );
     let outside = caller(permitted, true);
     let _chat = chat_plugin(&outside, false);
     assert_eq!(
-        outside.refuses("openView", open_other("claude-chat", "chat", json!({}))),
+        outside.refuses("openView", open_other("chat", "chat", json!({}))),
         "Only Wings' own plugins can open each other's views"
     );
     for rig in [&third_party, &not_running, &outside] {

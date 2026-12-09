@@ -79,7 +79,7 @@ fn refresh() {
         let Ok(projects) = host::projects().await else { return };
         let mut read = Vec::new();
         for project in projects.as_array().into_iter().flatten() {
-            let off = project["hiddenSections"].as_array().is_some_and(|keys| keys.iter().any(|key| key == "claude-chat:chats"));
+            let off = project["hiddenSections"].as_array().is_some_and(|keys| keys.iter().any(|key| key == "chat:chats"));
             let (Some(id), Some(path)) = (project["id"].as_str(), project["path"].as_str()) else { continue };
             if off {
                 continue;

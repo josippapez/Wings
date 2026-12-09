@@ -1290,7 +1290,7 @@ mod tests {
         assert_eq!(kind("cd /repo && grep -rn foo ."), Kind::Search);
         assert_eq!(kind("FOO=1 cargo test --lib cart"), Kind::Tests);
         assert_eq!(kind("sh scripts/build.sh cargo test --manifest-path a/Cargo.toml --lib cart"), Kind::Tests);
-        assert_eq!(kind("sh scripts/build.sh sh plugins/build-rust.sh claude-chat"), Kind::Build);
+        assert_eq!(kind("sh scripts/build.sh sh plugins/build-rust.sh chat"), Kind::Build);
         assert_eq!(kind("pnpm test cart"), Kind::Tests);
         assert_eq!(kind("pnpm --dir plugins run build"), Kind::Build);
         assert_eq!(kind("npx vitest run"), Kind::Tests);

@@ -133,13 +133,13 @@ mod tests {
     #[test]
     fn only_wings_own_chat_is_let_continue_by_itself_and_only_after_a_click() {
         let all = json!({ "action": "set", "on": true });
-        for rig in [chat("claude-chat", false), chat_asking("claude-chat", true, false), chat_asking("probe", true, false)] {
+        for rig in [chat("chat", false), chat_asking("chat", true, false), chat_asking("probe", true, false)] {
             assert!(Caller::start(&rig.host).call_after_click("autoContinue", all.clone()).unwrap_err().contains("may not continue chats"));
         }
         // The chat is found by `sessionChat`, not by its id.
         let other = chat("session-chat", true);
         assert_eq!(Caller::start(&other.host).call_after_click("autoContinue", all.clone()), Ok(json!({ "all": true, "session": null })));
-        let rig = chat("claude-chat", true);
+        let rig = chat("chat", true);
         let page = Caller::start(&rig.host);
         let get = json!({ "action": "get", "session": "s-1" });
         assert_eq!(page.call("autoContinue", get.clone()), Ok(json!({ "all": false, "session": null })));
@@ -155,7 +155,7 @@ mod tests {
     /// The card at a hit limit waited for a click on "Continue when it resets" each time.
     #[test]
     fn a_chat_let_continue_arms_only_the_one_message_without_a_click() {
-        let rig = chat("claude-chat", true);
+        let rig = chat("chat", true);
         let page = Caller::start(&rig.host);
         page.send("spawn", json!({ "token": "chat", "program": "cat", "args": [], "cwd": tmp() }));
         let refused = Err("A page can write to a program only right after you click or type in it".to_owned());
@@ -188,6 +188,6 @@ mod tests {
     /// What the chat sends is the message Wings lets it arm.
     #[test]
     fn the_chat_continues_with_the_message_wings_lets_it_arm() {
-        assert!(include_str!("../../../../../../plugins/claude-chat/rust/src/limit_wait.rs").contains(CONTINUE));
+        assert!(include_str!("../../../../../../plugins/chat/rust/src/limit_wait.rs").contains(CONTINUE));
     }
 }

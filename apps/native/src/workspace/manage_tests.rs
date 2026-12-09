@@ -686,10 +686,10 @@ fn an_official_plugin_brings_its_companion_installed_and_approved_without_a_revi
     window.update(|w, _, _| w.manage.update_source = Some(source.clone()));
     let official = Source::Github {
         repo: "josippapez/Wings".into(),
-        folder: Some("plugins/claude-chat".into()),
+        folder: Some("plugins/chat".into()),
     };
-    install(&mut window, package("claude-chat", "1.0.0", &["git status"]), official, None).unwrap();
-    approve(&mut window, "claude-chat");
+    install(&mut window, package("chat", "1.0.0", &["git status"]), official, None).unwrap();
+    approve(&mut window, "chat");
     window.update(|w, window, cx| w.install_missing_companions(window, cx));
     until(&app, &mut window, "the companion never installed", |w| {
         w.plugin_views()

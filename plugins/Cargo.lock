@@ -27,18 +27,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "claude-accounts"
+name = "chat"
 version = "0.0.0"
 dependencies = [
+ "diffy",
  "serde_json",
  "wings-plugin",
 ]
 
 [[package]]
-name = "claude-chat"
+name = "claude-accounts"
 version = "0.0.0"
 dependencies = [
- "diffy",
  "serde_json",
  "wings-plugin",
 ]

@@ -539,7 +539,7 @@ fn chat_plugin() -> Data {
     let data = Data::temp();
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script(
-        "claude-chat",
+        "chat",
         json!({ "permissions": { "sessionChat": true }, "contributes": { "views": views } }),
         &fake::idle("main"),
         &[("chat", &fake::idle("page"))],
@@ -571,7 +571,7 @@ fn the_empty_state_opens_a_chat_when_the_chat_plugin_is_there() {
     let (view, active) = (view(&window), active(&window));
     assert_eq!(view, View::Chat, "a chat opened in Terminals");
     assert!(matches!(active, Plugin(_)), "{active:?}");
-    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "chat" && tab.view == "chat")));
     assert!(!window.read(|w, _| w.chat_blank()));
 }
 
@@ -588,7 +588,7 @@ fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
     window.simulate_click(row.center(), MouseButton::Left);
     window.draw();
     assert_eq!(view(&window), View::Chat, "a chat opened in Terminals");
-    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")));
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "chat" && tab.view == "chat")));
     assert!(matches!(active(&window), Plugin(_)));
 }
 
@@ -603,7 +603,7 @@ fn in_chat_new_chat_comes_before_search_and_command_n_opens_a_chat_tab() {
     assert!(new_chat.bottom() <= search.top(), "{new_chat:?} {search:?}");
     window.simulate_keystrokes("cmd-n");
     window.draw();
-    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "claude-chat" && tab.view == "chat")), "cmd-n opened no chat");
+    assert!(window.read(|w, _| w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "chat" && tab.view == "chat")), "cmd-n opened no chat");
     // In Terminals the key does nothing.
     let tabs = window.read(|w, _| w.shown.plugin_tabs.len());
     set_view(&mut window, View::Terminals);
@@ -695,7 +695,7 @@ fn chatter() -> String {
 fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
     let rows = Rows::new();
     rows.data.install_script(
-        "claude-chat",
+        "chat",
         json!({ "permissions": { "sessionChat": true }, "contributes": {
             "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats" }],
@@ -707,11 +707,11 @@ fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
     let (app, mut window) = rows.open(true);
     let (one, two) = (rows.one.clone(), rows.two.clone());
     super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
-        w.sections.rows(&one, "claude-chat:chats").is_some() && w.sections.rows(&two, "claude-chat:chats").is_some()
+        w.sections.rows(&one, "chat:chats").is_some() && w.sections.rows(&two, "chat:chats").is_some()
     });
     set_view(&mut window, View::Chat);
     redraw(&mut window);
-    let key = "claude-chat:chats".to_owned();
+    let key = "chat:chats".to_owned();
     assert!(chat_sections(&window, &rows.one).contains(&key));
     assert!(chat_sections(&window, &rows.two).contains(&key), "the project that is not open lists no chats");
     assert!(spot("section-row:chat-two").is_some(), "its chat isn't drawn");
@@ -723,7 +723,7 @@ fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
 fn a_projects_chats_plus_opens_a_new_chat_tab_in_that_project() {
     let rows = Rows::new();
     rows.data.install_script(
-        "claude-chat",
+        "chat",
         json!({ "permissions": { "sessionChat": true }, "contributes": {
             "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],
@@ -735,23 +735,23 @@ fn a_projects_chats_plus_opens_a_new_chat_tab_in_that_project() {
     let (app, mut window) = rows.open(true);
     let (one, two) = (rows.one.clone(), rows.two.clone());
     super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
-        w.sections.rows(&one, "claude-chat:chats").is_some() && w.sections.rows(&two, "claude-chat:chats").is_some()
+        w.sections.rows(&one, "chat:chats").is_some() && w.sections.rows(&two, "chat:chats").is_some()
     });
     set_view(&mut window, View::Chat);
     let chats = |window: &TestAppWindow<Workspace>| {
-        window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "claude-chat" && tab.view == "chat").count())
+        window.read(|w, _| w.shown.plugin_tabs.iter().filter(|tab| tab.plugin == "chat" && tab.view == "chat").count())
     };
     let shown = window.read(|w, _| w.config.project.clone());
     let other = if shown == rows.one { rows.two.clone() } else { rows.one.clone() };
     for opened in [1, 2] {
         redraw(&mut window);
-        super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:claude-chat:chats", shown.display()));
+        super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:chat:chats", shown.display()));
         window.draw();
         assert_eq!(chats(&window), opened, "the + didn't open a chat of its own");
         assert!(matches!(active(&window), Active::Plugin(_)));
     }
     redraw(&mut window);
-    super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:claude-chat:chats", other.display()));
+    super::plugin_tests::click_spot(&mut window, &format!("section-new:{}:chat:chats", other.display()));
     window.draw();
     assert_eq!(window.read(|w, _| w.config.project.clone()), other, "the chat didn't open in its project");
     assert_eq!(chats(&window), 1);

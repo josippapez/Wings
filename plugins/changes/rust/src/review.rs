@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use wings_plugin::{diff::on_comment, host};
 
-/// The event the chat hears (`claude-chat`'s `events` in its manifest).
+/// The event the chat hears (`chat`'s `events` in its manifest).
 pub const EVENT: &str = "review-comment";
 /// The most of a quoted line and of a comment one event carries: an event is up to 16 KB of JSON.
 const QUOTE_MAX: usize = 2_000;

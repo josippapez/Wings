@@ -5,7 +5,7 @@
 //! `--disk` Disk usage's overview and the map of a folder of made-up files it scans, with `--tasks` the Issues board, list, issue and block, each over made-up data. With
 //! `--external <folder>` it renders the separately shipped Sprint board and Cyclops plugins from their repos in that
 //! folder, popovers too (`shot_plugins/external.rs`).
-//! `--claude-chat` renders Claude chat's page over a fake `claude` that prints made-up sessions.
+//! `--chat` renders Claude chat's page over a fake `claude` that prints made-up sessions.
 //! `--tooltips` points at a titled Button and Text of a made-up page until their tooltips show.
 //! `--ui-gallery` renders the pages the Rust SDK's newer `ui` builders draw (`ui_gallery.json`, kept in step by a test in
 //! `packages/plugin-rs/src/ui/more.rs`).
@@ -44,8 +44,8 @@ mod external;
 mod typing;
 #[path = "shot_plugins/browser.rs"]
 mod browser;
-#[path = "shot_plugins/claude_chat.rs"]
-mod claude_chat;
+#[path = "shot_plugins/chat.rs"]
+mod chat;
 #[path = "shot_plugins/disk.rs"]
 mod disk;
 #[path = "shot_plugins/pr_tracker.rs"]
@@ -60,7 +60,7 @@ mod small_scenes;
 mod tasks;
 #[path = "shot_plugins/worktrees_hud.rs"]
 mod worktrees_hud;
-use claude_chat::*;
+use chat::*;
 use disk::*;
 use pr_tracker::*;
 use schedules::*;
@@ -151,7 +151,7 @@ const SCENES: &[Scene] = &[
     Scene { flag: "--tooltips", help: "a titled Button and Text, each pointed at until its tooltip shows", run: tooltips },
     Scene { flag: "--prompt-rail", help: "a PromptRail of 40 prompts with one pointed at, and one of 300 that has scrolled", run: prompt_rail },
     Scene { flag: "--ui-gallery", help: "the pages the Rust SDK's `ui` builders draw (shot_plugins/ui_gallery.json)", run: ui_gallery },
-    Scene { flag: "--claude-chat", help: "The chat over a fake `claude`; --scene <name>[,...] renders those alone, --skip <name>[,...] all but those", run: claude_chat },
+    Scene { flag: "--chat", help: "The chat over a fake `claude`; --scene <name>[,...] renders those alone, --skip <name>[,...] all but those", run: chat },
     Scene { flag: "--tasks", help: "the Issues board, list, issue tab and block", run: tasks },
     Scene { flag: "--worktrees", help: "Worktrees' sidebar over a repo it makes (the scene with no flag)", run: worktrees },
 ];

@@ -28,7 +28,7 @@ pub(super) fn feedback_pane() -> serde_json::Value {
         { "type": "Box", "props": { "gap": 2, "marginTop": 1, "flexWrap": "wrap" }, "children": [
             plain("filter-all", "All 88", false, 26), plain("filter-bug", "Bug 40", true, 27), plain("filter-pain_point", "Pain point 44", true, 28), plain("filter-ambiguity", "Ambiguity 1", true, 29), plain("filter-idea", "Idea 3", true, 30)] },
         { "type": "Text", "props": { "dimColor": true }, "children": [""] },
-        entry("MEDIUM", "yellow", "Bug", "red", "plugins test script / claude-chat crate features", "Claude chat's view and rail tests never run under plain cargo test / pnpm test", "The claude-chat crate gates view.rs, rail.rs and the other page modules behind the `chat` feature, and has no default features."),
+        entry("MEDIUM", "yellow", "Bug", "red", "plugins test script / chat crate features", "Claude chat's view and rail tests never run under plain cargo test / pnpm test", "The chat crate gates view.rs, rail.rs and the other page modules behind the `chat` feature, and has no default features."),
         entry("LOW", "gray", "Bug", "red", "wings builds rule hook", "Subagent build hook refuses read-only commands that merely mention cargo test or build-rust.sh", "The PreToolUse hook that stops subagents from building matches command text."),
         entry("MEDIUM", "yellow", "Pain point", "yellow", "orchestration / Wings lead session", "Lead released and stopped with requested features unbuilt", "After a builder declined the stacked multi-file diff, the lead released anyway.")] })
 }
@@ -99,8 +99,8 @@ impl gpui::Render for ShotTab {
     }
 }
 
-pub(super) fn claude_chat(out: PathBuf) {
-    let root = out.join("fixture-claude-chat");
+pub(super) fn chat(out: PathBuf) {
+    let root = out.join("fixture-chat");
     let _ = std::fs::remove_dir_all(&root);
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -124,7 +124,7 @@ pub(super) fn claude_chat(out: PathBuf) {
         bin.join("cat"),
         r##"case "$1" in /home/me/.claude/CLAUDE.md) printf '# How I work\n\n- Keep answers short, and say what you changed.\n- Run the tests before saying a change is done.\n- Ask before adding a dependency.\n';; *) exec /bin/cat "$@";; esac"##,
     );
-    std::fs::write(root.join("available.json"), include_str!("../../../../plugins/claude-chat/rust/tests/available.json")).unwrap();
+    std::fs::write(root.join("available.json"), include_str!("../../../../plugins/chat/rust/tests/available.json")).unwrap();
     script(
         bin.join("claude"),
         r##"case "$1" in --version) if [ -f "$CHAT_FIXTURE.upgraded" ]; then echo '2.1.331 (Claude Code)'; else echo '2.1.329 (Claude Code)'; fi; exit 0;; upgrade) touch "$CHAT_FIXTURE.upgraded"; echo 'Successfully updated to 2.1.331'; exit 0;; esac
@@ -251,7 +251,7 @@ esac"##,
         tool("t2", "Read", json!({ "file_path": "/work/shop/src/checkout.ts" })),
         output("t2", "", false),
         text("The discount is applied in floating point, so `100 * 0.9` comes out a hair under 90 on CI's Node version. The failing run's log is in `/private/var/folders/77/_cqqbnjn2dj0yzs68hlszmg40000gn/T/ci-logs/checkout-run-4211/report.txt`.\n\n- **Cause:** `total * (1 - rate)` in `applyDiscount`\n- **Fix:** work in cents, and round once at the end\n\n```ts\nconst cents = Math.round(total * 100);\nreturn Math.round(cents * (1 - rate)) / 100;\n```"),
-        text("The screenshots are at `/private/tmp/project-renders-0f3c9a52/e78d6fcd-933c-466f-839f-fe4b99583cc2/scratchpad/shots/claude-chat-new-1000.png` and `/private/tmp/project-renders-0f3c9a52/e78d6fcd-933c-466f-839f-fe4b99583cc2/scratchpad/shots/claude-chat-new-640.png`."),
+        text("The screenshots are at `/private/tmp/project-renders-0f3c9a52/e78d6fcd-933c-466f-839f-fe4b99583cc2/scratchpad/shots/chat-new-1000.png` and `/private/tmp/project-renders-0f3c9a52/e78d6fcd-933c-466f-839f-fe4b99583cc2/scratchpad/shots/chat-new-640.png`."),
         user("Do it, and run the tests again."),
         tool("t3", "Edit", fix.clone()),
         json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Edit", "input": fix } }),
@@ -575,7 +575,7 @@ esac"##,
         .as_array_mut()
         .unwrap()
         .extend(["toolbox:lint", "toolbox:format", "release-notes:write"].map(|name| json!({ "name": name, "description": "", "argumentHint": "" })));
-    let installed: Vec<serde_json::Value> = include_str!("../../../../plugins/claude-chat/rust/tests/plugins.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let installed: Vec<serde_json::Value> = include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let plugins = opened([init.clone(), skilled].into_iter().chain(installed).collect());
     // Two commands Claude started in the background, still running, as Claude Code lists them. The fake has already
     // answered the read of the second one's output, which a click on its row in the side panel shows.
@@ -882,7 +882,7 @@ esac"##,
     let long_draft = format!("type:{}", (1..=30).map(|n| format!("draft line {n} of a long message")).collect::<Vec<_>>().join("\n"));
     // /mcp with a server that wants a sign-in in a browser, next to the one that failed and the one that is connected.
     let mut signed_out: Vec<serde_json::Value> = vec![init.clone()];
-    signed_out.extend(include_str!("../../../../plugins/claude-chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    signed_out.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             line["response"]["response"]["mcpServers"].as_array_mut().unwrap().push(json!({ "name": "issues", "status": "needs-auth", "scope": "user", "transport": "http" }));
@@ -892,7 +892,7 @@ esac"##,
     let signed_out = opened(signed_out);
     // /mcp with ten more claude.ai connectors that need a sign-in, which fold with the fixture's Calendar under one line.
     let mut crowded: Vec<serde_json::Value> = vec![init.clone()];
-    crowded.extend(include_str!("../../../../plugins/claude-chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    crowded.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             let servers = line["response"]["response"]["mcpServers"].as_array_mut().unwrap();
@@ -905,7 +905,7 @@ esac"##,
     let crowded = opened(crowded);
     // /mcp with a project server of 45 tools: its list shows 40, then "Show 5 more" for the rest.
     let mut many_tools: Vec<serde_json::Value> = vec![init.clone()];
-    many_tools.extend(include_str!("../../../../plugins/claude-chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    many_tools.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             for server in line["response"]["response"]["mcpServers"].as_array_mut().unwrap() {
@@ -2188,7 +2188,7 @@ esac"##,
         }
     }
 
-    let manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/claude-chat/wings-plugin.json")).unwrap();
+    let manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/chat/wings-plugin.json")).unwrap();
     let project = root.canonicalize().unwrap().display().to_string();
     // A host over a storage folder of its own that holds `seed`, the settings of the Settings page: the page reads them as it builds.
     let chat_plugin = wings_plugins::manifest::Plugin { manifest: manifest.clone(), dir: root.clone(), icon_svg: None };
@@ -2201,17 +2201,17 @@ esac"##,
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
         // A scene's panel is open unless it seeds the choice: a narrow tab would otherwise start with the panel's rail.
         if !seed.iter().any(|(key, _)| *key == "side-rail") {
-            store.set("claude-chat", "shot", "side-rail", json!(false)).unwrap();
+            store.set("chat", "shot", "side-rail", json!(false)).unwrap();
         }
         if !seed.iter().any(|(key, _)| *key == "claude-latest") {
-            store.set("claude-chat", "shot", "claude-latest", json!({ "version": "2.1.329", "at": now })).unwrap();
+            store.set("chat", "shot", "claude-latest", json!({ "version": "2.1.329", "at": now })).unwrap();
         }
         for (key, value) in seed {
             let value = if *key == "claude-latest" { json!({ "version": value, "at": now }) } else { value.clone() };
-            store.set("claude-chat", "shot", key, value).unwrap();
+            store.set("chat", "shot", key, value).unwrap();
         }
         let host = std::sync::Arc::new(PluginHost::with_access(
-            PluginConfig { id: "claude-chat".into(), root: storage, scope: "shot".into() },
+            PluginConfig { id: "chat".into(), root: storage, scope: "shot".into() },
             Access {
                 plugin: chat_plugin.clone(),
                 builtin,
@@ -2222,20 +2222,20 @@ esac"##,
         host
     };
     let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, true);
-    let host = host_over("fixture-storage-claude-chat", &[]);
-    let ring_numbers = host_over("fixture-storage-claude-chat-ring-numbers", &[("usage-in-ring", json!(true))]);
+    let host = host_over("fixture-storage-chat", &[]);
+    let ring_numbers = host_over("fixture-storage-chat-ring-numbers", &[("usage-in-ring", json!(true))]);
     // The `hash-issues` scene's host is one of Wings' own plugins, which may call Issues' tools (made up in `FixtureEnv`).
-    let hash_host = host_as("fixture-storage-claude-chat-issues", &[], true);
+    let hash_host = host_as("fixture-storage-chat-issues", &[], true);
     // Detailed output on: every run of calls open, with each command's output.
-    let detailed = host_over("fixture-storage-claude-chat-detailed", &[("detailed-output", json!(true))]);
+    let detailed = host_over("fixture-storage-chat-detailed", &[("detailed-output", json!(true))]);
     // File reads off: a Read's picture stays inside its run.
-    let reads_off = host_over("fixture-storage-claude-chat-reads-off", &[("open-read", json!(false))]);
+    let reads_off = host_over("fixture-storage-chat-reads-off", &[("open-read", json!(false))]);
     // Diffs side by side, with every run of calls open, as the Settings choice of the diff card's button keeps it.
-    let split = host_over("fixture-storage-claude-chat-split", &[("diff-split", json!(true)), ("detailed-output", json!(true))]);
+    let split = host_over("fixture-storage-chat-split", &[("diff-split", json!(true)), ("detailed-output", json!(true))]);
     // A newer Claude Code is out (2.1.331, against the fake `claude`'s 2.1.329): the header's pill is a button that updates.
-    let update_host = host_over("fixture-storage-claude-chat-update", &[("claude-latest", json!("2.1.331"))]);
+    let update_host = host_over("fixture-storage-chat-update", &[("claude-latest", json!("2.1.331"))]);
     // A terminal is open in Wings (pane 1), and the one the second call opened (pane 9) is not.
-    let panes_host = host_over("fixture-storage-claude-chat-panes", &[]);
+    let panes_host = host_over("fixture-storage-chat-panes", &[]);
     panes_host.publish_panes(vec![PaneEntry {
         pane_id: "1".into(),
         cwd: project.clone(),
@@ -2246,30 +2246,30 @@ esac"##,
         focused: false,
     }]);
     // Large text: the conversation's text a fifth bigger.
-    let large = host_over("fixture-storage-claude-chat-large", &[("text-size", json!("large"))]);
-    let wrapped_host = host_over("fixture-storage-claude-chat-wrapped", &[("wrap-code", json!(true))]);
+    let large = host_over("fixture-storage-chat-large", &[("text-size", json!("large"))]);
+    let wrapped_host = host_over("fixture-storage-chat-wrapped", &[("wrap-code", json!(true))]);
     // The Thinking view mode: what Claude thought shows open, with the calls still folded. (Verbose is `detailed` above.)
-    let thinking_host = host_over("fixture-storage-claude-chat-thinking", &[("show-thinking", json!(true))]);
+    let thinking_host = host_over("fixture-storage-chat-thinking", &[("show-thinking", json!(true))]);
     // Two bookmarks of the `worked` session's messages, by where they were and how they start, as a restart reads them.
     let reply_start: String = "The discount maths is in `src/discount.ts` now, and `checkout.ts` re-exports it. The suite has no discount tests yet: shall I write them?".chars().take(80).collect();
     let bookmarks_host = host_over(
-        "fixture-storage-claude-chat-bookmarks",
+        "fixture-storage-chat-bookmarks",
         &[(
             "bookmarks/5b7e2c1a-0f3d-4c8e-9a61-2d4f8b3c7e90",
             json!([{ "at": 0, "text": "Move the discount maths into its own module and test it." }, { "at": 99, "text": reply_start }]),
         )],
     );
     // The session panel with its Background tasks section folded, as a fold you made before the last restart leaves it.
-    let folded = host_over("fixture-storage-claude-chat-folded", &[("panel-closed", json!(["tasks"]))]);
+    let folded = host_over("fixture-storage-chat-folded", &[("panel-closed", json!(["tasks"]))]);
     // Subagent reports starting folded, as the Settings page's tick leaves it.
-    let reports_folded = host_over("fixture-storage-claude-chat-reports-folded", &[("fold-reports", json!(true))]);
+    let reports_folded = host_over("fixture-storage-chat-reports-folded", &[("fold-reports", json!(true))]);
     // The whole panel collapsed to its rail, as the panel's own button leaves it; and never chosen, as a first run in a narrow tab.
-    let railed = host_over("fixture-storage-claude-chat-rail", &[("side-rail", json!(true))]);
-    let rail_default = host_over("fixture-storage-claude-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
-    let wide_host = host_over("fixture-storage-claude-chat-wide", &[("chat-width", json!("wide"))]);
-    let full_host = host_over("fixture-storage-claude-chat-full", &[("chat-width", json!("full"))]);
-    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/chat.wasm");
-    let page = page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
+    let railed = host_over("fixture-storage-chat-rail", &[("side-rail", json!(true))]);
+    let rail_default = host_over("fixture-storage-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
+    let wide_host = host_over("fixture-storage-chat-wide", &[("chat-width", json!("wide"))]);
+    let full_host = host_over("fixture-storage-chat-full", &[("chat-width", json!("full"))]);
+    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/chat.wasm");
+    let page = page.canonicalize().expect("sh build-rust.sh chat, in plugins/");
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
     wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
     let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
@@ -2284,7 +2284,7 @@ esac"##,
     let code_main = code_dir.join("dist/native/main.wasm").canonicalize().expect("claude-code is built, in plugins/");
     wings_native::page::runtime::wasm::compile_now(&code_main.to_string_lossy()).unwrap();
     let code_host: std::cell::RefCell<Option<std::sync::Arc<PluginHost>>> = Default::default();
-    // Every chat host is the plugin `claude-chat`, and Wings knows a plugin by its id: the scene's own host is the one the
+    // Every chat host is the plugin `chat`, and Wings knows a plugin by its id: the scene's own host is the one the
     // provider's frames go to, so it is set before the scene opens its pages. Each scene gets a Claude Code of its own:
     // dropping the last one stops the programs it ran, which no scene closes (it keeps at most 8).
     let route = |host: &std::sync::Arc<PluginHost>| {
@@ -2371,7 +2371,7 @@ esac"##,
         let settings: serde_json::Map<String, serde_json::Value> =
             std::env::var("CHAT_TYPING_SETTINGS").ok().map(|said| serde_json::from_str(&said).expect("CHAT_TYPING_SETTINGS is a JSON object")).unwrap_or_default();
         let seed: Vec<(&str, serde_json::Value)> = settings.iter().map(|(key, value)| (key.as_str(), value.clone())).collect();
-        let host = host_over("fixture-storage-claude-chat-typing", &seed);
+        let host = host_over("fixture-storage-chat-typing", &seed);
         route(&host);
         let lines = |id: &str| opened(vec![json!({ "type": "system", "subtype": "init", "session_id": id, "model": "claude-opus-5-5" })]);
         typing::typing(&mut cx, &host, &source, &root, std::path::Path::new(&transcript), lines);
@@ -2437,7 +2437,7 @@ esac"##,
         }
         // Claude Code's answers to the reads of /hooks, /memory and /permissions, made up, each under the subtype it answers.
         if ["hooks", "memory", "permissions"].iter().any(|dialog| name.starts_with(dialog)) {
-            for line in include_str!("../../../../plugins/claude-chat/rust/tests/setup.jsonl").lines() {
+            for line in include_str!("../../../../plugins/chat/rust/tests/setup.jsonl").lines() {
                 let id = serde_json::from_str::<serde_json::Value>(line).unwrap()["response"]["request_id"].as_str().unwrap().to_owned();
                 let subtype = match id.as_str() {
                     "hooks-listing" => "get_hooks_listing",
@@ -2905,7 +2905,7 @@ esac"##,
                             cx.simulate_event(window, gpui::MouseMoveEvent { position, pressed_button: None, modifiers: gpui::Modifiers::default() });
                             // Under the 0.6 s wait, saved here: the shot after the scene's own waits has the card open.
                             wait(&mut cx, window, Duration::from_millis(300));
-                            save(&mut cx, window, out.join(format!("claude-chat-{name}-midway-{width}.png")));
+                            save(&mut cx, window, out.join(format!("chat-{name}-midway-{width}.png")));
                         }
                         // A left click at a point of the window, like a menu row.
                         Some(("click", at)) => {
@@ -3019,12 +3019,12 @@ esac"##,
                 std::thread::sleep(Duration::from_millis(1500));
             }
             wait(&mut cx, window, Duration::from_millis(300));
-            save(&mut cx, window, out.join(format!("claude-chat-{name}-{width}.png")));
+            save(&mut cx, window, out.join(format!("chat-{name}-{width}.png")));
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }
     // The shader backdrops (`gradients.rs`), the chat's background setting, in a tab drawn as the workspace draws one
-    // (`ShotTab`): each look behind the long session (`long-<look>`, saved as `claude-chat-long-<look>-<width>.png`), the same
+    // (`ShotTab`): each look behind the long session (`long-<look>`, saved as `chat-long-<look>-<width>.png`), the same
     // tab over the plain ground for what the backdrop adds (`long-tab`), and one behind a new chat, which goes without its
     // glow (`new-ember`). Each is saved, and measured from scratch with `SHOT_FRAMES`; then `SHOT_FRAMES=<n>` draws n steps
     // of the backdrop and prints the median ms of a draw and how many times the page rendered in them, which should be
@@ -3049,7 +3049,7 @@ esac"##,
     let mut backgrounds: Vec<(&str, _)> = Vec::new();
     for value in tab_scenes.iter().filter_map(|scene| scene.2) {
         if !backgrounds.iter().any(|(had, _)| *had == value) {
-            let folder = format!("fixture-storage-claude-chat-{}", value.replace(':', "-"));
+            let folder = format!("fixture-storage-chat-{}", value.replace(':', "-"));
             backgrounds.push((value, host_over(&folder, &[("background", json!(value))])));
         }
     }
@@ -3091,7 +3091,7 @@ esac"##,
                 wait(&mut cx, window, Duration::from_millis(20));
             }
             wait(&mut cx, window, Duration::from_millis(300));
-            save(&mut cx, window, out.join(format!("claude-chat-{name}-{width}.png")));
+            save(&mut cx, window, out.join(format!("chat-{name}-{width}.png")));
             if let Some(frames) = std::env::var("SHOT_FRAMES").ok().and_then(|n| n.parse::<usize>().ok()) {
                 let renders = page.read_with(&cx, |view, _| view.renders());
                 let mut drawn = Vec::new();
@@ -3105,7 +3105,7 @@ esac"##,
                 }
                 drawn.sort_by(f64::total_cmp);
                 let renders = page.read_with(&cx, |view, _| view.renders()) - renders;
-                println!("[measure] claude-chat-{name}-{width}: a backdrop step draws in {:.2} ms (median of {frames}); the page rendered {renders} times in them", drawn[frames / 2]);
+                println!("[measure] chat-{name}-{width}: a backdrop step draws in {:.2} ms (median of {frames}); the page rendered {renders} times in them", drawn[frames / 2]);
             }
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
@@ -3116,8 +3116,8 @@ esac"##,
     // width of its own: the harness draws one page to a window, so Wings' window around it, with the Changes sidebar beside
     // it, isn't in the picture. The chat's own Open button, pressed here, is what tells the sidebar which subagent to show.
     if only.as_deref().is_none_or(|only| only.starts_with("subagent-")) {
-        let side_page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/subagent.wasm");
-        let side_page = side_page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
+        let side_page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/subagent.wasm");
+        let side_page = side_page.canonicalize().expect("sh build-rust.sh chat, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&side_page.to_string_lossy()).unwrap();
         let side_source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, side_page.display());
         const SUB_SESSION: &str = "8c2e4a6b-1d3f-4a5c-9e7b-0f2d4c6e8a13";
@@ -3278,7 +3278,7 @@ esac"##,
                     }
                 }
                 wait(&mut cx, window, Duration::from_millis(300));
-                save(&mut cx, window, out.join(format!("claude-chat-{state}-{width}.png")));
+                save(&mut cx, window, out.join(format!("chat-{state}-{width}.png")));
                 let _ = cx.update_window(window, |_, window, _| window.remove_window());
                 if let Some(chat) = chat {
                     let _ = cx.update_window(chat, |_, window, _| window.remove_window());
@@ -3293,8 +3293,8 @@ esac"##,
         if only.as_deref().is_some_and(|only| only != scene) {
             continue;
         }
-        let side_page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/pane.wasm");
-        let side_page = side_page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
+        let side_page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/pane.wasm");
+        let side_page = side_page.canonicalize().expect("sh build-rust.sh chat, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&side_page.to_string_lossy()).unwrap();
         let side_source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, side_page.display());
         route(&host);
@@ -3347,15 +3347,15 @@ esac"##,
             wait(&mut cx, window, Duration::from_millis(20));
         }
         wait(&mut cx, window, Duration::from_millis(300));
-        save(&mut cx, window, out.join(format!("claude-chat-{scene}-{width}.png")));
+        save(&mut cx, window, out.join(format!("chat-{scene}-{width}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
         let _ = cx.update_window(chat, |_, window, _| window.remove_window());
     }
     // The artifact tab: an artifact of a made-up work account, and a tab opened without an artifact link.
     if only.as_deref().is_none_or(|only| only == "artifact-view") {
-        let host = host_over("fixture-storage-claude-chat-artifact", &[]);
-        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/artifact.wasm");
-        let page = page.canonicalize().expect("the claude-chat artifact page is built, in plugins/");
+        let host = host_over("fixture-storage-chat-artifact", &[]);
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/artifact.wasm");
+        let page = page.canonicalize().expect("the chat artifact page is built, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
         let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
         // The Browser's password manager lent to the artifact's page, with a count on its button: its icon drawn here,
@@ -3370,7 +3370,7 @@ esac"##,
         });
         let mut png = Vec::new();
         vault.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        wings_native::page::images::register_bytes("claude-chat", "ext-shot-vault", png).unwrap();
+        wings_native::page::images::register_bytes("chat", "ext-shot-vault", png).unwrap();
         let lent = json!({ "url": "https://claude.ai/artifact/KRxQupwqSekmhkVf5gNiJu", "title": "Q3 review deck", "engine": "chromium", "extensions": [
             { "id": "18f2a9c0b1", "name": "Bitwarden Password Manager", "label": "Bitwarden", "icon": "ext-shot-vault", "badge": "2", "enabled": true },
         ] });
@@ -3398,16 +3398,16 @@ esac"##,
                     }
                 }
                 wait(&mut cx, window, Duration::from_millis(300));
-                save(&mut cx, window, out.join(format!("claude-chat-artifact-{state}-{width}.png")));
+                save(&mut cx, window, out.join(format!("chat-artifact-{state}-{width}.png")));
                 let _ = cx.update_window(window, |_, window, _| window.remove_window());
             }
         }
     }
     // The page in Wings Settings, with a mode, Detailed and Large text picked.
     if only.as_deref().is_none_or(|only| only == "settings") {
-        let settings = host_over("fixture-storage-claude-chat-settings", &[("default-mode", json!("auto")), ("detailed-output", json!(true)), ("open-command", json!(false)), ("open-thought", json!(false)), ("open-summary", json!(false)), ("fold-reports", json!(true)), ("text-size", json!("large")), ("diff-split", json!(true)), ("stop-near-limit", json!(true)), ("pause-at", json!("80")), ("stop-at", json!("95")), ("account-at", json!({ "work": { "pause": "off", "stop": "90" } })), ("session-panel", json!("sidebar")), ("claude-ai-signed-in", json!({ "default": true }))]);
-        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-chat/dist/native/settings.wasm");
-        let page = page.canonicalize().expect("the claude-chat settings page is built, in plugins/");
+        let settings = host_over("fixture-storage-chat-settings", &[("default-mode", json!("auto")), ("detailed-output", json!(true)), ("open-command", json!(false)), ("open-thought", json!(false)), ("open-summary", json!(false)), ("fold-reports", json!(true)), ("text-size", json!("large")), ("diff-split", json!(true)), ("stop-near-limit", json!(true)), ("pause-at", json!("80")), ("stop-at", json!("95")), ("account-at", json!({ "work": { "pause": "off", "stop": "90" } })), ("session-panel", json!("sidebar")), ("claude-ai-signed-in", json!({ "default": true }))]);
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/settings.wasm");
+        let page = page.canonicalize().expect("the chat settings page is built, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
         let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
         for width in [1000.0, 892.0, 640.0] {
@@ -3422,7 +3422,7 @@ esac"##,
                 wait(&mut cx, window, Duration::from_millis(20));
             }
             wait(&mut cx, window, Duration::from_millis(300));
-            save(&mut cx, window, out.join(format!("claude-chat-settings-{width}.png")));
+            save(&mut cx, window, out.join(format!("chat-settings-{width}.png")));
             // The page is longer than the window: a window's height at a time down to the fold rows, then its foot, and
             // with Thinking picked.
             for step in 1..=4 {
@@ -3434,7 +3434,7 @@ esac"##,
                     source: Default::default(),
                 });
                 wait(&mut cx, window, Duration::from_millis(300));
-                save(&mut cx, window, out.join(format!("claude-chat-settings-{width}-step{step}.png")));
+                save(&mut cx, window, out.join(format!("chat-settings-{width}-step{step}.png")));
             }
             cx.simulate_event(window, gpui::ScrollEvent {
                 position: point(px(width / 2.0), px(300.0)),
@@ -3444,7 +3444,7 @@ esac"##,
                 source: Default::default(),
             });
             wait(&mut cx, window, Duration::from_millis(300));
-            save(&mut cx, window, out.join(format!("claude-chat-settings-{width}-foot.png")));
+            save(&mut cx, window, out.join(format!("chat-settings-{width}-foot.png")));
             cx.simulate_event(window, gpui::ScrollEvent {
                 position: point(px(width / 2.0), px(300.0)),
                 delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(100_000.0))),
@@ -3454,7 +3454,7 @@ esac"##,
             });
             assert!(handle.read_with(&cx, |view, _| view.press_chip("Thinking")).unwrap());
             wait(&mut cx, window, Duration::from_millis(300));
-            save(&mut cx, window, out.join(format!("claude-chat-settings-{width}-thinking.png")));
+            save(&mut cx, window, out.join(format!("chat-settings-{width}-thinking.png")));
             let _ = cx.update_window(window, |_, window, _| window.remove_window());
         }
     }

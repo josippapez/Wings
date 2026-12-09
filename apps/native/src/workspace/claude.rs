@@ -1317,7 +1317,7 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
             id: "tab-4".into(),
             space_id: "/work/shop".into(),
             cwd: "/work/shop".into(),
-            plugin: "claude-chat".into(),
+            plugin: "chat".into(),
             title: "Chat".into(),
             state: AgentState::Working,
             name: "Fix the checkout".into(),
