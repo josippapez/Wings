@@ -84,6 +84,15 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 `cost`, `transcript`, `streams_tool_output`, `turn_ids` (`strong` \| `weak` \| `none`). The chat leaves out what a provider
 lacks instead of naming providers.
 
+## How the chat runs a provider
+
+A chat tab opened with `provider` (`<plugin>/<id>`) in its args runs its session through that provider: it calls `start`
+with the folder (or `resume` with the tab's saved session), follows the session it answers, and draws every frame of it.
+Your message goes as `send` (`delivery` `queue`, or `steer` while a turn runs), Stop as `interrupt`, a card's buttons as
+`answer` with the option of the effect clicked (a plan's approval names its option by the mode picked, a question's
+answers go in `values`, by question id), and the model, effort and mode menus as `set`. Without `provider` the chat runs
+Claude Code through `claude-code/claude`, below.
+
 ## Claude Code's own (`x.claude.*` and `ext`)
 
 Additive to the contract above. A provider's own frame types start with `x.<provider>.`, and a chat skips the ones it

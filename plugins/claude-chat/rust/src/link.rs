@@ -24,6 +24,9 @@ pub enum Input {
     Here(ProcessInput),
     /// One the Claude Code plugin runs, by the session key it answered `start` with.
     Provider(String),
+    /// A session of another provider, which streams `wings.session.v1` frames and answers the contract's calls itself
+    /// (docs/session-providers.md): the provider (`<plugin>/<id>`) and the session's id.
+    Session(String, String),
 }
 
 impl From<ProcessInput> for Input {
@@ -38,6 +41,11 @@ impl Input {
         match self {
             Input::Here(input) => Box::pin(input.write(text)),
             Input::Provider(key) => Box::pin(ext(key, "write", json!({ "text": text }))),
+            // Such a provider takes calls, not Claude Code's lines.
+            Input::Session(provider, _) => {
+                let said = format!("{provider} takes no Claude Code input");
+                Box::pin(async move { Err(said) })
+            }
         }
     }
 
@@ -46,6 +54,7 @@ impl Input {
         match self {
             Input::Here(input) => input.stop(),
             Input::Provider(key) => drop(ext(key, "stop", json!({}))),
+            Input::Session(provider, session) => drop(host::unfollow_session(provider, session)),
         }
     }
 
@@ -54,7 +63,7 @@ impl Input {
     pub fn arm(&self, text: Option<&str>, at: f64) -> Answer {
         match self {
             Input::Here(input) => Box::pin(input.arm(text, at)),
-            Input::Provider(_) => Box::pin(async { Ok(Value::Null) }),
+            Input::Provider(_) | Input::Session(..) => Box::pin(async { Ok(Value::Null) }),
         }
     }
 
@@ -62,7 +71,7 @@ impl Input {
     pub fn arm_by_choice(&self, session: &str, text: &str, at: f64) -> Answer {
         match self {
             Input::Here(input) => Box::pin(input.arm_by_choice(session, text, at)),
-            Input::Provider(_) => Box::pin(async { Ok(Value::Null) }),
+            Input::Provider(_) | Input::Session(..) => Box::pin(async { Ok(Value::Null) }),
         }
     }
 
@@ -72,7 +81,23 @@ impl Input {
         match self {
             Input::Here(input) => input.note_session(note, heard, claude_session),
             Input::Provider(key) => drop(ext(key, "note", json!({ "note": note, "heard": heard, "claude_session": claude_session }))),
+            Input::Session(..) => {}
         }
+    }
+
+    /// The provider and session of a provider that answers the contract's calls itself. None for Claude Code.
+    pub fn session(&self) -> Option<(&str, &str)> {
+        match self {
+            Input::Session(provider, session) => Some((provider, session)),
+            _ => None,
+        }
+    }
+
+    /// Calls `method` of the contract on the session of a provider that answers them itself, with `params` and the session.
+    pub fn call(&self, method: &str, mut params: Value) -> Option<Answer> {
+        let (provider, session) = self.session()?;
+        params["session"] = session.into();
+        Some(Box::pin(host::call_provider(provider, method, &params)))
     }
 }
 
@@ -92,6 +117,8 @@ pub async fn provider_on() -> bool {
 /// The session of the Claude Code plugin the page follows, and the lines of it it hears.
 struct Followed {
     run: u32,
+    /// The provider that streams it: Claude Code's, or another that sends `wings.session.v1` frames.
+    provider: String,
     key: String,
     /// The index of the next line to hear: a line the page already heard (`attach` gave it) comes again as a frame.
     from: u64,
@@ -108,17 +135,13 @@ thread_local! {
 
 /// Hears the frames of the session the page follows. Once, as the page starts.
 pub fn listen() {
-    host::on_session_frames(|provider, frame| {
-        if provider == PROVIDER {
-            heard(frame);
-        }
-    });
+    host::on_session_frames(|provider, frame| heard(provider, frame));
 }
 
-fn heard(frame: &Value) {
+fn heard(provider: &str, frame: &Value) {
     let ours = FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
-        let followed = followed.as_mut().filter(|followed| frame["session"] == followed.key.as_str())?;
+        let followed = followed.as_mut().filter(|followed| followed.provider == provider && frame["session"] == followed.key.as_str())?;
         if let Some(held) = &mut followed.held {
             held.push(frame.clone());
             return None;
@@ -147,7 +170,9 @@ fn heard(frame: &Value) {
                 });
             }
         }
-        _ => {}
+        // A provider's own frames another chat would know: none here but Claude Code's.
+        Some(kind) if kind.starts_with("x.") => {}
+        _ => crate::chat::hear_frame(run, frame),
     }
 }
 
@@ -169,7 +194,7 @@ pub struct Attached {
 /// Follows the session `key` and asks what of it the page needs: the lines its Claude Code printed that no page said it
 /// had what it needed of. None when it no longer runs. The frames that come meanwhile wait for `go`.
 pub async fn attach(key: &str) -> Option<Attached> {
-    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, key: key.to_owned(), from: 0, taken_over: false, held: Some(Vec::new()), ended: None }));
+    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, provider: PROVIDER.to_owned(), key: key.to_owned(), from: 0, taken_over: false, held: Some(Vec::new()), ended: None }));
     // Following first, so that a line printed after `attach` answers comes as a frame.
     host::follow_session(PROVIDER, key).await.ok()?;
     let answer = ext(key, "attach", json!({})).await.ok().filter(|answer| answer["running"] == true)?;
@@ -193,7 +218,8 @@ pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Outpu
         (followed.run, followed.from, followed.taken_over, followed.ended) = (run, from, taken_over, Some(ended));
         followed.held.take()
     });
-    held.into_iter().flatten().for_each(|frame| heard(&frame));
+    let provider = FOLLOWED.with(|followed| followed.borrow().as_ref().map(|followed| followed.provider.clone())).unwrap_or_default();
+    held.into_iter().flatten().for_each(|frame| heard(&provider, &frame));
     async move { end.await.unwrap_or_else(|| Err("Claude Code stopped".into())) }
 }
 
@@ -203,6 +229,21 @@ pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, re
     let params = json!({ "folder": cwd, "program": program, "flags": flags, "input": opening, "resume": resume, "account": account });
     let answer = host::call_provider(PROVIDER, "start", &params).await?;
     answer["session"].as_str().map(str::to_owned).ok_or_else(|| "The Claude Code plugin started no session".into())
+}
+
+/// Starts a session of `provider`, one that answers the contract's calls itself, in `folder`, or goes on with `resume`,
+/// and follows it for the start `run`: its input, and what ends the following (a later start does).
+pub async fn start_session(run: u32, provider: &str, folder: &str, resume: Option<&str>) -> Result<(Input, impl Future<Output = Result<Value, String>> + use<>), String> {
+    let answer = match resume {
+        Some(session) => host::call_provider(provider, "resume", &json!({ "session": session })).await?,
+        None => host::call_provider(provider, "start", &json!({ "folder": folder })).await?,
+    };
+    let session = answer["session"].as_str().ok_or_else(|| format!("{provider} started no session"))?.to_owned();
+    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, provider: provider.to_owned(), key: session.clone(), from: 0, taken_over: false, held: None, ended: None }));
+    host::follow_session(provider, &session).await?;
+    let (ended, end) = task::oneshot();
+    FOLLOWED.with(|followed| followed.borrow_mut().as_mut().map(|followed| followed.ended = Some(ended)));
+    Ok((Input::Session(provider.to_owned(), session), async move { end.await.unwrap_or_else(|| Err("The session ended".into())) }))
 }
 
 /// The session key of the Claude Code plugin's the chat follows, for the tab to keep.

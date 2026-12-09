@@ -1,0 +1,129 @@
+//! A chat on a provider that streams only `wings.session.v1` frames, as any agent but Claude Code does: the page draws the
+//! turn from them alone, and what you do on it goes back as the contract's calls.
+
+use super::{State, with};
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc};
+use wings_plugin::host;
+
+const PROVIDER: &str = "test-agent/agent";
+
+type Calls = Rc<RefCell<Vec<(String, Value)>>>;
+
+/// Wings with the provider installed: its `start` answers the session `s1`. Every call is kept.
+fn wings() -> Calls {
+    let calls = Calls::default();
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(match (method, params["method"].as_str()) {
+            ("callProvider", Some("start")) => json!({ "session": "s1" }),
+            _ => Value::Null,
+        })
+    });
+    calls
+}
+
+/// Wings hands the page the provider's frames, as a batch of the session it follows.
+fn frames(frames: &[Value]) {
+    let batch: Vec<Value> = frames.iter().map(|frame| json!({ "provider": PROVIDER, "frame": frame })).collect();
+    let put = |text: &str| {
+        let at = wings_plugin::wings_alloc(text.len());
+        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
+        at
+    };
+    let text = Value::Array(batch).to_string();
+    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
+    unsafe { wings_plugin::wings_deliver(put("sessionFrames"), "sessionFrames".len(), 0, put(&text), text.len()) };
+    wings_plugin::task::block_on(async {});
+}
+
+fn page() -> String {
+    with(|c| wings_plugin::ui::tree_json(crate::view::chat_page(c)).to_string())
+}
+
+/// The provider calls the chat made, as (method, params).
+fn called(calls: &Calls) -> Vec<(String, Value)> {
+    calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["provider"] == PROVIDER).map(|(_, params)| (params["method"].as_str().unwrap_or_default().to_owned(), params["params"].clone())).collect()
+}
+
+fn frame(seq: u64, kind: &str, more: Value) -> Value {
+    let mut frame = json!({ "session": "s1", "seq": seq, "type": kind });
+    frame.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    frame
+}
+
+#[test]
+fn a_turn_told_only_in_shared_frames_shows_in_the_chat_and_its_answers_go_back_as_calls() {
+    let calls = wings();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "provider": PROVIDER }), json!({})));
+    assert_eq!(called(&calls).first(), Some(&("start".to_owned(), json!({ "folder": "/work/shop" }))));
+    assert!(calls.borrow().iter().any(|(method, params)| method == "followSession" && params == &json!({ "provider": PROVIDER, "session": "s1" })));
+    assert_eq!(with(|c| c.state == State::Running), true);
+
+    let tool = |status: &str, output: Option<&str>| {
+        let mut item = json!({ "id": "t1", "kind": "tool", "status": status, "at": 1_000, "name": "run_shell", "action": "run", "title": "cargo test", "input": { "command": "cargo test" } });
+        if let Some(output) = output {
+            item["output"] = output.into();
+        }
+        item
+    };
+    frames(&[
+        frame(1, "session.started", json!({ "folder": "/work/shop", "model": "agent-1", "mode": "default" })),
+        frame(2, "turn.started", json!({})),
+        frame(3, "item.updated", json!({ "item": { "id": "u1", "kind": "user_message", "status": "done", "at": 1_000, "text": "Fix the failing test", "files": [], "delivery": "queue", "from_elsewhere": false } })),
+        frame(4, "item.delta", json!({ "id": "a1", "field": "text", "offset": 0, "chunk": "Looking at" })),
+        frame(5, "item.delta", json!({ "id": "a1", "field": "text", "offset": 10, "chunk": " the test." })),
+        frame(6, "item.updated", json!({ "item": tool("running", None) })),
+        frame(7, "request.opened", json!({ "request": {
+            "id": "r1", "kind": "permission", "item": "t1", "title": "The agent wants to run a command", "detail": "cargo test --workspace", "feedback": true,
+            "options": [
+                { "id": "once", "label": "Allow", "effect": "allow_once" },
+                { "id": "always", "label": "Always allow", "effect": "allow_always" },
+                { "id": "no", "label": "Deny", "effect": "deny" }
+            ]
+        } })),
+    ]);
+    let shown = page();
+    for said in ["Fix the failing test", "Looking at the test.", "The agent wants to run a command", "cargo test --workspace", "Allow"] {
+        assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
+    }
+    assert!(with(|c| c.session.working), "a turn runs");
+
+    // Allow goes back as the contract's answer, with the option that allows once.
+    super::allow("r1", false);
+    wings_plugin::task::block_on(async {});
+    assert_eq!(called(&calls).last(), Some(&("answer".to_owned(), json!({ "session": "s1", "request": "r1", "option": "once" }))));
+
+    frames(&[
+        frame(8, "request.closed", json!({ "id": "r1", "outcome": "answered", "option": "once" })),
+        frame(9, "item.updated", json!({ "item": tool("done", Some("test result: ok. 12 passed")) })),
+        frame(10, "tasks", json!({ "items": [
+            { "id": "1", "text": "Run the tests", "status": "done" },
+            { "id": "2", "text": "Fix the rounding bug", "status": "running", "active": "Fixing the rounding bug" }
+        ] })),
+        frame(11, "item.updated", json!({ "item": { "id": "a1", "kind": "assistant_message", "status": "done", "at": 2_000, "text": "Looking at the test." } })),
+        frame(12, "item.updated", json!({ "item": { "id": "a2", "kind": "assistant_message", "status": "done", "at": 3_000, "text": "Fixed: the test passes now." } })),
+        frame(13, "usage", json!({ "context": { "used": 50_000, "window": 200_000 }, "cost": 0.12 })),
+        frame(14, "turn.done", json!({ "status": "completed", "duration_ms": 4_200 })),
+    ]);
+    let shown = page();
+    for said in ["Fix the failing test", "Looking at the test.", "Fixed: the test passes now.", "The checklist: 1 of 2 done", "This chat 25%", "Worked for 4s"] {
+        assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
+    }
+    assert!(!shown.contains("The agent wants to run a command"), "the card went once it was answered: {shown}");
+    assert!(with(|c| !c.session.working && c.session.context == Some((50_000, 200_000))));
+    assert_eq!(with(|c| c.session.id.clone()).as_deref(), Some("s1"));
+
+    // What you type goes as `send`, and Stop as `interrupt`.
+    with(|c| c.draft = "Now the docs".into());
+    super::send();
+    wings_plugin::task::block_on(async {});
+    assert_eq!(called(&calls).last(), Some(&("send".to_owned(), json!({ "session": "s1", "text": "Now the docs", "files": [], "delivery": "queue" }))));
+    super::stop();
+    wings_plugin::task::block_on(async {});
+    assert_eq!(called(&calls).last(), Some(&("interrupt".to_owned(), json!({ "session": "s1" }))));
+    assert!(!calls.borrow().iter().any(|(method, _)| method == "processWrite"), "nothing is written as Claude Code's lines");
+}

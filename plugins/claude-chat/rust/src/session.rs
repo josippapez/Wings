@@ -1701,6 +1701,8 @@ mod command;
 mod event;
 mod frames;
 mod heard;
+#[cfg(any(feature = "chat", test))]
+mod neutral;
 mod provider;
 mod rows;
 
