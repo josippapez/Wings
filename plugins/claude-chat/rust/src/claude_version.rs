@@ -18,6 +18,9 @@ const KEEP_MS: f64 = 3_600_000.0;
 /// Where the newest version is kept in the plugin's storage, as `{ "version", "at" }`, for every frame.
 const LATEST_KEY: &str = "claude-latest";
 
+/// What a frame that updated Claude Code tells the others, with the version now installed.
+const INSTALLED: &str = "claudeInstalled";
+
 /// What a note about a finished update adds.
 const OPEN_CHATS: &str = "Chats that are open keep running the version they started with until they restart.";
 
@@ -37,6 +40,8 @@ struct State {
     upgrading: bool,
     /// How the last click on the button ended: the line `claude upgrade` ended with, or why it failed.
     outcome: Option<Result<String, String>>,
+    /// The version this chat's Claude Code started as: one installed since needs a restart of the chat to be used.
+    ran: Option<String>,
 }
 
 thread_local! {
@@ -139,6 +144,9 @@ pub fn check() {
         };
         with(|state| {
             state.checking = false;
+            if state.ran.is_none() {
+                state.ran = current.clone();
+            }
             state.current = current;
             state.latest = latest;
         });
@@ -151,6 +159,37 @@ pub fn check() {
 pub fn start() {
     check();
     wings_plugin::poll::while_focused(KEEP_MS as u32, false, check);
+    host::on_broadcast(heard);
+}
+
+/// Another chat updated Claude Code: this one still runs the version it started as.
+#[cfg(feature = "chat")]
+fn heard(message: &Value) {
+    if let Some(version) = message[INSTALLED].as_str().filter(|version| numbers(version).is_some()) {
+        with(|state| state.current = Some(version.to_owned()));
+    }
+}
+
+/// The chat starts Claude Code again, which runs the version installed now.
+#[cfg(feature = "chat")]
+pub fn launched() {
+    with(|state| state.ran = state.current.clone());
+}
+
+/// Starts this chat's Claude Code again on its conversation, from the pill, so it runs the version installed since.
+#[cfg(feature = "chat")]
+fn restart() {
+    let resume = crate::chat::with(|c| crate::fork_view::busy(c).is_none().then(|| c.session.id.clone()));
+    if let Some(resume) = resume {
+        crate::chat::launch_with(resume, crate::fork::Launch::default());
+    }
+}
+
+/// The version installed since this chat's Claude Code started, when there is one.
+#[cfg(feature = "chat")]
+fn newer_installed(state: &State) -> Option<&str> {
+    let (ran, current) = (numbers(state.ran.as_deref()?)?, state.current.as_deref()?);
+    (numbers(current)? > ran).then_some(current)
 }
 
 /// Runs `claude upgrade` from a click on its button, then reads the version again.
@@ -168,6 +207,9 @@ fn upgrade() {
     spawn(async move {
         let done = printed(host::exec_timeout("claude", &["upgrade"], UPGRADE_MS).await);
         let current = printed(host::exec("claude", &["--version"]).await).ok().and_then(|line| parse_version(&line));
+        if let Some(version) = &current {
+            host::broadcast(&json!({ INSTALLED: version }));
+        }
         with(|state| {
             state.upgrading = false;
             if current.is_some() {
@@ -224,12 +266,27 @@ pub fn section() -> Node {
 /// The chat header's pill: the version in muted text, or, with a newer one out, a warn-toned button that updates. Narrow, the
 /// version is left out and only an update (or its result) shows. `None` while the version is unread or `claude` isn't there.
 #[cfg(feature = "chat")]
-pub fn pill(narrow: bool) -> Option<Node> {
+pub fn pill(narrow: bool, busy: Option<&str>) -> Option<Node> {
     use wings_plugin::ui::{badge, button, muted};
     let state = with(|state| state.clone());
     let version = state.current.as_deref()?;
     if state.upgrading {
         return Some(button("Updating", "ghost", true, upgrade).prop("size", "sm").prop("title", "Running `claude upgrade`").key("claude-update"));
+    }
+    if let Some(installed) = newer_installed(&state) {
+        let label = if narrow { "Restart".to_owned() } else { format!("Restart to use {installed}") };
+        let title = match busy {
+            Some(why) => format!("Claude Code {installed} is installed. {why}"),
+            None => format!("Claude Code {installed} is installed. Restart this chat to use it: the conversation goes on"),
+        };
+        return Some(
+            button("", "ghost", busy.is_some(), restart)
+                .prop("size", "sm")
+                .prop("label", "Restart Claude Code")
+                .prop("title", title.as_str())
+                .child(badge(label, Some("success")))
+                .key("claude-restart"),
+        );
     }
     let again = |label: &str, tone: &str, title: String| {
         button("", "ghost", false, upgrade)
@@ -381,7 +438,30 @@ mod tests {
     #[cfg(feature = "chat")]
     fn pill_of(state: State, narrow: bool) -> Option<String> {
         STATE.with(|kept| *kept.borrow_mut() = state);
-        pill(narrow).map(|node| wings_plugin::ui::tree_json(node).to_string())
+        pill(narrow, None).map(|node| wings_plugin::ui::tree_json(node).to_string())
+    }
+
+    /// Claude Code was updated after the chat's started: the pill offers a restart that goes on with the conversation,
+    /// which waits while Claude works. Another chat's update counts too.
+    #[cfg(feature = "chat")]
+    #[test]
+    fn once_a_newer_claude_code_is_installed_the_pill_offers_to_restart_the_chat() {
+        let ran = State { current: Some("2.1.329".into()), latest: Some("2.1.331".into()), ran: Some("2.1.329".into()), ..State::default() };
+        let updated = State { current: Some("2.1.331".into()), outcome: Some(Ok("Successfully updated to 2.1.331".into())), ..ran.clone() };
+        let restart = pill_of(updated.clone(), true).unwrap();
+        assert!(restart.contains("\"text\":\"Restart\"") && restart.contains("Button") && !restart.contains("\"disabled\":true"), "{restart}");
+        let wide = pill_of(updated.clone(), false).unwrap();
+        assert!(wide.contains("Restart to use 2.1.331"), "{wide}");
+        STATE.with(|kept| *kept.borrow_mut() = updated);
+        let working = wings_plugin::ui::tree_json(pill(true, Some("Claude is working. Do that when its turn has ended.")).unwrap()).to_string();
+        assert!(working.contains("\"disabled\":true") && working.contains("Claude is working"), "{working}");
+
+        STATE.with(|kept| *kept.borrow_mut() = ran.clone());
+        heard(&json!({ INSTALLED: "2.1.331" }));
+        assert!(pill(true, None).map(|node| wings_plugin::ui::tree_json(node).to_string()).unwrap().contains("Restart"), "another chat's update");
+        launched();
+        let after = pill_of(with(|state| state.clone()), true);
+        assert!(!after.as_deref().unwrap_or_default().contains("Restart"), "a restarted chat runs the new one: {after:?}");
     }
 
     #[cfg(feature = "chat")]
@@ -436,7 +516,7 @@ mod tests {
             seen.borrow_mut().push(args.join(" "));
             Ok(json!({ "code": 0, "stdout": "2.1.331 (Claude Code)\n", "stderr": "" }))
         });
-        let (tree, handlers) = wings_plugin::ui::export(vec![pill(false).unwrap()]);
+        let (tree, handlers) = wings_plugin::ui::export(vec![pill(false, None).unwrap()]);
         let click = tree[0]["props"]["onClick"].as_str().expect("the pill has a click");
         assert!(handlers.call(click, &json!({})));
         wings_plugin::task::block_on(async {});

@@ -1877,9 +1877,9 @@ esac"##,
         ("quote", opened(vec![init.clone(), user("What did the reviewer say?"), text("The reviewer's note:\n\n> Rounding at the end loses a cent on every third item, and the long line of this quote wraps onto a second line to show the bar covers it all.\n> Please round each line instead.\n\nI will change it to round per line."), json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 })]), None, None, "I will change it"),
         ("large-text", work.clone(), None, None, "of 4 done"),
         // A newer Claude Code is out: the header's pill reads "Update to 2.1.331". Its click runs `claude upgrade` (the fake prints
-        // that it updated), then the pill says it updated, with the note about open chats in its tooltip.
+        // that it updated), then the pill offers to restart the chat on the version now installed.
         ("claude-update", work.clone(), None, None, "Update"),
-        ("claude-updated", work.clone(), None, Some("press:Update Claude Code"), "Updated"),
+        ("claude-updated", work.clone(), None, Some("press:Update Claude Code"), "Restart"),
         ("queue", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter"), "Claude reads them"),
         // The same two, each opened to its whole message by its More button, which reads Less once it is open.
         ("queue-open", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter;more:"), "Claude reads them"),

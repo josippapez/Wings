@@ -387,7 +387,7 @@ fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, rin
         .prop("gap", "xs")
         .prop("align", "center")
         // Only a Claude Code update shows here; the version itself is a row of the menu.
-        .maybe(crate::claude_version::pill(true))
+        .maybe(crate::claude_version::pill(true, crate::fork_view::busy(c)))
         .maybe(crate::mods_view::status_chip(c, drops >= 1))
         .maybe(remote_button(c))
         // What changed, the checklist and the helpers, each opening its pane; then the account's ring with the context use.

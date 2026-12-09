@@ -628,6 +628,7 @@ fn launch(resume: Option<String>) {
 
 /// `launch`, as a copy of the session when `how` says so, and with the folders you added.
 pub fn launch_with(resume: Option<String>, how: Launch) {
+    crate::claude_version::launched();
     let (run, cwd) = with(|c| {
         if how.fork {
             // A fork in a new tab has no conversation yet to name it by: the chat it came from named it.
