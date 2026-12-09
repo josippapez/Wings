@@ -132,12 +132,20 @@ impl Workspace {
         self.side.activity.seen_agents.retain(|key| done.contains(key));
         self.side.activity.seen_projects.retain(|key| done.contains(key));
         self.side.activity.tab_since.retain(|tab, _| tabs.iter().any(|(_, id, _)| id == tab));
+        // The tabs whose agent stopped working since the last sync: a turn ended, or it asks you something.
+        let mut stopped = Vec::new();
         for (_, tab, agent) in tabs {
             let state = super::super::agent_list::tab_state(&agent.state);
             let since = self.side.activity.tab_since.entry(tab).or_insert((state, super::now_ms()));
             if since.0 != state {
+                if since.0 == AgentState::Working {
+                    stopped.push((tab, state));
+                }
                 *since = (state, super::now_ms());
             }
+        }
+        for (tab, state) in stopped {
+            self.tab_agent_stopped(tab, state);
         }
         if self.window_active {
             self.see_project(&self.config.project.clone());
@@ -218,5 +226,64 @@ mod tests {
         report("working");
         report("done");
         assert!(window.read(|w, _| w.agent_unread(AgentKey::Tab(tab), AgentState::Done)));
+    }
+
+    /// A chat's turn ending plays the notification sound, in the tab you're looking at too, once per turn; a background
+    /// turn that ends again before you look doesn't sound again.
+    #[test]
+    fn a_tab_agent_that_stops_working_plays_the_sound_once_per_turn() {
+        use crate::workspace::sound::{PLAYED, SoundId};
+        let played = || PLAYED.with(|played| std::mem::take(&mut *played.borrow_mut()));
+        // Notifications within a second share one sound.
+        let past_burst = || std::thread::sleep(std::time::Duration::from_millis(1100));
+        let data = Data::temp();
+        data.install_script("chatty", serde_json::json!({
+            "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }] }
+        }), &fake::idle("main"), &[("chat", &fake::page("page", |_| serde_json::json!({
+            "id": 0, "type": "#root", "children": []
+        })))], WINGS_VERSION);
+        let (app, mut window) = open_config(|config| config.plugins = Some(data.paths()));
+        let (tab, state, terminal) = window.update(|w, window, cx| {
+            w.window_active = true;
+            w.prefs.notify_sound.sound = SoundId::Drop;
+            let terminal = w.shown.active;
+            assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+            let tab = w.shown.plugin_tabs.last().unwrap();
+            (tab.id, tab.state.clone(), terminal)
+        });
+        let report = |status: &str, summary: &str| {
+            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: Some(summary.into()), asking: false, session_id: None, account: None })).unwrap();
+            app.run_until_parked();
+        };
+        played();
+        // Looking at the chat, its turn ends idle.
+        report("working", "Reading");
+        report("working", "Editing");
+        report("idle", "");
+        assert_eq!(played(), [SoundId::Drop], "the turn's end, in the tab on screen");
+        report("idle", "Renamed");
+        assert_eq!(played(), [], "a report that isn't a turn's end");
+        past_burst();
+        // Elsewhere, it ends done; a background turn that ends before you look sounds no more.
+        window.update(|w, window, cx| w.show(terminal, window, cx));
+        report("working", "Reading");
+        report("done", "");
+        assert_eq!(played(), [SoundId::Drop]);
+        past_burst();
+        report("working", "Reading");
+        report("done", "");
+        assert_eq!(played(), [], "finished again before you looked");
+        report("working", "Reading");
+        report("blocked", "Asks to use Bash");
+        assert_eq!(played(), [SoundId::Drop], "it needs you");
+        past_burst();
+        // Sound off is off.
+        window.update(|w, window, cx| {
+            w.prefs.notify_sound.enabled = false;
+            w.show(Active::Plugin(tab), window, cx);
+        });
+        report("working", "Reading");
+        report("idle", "");
+        assert_eq!(played(), []);
     }
 }

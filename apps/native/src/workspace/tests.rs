@@ -1766,6 +1766,52 @@ fn a_new_notification_plays_the_chosen_sound_as_settings_say_and_once_per_burst(
     });
 }
 
+/// The agent you're looking at ends its turn idle, not done, and that sounds too, as `watching` says.
+#[test]
+fn the_turn_of_the_agent_you_are_looking_at_ending_plays_the_sound() {
+    use super::sound::{PLAYED, SoundId};
+    use crate::agents::{AgentKind, AgentState};
+    let played = || PLAYED.with(|played| std::mem::take(&mut *played.borrow_mut()));
+    let (_app, mut window) = open();
+    let agent = |state: AgentState| crate::agents::Agent {
+        pane_id: "0".into(),
+        space_id: String::new(),
+        pid: 1,
+        kind: AgentKind::Claude,
+        session_id: None,
+        name: None,
+        state,
+        waiting_for: None,
+        args: Vec::new(),
+        launcher: None,
+        started_at: 0,
+        state_since: None,
+        direct: true,
+        summary: None,
+        weak_name: false,
+        claude_dir: None,
+    };
+    let change = |w: &mut Workspace, from: AgentState, to: AgentState| {
+        let before = HashMap::from([(0, agent(from))]);
+        w.agents = HashMap::from([(0, agent(to))]);
+        w.inbox_agents(&before);
+    };
+    window.update(|w, _, _| {
+        w.window_active = true;
+        w.prefs.notify_sound.sound = SoundId::Drop;
+        played();
+        w.prefs.notify_sound.watching = false;
+        change(w, AgentState::Working, AgentState::Idle);
+        assert_eq!(played(), [], "the agent on screen, with that turned off");
+        w.prefs.notify_sound.watching = true;
+        change(w, AgentState::Idle, AgentState::Working);
+        assert_eq!(played(), [], "a turn that starts");
+        change(w, AgentState::Working, AgentState::Idle);
+        assert_eq!(played(), [SoundId::Drop]);
+        assert!(w.inbox.events.is_empty(), "you saw it end: nothing to read");
+    });
+}
+
 /// An agent whose background commands end, each starting a turn of its own, finishes again and again: it sounds once
 /// until you open the list (or look at it), and keeps one row.
 #[test]

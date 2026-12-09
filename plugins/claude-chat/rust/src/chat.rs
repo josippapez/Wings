@@ -230,6 +230,8 @@ pub struct Chat {
     told: (Option<String>, Option<Option<String>>),
     /// What the tab was last named, none for its view's title.
     titled: Option<String>,
+    /// The chat was in front since its turn last ended, so how the turn ended no longer needs you (`report_agent`).
+    seen: bool,
     pub(crate) input: Option<ProcessInput>,
     /// A new chat still to be switched to the model and effort you last picked under its account, once both its Claude
     /// Code and its account are known (`restore_choice`).
@@ -363,6 +365,7 @@ thread_local! {
         agent: None,
         told: (None, None),
         titled: None,
+        seen: false,
         input: None,
         choice_due: false,
         choice_session: None,
@@ -522,6 +525,7 @@ pub fn start() {
     host::on_tabs(crate::browsing::heard);
     host::on_project_tabs(crate::project_tabs::heard);
     host::on_agent_message(take_agent_message);
+    follow_focus();
     messages::on(crate::review::EVENT, review_comment);
     messages::on(crate::review::VIEWER_EVENT, viewer_comment);
     // The clicks were made against the old setting, so they go with it.
@@ -1155,6 +1159,12 @@ fn read_title(run: u32) {
     });
 }
 
+/// Tells the sidebar's Agents again when the chat comes to the front, as you have now seen how its turn ended.
+#[cfg(not(any(feature = "subagent", feature = "pane")))]
+fn follow_focus() {
+    host::on_focus(|_| report_agent());
+}
+
 /// Tells the sidebar's Agents what Claude does in this chat, when that changed: it needs you while a question of
 /// Claude's waits, works while a turn runs, and is done once one ended while you were looking elsewhere. And the tabs of
 /// its subagents how they stand.
@@ -1167,14 +1177,22 @@ pub(crate) fn report_agent() {
         };
         // A turn that ended with a question needs you too, but has no card, so other agents may still message it.
         let asking = card.is_some();
+        // Once you have looked at the chat, how its turn ended is seen: done turns idle and a question asked in words
+        // stops needing you, until the next turn.
+        if c.session.working {
+            c.seen = false;
+        } else if host::focused() {
+            c.seen = true;
+        }
         let (state, summary) = match card {
             Some(card) => ("blocked", Some(card)),
             None if c.session.working => ("working", Some(c.doing.0.clone()).filter(|doing| !doing.is_empty())),
             // Claude Code's own summary of how the turn ended (`post_turn_summary`) says whether it needs you.
             None => {
-                let ended = if c.session.walk().end == 0 || host::focused() { "idle" } else { "done" };
+                let ended = if c.session.walk().end == 0 || c.seen { "idle" } else { "done" };
                 match c.session.naming.summary.as_ref().and_then(|summary| summary.state()) {
                     Some(("done", line)) => (ended, line),
+                    Some(("blocked", line)) if c.seen => ("idle", line),
                     // A `waiting` summary outlives the turn (it stays until the next message): with no turn and nothing in
                     // the background running, as the view shows, it isn't `working`.
                     Some(("working", line)) if crate::live_stack::busy(c) == 0 => (ended, line),

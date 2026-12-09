@@ -273,6 +273,8 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
         Ok(Value::Null)
     });
     running(false);
+    // Looked at, a question asked in words no longer needs you.
+    focus(false);
     let reported = || {
         super::report_agent();
         wings_plugin::task::block_on(async {});
@@ -324,6 +326,64 @@ fn a_waiting_summary_after_the_turn_ended_does_not_report_working() {
     super::report_agent();
     wings_plugin::task::block_on(async {});
     assert_ne!(told.borrow()["state"], json!("working"));
+    with(|c| c.session.items.clear());
+}
+
+/// Wings tells the page it came to the front, or went behind, as it does a real one.
+fn focus(focused: bool) {
+    let put = |text: &str| {
+        let at = wings_plugin::wings_alloc(text.len());
+        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
+        at
+    };
+    let text = json!({ "focused": focused }).to_string();
+    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
+    unsafe { wings_plugin::wings_deliver(put("focus"), "focus".len(), 0, put(&text), text.len()) };
+}
+
+/// A turn that ended needing you in words, or done, stops saying so once you have looked at the chat, and stays that way
+/// when you look away again; a permission card still needs you.
+#[test]
+fn a_turn_that_ended_needing_you_is_seen_once_the_chat_comes_to_the_front() {
+    use crate::session::Item;
+    let told = Rc::new(RefCell::new(Value::Null));
+    let kept = told.clone();
+    host::testing::answer(move |method, params| {
+        if method == "setAgent" {
+            *kept.borrow_mut() = params["agent"].clone();
+        }
+        Ok(Value::Null)
+    });
+    running(false);
+    super::follow_focus();
+    let state = || {
+        wings_plugin::task::block_on(async {});
+        told.borrow()["state"].clone()
+    };
+    focus(false);
+    with(|c| {
+        c.session.items = vec![Item::Text("Run this on the device and paste what it prints?".into())];
+        c.session.naming.heard(&json!({ "type": "system", "subtype": "post_turn_summary", "status_category": "need_input", "status_detail": "", "needs_action": "Run the command on the device" }));
+    });
+    super::report_agent();
+    assert_eq!(state(), json!("blocked"), "nobody has seen it yet");
+    focus(true);
+    assert_eq!(state(), json!("idle"), "you opened the chat");
+    focus(false);
+    super::report_agent();
+    assert_eq!(state(), json!("idle"), "looking away doesn't make it new again");
+    // The next turn ends done while you're elsewhere, and is seen once you look.
+    with(|c| c.session.working = true);
+    super::report_agent();
+    with(|c| {
+        c.session.working = false;
+        c.session.naming.heard(&json!({ "type": "system", "subtype": "post_turn_summary", "status_category": "completed", "status_detail": "Fixed", "needs_action": "" }));
+    });
+    super::report_agent();
+    assert_eq!(state(), json!("done"));
+    focus(true);
+    assert_eq!(state(), json!("idle"));
     with(|c| c.session.items.clear());
 }
 

@@ -66,6 +66,8 @@ pub(super) struct Inbox {
     sound: sound::Burst,
     /// The panes whose agent finished, with a sound, since you last looked at them or opened the list.
     finished: HashSet<usize>,
+    /// The same for the tabs whose page runs an agent, like Claude chat's.
+    finished_tabs: HashSet<usize>,
     /// The unread count last drawn, and how many times it has gone up since the window opened: each rise beats the
     /// count, as the desktop's `pulse`.
     drawn_unread: Cell<Option<usize>>,
@@ -120,6 +122,19 @@ impl Workspace {
         }
     }
 
+    /// A tab's agent, like Claude chat's, stopped working: its turn ended or it asks you something. It sounds also in the
+    /// tab you're looking at, as `watching` allows; one that finishes again before you look at it sounds once, as a
+    /// pane's agent does in `inbox_agents`.
+    pub(super) fn tab_agent_stopped(&mut self, tab: usize, state: AgentState) {
+        let seen = self.window_active && self.shown.active == super::Active::Plugin(tab);
+        if seen {
+            self.inbox.finished_tabs.remove(&tab);
+        } else if state == AgentState::Done && !self.inbox.finished_tabs.insert(tab) {
+            return;
+        }
+        self.notification_sound(seen);
+    }
+
     /// A plugin's notification, unread.
     pub(super) fn inbox_plugin(&mut self, notification: Notification) {
         self.notification_sound(false);
@@ -156,6 +171,15 @@ impl Workspace {
             .map(|(pane, agent)| (*pane, agent.clone()))
             .collect();
         changed.sort_by_key(|(pane, _)| *pane);
+        // The agent you're looking at goes from working to idle, never done (the detector's `with_done`): its turn's end
+        // sounds all the same, as `watching` allows.
+        let ended_here = self.agents.iter().any(|(pane, agent)| {
+            agent.state == AgentState::Idle
+                && before.get(pane).is_some_and(|was| was.state == AgentState::Working)
+        });
+        if ended_here {
+            self.notification_sound(true);
+        }
         for (pane, agent) in changed {
             let name = agent
                 .name
@@ -203,6 +227,7 @@ impl Workspace {
             event.read = true;
         }
         self.inbox.finished.clear();
+        self.inbox.finished_tabs.clear();
         cx.notify_workspace();
     }
 
