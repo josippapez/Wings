@@ -575,8 +575,7 @@ mod tests {
             }
         });
         // Claude Code runs in the chat, so what it is told can be written.
-        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-        chat::with(|c| c.input = Some(process.input().into()));
+        chat::with(|c| c.input = Some(crate::link::testing::input()));
         calls
     }
 
@@ -665,7 +664,7 @@ mod tests {
         assert_eq!((saved.original.as_str(), saved.dirty(), saved.saving), ("new\n", false, false));
         assert_eq!(saved.notice, Some(("success", "Saved.".into())));
         // The list's token count is read again.
-        assert!(called(&calls, "processWrite").iter().any(|write| write["text"].as_str().is_some_and(|text| text.contains("get_context_usage"))));
+        assert!(crate::link::testing::writes(&calls.borrow()).iter().any(|text| text.contains("get_context_usage")));
     }
 
     #[test]

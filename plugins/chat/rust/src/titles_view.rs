@@ -98,10 +98,9 @@ mod tests {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
             Ok(Value::Null)
         });
-        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
         with(|c| {
             c.session = crate::session::Session::default();
-            c.input = Some(process.input().into());
+            c.input = Some(crate::link::testing::input());
             c.state = State::Running;
             c.session.id = Some("s1".into());
             c.session.set_rows(vec![Item::User("Fix the flaky login test".into())]);
@@ -111,11 +110,9 @@ mod tests {
 
     fn writes(calls: &Calls) -> Vec<Value> {
         task::block_on(async {});
-        calls
-            .borrow()
+        crate::link::testing::writes(&calls.borrow())
             .iter()
-            .filter(|(method, _)| method == "processWrite")
-            .flat_map(|(_, params)| params["text"].as_str().unwrap().lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect::<Vec<_>>())
+            .flat_map(|text| text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect::<Vec<_>>())
             .collect()
     }
 

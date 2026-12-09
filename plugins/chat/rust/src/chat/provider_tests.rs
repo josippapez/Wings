@@ -27,15 +27,7 @@ fn wings() -> Calls {
 /// Wings hands the page the provider's frames, as a batch of the session it follows.
 fn frames(frames: &[Value]) {
     let batch: Vec<Value> = frames.iter().map(|frame| json!({ "provider": PROVIDER, "frame": frame })).collect();
-    let put = |text: &str| {
-        let at = wings_plugin::wings_alloc(text.len());
-        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-        at
-    };
-    let text = Value::Array(batch).to_string();
-    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-    unsafe { wings_plugin::wings_deliver(put("sessionFrames"), "sessionFrames".len(), 0, put(&text), text.len()) };
+    host::testing::deliver("sessionFrames", 0, &Value::Array(batch));
     wings_plugin::task::block_on(async {});
 }
 
@@ -151,15 +143,7 @@ fn antigravity() -> Calls {
 
 fn antigravity_batch(frames: &[Value]) {
     let batch: Vec<Value> = frames.iter().map(|frame| json!({ "provider": crate::link::ANTIGRAVITY, "frame": frame })).collect();
-    let put = |text: &str| {
-        let at = wings_plugin::wings_alloc(text.len());
-        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-        at
-    };
-    let text = Value::Array(batch).to_string();
-    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-    unsafe { wings_plugin::wings_deliver(put("sessionFrames"), "sessionFrames".len(), 0, put(&text), text.len()) };
+    host::testing::deliver("sessionFrames", 0, &Value::Array(batch));
     wings_plugin::task::block_on(async {});
 }
 
@@ -249,6 +233,19 @@ fn a_deny_with_no_option_that_denies_sends_no_answer_and_says_so() {
     assert!(!called(&calls).iter().any(|(method, _)| method == "answer"), "nothing is answered: {:?}", called(&calls));
     let said = with(|c| matches!(c.session.items.last(), Some(crate::session::Item::Error(said)) if said == "Test-agent offers no option to deny this"));
     assert!(said, "the chat says there is no such option");
+}
+
+/// What only Claude Code has (an output style, fast mode) goes nowhere for a provider's session: no call, and no "Claude Code
+/// didn't get that" error under the chat.
+#[test]
+fn a_claude_only_action_on_a_providers_session_is_refused_quietly() {
+    let calls = with_card(&[("go", "allow_once")]);
+    let before = called(&calls);
+    super::pick_style("concise");
+    super::toggle_fast();
+    wings_plugin::task::block_on(async {});
+    assert_eq!(called(&calls), before);
+    assert!(with(|c| !c.session.items.iter().any(|item| matches!(item, crate::session::Item::Error(_)))));
 }
 
 /// An Antigravity chat speaks of Antigravity, and wears its mark, not Claude's: the message box says whom it replies to and

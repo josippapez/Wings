@@ -1,8 +1,8 @@
 //! What writes to the Claude Code a chat runs. A chat starts Claude Code through the Claude Code plugin (`claude-code`),
 //! whose main runs the program, writes to it and streams each line it prints back as an `x.claude.line` frame of the
 //! session the chat follows (docs/session-providers.md). A chat whose Claude Code its own page started, before that
-//! plugin existed, takes it over as it always did and runs it to its end (`reattach.rs`); so does a chat in a Wings
-//! without the Claude Code plugin.
+//! plugin existed, takes it over as it always did and runs it to its end (`reattach.rs`). A chat in a Wings without the
+//! Claude Code plugin starts nothing and says so (`chat::NO_PROVIDER`).
 
 use std::{cell::RefCell, future::Future, pin::Pin};
 
@@ -20,7 +20,7 @@ type Answer = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
 /// The Claude Code a chat writes to.
 #[derive(Clone)]
 pub enum Input {
-    /// One the page itself runs.
+    /// One the page itself runs. Goes, with `reattach::take_over`, one release after the Claude Code plugin shipped (0.2.202).
     Here(ProcessInput),
     /// One the Claude Code plugin runs, by the session key it answered `start` with.
     Provider(String),
@@ -114,20 +114,34 @@ pub async fn provider_on() -> bool {
     listed.as_array().into_iter().flatten().any(|provider| provider["provider"] == PROVIDER)
 }
 
-/// The session of the Claude Code plugin the page follows, and the lines of it it hears.
+/// The session the page follows, and what it hears of it.
 struct Followed {
     run: u32,
     /// The provider that streams it: Claude Code's, or another that sends `wings.session.v1` frames.
     provider: String,
     key: String,
-    /// The index of the next line to hear: a line the page already heard (`attach` gave it) comes again as a frame.
-    from: u64,
-    /// The page took the session over from a page before, and hears your messages Claude Code read as `reattach` does.
-    taken_over: bool,
-    /// Frames that came before the page knew where to go on from, kept until it does.
-    held: Option<Vec<Value>>,
+    following: Following,
+    /// What its end is sent to: the following ends with it.
     ended: Option<task::Sender<Result<Value, String>>>,
 }
+
+/// What a session streams beyond the contract's frames.
+enum Following {
+    /// The Claude Code plugin's: every line its program prints comes as an `x.claude.line` frame.
+    Claude {
+        /// The index of the next line to hear: a line the page already heard (`attach` gave it) comes again as a frame.
+        from: u64,
+        /// The page took the session over from a page before, and hears your messages Claude Code read as `reattach` does.
+        taken_over: bool,
+        /// Frames that came before the page knew where to go on from, kept until it does.
+        held: Option<Vec<Value>>,
+    },
+    /// A provider that streams only the contract's frames.
+    Session,
+}
+
+/// What a following that ends without a word of its own says.
+const ENDED: &str = "The session ended";
 
 thread_local! {
     static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
@@ -190,37 +204,44 @@ fn heard(provider: &str, frame: &Value) {
     let ours = FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
         let followed = followed.as_mut().filter(|followed| followed.provider == provider && frame["session"] == followed.key.as_str())?;
-        if let Some(held) = &mut followed.held {
+        if let Following::Claude { held: Some(held), .. } = &mut followed.following {
             held.push(frame.clone());
             return None;
         }
-        Some((followed.run, followed.taken_over))
+        Some(followed.run)
     });
-    let Some((run, taken_over)) = ours else { return };
+    let Some(run) = ours else { return };
     match frame["type"].as_str() {
-        Some("x.claude.line") => {
-            let n = frame["n"].as_u64().unwrap_or(0);
-            let new = FOLLOWED.with(|followed| {
-                let mut followed = followed.borrow_mut();
-                let followed = followed.as_mut()?;
-                (n >= followed.from).then(|| followed.from = n + 1)
-            });
-            if new.is_some() {
-                hear(run, &frame["line"], taken_over);
-            }
-        }
-        Some("x.claude.exit") => {
-            let ended = FOLLOWED.with(|followed| followed.borrow_mut().as_mut().and_then(|followed| followed.ended.take()));
-            if let Some(ended) = ended {
-                ended.send(match frame["error"].as_str() {
-                    Some(error) => Err(error.to_owned()),
-                    None => Ok(frame["exit"].clone()),
-                });
-            }
-        }
+        Some("x.claude.line" | "x.claude.exit") => heard_claude(run, frame),
         // A provider's own frames another chat would know: none here but Claude Code's.
         Some(kind) if kind.starts_with("x.") => {}
         _ => crate::chat::hear_frame(run, frame),
+    }
+}
+
+/// A frame of the Claude Code plugin's own: a line its program printed, or its end.
+fn heard_claude(run: u32, frame: &Value) {
+    if frame["type"] == "x.claude.exit" {
+        let ended = FOLLOWED.with(|followed| followed.borrow_mut().as_mut().and_then(|followed| followed.ended.take()));
+        if let Some(ended) = ended {
+            ended.send(match frame["error"].as_str() {
+                Some(error) => Err(error.to_owned()),
+                None => Ok(frame["exit"].clone()),
+            });
+        }
+        return;
+    }
+    let n = frame["n"].as_u64().unwrap_or(0);
+    let new = FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let Some(Following::Claude { from, taken_over, .. }) = followed.as_mut().map(|followed| &mut followed.following) else { return None };
+        (n >= *from).then(|| {
+            *from = n + 1;
+            *taken_over
+        })
+    });
+    if let Some(taken_over) = new {
+        hear(run, &frame["line"], taken_over);
     }
 }
 
@@ -242,7 +263,7 @@ pub struct Attached {
 /// Follows the session `key` and asks what of it the page needs: the lines its Claude Code printed that no page said it
 /// had what it needed of. None when it no longer runs. The frames that come meanwhile wait for `go`.
 pub async fn attach(key: &str) -> Option<Attached> {
-    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, provider: PROVIDER.to_owned(), key: key.to_owned(), from: 0, taken_over: false, held: Some(Vec::new()), ended: None }));
+    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, provider: PROVIDER.to_owned(), key: key.to_owned(), following: Following::Claude { from: 0, taken_over: false, held: Some(Vec::new()) }, ended: None }));
     // Following first, so that a line printed after `attach` answers comes as a frame.
     host::follow_session(PROVIDER, key).await.ok()?;
     let answer = ext(key, "attach", json!({})).await.ok().filter(|answer| answer["running"] == true)?;
@@ -263,12 +284,18 @@ pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Outpu
     let held = FOLLOWED.with(|followed| {
         let mut followed = followed.borrow_mut();
         let followed = followed.as_mut().filter(|followed| followed.key == key)?;
-        (followed.run, followed.from, followed.taken_over, followed.ended) = (run, from, taken_over, Some(ended));
-        followed.held.take()
+        followed.run = run;
+        followed.ended = Some(ended);
+        let before = std::mem::replace(&mut followed.following, Following::Claude { from, taken_over, held: None });
+        match before {
+            Following::Claude { held, .. } => held.map(|held| (followed.provider.clone(), held)),
+            Following::Session => None,
+        }
     });
-    let provider = FOLLOWED.with(|followed| followed.borrow().as_ref().map(|followed| followed.provider.clone())).unwrap_or_default();
-    held.into_iter().flatten().for_each(|frame| heard(&provider, &frame));
-    async move { end.await.unwrap_or_else(|| Err("Claude Code stopped".into())) }
+    if let Some((provider, held)) = held {
+        held.iter().for_each(|frame| heard(&provider, frame));
+    }
+    async move { end.await.unwrap_or_else(|| Err(ENDED.into())) }
 }
 
 /// Starts Claude Code `program` with `flags` beside the chat's own, in `cwd`, reading `opening` first, going on with
@@ -283,7 +310,7 @@ pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, re
 /// and follows it for the start `run`: its input, and what ends the following (a later start does).
 pub async fn start_session(run: u32, provider: &str, folder: &str, resume: Option<&str>) -> Result<(Input, impl Future<Output = Result<Value, String>> + use<>), String> {
     let follow = |session: &str| {
-        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, provider: provider.to_owned(), key: session.to_owned(), from: 0, taken_over: false, held: None, ended: None }));
+        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, provider: provider.to_owned(), key: session.to_owned(), following: Following::Session, ended: None }));
         host::follow_session(provider, session)
     };
     let session = match resume {
@@ -303,7 +330,7 @@ pub async fn start_session(run: u32, provider: &str, folder: &str, resume: Optio
     };
     let (ended, end) = task::oneshot();
     FOLLOWED.with(|followed| followed.borrow_mut().as_mut().map(|followed| followed.ended = Some(ended)));
-    Ok((Input::Session(provider.to_owned(), session), async move { end.await.unwrap_or_else(|| Err("The session ended".into())) }))
+    Ok((Input::Session(provider.to_owned(), session), async move { end.await.unwrap_or_else(|| Err(ENDED.into())) }))
 }
 
 /// The session key of the Claude Code plugin's the chat follows, for the tab to keep.
@@ -314,38 +341,46 @@ pub fn key(input: &Option<Input>) -> Option<&str> {
     }
 }
 
-/// For tests of a chat that starts Claude Code: Wings' answers with the Claude Code plugin on, and its `start` calls as the
-/// spawns they come to.
+/// For tests of a chat that starts Claude Code: Wings' answers with the Claude Code plugin on, and what it was called with.
 #[cfg(test)]
 pub mod testing {
     use serde_json::{Value, json};
 
+    use super::Input;
+
+    /// The Claude Code a chat the Claude Code plugin started writes to: the session key `answer` gives `start`.
+    pub fn input() -> Input {
+        Input::Provider("k1".into())
+    }
+
     /// What the fake Wings answers `method` with for the Claude Code plugin, if it is one of its: the plugin is listed,
     /// `start` answers the key `k1` and `attach` that Claude Code runs and printed nothing yet.
     pub fn answer(method: &str, params: &Value) -> Option<Value> {
+        answer_attaching(method, params, json!({ "running": true, "heard": 0, "lines": [], "args": [] }))
+    }
+
+    /// `answer`, with `attached` as what the plugin answers `attach` with.
+    pub fn answer_attaching(method: &str, params: &Value, attached: Value) -> Option<Value> {
         match (method, params["method"].as_str(), params["params"]["name"].as_str()) {
             ("providers", ..) => Some(json!([{ "provider": super::PROVIDER, "plugin": "claude-code", "id": "claude", "name": "Claude Code" }])),
             ("callProvider", Some("start"), _) => Some(json!({ "session": "k1" })),
-            ("callProvider", Some("ext"), Some("attach")) => Some(json!({ "running": true, "heard": 0, "lines": [], "args": [] })),
+            ("callProvider", Some("ext"), Some("attach")) => Some(attached),
             _ => None,
         }
     }
 
-    /// Each `start` among `calls` (method, params) as the spawn it comes to in the Claude Code plugin: `program`, `args`
-    /// (its own and the chat's flags), `cwd`, `input` and the `account` params.
+    /// The params of each `start` among `calls` (method, params) the chat made of the Claude Code plugin: `program`,
+    /// `flags`, `folder`, `input`, `resume` and `account`.
     pub fn spawned(calls: &[(String, Value)]) -> Vec<Value> {
-        calls
-            .iter()
-            .filter(|(method, params)| method == "callProvider" && params["method"] == "start")
-            .map(|(_, params)| {
-                let start = &params["params"];
-                let mut args: Vec<Value> = BASE.iter().map(|arg| json!(arg)).collect();
-                args.extend(start["flags"].as_array().cloned().unwrap_or_default());
-                json!({ "program": start["program"], "args": args, "cwd": start["folder"], "input": start["input"], "account": start["account"] })
-            })
-            .collect()
+        calls.iter().filter(|(method, params)| method == "callProvider" && params["method"] == "start").map(|(_, params)| params["params"].clone()).collect()
     }
 
-    /// The arguments the Claude Code plugin starts every Claude Code with, before the chat's flags.
-    const BASE: [&str; 9] = ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-prompt-tool=stdio", "--replay-user-messages", "--prompt-suggestions=true"];
+    /// The text of each `ext write` among `calls`, which the Claude Code plugin writes to its program.
+    pub fn writes(calls: &[(String, Value)]) -> Vec<String> {
+        calls
+            .iter()
+            .filter(|(method, params)| method == "callProvider" && params["method"] == "ext" && params["params"]["name"] == "write")
+            .filter_map(|(_, params)| params["params"]["text"].as_str().map(str::to_owned))
+            .collect()
+    }
 }

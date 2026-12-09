@@ -432,11 +432,9 @@ mod tests {
     /// The subtypes and ids of the requests the chat wrote to Claude Code.
     fn written(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<(String, Value)> {
         wings_plugin::task::block_on(async {});
-        calls
-            .borrow()
+        crate::link::testing::writes(&calls.borrow())
             .iter()
-            .filter(|(method, _)| method == "processWrite")
-            .filter_map(|(_, params)| serde_json::from_str::<Value>(params["text"].as_str()?.trim()).ok())
+            .filter_map(|text| serde_json::from_str::<Value>(text.trim()).ok())
             .map(|line| (line["request"]["subtype"].as_str().unwrap_or_default().to_owned(), line["request"]["id"].clone()))
             .collect()
     }
@@ -445,8 +443,7 @@ mod tests {
     fn showing_a_pane_and_closing_its_sidebar_are_told_to_claude_code_once() {
         let calls = record();
         chat_with_feedback();
-        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-        chat::with(|c| c.input = Some(process.input().into()));
+        chat::with(|c| c.input = Some(crate::link::testing::input()));
         open("feedback");
         assert_eq!(written(&calls), [("ui_pane_show".to_owned(), json!("feedback"))]);
         // The sidebar's page comes, then goes: you closed it.

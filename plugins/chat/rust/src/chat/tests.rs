@@ -107,8 +107,7 @@ fn opening_a_built_in_shows_its_view_and_asks_only_to_read_without_a_message() {
 fn picking_a_built_in_from_the_slash_list_opens_it_and_any_other_command_is_filled_in_for_its_arguments() {
     let _opened = opened();
     running(false);
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| (c.input, c.plugins, c.draft) = (Some(process.input().into()), None, "/m".into()));
+    with(|c| (c.input, c.plugins, c.draft) = (Some(crate::link::testing::input()), None, "/m".into()));
     super::insert_command("mcp");
     with(|c| assert!(c.plugins.is_some() && c.draft.is_empty(), "{:?}", c.draft));
     with(|c| c.plugins = None);
@@ -342,15 +341,7 @@ fn a_waiting_summary_after_the_turn_ended_does_not_report_working() {
 
 /// Wings tells the page it came to the front, or went behind, as it does a real one.
 fn focus(focused: bool) {
-    let put = |text: &str| {
-        let at = wings_plugin::wings_alloc(text.len());
-        // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-        at
-    };
-    let text = json!({ "focused": focused }).to_string();
-    // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-    unsafe { wings_plugin::wings_deliver(put("focus"), "focus".len(), 0, put(&text), text.len()) };
+    host::testing::deliver("focus", 0, &json!({ "focused": focused }));
 }
 
 /// A turn that ended needing you in words, or done, stops saying so once you have looked at the chat, and stays that way
@@ -411,8 +402,7 @@ fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wing
     running(false);
     with(|c| (c.input, c.draft) = (None, String::new()));
     assert!(take_agent_message("hi", true).unwrap_err().contains("isn't running"));
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| c.input = Some(process.input().into()));
+    with(|c| c.input = Some(crate::link::testing::input()));
     // Without "Let agents message each other" it waits in the message box for you.
     assert_eq!(take_agent_message("(Message from another agent)\nReview it.", false), Ok(false));
     assert_eq!(with(|c| c.draft.clone()), "(Message from another agent)\nReview it.");
@@ -422,7 +412,7 @@ fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wing
     // With it, it is sent as your message, in one write.
     assert_eq!(take_agent_message("Run the tests.", true), Ok(true));
     wings_plugin::task::block_on(async {});
-    let writes: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).collect();
+    let writes = crate::link::testing::writes(&calls.borrow());
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert!(writes[0].contains("Run the tests."), "{}", writes[0]);
     let relayed: Value = serde_json::from_str(writes[0].lines().next().unwrap()).unwrap();
@@ -431,7 +421,7 @@ fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wing
     with(|c| (c.session.working, c.draft) = (false, "And now this".into()));
     super::send();
     wings_plugin::task::block_on(async {});
-    let typed = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).last().unwrap();
+    let typed = crate::link::testing::writes(&calls.borrow()).pop().unwrap();
     assert!(typed.contains("And now this") && !typed.contains("isSynthetic"), "{typed}");
     assert!(with(|c| c.draft.is_empty() && c.session.working));
 }
@@ -455,13 +445,12 @@ fn selected_words_can_be_quoted_into_the_message_box_or_asked_as_a_side_question
         wings_plugin::ui::tree_json(crate::mods_view::menu(c).unwrap()).to_string()
     });
     assert!(!menu().contains("Quote"), "a pane with no Claude Code of its own offers only Copy");
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| c.input = Some(process.input().into()));
+    with(|c| c.input = Some(crate::link::testing::input()));
     let shown = menu();
     assert!(shown.contains("Quote") && shown.contains("Side question"), "{shown}");
     super::side_question(" what is a monad? ");
     wings_plugin::task::block_on(async {});
-    let writes: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).collect();
+    let writes = crate::link::testing::writes(&calls.borrow());
     let asked: Value = serde_json::from_str(writes.last().unwrap().lines().next().unwrap()).unwrap();
     assert_eq!(asked["request"], json!({ "subtype": "side_question", "question": "what is a monad?" }), "{writes:?}");
     with(|c| (c.input, c.session.mods.menu, c.draft) = (None, None, String::new()));
@@ -479,8 +468,7 @@ fn review_comments_wait_for_the_next_message_which_carries_them_once() {
         Ok(Value::Null)
     });
     running(false);
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| (c.input, c.draft, c.review) = (Some(process.input().into()), String::new(), Vec::new()));
+    with(|c| (c.input, c.draft, c.review) = (Some(crate::link::testing::input()), String::new(), Vec::new()));
     let key = crate::review::key();
     let event = |chat: &str, id: &str, line: u64, body: &str| json!({ "chat": chat, "path": "src/a.rs", "side": "new", "line": line, "quote": "let a = 1;", "body": body, "id": id });
     review_comment(&event(&key, "1:-1", 12, "Why one?"));
@@ -501,7 +489,7 @@ fn review_comments_wait_for_the_next_message_which_carries_them_once() {
     with(|c| c.draft = "Fix these".into());
     send();
     wings_plugin::task::block_on(async {});
-    let writes: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).collect();
+    let writes = crate::link::testing::writes(&calls.borrow());
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert!(writes[0].contains("Fix these") && writes[0].contains("src/a.rs:14") && writes[0].contains("let a = 1;") && writes[0].contains("And this?"), "{}", writes[0]);
     assert!(with(|c| c.review.is_empty()));
@@ -514,7 +502,7 @@ fn review_comments_wait_for_the_next_message_which_carries_them_once() {
     with(|c| c.draft = "Plain".into());
     send();
     wings_plugin::task::block_on(async {});
-    let writes: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").map(|(_, params)| params["text"].as_str().unwrap().to_owned()).collect();
+    let writes = crate::link::testing::writes(&calls.borrow());
     assert_eq!(writes.len(), 2);
     assert!(writes[1].contains("Plain") && !writes[1].contains("Review comments"), "{}", writes[1]);
 }
@@ -576,7 +564,7 @@ fn a_restored_tab_without_a_saved_folder_starts_where_its_session_ran_not_in_the
     let saved = json!({ "sessionId": "s1", "dirs": [] });
     let calls = wings_showing_another_project(saved.clone());
     wings_plugin::task::block_on(super::open_with(json!({}), saved));
-    assert_eq!(spawns(&calls)[0]["cwd"], "/work/ran");
+    assert_eq!(spawns(&calls)[0]["folder"], "/work/ran");
     assert_eq!(with(|c| c.cwd.clone()), "/work/ran");
 }
 
@@ -585,10 +573,10 @@ fn a_saved_folder_wins_over_the_transcript_and_a_new_chat_without_one_starts_in_
     let saved = json!({ "sessionId": "s1", "cwd": "/work/saved" });
     let calls = wings_showing_another_project(saved.clone());
     wings_plugin::task::block_on(super::open_with(json!({}), saved));
-    assert_eq!(spawns(&calls)[0]["cwd"], "/work/saved");
+    assert_eq!(spawns(&calls)[0]["folder"], "/work/saved");
     let calls = wings_showing_another_project(json!({}));
     wings_plugin::task::block_on(super::open_with(json!({}), json!({})));
-    assert_eq!(spawns(&calls)[0]["cwd"], "/work/shown");
+    assert_eq!(spawns(&calls)[0]["folder"], "/work/shown");
 }
 
 #[test]
@@ -601,9 +589,8 @@ fn a_tab_saves_the_folder_it_runs_in() {
 #[test]
 fn picking_the_ultracode_row_of_the_model_menu_sends_the_setting_and_shows_it_on() {
     let calls = wings_with_tab(json!({}));
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input().into());
+        c.input = Some(crate::link::testing::input());
         c.session.models = vec![crate::session::Model { value: "opus".into(), name: "Opus 5.5".into(), efforts: vec!["high".into()], resolved: "claude-opus-5-5".into(), fast: false, description: String::new(), overflow: false }];
         c.session.options.applied(&json!({ "ultracode": false, "ultracodeAvailable": true }));
     });
@@ -612,7 +599,7 @@ fn picking_the_ultracode_row_of_the_model_menu_sends_the_setting_and_shows_it_on
     assert!(handlers.call(menu["props"]["onChange"].as_str().unwrap(), &json!({ "value": crate::view::ULTRACODE })));
     wings_plugin::task::block_on(async {});
     assert!(with(|c| c.session.options.ultracode));
-    let writes: Vec<String> = asked(&calls, "processWrite").iter().map(|params| params["text"].as_str().unwrap_or_default().to_owned()).collect();
+    let writes = crate::link::testing::writes(&calls.borrow());
     assert!(writes.iter().any(|text| text.contains("apply_flag_settings") && text.contains("\"ultracode\":true")), "{writes:?}");
     let after = wings_plugin::ui::export(with(|c| crate::view::pickers(c))).0;
     assert_eq!(after[0]["props"]["badge"], "Ultracode");
@@ -666,7 +653,7 @@ fn a_chat_schedules_opened_with_a_prompt_asks_its_account_before_it_starts_and_w
     let spawned_at = start_at(&calls);
     // Its model and effort go with the start, as no click comes to let a write through after it.
     assert!(asked_at < spawned_at, "{order:?}");
-    assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
+    assert!(crate::link::testing::writes(&calls.borrow()).is_empty(), "{order:?}");
 }
 
 #[test]
@@ -711,7 +698,7 @@ fn a_reloaded_tab_does_not_send_the_prompt_again() {
     let calls = wings_with_tab(json!({}));
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "prompt": "Run the tests" }), json!({ "sessionId": "s1" })));
     assert!(user_lines(&started_with(&calls)[0]).is_empty());
-    assert!(spawns(&calls)[0]["args"].as_array().unwrap().contains(&json!("--resume=s1")));
+    assert!(spawns(&calls)[0]["flags"].as_array().unwrap().contains(&json!("--resume=s1")));
 }
 
 #[test]
@@ -742,13 +729,12 @@ fn a_bare_slash_command_opens_the_chats_screen_and_sends_nothing() {
         Ok(Value::Null)
     });
     running(false);
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input().into());
+        c.input = Some(crate::link::testing::input());
         c.model_dialog = false;
         c.session.set_rows(vec![crate::session::Item::User("hi".into()), crate::session::Item::Text("Hello there".into())]);
     });
-    let writes = || calls.borrow().iter().filter(|(method, _)| method == "processWrite").count();
+    let writes = || crate::link::testing::writes(&calls.borrow()).len();
     for typed in ["/model", "/effort", "/fork", "/copy", "/copy 1", "/tasks", "/bookmarks"] {
         with(|c| c.draft = typed.into());
         send();
@@ -781,9 +767,8 @@ fn recording() -> Rc<RefCell<Vec<(String, Value)>>> {
         Ok(Value::Null)
     });
     running(false);
-    let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input().into());
+        c.input = Some(crate::link::testing::input());
         c.session.items.clear();
         c.session.commands.clear();
         c.help = None;
@@ -793,7 +778,7 @@ fn recording() -> Rc<RefCell<Vec<(String, Value)>>> {
 
 fn written(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<String> {
     wings_plugin::task::block_on(async {});
-    asked(calls, "processWrite").iter().map(|params| params["text"].as_str().unwrap_or_default().to_owned()).collect()
+    crate::link::testing::writes(&calls.borrow())
 }
 
 /// `claude -p` answers `/theme` with "/theme isn't available in this environment.": the chat says where it runs instead,
@@ -960,7 +945,7 @@ fn a_new_chat_with_no_prompt_asks_its_account_before_it_starts_and_writes_nothin
     let asked_at = order.iter().position(|method| method == "claudeAccountChoices").expect("asked");
     let spawned_at = start_at(&calls);
     assert!(asked_at < spawned_at, "{order:?}");
-    assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
+    assert!(crate::link::testing::writes(&calls.borrow()).is_empty(), "{order:?}");
 }
 
 /// A resumed session's own pick goes with its start too.

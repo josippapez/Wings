@@ -308,8 +308,8 @@ mod page {
     use super::{Note, Track, as_heard, rebuild};
     use crate::{chat, images};
 
-    /// The Claude Code the chat follows now.
-    struct Followed {
+    /// The Claude Code the chat follows now, and what the page before it noted of it.
+    struct Tracked {
         run: u32,
         input: Input,
         track: Track,
@@ -327,7 +327,7 @@ mod page {
     }
 
     thread_local! {
-        static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
+        static TRACKED: RefCell<Option<Tracked>> = const { RefCell::new(None) };
     }
 
     /// The chat's Claude Code: `-p`, not one of the short runs of a setup dialog.
@@ -337,14 +337,43 @@ mod page {
 
     /// The chat started Claude Code `run` anew.
     pub fn started(run: u32, input: Input) {
-        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, input, track: Track::default(), waiting: None }));
+        TRACKED.with(|followed| *followed.borrow_mut() = Some(Tracked { run, input, track: Track::default(), waiting: None }));
+    }
+
+    /// Starts the chat over as the follower `run` of a Claude Code that already runs, loads what the header and panels
+    /// show, and reads the transcript of its session `resume`: the entries.
+    async fn begin_following(resume: Option<&str>) -> (u32, Vec<Value>) {
+        let (run, cwd) = chat::with(|c| (chat::begin(c), c.cwd.clone()));
+        chat::load_files(run, cwd.clone());
+        chat::load_accounts(run, resume, cwd.clone());
+        chat::load_git(run, cwd);
+        let entries = match resume {
+            Some(id) => {
+                let read = host::transcript_cut(id, &chat::HISTORY_KINDS, chat::HISTORY_ALL, chat::HISTORY_CUT).await;
+                read.ok().and_then(|entries| entries.as_array().cloned()).unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        (run, entries)
+    }
+
+    /// The chat's session is `resume` now. A Claude Code started without the folder's trust (it has `args`) runs on
+    /// without it, which the chat goes on saying.
+    fn take_session(resume: Option<String>, args: &[String]) {
+        let declined = args.iter().any(|arg| arg == crate::trust::DECLINED);
+        chat::with(|c| {
+            c.session.id = resume;
+            if declined {
+                c.trust.answer = Some(false);
+            }
+        });
     }
 
     /// Said in place of a Claude Code the tab can't start: another one runs its session.
     const TAKEN: &str = "Claude Code is already running this session elsewhere in Wings. Open it again here once it has finished.";
 
     /// Takes over the Claude Code this tab's page before ran, which Wings kept running through an update or restart of
-    /// the plugin or of Wings. False when there is none, as when the tab opens after Wings started: the chat starts it
+    /// the plugin or of Wings. Goes one release after the Claude Code plugin shipped (0.2.202), with `Input::Here`. False when there is none, as when the tab opens after Wings started: the chat starts it
     /// then. True too when another Claude Code runs the session `resume`, which this tab mustn't start again.
     pub async fn take_over(resume: Option<String>) -> bool {
         // An older Wings doesn't know the call, or the session.
@@ -360,33 +389,16 @@ mod page {
         };
         // What Wings knows it runs, over what the tab last saved.
         let resume = here.session.clone().or(resume);
-        let (run, cwd) = chat::with(|c| (chat::begin(c), c.cwd.clone()));
-        chat::load_files(run, cwd.clone());
-        chat::load_accounts(run, resume.as_deref(), cwd.clone());
-        chat::load_git(run, cwd);
         // Read before the lines are counted, so that what it says is said before the lines Wings counts.
-        let entries = match &resume {
-            Some(id) => {
-                let read = host::transcript_cut(id, &chat::HISTORY_KINDS, chat::HISTORY_ALL, chat::HISTORY_CUT).await;
-                read.ok().and_then(|entries| entries.as_array().cloned()).unwrap_or_default()
-            }
-            None => Vec::new(),
-        };
+        let (run, entries) = begin_following(resume.as_deref()).await;
         // It may have ended meanwhile, and the chat starts it again.
         let Some(left) = host::processes().await.ok().and_then(|left| left.into_iter().rev().find(chat_runs)) else {
             return false;
         };
-        // One started without the folder's trust runs on without it, which the chat goes on saying.
-        let declined = left.args.iter().any(|arg| arg == crate::trust::DECLINED);
-        chat::with(|c| {
-            c.session.id = resume;
-            if declined {
-                c.trust.answer = Some(false);
-            }
-        });
+        take_session(resume, &left.args);
         let process = host::adopt(&left.id, move |line| arrived(run, line));
         let waiting = Waiting { count: left.kept, lines: Vec::new(), dropped: false, entries, note: Note::read(&left.note) };
-        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, input: process.input().into(), track: Track::default(), waiting: Some(waiting) }));
+        TRACKED.with(|followed| *followed.borrow_mut() = Some(Tracked { run, input: process.input().into(), track: Track::default(), waiting: Some(waiting) }));
         if left.kept == 0 {
             settle(run);
         }
@@ -402,28 +414,12 @@ mod page {
             return false;
         };
         let resume = attached.claude_session.clone().or(resume);
-        let (run, cwd) = chat::with(|c| (chat::begin(c), c.cwd.clone()));
-        chat::load_files(run, cwd.clone());
-        chat::load_accounts(run, resume.as_deref(), cwd.clone());
-        chat::load_git(run, cwd);
-        let entries = match &resume {
-            Some(id) => {
-                let read = host::transcript_cut(id, &chat::HISTORY_KINDS, chat::HISTORY_ALL, chat::HISTORY_CUT).await;
-                read.ok().and_then(|entries| entries.as_array().cloned()).unwrap_or_default()
-            }
-            None => Vec::new(),
-        };
-        let declined = attached.args.iter().any(|arg| arg == crate::trust::DECLINED);
-        chat::with(|c| {
-            c.session.id = resume;
-            if declined {
-                c.trust.answer = Some(false);
-            }
-        });
+        let (run, entries) = begin_following(resume.as_deref()).await;
+        take_session(resume, &attached.args);
         let input = Input::Provider(key.to_owned());
         let from = attached.heard + attached.lines.len() as u64;
         let waiting = Waiting { count: attached.lines.len() as u64, lines: attached.lines, dropped: false, entries, note: Note::read(&attached.note) };
-        FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run, input: input.clone(), track: Track::default(), waiting: Some(waiting) }));
+        TRACKED.with(|followed| *followed.borrow_mut() = Some(Tracked { run, input: input.clone(), track: Track::default(), waiting: Some(waiting) }));
         settle(run);
         let ended = crate::link::go(run, key, from, true);
         chat::follow(run, input, ended).await;
@@ -443,7 +439,7 @@ mod page {
     /// A line of the Claude Code taken over: one Wings kept, until they have all come, then each as it is printed.
     fn arrived(run: u32, line: &Value) {
         let dropped = line.get("wingsDropped").is_some();
-        let complete = FOLLOWED.with(|followed| {
+        let complete = TRACKED.with(|followed| {
             let mut followed = followed.borrow_mut();
             let waiting = followed.as_mut().filter(|followed| followed.run == run)?.waiting.as_mut()?;
             if dropped {
@@ -466,7 +462,7 @@ mod page {
 
     /// Builds what the page before showed, once the lines Wings kept have all come.
     fn settle(run: u32) {
-        let waiting = FOLLOWED.with(|followed| followed.borrow_mut().as_mut().filter(|followed| followed.run == run)?.waiting.take());
+        let waiting = TRACKED.with(|followed| followed.borrow_mut().as_mut().filter(|followed| followed.run == run)?.waiting.take());
         let Some(waiting) = waiting else {
             return;
         };
@@ -476,7 +472,7 @@ mod page {
             c.doing = (c.session.activity(), host::now() as u64);
             track
         });
-        FOLLOWED.with(|followed| {
+        TRACKED.with(|followed| {
             if let Some(followed) = followed.borrow_mut().as_mut().filter(|followed| followed.run == run) {
                 followed.track = track;
             }
@@ -488,7 +484,7 @@ mod page {
 
     /// One line the chat heard of its Claude Code `run`, after the session took it in.
     pub fn heard(run: u32, line: &Value) {
-        let note = FOLLOWED.with(|followed| {
+        let note = TRACKED.with(|followed| {
             let mut followed = followed.borrow_mut();
             let followed = followed.as_mut().filter(|followed| followed.run == run && followed.waiting.is_none())?;
             chat::with(|c| followed.track.heard(&mut c.session, line))
@@ -498,7 +494,7 @@ mod page {
 
     /// Notes what changed by your doing, like an answer or a queued message.
     pub fn sync() {
-        let note = FOLLOWED.with(|followed| {
+        let note = TRACKED.with(|followed| {
             let mut followed = followed.borrow_mut();
             let followed = followed.as_mut().filter(|followed| followed.waiting.is_none())?;
             let run = followed.run;
@@ -512,7 +508,7 @@ mod page {
             return;
         };
         let session = chat::with(|c| c.session.id.clone());
-        FOLLOWED.with(|followed| {
+        TRACKED.with(|followed| {
             if let Some(followed) = followed.borrow().as_ref() {
                 followed.input.note_session(&note, heard, session.as_deref());
             }
@@ -588,13 +584,10 @@ mod page {
             let kept = calls.clone();
             host::testing::answer(move |method, params| {
                 kept.borrow_mut().push((method.to_owned(), params.clone()));
-                Ok(match (method, params["method"].as_str(), params["params"]["name"].as_str()) {
-                    ("processes", ..) => listed.clone(),
-                    ("providers", ..) => json!([{ "provider": crate::link::PROVIDER, "plugin": "claude-code", "id": "claude", "name": "Claude Code" }]),
-                    ("callProvider", Some("start"), _) => json!({ "session": "k1" }),
-                    ("callProvider", Some("ext"), Some("attach")) => attached.clone(),
-                    _ => Value::Null,
-                })
+                if method == "processes" {
+                    return Ok(listed.clone());
+                }
+                Ok(crate::link::testing::answer_attaching(method, params, attached.clone()).unwrap_or(Value::Null))
             });
             calls
         }
@@ -605,15 +598,7 @@ mod page {
 
         /// Wings hands the page the frames of the sessions it follows, as it does a real one.
         fn frames(frames: Value) {
-            let put = |text: &str| {
-                let at = wings_plugin::wings_alloc(text.len());
-                // SAFETY: `at` holds `text.len()` bytes, as `wings_alloc` gave them.
-                unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
-                at
-            };
-            let text = frames.to_string();
-            // SAFETY: both are strings in `wings_alloc` memory of the lengths given, as the host passes them.
-            unsafe { wings_plugin::wings_deliver(put("sessionFrames"), "sessionFrames".len(), 0, put(&text), text.len()) };
+            host::testing::deliver("sessionFrames", 0, &frames);
         }
 
         fn line(n: u64, line: Value) -> Value {
@@ -638,7 +623,7 @@ mod page {
             let flags = start["params"]["flags"].as_array().unwrap();
             assert!(!flags.iter().any(|flag| flag == "-p"), "the plugin adds its own: {flags:?}");
             assert_eq!(called(&calls, "followSession")[0], json!({ "provider": crate::link::PROVIDER, "session": "k1" }));
-            assert_eq!(called(&calls, "setTabState").last().unwrap()["state"]["provider"], "k1");
+            assert_eq!(called(&calls, "setTabState").last().unwrap()["state"]["claudeCodeSession"], "k1");
             frames(json!([line(0, init(SESSION))]));
             task::block_on(async {});
             assert_eq!(chat::with(|c| c.session.id.clone()).as_deref(), Some(SESSION));
@@ -706,7 +691,7 @@ mod page {
             let spawned = crate::link::testing::spawned(&calls.borrow());
             assert_eq!(spawned.len(), 1);
             assert!(called(&calls, "spawn").is_empty());
-            assert!(spawned[0]["args"].as_array().unwrap().contains(&json!(format!("--resume={SESSION}"))));
+            assert!(spawned[0]["flags"].as_array().unwrap().contains(&json!(format!("--resume={SESSION}"))));
             // Remote Control is on in every new chat unless you turned the setting off.
             assert!(spawned[0]["input"].as_str().unwrap().contains(r#""enabled":true,"subtype":"remote_control""#), "{}", spawned[0]["input"]);
             assert_eq!(chat::with(|c| c.session.remote.clone()), crate::remote::Remote::Connecting);

@@ -783,8 +783,7 @@ mod tests {
             Ok(Value::Null)
         });
         // Claude Code runs in the chat, so what it is told can be written.
-        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-        chat::with(|c| c.input = Some(process.input().into()));
+        chat::with(|c| c.input = Some(crate::link::testing::input()));
         calls
     }
 

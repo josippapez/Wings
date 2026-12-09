@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn flagged(spawned: &Value) -> bool {
-        spawned["args"].as_array().unwrap().contains(&json!(DECLINED))
+        spawned["flags"].as_array().unwrap().contains(&json!(DECLINED))
     }
 
     /// Clicks the button that reads `label` among `nodes`.
@@ -316,7 +316,7 @@ mod tests {
         press(the_card(), "Don't trust");
         let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 1);
-        assert!(flagged(&spawned[0]), "{}", spawned[0]["args"]);
+        assert!(flagged(&spawned[0]), "{}", spawned[0]["flags"]);
         assert!(initialize(&spawned[0])["request"].get("workspaceTrust").is_none());
         with(|c| c.state = State::Running);
         let line = ui::export(with(|c| declined_line(c).into_iter().collect())).0.to_string();
@@ -371,7 +371,7 @@ mod tests {
         press(the_card(), "Trust");
         let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 2);
-        assert!(spawned[1]["args"].as_array().unwrap().contains(&json!("--resume=s1")) && !flagged(&spawned[1]));
+        assert!(spawned[1]["flags"].as_array().unwrap().contains(&json!("--resume=s1")) && !flagged(&spawned[1]));
         assert_eq!(initialize(&spawned[1])["request"]["workspaceTrust"]["accepted"], true);
     }
 

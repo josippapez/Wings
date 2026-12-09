@@ -539,15 +539,14 @@ mod tests {
         #[test]
         fn always_allow_saves_the_tools_rule_to_your_user_settings_then_retries() {
             let calls = blocked(0, "");
-            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-            chat::with(|c| c.input = Some(process.input().into()));
+            chat::with(|c| c.input = Some(crate::link::testing::input()));
             press("Always allow");
             let spawn = calls.borrow().iter().find(|(method, params)| method == "spawn" && params["args"][0] == "edit-permission-rules").map(|(_, params)| params.clone()).expect("claude ran");
             assert_eq!((&spawn["program"], &spawn["args"], &spawn["cwd"]), (&json!("claude"), &json!(["edit-permission-rules", "--json"]), &json!("/work/shop")));
             let input: Value = serde_json::from_str(spawn["input"].as_str().unwrap()).unwrap();
             assert_eq!(input, json!({ "op": "add", "rules": ["mcp__wings__open_pane"], "behavior": "allow", "destination": "userSettings" }));
             assert!(chat::with(|c| c.session.blocked[0].allowed.is_some()), "and it is retried");
-            let written: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").filter_map(|(_, params)| params["text"].as_str().map(str::to_owned)).collect();
+            let written = crate::link::testing::writes(&calls.borrow());
             assert!(written.iter().any(|line| line.contains("I meant it and approve it")), "{written:?}");
         }
 
@@ -565,8 +564,7 @@ mod tests {
         #[test]
         fn a_new_conversation_while_the_rule_is_saved_retries_nothing() {
             let calls = blocked(0, "");
-            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-            chat::with(|c| c.input = Some(process.input().into()));
+            chat::with(|c| c.input = Some(crate::link::testing::input()));
             let kept = calls.clone();
             host::testing::answer(move |method, params| {
                 kept.borrow_mut().push((method.to_owned(), params.clone()));
@@ -581,7 +579,7 @@ mod tests {
             });
             press("Always allow");
             assert!(chat::with(|c| c.session.blocked[0].allowed.is_none()), "the new conversation's block waits for you");
-            assert!(!calls.borrow().iter().any(|(method, params)| method == "processWrite" && params["text"].as_str().is_some_and(|text| text.contains("I meant it"))));
+            assert!(!crate::link::testing::writes(&calls.borrow()).iter().any(|text| text.contains("I meant it")));
         }
 
         /// A subagent's command had only Allow and retry: Always allow saves the narrowest rule, shown on the card first, and
@@ -595,8 +593,7 @@ mod tests {
                 c.session.set_rows(vec![Item::Tool(status()), Item::Notice(SAID.into())]);
                 keep(&mut c.session, of_subagent(SAID, &status(), "Probe shop", 1));
             });
-            let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-            chat::with(|c| c.input = Some(process.input().into()));
+            chat::with(|c| c.input = Some(crate::link::testing::input()));
             let tree = drawn().0.to_string();
             assert!(tree.contains("Always allow adds Bash(git status *) to the allow rules of your user settings."), "{tree}");
             press("Always allow");
@@ -604,7 +601,7 @@ mod tests {
             let input: Value = serde_json::from_str(spawn["input"].as_str().unwrap()).unwrap();
             assert_eq!(input, json!({ "op": "add", "rules": ["Bash(git status *)"], "behavior": "allow", "destination": "userSettings" }));
             assert!(chat::with(|c| c.session.blocked[0].allowed.is_some()));
-            let written: Vec<String> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").filter_map(|(_, params)| params["text"].as_str().map(str::to_owned)).collect();
+            let written = crate::link::testing::writes(&calls.borrow());
             assert!(written.iter().any(|line| line.contains("I saved the allow rule Bash(git status *): resume the subagent “Probe shop” to retry its blocked call.")), "{written:?}");
             assert!(!written.iter().any(|line| line.contains("I meant it and approve it")), "{written:?}");
         }

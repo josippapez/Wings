@@ -356,8 +356,8 @@ mod tests {
         // Claude Code starts again in the folder, resuming the session, with the folder's own CLAUDE.md and settings.
         let started = spawned(&calls);
         assert_eq!(started.len(), 1, "{:?}", calls.borrow());
-        assert_eq!(started[0]["cwd"], "/work/api");
-        assert!(started[0]["args"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", started[0]["args"]);
+        assert_eq!(started[0]["folder"], "/work/api");
+        assert!(started[0]["flags"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", started[0]["flags"]);
         assert_eq!(chat::with(|c| (c.cwd.clone(), c.folder.clone(), c.branch.clone(), c.draft.clone())), ("/work/api".to_owned(), "api".to_owned(), None, String::new()));
         assert!(errors().is_empty(), "{:?}", errors());
         // The tab keeps the folder for when it opens again.

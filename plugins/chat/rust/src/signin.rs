@@ -204,12 +204,11 @@ mod tests {
 
     /// A chat for the account `work` that Claude Code refused the message "hi" in, for want of a sign-in.
     fn refused() {
-        let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
         with(|c| {
             c.cwd = "/work/shop".into();
             c.picked = Some(Some("work".into()));
             c.state = State::Running;
-            c.input = Some(process.input().into());
+            c.input = Some(crate::link::testing::input());
             c.session.items = vec![Item::User("hi".into()), Item::Error("Not logged in · Please run /login".into())];
         });
     }
@@ -225,7 +224,7 @@ mod tests {
         assert_eq!((ran.len(), ran[0]["program"].clone(), ran[0]["args"].clone()), (1, json!("claude"), json!(["auth", "login"])), "{ran:?}");
         assert_eq!(ran[0]["account"]["pick"]["name"], "work");
         assert_eq!(ran[0]["cwd"], "/work/shop");
-        assert!(asked(&calls, "processWrite").is_empty(), "Claude Code would answer that /login isn't available here");
+        assert!(crate::link::testing::writes(&calls.borrow()).is_empty(), "Claude Code would answer that /login isn't available here");
         assert!(with(|c| c.draft.is_empty()));
     }
 
@@ -256,7 +255,7 @@ mod tests {
         wings_plugin::task::block_on(async {});
         let started = starts(&calls);
         assert_eq!(started.len(), 1, "{started:?}");
-        let args = started[0]["args"].to_string();
+        let args = started[0]["flags"].to_string();
         assert!(!args.contains("--resume"), "a refused first message left no session to resume: {args}");
         let first: Value = serde_json::from_str(started[0]["input"].as_str().unwrap().lines().find(|line| line.contains("\"user\"")).unwrap()).unwrap();
         assert_eq!(first["message"]["content"], "hi");

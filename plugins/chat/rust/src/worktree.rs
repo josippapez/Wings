@@ -332,7 +332,7 @@ mod tests {
         // Claude Code starts in the new folder, once, and the header names it.
         let started = spawned(&calls);
         assert_eq!(started.len(), 1);
-        assert_eq!(started[0]["cwd"], "/work/shop-worktrees/claude-fix-the-login-bug");
+        assert_eq!(started[0]["folder"], "/work/shop-worktrees/claude-fix-the-login-bug");
         assert_eq!(chat::with(|c| (c.cwd.clone(), c.folder.clone())), ("/work/shop-worktrees/claude-fix-the-login-bug".to_owned(), "claude-fix-the-login-bug".to_owned()));
         // The message went out from there, as yours.
         let wrote: Vec<Value> = called(&calls, "callProvider").into_iter().filter(|call| call["method"] == "ext" && call["params"]["name"] == "write").map(|call| call["params"].clone()).chain(spawned(&calls)).collect();
@@ -381,7 +381,7 @@ mod tests {
         task::block_on(async {});
         let branches: Vec<_> = called(&calls, "createWorktree").iter().map(|params| params["branch"].as_str().unwrap().to_owned()).collect();
         assert_eq!(branches, ["claude/fix-the-login-bug", "claude/fix-the-login-bug-2", "claude/fix-the-login-bug-3"]);
-        assert_eq!(spawned(&calls)[0]["cwd"], "/w/made");
+        assert_eq!(spawned(&calls)[0]["folder"], "/w/made");
     }
 
     #[test]
