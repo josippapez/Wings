@@ -49,7 +49,7 @@ pub fn count(c: &Chat) -> usize {
     things(c).len() + crate::live_tools::count(c) + usize::from(background(c) > 0)
 }
 
-/// The background tasks running now that aren't a helper Claude called (those are the Helpers card): a workflow and its
+/// The background tasks running now that aren't a helper Claude called (those are the Helpers strip): a workflow and its
 /// agents, a command in the background. With the side panel gone, Live is where they show while they run.
 fn background(c: &Chat) -> usize {
     let helpers = pane::helpers(c);
@@ -150,7 +150,8 @@ fn browser_card(c: &Chat, id: u32) -> Node {
     let title = look.as_ref().map(|look| look.title.clone()).or_else(|| c.opened.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())).unwrap_or_default();
     let pane = Pane::Tab(id);
     let summary = if c.session.working { "browsing" } else { "open" };
-    let head = thing_head(&crate::browsing::GLOBE, "muted", "Claude's browser", summary, pane).key(format!("live-head-browser-{id}"));
+    let agent = crate::link::agent_name(c.provider.as_deref());
+    let head = thing_head(&crate::browsing::GLOBE, "muted", &format!("{agent}'s browser"), summary, pane).key(format!("live-head-browser-{id}"));
     let words = stack()
         .prop("gap", "none")
         .prop("grow", true)
@@ -158,9 +159,9 @@ fn browser_card(c: &Chat, id: u32) -> Node {
         .maybe(look.map(|look| muted(look.url).prop("size", "small").prop("truncate", true)));
     // In a tab of its own it is watched there: Wings never pulls it back by itself.
     let watch = if crate::browsing::is_own(c, id) {
-        crate::browsing::go_to_tab_button(id, "Watch", "outline")
+        crate::browsing::go_to_tab_button(c, id, "Watch", "outline")
     } else {
-        wings_plugin::ui::button("Watch", "outline", false, move || pane::show(pane)).prop("size", "sm").prop("label", "Watch").prop("title", "Dock Claude's tab beside the chat")
+        wings_plugin::ui::button("Watch", "outline", false, move || pane::show(pane)).prop("size", "sm").prop("label", "Watch").prop("title", format!("Dock {agent}'s tab beside the chat"))
     };
     let line = row().prop("gap", "s").prop("align", "center").key(format!("live-browser-line-{id}")).child(words).child(watch);
     let inside = stack().prop("gap", "s").child(head).child(view::inset(stack().prop("gap", "s").prop("grow", true).child(line)).key(format!("live-rows-browser-{id}")));

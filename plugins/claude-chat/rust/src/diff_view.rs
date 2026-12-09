@@ -379,6 +379,7 @@ mod tests {
             preview: Peek::Loading,
             asked: 0,
             answer: None,
+            helper: None,
         };
         assert!(ask_diff(&ask).is_none());
         ask.preview = Peek::Ready(preview.clone());

@@ -6,8 +6,10 @@
 //! Nothing here moves on a timer: a working helper's mark is a `Spinner` and its time a text with `since`, which the app
 //! draws in its layers (`.claude/rules/moving-parts.md`). A finished helper's time is how long it took, fixed.
 //!
-//! "Needs you" is a helper whose call auto mode blocked and you haven't allowed or dismissed (`Blocked::helper`). A permission
-//! card Claude Code asks of you for a helper's call isn't linked to the helper: the card keeps no id of the call's owner.
+//! "Needs you" is a helper whose call auto mode blocked and you haven't allowed or dismissed (`Blocked::helper`), or that Claude
+//! Code asks you to allow (`Ask::helper`, from the request's `agent_id` or the call it names). Its row has the card under it
+//! with the buttons the Live stack's blocked card and the conversation's permission card have, and the group shows also while
+//! the strip is folded: the card is nowhere else.
 
 use std::cell::Cell;
 
@@ -68,12 +70,23 @@ pub struct Line {
     pub since: Option<u64>,
     /// Once it ended: how long it took (ms).
     pub took: Option<u64>,
+    /// For a helper that needs you: what it waits for.
+    pub need: Option<Need>,
+}
+
+/// What a helper that needs you waits for, by where its card's state is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Need {
+    /// The block at this place in `Session::blocked`.
+    Block(usize),
+    /// The permission request with this id.
+    Ask(String),
 }
 
 /// The helpers the strip lists: those the turn under way started, and any that still run from before it.
 pub fn lines(c: &Chat) -> Vec<Line> {
     let turn = c.session.turn_helper_ids();
-    let lines: Vec<Line> = c.session.helper_calls().filter(|tool| view::subagent_runs(tool, c) || turn.contains(&tool.id.as_str())).map(|tool| line_of(tool, c)).collect();
+    let lines: Vec<Line> = c.session.helper_calls().filter(|tool| view::subagent_runs(tool, c) || turn.contains(&tool.id.as_str()) || need_of(tool, c).is_some()).map(|tool| line_of(tool, c)).collect();
     // The header's pill counts every helper of the session: opened by it with none in this turn, the strip lists the newest.
     if lines.is_empty() && OPEN.get() {
         return c.session.helper_calls().rev().take(HELPERS_LISTED).map(|tool| line_of(tool, c)).collect::<Vec<_>>().into_iter().rev().collect();
@@ -88,7 +101,7 @@ fn line_of(tool: &Tool, c: &Chat) -> Line {
     let ended = task.and_then(|task| task.ended.as_deref());
     let interrupted = task.is_none() && c.session.was_interrupted(tool);
     let failed = interrupted || task.map_or(matches!(tool.output, Some((_, true))), |_| matches!(ended, Some("failed" | "killed" | "stopped")));
-    let blocked = c.session.blocked.iter().find(|blocked| blocked.helper.as_deref() == Some(tool.id.as_str()) && blocked.allowed.is_none() && !blocked.dismissed && blocked.at > 0);
+    let need = need_of(tool, c);
     let title = if tool.summary.is_empty() { "Subagent".to_owned() } else { tool.summary.clone() };
     let began = task.filter(|task| task.started > 0).map(|task| task.started).or(sub.map(|sub| sub.started));
     let took = match (task.filter(|task| task.ended.is_some() && task.started > 0), sub) {
@@ -97,13 +110,25 @@ fn line_of(tool: &Tool, c: &Chat) -> Line {
         (None, None) => None,
     }
     .filter(|ms| *ms >= 1000);
-    let (phase, doing, since) = match (blocked, running, failed) {
-        (Some(blocked), _, _) => (Phase::Needs, asks(&blocked.summary), Some(blocked.at)),
+    let (phase, doing, since) = match (&need, running, failed) {
+        (Some((_, said, at)), _, _) => (Phase::Needs, asks(said), Some(*at)),
         (None, true, _) => (Phase::Working, working(tool, c), began),
         (None, false, true) => (Phase::Failed, found(tool, "Failed", interrupted, ended), None),
         (None, false, false) => (Phase::Done, found(tool, "Done", false, ended), None),
     };
-    Line { id: tool.id.clone(), title, phase, doing, since, took: if matches!(phase, Phase::Done | Phase::Failed) { took } else { None } }
+    Line { id: tool.id.clone(), title, phase, doing, since, took: if matches!(phase, Phase::Done | Phase::Failed) { took } else { None }, need: need.map(|(need, ..)| need) }
+}
+
+/// What the helper that the call `tool` started waits for you to do, its words ("Bash pnpm test") and when that began (ms): a call
+/// auto mode blocked, else a permission request. A request Claude Code has withdrawn is no longer open, so it isn't one.
+fn need_of(tool: &Tool, c: &Chat) -> Option<(Need, String, u64)> {
+    if let Some((at, blocked)) = crate::blocked::waiting_on(&c.session, &tool.id) {
+        return Some((Need::Block(at), blocked.summary.clone(), blocked.at));
+    }
+    c.session.items.iter().find_map(|item| match item {
+        Item::Ask(ask) if ask.helper.as_deref() == Some(tool.id.as_str()) && ask.answer.is_none() && c.session.conversation.requests.iter().any(|open| open.id == ask.request) => Some((Need::Ask(ask.request.clone()), format!("{} {}", ask.tool, ask.summary).trim().to_owned(), ask.asked)),
+        _ => None,
+    })
 }
 
 /// What a blocked call asks to do, from its summary ("Bash pnpm test"): "Asks to run pnpm test".
@@ -197,16 +222,38 @@ pub fn strip(c: &Chat) -> Option<Node> {
     let stop = c.session.waiting_on_subagents().map(|_| button("Stop", "outline", false, chat::stop).prop("size", "sm").key("helpers-stop"));
     let header = row().prop("gap", "s").prop("align", "center").child(head).maybe(stop);
     let mut inside = stack().prop("gap", "s").child(header);
+    // What needs you shows folded too: its buttons are nowhere else.
+    inside = inside.maybe(needs_group(&lines, c));
     if open {
-        inside = inside.child(groups(&lines, c));
+        inside = inside.maybe(groups(&lines, c));
     }
     Some(card().prop("variant", "plain").key("helpers").child(inside))
 }
 
-/// The open list: a group for each phase that has helpers, a small muted label over its rows.
-fn groups(lines: &[Line], c: &Chat) -> Node {
+/// The group of helpers that need you: each row has the card with the buttons under it. None when no helper does.
+fn needs_group(lines: &[Line], c: &Chat) -> Option<Node> {
+    let mine: Vec<&Line> = lines.iter().filter(|line| line.phase == Phase::Needs).collect();
+    if mine.is_empty() {
+        return None;
+    }
+    let mut body = vec![view::inset(muted(format!("Needs you · {}", mine.len())).prop("size", "small")).key("helpers-group-Needs you")];
+    for line in mine {
+        let card = line.need.as_ref().and_then(|need| match need {
+            Need::Block(at) => c.session.blocked.get(*at).map(|blocked| crate::blocked::card_of(*at, blocked, "helper-blocked")),
+            Need::Ask(request) => c.session.items.iter().find_map(|item| match item {
+                Item::Ask(ask) if ask.request == *request => view::ask_node(ask, c),
+                _ => None,
+            }),
+        });
+        body.push(stack().prop("gap", "xs").child(row_of(line, c)).maybe(card.map(|card| view::inset(stack().prop("grow", true).child(card)))).key(format!("helper-needs-{}", line.id)));
+    }
+    Some(stack().prop("gap", "xs").children(body).key("helpers-needs"))
+}
+
+/// The open list: a group for each phase that has helpers, a small muted label over its rows. None when it has no rows.
+fn groups(lines: &[Line], c: &Chat) -> Option<Node> {
     let mut body: Vec<Node> = Vec::new();
-    for (label, phases) in [("Needs you", &[Phase::Needs][..]), ("Working", &[Phase::Working]), ("Finished", &[Phase::Done, Phase::Failed])] {
+    for (label, phases) in [("Working", &[Phase::Working][..]), ("Finished", &[Phase::Done, Phase::Failed])] {
         let mut mine: Vec<&Line> = lines.iter().filter(|line| phases.contains(&line.phase)).collect();
         if mine.is_empty() {
             continue;
@@ -218,7 +265,7 @@ fn groups(lines: &[Line], c: &Chat) -> Node {
         body.push(view::inset(muted(format!("{label} · {}", mine.len())).prop("size", "small")).key(format!("helpers-group-{label}")));
         body.extend(mine.into_iter().map(|line| row_of(line, c)));
     }
-    scroll_within(LIST_HEIGHT, [stack().prop("gap", "xs").children(body)]).key("helpers-list")
+    (!body.is_empty()).then(|| scroll_within(LIST_HEIGHT, [stack().prop("gap", "xs").children(body)]).key("helpers-list"))
 }
 
 fn row_of(line: &Line, c: &Chat) -> Node {
@@ -372,5 +419,84 @@ mod tests {
         assert!(folded.contains("1 working · 1 finished") && !folded.contains("Find it"), "{folded}");
         assert!(open.contains("Working · 1") && open.contains("Finished · 1") && !open.contains("Needs you"), "{open}");
         assert!(open.contains("Spinner") && open.contains("since"), "{open}");
+    }
+
+    fn strip_text(session: Session, open: bool) -> String {
+        chat::with(|c| {
+            c.session = session;
+            OPEN.set(open);
+            let said = wings_plugin::ui::tree_json(strip(c).unwrap()).to_string();
+            OPEN.set(false);
+            said
+        })
+    }
+
+    /// The block was in the Live stack and the strip both: now only in the strip, whose row has the Live card's buttons, also while
+    /// the strip is folded.
+    #[test]
+    fn a_helpers_block_is_only_in_the_strip_with_the_buttons_of_the_live_card_and_live_has_nothing_left() {
+        let mut session = Session::default();
+        session.now = 9_000;
+        hear(&mut session, json!({ "type": "user", "message": { "role": "user", "content": "Run the tests" } }));
+        call(&mut session, "h1", "Run the plugin tests");
+        bash_in(&mut session, "h1", "b1", "git status --short", AUTO, true);
+        let folded = strip_text(session, false);
+        assert!(folded.contains("Needs you · 1") && folded.contains("Asks to run git status --short"), "{folded}");
+        for label in ["Allow and retry", "Always allow", "Dismiss"] {
+            assert!(folded.contains(label), "{label}: {folded}");
+        }
+        chat::with(|c| {
+            assert!(!crate::blocked::any(c) && crate::blocked::waiting(c) == 0 && crate::blocked::live_rows(c).is_empty());
+            assert!(!crate::live_stack::things(c).contains(&crate::pane::Pane::Blocked), "Live has nothing left to show");
+            assert!(crate::live_stack::body(c).is_empty());
+            // Allowed or dismissed, it is no longer in the strip's Needs you.
+            c.session.blocked[0].dismissed = true;
+            assert!(lines(c).iter().all(|line| line.phase == Phase::Working));
+        });
+    }
+
+    /// A block of this chat's own stays in Live.
+    #[test]
+    fn a_block_that_is_not_a_helpers_stays_in_live() {
+        let mut session = Session::default();
+        session.now = 9_000;
+        let push = crate::session::Tool { id: "t1".into(), name: "Bash".into(), summary: "git push".into(), output: None, detail: crate::session::Detail::Command("git push".into()), input: Default::default(), images: Vec::new() };
+        crate::blocked::keep(&mut session, crate::blocked::of("Auto mode blocked Bash: push", &push, 9_000));
+        chat::with(|c| {
+            c.session = session;
+            assert!(crate::blocked::any(c) && crate::live_stack::things(c).contains(&crate::pane::Pane::Blocked));
+        });
+    }
+
+    /// Claude Code's permission request carries the call it is about (`tool_use_id`) and, for a subagent's, `agent_id`: that
+    /// ties the card to the helper, which then needs you, with the card's buttons in its row and no card at the conversation's foot.
+    #[test]
+    fn a_permission_card_a_helper_triggers_is_that_helpers_needs_you_row() {
+        let mut session = Session::default();
+        session.now = 9_000;
+        hear(&mut session, json!({ "type": "user", "message": { "role": "user", "content": "Run the tests" } }));
+        call(&mut session, "h1", "Run the plugin tests");
+        call(&mut session, "h2", "Check the cart");
+        hear(&mut session, json!({ "type": "system", "subtype": "task_started", "task_id": "a1b2c3d4e5f60718a", "tool_use_id": "h1", "description": "x", "task_type": "local_agent" }));
+        within(&mut session, "h1", json!({ "content": [{ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "make check" } }] }));
+        within(&mut session, "h2", json!({ "content": [{ "type": "tool_use", "id": "b2", "name": "Bash", "input": { "command": "make cart" } }] }));
+        // By the call alone, and by the subagent's id.
+        hear(&mut session, json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "b2", "input": { "command": "make cart" } } }));
+        hear(&mut session, json!({ "type": "control_request", "request_id": "r2", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "other", "agent_id": "a1b2c3d4e5f60718a", "input": { "command": "make check" } } }));
+        // One of the chat's own.
+        hear(&mut session, json!({ "type": "control_request", "request_id": "r3", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "own", "input": { "command": "make own" } } }));
+        let owners: Vec<_> = session.items.iter().filter_map(|item| if let Item::Ask(ask) = item { Some((ask.request.as_str(), ask.helper.as_deref())) } else { None }).collect();
+        assert_eq!(owners, [("r1", Some("h2")), ("r2", Some("h1")), ("r3", None)]);
+        let (lines, page, strip) = chat::with(|c| {
+            c.session = session;
+            OPEN.set(false);
+            (lines(c), wings_plugin::ui::tree_json(crate::view::chat_page(c)).to_string(), wings_plugin::ui::tree_json(strip(c).unwrap()).to_string())
+        });
+        let seen: Vec<_> = lines.iter().map(|line| (line.title.as_str(), line.phase, line.doing.as_str())).collect();
+        assert_eq!(seen, [("Run the plugin tests", Phase::Needs, "Asks to run make check"), ("Check the cart", Phase::Needs, "Asks to run make cart")]);
+        assert!(strip.contains("Needs you · 2") && strip.contains("Don't allow") && strip.contains("make cart") && !strip.contains("make own"), "{strip}");
+        // The conversation keeps only its own card.
+        assert_eq!(page.matches("Don't allow").count(), 3, "the chat's own card, and the strip's two");
+        assert_eq!(page.matches("make own").count(), 1, "only the chat's own card shows it");
     }
 }

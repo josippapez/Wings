@@ -56,6 +56,8 @@ pub struct LiveTask {
 pub struct Permission {
     pub request: String,
     pub call: Option<String>,
+    /// The subagent the call is in, when it is in one: Claude Code's `agent_id` on the request.
+    pub agent: Option<String>,
     pub tool: String,
     pub input: Value,
     /// Rules that would let it go on without asking again; none when one would be broader than the ask itself.

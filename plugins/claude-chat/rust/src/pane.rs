@@ -1,4 +1,4 @@
-//! The pane docked beside the conversation: Changes, Tasks, Helpers, and the Session sections that used to sit in the side
+//! The pane docked beside the conversation: Changes, Tasks, and the Session sections that used to sit in the side
 //! panel's card. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
 //! the message box are never under one: where the page has no room for both the pane takes the page's place, and its close
 //! button brings the conversation back (`view::chat_page`).
@@ -47,8 +47,6 @@ pub enum Pane {
     Changes,
     /// Claude's checklist.
     Tasks,
-    /// The subagents Claude started, a row each: those that run first, then the newest.
-    Helpers,
     /// The calls auto mode blocked lately, each with the button that allows it and retries.
     Blocked,
     /// The rest of what the side panel's card held: pull requests, background tasks, folders, mentions, the panes plugins
@@ -82,9 +80,8 @@ const FILES_OPEN_FIRST: usize = 2;
 /// The most diff lines the pane draws over all its files, so a huge change stays inside the page's node budget; the rest is
 /// in the diff viewer.
 const LINES_DRAWN: usize = 600;
-/// The most checklist lines the Tasks pane draws, and helpers the Helpers pane lists.
+/// The most checklist lines the Tasks pane draws.
 const TODOS_LISTED: usize = 60;
-const HELPERS_LISTED: usize = 40;
 
 /// A page with a plus (the board's changes icon), `list-checks`' check in a circle, `maximize-2` and `undo-2`.
 pub(crate) const DIFF: [&str; 4] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z", "M14 2v4a2 2 0 0 0 2 2h4", "M9 14h6", "M12 11v6"];
@@ -109,7 +106,6 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
         Pane::Live => crate::live_stack::count(c) > 0,
         Pane::Changes => chat::changes(c).is_some(),
         Pane::Tasks => !c.session.conversation.tasks.is_empty(),
-        Pane::Helpers => !helpers(c).is_empty(),
         Pane::Blocked => crate::blocked::any(c),
         Pane::Session => !view::session_sections(c).is_empty(),
         Pane::Tab(id) => c.opened.iter().any(|tab| tab.id == id),
@@ -334,9 +330,10 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         };
         let dot = if running > 0 { Node::new("Dot").prop("state", "working") } else { Node::new("Dot").prop("tone", "success") };
         let face = vec![dot, text(said).prop("size", "small").prop("weight", "medium")];
+        let agent = crate::link::agent_name(c.provider.as_deref());
         let title = match running {
-            0 => format!("{} Claude started", plural(listed.len(), "helper")),
-            running => format!("{} Claude started, {running} running", plural(listed.len(), "helper")),
+            0 => format!("{} {agent} started", plural(listed.len(), "helper")),
+            running => format!("{} {agent} started, {running} running", plural(listed.len(), "helper")),
         };
         // It folds and unfolds the strip over the message box, not a pane.
         let lit = crate::helpers_strip::is_open();
@@ -362,6 +359,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     // Claude's browser: a dot works while Claude does. One tab is a button, which goes to it once it is in a tab of its own
     // (an external-link mark says so); more are a menu listing each with where it is.
     let browsers: Vec<&crate::browsing::Opened> = crate::browsing::tabs(c).collect();
+    let agent = crate::link::agent_name(c.provider.as_deref());
     if let [first, ..] = browsers[..] {
         let mut face = vec![icon(24, 2.0, &crate::browsing::GLOBE).prop("size", 14)];
         if !tight {
@@ -379,20 +377,20 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         let lit = browsers.iter().any(|tab| c.pane == Some(Pane::Tab(tab.id)));
         let face = row().prop("gap", "s").prop("align", "center").children(face);
         let button = if browsers.len() > 1 {
-            let trigger = button("", if lit { "secondary" } else { "ghost" }, false, || {}).prop("size", "sm").prop("label", "Browser").prop("title", format!("Claude's {} browser tabs", browsers.len())).child(face);
+            let trigger = button("", if lit { "secondary" } else { "ghost" }, false, || {}).prop("size", "sm").prop("label", "Browser").prop("title", format!("{agent}'s {} browser tabs", browsers.len())).child(face);
             let items = browsers.iter().map(|tab| {
                 let (id, own) = (tab.id, tab.own);
-                let title = if tab.title.is_empty() { "Claude's tab" } else { tab.title.as_str() };
+                let title = if tab.title.is_empty() { format!("{agent}'s tab") } else { tab.title.clone() };
                 let words = format!("{title} · {}", crate::browsing::place_of(tab));
                 button(words.as_str(), "ghost", false, move || if own { crate::browsing::go_to_tab(id) } else { show(Pane::Tab(id)) }).prop("label", words)
             });
             wings_plugin::ui::menu(trigger, items, true)
         } else if first.own {
             let id = first.id;
-            button("", if lit { "secondary" } else { "ghost" }, false, move || crate::browsing::go_to_tab(id)).prop("size", "sm").prop("label", "Browser").prop("title", "Go to Claude's browser, in a tab of its own").child(face)
+            button("", if lit { "secondary" } else { "ghost" }, false, move || crate::browsing::go_to_tab(id)).prop("size", "sm").prop("label", "Browser").prop("title", format!("Go to {agent}'s browser, in a tab of its own")).child(face)
         } else {
             let pane = Pane::Tab(first.id);
-            let title = format!("{} the browser pane. Claude's browser, live beside the chat", if lit { "Close" } else { "Open" });
+            let title = format!("{} the browser pane. {agent}'s browser, live beside the chat", if lit { "Close" } else { "Open" });
             button("", if lit { "secondary" } else { "ghost" }, false, move || toggle(pane)).prop("size", "sm").prop("label", "Browser").prop("title", title).child(face)
         };
         buttons.push(button.key("pane-browser"));
@@ -418,7 +416,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
         Pane::Live => ("Live".to_owned(), crate::live_stack::subtitle(c), crate::live_stack::body(c), None),
         Pane::Changes => changes_body(c),
         Pane::Tasks => tasks_body(c),
-        Pane::Helpers => helpers_body(c),
         Pane::Blocked => ("Blocked".to_owned(), "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
         Pane::Session => session_body(c),
         Pane::Tab(id) => tab_body(c, id),
@@ -530,7 +527,7 @@ fn changes_body(c: &Chat) -> Parts {
             let hunks = chat::file_patch(c, &file.path).map(|patch| diff_preview::parse_patch(&patch)).unwrap_or_default();
             let total: usize = hunks.iter().map(Vec::len).sum();
             if hunks.is_empty() {
-                section = section.child(muted("Claude's later edits put this file back as it was, so nothing is left to show.").prop("size", "small"));
+                section = section.child(muted(format!("{}'s later edits put this file back as it was, so nothing is left to show.", crate::link::agent_name(c.provider.as_deref()))).prop("size", "small"));
             } else if left == 0 {
                 section = section.child(muted(format!("{}, open in the diff viewer", plural(total, "line"))).prop("size", "small"));
             } else {
@@ -569,33 +566,6 @@ fn tasks_body(c: &Chat) -> Parts {
     ("Tasks".to_owned(), format!("{done} of {} done", todos.len()), vec![list], None)
 }
 
-/// The helpers in the order the pane lists them: those that run, then those that are done, each newest first.
-pub(crate) fn helpers_in_order(c: &Chat) -> Vec<&Tool> {
-    let mut listed = helpers(c);
-    listed.reverse();
-    // Stable, so each group keeps the newest first.
-    listed.sort_by_key(|tool| !view::subagent_runs(tool, c));
-    listed
-}
-
-/// Each helper is a row: how it stands, its name, its kind, model, calls and time, and a click opens its own chat. A row
-/// each, so a long session's helpers fit: a card each, with its result and a button, took the whole pane for four.
-fn helpers_body(c: &Chat) -> Parts {
-    let listed = helpers_in_order(c);
-    let running = listed.iter().filter(|tool| view::subagent_runs(tool, c)).count();
-    let done = listed.len() - running;
-    let subtitle = match (running, done) {
-        (0, done) => format!("{done} done"),
-        (running, 0) => format!("{running} running"),
-        (running, done) => format!("{running} running · {done} done"),
-    };
-    let hidden = listed.len().saturating_sub(HELPERS_LISTED);
-    let earlier = (hidden > 0).then(|| muted(format!("{} earlier, not listed", plural(hidden, "helper"))).prop("size", "small").key("earlier"));
-    let rows = listed.iter().take(HELPERS_LISTED).map(|tool| view::subagent_row(tool, c));
-    let list = stack().prop("gap", "xs").children(rows).maybe(earlier).key("pane-helpers");
-    ("Helpers".to_owned(), subtitle, vec![list], None)
-}
-
 /// Claude's browser: the tab, drawn live in all the room the pane leaves.
 /// Claude's tab, drawn live; or, while it is in a tab of its own, what points at it there.
 fn tab_body(c: &Chat, id: u32) -> Parts {
@@ -603,7 +573,7 @@ fn tab_body(c: &Chat, id: u32) -> Parts {
         return ("Browser".to_owned(), "In its own tab".to_owned(), vec![crate::browsing::pointer(c, id)], None);
     }
     let Some(opened) = c.opened.iter().find(|tab| tab.id == id).filter(|tab| !tab.is_browser()) else {
-        return ("Browser".to_owned(), "Claude's tab".to_owned(), vec![tab_view(&id.to_string()).prop("fill", true)], None);
+        return ("Browser".to_owned(), format!("{}'s tab", crate::link::agent_name(c.provider.as_deref())), vec![tab_view(&id.to_string()).prop("fill", true)], None);
     };
     let title = if opened.title.is_empty() { opened.kind.clone() } else { opened.title.clone() };
     (title, opened.kind.clone(), vec![tab_view(&id.to_string()).prop("fill", true)], None)

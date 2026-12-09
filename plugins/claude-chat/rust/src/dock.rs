@@ -207,12 +207,12 @@ fn close(item: Pane) {
 /// A dock item's one close button: it closes the item for good.
 pub(crate) fn close_button(c: &Chat, item: Pane, key: &str) -> Node {
     let tip = match item {
-        Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) => "Close Claude's browser tab",
-        Pane::Tab(_) => "Close the tab",
-        Pane::Review => "Close the code review",
-        _ => "Close the terminal: ends what runs in it",
+        Pane::Tab(id) if c.opened.iter().any(|tab| tab.id == id && tab.is_browser()) => format!("Close {}'s browser tab", crate::link::agent_name(c.provider.as_deref())),
+        Pane::Tab(_) => "Close the tab".to_owned(),
+        Pane::Review => "Close the code review".to_owned(),
+        _ => "Close the terminal: ends what runs in it".to_owned(),
     };
-    icon_button("Close", &icons::CLOSE, move || close(item)).tooltip(tip).key(key)
+    icon_button("Close", &icons::CLOSE, move || close(item)).tooltip(&tip).key(key)
 }
 
 /// The header's dock button: shows the dock on the terminal it last showed, or hides it.
@@ -261,13 +261,14 @@ pub fn body(c: &Chat, tab: u32) -> (String, String, Vec<Node>, Option<Node>) {
     let Some(lent) = c.lent.iter().find(|lent| lent.tab == tab) else {
         return ("Terminal".to_owned(), String::new(), Vec::new(), None);
     };
+    let agent = crate::link::agent_name(c.provider.as_deref());
     let said = match (lent.running, lent.agent) {
-        (true, true) => "Running · Claude's terminal",
-        (false, true) => "Claude's terminal",
-        (true, false) => "Running · your terminal",
-        (false, false) => "Your terminal",
+        (true, true) => format!("Running · {agent}'s terminal"),
+        (false, true) => format!("{agent}'s terminal"),
+        (true, false) => "Running · your terminal".to_owned(),
+        (false, false) => "Your terminal".to_owned(),
     };
-    (lent.name().to_owned(), said.to_owned(), vec![terminal(lent)], None)
+    (lent.name().to_owned(), said, vec![terminal(lent)], None)
 }
 
 /// The terminal itself, filling what it is in: in the pane, or full screen in the conversation's place. Wings draws a lent

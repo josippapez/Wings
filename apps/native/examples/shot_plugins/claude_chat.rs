@@ -1394,7 +1394,7 @@ esac"##,
     ];
     let refused = opened(refused_lines);
     // The Helpers strip over the message box: one helper waits on a blocked command, two work, one is done and one failed.
-    let helpers_lines = opened(vec![
+    let helpers_base = vec![
         init.clone(),
         user("Why does the checkout test fail on CI?"),
         turn_start.clone(),
@@ -1410,7 +1410,15 @@ esac"##,
         output("hs4", "Found 4 tests in 2 files\n\nsrc/discount.test.ts has three.", false),
         tool("hs5", "Agent", json!({ "description": "Audit the discount code", "subagent_type": "general-purpose", "prompt": "Audit." })),
         output("hs5", "Could not read the folder: permission denied", true),
-    ]);
+    ];
+    let helpers_lines = opened(helpers_base.clone());
+    // The same, with a permission card for a call inside a helper: it is that helper's Needs you, with the card's buttons.
+    let helpers_ask = opened({
+        let mut lines = helpers_base;
+        lines.push(within("hs3", haiku(json!([{ "type": "tool_use", "id": "hc6", "name": "Bash", "input": { "command": "make deploy-preview", "description": "Deploy the preview" } }]))));
+        lines.push(json!({ "type": "control_request", "request_id": "hq1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "hc6", "input": { "command": "make deploy-preview", "description": "Deploy the preview" } } }));
+        lines
+    });
     // Two replies of a session read back, with the times its transcript has.
     let timed = opened(vec![
         init.clone(),
@@ -1697,6 +1705,7 @@ esac"##,
         // The helpers strip over the message box, folded, and open by the header's helpers pill: Needs you, Working and Finished.
         ("helpers-strip", helpers_lines.clone(), None, None, "2 working"),
         ("helpers-strip-open", helpers_lines, None, Some("press:Helpers"), "Needs you"),
+        ("helpers-ask", helpers_ask, None, None, "make deploy-preview"),
         // The Changes pane counts and shows only what Claude changed in this session's folder, not the note it wrote elsewhere.
         ("session-changes", edited_elsewhere, None, Some("press:Changes"), "changed"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),

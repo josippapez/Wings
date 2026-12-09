@@ -107,7 +107,7 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
     assert!(bubble.contains("\"mono\":true") && bubble.contains("\"Code\"") && bubble.contains("ls -la"), "{bubble}");
     let input = serde_json::json!({ "questions": [{ "question": "Use `dayjs`?", "options": [{ "label": "`dayjs`", "description": "Smaller than `moment`" }] }] });
     let session = asked("AskUserQuestion", input, serde_json::json!({}));
-    let card = wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], &Draft::default())).to_string();
+    let card = wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], &Draft::default(), "Claude")).to_string();
     assert_eq!(card.matches("\"mono\":true").count(), 3, "{card}");
 }
 
@@ -115,7 +115,7 @@ fn code_in_your_message_and_in_a_question_is_drawn_as_code() {
 fn a_question_shows_the_preview_of_the_option_clicked_and_a_notes_field() {
     let input = serde_json::json!({ "questions": [{ "question": "Which layout?", "options": [{ "label": "Sidebar", "preview": "SIDEPREVIEW" }, { "label": "Top", "preview": "TOPPREVIEW" }] }] });
     let session = asked("AskUserQuestion", input, serde_json::json!({}));
-    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft)).to_string();
+    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft, "Claude")).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
     assert!(first.contains("SIDEPREVIEW") && !first.contains("TOPPREVIEW") && first.contains("Notes"), "{first}");
@@ -131,7 +131,7 @@ fn several_questions_are_asked_one_at_a_time() {
         { "question": "Which formats?", "multiSelect": true, "options": [{ "label": "ISO" }] },
     ] });
     let session = asked("AskUserQuestion", input, serde_json::json!({}));
-    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft)).to_string();
+    let shown = |draft: &Draft| wings_plugin::ui::tree_json(questions_node(&session.conversation.requests[0], draft, "Claude")).to_string();
     let mut draft = Draft::default();
     let first = shown(&draft);
     assert!(first.contains("1 of 2") && first.contains("Which library?") && !first.contains("Which formats?") && first.contains("Next"));
@@ -141,7 +141,7 @@ fn several_questions_are_asked_one_at_a_time() {
     let second = shown(&draft);
     assert!(second.contains("2 of 2") && second.contains("Which formats?") && !second.contains("Which library?") && second.contains("Back") && second.contains("Submit"));
     let one = asked("AskUserQuestion", serde_json::json!({ "questions": [{ "question": "Which library?", "options": [{ "label": "dayjs" }] }] }), serde_json::json!({}));
-    let alone = wings_plugin::ui::tree_json(questions_node(&one.conversation.requests[0], &Draft::default())).to_string();
+    let alone = wings_plugin::ui::tree_json(questions_node(&one.conversation.requests[0], &Draft::default(), "Claude")).to_string();
     assert!(alone.contains("Claude has a question") && !alone.contains("Next"));
 }
 
@@ -176,7 +176,9 @@ fn a_fold_of_calls_still_running_says_running_not_ran() {
     let session = Session::default();
     assert_eq!(describe(&[&done], &session), "Ran 1 command");
     assert_eq!(describe(&[&pending], &session), "Running 1 command");
-    assert_eq!(describe(&[&done, &pending], &session), "Ran 1 command · 1 running");
+    // The total first, then how many of them run: "Ran 1 command · 1 running" read as two counts that disagree.
+    assert_eq!(describe(&[&done, &pending], &session), "2 commands · 1 running");
+    assert_eq!(describe(&[&pending, &pending], &session), "Running 2 commands");
 }
 
 #[test]
@@ -224,8 +226,8 @@ fn a_huge_queued_message_has_a_short_tooltip_and_a_short_one_keeps_its_own() {
 
 #[test]
 fn the_queue_card_says_it_for_one_message_and_them_for_several() {
-    assert_eq!(queued_note(1), "Claude reads it after its current step");
-    assert_eq!(queued_note(2), "Claude reads them after its current step");
+    assert_eq!(queued_note(1, "Claude"), "Claude reads it after its current step");
+    assert_eq!(queued_note(2, "Claude"), "Claude reads them after its current step");
 }
 
 #[test]
@@ -3187,4 +3189,73 @@ fn an_open_group_of_steps_stays_open_when_a_row_goes_in_before_it() {
         assert!(c.open_steps.contains(&c.step_key(2)) && !c.open_steps.contains(&c.step_key(1)));
         c.open_steps.clear();
     });
+}
+
+/// "Waiting on 2 subagents · 14s" in the conversation said what the Helpers strip says: the strip is where it is now.
+#[test]
+fn the_conversation_has_no_waiting_on_subagents_line() {
+    chat::with(|c| {
+        c.session = Session::default();
+        c.session.hear(&serde_json::json!({ "type": "user", "message": { "role": "user", "content": "Look" } }));
+        for id in ["h1", "h2"] {
+            c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_use", "id": id, "name": "Agent", "input": { "description": "scan", "prompt": "go" } }] } }));
+        }
+        c.session.working = true;
+        assert_eq!(c.session.waiting_on_subagents(), Some(2), "the turn waits on nothing else");
+        let page = page_text(c);
+        assert!(!page.contains("Waiting on"), "the strip says it");
+        assert!(page.contains("2 working"), "the strip is there");
+    });
+}
+
+/// "Ran 2 subagents · 3 running · 1 failed" read as counts that disagree: the total first, then how many run.
+#[test]
+fn a_group_says_its_total_first_then_how_many_run_and_fail() {
+    let agent = |id: &str, done: Option<(&str, bool)>| {
+        let mut tool = call(id, "Agent", Detail::Plain, "");
+        tool.output = done.map(|(output, failed)| (output.to_owned(), failed));
+        tool
+    };
+    let tools = [agent("a1", None), agent("a2", None), agent("a3", None), agent("a4", Some(("ok", false))), agent("a5", Some(("no", true)))];
+    let refs: Vec<&Tool> = tools.iter().collect();
+    let session = Session::default();
+    assert_eq!(describe(&refs, &session), "5 subagents · 3 running");
+    assert_eq!(describe(&refs[3..], &session), "Ran 2 subagents");
+    assert_eq!(describe(&refs[..3], &session), "Running 3 subagents");
+    let parts: Vec<RunPart> = refs.iter().map(|tool| RunPart::Call(tool)).collect();
+    let line = chat::with(|c| wings_plugin::ui::tree_json(run(0, &parts, c)).to_string());
+    assert!(line.contains("5 subagents · 3 running · 1 failed"), "{line}");
+}
+
+/// A chat on another provider speaks of it by name on the question card, the queue and the browser strings.
+#[test]
+fn a_chat_on_another_provider_names_it_where_the_words_said_claude() {
+    let input = serde_json::json!({ "questions": [{ "question": "Which?", "options": [{ "label": "A" }] }, { "question": "And?", "options": [{ "label": "B" }] }] });
+    let session = asked("AskUserQuestion", input, serde_json::json!({}));
+    let shown = chat::with(|c| {
+        c.session = session;
+        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_use", "id": "h1", "name": "Agent", "input": { "description": "scan", "prompt": "go" } }] } }));
+        let mut shown = Vec::new();
+        for provider in [None, Some("test-agent/agent".to_owned())] {
+            c.provider = provider;
+            c.session.queued.clear();
+            c.session.queue("and lint", Vec::new(), 1, 1);
+            let Some(crate::session::Item::Ask(ask)) = c.session.items.iter().find(|item| matches!(item, crate::session::Item::Ask(_))) else { panic!() };
+            let card = wings_plugin::ui::tree_json(ask_node(ask, c).unwrap()).to_string();
+            let queue = wings_plugin::ui::tree_json(queued(c).unwrap()).to_string();
+            let helpers = wings_plugin::ui::tree_json(crate::pane::strip(c, false).unwrap_or_else(|| Node::new("Row"))).to_string();
+            shown.push(format!("{card}{queue}{helpers}"));
+        }
+        c.provider = None;
+        c.session.queued.clear();
+        shown
+    });
+    let (claude, other) = (&shown[0], &shown[1]);
+    for said in ["Claude has 2 questions", "Notes for Claude (optional)", "Claude reads it after its current step", "Claude puts what it runs aside"] {
+        assert!(claude.contains(said), "{said}");
+    }
+    for said in ["Test-agent has 2 questions", "Notes for Test-agent (optional)", "Test-agent reads it after its current step", "Test-agent puts what it runs aside"] {
+        assert!(other.contains(said), "{said}");
+    }
+    assert!(!other.contains("Claude"), "nothing says Claude on another provider: {other}");
 }

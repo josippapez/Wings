@@ -139,10 +139,16 @@ pub fn allow_one(session: &mut Session, at: usize, now: u64) -> Option<String> {
 }
 
 /// The blocks the side panel lists at `now` (ms), with where each is kept: those you neither allowed nor dismissed, and those
-/// you allowed in the last `LISTED_FOR`.
+/// you allowed in the last `LISTED_FOR`. A helper's block isn't one of them: it is in the Helpers strip, under "Needs you"
+/// (`waiting_on`), and a second place for the same buttons would show it twice.
 pub fn listed(session: &Session, now: u64) -> Vec<(usize, &Blocked)> {
-    let open = |blocked: &Blocked| blocked.at > 0 && !blocked.dismissed && blocked.allowed.is_none_or(|at| now.saturating_sub(at) < LISTED_FOR);
+    let open = |blocked: &Blocked| blocked.helper.is_none() && blocked.at > 0 && !blocked.dismissed && blocked.allowed.is_none_or(|at| now.saturating_sub(at) < LISTED_FOR);
     session.blocked.iter().enumerate().filter(|(_, blocked)| open(blocked)).collect()
+}
+
+/// The block of the helper that the call `call` started that waits for you (not allowed or dismissed yet), with where it is kept.
+pub fn waiting_on<'a>(session: &'a Session, call: &str) -> Option<(usize, &'a Blocked)> {
+    session.blocked.iter().enumerate().find(|(_, blocked)| blocked.helper.as_deref() == Some(call) && blocked.allowed.is_none() && !blocked.dismissed && blocked.at > 0)
 }
 
 /// Keeps `blocked`, unless the same call was blocked already.
@@ -360,18 +366,23 @@ pub fn waiting(c: &Chat) -> usize {
 /// The Live stack's card for the blocks that wait: the call in a box, why auto mode blocked it, and Dismiss, Always allow
 /// (an MCP tool's only) and Allow and retry. A block already allowed or dismissed is not drawn: its card is only its header.
 pub fn live_rows(c: &Chat) -> Vec<Node> {
-    listed(&c.session, host::now() as u64).into_iter().rev().filter(|(_, blocked)| blocked.allowed.is_none()).map(|(at, blocked)| {
-        let said = blocked.summary.strip_prefix("Bash ").unwrap_or(&blocked.summary);
-        let call = crate::view::inset(text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone()));
-        let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
-        let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
-        let always = blocked.rule.as_ref().map(|rule| {
-            button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
-        });
-        let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
-        let acts = row().prop("gap", "s").prop("align", "center").child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
-        stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(rule_line(blocked)).maybe(refusal(blocked)).child(acts).key(format!("live-blocked-{at}"))
-    }).collect()
+    listed(&c.session, host::now() as u64).into_iter().rev().filter(|(_, blocked)| blocked.allowed.is_none()).map(|(at, blocked)| card_of(at, blocked, "live-blocked")).collect()
+}
+
+#[cfg(feature = "chat")]
+/// The card of block `at`, as the Live stack draws it and the Helpers strip draws a helper's: what was blocked, why, and
+/// the buttons that dismiss it, save a rule for it or allow it and retry.
+pub fn card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
+    let said = blocked.summary.strip_prefix("Bash ").unwrap_or(&blocked.summary);
+    let call = crate::view::inset(text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone()));
+    let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
+    let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
+    let always = blocked.rule.as_ref().map(|rule| {
+        button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
+    });
+    let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
+    let acts = row().prop("gap", "s").prop("align", "center").child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
+    stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(rule_line(blocked)).maybe(refusal(blocked)).child(acts).key(format!("{key}-{at}"))
 }
 
 #[cfg(feature = "chat")]
@@ -657,19 +668,23 @@ mod tests {
     }
 
     #[test]
-    fn a_subagents_classifier_block_is_listed_with_its_subagent_but_the_others_are_not() {
+    fn a_subagents_classifier_block_is_kept_with_its_helper_but_the_others_are_not_and_live_does_not_list_it() {
         let mut session = with_agent();
         session.now = 5_000;
         agent_call(&mut session, "s1", "container run x", AUTO);
         agent_call(&mut session, "s2", "ls", NO_VERDICT);
         agent_call(&mut session, "s3", "rm x", DECLINED);
-        let listed = listed(&session, 5_000);
-        assert_eq!(listed.len(), 1);
-        let (_, blocked) = listed[0];
-        assert_eq!((blocked.tool_id.as_str(), blocked.subagent.as_deref(), blocked.at), ("s1", Some("Probe Vaultwarden"), 5_000));
+        assert_eq!(session.blocked.len(), 1);
+        let blocked = &session.blocked[0];
+        assert_eq!((blocked.tool_id.as_str(), blocked.subagent.as_deref(), blocked.helper.as_deref(), blocked.at), ("s1", Some("Probe Vaultwarden"), Some("agent1"), 5_000));
         assert_eq!(blocked.approval, "Auto mode blocked this command in the subagent “Probe Vaultwarden”:\n\n```\ncontainer run x\n```\n\nI meant it and approve it: go ahead and retry it.");
-        // Still there much later, as the chat's own.
-        assert_eq!(super::listed(&session, 5_000 + 20 * LISTED_FOR).len(), 1);
+        // It waits in the Helpers strip, not in Live or the side panel, however long ago it was.
+        assert!(listed(&session, 5_000).is_empty());
+        assert_eq!(waiting_on(&session, "agent1").map(|(at, _)| at), Some(0));
+        assert_eq!(waiting_on(&session, "agent1").map(|(_, blocked)| blocked.tool_id.as_str()), Some("s1"));
+        // And one of this chat's own stays in the list.
+        keep(&mut session, of("n", &tool("Bash", "ls", Detail::Plain), 6_000));
+        assert_eq!(listed(&session, 6_000).len(), 1);
     }
 
     #[test]

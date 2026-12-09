@@ -632,7 +632,7 @@ fn option(id: &str, label: &str, effect: Effect) -> RequestOption {
 /// The request a tool call that waits for you opens: a question, a plan to approve, or a call to allow, with the answers
 /// the chat's card offers, in its order.
 fn request(asked: &Permission, now: u64) -> wire::Request {
-    let Permission { request, call, tool, input, rules, reason, caution } = asked;
+    let Permission { request, call, tool, input, rules, reason, caution, .. } = asked;
     let base = wire::Request {
         id: request.clone(),
         kind: RequestKind::Permission,

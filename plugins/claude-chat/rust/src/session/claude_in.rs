@@ -243,7 +243,8 @@ impl Session {
                 self.withdraw_refusal(&request);
                 self.withdraw_dialog(&request);
             }
-            Event::Permission(Permission { request, call, tool, input, rules, reason, caution }) => {
+            Event::Permission(Permission { request, call, agent, tool, input, rules, reason, caution }) => {
+                let helper = self.helper_of(agent.as_deref(), call.as_deref());
                 if !std::mem::replace(&mut self.asked_you, true) {
                     self.alerts.push((format!("Claude needs you: {tool}"), summary(&tool, &input)));
                 }
@@ -268,6 +269,7 @@ impl Session {
                     preview: Default::default(),
                     asked: self.now,
                     answer: None,
+                    helper,
                 }));
             }
             Event::Elicitation(asked) => {
@@ -969,6 +971,7 @@ pub(super) fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>>
             vec![Event::Permission(Permission {
                 request: text("request_id"),
                 call: request["tool_use_id"].as_str().map(str::to_owned),
+                agent: request["agent_id"].as_str().map(str::to_owned),
                 tool: request["tool_name"].as_str().unwrap_or("a tool").to_owned(),
                 input: request["input"].clone(),
                 // Claude Code says when a rule for this ask would be broader than the ask itself.

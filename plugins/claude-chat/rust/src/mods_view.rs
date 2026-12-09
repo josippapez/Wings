@@ -1390,6 +1390,7 @@ mod tests {
                 preview: Default::default(),
                 asked: 0,
                 answer: None,
+                helper: None,
             }));
             let asked: Value = serde_json::from_str(request_for(c, "question:r1", 3).unwrap().trim()).unwrap();
             assert_eq!((&asked["request"]["component"], &asked["request"]["instance_id"]), (&json!("AskUserQuestion"), &json!("r1")));

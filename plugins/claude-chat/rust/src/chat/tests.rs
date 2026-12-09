@@ -310,6 +310,7 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
             preview: Default::default(),
             asked: 0,
             answer: None,
+            helper: None,
         }));
     });
     assert_eq!(reported(), (json!("blocked"), json!("Asks to use Bash"), json!(true)));

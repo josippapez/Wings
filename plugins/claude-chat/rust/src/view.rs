@@ -139,7 +139,7 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         Some(body) => body,
         None => conversation_column(c),
     };
-    // The conversation and the message box. The pane (Changes, Tasks, Helpers, the dock's terminals and browser) docks beside
+    // The conversation and the message box. The pane (Changes, Tasks, the dock's terminals and browser) docks beside
     // them and never covers them; where the page has no room for both it takes the page's place. The usage popover floats
     // over all of it, under the header.
     let pane = if full.is_some() { None } else { crate::pane::panel(c) };
@@ -626,30 +626,24 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
         nodes.push(live.key("live"));
     } else if c.session.thinking || (c.session.working && !asking(c)) {
         // The app adds how long it has been and counts it up: "Calling wings · 16s".
-        let status = match c.session.waiting_on_subagents() {
-            Some(n) => row()
-                .prop("gap", "s")
-                .prop("align", "center")
-                .child(text(format!("Waiting on {}", plural(n, "subagent"))).prop("tone", "muted").prop("shimmer", true).prop("since", c.doing.1)),
-            None => {
-                // A mod may draw the line, or reword it.
-                let (drawn, said) = crate::mods_view::spinner(c);
-                let what = said.unwrap_or_else(|| if c.doing.0.is_empty() { "Working".to_owned() } else { c.doing.0.clone() });
-                // "Retrying in 5s" already names a time: the elapsed counter beside it would be a second timer.
-                let retrying = what.starts_with("Retrying in ");
-                let line = match drawn {
-                    Some(drawn) => drawn,
-                    // Cut short, so a long command gives way to its Run in background button rather than pushing it
-                    // past the column's edge.
-                    None if retrying => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true),
-                    None => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true).prop("since", c.doing.1),
-                };
-                // "Working · 16s" and then "· 2.1k tokens": what Claude has written this turn, thinking included.
-                let tokens = crate::spend::live_tokens(c.session.meter.tokens()).map(|said| text(format!("· {said}")).prop("tone", "muted"));
-                row().prop("gap", "s").prop("align", "center").child(line).maybe(tokens).maybe(crate::actions_view::status_button(c))
-            }
+        // The helpers are listed in the strip over the message box, which also has the Stop.
+        let status = {
+            // A mod may draw the line, or reword it.
+            let (drawn, said) = crate::mods_view::spinner(c);
+            let what = said.unwrap_or_else(|| if c.doing.0.is_empty() { "Working".to_owned() } else { c.doing.0.clone() });
+            // "Retrying in 5s" already names a time: the elapsed counter beside it would be a second timer.
+            let retrying = what.starts_with("Retrying in ");
+            let line = match drawn {
+                Some(drawn) => drawn,
+                // Cut short, so a long command gives way to its Run in background button rather than pushing it
+                // past the column's edge.
+                None if retrying => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true),
+                None => text(what).prop("tone", "muted").prop("shimmer", true).prop("truncate", true).prop("since", c.doing.1),
+            };
+            // "Working · 16s" and then "· 2.1k tokens": what Claude has written this turn, thinking included.
+            let tokens = crate::spend::live_tokens(c.session.meter.tokens()).map(|said| text(format!("· {said}")).prop("tone", "muted"));
+            row().prop("gap", "s").prop("align", "center").child(line).maybe(tokens).maybe(crate::actions_view::status_button(c))
         };
-        // The helpers are listed in the strip over the message box, which also has the Stop that sat beside the wait.
         nodes.push(status.key("working"));
     }
     match &c.state {
@@ -725,6 +719,8 @@ fn cards_ending(c: &Chat, end: usize, from: usize) -> Vec<Block> {
     c.session
         .cards(turn, end)
         .rev()
+        // A helper's card is in the Helpers strip, under "Needs you".
+        .filter(|(_, ask)| ask.helper.is_none())
         .filter_map(|(at, ask)| ask_node(ask, c).map(|node| Block { start: at, end, node: placed(c, at, at + 1, node.key(c.row_key(at))), edited: None }))
         .collect()
 }
@@ -1182,14 +1178,14 @@ fn describe(tools: &[&Tool], session: &Session) -> String {
         .filter_map(|(names, verb, noun)| {
             let n = tools.iter().filter(|tool| names.contains(&tool.name.as_str())).count();
             // The checklist shows above the message box: how often it changed says nothing.
-            // A call that has no result yet still runs: "Running 2 commands" when all do, "Ran 1 command · 1 running" when some
-            // are done, so the count never says running for one that has ended.
+            // A call that has no result yet still runs: "Running 2 commands" when all do, "2 commands · 1 running" (the total
+            // first, then how many of them run) when some are done, so the count never says ran for one that still runs.
             let running = if *verb == "Ran" { tools.iter().filter(|tool| names.contains(&tool.name.as_str()) && session.runs(tool)).count() } else { 0 };
             (n > 0).then(|| match (noun.is_empty(), running) {
                 (true, _) => (*verb).to_owned(),
                 (false, 0) => format!("{verb} {}", plural(n, noun)),
                 (false, all) if all == n => format!("Running {}", plural(n, noun)),
-                (false, some) => format!("Ran {} · {some} running", plural(n - some, noun)),
+                (false, some) => format!("{} · {some} running", plural(n, noun)),
             })
         })
         .collect();
@@ -1515,15 +1511,16 @@ fn report_node(at: usize, from: &str, name: &str, said: &str, note: Option<&str>
 
 /// The card for a question of Claude's, as the conversation has the request open: a tool to allow, questions to answer,
 /// or a plan to approve. None once it is closed.
-fn ask_node(ask: &Ask, c: &Chat) -> Option<Node> {
+pub(crate) fn ask_node(ask: &Ask, c: &Chat) -> Option<Node> {
     let request = c.session.conversation.requests.iter().find(|open| open.id == ask.request)?;
     let none = Draft::default();
     let draft = c.drafts.get(&request.id).unwrap_or(&none);
+    let agent = crate::link::agent_name(c.provider.as_deref());
     Some(match request.kind {
         // What mods add to the dialog shows above it.
         wire::RequestKind::Question => match crate::mods_view::question(c, &request.id) {
-            Some(added) => stack().prop("gap", "s").child(added).child(questions_node(request, draft)),
-            None => questions_node(request, draft),
+            Some(added) => stack().prop("gap", "s").child(added).child(questions_node(request, draft, &agent)),
+            None => questions_node(request, draft, &agent),
         },
         wire::RequestKind::Plan => plan_node(request, draft, c),
         _ => permission_node(request, ask, draft, c),
@@ -1605,7 +1602,7 @@ fn permission_node(request: &wire::Request, ask: &Ask, draft: &Draft, c: &Chat) 
         body.push(text("This is too long to show here in full, so it can't be allowed here. Open the session in the terminal to read it.").prop("tone", "warn"));
     }
     if request.feedback {
-        body.push(feedback_field(&request.id, draft, "Reason for denying", "Why not, or what to do instead (Claude reads it)"));
+        body.push(feedback_field(&request.id, draft, "Reason for denying", &format!("Why not, or what to do instead ({} reads it)", crate::link::agent_name(c.provider.as_deref()))));
     }
     // The board's card: an amber dot and the title, the body, then "Don't allow" and "Allow" at the right, with what else a
     // person can pick (Always allow, Edit) in a menu on the chevron beside Allow.
@@ -1678,7 +1675,7 @@ fn choice_mark(multi: bool, picked: bool) -> Node {
 
 /// The questions with their options, and a field for another answer each. Several are asked one at a time, as Claude
 /// Code's own menu does: Next once one is answered, and picking the one answer of a question moves on.
-fn questions_node(request: &wire::Request, draft: &Draft) -> Node {
+fn questions_node(request: &wire::Request, draft: &Draft, agent: &str) -> Node {
     let questions = &request.questions;
     let count = questions.len();
     let step = draft.step.min(count.saturating_sub(1));
@@ -1749,7 +1746,7 @@ fn questions_node(request: &wire::Request, draft: &Draft) -> Node {
         });
         let notes_request = request.id.clone();
         let notes = text_input("Notes", draft.notes(q), move |said| chat::edit(&notes_request, |draft| draft.set_notes(q, said)))
-            .prop("placeholder", "Notes for Claude (optional)")
+            .prop("placeholder", format!("Notes for {agent} (optional)"))
             .key(format!("notes-{q}"));
         // The header is quiet context over the question, not a chip that reads as a button.
         let header = question.header.as_deref().filter(|header| !header.is_empty()).map(|header| muted(header.to_uppercase()).prop("size", "small").prop("weight", "medium"));
@@ -1766,7 +1763,7 @@ fn questions_node(request: &wire::Request, draft: &Draft) -> Node {
     // Each question has an answer: a choice picked or words typed.
     let ready = (0..count).all(|q| draft.has_answer(q));
     let (skip, submit, back, next) = (request.id.clone(), request.id.clone(), request.id.clone(), request.id.clone());
-    let title = if count > 1 { format!("Claude has {count} questions · {} of {count}", step + 1) } else { request.title.clone() };
+    let title = if count > 1 { format!("{agent} has {count} questions · {} of {count}", step + 1) } else { request.title.clone() };
     let label = |effect, or: &'static str| option_of(request, effect).map_or(or, |option| option.label.as_str());
     let mut actions = vec![button(label(wire::Effect::Deny, "Skip"), "outline", false, move || chat::skip(&skip))];
     if count > 1 && step > 0 {
@@ -2163,7 +2160,7 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
 }
 
 /// What the Session pane holds, the rest of what the side panel's card did besides the changes (the Changes pane), the
-/// subagents (the Helpers pane) and blocked calls (the Blocked pane): the pull requests and issues the conversation names, bookmarks, the plan,
+/// subagents and blocked calls (the Blocked pane): the pull requests and issues the conversation names, bookmarks, the plan,
 /// background and scheduled tasks, the folders you added, mentioned files, and the panes plugins opened. Those with nothing
 /// to say are left out.
 pub(crate) fn session_sections(c: &Chat) -> Vec<Node> {
@@ -2390,11 +2387,12 @@ pub fn took(ms: u64) -> String {
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 
-/// The messages waiting for Claude to finish, each with Send now and a way to take it back.
+/// The messages waiting for the agent to finish, each with Send now and a way to take it back.
 fn queued(c: &Chat) -> Option<Node> {
     if c.session.queued.is_empty() {
         return None;
     }
+    let agent = crate::link::agent_name(c.provider.as_deref());
     let rows = c.session.queued.iter().map(|queued| {
         let (now, remove) = (queued.uuid.clone(), queued.uuid.clone());
         // A Claude Code plugin's own command isn't read at Claude's next step: Claude Code holds it until the turn ends.
@@ -2416,7 +2414,7 @@ fn queued(c: &Chat) -> Option<Node> {
             .prop("align", "start")
             .child(stack().prop("grow", true).child(said).maybe(held.then(|| muted(HELD_NOTE))))
             // Sent now, Claude Code still holds a plugin's command for about 5 s and stops Claude's turn for it.
-            .maybe((!held).then(|| button("Send now", "ghost", false, move || chat::send_now(&now)).prop("size", "sm").prop("title", "Claude puts what it runs aside and reads it now")))
+            .maybe((!held).then(|| button("Send now", "ghost", false, move || chat::send_now(&now)).prop("size", "sm").prop("title", format!("{agent} puts what it runs aside and reads it now"))))
             .child(
                 button("", "ghost", false, move || chat::unqueue(&remove))
                     .prop("size", "icon-sm")
@@ -2428,7 +2426,7 @@ fn queued(c: &Chat) -> Option<Node> {
     });
     // The card's line is about the messages Claude reads at its next step, so it goes when only held commands wait.
     let read_soon = c.session.queued.iter().filter(|queued| !c.session.runs_after_turn(&queued.text)).count();
-    Some(card().maybe((read_soon > 0).then(|| muted(queued_note(read_soon)))).child(stack().prop("gap", "xs").children(rows)))
+    Some(card().maybe((read_soon > 0).then(|| muted(queued_note(read_soon, &agent)))).child(stack().prop("gap", "xs").children(rows)))
 }
 
 /// The most of a queued message its tooltip shows: a big paste filled the screen with it.
@@ -2446,8 +2444,8 @@ fn queued_tip(said: &str) -> String {
 const HELD_NOTE: &str = "Runs when Claude finishes";
 
 /// The queue card's line: one message is read, several are read together.
-fn queued_note(count: usize) -> &'static str {
-    if count == 1 { "Claude reads it after its current step" } else { "Claude reads them after its current step" }
+fn queued_note(count: usize, agent: &str) -> String {
+    if count == 1 { format!("{agent} reads it after its current step") } else { format!("{agent} reads them after its current step") }
 }
 
 /// The value of the menu's Ultracode switch, which no model and effort (`model@effort`) can be.

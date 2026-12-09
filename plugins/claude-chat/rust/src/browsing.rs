@@ -131,9 +131,10 @@ pub fn looked(c: &Chat) -> Option<Look> {
 
 /// Go to tab: Wings shows the tab as a tab of its own, full size, and keeps it there; the chat points at it.
 pub fn go_to_tab(id: u32) {
+    let agent = chat::with(|c| crate::link::agent_name(c.provider.as_deref()));
     task::spawn(async move {
         if let Err(why) = host::show_tab(&id.to_string()).await {
-            drop(host::notify("Couldn't open Claude's tab", &why));
+            drop(host::notify(&format!("Couldn't open {agent}'s tab"), &why));
         }
     });
 }
@@ -141,9 +142,10 @@ pub fn go_to_tab(id: u32) {
 /// Bring it back here: the tab moved into a tab of its own goes back into the pane, and the chat stays in front. The pane opens
 /// on it once Wings says it is back (`heard`).
 pub fn bring_back(id: u32) {
+    let agent = chat::with(|c| crate::link::agent_name(c.provider.as_deref()));
     task::spawn(async move {
         if let Err(why) = host::dock_tab(&id.to_string()).await {
-            drop(host::notify("Couldn't bring Claude's tab back", &why));
+            drop(host::notify(&format!("Couldn't bring {agent}'s tab back"), &why));
         }
     });
 }
@@ -159,12 +161,12 @@ pub fn place_of(tab: &Opened) -> &'static str {
 }
 
 /// A Go to tab button, with the external-link mark that says it leaves the chat.
-pub fn go_to_tab_button(id: u32, words: &str, variant: &str) -> Node {
+pub fn go_to_tab_button(c: &Chat, id: u32, words: &str, variant: &str) -> Node {
     Node::new("Button")
         .prop("variant", variant)
         .prop("size", "sm")
         .prop("label", words)
-        .prop("title", "Go to Claude's tab, in a tab of its own")
+        .prop("title", format!("Go to {}'s tab, in a tab of its own", crate::link::agent_name(c.provider.as_deref())))
         .on("onClick", move |_| go_to_tab(id))
         .text(words)
         .child(icon(24, 2.0, &icons::EXTERNAL_LINK).prop("size", 12))
@@ -193,16 +195,17 @@ fn doing(c: &Chat) -> Option<String> {
 
 /// The pane, while its tab is in a tab of its own: where it went, and the way to it and back.
 pub fn pointer(c: &Chat, id: u32) -> Node {
+    let agent = crate::link::agent_name(c.provider.as_deref());
     let look = looked(c);
     let title = look.as_ref().map(|look| look.title.clone()).or_else(|| c.opened.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())).unwrap_or_default();
     let place = [Some(title), look.map(|look| look.url)].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
     let actions = row()
         .prop("gap", "s")
         .prop("justify", "center")
-        .child(go_to_tab_button(id, "Go to tab", "default"))
-        .child(button("Bring it back here", "outline", false, move || bring_back(id)).prop("size", "sm").prop("label", "Bring it back here").prop("title", "Put Claude's tab back in this pane"));
+        .child(go_to_tab_button(c, id, "Go to tab", "default"))
+        .child(button("Bring it back here", "outline", false, move || bring_back(id)).prop("size", "sm").prop("label", "Bring it back here").prop("title", format!("Put {agent}'s tab back in this pane")));
     // The app's empty state, in the middle of the pane: what the pane held went elsewhere.
-    wings_plugin::ui::empty("Claude's browser is in its own tab", &place).prop("fill", true).child(wings_plugin::ui::slot("children", actions)).key("browser-pointer")
+    wings_plugin::ui::empty(&format!("{agent}'s browser is in its own tab"), &place).prop("fill", true).child(wings_plugin::ui::slot("children", actions)).key("browser-pointer")
 }
 
 /// " · Work profile" when the chat runs under a named account, whose own browser profile Claude's tab keeps its sign-ins in (the chip
@@ -233,10 +236,11 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
                 return line(text("✓").prop("tone", "success"), record.prop("grow", true));
             };
             let id = tab.id;
+            let agent = crate::link::agent_name(c.provider.as_deref());
             let working = c.session.working.then(|| doing(c)).flatten().filter(|_| tab.own);
             let (said, under) = match &working {
-                Some(doing) => (format!("Claude is {doing} in its browser"), format!("In its own tab · {url}")),
-                None => (format!("Looked at {title} in its browser"), format!("{url} · Claude's tab{}", profile_note(c))),
+                Some(doing) => (format!("{agent} is {doing} in its browser"), format!("In its own tab · {url}")),
+                None => (format!("Looked at {title} in its browser"), format!("{url} · {agent}'s tab{}", profile_note(c))),
             };
             let words = stack()
                 .prop("gap", "none")
@@ -244,13 +248,13 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
                 .child(text(said).prop("weight", "medium").prop("truncate", true).prop("title", title.as_str()))
                 .child(muted(under).prop("size", "small").prop("truncate", true));
             let act = if working.is_some() {
-                go_to_tab_button(id, "Watch", "outline")
+                go_to_tab_button(c, id, "Watch", "outline")
             } else if tab.own {
-                go_to_tab_button(id, "Go to tab", "outline")
+                go_to_tab_button(c, id, "Go to tab", "outline")
             } else if c.pane == Some(Pane::Tab(id)) {
-                button("Showing", "secondary", false, || {}).prop("disabled", true).prop("size", "sm").prop("label", "Showing").prop("title", "Claude's tab is in the pane beside the chat")
+                button("Showing", "secondary", false, || {}).prop("disabled", true).prop("size", "sm").prop("label", "Showing").prop("title", format!("{agent}'s tab is in the pane beside the chat"))
             } else {
-                button("Show", "outline", false, move || pane::show(Pane::Tab(id))).prop("size", "sm").prop("label", "Show").prop("title", "Show Claude's tab beside the chat")
+                button("Show", "outline", false, move || pane::show(Pane::Tab(id))).prop("size", "sm").prop("label", "Show").prop("title", format!("Show {agent}'s tab beside the chat"))
             };
             card().prop("variant", "raised").key(key).child(row().prop("gap", "s").prop("align", "center").child(lead(icon(24, 2.0, &GLOBE))).child(words).child(act))
         }

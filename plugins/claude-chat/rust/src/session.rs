@@ -245,6 +245,9 @@ pub struct Ask {
     pub asked: u64,
     /// Allowed or denied, once you have said, or once Claude Code withdrew the question (shown as denied).
     pub answer: Option<bool>,
+    /// The id of the call that started the helper whose call this asks to allow: its card is in the Helpers strip, under
+    /// "Needs you", not at the foot of the conversation. None for this chat's own.
+    pub helper: Option<String>,
 }
 
 /// A message of yours Claude Code holds until it has finished what it is doing.
@@ -1453,6 +1456,14 @@ impl Session {
             Row::Call(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => Some(tool.id.as_str()),
             _ => None,
         }).collect()
+    }
+
+    /// The id of the call that started the helper a permission request is about: the one its `agent_id` names, else the one whose
+    /// own session holds the call `call` (a helper's call isn't among this chat's rows).
+    pub fn helper_of(&self, agent: Option<&str>, call: Option<&str>) -> Option<String> {
+        let named = agent.and_then(|agent| self.agents.call_of(agent));
+        let holding = || call.and_then(|call| self.subagents.iter().find(|(_, sub)| sub.items.iter().any(|item| matches!(item, Item::Tool(tool) if tool.id == call))).map(|(start, _)| start.as_str()));
+        named.or_else(holding).map(str::to_owned)
     }
 
     /// How many subagents the turn waits on, when it waits on nothing else: every call still running is a subagent's, and
