@@ -82,6 +82,13 @@ pub(in crate::workspace) enum UiEvent {
         tab: u64,
         reply: crate::page::runtime::Reply,
     },
+    /// A page's `closeProjectTab`: a tab of the project that holds the page's tab closes.
+    CloseProjectTab {
+        plugin: String,
+        frame: u64,
+        tab: u64,
+        reply: crate::page::runtime::Reply,
+    },
     /// A page's `openPalette`: the palette opens with the query in its field.
     OpenPalette {
         query: String,
@@ -233,6 +240,7 @@ impl Workspace {
             UiEvent::PlaceTab { plugin, frame, tab, to, reply } => self.place_opened_tab(&plugin, frame, tab, &to, reply, window, cx),
             UiEvent::ShowProjectTab { plugin, frame, tab, reply } => self.show_project_tab(&plugin, frame, tab, reply, window, cx),
             UiEvent::UndockProjectTab { plugin, frame, tab, reply } => self.undock_project_tab(&plugin, frame, tab, reply, cx),
+            UiEvent::CloseProjectTab { plugin, frame, tab, reply } => self.close_project_tab(&plugin, frame, tab, reply, window, cx),
             UiEvent::OpenPalette { query, reply } => self.open_palette_with(&query, reply, window, cx),
             UiEvent::CloseView { plugin, view } => {
                 self.close_plugin_view(&plugin, &view, window, cx)

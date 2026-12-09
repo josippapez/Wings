@@ -82,7 +82,7 @@ fn searchable() -> String {
                 item(5, "Fix the build"),
                 item(6, "Release notes"),
                 { "id": 12, "type": "Heading", "props": { "level": 4 }, "children": [text_node(13, "Terminals")] },
-                item(7, "zsh"),
+                { "id": 7, "type": "Button", "props": { "onClick": "7:onClick", "onClose": "7:onClose" }, "children": [text_node(107, "zsh")] },
                 { "id": 14, "type": "Heading", "props": { "level": 4 }, "children": [] },
                 { "id": 9, "type": "Button", "props": { "onClick": "9:onClick", "keep": true }, "children": [text_node(109, "Search everything")] },
             ]},
@@ -292,4 +292,14 @@ fn an_item_draws_its_dot_and_a_shrinking_title_stays_in_the_window() {
     open_menu(&app, &mut window);
     assert!(ui::spot_at("menu-dot:Tab 0").is_some(), "the first item's dot is drawn");
     assert!(ui::spot_at("menu-dot:Tab 1").is_none(), "an item without one has none");
+}
+
+#[test]
+fn an_item_s_x_tells_the_page_its_close_and_leaves_the_menu_open() {
+    let (app, mut window) = open();
+    open_menu(&app, &mut window);
+    assert!(ui::spot_at("menu-close:Fix the build").is_none(), "an item without onClose has no X");
+    click_spot(&mut window, "menu-close:zsh");
+    settle(&app, &mut window, |page| page.text().contains("picked 7:onClose query=none"));
+    assert!(window.read(|tab, cx| tab.page.read(cx).menu_open()), "the menu stays open");
 }

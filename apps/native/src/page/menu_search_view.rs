@@ -135,6 +135,16 @@ impl PageView {
         self.act(handler, Some(&serde_json::json!({ "query": query })));
     }
 
+    /// The person clicked the X of an item of the searchable menu, whose `onClose` is `handler`: the page hears it and the
+    /// menu stays open, so they can close another.
+    fn close_searched_item(&mut self, handler: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(search) = &self.menu_search {
+            search.highlight.set(None);
+        }
+        self.act(handler, None);
+        live::redraw(LAYER, window, cx);
+    }
+
     /// Whether `focused` is the open searchable menu's field.
     pub(super) fn holds_search_menu(&self, focused: &gpui::FocusHandle, cx: &gpui::App) -> bool {
         self.menu_search.as_ref().is_some_and(|search| search.field.read(cx).focus_handle(cx) == *focused)
@@ -216,8 +226,10 @@ impl live::Draw for SearchDraw {
         // The items scroll under the field past `MAX_LIST_HEIGHT`, or past the room the window has on the menu's side.
         let list_height = (menu_room(bounds, window_height) - px(FIELD_HEIGHT + 10.0)).min(px(MAX_LIST_HEIGHT)).max(px(84.0));
         let has_icons = items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
-        // One checked item gives the others an empty place for the check, so their dots line up.
-        let has_check = items.iter().any(|node| matches!(node, Node::Button(item) if item.pressed));
+        // One checked item gives the others an empty place for the check, so their dots line up; one item with an X
+        // makes that place as wide as the X, which takes it in its row.
+        let has_check = items.iter().any(|node| matches!(node, Node::Button(item) if item.pressed || item.on_close.is_some()));
+        let end_width = if items.iter().any(|node| matches!(node, Node::Button(item) if item.on_close.is_some())) { 20.0 } else { 14.0 };
         let rows = visible.iter().enumerate().map(|(place, &at)| match &items[at] {
             // A line between groups doesn't open the list, right under the field's own.
             Node::Heading(heading) if place == 0 && plain_text(&heading.children).trim().is_empty() => div().into_any_element(),
@@ -231,15 +243,41 @@ impl live::Draw for SearchDraw {
                     if has_icons {
                         ui::menu_item_with(item_id, menu_glyph(item, &label, destructive), label.clone(), destructive, item.disabled)
                     } else {
-                        ui::menu_item_text(item_id, label, destructive, item.disabled)
+                        ui::menu_item_text(item_id, label.clone(), destructive, item.disabled)
                     },
                     lit_at == Some(at),
                 )
                 .children(dot)
                 .when(item.pressed, |row| {
-                    row.aria_selected(true).child(crate::icons::icon(crate::icons::Icon::Check, 14.0, theme::palette().foreground))
+                    row.aria_selected(true).child(
+                        div()
+                            .w(px(end_width))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .child(crate::icons::icon(crate::icons::Icon::Check, 14.0, theme::palette().foreground)),
+                    )
                 })
-                .when(has_check && !item.pressed, |row| row.child(div().size(px(14.0)).flex_none()));
+                .when_some(item.on_close.clone().filter(|_| !item.pressed), |row, handler| {
+                    let view = self.view.clone();
+                    let close = ui::icon_button(
+                        ElementId::NamedInteger(format!("page-menu-{id}-close").into(), at as u64),
+                        crate::icons::Icon::X,
+                        format!("Close {label}"),
+                        ui::ButtonSize::Tiny,
+                    )
+                    .relative()
+                    .flex_none()
+                    .children(ui::spot(|| format!("menu-close:{label}")))
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(view) = view.upgrade() {
+                            view.update(cx, |view, cx| view.close_searched_item(&handler, window, cx));
+                        }
+                    });
+                    row.child(close)
+                })
+                .when(has_check && !item.pressed && item.on_close.is_none(), |row| row.child(div().w(px(end_width)).h(px(14.0)).flex_none()));
                 match pick_of(&items[at]) {
                     Some(handler) => {
                         let (view, handler) = (self.view.clone(), handler.to_owned());

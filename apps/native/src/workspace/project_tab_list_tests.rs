@@ -1,5 +1,5 @@
 //! A tab's page whose plugin declares `projectTabs`: what it hears of its project's tabs and when, and its `showProjectTab`,
-//! `undockProjectTab` and `openPalette` reaching the window.
+//! `undockProjectTab`, `closeProjectTab` and `openPalette` reaching the window.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -430,4 +430,51 @@ fn close_pane_never_takes_a_lent_terminal() {
         assert!(w.terminal(pane).unwrap().focus_handle(cx).contains_focused(window, cx), "the lent terminal has the keys");
         assert_eq!(w.focused_page_terminal(window, cx), None);
     });
+}
+
+/// What Wings answered the chat `chat`'s `closeProjectTab` for `tab`.
+fn close(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Result<String, String> {
+    let (reply, answer) = Reply::channel();
+    window.update(|w, window, cx| {
+        let frame = w.shown.plugin_tabs.iter().find(|shown| shown.id == chat).and_then(|shown| shown.state.frame()).expect("the chat's frame");
+        w.close_project_tab("claude-chat", frame, tab as u64, reply, window, cx)
+    });
+    answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+}
+
+/// A chat closes a page and a terminal lent to it as the strip's close button would, the lend with it, and stays in
+/// front; its own tab and a tab of another project are refused.
+#[test]
+fn a_chat_closes_another_tab_of_its_project_but_not_its_own() {
+    let dir = std::env::temp_dir().join(format!("wings-close-project-tabs-{}", std::process::id()));
+    let (alpha, beta) = (dir.join("alpha"), dir.join("beta"));
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+    let data = Data::temp();
+    let (app, mut window, terminal, chat, board) = open_chat(&data, Some(alpha.clone()), true);
+    let elsewhere = window.update(|w, window, cx| {
+        w.switch_project(beta.clone(), window, cx);
+        let id = w.shown.terminals[0].id;
+        w.switch_project(alpha.clone(), window, cx);
+        id
+    });
+    in_chat_view(&mut window, chat);
+
+    let refused = close(&mut window, chat, chat).expect_err("its own tab");
+    assert!(refused.contains("own tab"), "{refused}");
+    let refused = close(&mut window, chat, elsewhere).expect_err("a tab of beta");
+    assert!(refused.contains("isn't a tab of this page's project"), "{refused}");
+
+    assert_eq!(close(&mut window, chat, board), Ok("null".into()));
+    show(&mut window, chat, terminal).expect("docked");
+    let pane = window.read(|w, _| w.shown.terminals[0].focused);
+    assert_eq!(close(&mut window, chat, terminal), Ok("null".into()));
+    window.read(|w, _| {
+        assert!(!w.shown.plugin_tabs.iter().any(|tab| tab.id == board), "the board closed");
+        assert!(w.shown.terminals.iter().all(|tab| tab.id != terminal) && !w.panes.contains_key(&pane), "the terminal closed");
+        assert!(w.shown.lent.is_empty(), "its lend ended");
+        assert_eq!((w.view(), w.shown.active), (View::Chat, Active::Plugin(chat)), "the chat stays in front");
+    });
+    until(&app, &mut window, "the chat still heard of the closed tabs", |_| heard(&data).unwrap()["list"].as_array().unwrap().len() == 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }

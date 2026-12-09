@@ -1,7 +1,8 @@
 //! What a plugin's tab page may see of its project's tabs and do with them, when its plugin declares `projectTabs`: it hears
 //! the project's tabs (`projectTabs`) and brings one to the front (`showProjectTab`). Only pages of the project on screen hear
 //! them; a project shown again tells its pages what changed while it was away. In the Chat view a terminal picked is lent
-//! to the page instead, which draws it, until it gives it back (`undockProjectTab`).
+//! to the page instead, which draws it, until it gives it back (`undockProjectTab`). A page closes another tab of its
+//! project as the strip's close button does (`closeProjectTab`).
 
 use std::hash::{Hash, Hasher};
 
@@ -133,14 +134,7 @@ impl Workspace {
         let Some(page) = self.page_tab_of(plugin, frame) else {
             return reply.err("This page isn't a tab of the project on screen".into());
         };
-        let found = self
-            .shown
-            .terminals
-            .iter()
-            .find(|shown| shown.id as u64 == tab)
-            .map(|shown| Active::Terminal(shown.id))
-            .or_else(|| self.shown.plugin_tabs.iter().find(|shown| shown.id as u64 == tab).map(|shown| Active::Plugin(shown.id)));
-        let Some(active) = found else {
+        let Some(active) = self.project_tab(tab) else {
             return reply.err(format!("Tab {tab} isn't a tab of this page's project"));
         };
         if let Active::Terminal(terminal) = active
@@ -176,6 +170,40 @@ impl Workspace {
             cx.notify_workspace();
         }
         reply.ok("null".into());
+    }
+
+    /// `closeProjectTab` from the page `frame` of `plugin`: the tab `tab` of the same project closes as its close button in
+    /// the strip closes it, a terminal lent to a page with it. The page's own tab is refused: its page would go with it.
+    pub(super) fn close_project_tab(
+        &mut self,
+        plugin: &str,
+        frame: u64,
+        tab: u64,
+        reply: crate::page::runtime::Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page_tab_of(plugin, frame) else {
+            return reply.err("This page isn't a tab of the project on screen".into());
+        };
+        if page as u64 == tab {
+            return reply.err("A page doesn't close its own tab with closeProjectTab".into());
+        }
+        let Some(closed) = self.project_tab(tab) else {
+            return reply.err(format!("Tab {tab} isn't a tab of this page's project"));
+        };
+        self.close_tab_of(closed, window, cx);
+        reply.ok("null".into());
+    }
+
+    /// The tab `tab` of the project on screen, a terminal or a page.
+    fn project_tab(&self, tab: u64) -> Option<Active> {
+        self.shown
+            .terminals
+            .iter()
+            .find(|shown| shown.id as u64 == tab)
+            .map(|shown| Active::Terminal(shown.id))
+            .or_else(|| self.shown.plugin_tabs.iter().find(|shown| shown.id as u64 == tab).map(|shown| Active::Plugin(shown.id)))
     }
 
     /// The plugin tab of the project on screen whose page is the frame `frame` of `plugin`.

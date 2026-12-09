@@ -532,6 +532,11 @@ pub trait Env: Send + Sync + 'static {
     fn undock_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
         reply.err("Undocking tabs isn't available".into());
     }
+    /// Closes the tab `tab` of the project that holds the tab of the page `frame` of `plugin` (`closeProjectTab`); that
+    /// page's own tab, a tab of another project, or none, is refused.
+    fn close_project_tab(&self, _plugin: &str, _frame: u64, _tab: u64, reply: crate::page::runtime::Reply) {
+        reply.err("Closing tabs isn't available".into());
+    }
     /// Opens Wings' palette with `query` in its field (`openPalette`).
     fn open_palette(&self, _query: String, reply: crate::page::runtime::Reply) {
         reply.err("The palette isn't available".into());

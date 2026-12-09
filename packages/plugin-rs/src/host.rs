@@ -519,6 +519,13 @@ pub fn undock_project_tab(tab: &str) -> Pending<Result<Value, String>> {
     call("undockProjectTab", json!({ "tab": tab }))
 }
 
+/// `wings.closeProjectTab`: closes the tab `tab`, an id from `on_project_tabs`, as its close button in Wings' strip does,
+/// without asking; a terminal docked in a page is closed with its tab. This page's own tab (`current`) and a tab of another
+/// project are refused. Only right after a click or key in the page, as `show_project_tab`. Needs a Wings after 0.2.199.
+pub fn close_project_tab(tab: &str) -> Pending<Result<Value, String>> {
+    call("closeProjectTab", json!({ "tab": tab }))
+}
+
 /// `wings.openPalette`: opens Wings' palette (Cmd-K), with `query` typed in its field when given. Only right after a click
 /// or key in the page, whose plugin declares `permissions.projectTabs`. Needs Wings 0.2.197.
 pub fn open_palette(query: Option<&str>) -> Pending<Result<Value, String>> {
@@ -1598,6 +1605,7 @@ mod tests {
         let calls = record(&[]);
         drop(show_project_tab("2"));
         drop(undock_project_tab("2"));
+        drop(close_project_tab("2"));
         drop(open_palette(Some("build")));
         drop(open_palette(None));
         assert_eq!(
@@ -1605,6 +1613,7 @@ mod tests {
             [
                 ("showProjectTab".to_owned(), json!({ "tab": "2" })),
                 ("undockProjectTab".to_owned(), json!({ "tab": "2" })),
+                ("closeProjectTab".to_owned(), json!({ "tab": "2" })),
                 ("openPalette".to_owned(), json!({ "query": "build" })),
                 ("openPalette".to_owned(), json!({ "query": null })),
             ]

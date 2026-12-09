@@ -288,6 +288,7 @@ impl Shared {
             "placeTab" => place_tab(&access, &params, tab, reply.clone()),
             "showProjectTab" => show_project_tab(&access, &params, tab, reply.clone()),
             "undockProjectTab" => undock_project_tab(&access, &params, tab, reply.clone()),
+            "closeProjectTab" => close_project_tab(&access, &params, tab, reply.clone()),
             "openPalette" => open_palette(&access, &params, reply.clone()),
             _ => open_history(&access, &params, tab, reply.clone()),
         };
@@ -1214,6 +1215,21 @@ fn undock_project_tab(access: &Access, params: &Value, tab: Option<u64>, reply: 
         _ => return Err("undockProjectTab tab is a tab id from projectTabs".into()),
     };
     access.env.undock_project_tab(&access.plugin.manifest.id, frame, shown, reply);
+    Ok(())
+}
+
+/// `closeProjectTab`: the tab `tab` of the project that holds this page's tab, an id from `projectTabs`, closes, as its
+/// close button in the strip closes it.
+fn close_project_tab(access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
+    if !may_see_project_tabs(&access.plugin) {
+        return Err(format!("{} may not close tabs: it doesn't declare projectTabs", access.plugin.manifest.id));
+    }
+    let frame = tab.ok_or("closeProjectTab works only from a page shown as a tab")?;
+    let closed = match params.get("tab") {
+        Some(Value::String(closed)) => closed.parse::<u64>().map_err(|_| "closeProjectTab tab is a tab id from projectTabs".to_owned())?,
+        _ => return Err("closeProjectTab tab is a tab id from projectTabs".into()),
+    };
+    access.env.close_project_tab(&access.plugin.manifest.id, frame, closed, reply);
     Ok(())
 }
 

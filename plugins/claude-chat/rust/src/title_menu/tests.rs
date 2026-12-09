@@ -134,6 +134,32 @@ fn a_pick_shows_the_tab_and_search_everything_takes_what_was_typed_to_the_palett
 }
 
 #[test]
+fn every_tab_but_this_chat_has_an_x_that_closes_it() {
+    let calls = Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
+    let kept = calls.clone();
+    wings_plugin::host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    crate::project_tabs::heard(listed().as_array().unwrap());
+    let (menu, handlers) = menu();
+    let close = |text: &str| {
+        let mut items = Vec::new();
+        found(&menu, &|n| n["type"] == "Button" && said(n) == text, &mut items);
+        items[0]["props"]["onClose"].as_str().map(str::to_owned)
+    };
+    assert_eq!(close("Round the discount"), None, "this chat has no X");
+    assert_eq!(close("New chat"), None);
+    assert!(handlers.call(&close("pnpm dev").expect("a terminal's X"), &Value::Null));
+    assert!(handlers.call(&close("Fix the cart").expect("another chat's X"), &Value::Null));
+    wings_plugin::task::block_on(async {});
+    assert_eq!(
+        *calls.borrow(),
+        [("closeProjectTab".into(), json!({ "tab": "3" })), ("closeProjectTab".into(), json!({ "tab": "2" }))]
+    );
+}
+
+#[test]
 fn without_the_list_the_menu_has_new_chat_new_terminal_and_search_everything() {
     let (menu, _) = menu();
     assert_eq!(rows(&menu), ["New chat", "New terminal", "Search everything ⌘K"]);

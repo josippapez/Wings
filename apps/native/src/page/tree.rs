@@ -1090,6 +1090,9 @@ pub struct Button {
     pub show_on_hover: bool,
     /// `keep: true`: an item of a `Menu` with `search` that shows whatever is typed, like a last "Search everything" row.
     pub keep: bool,
+    /// `onClose`: an item of a `Menu` with `search` draws an X at its end, whose click sends this instead of the item's
+    /// `onClick` and leaves the menu open, as a tab's close button in a list of tabs.
+    pub on_close: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -2534,6 +2537,7 @@ impl Walk {
                     .map(|text| cut(text.to_owned())),
                 show_on_hover: on("showOnHover"),
                 keep: on("keep"),
+                on_close: handler("onClose"),
                 children: parts(children),
             }),
             "Notice" => Node::Notice(Notice {
@@ -2901,6 +2905,7 @@ impl Walk {
                     description: None,
                     show_on_hover: false,
                     keep: false,
+                    on_close: None,
                     children: parts(children),
                 },
                 indent: number(&props, "indent")

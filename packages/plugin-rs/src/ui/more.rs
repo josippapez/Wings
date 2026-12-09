@@ -138,7 +138,9 @@ pub fn menu_separator() -> Node {
 }
 
 /// An item of a `search_menu` labelled `label`: `on_pick` hears what was typed in the menu's field, empty when nothing
-/// was. A `keep` item shows whatever is typed, like a last "Search everything" row that takes the words elsewhere.
+/// was. A `keep` item shows whatever is typed, like a last "Search everything" row that takes the words elsewhere. An
+/// item's `.on("onClose", ...)` draws an X at its end, whose click it hears instead and which leaves the menu open, as a
+/// tab's close button (needs a Wings after 0.2.199; an older one draws no X).
 pub fn menu_pick(label: impl Into<String>, keep: bool, on_pick: impl Fn(&str) + 'static) -> Node {
     let item = Node::new("Button").on("onClick", move |event| on_pick(event["query"].as_str().unwrap_or_default())).text(label);
     if keep { item.prop("keep", true) } else { item }

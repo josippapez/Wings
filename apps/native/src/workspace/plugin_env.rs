@@ -446,6 +446,21 @@ impl Env for AppEnv {
         }
     }
 
+    fn close_project_tab(&self, plugin: &str, frame: u64, tab: u64, reply: crate::page::runtime::Reply) {
+        if self
+            .events
+            .try_send(UiEvent::CloseProjectTab {
+                plugin: plugin.to_owned(),
+                frame,
+                tab,
+                reply: reply.clone(),
+            })
+            .is_err()
+        {
+            reply.err("The Wings window is closed or busy".into());
+        }
+    }
+
     fn open_palette(&self, query: String, reply: crate::page::runtime::Reply) {
         if self.events.try_send(UiEvent::OpenPalette { query, reply: reply.clone() }).is_err() {
             reply.err("The Wings window is closed or busy".into());

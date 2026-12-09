@@ -1,7 +1,8 @@
 //! The chat's title in its header opens a menu of the project's tabs (`project_tabs`), with a field to search them: the
-//! chats, terminals and pages under their headings, each with its icon and the rail's dot, this chat checked. Then a new
-//! chat, a new terminal, and "Search everything", which takes what was typed to Wings' palette. A dot beside the title
-//! says another tab of the project runs something or works, and a warning one that one waits on you.
+//! chats, terminals and pages under their headings, each with its icon and the rail's dot, this chat checked and every
+//! other with an X that closes it. Then a new chat, a new terminal, and "Search everything", which takes what was typed
+//! to Wings' palette. A dot beside the title says another tab of the project runs something or works, and a warning one
+//! that one waits on you.
 
 use crate::chat::{self, Chat};
 use crate::project_tabs::{Kind, ProjectTab};
@@ -38,15 +39,20 @@ fn busy_dot(busy: Busy) -> Node {
 }
 
 /// A tab's row: its icon, its title and its dot, this chat's checked. A pick brings it to the front, a terminal beside the
-/// chat.
+/// chat; any other tab's X closes it.
 fn row(tab: &ProjectTab) -> Node {
     let id = tab.tab.clone();
     let title = if tab.title.is_empty() { "Untitled tab" } else { tab.title.as_str() };
-    menu_pick(title, false, move |_| crate::dock::pick(&id))
+    let item = menu_pick(title, false, move |_| crate::dock::pick(&id))
         .key(format!("title-tab-{}", tab.tab))
         .prop("pressed", tab.current)
         .child(icon(24, 2.0, glyph(tab)).prop("size", 16))
-        .maybe(dot(tab))
+        .maybe(dot(tab));
+    if tab.current {
+        return item;
+    }
+    let id = tab.tab.clone();
+    item.on("onClose", move |_| drop(host::close_project_tab(&id)))
 }
 
 /// The menu's rows: the tabs under Chats, Terminals and Pages (a heading only over a group that has some), then under a
