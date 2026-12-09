@@ -2552,3 +2552,11 @@ fn following_a_thousand_frames_on_five_thousand_rows_is_quick() {
     assert!(matches!(&session.items[4_999], Item::Text(text) if text == "more words") && matches!(&session.items[0], Item::Text(text) if text == "words"));
     assert!(took.as_millis() < 5_000);
 }
+
+#[test]
+fn a_reset_keeps_the_artifacts_the_chat_made() {
+    let mut session = Session::default();
+    session.artifacts.said("https://claude.ai/artifact/AAA", 0);
+    session.reset("s2");
+    assert_eq!(session.artifacts.newest_first().count(), 1);
+}

@@ -657,7 +657,10 @@ impl Session {
         self.live.clear();
         self.thinking = false;
         self.writing = None;
+        // The artifacts a chat made outlive a /clear, as they did before the shared cut.
+        let artifacts = std::mem::take(&mut self.artifacts);
         self.truncate_at(0);
+        self.artifacts = artifacts;
         self.edits.clear();
         self.rewind = None;
         self.restored = None;
