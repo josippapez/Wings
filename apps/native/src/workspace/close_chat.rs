@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Window, div, prelude::*, px, rgb};
 
-use super::{Active, NotifyWorkspace, Workspace, views::CHAT};
+use super::{Active, NotifyWorkspace, Workspace};
 use crate::{
     theme,
     ui::{
@@ -24,7 +24,7 @@ impl Workspace {
     /// Whether the plugin tab `id` is a chat whose agent works or waits for you.
     fn chat_at_work(&self, id: usize) -> bool {
         self.shown.plugin_tabs.iter().find(|tab| tab.id == id).is_some_and(|tab| {
-            (tab.plugin.as_str(), tab.view.as_str()) == CHAT
+            self.is_chat_page(&tab.plugin, &tab.view)
                 && tab.state.agent().is_some_and(|agent| matches!(agent.state.as_str(), "working" | "blocked"))
         })
     }

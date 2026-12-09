@@ -45,9 +45,9 @@ impl Shared {
         std::fs::read(self.auto_continue_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     }
 
-    /// Wings' own chat, which is all that continues by itself.
+    /// Wings' own chat, the built-in plugin that asks for `sessionChat`, which is all that continues by itself.
     fn is_chat(&self, access: &Access) -> bool {
-        access.builtin && self.config.id == "claude-chat"
+        access.builtin && wings_plugins::permissions::may_use_session_chat(&access.plugin)
     }
 
     /// Whether `processArm`'s params arm the one message a chat continues with, in a session the person lets go on by
@@ -115,7 +115,11 @@ mod tests {
     use crate::page::plugin::testing::{Caller, Heard, Rig, plugin};
 
     fn chat(id: &str, builtin: bool) -> Rig {
-        let rig = Rig::with(plugin(json!({ "id": id, "permissions": { "processes": ["cat []"] } })), builtin, vec![]);
+        chat_asking(id, builtin, true)
+    }
+
+    fn chat_asking(id: &str, builtin: bool, session_chat: bool) -> Rig {
+        let rig = Rig::with(plugin(json!({ "id": id, "permissions": { "processes": ["cat []"], "sessionChat": session_chat } })), builtin, vec![]);
         *rig.env.projects.lock().unwrap() = vec![tmp()];
         rig
     }
@@ -129,9 +133,12 @@ mod tests {
     #[test]
     fn only_wings_own_chat_is_let_continue_by_itself_and_only_after_a_click() {
         let all = json!({ "action": "set", "on": true });
-        for rig in [chat("claude-chat", false), chat("probe", true)] {
+        for rig in [chat("claude-chat", false), chat_asking("claude-chat", true, false), chat_asking("probe", true, false)] {
             assert!(Caller::start(&rig.host).call_after_click("autoContinue", all.clone()).unwrap_err().contains("may not continue chats"));
         }
+        // The chat is found by `sessionChat`, not by its id.
+        let other = chat("session-chat", true);
+        assert_eq!(Caller::start(&other.host).call_after_click("autoContinue", all.clone()), Ok(json!({ "all": true, "session": null })));
         let rig = chat("claude-chat", true);
         let page = Caller::start(&rig.host);
         let get = json!({ "action": "get", "session": "s-1" });

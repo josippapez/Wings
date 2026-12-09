@@ -61,7 +61,7 @@ fn chat_page() -> String {
 pub(super) fn install(data: &Data, terminals: bool) {
     let chat = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     let ui = if terminals { json!(["terminals"]) } else { json!([]) };
-    data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
+    data.install_script("claude-chat", json!({ "permissions": { "projectTabs": true, "sessionChat": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
     let board = json!([{ "id": "board", "title": "Board", "page": "dist/board.html", "icon": "list", "opens": ["tab"] }]);
     data.install_script("board", json!({ "contributes": { "views": board } }), &idle("main"), &[("board", &chat_page())], "board-scope");
 }

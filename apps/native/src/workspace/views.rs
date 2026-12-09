@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgb};
 
 use crate::{
     icons::{Icon, icon},
+    installed::Installed,
     saved::SavedTabRef,
     theme,
     ui::{self, Variant},
@@ -162,16 +163,22 @@ impl Workspace {
         self.set_prefs(|prefs| prefs.preview_views = on, cx);
     }
 
-    /// The claude-chat plugin's chat page is there to open.
+    /// The chat's page is there to open.
     pub(super) fn has_chat(&self) -> bool {
-        self.plugins
-            .iter()
-            .any(|installed| installed.id == CHAT.0 && installed.pages.iter().any(|page| page.id == CHAT.1))
+        chat_view(&self.plugins).is_some()
+    }
+
+    /// Whether the plugin tab's page is the chat's.
+    pub(super) fn is_chat_page(&self, plugin: &str, view: &str) -> bool {
+        chat_view(&self.plugins) == Some((plugin, view))
     }
 
     /// A new chat in the shown project, in a tab of its own. False without the chat plugin.
     pub(super) fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        !self.welcome && self.open_plugin_view(CHAT.0, CHAT.1, None, window, cx)
+        let Some((plugin, view)) = chat_view(&self.plugins).map(|(plugin, view)| (plugin.to_owned(), view.to_owned())) else {
+            return false;
+        };
+        !self.welcome && self.open_plugin_view(&plugin, &view, None, window, cx)
     }
 
     /// What Chat shows with no page open: a chat to start, or the project page without the chat plugin.
@@ -252,8 +259,26 @@ impl Workspace {
     }
 }
 
-/// The plugin and page a new chat opens.
-pub(super) const CHAT: (&str, &str) = ("claude-chat", "chat");
+/// The plugin that is the chat: the first installed one whose manifest asks for `sessionChat`, whatever its id.
+pub(super) fn chat_plugin(plugins: &[Installed]) -> Option<&Installed> {
+    plugins.iter().find(|installed| wings_plugins::permissions::may_use_session_chat(&installed.plugin))
+}
+
+/// The plugin and page a new chat opens: the chat plugin's view that opens as a tab and is listed as a new tab, else its
+/// first view that opens as a tab, with a page installed. None without the chat plugin.
+pub(super) fn chat_view(plugins: &[Installed]) -> Option<(&str, &str)> {
+    let installed = chat_plugin(plugins)?;
+    let mut tabs = installed
+        .plugin
+        .manifest
+        .contributes
+        .views
+        .iter()
+        .filter(|view| view.opens.iter().any(|place| place == "tab") && installed.pages.iter().any(|page| page.id == view.id));
+    let first = tabs.next()?;
+    let view = std::iter::once(first).chain(tabs).find(|view| view.new_tab).unwrap_or(first);
+    Some((installed.id.as_str(), view.id.as_str()))
+}
 
 /// For the screenshots: the preview on and the window in a view, with the plugin's page open for Chat to show.
 #[cfg(feature = "test-support")]

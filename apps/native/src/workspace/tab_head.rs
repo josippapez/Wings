@@ -31,7 +31,7 @@ use super::{
     project_tab_list::ProjectTab,
     tabs_rail::glyph,
     title_bar::TITLE_BAR_HEIGHT,
-    views::{CHAT, View},
+    views::View,
     Workspace,
 };
 
@@ -177,7 +177,7 @@ impl Workspace {
             return false;
         }
         match self.shown.active {
-            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|tab| tab.id == id).is_some_and(|tab| (tab.plugin.as_str(), tab.view.as_str()) != CHAT),
+            Active::Plugin(id) => self.shown.plugin_tabs.iter().find(|tab| tab.id == id).is_some_and(|tab| !self.is_chat_page(&tab.plugin, &tab.view)),
             _ => true,
         }
     }

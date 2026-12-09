@@ -14,7 +14,7 @@ use crate::agents::AgentState;
 
 use super::{
     Active, NotifyWorkspace, Workspace,
-    views::{CHAT, View},
+    views::View,
 };
 
 /// A tab as a page hears of it.
@@ -107,7 +107,7 @@ impl Workspace {
                 .filter(|icon| !icon.is_empty());
             ProjectTab {
                 tab: tab.id.to_string(),
-                kind: if (tab.plugin.as_str(), tab.view.as_str()) == CHAT { "chat" } else { "page" },
+                kind: if self.is_chat_page(&tab.plugin, &tab.view) { "chat" } else { "page" },
                 plugin: Some(tab.plugin.clone()),
                 view: Some(tab.view.clone()),
                 title: tab.label().to_string(),

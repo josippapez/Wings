@@ -540,7 +540,7 @@ fn chat_plugin() -> Data {
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script(
         "claude-chat",
-        json!({ "contributes": { "views": views } }),
+        json!({ "permissions": { "sessionChat": true }, "contributes": { "views": views } }),
         &fake::idle("main"),
         &[("chat", &fake::idle("page"))],
         "chat-scope",
@@ -696,7 +696,7 @@ fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
     let rows = Rows::new();
     rows.data.install_script(
         "claude-chat",
-        json!({ "contributes": {
+        json!({ "permissions": { "sessionChat": true }, "contributes": {
             "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats" }],
         } }),
@@ -724,7 +724,7 @@ fn a_projects_chats_plus_opens_a_new_chat_tab_in_that_project() {
     let rows = Rows::new();
     rows.data.install_script(
         "claude-chat",
-        json!({ "contributes": {
+        json!({ "permissions": { "sessionChat": true }, "contributes": {
             "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }],
             "projectSections": [{ "id": "chats", "title": "Chats", "new": { "view": "chat", "label": "New chat" } }],
         } }),

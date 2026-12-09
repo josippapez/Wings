@@ -24,7 +24,7 @@ use crate::{
 };
 use wings_agents::detect::AgentState;
 
-use super::{Active, Workspace, plugin_ui::palette, sidebar::Scale};
+use super::{Active, Workspace, plugin_ui::palette, sidebar::Scale, views::chat_plugin};
 
 /// Rows a section lists before "Show more".
 const ROWS_SHOWN: usize = 5;
@@ -228,11 +228,6 @@ pub(super) fn badge_color(tone: Tone) -> u32 {
     }
 }
 
-/// Chats are what Chat lists, not a row to hide.
-fn hideable(key: &str) -> bool {
-    key != section_key("claude-chat", "chats")
-}
-
 /// A section as the sidebar draws it.
 pub(super) struct Group {
     key: String,
@@ -329,11 +324,21 @@ impl Workspace {
         slots
     }
 
+    /// The chat plugin's chats section, which Chat lists first.
+    pub(super) fn is_chats_section(&self, key: &str) -> bool {
+        chat_plugin(&self.plugins).is_some_and(|chat| key == section_key(&chat.id, "chats"))
+    }
+
+    /// Chats are what Chat lists, not a row to hide.
+    fn hideable(&self, key: &str) -> bool {
+        !self.is_chats_section(key)
+    }
+
     fn section_groups(&self, project: &Path) -> Vec<Group> {
         let mut groups = self.plugin_section_groups(project);
         // The Chat view lists the chats first, then the counts.
         if self.prefs.preview_views && self.view() == super::views::View::Chat {
-            groups.sort_by_key(|group| group.key != section_key("claude-chat", "chats"));
+            groups.sort_by_key(|group| !self.is_chats_section(&group.key));
         }
         groups
     }
@@ -659,7 +664,7 @@ impl Workspace {
                 theme::muted_foreground(),
             ));
         let line = SharedString::from(format!("{id}-line"));
-        let hide = summary && hideable(&group.key);
+        let hide = summary && self.hideable(&group.key);
         let header = div()
             .relative()
             .group(line.clone())
@@ -1035,7 +1040,7 @@ impl Workspace {
             Some((text, tone)) => Some((text.clone(), badge_color(*tone))),
             None => reference.map(|text| (text, theme::muted_foreground())),
         };
-        let hideable = hideable(&group.key);
+        let hideable = self.hideable(&group.key);
         if let Some(status) = row.status {
             return div()
                 .flex_none()

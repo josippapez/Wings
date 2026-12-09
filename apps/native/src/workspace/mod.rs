@@ -23,6 +23,8 @@ mod chat_head;
 mod close_chat;
 #[cfg(all(test, feature = "test-support"))]
 mod close_keys_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod chat_plugin_tests;
 mod editor;
 pub(crate) mod exits;
 mod toasts;
