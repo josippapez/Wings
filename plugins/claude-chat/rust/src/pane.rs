@@ -441,9 +441,9 @@ pub fn panel(c: &Chat) -> Option<Node> {
     let heading = if let Some(tabs) = crate::dock::tabs(c) {
         vec![tabs]
     } else if fills {
-        vec![stack().prop("gap", "none").prop("grow", true).child(text(title).prop("weight", "strong")).child(muted(subtitle).prop("size", "small").prop("truncate", true))]
+        vec![stack().prop("gap", "none").prop("grow", true).child(text(title.clone()).prop("weight", "strong").prop("truncate", true).prop("title", title)).child(muted(subtitle).prop("size", "small").prop("truncate", true))]
     } else {
-        vec![text(title).prop("weight", "strong").prop("grow", true), muted(subtitle).prop("size", "small").prop("truncate", true)]
+        vec![text(title.clone()).prop("weight", "strong").prop("grow", true).prop("truncate", true).prop("title", title), muted(subtitle).prop("size", "small").prop("truncate", true)]
     };
     let head = row()
         .prop("gap", "s")

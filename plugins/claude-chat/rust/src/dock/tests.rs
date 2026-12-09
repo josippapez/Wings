@@ -311,3 +311,25 @@ fn a_tab_asked_for_again_comes_to_the_front_of_the_dock() {
     crate::browsing::heard(&issue_tab(3));
     assert_eq!(chat::with(|c| (c.pane, c.full)), (None, Some(Pane::Tab(31))));
 }
+
+/// A command as long as a pipeline with its output kept: the lent terminal's title in the pane's head.
+fn long_command() -> String {
+    format!("pnpm exec nx affected -t lint test build --base=main {} | tee build.log | tail -40", "--exclude=shared-package ".repeat(9))
+}
+
+#[test]
+fn a_long_terminal_title_is_one_line_in_the_pane_head_with_the_whole_title_on_hover() {
+    setup(false);
+    let title = long_command();
+    assert!(title.chars().count() >= 300, "a title that long: {}", title.chars().count());
+    chat::with(|c| {
+        heard(c, vec![Lent::of(&json!({ "paneId": "104", "title": title, "running": true, "lent": true, "tab": "4" })).unwrap()]);
+        c.pane = Some(Pane::Terminal(4));
+    });
+    let (tree, _) = page();
+    let titles = all(&tree, &|n| n["type"] == "Text" && said(n) == title);
+    assert_eq!(titles.len(), 1, "one title in the head: {tree}");
+    assert_eq!(titles[0]["props"]["truncate"], json!(true), "cut with an ellipsis, not wrapped");
+    assert_eq!(titles[0]["props"]["title"], json!(title), "the whole title on hover");
+    assert!(said(&tree).contains("Running · your terminal"), "the subtitle stays");
+}

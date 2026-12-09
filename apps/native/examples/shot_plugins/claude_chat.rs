@@ -1739,6 +1739,8 @@ esac"##,
         // A terminal of the project picked from the title's menu, lent to the chat (Wings lists it `lent`): in the pane beside the
         // chat, with its Full screen and Close; at 640 there is no room beside the chat, so it opens full screen.
         ("dock-terminal", panes_session.clone(), None, Some("wait:1500"), "pnpm dev"),
+        // The same with a 300-character title, as a pipeline typed into the terminal has: one line cut with an ellipsis in the head.
+        ("dock-terminal-long", panes_session.clone(), None, Some("wait:1500"), "pnpm exec nx affected"),
         // The same with Claude's browser beside the chat too: a tab in the pane's head for each.
         ("dock-browser", browsing.clone(), None, Some("wait:1500"), "pnpm dev"),
         // Full screen, in the conversation's place, under the breadcrumb of the chat's title and the terminal's.
@@ -2545,7 +2547,7 @@ esac"##,
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
             // page starts is found under the scene's own shell.
-            let shot_terminal = matches!(name, "terminal" | "terminal-wide" | "terminal-dialog" | "terminal-usage" | "dock-terminal" | "dock-browser" | "dock-full" | "dock-narrow" | "issue-beside").then(|| {
+            let shot_terminal = matches!(name, "terminal" | "terminal-wide" | "terminal-dialog" | "terminal-usage" | "dock-terminal" | "dock-terminal-long" | "dock-browser" | "dock-full" | "dock-narrow" | "issue-beside").then(|| {
                 // A finished build, in lines that fit the card's columns, so nothing wraps mid-word and the card's Idle badge is true.
                 let printed = b"$ make all\r\n  Compiling shop v0.4.0\r\n  Compiling checkout v0.4.0\r\n  Compiling cart v0.4.0\r\n   Finished build in 2.4s\r\n".to_vec();
                 // SAFETY: nothing else reads the environment while the shell starts.
@@ -2671,7 +2673,10 @@ esac"##,
             if let Some(terminal) = shot_terminal {
                 // What the workspace does with a terminal tab lent to the chat: one picked from the title's menu (`dock-*`), or
                 // the one Claude opened (`terminal*`, `agent`), listed `lent` and drawn bare where the page puts it.
-                let listed = if name.starts_with("dock-") || name == "issue-beside" {
+                let listed = if name == "dock-terminal-long" {
+                    let title = format!("pnpm exec nx affected -t lint test build --base=main {} | tee build.log | tail -40", "--exclude=shared-package ".repeat(9));
+                    json!([{ "paneId": "1", "title": title, "running": true, "lent": true, "tab": "4", "agent": false }])
+                } else if name.starts_with("dock-") || name == "issue-beside" {
                     json!([{ "paneId": "1", "title": "pnpm dev", "running": true, "lent": true, "tab": "4", "agent": false }])
                 } else {
                     json!([{ "paneId": "1", "title": "make all", "running": false, "lent": true, "tab": "3", "agent": true }])
