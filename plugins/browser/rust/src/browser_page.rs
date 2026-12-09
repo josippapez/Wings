@@ -5,7 +5,7 @@
 use crate::{
     address::resolve,
     agent_page,
-    downloads::{self, Download, Downloads},
+    downloads::{Download, Downloads},
     extension::{Staged, dialog_for},
     pane_chrome,
     history::{self, Entry},
@@ -16,6 +16,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use wings_plugin::{
+    downloads,
     host::{self, Stage},
     task::spawn,
     ui::{
@@ -791,74 +792,24 @@ fn act_on_download(tab: &str, id: u64, action: &'static str) {
 
 /// The toolbar's button that shows and hides the downloads, with how many are under way: none before the page downloads.
 fn downloads_button(page: &Page) -> Option<Node> {
-    if page.downloads.list.is_empty() {
-        return None;
-    }
-    let running = page.downloads.running();
-    let label = match running {
-        0 => "Downloads".to_owned(),
-        n => format!("Downloads, {n} under way"),
-    };
-    let glyph = icon(24, 2.0, &icons::DOWNLOAD).prop("size", 16);
-    let button = Node::new("Button")
-        .prop("variant", "ghost")
-        .prop("label", label.as_str())
-        .prop("title", if page.downloads.open { "Hide downloads" } else { "Show downloads" })
-        .on("onClick", |_| with(|page| page.downloads.open = !page.downloads.open))
-        .key("downloads");
-    Some(match running {
-        0 => button.prop("size", "icon-sm").child(glyph),
-        n => button.prop("size", "sm").child(row().prop("gap", "s").prop("align", "center").child(glyph).child(badge(n.to_string(), Some("info")))),
-    })
+    downloads::toggle(page.downloads.list.len(), page.downloads.running(), page.downloads.open, || with(|page| page.downloads.open = !page.downloads.open))
 }
-
-/// How many downloads the list under the page shows, newest first.
-const DOWNLOADS_SHOWN: usize = 4;
 
 /// The list of downloads under the page, while it is open: each with its name, how far it is, and what can be done to it.
 fn downloads_list(page: &Page) -> Option<Node> {
     if !page.downloads.open || page.downloads.list.is_empty() {
         return None;
     }
-    let head = row()
-        .prop("gap", "s")
-        .prop("align", "center")
-        .child(stack().prop("grow", true).child(section_label(format!("Downloads · {}", page.downloads.list.len()))))
-        .child(button("Clear", "ghost", false, || with(|page| page.downloads.clear())).size("sm").tooltip("Take the finished ones off the list"))
-        .child(icon_button("Hide downloads", &icons::CLOSE, || with(|page| page.downloads.open = false)));
-    let more = page.downloads.list.len().saturating_sub(DOWNLOADS_SHOWN);
-    let list = stack()
-        .prop("gap", "s")
-        .child(head)
-        .children(page.downloads.list.iter().take(DOWNLOADS_SHOWN).map(download_row))
-        .maybe((more > 0).then(|| muted(format!("{more} more, in ~/Downloads")).prop("size", "small")));
-    Some(bar("top", [list]).key("downloads"))
+    let rows = page.downloads.list.iter().take(downloads::SHOWN).map(download_row).collect();
+    Some(downloads::panel(page.downloads.list.len(), rows, || with(|page| page.downloads.clear()), || with(|page| page.downloads.open = false)))
 }
 
 fn download_row(download: &Download) -> Node {
-    let event = &download.event;
-    let (id, tab) = (event.id, download.tab.clone());
-    let name = if event.name.is_empty() { event.url.clone() } else { event.name.clone() };
-    let tone = if matches!(event.state.as_str(), "failed" | "blocked") { "danger" } else { "muted" };
-    let words = stack()
-        .prop("grow", true)
-        .prop("gap", "xs")
-        .child(text(name.as_str()).prop("weight", "medium").prop("truncate", true).prop("title", if event.path.is_empty() { event.url.as_str() } else { event.path.as_str() }))
-        .child(small(downloads::status(event)).prop("tone", tone));
-    let progress = match (event.state.as_str(), event.total) {
-        ("progress", Some(total)) if total > 0 => Some(stack().prop("width", 120).child(meter(&format!("{name} downloading"), (event.received * 100 / total) as f64, Some("info")))),
-        _ => None,
-    };
-    let act = move |action: &'static str| {
+    let (id, tab) = (download.event.id, download.tab.clone());
+    downloads::download_row(&download.event, move |action| {
         let tab = tab.clone();
-        move || act_on_download(&tab, id, action)
-    };
-    let buttons: Vec<Node> = match event.state.as_str() {
-        "progress" => vec![icon_button("Stop downloading", &icons::CLOSE, act("cancel"))],
-        "done" => vec![button("Open", "ghost", false, act("open")).size("sm").tooltip("Open it in its app"), icon_button("Show in Finder", &icons::FOLDER_OPEN, act("reveal"))],
-        _ => Vec::new(),
-    };
-    row().prop("gap", "m").prop("align", "center").key(format!("download-{id}")).child(words).maybe(progress).children(buttons)
+        Box::new(move || act_on_download(&tab, id, action))
+    })
 }
 
 /// An extension's button in the toolbar, and in the address row of a page in a chat's pane: its icon, with its badge

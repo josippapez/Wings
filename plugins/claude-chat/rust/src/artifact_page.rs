@@ -5,10 +5,10 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 use wings_plugin::{
-    host, task,
+    downloads, host, task,
     ui::{
-        self, ExtensionButton, Node, WebPopup, WebState, badge, button, icons, icon_button, image, row, text, title_with_context, toolbar_titled, web_command, web_extension_action,
-        web_reload, web_view,
+        self, ExtensionButton, Node, WebDownload, WebPopup, WebState, badge, button, icons, icon_button, image, row, text, title_with_context, toolbar_titled, web_command, web_download,
+        web_extension_action, web_reload, web_view,
     },
 };
 
@@ -40,6 +40,11 @@ struct Page {
     /// The last extension button clicked: the sign-in window it was for (none for the artifact), the extension, and its
     /// command's token.
     clicked: Option<(Option<u64>, String, u64)>,
+    /// What the artifact's page downloaded (an export's file), and the last action sent on one (`reveal`, `open` or
+    /// `cancel`, the download's id, and the command's token), whose refusal the red line under the toolbar says.
+    downloads: downloads::List,
+    download_action: Option<(&'static str, u64, u64)>,
+    problem: Option<String>,
 }
 
 thread_local! {
@@ -105,7 +110,10 @@ fn view() -> Vec<Node> {
         }).size("sm"));
     }
     let open_in = url.clone();
+    let list = with(|p| p.downloads.list.len());
+    let (running, open) = with(|p| (p.downloads.running(), p.downloads.open));
     actions = actions
+        .maybe(downloads::toggle(list, running, open, || with(|p| p.downloads.open = !p.downloads.open)))
         .child(icon_button("Back", &icons::CHEVRON_LEFT, || go("back")).disabled(!history.0))
         .child(icon_button("Forward", &icons::CHEVRON_RIGHT, || go("forward")).disabled(!history.1))
         .child(icon_button("Reload", &icons::ROTATE_CW, || go("reload")))
@@ -128,14 +136,23 @@ fn view() -> Vec<Node> {
                 drop(host::set_tab_title(Some(&state.title)));
             }
         })
-        .on("onPopup", |event| popup_opened(WebPopup::from_event(event)));
-    // The artifact's last command, whichever came last of a move and an extension's click: their tokens only grow.
-    let extension_click = clicked.as_ref().filter(|(of, _, _)| of.is_none()).map(|(_, id, token)| (id.as_str(), *token));
-    match (command, extension_click) {
-        (_, Some((id, token))) if command.is_none_or(|(_, last)| token > last) => web = web.prop("command", web_extension_action(id, token)),
-        (Some(("reload", token)), _) => web = web.prop("command", web_reload(false, token)),
-        (Some((action, token)), _) => web = web.prop("command", web_command(action, None, token)),
-        (None, _) => {}
+        .on("onPopup", |event| popup_opened(WebPopup::from_event(event)))
+        // Without this the view downloads nothing, whatever the page asks for.
+        .on("onDownload", |event| with(|p| p.downloads.heard(WebDownload::from_event(event))))
+        .on("onResult", |event| {
+            with(|p| {
+                if p.download_action.is_some_and(|(_, _, sent)| event["token"].as_u64() == Some(sent)) {
+                    p.problem = event["error"].as_str().map(str::to_owned);
+                }
+            })
+        });
+    // The artifact's last command, whichever came last of a move, an extension's click and a download's action: their
+    // tokens only grow.
+    let extension_click = clicked.as_ref().filter(|(of, _, _)| of.is_none()).map(|(_, id, token)| (*token, web_extension_action(id, *token)));
+    let moved = command.map(|(action, token)| (token, if action == "reload" { web_reload(false, token) } else { web_command(action, None, token) }));
+    let acted = with(|p| p.download_action).map(|(action, id, token)| (token, web_download(action, id, token)));
+    if let Some((_, last)) = [moved, extension_click, acted].into_iter().flatten().max_by_key(|(token, _)| *token) {
+        web = web.prop("command", last);
     }
     if !popups.is_empty() {
         web = web.prop("hidden", true);
@@ -166,7 +183,32 @@ fn view() -> Vec<Node> {
         }
         popup
     }));
-    vec![ui::page(toolbar_titled(title_with_context(name, &email), Some(actions)), body)]
+    let problem = with(|p| p.problem.clone());
+    let page_top = toolbar_titled(title_with_context(name, &email), Some(actions));
+    body.extend(with(|p| downloads_list(&p.downloads)));
+    vec![ui::page(page_top, body.into_iter().chain(problem.map(|problem| ui::notice("danger", problem).key("problem"))))]
+}
+
+/// The list of downloads under the page, while it is open: a file an export made, how far it is, and Open, Show in Finder or
+/// Stop for it, which Wings does when it hears the command from the click.
+fn downloads_list(list: &downloads::List) -> Option<Node> {
+    if !list.open || list.list.is_empty() {
+        return None;
+    }
+    let rows = list.list.iter().take(downloads::SHOWN).map(|download| {
+        let id = download.id;
+        downloads::download_row(download, move |action| Box::new(move || act_on_download(id, action)))
+    });
+    Some(downloads::panel(list.list.len(), rows.collect(), || with(|p| p.downloads.clear()), || with(|p| p.downloads.open = false)))
+}
+
+/// Sends the artifact's web view the command that shows a download in Finder, opens it or stops it, once.
+fn act_on_download(id: u64, action: &'static str) {
+    with(|p| {
+        p.sent += 1;
+        p.problem = None;
+        p.download_action = Some((action, id, p.sent));
+    });
 }
 
 /// A button of an extension the Browser lends for the page of `view` (a sign-in window, or none for the artifact), as the
@@ -324,6 +366,35 @@ mod tests {
         assert!(handlers.call(web_view_named(&tree, "popup-7").unwrap()["props"]["onClose"].as_str().unwrap(), &Value::Null));
         assert!(with(|p| p.popup_extensions.is_empty()));
         assert_eq!(button_props(&wings_plugin::ui::export(view()).0[0].to_string(), "Bitwarden")["size"], "sm");
+    }
+
+    /// A view whose node has no `onDownload` downloads nothing (Wings' `Spec::downloads`), which is how an export from the
+    /// artifact's page, a blob link the page clicks, vanished with only the page's own "File created" toast to show for it.
+    #[test]
+    fn the_artifacts_downloads_are_heard_listed_and_acted_on() {
+        with(|p| *p = Page { ready: true, url: Some("https://claude.ai/artifact/abc".into()), ..Page::default() });
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let artifact = web_view_named(&tree, "artifact").unwrap();
+        assert!(artifact["props"]["onDownload"].is_string(), "the view hears downloads, or Wings drops them");
+        assert!(!tree.to_string().contains("Downloads"), "no button before there is a download");
+        let started = json!({ "id": 4, "url": "blob:https://claude.ai/x", "name": "report.csv", "path": "/Users/me/Downloads/report.csv", "state": "progress", "received": 10, "total": 100 });
+        assert!(handlers.call(artifact["props"]["onDownload"].as_str().unwrap(), &started));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let shown = tree[0].to_string();
+        assert_eq!(button_props(&shown, "Downloads, 1 under way")["title"], "Hide downloads", "a new download opens the list");
+        assert!(shown.contains("report.csv") && shown.contains("Stop downloading"), "{shown}");
+        let done = json!({ "id": 4, "name": "report.csv", "path": "/Users/me/Downloads/report.csv", "state": "done", "received": 100, "total": 100 });
+        assert!(handlers.call(web_view_named(&tree, "artifact").unwrap()["props"]["onDownload"].as_str().unwrap(), &done));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let shown = tree[0].to_string();
+        assert!(shown.contains("Done"), "{shown}");
+        // Show in Finder is the artifact's next command, sent once; its refusal is told under the toolbar.
+        assert!(handlers.call(button_props(&shown, "Show in Finder")["onClick"].as_str().unwrap(), &Value::Null));
+        let (tree, handlers) = wings_plugin::ui::export(view());
+        let artifact = web_view_named(&tree, "artifact").unwrap();
+        assert_eq!(artifact["props"]["command"], web_download("reveal", 4, 1));
+        assert!(handlers.call(artifact["props"]["onResult"].as_str().unwrap(), &json!({ "token": 1, "error": "The file isn't in Downloads any more" })));
+        assert!(text_of(view()).contains("isn't in Downloads any more"));
     }
 
     #[test]

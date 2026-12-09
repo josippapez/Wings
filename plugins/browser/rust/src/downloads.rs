@@ -59,35 +59,6 @@ impl Downloads {
     }
 }
 
-/// `bytes` as a person reads a size: "840 B", "12 KB", "3.4 MB", "1.2 GB".
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    match unit {
-        0 => format!("{bytes} B"),
-        _ if value < 10.0 => format!("{value:.1} {}", UNITS[unit]),
-        _ => format!("{value:.0} {}", UNITS[unit]),
-    }
-}
-
-/// What a download's line under its name says: how far it is, what it came to, or why it stopped.
-pub fn status(event: &WebDownload) -> String {
-    match event.state.as_str() {
-        "progress" => match event.total {
-            Some(total) if total > 0 => format!("{}% · {} of {}", event.received * 100 / total, size(event.received), size(total)),
-            _ => format!("{} so far", size(event.received)),
-        },
-        "done" => format!("Done · {}", size(event.total.unwrap_or(event.received))),
-        "canceled" => "Canceled".into(),
-        _ => event.error.clone().unwrap_or_else(|| "It didn't download".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,16 +96,5 @@ mod tests {
         }
         assert_eq!(downloads.list.len(), KEPT);
         assert_eq!(downloads.list[0].event.id, 79, "the newest stay");
-    }
-
-    #[test]
-    fn a_downloads_line_says_how_far_it_is_and_what_it_came_to() {
-        let at = |state: &str, received: u64, total: Option<u64>| status(&WebDownload { state: state.into(), received, total, ..WebDownload::default() });
-        assert_eq!(at("progress", 1_200_000, Some(2_600_000)), "46% · 1.2 MB of 2.6 MB");
-        assert_eq!(at("progress", 840, None), "840 B so far");
-        assert_eq!(at("done", 0, Some(48_000_000)), "Done · 48 MB");
-        assert_eq!(at("canceled", 0, None), "Canceled");
-        let blocked = WebDownload { state: "blocked".into(), error: Some("The page tried to download more files by itself.".into()), ..WebDownload::default() };
-        assert_eq!(status(&blocked), "The page tried to download more files by itself.");
     }
 }

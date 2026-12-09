@@ -12,6 +12,7 @@ pub mod azure;
 pub mod cache;
 pub mod cli;
 pub mod diff;
+pub mod downloads;
 pub mod format;
 pub mod git;
 pub mod github;
