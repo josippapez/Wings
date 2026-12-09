@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.200 · 2026-12-09
+
+- **A turn's end sounds again**: a Claude chat's turn ending plays the notification sound again, also in the chat you're looking at, as a terminal agent's does now. A chat that finishes again before you look sounds once. Stopping a turn yourself sounds too.
+- **Needs you goes once you've looked**: a chat whose turn ended needing you no longer says so after you open it, unless a permission card still waits.
+- **Close tabs from a chat's title menu**: each of the project's other tabs has an X in the menu, which closes it as the tab strip does.
+- **Restart after a Claude Code update**: once Claude Code is updated, every open chat still on the old version shows Restart in its header, which starts it again on the same conversation. It waits while Claude works.
+- **Plugin pages**: `closeProjectTab` closes another tab of the project, and a searchable menu's item can have an X with `onClose`.
+- **Claude chat 0.95.0** brings the above. It needs this Wings. **wings-plugin 0.3.2** adds `close_project_tab`.
+
 ## 0.2.199 · 2026-12-08
 
 - **A terminal moved to full screen shows at once**: moving a terminal from the panel beside a chat to full screen left it blank until the panel finished closing.
