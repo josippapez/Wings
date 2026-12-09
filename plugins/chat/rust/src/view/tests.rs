@@ -3086,7 +3086,7 @@ fn a_line_read_apart_leaves_every_later_message_its_own_words() {
         c.state = chat::State::Running;
         c.session = Session::default();
         c.session.take_in(&user("u1", &["First message"]));
-        let mut note = c.session.row(0).cloned().expect("the first message's item");
+        let mut note = c.session.entry_item_at(0).cloned().expect("the first message's item");
         note.id = "x".into();
         if let ItemBody::UserMessage { text, .. } = &mut note.body {
             *text = "Shown as a note".into();
@@ -3097,7 +3097,7 @@ fn a_line_read_apart_leaves_every_later_message_its_own_words() {
         c.session.take_in(&user("u3", &["Fourth message"]));
         // Replies still draw from the conversation.
         let reply = c.session.items.iter().position(|item| matches!(item, crate::session::Item::Text(_))).unwrap();
-        assert!(c.session.row(reply).is_some());
+        assert!(c.session.entry_item_at(reply).is_some());
         c.shown = PAGE;
         c.until = None;
     });
@@ -3166,7 +3166,7 @@ fn a_message_from_elsewhere_names_who_sent_it() {
         ] {
             c.session.take_in(&line);
         }
-        assert!(c.session.row(0).is_some() && c.session.row(1).is_some());
+        assert!(c.session.entry_item_at(0).is_some() && c.session.entry_item_at(1).is_some());
         let page = page_text(c);
         assert!(page.contains("From build-bot") && page.contains("Scheduled task"), "{page}");
     });

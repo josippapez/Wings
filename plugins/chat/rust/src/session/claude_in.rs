@@ -314,7 +314,7 @@ impl Session {
                     // Claude Code also writes some errors, like a hit limit, as its reply: shown once, as the error.
                     if matches!(self.items.last(), Some(Item::Text(text)) if text.trim() == said.trim()) {
                         self.items.pop();
-                        self.rows.remove(&self.items.len());
+                        self.drawn.remove_row(self.items.len());
                         self.low = Some(self.low.map_or(self.items.len(), |low| low.min(self.items.len())));
                     }
                     self.items.push(Item::Error(said));
@@ -680,7 +680,7 @@ impl Session {
                 self.ran.insert(id.to_owned(), (end - start).max(0.0) as u64);
             }
             tool.images = shots;
-            self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "Task" | "Agent");
+            self.files_touched |= matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash") || is_subagent_tool(&tool.name);
         }
         if let Some(refusal) = refusal {
             crate::refused::keep(self, refusal);

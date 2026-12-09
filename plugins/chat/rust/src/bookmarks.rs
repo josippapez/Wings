@@ -109,7 +109,7 @@ impl Bookmarks {
         let mut named = false;
         for mark in &mut self.marks {
             let has = |at: usize| session.row_at(at).is_some_and(|row| starts(row, &mark.text));
-            let by_id = mark.id.as_deref().and_then(|id| session.row_of(id)).filter(|at| has(*at));
+            let by_id = mark.id.as_deref().and_then(|id| session.place_of_entry(id)).filter(|at| has(*at));
             let found = by_id.or_else(|| has(mark.at).then_some(mark.at)).or_else(|| session.rows_in(..).find_map(|(at, row)| starts(row, &mark.text).then_some(at)));
             match found {
                 Some(at) => (mark.at, mark.found) = (at, true),

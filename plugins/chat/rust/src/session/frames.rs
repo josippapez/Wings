@@ -1,6 +1,6 @@
 //! Claude Code's session as `wings.session.v1` frames (`wings_plugin::session_provider`), the words the chat will draw any
 //! provider's sessions from: what its lines say (`claude_in::events`) as the frames a provider streams, and `describe`.
-//! The chat doesn't draw from these yet; the item ids they carry are the ones `event.rs` describes.
+//! The conversation folds these (`conversation.rs`); the item ids they carry are the ones `event.rs` describes.
 //!
 //! What has no frame stays the chat's own: Claude Code's dialogs (a refusal, a consent, auto mode's fallback), its
 //! background tasks, a rewind, and the models and commands (`models` and `commands` answer those). An answer to a request
@@ -18,6 +18,33 @@ use super::claude_in::{self, Blocks};
 use super::event::{Block, Event, Permission, Window};
 use super::{Item, PLAN_APPROVALS, Progress, ask_detail, edit_key, exit_code, option_preview, progress, said_or_finished, summary};
 use crate::elicitation::{Elicitation, Field, Input, Kind as ElicitKind};
+
+/// Where a new entry goes: the wire says it as `after` ("" for the very start, an id for right after that entry, nothing
+/// for the end), which stays at the edge (`of_wire`, `wire`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Place {
+    Start,
+    After(String),
+    End,
+}
+
+impl Place {
+    pub fn of_wire(after: Option<&str>) -> Self {
+        match after {
+            Some("") => Self::Start,
+            Some(id) => Self::After(id.to_owned()),
+            None => Self::End,
+        }
+    }
+
+    pub fn wire(self) -> Option<String> {
+        match self {
+            Self::Start => Some(String::new()),
+            Self::After(id) => Some(id),
+            Self::End => None,
+        }
+    }
+}
 
 /// Who Claude Code is to the chat, and what it can do. `version` is the Claude Code the chats run.
 pub fn describe(version: &str) -> Describe {
@@ -136,10 +163,10 @@ impl Frames {
         (said, false)
     }
 
-    /// A row the session made of its own, as `item` (`id` when it has one already, as a row it changed), placed right after
-    /// the item or notice `after` ("" for the very start), with its id. Nothing for a row no frame says (a card, a turn's
+    /// A row the session made of its own, as `item` (`id` when it has one already, as a row it changed), placed at `place`,
+    /// with its id. Nothing for a row no frame says (a card, a turn's
     /// end, which `turn.done` says).
-    pub fn row(&mut self, item: &Item, id: Option<String>, after: Option<String>, now: u64) -> Option<(String, Vec<wire::Frame>)> {
+    pub fn row(&mut self, item: &Item, id: Option<String>, place: Place, now: u64) -> Option<(String, Vec<wire::Frame>)> {
         let done = |failed: bool| if failed { ItemStatus::Failed } else { ItemStatus::Done };
         // A call, and a command of yours, is the item its own id names.
         let id = id.or_else(|| if let Item::Tool(tool) | Item::Shell(tool) = item { Some(tool.id.clone()) } else { None });
@@ -147,7 +174,7 @@ impl Frames {
             Item::Error(text) | Item::Notice(text) => {
                 let level = if matches!(item, Item::Error(_)) { NoticeLevel::Error } else { NoticeLevel::Info };
                 let id = id.unwrap_or_else(|| format!("notice-{}", self.seq + 1));
-                let frames = self.frames(vec![wire::Event::Notice { level, text: text.clone(), retry_at: None, id: Some(id.clone()), after }]);
+                let frames = self.frames(vec![wire::Event::Notice { level, text: text.clone(), retry_at: None, id: Some(id.clone()), after: place.wire() }]);
                 return Some((id, frames));
             }
             Item::User(text) => (ItemStatus::Done, user_body(text), Vec::new()),
@@ -166,6 +193,8 @@ impl Frames {
                     name: tool.name.clone(),
                     action: if matches!(item, Item::Shell(_)) { ToolAction::Run } else { action(&tool.name) },
                     title: tool.summary.clone(),
+                    // The session's row keeps the input only as what it shows (`Tool::input`), not as the JSON Claude sent, so
+                    // the conversation's input is what the line that made the call said (`said`): a row told again leaves it.
                     input: Value::Null,
                     output: tool.output.as_ref().map(|(output, _)| output.clone()),
                     exit_code: None,
@@ -192,20 +221,20 @@ impl Frames {
             Item::Allowed(what, detail) => (ItemStatus::Done, ItemBody::Allowed { what: what.clone(), detail: detail.clone() }, Vec::new()),
             Item::Ask(_) | Item::Stopped | Item::Worked(..) => return None,
         };
-        Some(self.placed(id, status, now, body, pictures, after))
+        Some(self.placed(id, status, now, body, pictures, place))
     }
 
     /// A row the session made of its own that the frames give as an item of their own kind, like a compaction: placed
-    /// right after `after`.
-    pub fn row_as(&mut self, body: ItemBody, after: Option<String>, now: u64) -> (String, Vec<wire::Frame>) {
-        self.placed(None, ItemStatus::Done, now, body, Vec::new(), after)
+    /// at `place`.
+    pub fn row_as(&mut self, body: ItemBody, place: Place, now: u64) -> (String, Vec<wire::Frame>) {
+        self.placed(None, ItemStatus::Done, now, body, Vec::new(), place)
     }
 
-    fn placed(&mut self, id: Option<String>, status: ItemStatus, now: u64, body: ItemBody, pictures: Vec<String>, after: Option<String>) -> (String, Vec<wire::Frame>) {
+    fn placed(&mut self, id: Option<String>, status: ItemStatus, now: u64, body: ItemBody, pictures: Vec<String>, place: Place) -> (String, Vec<wire::Frame>) {
         let mut said = self.item(id.as_ref(), status, now, body);
         let mut id = String::new();
         if let Some(wire::Event::ItemUpdated(item)) = said.first_mut() {
-            (item.pictures, item.after, id) = (pictures, after, item.id.clone());
+            (item.pictures, item.after, id) = (pictures, place.wire(), item.id.clone());
         }
         (id, self.frames(said))
     }

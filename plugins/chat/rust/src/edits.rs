@@ -113,6 +113,14 @@ impl Edits {
         self.paths.retain(|path| list.iter().any(|edit| edit.path == *path));
     }
 
+    /// A row was put in at conversation position `at`: the results heard from there on come one position later. A
+    /// result's position is where the items ended when it came, so one at `at` came before the new row.
+    pub fn shift(&mut self, at: usize) {
+        for edit in self.list.iter_mut().filter(|edit| edit.at > at) {
+            edit.at += 1;
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Edits::default();
     }

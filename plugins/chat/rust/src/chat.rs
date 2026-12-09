@@ -2550,7 +2550,7 @@ impl Chat {
         let (session, shown) = (&self.session, self.session.walk().end);
         self.open_steps.retain(|key| match key.strip_prefix("at-").and_then(|at| at.parse::<usize>().ok()) {
             Some(at) => at < shown,
-            None => session.row_of(key).is_some(),
+            None => session.place_of_entry(key).is_some(),
         });
     }
 }

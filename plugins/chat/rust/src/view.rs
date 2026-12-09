@@ -1208,7 +1208,7 @@ fn step(tool: &Tool, opened: bool, c: &Chat) -> Node {
     };
     let failure = tool.output.as_ref().filter(|(_, failed)| *failed).map(|(output, _)| badge(exit_code(output).map_or("Failed".to_owned(), |code| format!("Failed · exit {code}")), Some("danger")));
     // A subagent's description is a sentence, not a command or a path: plain text.
-    let subagent = matches!(tool.name.as_str(), "Task" | "Agent");
+    let subagent = crate::session::is_subagent_tool(&tool.name);
     let shell = tool.name == "Shell";
     // The kinds Claude does most (searches, reads, edits, test runs...) get the board's row: icon, verb, target, a small picture
     // of the result, and the time. Written from the call's own input and result, so it never changes once the call has ended.
@@ -1299,7 +1299,7 @@ fn call_head(tool: &Tool, look: &crate::tool_pictures::Look, opened: bool, c: &C
 
 /// A subagent's call opens its conversation in the sidebar, once Claude Code has said its id.
 fn open_subagent(tool: &Tool, c: &Chat) -> Option<Node> {
-    if !matches!(tool.name.as_str(), "Task" | "Agent") || !crate::subagent_relay::can_open(c, &tool.id) {
+    if !crate::session::is_subagent_tool(&tool.name) || !crate::subagent_relay::can_open(c, &tool.id) {
         return None;
     }
     let id = tool.id.clone();

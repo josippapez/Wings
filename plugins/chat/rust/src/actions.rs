@@ -68,7 +68,7 @@ impl Session {
 
 /// Whether a tool call of this name can be moved to the background: a command, or a subagent that Claude waits for.
 pub fn can_background(tool_name: &str) -> bool {
-    matches!(tool_name, "Bash" | "Task" | "Agent")
+    tool_name == "Bash" || crate::session::is_subagent_tool(tool_name)
 }
 
 /// A background agent that still runs, which a message can go to.

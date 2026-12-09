@@ -2,7 +2,7 @@
 //! from the entries of its transcript when an earlier session is resumed. The two share their `user` and `assistant`
 //! shapes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 use wings_plugin::format::parse_time;
@@ -517,28 +517,14 @@ pub struct Session {
     pub meter: Meter,
     /// Claude's checklist as it stands now.
     pub todos: Vec<Todo>,
-    /// The session as its `wings.session.v1` frames make it, from the same lines: the view's surfaces draw from it as they
-    /// move onto it, the checklist first.
+    /// The session as its `wings.session.v1` frames make it, from the same lines: the view draws the messages and replies
+    /// from it (`rows.rs`); `items` still decides the order of the rows.
     #[cfg(any(feature = "chat", test))]
     frames: frames::Frames,
     #[cfg(any(feature = "chat", test))]
     pub conversation: crate::conversation::Conversation,
-    /// The conversation's entry each row of `items` is, by its place there (`rows.rs`): the messages and replies the view
-    /// draws from it. Only the session's own, as a subagent's lines make no frames.
-    rows: BTreeMap<usize, String>,
-    /// Each call's row as the view draws it, by its entry's id, made from the entry (`Session::call`).
-    #[cfg(any(feature = "chat", test))]
-    calls: HashMap<String, Tool>,
-    /// The ids of the subagent calls (`Task`, `Agent`) in `calls`, in the order they were first told: what the screens that
-    /// list the session's subagents read, so none walks every row for them.
-    #[cfg(any(feature = "chat", test))]
-    helpers: Vec<String>,
-    /// The ids of the calls in `calls` with no output yet, in the order they were first told, shell commands of yours left out.
-    #[cfg(any(feature = "chat", test))]
-    open_calls: Vec<String>,
-    /// The entry of the job item that ended each call that went to the background, by the call's id: the last one told.
-    #[cfg(any(feature = "chat", test))]
-    ended: HashMap<String, String>,
+    /// The rows and calls the page draws from the conversation, and the places in `items` they keep (`drawn.rs`).
+    drawn: drawn::Drawn,
     /// One of the session's own lines is being heard: the rows it adds are paired with the entries its frames make when
     /// each of its parts is read (`Session::pair`).
     hearing: bool,
@@ -666,12 +652,12 @@ impl Session {
     /// planned is gone. What Claude Code reports about itself (models, commands, mode, limits) stays.
     pub fn reset(&mut self, id: &str) {
         self.items.clear();
+        #[cfg(any(feature = "chat", test))]
         self.said_cut(None);
         self.live.clear();
         self.thinking = false;
         self.writing = None;
-        self.prompts.clear();
-        self.mods.cut(0);
+        self.truncate_at(0);
         self.edits.clear();
         self.rewind = None;
         self.restored = None;
@@ -680,8 +666,6 @@ impl Session {
         self.subagents.clear();
         self.refusals.clear();
         self.blocked.clear();
-        self.done.clear();
-        self.rows.clear();
         self.agents.clear();
         self.tasks.clear();
         self.goal = None;
@@ -712,7 +696,7 @@ impl Session {
             let frames = self.frames.sent(uuid, text, pictures, starts, self.now);
             self.tell(frames);
             self.conversation.take_made();
-            self.rows.insert(self.items.len(), uuid.to_owned());
+            self.drawn.set_row(self.items.len(), uuid.to_owned());
             self.items.push(item);
             return;
         }
@@ -726,8 +710,7 @@ impl Session {
         pictures.iter().map(|(_, data)| images::keep(data)).collect()
     }
 
-    /// Drops your message at `at` and everything after it.
-    /// Says so at the top when a transcript read back came to the most entries the host gives (`chat::HISTORY_ALL`): a
+    /// Says so at the top when a transcript read back came to the most entries the host gives (`HISTORY_ALL`): a
     /// session longer than that has its earlier messages unread, which a conversation starting mid-way would hide.
     pub fn read_back(&mut self, entries: &[Value]) {
         if entries.len() >= HISTORY_ALL as usize {
@@ -735,26 +718,50 @@ impl Session {
         }
     }
 
+    /// Drops your message at `at` and everything after it.
     pub(crate) fn cut(&mut self, at: usize) {
         // A card that waited in what is cut goes with it.
         #[cfg(any(feature = "chat", test))]
-        for item in self.items.iter().skip(at) {
-            if let Item::Ask(Ask { request, answer: None, .. }) = item {
-                for frame in self.frames.withdrawn(request) {
-                    self.conversation.frame(frame);
-                }
+        {
+            let waiting: Vec<String> = self.items.iter().skip(at).filter_map(|item| match item {
+                Item::Ask(Ask { request, answer: None, .. }) => Some(request.clone()),
+                _ => None,
+            }).collect();
+            for request in waiting {
+                let frames = self.frames.withdrawn(&request);
+                self.tell(frames);
             }
         }
-        let after = self.row_before(at);
-        self.said_cut(Some(after).filter(|after| !after.is_empty()));
+        #[cfg(any(feature = "chat", test))]
+        {
+            let after = self.row_before(at);
+            self.said_cut(after);
+        }
         self.items.truncate(at);
         self.low = Some(self.low.map_or(at, |low| low.min(at)));
+        self.truncate_at(at);
+    }
+
+    /// Drops every place the session keeps at `at` or after it: when each reply was done, your messages, what mods, edits
+    /// and artifacts kept by position, and the conversation's rows. Where `items` is cut, this is called.
+    pub(super) fn truncate_at(&mut self, at: usize) {
         self.done.retain(|of, _| *of < at);
-        self.rows.retain(|of, _| *of < at);
         self.prompts.retain(|prompt| prompt.at < at);
         self.mods.cut(at);
         self.edits.cut(at);
         self.artifacts.cut(at);
+        self.drawn.truncate_at(at);
+    }
+
+    /// Moves every place the session keeps from `at` on one later: a row was put in at `at`. Where `items` has one put in,
+    /// this is called.
+    pub(super) fn shift_from(&mut self, at: usize) {
+        self.done = std::mem::take(&mut self.done).into_iter().map(|(of, done)| (if of >= at { of + 1 } else { of }, done)).collect();
+        self.prompts.iter_mut().filter(|prompt| prompt.at >= at).for_each(|prompt| prompt.at += 1);
+        self.mods.shift(at);
+        self.edits.shift(at);
+        self.artifacts.shift(at);
+        self.drawn.shift_from(at);
     }
 
     /// How long the call `id` ran (ms): from its line's time to its result's, or for a command in the background, which
@@ -762,7 +769,7 @@ impl Session {
     pub fn ran_for(&self, id: &str) -> Option<u64> {
         self.ran.get(id).copied().or_else(|| {
             #[cfg(any(feature = "chat", test))]
-            return self.conversation.item(self.ended.get(id)?).and_then(rows::job_of).and_then(|done| done.took);
+            return self.conversation.item(self.drawn.ended.get(id)?).and_then(rows::job_of).and_then(|done| done.took);
             #[cfg(not(any(feature = "chat", test)))]
             self.items.iter().rev().find_map(|item| match item {
                 Item::Finished(done) if done.call == id => done.took,
@@ -803,8 +810,7 @@ impl Session {
     /// Adds `item` at `at`, among items already there.
     pub fn insert_item(&mut self, at: usize, item: Item) {
         self.items.insert(at, item);
-        self.done = std::mem::take(&mut self.done).into_iter().map(|(of, done)| (if of >= at { of + 1 } else { of }, done)).collect();
-        self.rows = std::mem::take(&mut self.rows).into_iter().map(|(of, id)| (if of >= at { of + 1 } else { of }, id)).collect();
+        self.shift_from(at);
     }
 
     /// Whether `text` is one of a Claude Code plugin's own slash commands (its entry in the commands list has a `plugin`
@@ -871,9 +877,8 @@ impl Session {
         #[cfg(any(feature = "chat", test))]
         {
             let known = self.conversation.requests.iter().find(|open| open.id == request).and_then(|open| open.options.iter().find(|known| Some(known.effect) == effect)).map(|known| known.id.clone());
-            for frame in self.frames.answered(request, known.or(option.map(str::to_owned))) {
-                self.conversation.frame(frame);
-            }
+            let frames = self.frames.answered(request, known.or(option.map(str::to_owned)));
+            self.tell(frames);
         }
         #[cfg(not(any(feature = "chat", test)))]
         let _ = (request, effect, option);
@@ -1035,7 +1040,7 @@ impl Session {
     #[cfg(any(feature = "chat", test))]
     pub fn turn_subagents(&self) -> (usize, usize) {
         self.turn().into_iter().fold((0, 0), |(started, running), row| match row {
-            Row::Call(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => (started + 1, running + usize::from(self.runs(tool))),
+            Row::Call(tool) if is_subagent_tool(&tool.name) => (started + 1, running + usize::from(self.runs(tool))),
             _ => (started, running),
         })
     }
@@ -1044,7 +1049,7 @@ impl Session {
     #[cfg(any(feature = "chat", test))]
     pub fn turn_helper_ids(&self) -> Vec<&str> {
         self.turn().into_iter().filter_map(|row| match row {
-            Row::Call(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => Some(tool.id.as_str()),
+            Row::Call(tool) if is_subagent_tool(&tool.name) => Some(tool.id.as_str()),
             _ => None,
         }).collect()
     }
@@ -1068,7 +1073,7 @@ impl Session {
             Row::Call(tool) if self.runs(tool) => Some(tool),
             _ => None,
         }).collect();
-        (!running.is_empty() && running.iter().all(|tool| matches!(tool.name.as_str(), "Task" | "Agent"))).then_some(running.len())
+        (!running.is_empty() && running.iter().all(|tool| is_subagent_tool(&tool.name))).then_some(running.len())
     }
 }
 
@@ -1143,6 +1148,7 @@ mod claude_in;
 mod claude_out;
 mod command;
 mod draft;
+mod drawn;
 mod event;
 mod frames;
 mod heard;
@@ -1160,8 +1166,10 @@ pub(crate) use ask::shown;
 use ask::{ask_detail, caution, reason};
 use claude_in::said_or_finished;
 pub(crate) use tool::doing;
-pub use tool::{Writing, summary};
+pub use tool::{Writing, is_subagent_tool, summary};
 use tool::{detail, input_of};
+#[cfg(any(feature = "chat", test))]
+pub(crate) use frames::Place;
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use claude_out::lines;

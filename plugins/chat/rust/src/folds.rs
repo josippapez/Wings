@@ -61,7 +61,7 @@ impl Kind {
             "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => Kind::Edit,
             "Grep" | "Glob" => Kind::Search,
             "WebFetch" | "WebSearch" => Kind::Web,
-            "Task" | "Agent" => Kind::Subagent,
+            name if crate::session::is_subagent_tool(name) => Kind::Subagent,
             _ => Kind::Other,
         }
     }

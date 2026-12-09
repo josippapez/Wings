@@ -40,7 +40,7 @@ fn golden(fixture: &str, stream: &str) {
         // so the page keeps what Wings holds of it: an open fold, a scroll place. An entry may only go with its row.
         for (at, (was, id)) in before.iter().enumerate() {
             let Some(id) = id else { continue };
-            if session.row_of(id).is_none() {
+            if session.place_of_entry(id).is_none() {
                 let same = session.items.get(at).is_some_and(|item| *was == format!("{item:?}"));
                 assert!(!same, "{fixture}: row {at} lost its entry {id} on line {}", line_at + 1);
             }

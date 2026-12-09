@@ -424,6 +424,13 @@ impl Mods {
         self.uuids.get(uuid).copied().filter(|at| *at < items)
     }
 
+    /// A row was put in at item `at`: the messages from there on are one item later.
+    pub fn shift(&mut self, at: usize) {
+        for item in self.uuids.values_mut().filter(|item| **item >= at) {
+            *item += 1;
+        }
+    }
+
     /// Forgets the messages from item `at` on (a rewind cut them), or all of them.
     pub fn cut(&mut self, at: usize) {
         self.uuids.retain(|_, item| *item < at);

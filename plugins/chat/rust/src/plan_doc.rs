@@ -306,7 +306,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use crate::session::{Detail, Item, Tool};
-    use wings_plugin::session_provider as wire;
 
     fn tool(id: &str, output: Option<(&str, bool)>) -> Item {
         Item::Tool(Tool { id: id.into(), name: "ExitPlanMode".into(), summary: String::new(), output: output.map(|(said, failed)| (said.into(), failed)), detail: Detail::Plain, input: Default::default(), images: Vec::new() })
@@ -317,21 +316,7 @@ mod tests {
         let mut session = Session::default();
         session.set_rows(items);
         for (id, plan) in asking {
-            session.conversation.requests.push(wire::Request {
-                id: (*id).into(),
-                kind: RequestKind::Plan,
-                item: None,
-                title: "Claude's plan".into(),
-                detail: Some((*plan).into()),
-                options: Vec::new(),
-                questions: Vec::new(),
-                feedback: false,
-                reason: None,
-                caution: false,
-                at: None,
-                edit: None,
-                url: None,
-            });
+            session.conversation.requests.push(crate::conversation::plan_request(id, plan));
         }
         session
     }

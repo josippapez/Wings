@@ -5,6 +5,8 @@
 
 use super::*;
 #[cfg(any(feature = "chat", test))]
+use std::collections::BTreeMap;
+#[cfg(any(feature = "chat", test))]
 use crate::conversation::Entry;
 #[cfg(any(feature = "chat", test))]
 use std::borrow::Cow;
@@ -116,6 +118,42 @@ pub(super) fn job_of(item: &wire::Item) -> Option<Finished> {
     })
 }
 
+/// The item of `items` the conversation's `entry` is: `row_of_entry`'s other way, which `neutral.rs` follows a provider's
+/// frames with. A new kind of entry or item is edited in both. None for an entry no row is (a file change, a plan).
+#[cfg(any(feature = "chat", test))]
+pub(super) fn item_of(entry: &Entry) -> Option<Item> {
+    let item = match entry {
+        Entry::Item(item) => item,
+        Entry::Notice { level: NoticeLevel::Error, text, .. } => return Some(Item::Error(text.clone())),
+        Entry::Notice { text, .. } => return Some(Item::Notice(text.clone())),
+        Entry::TurnEnded { status: TurnStatus::Failed, error, .. } => return Some(Item::Error(error.clone().unwrap_or_default())),
+        Entry::TurnEnded { status: TurnStatus::Interrupted, .. } => return Some(Item::Stopped),
+        Entry::TurnEnded { duration_ms, spend, .. } => {
+            let spend = spend.map_or_else(Spend::default, |spent| Spend { input: spent.input, output: spent.output, cache_read: spent.cache_read, cache_write: spent.cache_write, cost: spent.cost });
+            return Some(Item::Worked(*duration_ms, spend));
+        }
+    };
+    Some(match &item.body {
+        ItemBody::UserMessage { text, from: None, .. } if item.pictures.is_empty() => Item::User(text.clone()),
+        ItemBody::UserMessage { text, from: None, .. } => Item::UserImages(text.clone(), item.pictures.clone()),
+        ItemBody::UserMessage { text, from: Some(from), .. } => Item::Note(from.clone(), text.clone()),
+        ItemBody::Note { title, text } => Item::Note(title.clone(), text.clone()),
+        ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Item::Images(item.pictures.clone()),
+        ItemBody::AssistantMessage { text, .. } => Item::Text(text.clone()),
+        ItemBody::Reasoning { text, duration_ms, .. } => Item::Thought(text.clone().unwrap_or_default(), duration_ms.unwrap_or(0)),
+        ItemBody::Subagent { name, session, summary, note } => {
+            Item::Report(Report { from: session.clone(), name: name.clone(), text: summary.clone().unwrap_or_default(), note: note.clone(), call: item.id.clone() })
+        }
+        ItemBody::Tool { by_person: false, .. } => Item::Tool(tool_of(item)?),
+        ItemBody::Tool { .. } => Item::Shell(tool_of(item)?),
+        ItemBody::Divider { text } => Item::Divider(text.clone()),
+        ItemBody::Compaction { trigger, tokens_before, tokens_after, .. } => Item::Divider(notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after)),
+        ItemBody::Job { .. } => Item::Finished(job_of(item)?),
+        ItemBody::Allowed { what, detail } => Item::Allowed(what.clone(), detail.clone()),
+        ItemBody::FileChange { .. } | ItemBody::Plan { .. } => return None,
+    })
+}
+
 /// The rows the view walks (`Session::walk`): those that are an entry of the conversation, by their places in `items`, and
 /// where `items` ends.
 #[cfg(any(feature = "chat", test))]
@@ -165,20 +203,20 @@ impl Session {
     /// card).
     #[cfg(any(feature = "chat", test))]
     pub fn row_at(&self, at: usize) -> Option<Row<'_>> {
-        self.entry_row(self.conversation.entry(self.rows.get(&at)?)?)
+        self.row_of_entry(self.conversation.entry(self.drawn.id_at(at)?)?)
     }
 
     /// The rows in `range` of `items` that are entries, by their places, as the view draws them: what the screens read of
     /// the conversation.
     #[cfg(any(feature = "chat", test))]
     pub fn rows_in(&self, range: impl std::ops::RangeBounds<usize>) -> impl DoubleEndedIterator<Item = (usize, Row<'_>)> {
-        self.rows.range(range).filter_map(|(at, id)| Some((*at, self.entry_row(self.conversation.entry(id)?)?)))
+        self.drawn.rows().range(range).filter_map(|(at, id)| Some((*at, self.row_of_entry(self.conversation.entry(id)?)?)))
     }
 
     /// The conversation's `entry` as the view draws it. None for an entry no row is (a file change, a plan), and for a call
     /// not made into its row yet.
     #[cfg(any(feature = "chat", test))]
-    pub(crate) fn entry_row<'a>(&'a self, entry: &'a Entry) -> Option<Row<'a>> {
+    pub(crate) fn row_of_entry<'a>(&'a self, entry: &'a Entry) -> Option<Row<'a>> {
         let item = match entry {
             Entry::Item(item) => item,
             Entry::Notice { level: NoticeLevel::Error, text, .. } => return Some(Row::Error(text)),
@@ -198,8 +236,8 @@ impl Session {
             ItemBody::AssistantMessage { text, .. } => Row::Reply(text),
             ItemBody::Reasoning { text, duration_ms, .. } => Row::Thought(text.as_deref().unwrap_or_default(), duration_ms.unwrap_or(0)),
             ItemBody::Subagent { name, session, summary, note } => Row::Report { from: session, name, text: summary.as_deref().unwrap_or_default(), note: note.as_deref() },
-            ItemBody::Tool { by_person: false, .. } => Row::Call(self.calls.get(&item.id)?),
-            ItemBody::Tool { .. } => Row::Shell(self.calls.get(&item.id)?),
+            ItemBody::Tool { by_person: false, .. } => Row::Call(self.drawn.calls.get(&item.id)?),
+            ItemBody::Tool { .. } => Row::Shell(self.drawn.calls.get(&item.id)?),
             ItemBody::Divider { text } => Row::Divider(Cow::Borrowed(text)),
             ItemBody::Compaction { trigger, tokens_before, tokens_after, .. } => Row::Divider(Cow::Owned(notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after))),
             ItemBody::Job { .. } => Row::Job(job_of(item)?),
@@ -210,18 +248,20 @@ impl Session {
 
     /// The conversation's item the row at `at` of `items` is, when it is one.
     #[cfg(test)]
-    pub fn row(&self, at: usize) -> Option<&wire::Item> {
-        self.conversation.item(self.rows.get(&at)?)
+    pub fn entry_item_at(&self, at: usize) -> Option<&wire::Item> {
+        self.conversation.item(self.drawn.id_at(at)?)
     }
 
     /// The id of the conversation's entry the row at `at` is, when it has one.
+    #[cfg(any(feature = "chat", test))]
     pub fn entry_id(&self, at: usize) -> Option<&str> {
-        self.rows.get(&at).map(String::as_str)
+        self.drawn.id_at(at)
     }
 
-    /// The row that is the conversation's entry `id`, when the session has one.
-    pub fn row_of(&self, id: &str) -> Option<usize> {
-        self.rows.iter().find(|(_, of)| *of == id).map(|(at, _)| *at)
+    /// The place in `items` of the first row that is the conversation's entry `id`, when the session has one.
+    #[cfg(any(feature = "chat", test))]
+    pub fn place_of_entry(&self, id: &str) -> Option<usize> {
+        self.drawn.place_of(id)
     }
 
     /// Adds `item`, a row of the session's own (an error or a note of the chat's): told to the conversation after the rows
@@ -240,13 +280,26 @@ impl Session {
         self.insert_item(at, item);
         #[cfg(any(feature = "chat", test))]
         {
-            let after = self.place_after(self.row_before(at));
-            if let Some((id, frames)) = self.frames.row(&self.items[at], None, after, self.now) {
-                self.tell(frames);
-                self.conversation.take_made();
-                self.rows.insert(at, id);
-            }
+            let place = self.place_after(self.row_before(at));
+            self.tell_row(at, place);
         }
+    }
+
+    /// Tells the conversation the row at `at` of `items`, at `place`, and keeps the entry it makes as the row's. None for a
+    /// row no frame says. Every row the session adds of its own goes in through this.
+    #[cfg(any(feature = "chat", test))]
+    fn tell_row(&mut self, at: usize, place: Place) -> Option<String> {
+        let (id, frames) = self.frames.row(&self.items[at], None, place, self.now)?;
+        Some(self.told_row(at, id, frames))
+    }
+
+    /// Takes in the `frames` that made the entry `id`, which is the row at `at`.
+    #[cfg(any(feature = "chat", test))]
+    fn told_row(&mut self, at: usize, id: String, frames: Vec<wire::Frame>) -> String {
+        self.tell(frames);
+        self.conversation.take_made();
+        self.drawn.set_row(at, id.clone());
+        id
     }
 
     /// The row at `at` is `item` now, in the conversation too.
@@ -258,8 +311,8 @@ impl Session {
     /// The row at `at` changed: its entry says what it says now.
     pub(crate) fn said_again(&mut self, at: usize) {
         #[cfg(any(feature = "chat", test))]
-        if let Some(id) = self.rows.get(&at).cloned() {
-            if let Some((_, mut frames)) = self.frames.row(&self.items[at], Some(id.clone()), None, self.now) {
+        if let Some(id) = self.drawn.id_at(at).map(str::to_owned) {
+            if let Some((_, mut frames)) = self.frames.row(&self.items[at], Some(id.clone()), Place::End, self.now) {
                 // A call told again keeps the input the conversation has of it: the session's row holds only what it shows.
                 if let Some(ItemBody::Tool { input: kept, .. }) = self.conversation.item(&id).map(|item| &item.body) {
                     for frame in &mut frames {
@@ -281,34 +334,34 @@ impl Session {
     pub(crate) fn push_as(&mut self, item: Item, body: wire::ItemBody) {
         let at = self.items.len();
         self.items.push(item);
-        let after = self.place_after(self.row_before(at));
-        let (id, frames) = self.frames.row_as(body, after, self.now);
-        self.tell(frames);
-        self.conversation.take_made();
-        self.rows.insert(at, id);
+        let place = self.place_after(self.row_before(at));
+        let (id, frames) = self.frames.row_as(body, place, self.now);
+        self.told_row(at, id, frames);
     }
 
-    /// The entry of the nearest row before `at` that has one, or "" (the very start) when none does.
-    pub(super) fn row_before(&self, at: usize) -> String {
-        (0..at).rev().find_map(|at| self.rows.get(&at).cloned()).unwrap_or_default()
-    }
-
-    /// Where a new entry goes to come right after the entry `id` ("" for the very start): nowhere to say when that is the end.
+    /// The entry of the nearest row before `at` that has one: none when no row does, the very start.
     #[cfg(any(feature = "chat", test))]
-    fn place_after(&self, id: String) -> Option<String> {
-        let last = self.conversation.entries.last().map(Entry::id);
-        (last.unwrap_or_default() != id).then_some(id)
+    pub(super) fn row_before(&self, at: usize) -> Option<String> {
+        self.drawn.rows().range(..at).next_back().map(|(_, id)| id.clone())
+    }
+
+    /// Where a new entry goes to come right after the entry `id` (the very start for none): the end when that entry is the
+    /// last one already.
+    #[cfg(any(feature = "chat", test))]
+    fn place_after(&self, id: Option<String>) -> Place {
+        match (self.conversation.entries.last().map(Entry::id), id) {
+            (None, _) => Place::End,
+            (Some(last), Some(id)) if last == id => Place::End,
+            (Some(_), Some(id)) => Place::After(id),
+            (Some(_), None) => Place::Start,
+        }
     }
 
     /// The conversation is cut back to the entry `after`, or to nothing.
+    #[cfg(any(feature = "chat", test))]
     pub(super) fn said_cut(&mut self, after: Option<String>) {
-        #[cfg(any(feature = "chat", test))]
-        {
-            let frames = self.frames.cut(after);
-            self.tell(frames);
-        }
-        #[cfg(not(any(feature = "chat", test)))]
-        let _ = after;
+        let frames = self.frames.cut(after);
+        self.tell(frames);
     }
 
     /// Takes `frames` into the conversation.
@@ -326,11 +379,11 @@ impl Session {
             self.conversation.frame(frame);
             // The calls cut with their entries go with them; the rest stay drawn.
             if cut {
-                let conversation = &self.conversation;
-                self.calls.retain(|id, _| conversation.item(id).is_some());
-                self.helpers.retain(|id| self.calls.contains_key(id));
-                self.open_calls.retain(|id| self.calls.contains_key(id));
-                self.ended.retain(|_, ended| conversation.item(ended).is_some());
+                let (conversation, drawn) = (&self.conversation, &mut self.drawn);
+                drawn.calls.retain(|id, _| conversation.item(id).is_some());
+                drawn.helpers.retain(|id| drawn.calls.contains_key(id));
+                drawn.open_calls.retain(|id| drawn.calls.contains_key(id));
+                drawn.ended.retain(|_, ended| conversation.item(ended).is_some());
             }
             // A call's row as the view draws it, made again from its entry each time the entry changes.
             if let Some(item) = id.and_then(|id| self.conversation.item(&id)) {
@@ -340,7 +393,7 @@ impl Session {
                     self.keep_call(call, yours);
                 }
                 if let Some((call, id)) = done {
-                    self.ended.insert(call, id);
+                    self.drawn.ended.insert(call, id);
                 }
             }
         }
@@ -350,15 +403,15 @@ impl Session {
     /// command you ran from the message box.
     #[cfg(any(feature = "chat", test))]
     fn keep_call(&mut self, call: Tool, yours: bool) {
-        let (id, helper, open) = (call.id.clone(), matches!(call.name.as_str(), "Task" | "Agent"), call.output.is_none() && !yours);
-        let told = self.calls.insert(id.clone(), call).is_some();
+        let (id, helper, open) = (call.id.clone(), is_subagent_tool(&call.name), call.output.is_none() && !yours);
+        let told = self.drawn.calls.insert(id.clone(), call).is_some();
         if !told && helper {
-            self.helpers.push(id.clone());
+            self.drawn.helpers.push(id.clone());
         }
-        match (open, self.open_calls.iter().rposition(|of| *of == id)) {
-            (true, None) => self.open_calls.push(id),
+        match (open, self.drawn.open_calls.iter().rposition(|of| *of == id)) {
+            (true, None) => self.drawn.open_calls.push(id),
             (false, Some(at)) => {
-                self.open_calls.remove(at);
+                self.drawn.open_calls.remove(at);
             }
             _ => {}
         }
@@ -367,19 +420,19 @@ impl Session {
     /// The call `id` as the view draws it, when the conversation has it.
     #[cfg(any(feature = "chat", test))]
     pub fn call_by_id(&self, id: &str) -> Option<&Tool> {
-        self.calls.get(id)
+        self.drawn.calls.get(id)
     }
 
     /// The session's subagent calls, as the view draws them, oldest first.
     #[cfg(any(feature = "chat", test))]
     pub fn helper_calls(&self) -> impl DoubleEndedIterator<Item = &Tool> {
-        self.helpers.iter().filter_map(|id| self.calls.get(id))
+        self.drawn.helpers.iter().filter_map(|id| self.drawn.calls.get(id))
     }
 
     /// The newest call that still runs (`runs`), when there is one.
     #[cfg(any(feature = "chat", test))]
     pub fn last_running_call(&self) -> Option<&Tool> {
-        self.open_calls.iter().rev().filter_map(|id| self.calls.get(id)).find(|tool| self.runs(tool))
+        self.drawn.open_calls.iter().rev().filter_map(|id| self.drawn.calls.get(id)).find(|tool| self.runs(tool))
     }
 
     /// The rows the view walks: one for each of the conversation's entries that is a row. A row is told to the conversation
@@ -387,7 +440,7 @@ impl Session {
     /// goes by the rows' places. A card waiting on you has no entry: the view draws it at the end of its turn.
     #[cfg(any(feature = "chat", test))]
     pub fn walk(&self) -> Walk<'_> {
-        Walk { rows: &self.rows, end: self.items.len() }
+        Walk { rows: self.drawn.rows(), end: self.items.len() }
     }
 
     /// Pairs each row from `from` on that has no entry yet with the first entry among those just made that is drawn as the
@@ -399,26 +452,23 @@ impl Session {
         let from = self.low.map_or(from, |low| low.min(from));
         let mut after: Option<String> = None;
         for at in from..self.items.len() {
-            if let Some(id) = self.rows.get(&at) {
-                after = Some(id.clone());
+            if let Some(id) = self.drawn.id_at(at) {
+                after = Some(id.to_owned());
                 continue;
             }
             let Some(row) = Row::of_item(&self.items[at]) else { continue };
-            let found = made.iter().position(|id| id.as_deref().and_then(|id| self.conversation.entry(id)).and_then(|entry| self.entry_row(entry)).is_some_and(|made| made == row));
+            let found = made.iter().position(|id| id.as_deref().and_then(|id| self.conversation.entry(id)).and_then(|entry| self.row_of_entry(entry)).is_some_and(|made| made == row));
             let framed = row.framed();
             if let Some(id) = found.and_then(|found| made[found].take()) {
-                self.rows.insert(at, id.clone());
+                self.drawn.set_row(at, id.clone());
                 after = Some(id);
                 continue;
             }
             if framed {
                 continue;
             }
-            let place = self.place_after(after.clone().unwrap_or_else(|| self.row_before(at)));
-            if let Some((id, frames)) = self.frames.row(&self.items[at], None, place, self.now) {
-                self.tell(frames);
-                self.conversation.take_made();
-                self.rows.insert(at, id.clone());
+            let place = self.place_after(after.clone().or_else(|| self.row_before(at)));
+            if let Some(id) = self.tell_row(at, place) {
                 after = Some(id);
             }
         }
@@ -434,11 +484,11 @@ impl Session {
         for at in checked..self.items.len() {
             let item = &self.items[at];
             let Some(row) = Row::of_item(item) else { continue };
-            if at < from && !self.rows.contains_key(&at) {
+            if at < from && self.drawn.id_at(at).is_none() {
                 continue;
             }
-            let entry = self.rows.get(&at).and_then(|id| self.conversation.entry(id));
-            assert_eq!(self.row_at(at).as_ref(), Some(&row), "row {at} in the session and {entry:?} in the conversation differ after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
+            let entry = self.drawn.id_at(at).and_then(|id| self.conversation.entry(id));
+            assert_eq!(self.row_at(at).as_ref(), Some(&row), "row {at} in the session and {entry:?} in the conversation differ after {line}: rows {:?}, entries {:?}", self.drawn.rows(), self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
         }
         // The view walks the rows that are entries, by their places: the entries' own order, with one row for each entry
         // (a call told twice, one id, is the same entry at each of its rows). Checked while the session is short, as the
@@ -448,15 +498,15 @@ impl Session {
         }
         let at: HashMap<&str, usize> = self.conversation.entries.iter().enumerate().map(|(n, entry)| (entry.id(), n)).collect();
         let mut seen = HashSet::new();
-        let order: Vec<Option<usize>> = self.rows.values().filter(|id| seen.insert(id.as_str())).map(|id| at.get(id.as_str()).copied()).collect();
-        assert!(order.iter().all(Option::is_some) && order.windows(2).all(|pair| pair[0] < pair[1]), "the rows aren't in the entries' order after {line}: rows {:?}, entries {:?}", self.rows, self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
+        let order: Vec<Option<usize>> = self.drawn.rows().values().filter(|id| seen.insert(id.as_str())).map(|id| at.get(id.as_str()).copied()).collect();
+        assert!(order.iter().all(Option::is_some) && order.windows(2).all(|pair| pair[0] < pair[1]), "the rows aren't in the entries' order after {line}: rows {:?}, entries {:?}", self.drawn.rows(), self.conversation.entries.iter().map(Entry::id).collect::<Vec<_>>());
     }
 
     /// The rows are `items`, put in by hand, each with its entry.
     #[cfg(test)]
     pub(crate) fn set_rows(&mut self, items: Vec<Item>) {
         self.said_cut(None);
-        self.rows.clear();
+        self.drawn.truncate_at(0);
         self.items = items;
         self.rows_by_hand();
     }
@@ -465,7 +515,7 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn rows_by_hand(&mut self) {
         for at in 0..self.items.len() {
-            if self.rows.contains_key(&at) {
+            if self.drawn.id_at(at).is_some() {
                 continue;
             }
             let ended = match &self.items[at] {
@@ -477,16 +527,12 @@ impl Session {
                 let frames = self.frames.made(vec![wire::Event::TurnDone { status, error: None, duration_ms, usage: None, spend }]);
                 self.tell(frames);
                 if let Some(id) = self.conversation.take_made().pop() {
-                    self.rows.insert(at, id);
+                    self.drawn.set_row(at, id);
                 }
                 continue;
             }
             let place = self.place_after(self.row_before(at));
-            if let Some((id, frames)) = self.frames.row(&self.items[at], None, place, self.now) {
-                self.tell(frames);
-                self.conversation.take_made();
-                self.rows.insert(at, id);
-            }
+            self.tell_row(at, place);
             // A call put in by hand is drawn as it was put in: its entry has no input to make what it shows of.
             if let Item::Tool(tool) | Item::Shell(tool) = &self.items[at] {
                 let yours = matches!(self.items[at], Item::Shell(_));

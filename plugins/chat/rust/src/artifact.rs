@@ -329,6 +329,16 @@ impl Artifacts {
         }
     }
 
+    /// A row was put in at item `at`: what was found from there on is one item later.
+    pub fn shift(&mut self, at: usize) {
+        let later = |found: &mut Found| found.at += usize::from(found.at >= at);
+        self.list.iter_mut().for_each(later);
+        self.unaddressed.iter_mut().for_each(later);
+        for call in self.calls.iter_mut().filter(|call| call.at >= at) {
+            call.at += 1;
+        }
+    }
+
     /// A rewind dropped the items from `at` on: the artifacts first found there go too.
     pub fn cut(&mut self, at: usize) {
         self.list.retain(|found| found.at < at);

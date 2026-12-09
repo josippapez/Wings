@@ -108,7 +108,7 @@ impl Refs {
         // An Issues call that hasn't answered yet is read again next time, for the key its answer names.
         let mut waiting = None;
         for (at, entry) in entries.iter().enumerate().skip(self.read.min(entries.len())) {
-            let named = match session.entry_row(entry) {
+            let named = match session.row_of_entry(entry) {
                 Some(Row::Message { said, .. } | Row::Reply(said)) => found_in(said),
                 Some(Row::Call(tool)) if works_on_an_issue(&tool.name) => match &tool.output {
                     Some((answer, false)) => found_in(answer).into_iter().filter(|found| matches!(found, Ref::Issue(_))).take(1).collect(),

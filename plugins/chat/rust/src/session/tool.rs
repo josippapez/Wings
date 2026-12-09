@@ -65,7 +65,7 @@ impl Writing {
             "Read" => of("Reading"),
             "Bash" => "Writing a command".into(),
             "Grep" | "Glob" => "Writing a search".into(),
-            "Task" | "Agent" => "Writing a task for a subagent".into(),
+            tool if is_subagent_tool(tool) => "Writing a task for a subagent".into(),
             tool => doing(tool, ""),
         }
     }
@@ -80,7 +80,7 @@ pub(super) fn summarized<'a>(tool: &str, input: &'a Value) -> Option<(&'a str, &
         "Grep" | "Glob" => "pattern",
         "WebFetch" => "url",
         "WebSearch" => "query",
-        "Task" | "Agent" => "description",
+        tool if is_subagent_tool(tool) => "description",
         _ => "",
     };
     let fields = input.as_object()?;
@@ -96,6 +96,11 @@ pub(super) fn input_of(tool: &str, input: &Value) -> Input {
     let fields = input.as_object().filter(|_| !shown).into_iter().flatten().filter(|(name, _)| Some(name.as_str()) != summarized.map(|(name, _)| name));
     let fields = fields.map(|(name, value)| (name.clone(), cut(&value.as_str().map_or_else(|| value.to_string(), str::to_owned), OUTPUT_KEPT))).collect();
     Input { whole, fields }
+}
+
+/// Whether `name` is the tool that starts a subagent: Claude Code names it Task or Agent, by version.
+pub fn is_subagent_tool(name: &str) -> bool {
+    matches!(name, "Task" | "Agent")
 }
 
 /// What a tool is doing, in one line: the command it runs, the file or the pattern, or else its first text input.
@@ -120,7 +125,7 @@ pub(crate) fn doing(tool: &str, summary: &str) -> String {
         "Grep" | "Glob" => format!("Searching for {}", cut(summary, 60)),
         "WebSearch" => "Searching the web".into(),
         "WebFetch" => format!("Fetching {}", cut(summary, 60)),
-        "Task" | "Agent" => "Running a subagent".into(),
+        tool if is_subagent_tool(tool) => "Running a subagent".into(),
         crate::shared_files::TOOL => "Sharing files".into(),
         UNNAMED => "Using a tool with no name".into(),
         // MCP tools are mcp__<server>__<tool>, and a plugin's server is plugin_<plugin>_<server>.

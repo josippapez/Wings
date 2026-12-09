@@ -2511,3 +2511,44 @@ fn a_clear_drops_the_waiting_calls_and_keeps_a_servers_form() {
     assert_eq!(session.conversation.requests.iter().map(|request| request.id.as_str()).collect::<Vec<_>>(), ["e1"]);
     assert_eq!(session.ops.elicitations.len(), 1);
 }
+
+/// A row put in before an earlier message of yours moves that message's place too, so a fork or a rewind of it finds
+/// its row and not the one before.
+#[test]
+fn a_row_put_in_before_a_message_moves_the_places_kept_after_it() {
+    let mut session = Session::default();
+    session.set_rows(vec![Item::User("first".into()), Item::Text("a reply".into()), Item::User("second".into())]);
+    session.prompts.push(Prompt { at: 0, uuid: "u1".into(), parent: None });
+    session.prompts.push(Prompt { at: 2, uuid: "u2".into(), parent: None });
+    session.insert_row(1, Item::Notice("A note".into()));
+    let second = session.prompts.iter().find(|prompt| prompt.uuid == "u2").unwrap().at;
+    assert_eq!(second, 3);
+    assert_eq!(session.row_at(second), Some(Row::Message { said: "second", pictures: &[] }));
+    assert_eq!(session.row_at(0), Some(Row::Message { said: "first", pictures: &[] }));
+}
+
+/// The work that follows a frame on a long session: 5,000 rows, then 1,000 frames each saying a reply near the end again.
+/// Printed with `--nocapture`; it stays well under a second when finding the row of an entry costs nothing per row.
+#[test]
+fn following_a_thousand_frames_on_five_thousand_rows_is_quick() {
+    use wings_plugin::session_provider::{self as wire, ItemBody, ItemStatus};
+    let mut session = Session::default();
+    let mut seq = 0;
+    let mut frame = |event: wire::Event| {
+        seq += 1;
+        wire::Frame { session: "s".into(), seq, turn: None, event }
+    };
+    let reply = |n: usize, text: &str| wire::Item { id: format!("a{n}"), status: ItemStatus::Done, parent: None, at: 1, body: ItemBody::AssistantMessage { text: text.into(), phase: None }, pictures: Vec::new(), after: None };
+    for n in 0..5_000 {
+        session.frame(frame(wire::Event::ItemUpdated(reply(n, "words"))));
+    }
+    assert_eq!(session.items.len(), 5_000);
+    let started = std::time::Instant::now();
+    for n in 0..1_000 {
+        session.frame(frame(wire::Event::ItemUpdated(reply(4_000 + n, "more words"))));
+    }
+    let took = started.elapsed();
+    println!("1,000 frames on 5,000 rows: {took:?}");
+    assert!(matches!(&session.items[4_999], Item::Text(text) if text == "more words") && matches!(&session.items[0], Item::Text(text) if text == "words"));
+    assert!(took.as_millis() < 5_000);
+}

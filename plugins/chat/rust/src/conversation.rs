@@ -1,10 +1,11 @@
 //! A conversation as the chat will draw any provider's session: folded from `wings.session.v1` frames alone, with no word
-//! of Claude Code's. The chat keeps one beside its `Session` (`Session::conversation`) and its surfaces move onto it one
-//! at a time, the checklist first; the parity tests (`session/parity_tests.rs`) hold the two together meanwhile.
+//! of Claude Code's. The chat keeps one beside its `Session` (`Session::conversation`). The view draws the messages and
+//! replies from it, and the plan, the open requests and the closed ones read it too, while `Session::items` still decides
+//! the order of the rows; the parity tests (`session/parity_tests.rs`) hold the two together.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use crate::session::{OUTPUT_KEPT, cut};
+use crate::session::{OUTPUT_KEPT, Place, cut};
 use wings_plugin::session_provider::{self as wire, DeltaField, ItemBody, ItemStatus, NoticeLevel, SessionState, TurnStatus};
 
 /// One row of the conversation, in the order the frames made them, each with an id of its own.
@@ -42,7 +43,7 @@ pub struct Conversation {
     /// The requests still open, in the order they opened.
     pub requests: Vec<wire::Request>,
     /// The requests that closed, oldest first, as they were asked, with how: what a plan or a question shows once answered.
-    pub closed: Vec<wire::ClosedRequest>,
+    pub closed: VecDeque<wire::ClosedRequest>,
     pub tasks: Vec<wire::Task>,
     /// Each field as last said; limits by their label.
     pub usage: wire::Usage,
@@ -89,8 +90,8 @@ impl Conversation {
                     self.entries[at] = Entry::Item(kept(item));
                 }
                 None => {
-                    let after = item.after.clone();
-                    self.place(Entry::Item(kept(item)), after.as_deref());
+                    let place = Place::of_wire(item.after.as_deref());
+                    self.place(Entry::Item(kept(item)), place);
                 }
             },
             wire::Event::ItemDelta { id, field, offset, chunk } => self.delta(&id, field, offset as usize, &chunk),
@@ -101,10 +102,10 @@ impl Conversation {
             wire::Event::RequestClosed { id, outcome, option } => {
                 if let Some(at) = self.requests.iter().position(|open| open.id == id) {
                     let request = self.requests.remove(at);
-                    self.closed.push(wire::ClosedRequest { request, outcome, option });
+                    self.closed.push_back(wire::ClosedRequest { request, outcome, option });
                     // debt: the newest CLOSED_KEPT only, as a long session answers hundreds; older ones are the transcript's.
                     if self.closed.len() > CLOSED_KEPT {
-                        self.closed.remove(0);
+                        self.closed.pop_front();
                     }
                 }
             }
@@ -114,7 +115,7 @@ impl Conversation {
                 let id = id.unwrap_or_else(|| format!("notice-{}", self.seq));
                 match self.at(&id) {
                     Some(at) => self.entries[at] = Entry::Notice { id, level, text },
-                    None => self.place(Entry::Notice { id, level, text }, after.as_deref()),
+                    None => self.place(Entry::Notice { id, level, text }, Place::of_wire(after.as_deref())),
                 }
             }
             wire::Event::ItemsCut { after } => {
@@ -137,7 +138,7 @@ impl Conversation {
                     }
                 }
                 let id = format!("turn-{}", self.seq);
-                self.place(Entry::TurnEnded { id, status, error, duration_ms, spend }, None);
+                self.place(Entry::TurnEnded { id, status, error, duration_ms, spend }, Place::End);
             }
         }
     }
@@ -155,6 +156,11 @@ impl Conversation {
         }
     }
 
+    /// Where the entry `id` is among `entries`.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.at(id)
+    }
+
     /// The entry `id`, as it stands.
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.get(self.at(id)?)
@@ -169,14 +175,14 @@ impl Conversation {
         self.at.get(id).copied()
     }
 
-    /// Adds a new entry: right after the entry `after` ("" for the very start), or at the end.
-    fn place(&mut self, entry: Entry, after: Option<&str>) {
+    /// Adds a new entry at `place`: after an entry that isn't there goes to the end.
+    fn place(&mut self, entry: Entry, place: Place) {
         let id = entry.id().to_owned();
         self.made.push(id.clone());
-        let at = match after {
-            Some("") => Some(0),
-            Some(after) => self.at(after).map(|at| at + 1),
-            None => None,
+        let at = match place {
+            Place::Start => Some(0),
+            Place::After(after) => self.at(&after).map(|at| at + 1),
+            Place::End => None,
         };
         match at.filter(|at| *at < self.entries.len()) {
             Some(at) => {
@@ -207,7 +213,7 @@ impl Conversation {
                     // Output goes to a call, which comes whole first.
                     DeltaField::Output => return,
                 };
-                self.place(Entry::Item(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body, pictures: Vec::new(), after: None }), None);
+                self.place(Entry::Item(wire::Item { id: id.to_owned(), status: ItemStatus::Running, parent: None, at: 0, body, pictures: Vec::new(), after: None }), Place::End);
                 self.entries.len() - 1
             }
         };
@@ -237,6 +243,26 @@ impl Conversation {
             self.usage.limits.retain(|kept| kept.label != limit.label);
             self.usage.limits.push(limit.clone());
         }
+    }
+}
+
+/// The request a plan asks to be approved with, as a test opens it.
+#[cfg(test)]
+pub(crate) fn plan_request(id: &str, plan: &str) -> wire::Request {
+    wire::Request {
+        id: id.into(),
+        kind: wire::RequestKind::Plan,
+        item: None,
+        title: "Claude's plan".into(),
+        detail: Some(plan.into()),
+        options: Vec::new(),
+        questions: Vec::new(),
+        feedback: false,
+        reason: None,
+        caution: false,
+        at: None,
+        edit: None,
+        url: None,
     }
 }
 
@@ -281,21 +307,7 @@ mod tests {
     /// A request that closes leaves the open ones and is kept as it was asked, with how it closed.
     #[test]
     fn a_closed_request_is_kept_as_it_was_asked() {
-        let request = |id: &str| wire::Request {
-            id: id.into(),
-            kind: wire::RequestKind::Plan,
-            item: None,
-            title: "Claude's plan".into(),
-            detail: Some("# Plan".into()),
-            options: Vec::new(),
-            questions: Vec::new(),
-            feedback: false,
-            reason: None,
-            caution: false,
-            at: None,
-            edit: None,
-            url: None,
-        };
+        let request = |id: &str| plan_request(id, "# Plan");
         let mut c = Conversation::default();
         c.frame(frame(1, wire::Event::RequestOpened(request("r1"))));
         c.frame(frame(2, wire::Event::RequestOpened(request("r2"))));

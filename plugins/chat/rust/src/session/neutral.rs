@@ -3,8 +3,7 @@
 //! entry, in the entries' order. Cards are the requests it opens, the checklist and usage are the conversation's own.
 
 use super::*;
-use crate::conversation::Entry;
-use wings_plugin::session_provider::{self as wire, ItemBody, NoticeLevel, TurnStatus};
+use wings_plugin::session_provider::{self as wire, ItemBody};
 
 impl Session {
     /// Takes in one frame of the session's provider.
@@ -50,31 +49,30 @@ impl Session {
     /// the row of the entry before it.
     fn follow_entry(&mut self, id: &str) {
         let Some(entry) = self.conversation.entry(id) else { return };
-        let Some(item) = item_of(entry) else { return };
-        if let Some(at) = self.row_of(id) {
+        let Some(item) = rows::item_of(entry) else { return };
+        if let Some(at) = self.place_of_entry(id) {
             self.items[at] = item;
             return;
         }
-        let place = self.conversation.entries.iter().position(|entry| entry.id() == id).unwrap_or(0);
-        let before = self.conversation.entries[..place].iter().rev().find_map(|entry| self.row_of(entry.id()));
+        let place = self.conversation.index_of(id).unwrap_or(0);
+        let before = self.conversation.entries[..place].iter().rev().find_map(|entry| self.place_of_entry(entry.id()));
         let at = before.map_or(0, |at| at + 1);
-        if at >= self.items.len() {
-            self.rows.insert(self.items.len(), id.to_owned());
-            self.items.push(item);
-        } else {
+        let at = if at < self.items.len() {
             self.insert_item(at, item);
-            self.rows.insert(at, id.to_owned());
-        }
+            at
+        } else {
+            self.items.push(item);
+            self.items.len() - 1
+        };
+        self.drawn.set_row(at, id.to_owned());
     }
 
     /// The conversation was cut back: the rows of the entries that went go with them, and every row after the first of them.
     fn follow_cut(&mut self) {
-        let gone = self.rows.iter().find(|(_, id)| self.conversation.entry(id).is_none()).map(|(at, _)| *at);
+        let gone = self.drawn.rows().iter().find(|(_, id)| self.conversation.entry(id).is_none()).map(|(at, _)| *at);
         if let Some(at) = gone {
             self.items.truncate(at);
-            self.rows.retain(|of, _| *of < at);
-            self.done.retain(|of, _| *of < at);
-            self.prompts.retain(|prompt| prompt.at < at);
+            self.truncate_at(at);
         }
     }
 
@@ -101,38 +99,4 @@ impl Session {
             helper: None,
         }));
     }
-}
-
-/// The row the conversation's `entry` is drawn as. None for an entry no row is (a file change, a plan).
-fn item_of(entry: &Entry) -> Option<Item> {
-    let item = match entry {
-        Entry::Item(item) => item,
-        Entry::Notice { level: NoticeLevel::Error, text, .. } => return Some(Item::Error(text.clone())),
-        Entry::Notice { text, .. } => return Some(Item::Notice(text.clone())),
-        Entry::TurnEnded { status: TurnStatus::Failed, error, .. } => return Some(Item::Error(error.clone().unwrap_or_default())),
-        Entry::TurnEnded { status: TurnStatus::Interrupted, .. } => return Some(Item::Stopped),
-        Entry::TurnEnded { duration_ms, spend, .. } => {
-            let spend = spend.map_or_else(Spend::default, |spent| Spend { input: spent.input, output: spent.output, cache_read: spent.cache_read, cache_write: spent.cache_write, cost: spent.cost });
-            return Some(Item::Worked(*duration_ms, spend));
-        }
-    };
-    Some(match &item.body {
-        ItemBody::UserMessage { text, from: None, .. } if item.pictures.is_empty() => Item::User(text.clone()),
-        ItemBody::UserMessage { text, from: None, .. } => Item::UserImages(text.clone(), item.pictures.clone()),
-        ItemBody::UserMessage { text, from: Some(from), .. } => Item::Note(from.clone(), text.clone()),
-        ItemBody::Note { title, text } => Item::Note(title.clone(), text.clone()),
-        ItemBody::AssistantMessage { text, .. } if text.is_empty() && !item.pictures.is_empty() => Item::Images(item.pictures.clone()),
-        ItemBody::AssistantMessage { text, .. } => Item::Text(text.clone()),
-        ItemBody::Reasoning { text, duration_ms, .. } => Item::Thought(text.clone().unwrap_or_default(), duration_ms.unwrap_or(0)),
-        ItemBody::Subagent { name, session, summary, note } => {
-            Item::Report(Report { from: session.clone(), name: name.clone(), text: summary.clone().unwrap_or_default(), note: note.clone(), call: item.id.clone() })
-        }
-        ItemBody::Tool { by_person: false, .. } => Item::Tool(rows::tool_of(item)?),
-        ItemBody::Tool { .. } => Item::Shell(rows::tool_of(item)?),
-        ItemBody::Divider { text } => Item::Divider(text.clone()),
-        ItemBody::Compaction { trigger, tokens_before, tokens_after, .. } => Item::Divider(notices::compacted(trigger.as_deref(), *tokens_before, *tokens_after)),
-        ItemBody::Job { .. } => Item::Finished(rows::job_of(item)?),
-        ItemBody::Allowed { what, detail } => Item::Allowed(what.clone(), detail.clone()),
-        ItemBody::FileChange { .. } | ItemBody::Plan { .. } => return None,
-    })
 }
