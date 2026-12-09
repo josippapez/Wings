@@ -9,6 +9,10 @@
 //!
 //! Each following page has one thread, which sleeps until a frame comes for it and ends when the page stops following
 //! or closes. Handing a frame on never waits for a page: a provider's `sendFrame` only queues it here.
+//!
+//! Locks are taken in one order: the `Follows` map, then a follower's `held`. More than one follower's `held` is held at
+//! once only under the map, and `Shared::frames` is locked only under the map, in `follow`. `hand` and `pace` hold no
+//! more than one `held`, and never the map while they do.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,16 +23,16 @@ use std::{
 use serde_json::Value;
 
 use super::{FrameLink, Role, calls::session_follow_params};
-use crate::page::runtime::{Delivery, Inbox, Message};
+use crate::page::runtime::{Delivery, Inbox, MAX_BROADCAST_BYTES_BEHIND, MAX_BROADCASTS_BEHIND, Message};
 
 /// The least time between two batches a page is handed: the SDK's `OUTPUT_FRAME_MS`, so a page builds at most some 30
 /// times a second however fast a provider streams.
 pub(super) const BATCH_EVERY: Duration = Duration::from_millis(33);
-/// The most frames that may wait for one page, as `MAX_BROADCASTS_BEHIND` holds a frame that is behind: past it the
-/// provider's `sendFrame` fails, and the chat reads the session again.
-const MAX_FRAMES_HELD: usize = 1024;
-/// ... and the most bytes of them, as `MAX_BROADCAST_BYTES_BEHIND`: a frame may be 4 MB.
-const MAX_BYTES_HELD: usize = 64 * 1024 * 1024;
+/// The most frames that may wait for one page, as a frame that is behind holds them: past it the provider's `sendFrame`
+/// fails, and the chat reads the session again.
+const MAX_FRAMES_HELD: usize = MAX_BROADCASTS_BEHIND;
+/// ... and the most bytes of them: a frame may be 4 MB.
+const MAX_BYTES_HELD: usize = MAX_BROADCAST_BYTES_BEHIND;
 /// The most sessions one page may follow at once. A chat page shows one, with a few subagents beside it.
 const MAX_SESSIONS: usize = 256;
 
@@ -55,13 +59,65 @@ struct Held {
     sessions: HashSet<(String, String)>,
     /// What waits for the next batch, oldest first.
     frames: Vec<Waiting>,
-    /// The frames and bytes waiting or on their way, which the bounds count.
+    /// The frames and bytes waiting or on their way, which the bounds count. Only `push`, `drop_session` and `settle`
+    /// change them, with `frames`.
     count: usize,
     bytes: usize,
     /// When the last batch went.
     last: Option<Instant>,
     /// The page stopped following or closed: its thread ends.
     gone: bool,
+}
+
+impl Held {
+    /// Whether the page follows the session `waiting` is of.
+    fn follows(&self, waiting: &Waiting) -> bool {
+        self.sessions.contains(&(waiting.provider.clone(), waiting.session.clone()))
+    }
+
+    /// Counts `frames`, which were waiting or on their way, as let go of.
+    fn release(&mut self, frames: &[Waiting]) {
+        self.count -= frames.len();
+        self.bytes -= frames.iter().map(|waiting| waiting.text.len()).sum::<usize>();
+    }
+
+    /// Lets `waiting` wait for the next batch.
+    fn push(&mut self, waiting: Waiting) {
+        self.count += 1;
+        self.bytes += waiting.text.len();
+        self.frames.push(waiting);
+    }
+
+    /// The page stops following `provider`'s `session`: what of it waits is dropped. True when it followed it.
+    fn drop_session(&mut self, provider: &str, session: &str) -> bool {
+        let followed = self.sessions.remove(&(provider.to_owned(), session.to_owned()));
+        let (dropped, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.frames).into_iter().partition(|waiting| waiting.provider == provider && waiting.session == session);
+        self.frames = kept;
+        self.release(&dropped);
+        followed
+    }
+
+    /// What became of `batch`, which `pace` took from `frames` and handed to the page's inbox. False when the page's
+    /// thread ends: it stopped, or its inbox has no room and the page misses frames.
+    fn settle(&mut self, batch: Vec<Waiting>, delivery: Delivery) -> bool {
+        match delivery {
+            Delivery::Queued => {
+                self.release(&batch);
+                true
+            }
+            Delivery::Full if !self.gone => {
+                // Ahead of what came while it was on its way, so one provider's frames stay in order. What of a session
+                // the page stopped following meanwhile is let go of, as `drop_session` does of what waits.
+                let (back, dropped): (Vec<_>, Vec<_>) = batch.into_iter().partition(|waiting| self.follows(waiting));
+                self.release(&dropped);
+                let came = std::mem::replace(&mut self.frames, back);
+                self.frames.extend(came);
+                true
+            }
+            Delivery::Full | Delivery::Stopped => false,
+        }
+    }
 }
 
 impl super::Shared {
@@ -133,17 +189,7 @@ impl Follows {
         let Some(follower) = pages.get(&frame).cloned() else { return false };
         let mut held = follower.held.lock().unwrap();
         let key = (provider.to_owned(), session.to_owned());
-        let followed = held.sessions.remove(&key);
-        let (mut count, mut bytes) = (held.count, held.bytes);
-        held.frames.retain(|waiting| {
-            let keep = waiting.provider != provider || waiting.session != session;
-            if !keep {
-                count -= 1;
-                bytes -= waiting.text.len();
-            }
-            keep
-        });
-        (held.count, held.bytes) = (count, bytes);
+        let followed = held.drop_session(provider, session);
         if held.sessions.is_empty() {
             pages.remove(&frame);
             end(held, &follower);
@@ -185,9 +231,7 @@ impl Follows {
                 taken = false;
                 continue;
             }
-            held.count += 1;
-            held.bytes += text.len();
-            held.frames.push(Waiting { provider: key.0.clone(), session: key.1.clone(), text: text.to_owned() });
+            held.push(Waiting { provider: key.0.clone(), session: key.1.clone(), text: text.to_owned() });
             follower.wake.notify_one();
         }
         taken
@@ -223,17 +267,8 @@ fn pace(follower: &Follower, inbox: &Inbox) {
         drop(held);
         let delivery = inbox.send_in_order(Message::SessionFrames, 0, batch_text(&batch));
         held = follower.held.lock().unwrap();
-        match delivery {
-            Delivery::Queued => {
-                held.count -= batch.len();
-                held.bytes -= batch.iter().map(|waiting| waiting.text.len()).sum::<usize>();
-            }
-            Delivery::Full if !held.gone => {
-                // Ahead of what came while it was on its way, so one provider's frames stay in order.
-                let came = std::mem::replace(&mut held.frames, batch);
-                held.frames.extend(came);
-            }
-            Delivery::Full | Delivery::Stopped => return end(held, follower),
+        if !held.settle(batch, delivery) {
+            return end(held, follower);
         }
     }
 }
@@ -251,4 +286,43 @@ fn batch_text(batch: &[Waiting]) -> String {
     }
     text.push(']');
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting(session: &str, text: &str) -> Waiting {
+        Waiting { provider: "agent".into(), session: session.into(), text: text.into() }
+    }
+
+    fn follows(sessions: &[&str]) -> Held {
+        Held { sessions: sessions.iter().map(|session| ("agent".to_owned(), (*session).to_owned())).collect(), ..Held::default() }
+    }
+
+    /// A batch whose inbox had no room goes again, but not the frames of a session the page stopped following while it
+    /// was on its way: the page gets no frame it didn't ask for.
+    #[test]
+    fn a_batch_put_back_leaves_out_the_frames_of_a_session_unfollowed_meanwhile() {
+        let mut held = follows(&["a", "b"]);
+        held.push(waiting("a", "1"));
+        held.push(waiting("b", "22"));
+        let batch = std::mem::take(&mut held.frames);
+        held.push(waiting("b", "333"));
+        assert!(held.drop_session("agent", "a"));
+        assert!(held.settle(batch, Delivery::Full));
+        let left: Vec<_> = held.frames.iter().map(|waiting| (waiting.session.as_str(), waiting.text.as_str())).collect();
+        assert_eq!(left, [("b", "22"), ("b", "333")]);
+        assert_eq!((held.count, held.bytes), (2, 5));
+    }
+
+    #[test]
+    fn a_delivered_batch_is_no_longer_counted() {
+        let mut held = follows(&["a"]);
+        held.push(waiting("a", "1"));
+        held.push(waiting("a", "22"));
+        let batch = std::mem::take(&mut held.frames);
+        assert!(held.settle(batch, Delivery::Queued));
+        assert_eq!((held.count, held.bytes, held.frames.len()), (0, 0, 0));
+    }
 }
