@@ -35,6 +35,9 @@ const PROGRAMS: [&str; 2] = ["claude", "claude-rtk"];
 /// The lines kept for a chat that hasn't acknowledged them. Past this the oldest go, as a chat that is this far behind
 /// reads its session's transcript instead.
 const MAX_LINES: usize = 20_000;
+/// How long a program no chat page follows goes on before it is stopped: long enough for the page that opens in place of
+/// a closed one after an update of the chat to follow it again.
+const RELEASE_GRACE_MS: u32 = 60_000;
 
 struct Run {
     input: ProcessInput,
@@ -51,6 +54,9 @@ struct Run {
     /// The lines Wings dropped for room before this main took the program over.
     lost: u64,
     seq: u64,
+    /// No chat page follows it since this many releases ago (`release`), and none attached since: it stops once
+    /// `RELEASE_GRACE_MS` has passed. Bumped by each release, cleared by an attach.
+    released: Option<u64>,
     program: String,
     args: Vec<String>,
     cwd: String,
@@ -71,6 +77,7 @@ async fn call(method: &str, params: &Value) -> Result<Value, String> {
         "describe" => Ok(describe()),
         "start" => start_run(params),
         "ext" => ext(params).await,
+        "release" => Ok(release(params["session"].as_str().unwrap_or_default())),
         other => Err(format!("claude-code/claude has no {other}")),
     }
 }
@@ -130,6 +137,7 @@ fn start_run(params: &Value) -> Result<Value, String> {
         main_start: 0,
         lost: 0,
         seq: 0,
+        released: None,
         program: program.to_owned(),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         cwd: folder.to_owned(),
@@ -160,6 +168,7 @@ async fn adopt_left() {
             main_start: acked,
             lost: 0,
             seq: acked,
+            released: None,
             program: left.program,
             args: left.args,
             cwd: left.cwd,
@@ -262,12 +271,41 @@ fn attach(key: &str) -> Value {
         None => json!({ "running": false }),
         Some(run) => {
             run.attach_base = run.base;
+            run.released = None;
             json!({
                 "running": true, "claude_session": run.claude_session, "note": run.note, "heard": run.base,
                 "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd
             })
         }
     })
+}
+
+/// Wings says no chat page follows the session `key` any more: its tab closed. The program stops after
+/// `RELEASE_GRACE_MS` unless a page attaches meanwhile.
+fn release(key: &str) -> Value {
+    let Some(release) = RUNS.with(|runs| {
+        let mut runs = runs.borrow_mut();
+        let run = runs.get_mut(key)?;
+        let release = run.released.map_or(0, |n| n + 1);
+        run.released = Some(release);
+        Some(release)
+    }) else {
+        return Value::Null;
+    };
+    let key = key.to_owned();
+    task::spawn(async move {
+        host::sleep(RELEASE_GRACE_MS).await;
+        stop_if_released(&key, release);
+    });
+    Value::Null
+}
+
+/// Stops the program of `key` when the release `release` is still the last and no page attached since.
+fn stop_if_released(key: &str, release: u64) {
+    let input = RUNS.with(|runs| runs.borrow().get(key).filter(|run| run.released == Some(release)).map(|run| run.input.clone()));
+    if let Some(input) = input {
+        input.stop();
+    }
 }
 
 /// The chat keeps `note`, and, once a turn has ended, says it has what it needs of the `heard` lines it heard since it
@@ -455,6 +493,20 @@ mod tests {
         ext_ok("claude-5-1", "note", json!({ "note": {}, "heard": 1 }));
         let noted = calls.borrow().iter().find(|(method, _)| method == "processNote").unwrap().1.clone();
         assert_eq!((&noted["note"]["acked"], &noted["heard"]), (&json!(8), &json!(1)));
+    }
+
+    /// A program no chat page follows stops once the grace has passed, unless a page attached meanwhile.
+    #[test]
+    fn a_released_program_stops_after_the_grace_unless_a_chat_attaches() {
+        let calls = record(Value::Null);
+        let key = started("");
+        assert_eq!(run("release", json!({ "session": key })), Ok(Value::Null));
+        ext_ok(&key, "attach", json!({}));
+        stop_if_released(&key, 0);
+        assert!(!calls.borrow().iter().any(|(method, _)| method == "processStop"), "a chat follows it again");
+        assert_eq!(run("release", json!({ "session": key })), Ok(Value::Null));
+        stop_if_released(&key, 0);
+        assert!(calls.borrow().iter().any(|(method, _)| method == "processStop"));
     }
 
     #[test]
