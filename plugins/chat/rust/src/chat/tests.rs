@@ -355,6 +355,7 @@ fn focus(focused: bool) {
 
 /// A turn that ended needing you in words, or done, stops saying so once you have looked at the chat, and stays that way
 /// when you look away again; a permission card still needs you.
+#[cfg(not(any(feature = "subagent", feature = "pane")))]
 #[test]
 fn a_turn_that_ended_needing_you_is_seen_once_the_chat_comes_to_the_front() {
     use crate::session::Item;

@@ -891,8 +891,8 @@ esac"##,
     }));
     let signed_out = opened(signed_out);
     // /mcp with ten more claude.ai connectors that need a sign-in, which fold with the fixture's Calendar under one line.
-    let mut crowded: Vec<serde_json::Value> = vec![init.clone()];
-    crowded.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
+    let mut mcp_crowded: Vec<serde_json::Value> = vec![init.clone()];
+    mcp_crowded.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
         let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
         if line["response"]["request_id"] == "plugins-servers" {
             let servers = line["response"]["response"]["mcpServers"].as_array_mut().unwrap();
@@ -902,7 +902,7 @@ esac"##,
         }
         line
     }));
-    let crowded = opened(crowded);
+    let mcp_crowded = opened(mcp_crowded);
     // /mcp with a project server of 45 tools: its list shows 40, then "Show 5 more" for the rest.
     let mut many_tools: Vec<serde_json::Value> = vec![init.clone()];
     many_tools.extend(include_str!("../../../../plugins/chat/rust/tests/plugins.jsonl").lines().map(|line| {
@@ -1694,14 +1694,14 @@ esac"##,
             json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 3_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 }),
             json!({ "type": "command_lifecycle", "command_uuid": "w1", "state": "completed", "session_id": "s" }),
         ]), None, None, "Scheduled run"),
-        // A running subagent's row names its type and its latest step.
+        // A running subagent's row in the Helpers strip, opened with the header's Helpers pill, names its latest step.
         ("subagent-step", opened(vec![
             init.clone(),
             user("Which tests cover the discount code?"),
             turn_start.clone(),
             tool("w1", "Task", json!({ "description": "Check the rounding in the cart", "subagent_type": "Explore", "prompt": "Does the cart round?" })),
             json!({ "type": "system", "subtype": "task_progress", "task_id": "w1a", "tool_use_id": "w1", "description": "Check the rounding", "subagent_type": "Explore", "last_tool_name": "Grep", "summary": "Reading how the cart rounds a discount", "usage": { "total_tokens": 4_200, "tool_uses": 7, "duration_ms": 12_000 } }),
-        ]), None, None, "Reading how the cart rounds a discount"),
+        ]), None, Some("press:Helpers"), "Reading how the cart rounds a discount"),
         // The helpers strip over the message box, folded, and open by the header's helpers pill: Needs you, Working and Finished.
         ("helpers-strip", helpers_lines.clone(), None, None, "2 working"),
         ("helpers-strip-open", helpers_lines, None, Some("press:Helpers"), "Needs you"),
@@ -1790,12 +1790,12 @@ esac"##,
         ("tool-rows", tool_rows.clone(), None, Some("row:Ran 7 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
         ("tool-rows-top", tool_rows, None, Some("row:Ran 7 commands;row:Used 2 tools;scroll:up"), "Searched"),
-        // The Live pane with a running test run, a running search and a running helper, and a read that ended.
-        ("live-tools", live_tools, None, Some("ensure:Live"), "Find every place"),
+        // The Live pane with a running test run, a running search and a read that ended; the running helper waits in the Helpers strip.
+        ("live-tools", live_tools, None, Some("ensure:Live"), "cargo test cart"),
         // A running command with a long line: the line is cut short and the spinner and the minutes stay in the card.
         ("live-long-command", live_long_command, None, Some("ensure:Live"), "prints no output"),
         // The prompt rail stays beside the conversation while the Live pane is open, where the column's left has room.
-        ("live-rail", live_railed, None, None, "Find every place"),
+        ("live-rail", live_railed, None, Some("ensure:Live"), "cargo test cart"),
         // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
         // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
         // and widened as a narrow page's pane (640 points) is.
@@ -1817,8 +1817,8 @@ esac"##,
         // beside the chat, so Show puts it full screen straight away.
         ("browser-full", browsing.clone(), None, Some("press:Show;wait:300;press:Full screen;wait:500"), "Beside the chat"),
         ("browser-full-narrow", browsing.clone(), None, Some("press:Show;wait:500"), "Browser"),
-        ("browser-button", browsing.clone(), None, Some("press:Browser"), "Claude's tab"),
-        ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Showing"),
+        ("browser-button", browsing.clone(), None, Some("press:Browser;wait:800"), "Browser"),
+        ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Browser"),
         // Moved into a tab of its own (Wings lists it `own`): the pane points at it with Go to tab and Bring it back here, the
         // card's Show is Go to tab and the top row's button carries an external-link mark.
         ("browser-pointer", browsing.clone(), None, Some("press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "Claude's browser is in its own tab"),
@@ -1881,8 +1881,8 @@ esac"##,
         // Eleven that need a sign-in fold under one line, which a click opens.
         ("mcp-tools-many", many_tools.clone(), None, Some("type:/mcp;keys:enter;disclose:45 tools;scroll:620"), "Show 5 more"),
         ("mcp-tools-all", many_tools, None, Some("type:/mcp;keys:enter;disclose:45 tools;press:Show 5 more;scroll:720"), "ticket_action_45"),
-        ("mcp-fold", crowded.clone(), None, Some("type:/mcp;keys:enter"), "11 need sign-in"),
-        ("mcp-fold-open", crowded, None, Some("type:/mcp;keys:enter;disclose:11 need sign-in"), "claude.ai Zoom"),
+        ("mcp-fold", mcp_crowded.clone(), None, Some("type:/mcp;keys:enter"), "11 need sign-in"),
+        ("mcp-fold-open", mcp_crowded, None, Some("type:/mcp;keys:enter;disclose:11 need sign-in"), "claude.ai Zoom"),
         // The dialog's Discover view lists what the fake `claude plugin list` prints; three tabs reach its search field (the
         // close button and the two chips come first), and the filter leaves api-guard.
         ("discover", plugins, None, Some("type:/plugins;keys:enter;chip:Discover;keys:tab tab tab;type:guard"), "api-guard"),
@@ -1917,7 +1917,7 @@ esac"##,
         ("detailed", work.clone(), None, None, "No test suite found"),
         // A reply with a quote of several lines between two paragraphs: its bar runs the quote's whole height, in the muted tone.
         ("quote", opened(vec![init.clone(), user("What did the reviewer say?"), text("The reviewer's note:\n\n> Rounding at the end loses a cent on every third item, and the long line of this quote wraps onto a second line to show the bar covers it all.\n> Please round each line instead.\n\nI will change it to round per line."), json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 4_000, "num_turns": 1, "result": "", "total_cost_usd": 0.01 })]), None, None, "I will change it"),
-        ("large-text", work.clone(), None, None, "of 4 done"),
+        ("large-text", work.clone(), None, None, "writing them now"),
         // A newer Claude Code is out: the header's pill reads "Update to 2.1.331". Its click runs `claude upgrade` (the fake prints
         // that it updated), then the pill offers to restart the chat on the version now installed.
         ("claude-update", work.clone(), None, None, "Update"),
@@ -1964,11 +1964,11 @@ esac"##,
         ("paste", opened(vec![init.clone()]), None, Some("paste:;paste:;type:what is in these?"), "Image 2"),
         // Each subagent's call has Open, which opens its conversation in Wings' sidebar (the `subagent-sidebar` scene); the
         // sidebar's Pop out makes it a tab (the `subagent-tab` scenes).
-        ("subagent", subagent, None, Some("row:Ran 1 subagent · 1 running"), "Survey the callers of applyDiscount"),
+        ("subagent", subagent, None, Some("row:2 subagents · 1 running"), "Survey the callers of applyDiscount"),
         ("suggestion", suggested, None, None, "Tab"),
         ("composer-full", full_row, None, None, "Tab"),
         ("composer-new", composer_new, None, None, "What should Claude do"),
-        ("subagents", subagents, None, None, "Waiting on 2 subagents"),
+        ("subagents", subagents, None, None, "2 working · 1 finished"),
         // A finished turn with its tokens and cost (an API key pays per token) under it, and the next turn's counter.
         ("spend", spend, None, None, "Worked for 14s · 12.3k tokens"),
         // The prompt rail: a mark for each message, the one in view lit, and a tooltip on the one the pointer is over.
@@ -3234,7 +3234,7 @@ esac"##,
                         assert!(Instant::now() < deadline, "the sidebar did not start: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
                         wait(&mut cx, window, Duration::from_millis(20));
                     }
-                    assert!(chat_view.update(&mut cx, |view, _, cx| view.press_disclosure("Running 1 subagent", cx)).unwrap());
+                    assert!(chat_view.read_with(&cx, |view, _| view.press_list_button("Running 1 subagent")).unwrap());
                     wait(&mut cx, chat_view.into(), Duration::from_millis(300));
                     assert!(chat_view.read_with(&cx, |view, _| view.press("Open", 0)).unwrap());
                 }
@@ -3255,10 +3255,10 @@ esac"##,
                 }
                 // A call's line opens it as its fold does, on all it was given: the search the woken subagent runs.
                 if state == "subagent-tab-woken" {
-                    assert!(handle.update(&mut cx, |view, _, cx| view.press_disclosure("Searched 1 time", cx)).unwrap());
-                    for (press, expected) in [(false, "Grep"), (true, "/work/shop/test")] {
+                    assert!(handle.read_with(&cx, |view, _| view.press_list_button("Searched 1 time")).unwrap());
+                    for (press, expected) in [(false, "SearchlineTotal"), (true, "/work/shop/test")] {
                         if press {
-                            assert!(handle.read_with(&cx, |view, _| view.press_list_button("Grep")).unwrap());
+                            assert!(handle.read_with(&cx, |view, _| view.press_list_button("SearchlineTotal")).unwrap());
                         }
                         let deadline = Instant::now() + Duration::from_secs(30);
                         while !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
