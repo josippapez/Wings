@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "antigravity"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wings-plugin",
+]
+
+[[package]]
 name = "browser"
 version = "0.0.0"
 dependencies = [

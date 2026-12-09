@@ -428,6 +428,17 @@ fn claude_code_may_start_claude_with_the_base_arguments_and_the_chat_flags() {
     assert!(crate::process::check(&p, "sh", &args, Path::new("/tmp")).is_err());
 }
 
+/// Antigravity's plugin starts `agy acp` and nothing else of agy.
+#[test]
+fn antigravity_may_start_agy_acp_only() {
+    let p = own_plugin("antigravity");
+    let args = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    assert_eq!(crate::process::check(&p, "agy", &args(&["acp"]), Path::new("/tmp")), Ok(()));
+    for refused in [&["acp", "--dangerously-skip-permissions"][..], &["-p", "hi"], &["acp", "--login"]] {
+        assert!(crate::process::check(&p, "agy", &args(refused), Path::new("/tmp")).is_err(), "agy {refused:?} allowed");
+    }
+}
+
 #[test]
 fn schedules_calls_pass_its_own_manifest() {
     let p = own_plugin("schedules");

@@ -67,7 +67,7 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 | `read_transcript` | `session`, `cursor?` | `{frames: [...], cursor?}`: the same frames as the stream, final values only |
 | `snapshot` | `session` | the session's items, status, tasks and open requests now, and the `seq` they stand at; `closed[]?`: the requests answered, cancelled or expired, oldest first, each `{request, outcome, option?}` as it was asked (a provider may keep only the newest few) |
 | `start` | `folder`, `model?`, `effort?`, `mode?`, `account?`, `text?`, `files?` | `{session}` |
-| `resume` | `session` | `{session}` |
+| `resume` | `session`, `folder?` (the chat's folder, for a provider that loads a session there) | `{session}` |
 | `fork` | `session`, `before?` (an item id) | `{session}` |
 | `send` | `session`, `text`, `files[]` (paths), `delivery` | `{item}` (the user message's item id), once the message is accepted, not when the turn ends |
 | `interrupt` | `session` | |
@@ -87,7 +87,10 @@ lacks instead of naming providers.
 ## How the chat runs a provider
 
 A chat tab opened with `provider` (`<plugin>/<id>`) in its args runs its session through that provider: it calls `start`
-with the folder (or `resume` with the tab's saved session), follows the session it answers, and draws every frame of it.
+with the folder and follows the session it answers, or, for the tab's saved session, follows it first and then calls
+`resume` with it and the folder, and draws every frame of it. Frames sent before a chat follows a session reach no chat:
+a provider tells a session's conversation as `resume` goes on with it (a chat that has the frames drops them as
+replays), and starts a new session's frames with the chat's first call on it.
 Your message goes as `send` (`delivery` `queue`, or `steer` while a turn runs), Stop as `interrupt`, a card's buttons as
 `answer` with the option of the effect clicked (a plan's approval names its option by the mode picked, a question's
 answers go in `values`, by question id), and the model, effort and mode menus as `set`. Without `provider` the chat runs
@@ -122,6 +125,39 @@ the lines it hasn't acknowledged.
 
 Its main writes to the program without a click (a built-in integration plugin's), so Wings lets only one of its own
 chats call `claude-code/claude` or follow its sessions; a chat from outside reaches providers from outside only.
+
+## Antigravity (`antigravity/agy`)
+
+A built-in integration plugin, like Claude Code's: its main runs `agy acp`, Google's Antigravity CLI as an Agent Client
+Protocol server (JSON-RPC 2.0 over stdio, https://agentclientprotocol.com), one program per session, in Wings' terminal
+server (`spawn_for_session`), and turns what it says into the frames above. It offers the client no capabilities (no `fs`,
+no `terminal`), so agy reads, writes and runs with its own tools.
+
+| contract | ACP |
+|---|---|
+| `start` | `initialize` (`protocolVersion` 1, `clientCapabilities` `{}`, `clientInfo`), `session/new` (`cwd`, `mcpServers` `[]`): the session is its `sessionId` |
+| `resume` | the program that runs it tells the chat the session so far; else a new program `session/load` (`sessionId`, `cwd`, `mcpServers`), which replays the conversation as `session/update` |
+| `send` | `session/prompt` (`sessionId`, `prompt`: a `text` block and a `resource_link` per file); one waits while a turn runs |
+| `interrupt` | the open permission requests answered `{"outcome": "cancelled"}`, then the `session/cancel` notification |
+| `answer` | the `session/request_permission` answered `{"outcome": "selected", "optionId"}` |
+| `set` | `mode`: `session/set_mode` (`modeId`); `model`, `effort`: `session/set_config_option` (`configId` `model` or `thought_level`, `value`) |
+| `models`, `modes`, `commands` | the config options, `modes.availableModes`, `available_commands_update` agy last sent |
+
+| `session/update` | frame |
+|---|---|
+| `user_message_chunk`, `agent_message_chunk`, `agent_thought_chunk` | a `user_message` item; an `assistant_message` or `reasoning` item, `item.updated` then `item.delta`s, whole once a chunk of another kind, a tool call or the turn's end comes (agy sends no `messageId`) |
+| `tool_call`, `tool_call_update` | a `tool` item, the updates merged in: `kind` to `action` (`execute` run, `edit`/`delete`/`move` edit, `read`, `search`, `fetch`), `rawInput` as `input`, text content, diffs and text `rawOutput` as `output` |
+| `session/request_permission` | `request.opened` (`permission`, the tool call as `item`), option kinds `allow_once`, `allow_always`, `reject_once`/`reject_always` (deny) |
+| `plan` | `tasks` |
+| `usage_update` | `usage` (`context` from `used`/`size`, `cost` when in USD) |
+| `session_info_update` | `session.title` |
+| `current_mode_update`, `config_option_update` | `session.started` again with the mode and model |
+| the `session/prompt` answer | `turn.done`: `end_turn` completed, `cancelled` interrupted, `refusal` failed; `usage` as `spend` |
+
+After a restart of Wings or of the plugin the next main takes the program over: Wings replays all it printed (the main
+never acknowledges lines), and the note it keeps (the session, folder, model, mode, the last `seq` sent and what the
+person did: messages sent, cards answered, Stop) lets the new main come to the same frames, sending only those past that
+`seq`. Wings calls `release` when the last chat page closes; the program stops 60 s later unless one follows it again.
 
 ## Where a provider adds its own
 
