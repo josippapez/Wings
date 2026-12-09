@@ -10,7 +10,7 @@ use wings_plugin::{
 use crate::{
     actions::{self, agent_message},
     chat::{self, Chat, State},
-    session::{Item, Task, Tool},
+    session::{Provider, Task, Tool, lines},
 };
 
 const WIDTH: u32 = 520;
@@ -30,11 +30,7 @@ pub fn background_button(tool: &Tool, c: &Chat) -> Option<Node> {
 
 /// The same button beside the status line, for the command Claude waits on now: its step is folded away until you open it.
 pub fn status_button(c: &Chat) -> Option<Node> {
-    let tool = c.session.items.iter().rev().find_map(|item| match item {
-        Item::Tool(tool) if c.session.runs(tool) => Some(tool),
-        _ => None,
-    })?;
-    background_button(tool, c)
+    background_button(c.session.last_running_call()?, c)
 }
 
 /// Lucide's `message-square`, in a 24-point box.
@@ -103,10 +99,10 @@ pub fn send_message() {
         c.message_to = None;
         let stamp = host::now() as u64;
         if c.session.working {
-            return Some(c.session.queue(&text, Vec::new(), stamp, n));
+            return lines(c.session.provider().queue(&text, Vec::new(), stamp, n, false));
         }
-        let line = c.session.send(&text, &[], stamp, n);
+        let line = lines(c.session.provider().send(&text, &[], stamp, n, false));
         c.doing = (c.session.activity(), stamp);
-        Some(line)
+        line
     });
 }

@@ -15,6 +15,11 @@ impl Session {
     /// `send`, for text that isn't what you typed: another agent's message or a prompt a tool opened the chat with. Claude
     /// Code is told so (`relayed`), so it doesn't take it for your own words.
     pub fn send_as(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> String {
+        encode_all(self.send_commands(text, images, stamp, n, relayed))
+    }
+
+    /// The commands `send_as` writes.
+    pub(super) fn send_commands(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> Vec<Command> {
         let uuid = uuid(stamp, n);
         self.prompts.push(Prompt { at: self.items.len(), uuid: uuid.clone(), parent: None });
         let ids = self.keep_pictures(images);
@@ -26,11 +31,11 @@ impl Session {
         self.naming.user_spoke();
         // The limits and the context window are asked again with each message: the chat may only write when you send
         // something, and Claude Code can report a smaller window later than the one it said at the start.
-        encode_all([
+        vec![
             Command::Send { uuid, text: text.to_owned(), images: images.to_vec(), shell: self.shell.take(), relayed, delivery: Delivery::Turn },
             Command::Ask(Ask::Usage),
             Command::Ask(Ask::Context),
-        ])
+        ]
     }
 
     /// The line that sends `text` while Claude works, and the message queued until Claude reads it. It goes in at
@@ -44,33 +49,51 @@ impl Session {
 
     /// `queue`, for text that isn't what you typed (`send_as`).
     pub fn queue_as(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> String {
+        encode_all(self.queue_commands(text, images, stamp, n, relayed))
+    }
+
+    /// The commands `queue_as` writes.
+    pub(super) fn queue_commands(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> Vec<Command> {
         let uuid = uuid(stamp, n);
         self.suggestion = None;
         self.limit.user_spoke();
         self.naming.user_spoke();
         let shell = self.shell.take();
-        let sent = encode(&Command::Send { uuid: uuid.clone(), text: text.to_owned(), images: images.clone(), shell, relayed, delivery: Delivery::Next });
+        let sent = Command::Send { uuid: uuid.clone(), text: text.to_owned(), images: images.clone(), shell, relayed, delivery: Delivery::Next };
         self.queued.push(Queued { uuid, text: text.to_owned(), images, relayed });
-        sent
+        vec![sent]
     }
 
     /// The line that takes the queued message `uuid` back, which is then gone from the queue. None when it isn't there.
     pub fn unqueue(&mut self, uuid: &str, n: u32) -> Option<String> {
-        let at = self.queued.iter().position(|queued| queued.uuid == uuid)?;
+        lines(self.unqueue_commands(uuid, n))
+    }
+
+    /// The commands `unqueue` writes: none when the message isn't there.
+    pub(super) fn unqueue_commands(&mut self, uuid: &str, n: u32) -> Vec<Command> {
+        let Some(at) = self.queued.iter().position(|queued| queued.uuid == uuid) else {
+            return Vec::new();
+        };
         self.queued.remove(at);
-        Some(encode(&Command::Cancel { uuid: uuid.to_owned(), n }))
+        vec![Command::Cancel { uuid: uuid.to_owned(), n }]
     }
 
     /// The lines that take the queued message `uuid` back and send it again as one that can't wait: Claude Code moves the
     /// command running to the background and reads it at once, as when you type in its terminal. It keeps its place in the
     /// queue, under a new uuid, since Claude Code may keep the cancelled one in mind.
     pub fn send_now(&mut self, uuid: &str, stamp: u64, n: u32) -> Option<String> {
-        let queued = self.queued.iter_mut().find(|queued| queued.uuid == uuid)?;
+        lines(self.send_now_commands(uuid, stamp, n))
+    }
+
+    /// The commands `send_now` writes: none when the message isn't there.
+    pub(super) fn send_now_commands(&mut self, uuid: &str, stamp: u64, n: u32) -> Vec<Command> {
+        let Some(queued) = self.queued.iter_mut().find(|queued| queued.uuid == uuid) else {
+            return Vec::new();
+        };
         let fresh = self::uuid(stamp, n);
         let again = Command::Send { uuid: fresh.clone(), text: queued.text.clone(), images: queued.images.clone(), shell: String::new(), relayed: queued.relayed, delivery: Delivery::Now };
-        let lines = encode_all([Command::Cancel { uuid: uuid.to_owned(), n }, again]);
         queued.uuid = fresh;
-        Some(lines)
+        vec![Command::Cancel { uuid: uuid.to_owned(), n }, again]
     }
 
     /// The request line that fills the usage or context dialog: one read, for the gesture that opens it.
@@ -91,59 +114,92 @@ impl Session {
 
     /// The line that switches the session to `model`, which is then shown.
     pub fn set_model(&mut self, model: &str, n: u32) -> String {
+        encode_all(self.set_model_commands(model, n))
+    }
+
+    pub(super) fn set_model_commands(&mut self, model: &str, n: u32) -> Vec<Command> {
         self.model = Some(model.to_owned());
-        encode(&Command::SetModel { model: model.to_owned(), n })
+        vec![Command::SetModel { model: model.to_owned(), n }]
     }
 
     /// The line that sets how hard Claude thinks from the next message on.
     pub fn set_effort(&mut self, effort: &str, n: u32) -> String {
+        encode_all(self.set_effort_commands(effort, n))
+    }
+
+    pub(super) fn set_effort_commands(&mut self, effort: &str, n: u32) -> Vec<Command> {
         self.effort = Some(effort.to_owned());
-        encode(&Command::SetEffort { effort: effort.to_owned(), n })
+        vec![Command::SetEffort { effort: effort.to_owned(), n }]
     }
 
     /// The line that switches the permission mode.
     pub fn set_mode(&mut self, mode: &str, n: u32) -> String {
+        encode_all(self.set_mode_commands(mode, n))
+    }
+
+    pub(super) fn set_mode_commands(&mut self, mode: &str, n: u32) -> Vec<Command> {
         self.mode = Some(mode.to_owned());
-        encode(&Command::SetMode { mode: mode.to_owned(), n })
+        vec![Command::SetMode { mode: mode.to_owned(), n }]
     }
 
     /// The lines that switch to the model `model`, from the menu's Model group, then ask Claude Code which effort it will
     /// use on it. An effort picked in the chat stays where the model takes it; otherwise Claude Code's own for that model
     /// applies, as in a terminal. None when it is the one in use, or none is listed.
     pub fn pick_model(&mut self, model: &str, n: u32) -> Option<String> {
-        self.models.iter().find(|listed| listed.value == model)?;
-        if self.current_model().map(|current| current.value.as_str()) == Some(model) {
-            return None;
+        lines(self.pick_model_commands(model, n))
+    }
+
+    pub(super) fn pick_model_commands(&mut self, model: &str, n: u32) -> Vec<Command> {
+        if !self.models.iter().any(|listed| listed.value == model) || self.current_model().map(|current| current.value.as_str()) == Some(model) {
+            return Vec::new();
         }
-        Some(self.set_model(model, n) + &encode(&Command::Ask(Ask::Settings)))
+        let mut commands = self.set_model_commands(model, n);
+        commands.push(Command::Ask(Ask::Settings));
+        commands
     }
 
     /// The lines that start a new chat on the model and effort you last picked under its account, then ask Claude Code
     /// which effort it will use. None when nothing was picked.
     pub fn restore_choice(&mut self, model: Option<&str>, effort: Option<&str>, n: u32) -> Option<String> {
+        lines(self.restore_choice_commands(model, effort, n))
+    }
+
+    pub(super) fn restore_choice_commands(&mut self, model: Option<&str>, effort: Option<&str>, n: u32) -> Vec<Command> {
         if model.is_none() && effort.is_none() {
-            return None;
+            return Vec::new();
         }
-        let model = model.map(|model| self.set_model(model, n)).unwrap_or_default();
-        let effort = effort.map(|effort| self.set_effort(effort, n)).unwrap_or_default();
-        Some(model + &effort + &encode(&Command::Ask(Ask::Settings)))
+        let mut commands = model.map(|model| self.set_model_commands(model, n)).unwrap_or_default();
+        commands.extend(effort.map(|effort| self.set_effort_commands(effort, n)).unwrap_or_default());
+        commands.push(Command::Ask(Ask::Settings));
+        commands
     }
 
     /// The line that sets the effort `effort`, from the menu's Effort group, for a model that takes it. None when it is
     /// the one shown, or the model doesn't list it.
     pub fn pick_effort(&mut self, effort: &str, n: u32) -> Option<String> {
+        lines(self.pick_effort_commands(effort, n))
+    }
+
+    pub(super) fn pick_effort_commands(&mut self, effort: &str, n: u32) -> Vec<Command> {
         let listed = self.current_model().is_some_and(|model| model.efforts.iter().any(|level| level == effort));
-        (listed && self.shown_effort().as_deref() != Some(effort)).then(|| self.set_effort(effort, n))
+        match listed && self.shown_effort().as_deref() != Some(effort) {
+            true => self.set_effort_commands(effort, n),
+            false => Vec::new(),
+        }
     }
 
     /// The line that asks Claude to stop the turn it is on, the `n`th time you have. Messages queued behind it stay
     /// queued, as Claude Code leaves them on a plain `interrupt` (they are listed under its `still_queued`): it reads them
     /// as the next turn once this one has stopped. `cancel_queued` would drop them, which is not what Stop is for here.
     pub fn interrupt(&mut self, n: u32) -> String {
+        encode_all(self.interrupt_commands(n))
+    }
+
+    pub(super) fn interrupt_commands(&mut self, n: u32) -> Vec<Command> {
         self.stopping = true;
         #[cfg(any(feature = "chat", test))]
         self.frames.interrupt();
-        encode(&Command::Interrupt { n })
+        vec![Command::Interrupt { n }]
     }
 
     /// The line that allows what `request` asks, which is then shown answered. With `always` it also gives the rules
@@ -253,6 +309,11 @@ impl Session {
         task.error = None;
         Some(encode(&Command::StopTask { id: id.to_owned() }))
     }
+}
+
+/// The lines that say `commands`, in one write; None when there are none.
+pub(crate) fn lines(commands: Vec<Command>) -> Option<String> {
+    (!commands.is_empty()).then(|| encode_all(commands))
 }
 
 /// The lines that say `commands`, in one write.

@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::session::{Item, Prompt, Request, Session, ask};
+#[cfg(any(feature = "chat", test))]
+use crate::session::Row;
 
 /// The request Undo makes, apart from the rewind dialog's, so each one's answer is told apart.
 pub const UNDO_FILES: &str = "undo-files";
@@ -263,13 +265,14 @@ impl Session {
     /// The turn that ends before item `end`, as (the position of your message that began it, what it changed). A turn ends
     /// where the next message of yours begins, or at the conversation's end once Claude has stopped working. None when no
     /// turn ends there, and when the turn changed no files.
+    #[cfg(any(feature = "chat", test))]
     pub fn turn_ending_at(&self, end: usize) -> Option<(usize, Turn)> {
-        let asks = |item: &Item| matches!(item, Item::User(_) | Item::UserImages(..));
-        let ends = if end == self.items.len() { !self.working } else { self.items.get(end).is_some_and(asks) };
+        let asks = |row: &Row| matches!(row, Row::Message { .. });
+        let ends = if end == self.walk().end { !self.working } else { self.row_at(end).as_ref().is_some_and(asks) };
         if !ends || end == 0 {
             return None;
         }
-        let from = self.items[..end].iter().rposition(asks)?;
+        let from = self.rows_in(..end).rev().find(|(_, row)| asks(row))?.0;
         let turn = self.edits.turn(from, end);
         (!turn.files.is_empty()).then_some((from, turn))
     }

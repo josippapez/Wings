@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::Report;
+use crate::session::{Item, Report};
 
 /// Where what the page shows of the conversation starts and ends, as items.
 fn shows(c: &Chat) -> (usize, usize) {
@@ -1741,7 +1741,10 @@ mod panes {
 
     fn with_helper() {
         let agent = Item::Tool(crate::session::Tool { id: "a1".into(), name: "Agent".into(), summary: "Survey the callers".into(), output: Some(("Found 3 callers".into(), false)), detail: Detail::Plain, input: Default::default(), images: Vec::new() });
-        chat::with(|c| c.session.items.push(agent));
+        chat::with(|c| {
+            c.session.items.push(agent);
+            c.session.rows_by_hand();
+        });
     }
 
     #[test]
@@ -1981,7 +1984,8 @@ mod panes {
     fn the_helpers_button_says_how_many_run_and_the_pane_lists_those_first_then_the_newest() {
         reset();
         chat::with(|c| {
-            c.session.items.extend([helper("a1", "Oldest done", true), helper("a2", "First running", false), helper("a3", "Newest done", true), helper("a4", "Second running", false)])
+            c.session.items.extend([helper("a1", "Oldest done", true), helper("a2", "First running", false), helper("a3", "Newest done", true), helper("a4", "Second running", false)]);
+            c.session.rows_by_hand();
         });
         let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
         assert!(face.contains("2 running"), "the button says how many run: {face}");
@@ -2000,7 +2004,10 @@ mod panes {
     #[test]
     fn once_every_helper_is_done_the_button_says_how_many_there_were() {
         reset();
-        chat::with(|c| c.session.items.extend([helper("a1", "One", true), helper("a2", "Two", true)]));
+        chat::with(|c| {
+            c.session.items.extend([helper("a1", "One", true), helper("a2", "Two", true)]);
+            c.session.rows_by_hand();
+        });
         let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());
         assert!(face.contains("2 helpers") && !face.contains("running"), "{face}");
     }

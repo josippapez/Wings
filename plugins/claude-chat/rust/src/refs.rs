@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::session::Item;
+use crate::session::{Row, Session};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ref {
@@ -89,26 +89,28 @@ pub struct Refs {
     pub list: Vec<Ref>,
     pub details: HashMap<String, Detail>,
     seen: HashSet<String>,
-    /// The first item not read yet.
+    /// The first entry of the conversation not read yet.
     read: usize,
-    /// How many items there were, so a conversation that got shorter, rewound or cleared, is read again.
+    /// How many entries there were, so a conversation that got shorter, rewound or cleared, is read again.
     len: usize,
 }
 
 impl Refs {
-    /// Reads the items not read yet and says what they name that wasn't named before, to be looked up.
-    pub fn scan(&mut self, items: &[Item]) -> Vec<Ref> {
-        if items.len() < self.len {
+    /// Reads the entries of the session's conversation not read yet and says what they name that wasn't named before, to be
+    /// looked up.
+    pub fn scan(&mut self, session: &Session) -> Vec<Ref> {
+        let entries = &session.conversation.entries;
+        if entries.len() < self.len {
             *self = Refs { details: std::mem::take(&mut self.details), ..Refs::default() };
         }
-        self.len = items.len();
+        self.len = entries.len();
         let mut new = Vec::new();
         // An Issues call that hasn't answered yet is read again next time, for the key its answer names.
         let mut waiting = None;
-        for (at, item) in items.iter().enumerate().skip(self.read.min(items.len())) {
-            let named = match item {
-                Item::User(said) | Item::UserImages(said, _) | Item::Text(said) => found_in(said),
-                Item::Tool(tool) if works_on_an_issue(&tool.name) => match &tool.output {
+        for (at, entry) in entries.iter().enumerate().skip(self.read.min(entries.len())) {
+            let named = match session.entry_row(entry) {
+                Some(Row::Message { said, .. } | Row::Reply(said)) => found_in(said),
+                Some(Row::Call(tool)) if works_on_an_issue(&tool.name) => match &tool.output {
                     Some((answer, false)) => found_in(answer).into_iter().filter(|found| matches!(found, Ref::Issue(_))).take(1).collect(),
                     Some(_) => Vec::new(),
                     None => {
@@ -125,7 +127,7 @@ impl Refs {
                 }
             }
         }
-        self.read = waiting.unwrap_or(items.len());
+        self.read = waiting.unwrap_or(entries.len());
         new
     }
 
@@ -306,6 +308,7 @@ pub fn azure_pr(pr: &Value) -> Option<Pr> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use crate::session::Item;
 
     #[test]
     fn issue_keys_and_pull_request_addresses_are_found_in_order_and_nothing_else_is() {
@@ -330,17 +333,20 @@ mod tests {
                 images: Vec::new(),
             })
         };
-        let mut items = vec![Item::User("Look at ABC-1 and UTF-8".into()), tool(Some("https://github.com/cli/cli/pull/15094"))];
+        let mut session = Session::default();
+        session.set_rows(vec![Item::User("Look at ABC-1 and UTF-8".into()), tool(Some("https://github.com/cli/cli/pull/15094"))]);
         let mut refs = Refs::default();
         // What a command printed, like a look at another project's pull request, isn't what the chat is about.
-        assert_eq!(refs.scan(&items).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-1", "UTF-8"]);
-        items.push(Item::Text("Opened https://github.com/o/r/pull/3 for ABC-1".into()));
-        assert_eq!(refs.scan(&items).iter().map(Ref::label).collect::<Vec<_>>(), ["o/r#3"]);
+        assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-1", "UTF-8"]);
+        session.items.push(Item::Text("Opened https://github.com/o/r/pull/3 for ABC-1".into()));
+        session.rows_by_hand();
+        assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["o/r#3"]);
         refs.details.insert("ABC-1".into(), Detail::Issue(issue_of("ABC-1 [todo] (bug) Fix it").unwrap()));
         refs.details.insert("UTF-8".into(), Detail::Missing);
         assert_eq!(refs.shown().iter().map(|(found, _)| found.label()).collect::<Vec<_>>(), ["o/r#3", "ABC-1"]);
         // A conversation that got shorter is read again.
-        assert_eq!(refs.scan(&items[..1]).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-1", "UTF-8"]);
+        session.cut(1);
+        assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-1", "UTF-8"]);
     }
 
     #[test]
@@ -356,14 +362,16 @@ mod tests {
                 images: Vec::new(),
             })
         };
-        let mut items = vec![call("mcp__wings__tasks__create", None), call("mcp__wings__tasks__list", Some(("ABC-1 [todo] (task) One\nABC-2 [done] (task) Two", false)))];
+        let mut session = Session::default();
+        session.set_rows(vec![call("mcp__wings__tasks__create", None), call("mcp__wings__tasks__list", Some(("ABC-1 [todo] (task) One\nABC-2 [done] (task) Two", false)))]);
         let mut refs = Refs::default();
         // A list names every issue, and a create that hasn't answered names none yet.
-        assert!(refs.scan(&items).is_empty());
-        items[0] = call("mcp__wings__tasks__create", Some(("Created ABC-9 in shop. Log progress with log.", false)));
-        items.push(call("mcp__wings__tasks__update", Some(("Updated ABC-4: Fix it, see ABC-5 [done].", false))));
-        items.push(call("mcp__wings__tasks__log", Some(("No issue ABC-6 in shop.", true))));
-        assert_eq!(refs.scan(&items).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-9", "ABC-4"]);
+        assert!(refs.scan(&session).is_empty());
+        session.replace_row(0, call("mcp__wings__tasks__create", Some(("Created ABC-9 in shop. Log progress with log.", false))));
+        session.items.push(call("mcp__wings__tasks__update", Some(("Updated ABC-4: Fix it, see ABC-5 [done].", false))));
+        session.items.push(call("mcp__wings__tasks__log", Some(("No issue ABC-6 in shop.", true))));
+        session.rows_by_hand();
+        assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-9", "ABC-4"]);
     }
 
     #[test]

@@ -141,6 +141,7 @@ mod mods_markdown;
 mod mod_pane;
 #[cfg(feature = "pane")]
 mod pane_sidebar;
+#[cfg(any(feature = "chat", test))]
 mod refs;
 mod refused;
 mod remote;

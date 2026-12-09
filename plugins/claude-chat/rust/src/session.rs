@@ -749,6 +749,16 @@ pub struct Session {
     /// Each call's row as the view draws it, by its entry's id, made from the entry (`Session::call`).
     #[cfg(any(feature = "chat", test))]
     calls: HashMap<String, Tool>,
+    /// The ids of the subagent calls (`Task`, `Agent`) in `calls`, in the order they were first told: what the screens that
+    /// list the session's subagents read, so none walks every row for them.
+    #[cfg(any(feature = "chat", test))]
+    helpers: Vec<String>,
+    /// The ids of the calls in `calls` with no output yet, in the order they were first told, shell commands of yours left out.
+    #[cfg(any(feature = "chat", test))]
+    open_calls: Vec<String>,
+    /// The entry of the job item that ended each call that went to the background, by the call's id: the last one told.
+    #[cfg(any(feature = "chat", test))]
+    ended: HashMap<String, String>,
     /// One of the session's own lines is being heard: the rows it adds are paired with the entries its frames make when
     /// each of its parts is read (`Session::pair`).
     hearing: bool,
@@ -971,6 +981,9 @@ impl Session {
     /// answers at once, what its notice said when it finished.
     pub fn ran_for(&self, id: &str) -> Option<u64> {
         self.ran.get(id).copied().or_else(|| {
+            #[cfg(any(feature = "chat", test))]
+            return self.conversation.item(self.ended.get(id)?).and_then(rows::job_of).and_then(|done| done.took);
+            #[cfg(not(any(feature = "chat", test)))]
             self.items.iter().rev().find_map(|item| match item {
                 Item::Finished(done) if done.call == id => done.took,
                 _ => None,
@@ -985,9 +998,10 @@ impl Session {
     }
 
     /// The calls of the turn under way, oldest first: those after your last message.
+    #[cfg(any(feature = "chat", test))]
     pub fn turn_tools(&self) -> impl Iterator<Item = &Tool> {
-        self.turn().iter().filter_map(|item| match item {
-            Item::Tool(tool) => Some(tool),
+        self.turn().into_iter().filter_map(|row| match row {
+            Row::Call(tool) => Some(tool),
             _ => None,
         })
     }
@@ -1414,28 +1428,33 @@ impl Session {
         }
     }
 
-    /// The items of the turn under way: those after your last message.
-    fn turn(&self) -> &[Item] {
-        let start = self.items.iter().rposition(|item| matches!(item, Item::User(_) | Item::UserImages(..))).map_or(0, |at| at + 1);
-        &self.items[start..]
+    /// The rows of the turn under way, oldest first: those after your last message. Read from the newest back, so it costs
+    /// what the turn is long.
+    #[cfg(any(feature = "chat", test))]
+    fn turn(&self) -> Vec<Row<'_>> {
+        let mut rows: Vec<Row> = self.rows_in(..).rev().map(|(_, row)| row).take_while(|row| !matches!(row, Row::Message { .. })).collect();
+        rows.reverse();
+        rows
     }
 
     /// The subagents the turn under way started: how many, and how many of them still run.
+    #[cfg(any(feature = "chat", test))]
     pub fn turn_subagents(&self) -> (usize, usize) {
-        self.turn().iter().fold((0, 0), |(started, running), item| match item {
-            Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => (started + 1, running + usize::from(self.runs(tool))),
+        self.turn().into_iter().fold((0, 0), |(started, running), row| match row {
+            Row::Call(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => (started + 1, running + usize::from(self.runs(tool))),
             _ => (started, running),
         })
     }
 
     /// How many subagents the turn waits on, when it waits on nothing else: every call still running is a subagent's, and
     /// Claude neither thinks nor writes. None otherwise.
+    #[cfg(any(feature = "chat", test))]
     pub fn waiting_on_subagents(&self) -> Option<usize> {
         if self.thinking || !self.live.is_empty() {
             return None;
         }
-        let running: Vec<&Tool> = self.turn().iter().filter_map(|item| match item {
-            Item::Tool(tool) if self.runs(tool) => Some(tool),
+        let running: Vec<&Tool> = self.turn().into_iter().filter_map(|row| match row {
+            Row::Call(tool) if self.runs(tool) => Some(tool),
             _ => None,
         }).collect();
         (!running.is_empty() && running.iter().all(|tool| matches!(tool.name.as_str(), "Task" | "Agent"))).then_some(running.len())
@@ -1682,15 +1701,20 @@ mod command;
 mod event;
 mod frames;
 mod heard;
+mod provider;
 mod rows;
 
 pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
+#[cfg(any(feature = "chat", test))]
+pub(crate) use claude_out::lines;
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};
 use claude_out::uuid;
 #[cfg(test)]
 pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Revert, Window};
 pub(crate) use heard::Heard;
+#[cfg(any(feature = "chat", test))]
+pub(crate) use provider::Provider;
 #[cfg(any(feature = "chat", test))]
 pub(crate) use rows::{Row, Walk};
 

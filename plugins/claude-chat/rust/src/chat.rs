@@ -25,7 +25,7 @@ use crate::{
     mentions::{self, Files},
     plugins, prefs,
     composer::{self, Escape},
-    session::{self, SlashCommand, Draft, Heard, Item, Restore, Row, Session},
+    session::{self, SlashCommand, Draft, Heard, Item, Provider, Restore, Row, Session, lines},
     usage::Panel,
 };
 
@@ -697,7 +697,7 @@ fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &pr
 fn first_message(c: &mut Chat, text: &str) -> String {
     c.requests += 1;
     let relayed = std::mem::take(&mut c.first_relayed);
-    let line = c.session.send_as(text, &[], host::now() as u64, c.requests, relayed);
+    let line = lines(c.session.provider().send(text, &[], host::now() as u64, c.requests, relayed)).unwrap_or_default();
     c.doing = (c.session.activity(), host::now() as u64);
     line
 }
@@ -885,7 +885,7 @@ fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices, sessions: &prefs
             choices.get(account.as_deref().unwrap_or_default())?
         }
     };
-    c.session.restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n)
+    lines(c.session.provider().restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n))
 }
 
 pub(crate) fn load_git(run: u32, cwd: String) {
@@ -1393,12 +1393,12 @@ pub fn send() {
         // A line range goes in the form Claude Code reads, and a mentioned terminal gets its note.
         let text = crate::terminals::attach(&mentions::normalize(&text));
         if c.session.working {
-            return Some(c.session.queue_as(&text, images, host::now() as u64, n, relayed));
+            return lines(c.session.provider().queue(&text, images, host::now() as u64, n, relayed));
         }
-        let line = c.session.send_as(&text, &images, host::now() as u64, n, relayed);
+        let line = lines(c.session.provider().send(&text, &images, host::now() as u64, n, relayed));
         // The status line's time counts from here, not from the end of the turn before.
         c.doing = (c.session.activity(), host::now() as u64);
-        Some(line)
+        line
     });
     images::flush();
     report_agent();
@@ -1519,12 +1519,12 @@ fn review_comment(data: &Value) {
 
 /// Takes a queued message back.
 pub fn unqueue(uuid: &str) {
-    write(|c, n| c.session.unqueue(uuid, n));
+    write(|c, n| lines(c.session.provider().unqueue(uuid, n)));
 }
 
 /// Has Claude read a queued message at its next step instead of after the turn.
 pub fn send_now(uuid: &str) {
-    write(|c, n| c.session.send_now(uuid, host::now() as u64, n));
+    write(|c, n| lines(c.session.provider().send_now(uuid, host::now() as u64, n)));
 }
 
 /// Changes what you have picked or typed on the card for `request`.
@@ -1616,7 +1616,7 @@ fn report_usage() {
 
 /// Asks Claude to stop the turn it is on.
 pub fn stop() {
-    write(|c, n| Some(c.session.interrupt(n)));
+    write(|c, n| lines(c.session.provider().interrupt(n)));
 }
 
 /// Opens the Claude chat page in Wings Settings, where the defaults for every chat are.
@@ -1638,13 +1638,13 @@ pub fn dismiss_background_hint() {
 
 /// Switches to a model, from the Model group of the menu in the message box, keeping the effort where it takes it.
 pub fn pick_model(model: &str) {
-    write(|c, n| c.session.pick_model(model, n));
+    write(|c, n| lines(c.session.provider().pick_model(model, n)));
     keep_choice("model", model);
 }
 
 /// Sets how hard Claude thinks, from the Effort group of the model menu.
 pub fn pick_effort(effort: &str) {
-    write(|c, n| c.session.pick_effort(effort, n));
+    write(|c, n| lines(c.session.provider().pick_effort(effort, n)));
     keep_choice("effort", effort);
 }
 
@@ -1695,7 +1695,7 @@ pub fn toggle_ultracode() {
 }
 
 pub fn pick_mode(mode: &str) {
-    write(|c, n| Some(c.session.set_mode(mode, n)));
+    write(|c, n| lines(c.session.provider().set_mode(mode, n)));
 }
 
 /// Shift-Tab: the next permission mode, as the mode menu lists them.
@@ -1910,9 +1910,8 @@ pub fn insert_mention(path: &str) {
 /// waiting for it, or a background task or subagent. A new chat, a resume or a fork then opens in a new tab beside this one,
 /// and this one keeps running.
 pub fn in_use(c: &Chat) -> bool {
-    let subagent = |item: &Item| matches!(item, Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") && c.session.runs(tool));
     c.state == State::Running
-        && (c.session.working || !c.session.queued.is_empty() || c.session.tasks.iter().any(crate::session::Task::active) || c.session.items.iter().any(subagent))
+        && (c.session.working || !c.session.queued.is_empty() || c.session.tasks.iter().any(crate::session::Task::active) || c.session.helper_calls().any(|tool| c.session.runs(tool)))
 }
 
 /// The args of a chat opened beside this one, in its folder and with its program, and `more`.
@@ -2211,11 +2210,11 @@ pub fn close_task() {
 pub fn send_text(text: &str) {
     write(|c, n| {
         if c.session.working {
-            return Some(c.session.queue(text, Vec::new(), host::now() as u64, n));
+            return lines(c.session.provider().queue(text, Vec::new(), host::now() as u64, n, false));
         }
-        let line = c.session.send(text, &[], host::now() as u64, n);
+        let line = lines(c.session.provider().send(text, &[], host::now() as u64, n, false));
         c.doing = (c.session.activity(), host::now() as u64);
-        Some(line)
+        line
     });
 }
 

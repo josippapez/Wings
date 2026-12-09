@@ -17,7 +17,7 @@ use wings_plugin::{
 
 use crate::{
     chat::{self, Chat},
-    session::Item,
+    session::{Row, Session},
 };
 
 /// How many characters of a message identify it, and show in the panel.
@@ -42,22 +42,22 @@ pub struct Bookmarks {
     /// The session the marks were read for.
     session: Option<String>,
     marks: Vec<Mark>,
-    /// How many items the conversation had when the marks were last placed, and none until they have been.
+    /// How many rows the conversation had when the marks were last placed, and none until they have been.
     placed: Option<usize>,
 }
 
 /// What a message starts with, for the messages you can bookmark: yours and Claude's replies.
-fn start_of(item: &Item) -> Option<String> {
-    let (Item::User(said) | Item::UserImages(said, _) | Item::Text(said)) = item else {
+fn start_of(row: Row) -> Option<String> {
+    let (Row::Message { said, .. } | Row::Reply(said)) = row else {
         return None;
     };
     let start: String = said.trim().chars().take(START).collect();
     (!start.is_empty()).then_some(start)
 }
 
-/// Whether `item` is the message that starts with `text`, without making its start to compare.
-fn starts(item: &Item, text: &str) -> bool {
-    let (Item::User(said) | Item::UserImages(said, _) | Item::Text(said)) = item else {
+/// Whether `row` is the message that starts with `text`, without making its start to compare.
+fn starts(row: Row, text: &str) -> bool {
+    let (Row::Message { said, .. } | Row::Reply(said)) = row else {
         return false;
     };
     said.trim().chars().take(START).eq(text.chars())
@@ -105,35 +105,35 @@ impl Bookmarks {
 
     /// Finds each mark's message: the entry it is, or where it was, or else the first message that starts as it did. A
     /// mark found with no id yet takes its message's: true then, as what is stored changed.
-    fn place(&mut self, items: &[Item], id_of: impl Fn(usize) -> Option<String>, row_of: impl Fn(&str) -> Option<usize>) -> bool {
+    fn place(&mut self, session: &Session) -> bool {
         let mut named = false;
         for mark in &mut self.marks {
-            let has = |at: usize| items.get(at).is_some_and(|item| starts(item, &mark.text));
-            let by_id = mark.id.as_deref().and_then(&row_of).filter(|at| has(*at));
-            let found = by_id.or_else(|| has(mark.at).then_some(mark.at)).or_else(|| items.iter().position(|item| starts(item, &mark.text)));
+            let has = |at: usize| session.row_at(at).is_some_and(|row| starts(row, &mark.text));
+            let by_id = mark.id.as_deref().and_then(|id| session.row_of(id)).filter(|at| has(*at));
+            let found = by_id.or_else(|| has(mark.at).then_some(mark.at)).or_else(|| session.rows_in(..).find_map(|(at, row)| starts(row, &mark.text).then_some(at)));
             match found {
                 Some(at) => (mark.at, mark.found) = (at, true),
                 None => mark.found = false,
             }
             if let (Some(at), None) = (found, &mark.id) {
-                mark.id = id_of(at);
+                mark.id = session.entry_id(at).map(str::to_owned);
                 named |= mark.id.is_some();
             }
         }
-        self.placed = Some(items.len());
+        self.placed = Some(session.walk().end);
         named
     }
 
     /// Adds the bookmark on the message at `at`, or takes it off. False for an item that can't be bookmarked.
-    fn toggle(&mut self, items: &[Item], at: usize, id: Option<String>) -> bool {
+    fn toggle(&mut self, session: &Session, at: usize) -> bool {
         if let Some(mark) = self.marks.iter().position(|mark| mark.found && mark.at == at) {
             self.marks.remove(mark);
             return true;
         }
-        let Some(text) = items.get(at).and_then(start_of) else {
+        let Some(text) = session.row_at(at).and_then(start_of) else {
             return false;
         };
-        self.marks.push(Mark { id, at, text, found: true });
+        self.marks.push(Mark { id: session.entry_id(at).map(str::to_owned), at, text, found: true });
         true
     }
 }
@@ -152,7 +152,7 @@ pub fn refresh(c: &mut Chat) {
         marks.placed = None;
         marks.marks = session.id.as_deref().and_then(|id| storage::get(&key_of(id)).ok()).map(|stored| Bookmarks::read(&stored)).unwrap_or_default();
     }
-    if !marks.marks.is_empty() && marks.placed != Some(session.items.len()) && marks.place(&session.items, |at| session.entry_id(at).map(str::to_owned), |id| session.row_of(id)) {
+    if !marks.marks.is_empty() && marks.placed != Some(session.walk().end) && marks.place(session) {
         save(c);
     }
 }
@@ -165,8 +165,7 @@ fn save(c: &Chat) {
 
 fn toggle(at: usize) {
     chat::with(|c| {
-        let id = c.session.entry_id(at).map(str::to_owned);
-        if c.bookmarks.toggle(&c.session.items, at, id) {
+        if c.bookmarks.toggle(&c.session, at) {
             save(c);
         }
     });
@@ -176,7 +175,7 @@ fn toggle(at: usize) {
 /// keep it, and for a message with no words.
 pub fn toggle_button(at: usize, c: &Chat) -> Option<Node> {
     let kept = c.bookmarks.has(at);
-    if !kept && (c.session.id.is_none() || c.session.items.get(at).and_then(start_of).is_none()) {
+    if !kept && (c.session.id.is_none() || c.session.row_at(at).and_then(start_of).is_none()) {
         return None;
     }
     let label = if kept { "Remove the bookmark" } else { "Bookmark this message" };
@@ -199,13 +198,13 @@ pub fn section(c: &Chat) -> Option<Node> {
     if marks.is_empty() {
         return None;
     }
-    let rows = marks.iter().map(|mark| row_of(mark, &c.session.items));
+    let rows = marks.iter().map(|mark| row_of(mark, &c.session));
     Some(crate::view::fold_list(c, "bookmarks", format!("Bookmarks · {}", marks.len()), rows))
 }
 
-fn row_of(mark: &Mark, items: &[Item]) -> Node {
+fn row_of(mark: &Mark, session: &Session) -> Node {
     let at = mark.at;
-    let who = if matches!(items.get(at), Some(Item::Text(_))) { "Claude" } else { "You" };
+    let who = if matches!(session.row_at(at), Some(Row::Reply(_))) { "Claude" } else { "You" };
     // Markdown's backticks are left out: the line is plain text and they would show as they are.
     let line = text(mark.text.lines().next().unwrap_or_default().replace('`', "")).prop("size", "small").prop("clamp", true).prop("title", mark.text.as_str());
     let jump = entry(Entry { lead: None, title: line, detail: Some(muted(who).prop("size", "small")), trailing: None }).on("onClick", move |_| crate::rail::go(at));
@@ -217,55 +216,51 @@ fn row_of(mark: &Mark, items: &[Item]) -> Node {
 mod tests {
     use super::*;
 
-    impl Bookmarks {
-        /// As in a session whose rows have no entries.
-        fn toggle_at(&mut self, items: &[Item], at: usize) -> bool {
-            self.toggle(items, at, None)
-        }
+    use crate::session::Item;
 
-        fn place_at(&mut self, items: &[Item]) {
-            self.place(items, |_| None, |_| None);
-        }
+    fn session_of(items: Vec<Item>) -> Session {
+        let mut session = Session::default();
+        session.set_rows(items);
+        session
     }
 
-    fn talk() -> Vec<Item> {
-        vec![Item::User("Fix the build".into()), Item::Text("Looking at it.\nMore.".into()), Item::Stopped, Item::User("Now the tests".into()), Item::Text("Done".into())]
+    fn talk() -> Session {
+        session_of(vec![Item::User("Fix the build".into()), Item::Text("Looking at it.\nMore.".into()), Item::Stopped, Item::User("Now the tests".into()), Item::Text("Done".into())])
     }
 
     #[test]
     fn only_a_message_with_words_can_be_bookmarked_and_the_same_click_takes_it_off() {
         let items = talk();
         let mut marks = Bookmarks::default();
-        assert!(!marks.toggle_at(&items, 2), "a stop is no message");
-        assert!(marks.toggle_at(&items, 1));
+        assert!(!marks.toggle(&items, 2), "a stop is no message");
+        assert!(marks.toggle(&items, 1));
         assert!(marks.has(1) && !marks.has(0));
         assert_eq!(marks.listed().iter().map(|mark| mark.text.as_str()).collect::<Vec<_>>(), ["Looking at it.\nMore."]);
-        assert!(marks.toggle_at(&items, 1));
+        assert!(marks.toggle(&items, 1));
         assert!(marks.listed().is_empty());
-        assert!(!marks.toggle_at(&[Item::UserImages("  ".into(), vec!["a".into()])], 0), "words only");
+        assert!(!marks.toggle(&session_of(vec![Item::UserImages("  ".into(), vec!["a".into()])]), 0), "words only");
     }
 
     #[test]
     fn a_bookmark_comes_back_from_storage_where_its_message_is_even_after_the_items_moved() {
         let mut marks = Bookmarks::default();
-        assert!(marks.toggle_at(&talk(), 3));
-        assert!(marks.toggle_at(&talk(), 4));
+        assert!(marks.toggle(&talk(), 3));
+        assert!(marks.toggle(&talk(), 4));
         // What was stored reads back as it was, not yet found in any conversation.
         let mut back = Bookmarks { marks: Bookmarks::read(&marks.json()), ..Default::default() };
         assert_eq!(back.marks.len(), 2);
         assert!(back.listed().is_empty());
         // The session comes back as it was.
-        back.place_at(&talk());
+        back.place(&talk());
         assert_eq!(back.listed().iter().map(|mark| mark.at).collect::<Vec<_>>(), [3, 4]);
         // Two items went (a rewind, a compaction): the messages are found by their words, at their new places.
-        let moved: Vec<Item> = talk().into_iter().skip(2).collect();
-        back.place_at(&moved);
+        back.place(&session_of(talk().items.into_iter().skip(2).collect()));
         assert_eq!(back.listed().iter().map(|mark| mark.at).collect::<Vec<_>>(), [1, 2]);
         // A message that is gone stays stored, hidden, and shows again when it is back.
-        back.place_at(&talk()[..3]);
+        back.place(&session_of(talk().items.into_iter().take(3).collect()));
         assert!(back.listed().is_empty());
         assert_eq!(back.marks.len(), 2);
-        back.place_at(&talk());
+        back.place(&talk());
         assert_eq!(back.listed().len(), 2);
         // Stored junk is skipped.
         assert!(Bookmarks::read(&json!([{ "at": "x" }, 4, { "at": 1, "text": "ok" }])).iter().all(|mark| mark.text == "ok"));
@@ -283,7 +278,7 @@ mod tests {
     fn the_panel_lists_bookmarks_oldest_first_and_the_buttons_show_which_are_lit() {
         chat::with(|c| {
             c.session.id = Some("s1".into());
-            c.session.items = talk();
+            c.session.set_rows(talk().items);
         });
         assert!(chat::with(|c| section(c).is_none()));
         toggle(4);
@@ -306,7 +301,7 @@ mod tests {
         for line in [said("u1", "Fix the build"), said("u2", "Fix the build"), said("u3", "Now the tests")] {
             session.take_in(&line);
         }
-        let place = |marks: &mut Bookmarks, session: &crate::session::Session| marks.place(&session.items, |at| session.entry_id(at).map(str::to_owned), |id| session.row_of(id));
+        let place = |marks: &mut Bookmarks, session: &Session| marks.place(session);
         // The second of two messages that start the same, which only its place told apart.
         let mut marks = Bookmarks { marks: Bookmarks::read(&json!([{ "at": 1, "text": "Fix the build" }])), ..Default::default() };
         assert!(place(&mut marks, &session), "named: to be saved");
@@ -315,13 +310,13 @@ mod tests {
         assert_eq!(stored, json!([{ "id": "u2", "text": "Fix the build" }]));
         assert!(!place(&mut marks, &session), "nothing new to save");
         // Read again after a message was put in before them all: the same message, not the first that starts so.
-        session.insert_item(0, Item::User("Fix the build".into()));
+        session.insert_row(0, Item::User("Fix the build".into()));
         let mut back = Bookmarks { marks: Bookmarks::read(&stored), ..Default::default() };
         assert!(!place(&mut back, &session));
         assert!(back.has(2) && !back.has(0) && !back.has(1));
         // A stored id no message has falls back to the words, as a subagent's rows have no ids.
         let mut lost = Bookmarks { marks: Bookmarks::read(&json!([{ "id": "gone", "text": "Now the tests" }])), ..Default::default() };
-        lost.place_at(&session.items);
+        lost.place(&session);
         assert!(lost.has(3));
     }
 

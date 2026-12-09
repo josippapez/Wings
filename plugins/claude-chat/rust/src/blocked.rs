@@ -19,6 +19,8 @@ use crate::{
     setup::Edit,
 };
 use crate::session::{Detail, Session, Tool};
+#[cfg(feature = "chat")]
+use crate::session::{Provider, lines};
 
 /// One action auto mode blocked in this chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,9 +148,9 @@ pub fn allowed_row(what: &str, said: &str) -> Node {
 fn allow(at: usize) {
     chat::write(|c, n| {
         let approval = allow_one(&mut c.session, at, host::now() as u64)?;
-        let line = c.session.send(&approval, &[], host::now() as u64, n);
+        let line = lines(c.session.provider().send(&approval, &[], host::now() as u64, n, false));
         c.doing = (c.session.activity(), host::now() as u64);
-        Some(line)
+        line
     });
     chat::report_agent();
     // It leaves the side panel's list once its time is up: one redraw then.

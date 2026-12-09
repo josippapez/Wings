@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, Item, MODES, Row, Session, Task, Tool, Walk, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, MODES, Row, Session, Task, Tool, Walk, exit_code, files_found, model_name},
     usage::Panel,
 };
 
@@ -261,7 +261,7 @@ fn pill_in_flow(c: &Chat) -> Option<Node> {
 
 /// What is alive in the session panel: a terminal Claude opened, a background task and a subagent that run.
 pub fn live_in_side(c: &Chat) -> usize {
-    let subagents = c.session.items.iter().filter(|item| matches!(item, Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") && c.session.runs(tool))).count();
+    let subagents = c.session.helper_calls().filter(|tool| c.session.runs(tool)).count();
     c.lent.iter().filter(|lent| lent.agent).count() + c.session.tasks.iter().filter(|task| task.active()).count() + subagents
 }
 
@@ -2281,10 +2281,7 @@ pub(crate) fn lead(mark: Node) -> Node {
 /// The subagents this session started, from its Task calls: each with its model, whether it runs, and how long it has or
 /// took, and a click opens its conversation in the sidebar. The newest few, as the panel is small.
 fn subagents(c: &Chat) -> Option<Node> {
-    let tasks: Vec<&Tool> = c.session.items.iter().filter_map(|item| match item {
-        Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => Some(tool),
-        _ => None,
-    }).collect();
+    let tasks: Vec<&Tool> = c.session.helper_calls().collect();
     if tasks.is_empty() {
         return None;
     }
@@ -2837,7 +2834,7 @@ mod composer_place_tests {
             c.state = State::Running;
         });
         let empty = drawn_id();
-        chat::with(|c| c.session.items.push(Item::User("Fix the build".into())));
+        chat::with(|c| c.session.items.push(crate::session::Item::User("Fix the build".into())));
         let resumed = drawn_id();
         chat::with(|c| c.session = Session::default());
         assert_eq!(empty, resumed);

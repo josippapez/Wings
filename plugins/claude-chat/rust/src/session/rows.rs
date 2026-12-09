@@ -95,7 +95,7 @@ pub(crate) fn tool_of(item: &wire::Item) -> Option<Tool> {
 
 /// The line where a background task ended, as the conversation's job item says it.
 #[cfg(any(feature = "chat", test))]
-fn job_of(item: &wire::Item) -> Option<Finished> {
+pub(super) fn job_of(item: &wire::Item) -> Option<Finished> {
     let ItemBody::Job { job, title, outcome, duration_ms, report, call, task } = &item.body else {
         return None;
     };
@@ -328,12 +328,52 @@ impl Session {
             if cut {
                 let conversation = &self.conversation;
                 self.calls.retain(|id, _| conversation.item(id).is_some());
+                self.helpers.retain(|id| self.calls.contains_key(id));
+                self.open_calls.retain(|id| self.calls.contains_key(id));
+                self.ended.retain(|_, ended| conversation.item(ended).is_some());
             }
             // A call's row as the view draws it, made again from its entry each time the entry changes.
-            if let Some(call) = id.and_then(|id| self.conversation.item(&id)).and_then(tool_of) {
-                self.calls.insert(call.id.clone(), call);
+            if let Some(item) = id.and_then(|id| self.conversation.item(&id)) {
+                let yours = matches!(item.body, ItemBody::Tool { by_person: true, .. });
+                let (call, done) = (tool_of(item), job_of(item).filter(|done| !done.call.is_empty()).map(|done| (done.call, item.id.clone())));
+                if let Some(call) = call {
+                    self.keep_call(call, yours);
+                }
+                if let Some((call, id)) = done {
+                    self.ended.insert(call, id);
+                }
             }
         }
+    }
+
+    /// Keeps `call` as the row its entry is drawn as, and in the lists of subagent and open calls it belongs to. `yours`: a
+    /// command you ran from the message box.
+    #[cfg(any(feature = "chat", test))]
+    fn keep_call(&mut self, call: Tool, yours: bool) {
+        let (id, helper, open) = (call.id.clone(), matches!(call.name.as_str(), "Task" | "Agent"), call.output.is_none() && !yours);
+        let told = self.calls.insert(id.clone(), call).is_some();
+        if !told && helper {
+            self.helpers.push(id.clone());
+        }
+        match (open, self.open_calls.iter().rposition(|of| *of == id)) {
+            (true, None) => self.open_calls.push(id),
+            (false, Some(at)) => {
+                self.open_calls.remove(at);
+            }
+            _ => {}
+        }
+    }
+
+    /// The session's subagent calls, as the view draws them, oldest first.
+    #[cfg(any(feature = "chat", test))]
+    pub fn helper_calls(&self) -> impl DoubleEndedIterator<Item = &Tool> {
+        self.helpers.iter().filter_map(|id| self.calls.get(id))
+    }
+
+    /// The newest call that still runs (`runs`), when there is one.
+    #[cfg(any(feature = "chat", test))]
+    pub fn last_running_call(&self) -> Option<&Tool> {
+        self.open_calls.iter().rev().filter_map(|id| self.calls.get(id)).find(|tool| self.runs(tool))
     }
 
     /// The rows the view walks: one for each of the conversation's entries that is a row. A row is told to the conversation
@@ -443,7 +483,8 @@ impl Session {
             }
             // A call put in by hand is drawn as it was put in: its entry has no input to make what it shows of.
             if let Item::Tool(tool) | Item::Shell(tool) = &self.items[at] {
-                self.calls.insert(tool.id.clone(), tool.clone());
+                let yours = matches!(self.items[at], Item::Shell(_));
+                self.keep_call(tool.clone(), yours);
             }
         }
     }

@@ -17,7 +17,7 @@ use crate::{
     diff_view::{self, Look},
     edits::relative,
     edits_view,
-    session::{Item, Tool},
+    session::Tool,
     view,
 };
 
@@ -120,10 +120,7 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
 
 /// The subagents this session started, oldest first.
 pub fn helpers(c: &Chat) -> Vec<&Tool> {
-    c.session.items.iter().filter_map(|item| match item {
-        Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") => Some(tool),
-        _ => None,
-    }).collect()
+    c.session.helper_calls().collect()
 }
 
 /// How wide the pane is.

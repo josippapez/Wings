@@ -13,7 +13,7 @@ use wings_plugin::{
     git, host, task,
 };
 
-use crate::chat;
+use crate::{chat, session::{Provider, lines}};
 
 /// How often the PR is read again while the panel shows.
 pub const EVERY_MS: u32 = 60_000;
@@ -456,11 +456,11 @@ pub fn ask_claude(text: String) {
     chat::write(|c, n| {
         let stamp = host::now() as u64;
         if c.session.working {
-            return Some(c.session.queue(&text, Vec::new(), stamp, n));
+            return lines(c.session.provider().queue(&text, Vec::new(), stamp, n, false));
         }
-        let line = c.session.send(&text, &[], stamp, n);
+        let line = lines(c.session.provider().send(&text, &[], stamp, n, false));
         c.doing = (c.session.activity(), stamp);
-        Some(line)
+        line
     });
 }
 

@@ -19,7 +19,7 @@ const AT_ONCE: usize = 4;
 
 /// Reads what the conversation named since it was last read, and looks up what is new.
 pub fn scan(c: &mut Chat) {
-    let new = c.refs.scan(&c.session.items);
+    let new = c.refs.scan(&c.session);
     if new.is_empty() {
         return;
     }
