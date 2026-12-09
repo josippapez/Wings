@@ -300,8 +300,35 @@ impl Workspace {
                     })
             })
             .collect();
+        // With two or more agents the chat's own entry is one per agent, which each start a new chat of their own; the +
+        // button keeps the agent a chat starts with.
+        let agents = self.chat_agents();
+        let pages: Vec<NewPage> = if agents.len() > 1 {
+            pages.into_iter().filter(|page| !self.is_chat_page(&page.plugin, &page.view)).collect()
+        } else {
+            pages
+        };
         let has_page = self.project_info.is_some();
-        let mut items = vec![
+        let mut items: Vec<AnyElement> = agents
+            .iter()
+            .filter(|_| agents.len() > 1)
+            .map(|agent| {
+                let provider = agent.provider.clone();
+                ui::menu_item_with(
+                    SharedString::from(format!("new-tab-chat-{}", agent.provider.replace('/', "-"))),
+                    plugin_glyph(&agent.icon, None, 16.0, theme::muted_foreground()),
+                    format!("{} chat", agent.name),
+                    false,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.new_tab_menu = false;
+                    this.new_chat_with(&provider, window, cx);
+                }))
+                .into_any_element()
+            })
+            .collect();
+        items.extend([
             ui::menu_item("new-tab-terminal", Icon::Terminal, "Terminal", false, false)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.new_tab_menu = false;
@@ -322,7 +349,7 @@ impl Workspace {
                 }))
             })
             .into_any_element(),
-        ];
+        ]);
         items.extend(pages.into_iter().map(|page| {
             let NewPage {
                 plugin,

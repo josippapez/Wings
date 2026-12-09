@@ -649,6 +649,10 @@ pub trait Env: Send + Sync + 'static {
     fn open_settings(&self, _plugin: &str) -> Result<(), String> {
         Err("Plugin settings aren't available in this host".into())
     }
+    /// Shows Settings, Plugins at the plugin `plugin`, installed or not.
+    fn open_plugin(&self, _plugin: &str) -> Result<(), String> {
+        Err("Plugins aren't available in this host".into())
+    }
     /// The folders of the app's projects, which `exec` may run in.
     fn projects(&self) -> Vec<PathBuf>;
     /// The folders of the Claude Code accounts, the default one's first: where the transcripts are.

@@ -39,6 +39,19 @@ pub(super) fn providers(access: &Access) -> Result<String, String> {
     to_json(&access.env.session_providers())
 }
 
+/// `openPlugin`: Settings, Plugins at the plugin `plugin`, its page when it is installed, else the store's search for it. For
+/// the chat, whose picker offers an agent whose plugin isn't on.
+pub(super) fn open_plugin(access: &Access, params: &Value) -> Result<String, String> {
+    require_chat(access)?;
+    let plugin = params.get("plugin").and_then(Value::as_str).unwrap_or_default();
+    let valid = !plugin.is_empty() && plugin.len() <= 64 && plugin.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !valid {
+        return Err("openPlugin takes a plugin id: lowercase letters, digits and dashes".into());
+    }
+    access.env.open_plugin(plugin)?;
+    Ok("null".into())
+}
+
 /// Whether `provider` names one as `<plugin>/<id>`, both parts non-empty.
 fn well_formed(provider: &str) -> bool {
     provider.split_once('/').is_some_and(|(plugin, id)| !plugin.is_empty() && !id.is_empty() && !id.contains('/'))

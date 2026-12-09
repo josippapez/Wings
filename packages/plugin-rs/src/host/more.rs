@@ -50,6 +50,12 @@ pub fn open_settings() -> Answer {
     call("openSettings", json!({}))
 }
 
+/// `wings.openPlugin`: opens Settings, Plugins at the plugin `plugin` (its id): its own page when it is installed, else
+/// Browse searching for it. Needs `permissions.sessionChat`: the chat offers an agent whose plugin isn't on.
+pub fn open_plugin(plugin: &str) -> Answer {
+    call("openPlugin", json!({ "plugin": plugin }))
+}
+
 /// `wings.emit`: an event `name` (lowercase letters, digits and dashes, up to 64) with up to 16 KB of JSON `data` that the
 /// other plugins hear with `on_event`.
 pub fn emit(name: &str, data: &Value) -> Answer {
@@ -459,6 +465,7 @@ mod tests {
         drop(tab_state());
         drop(set_tab_state(&json!({ "folded": [1] })));
         drop(open_settings());
+        drop(open_plugin("antigravity"));
         drop(emit("open-changes", &json!({ "cwd": "/r" })));
         drop(send_to_agent("7", "go"));
         drop(call_tool("tasks__list", &json!({ "cwd": "/r" })));
@@ -500,6 +507,7 @@ mod tests {
                 ("tabState", json!({})),
                 ("setTabState", json!({ "state": { "folded": [1] } })),
                 ("openSettings", json!({})),
+                ("openPlugin", json!({ "plugin": "antigravity" })),
                 ("emit", json!({ "name": "open-changes", "data": { "cwd": "/r" } })),
                 ("sendToAgent", json!({ "paneId": "7", "text": "go" })),
                 ("callTool", json!({ "name": "tasks__list", "arguments": { "cwd": "/r" } })),

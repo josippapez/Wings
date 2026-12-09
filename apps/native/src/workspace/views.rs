@@ -189,6 +189,30 @@ impl Workspace {
         !self.welcome && self.open_plugin_view(&plugin, &view, None, window, cx)
     }
 
+    /// The agents a new chat can run, one per session provider of the running plugins (`chat_agents`).
+    pub(super) fn chat_agents(&self) -> Vec<ChatAgent> {
+        match self.has_chat() {
+            true => chat_agents(&self.plugins),
+            false => Vec::new(),
+        }
+    }
+
+    /// A new chat that runs `provider` (`<plugin>/<id>`), in a tab of its own, whatever the agent a chat starts with. False
+    /// without the chat plugin.
+    pub(super) fn new_chat_with(&mut self, provider: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((plugin, view)) = self.chat.page.clone() else {
+            return false;
+        };
+        if self.welcome {
+            return false;
+        }
+        let Some(tab) = self.new_plugin_tab(&plugin, &view, Some(serde_json::json!({ "provider": provider })), cx) else {
+            return false;
+        };
+        self.show(Active::Plugin(tab), window, cx);
+        true
+    }
+
     /// What Chat shows with no page open: a chat to start, or the project page without the chat plugin.
     pub(super) fn chat_blank_state(&self, cx: &mut Context<Self>) -> AnyElement {
         let (label, glyph) = if self.has_chat() {
@@ -265,6 +289,33 @@ impl Workspace {
         };
         (self.tab_ref(shown(View::Chat)), self.tab_ref(shown(View::Terminals)))
     }
+}
+
+/// An agent a new chat can run: a session provider of a running plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChatAgent {
+    /// `<plugin>/<id>`, as the chat's `provider` arg names it.
+    pub provider: String,
+    pub name: String,
+    /// The icon its manifest names.
+    pub icon: String,
+}
+
+/// The session providers the running plugins declare, with Claude Code first: what the new chat menus list. An agent whose
+/// plugin isn't installed or is off isn't here, as there is nothing to start.
+pub(super) fn chat_agents(plugins: &[Installed]) -> Vec<ChatAgent> {
+    let mut agents: Vec<ChatAgent> = plugins
+        .iter()
+        .flat_map(|installed| {
+            installed.plugin.manifest.contributes.session_providers.iter().map(|provider| ChatAgent {
+                provider: format!("{}/{}", installed.id, provider.id),
+                name: provider.name.clone(),
+                icon: provider.icon.clone(),
+            })
+        })
+        .collect();
+    agents.sort_by_key(|agent| agent.provider != "claude-code/claude");
+    agents
 }
 
 /// Where the chat is, found once per change of the plugins (`Workspace::find_chat`).

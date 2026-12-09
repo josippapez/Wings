@@ -976,6 +976,26 @@ impl Workspace {
         cx.notify_workspace();
     }
 
+    /// Opens Settings, Plugins at the plugin `id`: its own page when it is installed (to turn it on), else Browse with its id
+    /// in the search, for a plugin the chat offers and nobody installed.
+    pub(super) fn show_plugin_in_settings(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let installed = self.plugin_views().iter().any(|view| view.manifest.id == id);
+        self.open_settings(window, cx);
+        if let Some(dialog) = &mut self.settings {
+            dialog.section = Section::Plugins;
+            if !installed {
+                dialog.search.update(cx, |field, _| field.text = id.to_owned());
+            }
+        }
+        if installed {
+            self.manage.selected = Some(id.to_owned());
+        } else {
+            self.manage.selected = None;
+            self.manage.tab = super::plugin_manage_ui::PluginsTab::Browse;
+        }
+        cx.notify_workspace();
+    }
+
     pub(super) fn remove_plugin_now(
         &mut self,
         id: &str,

@@ -92,6 +92,8 @@ enum Line {
     Tab(TabLine),
     Separator,
     NewChat,
+    /// A new chat that runs one agent, whatever a chat starts with: its provider and name.
+    NewChatWith(String, String),
     NewTerminal,
     Search,
 }
@@ -102,6 +104,7 @@ impl Line {
         match self {
             Line::Tab(tab) => Some(tab.title.clone()),
             Line::NewChat => Some("New chat".into()),
+            Line::NewChatWith(_, name) => Some(format!("New {name} chat").into()),
             Line::NewTerminal => Some("New terminal".into()),
             Line::Search => Some("Search everything ⌘K".into()),
             Line::Heading(_) | Line::Separator => None,
@@ -392,6 +395,10 @@ impl Workspace {
         }
         if self.has_chat() {
             lines.push(Line::NewChat);
+            let agents = self.chat_agents();
+            if agents.len() > 1 {
+                lines.extend(agents.into_iter().map(|agent| Line::NewChatWith(agent.provider, agent.name)));
+            }
         }
         lines.push(Line::NewTerminal);
         lines.push(Line::Search);
@@ -486,6 +493,9 @@ impl Workspace {
             },
             Line::NewChat => {
                 self.new_chat(window, cx);
+            }
+            Line::NewChatWith(provider, _) => {
+                self.new_chat_with(&provider, window, cx);
             }
             Line::NewTerminal => {
                 if !self.welcome {
@@ -589,16 +599,17 @@ impl Workspace {
                 .into_any_element()
             }
             line => {
-                let (glyph, label) = match line {
-                    Line::NewChat => (Icon::Plus, "New chat"),
-                    Line::NewTerminal => (Icon::SquareTerminal, "New terminal"),
-                    _ => (Icon::Search, "Search everything ⌘K"),
+                let (glyph, label): (Icon, SharedString) = match &line {
+                    Line::NewChat => (Icon::Plus, "New chat".into()),
+                    Line::NewChatWith(..) => (Icon::Plus, line.label().unwrap_or_default()),
+                    Line::NewTerminal => (Icon::SquareTerminal, "New terminal".into()),
+                    _ => (Icon::Search, "Search everything ⌘K".into()),
                 };
                 ui::menu_highlight(
                     ui::menu_item_with(
                         ElementId::NamedInteger("tabs-menu-row".into(), at as u64),
                         icon(glyph, 16.0, theme::muted_foreground()),
-                        label,
+                        label.clone(),
                         false,
                         false,
                     )

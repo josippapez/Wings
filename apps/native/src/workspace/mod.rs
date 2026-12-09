@@ -117,6 +117,8 @@ mod usage;
 mod views;
 #[cfg(all(test, feature = "test-support"))]
 mod views_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod chat_agents_tests;
 mod welcome;
 mod tools_at_start;
 mod worktree_setup;

@@ -539,6 +539,7 @@ impl Shared {
             "closeView" => reply.done(self.close_view(&access, &params)),
             "callTool" => reply_if_error(reply.clone(), self.call_tool(&access, &params, reply)),
             "providers" => reply.done(session::providers(&access)),
+            "openPlugin" => reply.done(session::open_plugin(&access, &params)),
             "callProvider" => reply_if_error(reply.clone(), session::call_provider(&access, &params, reply)),
             "sendFrame" => reply.done(session::send_frame(&access, &params)),
             "providerDone" => {

@@ -67,6 +67,7 @@ pub(super) enum Seen {
     PickFiles(bool),
     SendToAgent(String, String),
     OpenSettings(String),
+    OpenPlugin(String),
     /// A plugin's section under a project: plugin, project, section, rows.
     ProjectSection(String, String, String, Option<Vec<super::SectionRow>>),
     /// A plugin's confirmed sort: plugin, section, sort.
@@ -333,6 +334,11 @@ impl Env for FakeEnv {
 
     fn open_settings(&self, plugin: &str) -> Result<(), String> {
         self.record(Seen::OpenSettings(plugin.into()));
+        Ok(())
+    }
+
+    fn open_plugin(&self, plugin: &str) -> Result<(), String> {
+        self.record(Seen::OpenPlugin(plugin.into()));
         Ok(())
     }
 

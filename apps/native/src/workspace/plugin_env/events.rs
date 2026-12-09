@@ -108,6 +108,10 @@ pub(in crate::workspace) enum UiEvent {
     OpenSettings {
         plugin: String,
     },
+    /// Show Settings, Plugins at a plugin, installed or not.
+    OpenPlugin {
+        plugin: String,
+    },
     /// The project list changed, as a plugin made a worktree.
     Projects,
     Git(Vec<String>),
@@ -253,6 +257,7 @@ impl Workspace {
                 self.send_to_agent(&pane, &text, reply, cx)
             }
             UiEvent::OpenSettings { plugin } => self.open_plugin_settings(&plugin, window, cx),
+            UiEvent::OpenPlugin { plugin } => self.show_plugin_in_settings(&plugin, window, cx),
             UiEvent::Badge {
                 plugin,
                 pane,

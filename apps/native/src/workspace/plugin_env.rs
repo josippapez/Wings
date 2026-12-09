@@ -568,6 +568,14 @@ impl Env for AppEnv {
             .map_err(|_| "The Wings window is closed or busy".into())
     }
 
+    fn open_plugin(&self, plugin: &str) -> Result<(), String> {
+        self.events
+            .try_send(UiEvent::OpenPlugin {
+                plugin: plugin.to_owned(),
+            })
+            .map_err(|_| "The Wings window is closed or busy".into())
+    }
+
     fn call_tool(&self, call: ToolCall, reply: crate::page::runtime::Reply) {
         self.running.call_tool(call, reply);
     }

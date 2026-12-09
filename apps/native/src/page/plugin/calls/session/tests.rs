@@ -139,6 +139,17 @@ fn a_plugin_without_the_chat_permission_is_refused_the_list_the_calls_and_the_fr
 }
 
 #[test]
+fn only_the_chat_opens_settings_at_a_plugin() {
+    use crate::page::plugin::testing::Seen;
+    let world = World::new();
+    let (agent, chat) = (world.agent(), world.chat());
+    assert_eq!(agent.call("openPlugin", json!({ "plugin": "antigravity" })), Err("agent may not use session providers".into()));
+    assert_eq!(chat.call("openPlugin", json!({ "plugin": "Not an id" })), Err("openPlugin takes a plugin id: lowercase letters, digits and dashes".into()));
+    assert_eq!(chat.call("openPlugin", json!({ "plugin": "antigravity" })), Ok(json!(null)));
+    assert_eq!(world.env.seen(), vec![Seen::OpenPlugin("antigravity".into())]);
+}
+
+#[test]
 fn a_plugin_that_declares_no_provider_cannot_stream_a_frame() {
     let world = World::new();
     let agent = world.agent();
