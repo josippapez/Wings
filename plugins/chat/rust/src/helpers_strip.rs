@@ -239,7 +239,7 @@ fn needs_group(lines: &[Line], c: &Chat) -> Option<Node> {
     let mut body = vec![view::inset(muted(format!("Needs you · {}", mine.len())).prop("size", "small")).key("helpers-group-Needs you")];
     for line in mine {
         let card = line.need.as_ref().and_then(|need| match need {
-            Need::Block(at) => c.session.blocked.get(*at).map(|blocked| crate::blocked::card_of(*at, blocked, "helper-blocked")),
+            Need::Block(at) => c.session.blocked.get(*at).map(|blocked| crate::blocked::framed_card_of(*at, blocked, "helper-blocked")),
             Need::Ask(request) => c.session.items.iter().find_map(|item| match item {
                 Item::Ask(ask) if ask.request == *request => view::ask_node(ask, c),
                 _ => None,

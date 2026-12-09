@@ -370,19 +370,42 @@ pub fn live_rows(c: &Chat) -> Vec<Node> {
 }
 
 #[cfg(feature = "chat")]
-/// The card of block `at`, as the Live stack draws it and the Helpers strip draws a helper's: what was blocked, why, and
-/// the buttons that dismiss it, save a rule for it or allow it and retry.
-pub fn card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
+/// What block `at`'s card is made of: the call, the lines under it and the buttons that dismiss it, save a rule for it or
+/// allow it and retry.
+fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
     let said = blocked.summary.strip_prefix("Bash ").unwrap_or(&blocked.summary);
-    let call = crate::view::inset(text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone()));
+    let call = text(said.to_owned()).prop("mono", true).prop("size", "small").prop("truncate", true).prop("title", blocked.summary.clone());
     let why = blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(_, why)| why);
     let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
+    let lines = [Some(muted(why.to_owned()).prop("size", "small")), by, rule_line(blocked), refusal(blocked)].into_iter().flatten().collect();
     let always = blocked.rule.as_ref().map(|rule| {
         button("Always allow", "ghost", false, move || always(at)).prop("size", "sm").prop("title", format!("Allow {rule} in every chat from now on: it goes in the allow rules of your user settings, which auto mode doesn't review."))
     });
     let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
-    let acts = row().prop("gap", "s").prop("align", "center").child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
-    stack().prop("gap", "s").child(call).child(muted(why.to_owned()).prop("size", "small")).maybe(by).maybe(rule_line(blocked)).maybe(refusal(blocked)).child(acts).key(format!("{key}-{at}"))
+    let acts = row().prop("gap", "s").prop("align", "center").prop("grow", true).child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
+    (call, lines, acts)
+}
+
+#[cfg(feature = "chat")]
+/// The card of block `at`, as the Live stack draws it: what was blocked, why, and the buttons that dismiss it, save a rule
+/// for it or allow it and retry.
+pub fn card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
+    let (call, lines, acts) = card_parts(at, blocked);
+    stack().prop("gap", "s").child(crate::view::inset(call)).children(lines).child(acts).key(format!("{key}-{at}"))
+}
+
+#[cfg(feature = "chat")]
+/// Block `at`'s card in a frame of its own, with the warning edge a permission card has, for where it stands beside one:
+/// the call by a warning dot, the lines under it and the buttons at the foot.
+pub fn framed_card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
+    let (call, lines, acts) = card_parts(at, blocked);
+    let title = row().prop("gap", "s").prop("align", "center").prop("grow", true).child(Node::new("Dot").prop("tone", "warn")).child(call.prop("grow", true));
+    Node::new("Confirm")
+        .prop("tone", "warn")
+        .child(Node::new("Slot").prop("name", "title").child(title))
+        .child(Node::new("Slot").prop("name", "body").children(lines))
+        .child(Node::new("Slot").prop("name", "actions").child(acts))
+        .key(format!("{key}-{at}"))
 }
 
 #[cfg(feature = "chat")]
