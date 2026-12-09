@@ -1744,8 +1744,7 @@ mod panes {
     fn with_helper() {
         let agent = Item::Tool(crate::session::Tool { id: "a1".into(), name: "Agent".into(), summary: "Survey the callers".into(), output: Some(("Found 3 callers".into(), false)), detail: Detail::Plain, input: Default::default(), images: Vec::new() });
         chat::with(|c| {
-            c.session.items.push(agent);
-            c.session.rows_by_hand();
+            c.session.push_row(agent);
         });
     }
 

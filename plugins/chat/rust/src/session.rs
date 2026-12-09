@@ -766,16 +766,9 @@ impl Session {
 
     /// How long the call `id` ran (ms): from its line's time to its result's, or for a command in the background, which
     /// answers at once, what its notice said when it finished.
+    #[cfg(any(feature = "chat", test))]
     pub fn ran_for(&self, id: &str) -> Option<u64> {
-        self.ran.get(id).copied().or_else(|| {
-            #[cfg(any(feature = "chat", test))]
-            return self.conversation.item(self.drawn.ended.get(id)?).and_then(rows::job_of).and_then(|done| done.took);
-            #[cfg(not(any(feature = "chat", test)))]
-            self.items.iter().rev().find_map(|item| match item {
-                Item::Finished(done) if done.call == id => done.took,
-                _ => None,
-            })
-        })
+        self.ran.get(id).copied().or_else(|| self.conversation.item(self.drawn.ended.get(id)?).and_then(rows::job_of).and_then(|done| done.took))
     }
 
     /// When the call `id` was made (ms since the epoch), from its message's timestamp, while it has no result: what a running
@@ -1008,6 +1001,7 @@ impl Session {
     }
 
     /// What Claude is doing now, as the line under the conversation says it: the tool it runs, else thinking or writing.
+    #[cfg(any(feature = "chat", test))]
     pub fn activity(&self) -> String {
         if let Some(status) = &self.status {
             return status.clone();
@@ -1015,11 +1009,7 @@ impl Session {
         if let Some(writing) = &self.writing {
             return writing.label();
         }
-        let running = self.items.iter().rev().find_map(|item| match item {
-            Item::Tool(tool) if self.runs(tool) => Some(tool),
-            _ => None,
-        });
-        match running {
+        match self.last_running_call() {
             _ if self.thinking => "Thinking".into(),
             Some(tool) => doing(&tool.name, &tool.summary),
             None if !self.live.is_empty() => "Writing".into(),

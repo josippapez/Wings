@@ -338,8 +338,7 @@ mod tests {
         let mut refs = Refs::default();
         // What a command printed, like a look at another project's pull request, isn't what the chat is about.
         assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-1", "UTF-8"]);
-        session.items.push(Item::Text("Opened https://github.com/o/r/pull/3 for ABC-1".into()));
-        session.rows_by_hand();
+        session.push_row(Item::Text("Opened https://github.com/o/r/pull/3 for ABC-1".into()));
         assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["o/r#3"]);
         refs.details.insert("ABC-1".into(), Detail::Issue(issue_of("ABC-1 [todo] (bug) Fix it").unwrap()));
         refs.details.insert("UTF-8".into(), Detail::Missing);
@@ -369,8 +368,7 @@ mod tests {
         assert!(refs.scan(&session).is_empty());
         session.replace_row(0, call("mcp__wings__tasks__create", Some(("Created ABC-9 in shop. Log progress with log.", false))));
         session.items.push(call("mcp__wings__tasks__update", Some(("Updated ABC-4: Fix it, see ABC-5 [done].", false))));
-        session.items.push(call("mcp__wings__tasks__log", Some(("No issue ABC-6 in shop.", true))));
-        session.rows_by_hand();
+        session.push_row(call("mcp__wings__tasks__log", Some(("No issue ABC-6 in shop.", true))));
         assert_eq!(refs.scan(&session).iter().map(Ref::label).collect::<Vec<_>>(), ["ABC-9", "ABC-4"]);
     }
 

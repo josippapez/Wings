@@ -198,6 +198,10 @@ impl Walk<'_> {
     }
 }
 
+/// How many rows a session has while `check_rows` still checks every row on each line, and not only the line's own.
+#[cfg(test)]
+const SHORT_SESSION: usize = 200;
+
 impl Session {
     /// The row at `at` of `items` as the view draws it, from its entry in the conversation. None for a row with none (a
     /// card).
@@ -480,7 +484,7 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn check_rows(&self, line: &Value, from: usize) {
         let from = self.low.unwrap_or(from).min(from).min(self.items.len());
-        let checked = if self.items.len() < 200 { 0 } else { from };
+        let checked = if self.items.len() < SHORT_SESSION { 0 } else { from };
         for at in checked..self.items.len() {
             let item = &self.items[at];
             let Some(row) = Row::of_item(item) else { continue };
@@ -508,6 +512,13 @@ impl Session {
         self.said_cut(None);
         self.drawn.truncate_at(0);
         self.items = items;
+        self.rows_by_hand();
+    }
+
+    /// Adds `item` as a row a test puts in by hand, with its entry.
+    #[cfg(test)]
+    pub(crate) fn push_row(&mut self, item: Item) {
+        self.items.push(item);
         self.rows_by_hand();
     }
 

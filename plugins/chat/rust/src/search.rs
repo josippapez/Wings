@@ -281,8 +281,7 @@ mod tests {
         // An item that arrives is read alone, and the hit in use stays.
         chat::with(|c| {
             c.search.at = 1;
-            c.session.items.push(Item::Text("Build again".into()));
-            c.session.rows_by_hand();
+            c.session.push_row(Item::Text("Build again".into()));
             refresh(c);
         });
         assert_eq!(chat::with(|c| (c.search.hits.clone(), c.search.at, c.search.scanned)), (vec![0, 1, 2, 4, 6], 1, 7));

@@ -130,7 +130,8 @@ pub fn pop_message(agent: &str, title: &str) -> Value {
     json!({ "kind": "pop", "agent": agent, "name": title })
 }
 
-/// The call `call` in the session's conversation or in a subagent's.
+/// The call `call` in the session's conversation or in a subagent's. A subagent's lines make no frames, so its calls are
+/// only in its `items`, which this scans.
 fn tool<'a>(session: &'a Session, call: &str) -> Option<&'a Tool> {
     let find = |session: &'a Session| {
         session.items.iter().find_map(|item| match item {

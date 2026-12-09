@@ -42,7 +42,8 @@ pub struct Conversation {
     pub entries: Vec<Entry>,
     /// The requests still open, in the order they opened.
     pub requests: Vec<wire::Request>,
-    /// The requests that closed, oldest first, as they were asked, with how: what a plan or a question shows once answered.
+    /// The requests that closed, oldest first, as they were asked, with how. Only `neutral.rs` reads them, to tell an allow from
+    /// a deny by the option picked; the plan pills and the plan page (`plan_doc.rs`) read the open requests and the call's output.
     pub closed: VecDeque<wire::ClosedRequest>,
     pub tasks: Vec<wire::Task>,
     /// Each field as last said; limits by their label.

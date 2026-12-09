@@ -352,7 +352,7 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
         return None;
     }
     if key == SPINNER {
-        let mode = if c.session.thinking { "thinking" } else if c.session.rows_in(..).rev().any(|(_, row)| matches!(row, Row::Call(tool) if tool.output.is_none())) { "tool-use" } else { "responding" };
+        let mode = if c.session.thinking { "thinking" } else if c.session.last_running_call().is_some() { "tool-use" } else { "responding" };
         let word = if c.doing.0.is_empty() { "Working" } else { c.doing.0.as_str() };
         let props = json!({ "word": word, "message": null, "suffix": "", "mode": mode });
         return Some(mods::render_row(key, "Spinner", key, props, n));
@@ -410,10 +410,7 @@ pub fn request_for(c: &Chat, key: &str, n: u32) -> Option<String> {
         (_, Some(call)) => ("ToolResult", call),
         _ => return Some(mods::render(key, n)),
     };
-    let tool = c.session.rows_in(..).rev().find_map(|(_, row)| match row {
-        Row::Call(tool) if tool.id == call => Some(tool),
-        _ => None,
-    })?;
+    let tool = c.session.call_by_id(call)?;
     let mods = &c.session.mods;
     let output = mods.tool_results.get(call).cloned().or_else(|| tool.output.as_ref().map(|(said, _)| mods::trimmed(&json!(said))));
     let errored = matches!(tool.output, Some((_, true)));

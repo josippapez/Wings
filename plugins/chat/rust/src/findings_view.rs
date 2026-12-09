@@ -40,7 +40,7 @@ pub fn arrive(c: &mut Chat, line: &Value) {
     if Findings::parse(&call["input"]).items.is_empty() {
         return;
     }
-    let Some(at) = c.session.rows_in(..).rev().find_map(|(at, row)| matches!(row, Row::Call(tool) if tool.id == id).then_some(at)) else { return };
+    let Some(at) = c.session.place_of_entry(id) else { return };
     let this = (id.to_owned(), at);
     if c.pane_narrow == Some(false) && c.full.is_none() && c.pane.is_none_or(|pane| crate::dock::is_dock(pane) || (pane == Pane::Live && c.live_came)) {
         c.findings_call = Some(this);
