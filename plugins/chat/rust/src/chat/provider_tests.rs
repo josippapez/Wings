@@ -186,22 +186,9 @@ fn an_antigravity_chat_that_opens_again_follows_its_session_before_it_goes_on_wi
     crate::link::listen();
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY }), json!({ "sessionId": ANTIGRAVITY_SESSION, "cwd": "/work/demo" })));
     let order: Vec<String> = calls.borrow().iter().filter(|(method, params)| method == "followSession" || (method == "callProvider" && params["provider"] == crate::link::ANTIGRAVITY)).map(|(method, params)| params["method"].as_str().unwrap_or(method).to_owned()).collect();
-    assert_eq!(order, ["followSession", "resume"]);
+    assert_eq!(order, ["followSession", "resume", "models"], "the models are asked for once it goes on");
     let resume = calls.borrow().iter().find(|(method, params)| method == "callProvider" && params["method"] == "resume").unwrap().1["params"].clone();
     assert_eq!(resume, json!({ "session": ANTIGRAVITY_SESSION, "folder": "/work/demo" }));
-}
-
-#[test]
-fn the_more_menu_offers_an_antigravity_chat_once_its_plugin_is_on() {
-    host::testing::answer(|method, _| Ok(match method {
-        "providers" => json!([{ "provider": crate::link::ANTIGRAVITY, "plugin": "antigravity", "id": "agy", "name": "Antigravity" }]),
-        _ => Value::Null,
-    }));
-    assert!(!crate::link::installed(crate::link::ANTIGRAVITY));
-    crate::link::listen();
-    wings_plugin::task::block_on(async {});
-    assert!(crate::link::installed(crate::link::ANTIGRAVITY));
-    assert!(page().contains("New Antigravity chat"));
 }
 
 /// Opens a chat on the provider with a permission card `r1` offering `options` as (id, effect).

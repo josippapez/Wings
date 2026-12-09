@@ -434,7 +434,7 @@ pub(crate) fn menu_glyph(paths: &[&str]) -> Node {
 /// The More menu row named `label`'s icon, none for a row that is not in it.
 fn menu_icon(label: &str) -> Option<Node> {
     let paths: &[&str] = match label {
-        "New chat" | "New Antigravity chat" => &icons::PLUS,
+        "New chat" => &icons::PLUS,
         "Past sessions" => &HISTORY,
         "Search" | "Close search" => &icons::SEARCH,
         "Session details" | "Hide session details" => &icons::PANEL_RIGHT,
@@ -480,7 +480,6 @@ fn more_menu(c: &Chat) -> Node {
     let new_chat_title = if chat::in_use(c) { "New chat in a new tab, this one keeps running" } else { "New chat" };
     let items: Vec<Node> = [
         Some(menu_item("New chat", chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
-        crate::link::installed(crate::link::ANTIGRAVITY).then(|| menu_item("New Antigravity chat", chat::new_antigravity_chat).prop("title", "A chat with Google's Antigravity CLI in a new tab")),
         Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
         Some(crate::search::menu_item(c)),
         remote_item(c),
@@ -552,7 +551,9 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
                     Some(provider) => empty(&format!("What should {} do?", crate::link::agent_name(Some(provider))), "It works in this folder, and asks here before it does anything you haven't allowed."),
                 };
                 let new = new.prop("fill", true);
-                let new = if c.background_hint && c.backdrop.is_some() { new.child(slot("children", background_hint())) } else { new };
+                // Under the title: the agent to run it with, and the hint about the background.
+                let under: Vec<Node> = crate::agents::choice(c).into_iter().chain((c.background_hint && c.backdrop.is_some()).then(background_hint)).collect();
+                let new = if under.is_empty() { new } else { new.child(slot("children", stack().prop("gap", "m").prop("align", "center").children(under))) };
                 let new = if c.backdrop.is_some() { new } else { new.prop("backdrop", "glow") };
                 return (new, Vec::new(), 0);
             }
@@ -2458,6 +2459,8 @@ const ULTRACODE_DETAIL: &str = "Runs big tasks as workflows. Costs more.";
 pub(crate) fn pickers(c: &Chat) -> Vec<Node> {
     let session = &c.session;
     let mut pickers = Vec::new();
+    // The agent first, so the row reads agent, model, permission.
+    pickers.extend(crate::agents::picker(c));
     if !session.models.is_empty() {
         let (options, label) = model_menu(session);
         let mut menu = select("Model and effort", &[], "", |picked| match picked {

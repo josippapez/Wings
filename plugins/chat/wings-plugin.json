@@ -1,7 +1,7 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "0.97.3",
+  "version": "0.98.0",
   "minWingsVersion": "0.2.202",
   "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
@@ -30,6 +30,7 @@
       "claude --version [--version]",
       "claude upgrade []",
       "claude auth login []",
+      "agy acp [--login]",
       "claude workspace-trust [--json]",
       "test [-d -e]",
       "cat []",

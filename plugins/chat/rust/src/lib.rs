@@ -32,6 +32,8 @@ mod browsing;
 #[cfg(feature = "chat")]
 mod chat;
 #[cfg(feature = "chat")]
+mod agents;
+#[cfg(feature = "chat")]
 mod link;
 #[cfg(feature = "chat")]
 mod dock;

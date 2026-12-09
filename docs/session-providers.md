@@ -96,6 +96,26 @@ Your message goes as `send` (`delivery` `queue`, or `steer` while a turn runs), 
 answers go in `values`, by question id), and the model, effort and mode menus as `set`. Without `provider` the chat runs
 Claude Code through `claude-code/claude`, below.
 
+## Which agent a new chat runs
+
+The chat lists the agents Wings ships a plugin for (Claude Code, Antigravity) and offers the choice in the message box and on the
+empty screen, until the first message. It needs nothing of a provider beyond the contract above, and asks for nothing before a
+session exists:
+
+- **Which agents are there.** `providers` lists the plugins that run. One that is installed but off, or not installed, isn't in it:
+  the chat shows it as "Get <agent>", and `host::open_plugin(<plugin id>)` opens Settings, Plugins at it. The title bar's New tab
+  menu reads `sessionProviders` of the running plugins' manifests itself.
+- **Models.** A chat starts its session as it opens, before any message, so `models` (without a session) answers by then: the chat
+  calls it once `start` or `resume` answers and lists what it says in the model menu, the entry with `default` true as the one
+  shown. A provider answers `[]` until it knows them.
+- **Signed in.** `agy` has no status command and a provider has no `accounts` answer yet, so an agent counts as signed in. Claude
+  Code's status is read from its account. A `start` that fails with a message holding "isn't signed in" makes the chat offer Sign in,
+  which runs `agy acp --login` for Antigravity and the chat's own `claude auth login` for Claude Code.
+- **Last agent.** The chat keeps the agent it sent a first message to in its own storage (`last-agent`), and a new chat starts
+  with it while its plugin runs. A chat opened with a `provider` arg, a session to resume, a prompt or an account keeps what it names.
+
+OpenCode is not offered: there is no plugin for it to install.
+
 ## Claude Code's own (`x.claude.*` and `ext`)
 
 Additive to the contract above. A provider's own frame types start with `x.<provider>.`, and a chat skips the ones it

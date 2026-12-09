@@ -6,6 +6,14 @@ use wings_plugin::settings::Setting;
 
 use crate::{folds::Kind, session::MODES};
 
+/// The agent your last chat sent its first message to, as its `<plugin>/<id>` provider: the one a new chat starts with. Kept when
+/// a first message goes, not when the picker changes, so a pick you never used doesn't stay.
+pub const LAST_AGENT: &str = "last-agent";
+
+pub fn last_agent() -> Setting<String> {
+    Setting::new(LAST_AGENT, String::new(), |stored| stored.as_str().map(str::to_owned), |agent| json!(agent))
+}
+
 /// The permission mode a chat starts in.
 pub const MODE: &str = "default-mode";
 /// Every run of tool calls shows open with each call's output, as Claude Code's own verbose transcript does.

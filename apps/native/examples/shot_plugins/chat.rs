@@ -1660,6 +1660,13 @@ esac"##,
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
         ("workflow", workflow, None, None, "check claim 2"),
+        // A new chat names its agent in the message box and in the empty screen, over the same choice: closed, open, switched to
+        // Antigravity, after the first message (no picker), and with Antigravity not signed in.
+        ("agent-choose", opened(vec![init.clone()]), None, None, "What should Claude do"),
+        ("agent-choose-open", opened(vec![init.clone()]), None, Some("menu:Agent"), "Run this chat with"),
+        ("agent-choose-antigravity", opened(vec![init.clone()]), None, Some("press:Antigravity"), "What should Antigravity do"),
+        ("agent-choose-sent", opened(vec![init.clone(), user("Why does the checkout test fail on CI?"), text("Looking at the test and the rounding in the checkout code.")]), None, None, "Looking at the test"),
+        ("agent-choose-signed-out", Vec::new(), None, Some("menu:Agent"), "isn't signed in"),
         // A new chat lists the agents Claude Code has, and the Ultracode switch ends the model menu.
         ("agent-picker", agents, None, None, "What should Claude do"),
         // Ultracode on: the model button reads "· Ultracode" and the open menu ends with its lit switch row.
@@ -2362,6 +2369,14 @@ esac"##,
     };
     let agy_load = agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/load.jsonl"), 1..=usize::MAX);
     let agy_ask = format!("{agy_load}{}", agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/live.jsonl"), 37..=39).replace("call_2282944703589352470", "call_ask"));
+    // A new Antigravity chat: the real run's answers to `initialize` and `session/new`, and the same with `session/new` refused for
+    // want of a sign-in.
+    let agy_new = agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/live.jsonl"), 1..=4);
+    let agy_signed_out = format!(
+        "{}{}\n",
+        agy_said(include_str!("../../../../plugins/antigravity/rust/fixtures/live.jsonl"), 1..=2),
+        json!({ "jsonrpc": "2.0", "id": "new-2", "error": { "code": -32000, "message": "Authentication required" } })
+    );
     let mut cx = app();
     // The links Wings gives the pages with Issues and Dev servers on: the keys of the issues there are, and local addresses.
     let link = |id: &str, pattern: &str| wings_plugins::manifest::Link {
@@ -2403,6 +2418,10 @@ esac"##,
     let only = flag("--scene").or_else(|| std::env::var("CHAT_SCENE").ok());
     let skip = flag("--skip").or_else(|| std::env::var("CHAT_SKIP").ok());
     for (name, lines, exit, act, expected) in scenes {
+        // `SHOT_ONLY=agent-choose` renders only the scenes whose name starts so, for working on one.
+        if std::env::var("SHOT_ONLY").is_ok_and(|only| !name.starts_with(&only)) {
+            continue;
+        }
         if only.as_deref().is_some_and(|only| !only.split(',').any(|one| one == name)) || skip.as_deref().is_some_and(|skip| skip.split(',').any(|one| one == name)) {
             continue;
         }
@@ -2579,7 +2598,16 @@ esac"##,
         let found = format!(r##"{{"supported":true,"found":true,"provider":"GitHub","github":true,"number":214,"ref":"#214","title":"Add the checkout rounding","url":"https://github.com/acme/shop/pull/214","state":"open","draft":false,"label":"Approved","tone":"success","review":"{review}","checks":{checks},"mergeable":{mergeable}}}"##);
         std::fs::write(&pull, if name == "pull-request-none" { r#"{"supported":true,"found":false}"#.to_owned() } else { found }).unwrap();
         let agy_fixture = root.join(format!("agy-{name}.jsonl"));
-        std::fs::write(&agy_fixture, if name == "antigravity-ask" { &agy_ask } else { &agy_load }).unwrap();
+        std::fs::write(
+            &agy_fixture,
+            match name {
+                "antigravity-ask" => &agy_ask,
+                "agent-choose-signed-out" => &agy_signed_out,
+                _ if name.starts_with("agent-choose") => &agy_new,
+                _ => &agy_load,
+            },
+        )
+        .unwrap();
         let drip = root.join(format!("drip-{name}.jsonl"));
         if name == "long-rail-streaming" {
             std::fs::write(&drip, format!("{}\n", delta("and the next few words of the reply as they stream in, "))).unwrap();
@@ -2675,7 +2703,7 @@ esac"##,
         let mut kept_hosts = Vec::new();
         for &width in widths {
             route(host);
-            route_agy(name.starts_with("antigravity"));
+            route_agy(name.starts_with("antigravity") || name.starts_with("agent-choose"));
             // The fake `claude` says it is on 2.1.331 once `claude upgrade` ran in this scene, so each width starts before that.
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
@@ -2696,6 +2724,8 @@ esac"##,
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
             let args = if name.starts_with("antigravity") { Some(json!({ "resume": AGY_SESSION, "cwd": project, "provider": "antigravity/agy" })) } else { args };
+            // A new chat that starts on Antigravity, as one the last chat chose.
+            let args = if name == "agent-choose-signed-out" { Some(json!({ "cwd": project, "provider": "antigravity/agy" })) } else { args };
             // The comments the tab kept, as a restart reads them.
             let kept = (name == "review-comments").then(|| json!({ "reviewComments": [
                 { "id": "1:-1", "path": "src/config.rs", "old": false, "line": 3, "quote": "    let timeout = 30;", "body": "Why 30? The load balancer drops idle connections after 25 s." },
@@ -2712,7 +2742,7 @@ esac"##,
                 .unwrap();
             let window = handle.into();
             handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
-            if name == "mentioned-cue" || name == "pane-tasks-usage" || name.starts_with("picture-") || name.starts_with("tabs-menu") {
+            if name == "mentioned-cue" || name == "pane-tasks-usage" || name.starts_with("picture-") || name.starts_with("tabs-menu") || name.starts_with("agent-choose") {
                 // The cue of a hover card, and a searchable menu, draw in the window's layer for them, which the workspace draws
                 // over the page.
                 handle.update(&mut cx, |view, _, cx| view.draw_layers_for_shots(cx)).unwrap();
@@ -2854,7 +2884,7 @@ esac"##,
                     let (sent, picker, disabled) = handle
                         .read_with(&cx, |view, cx| {
                             let disabled = view.input_field("Message").is_some_and(|field| field.read(cx).disabled);
-                            let ready = view.select_named("Model and effort").is_some() || view.text().contains("Trust this folder?");
+                            let ready = view.select_named("Model and effort").is_some() || view.text().contains("Trust this folder?") || view.text().contains("isn't signed in");
                             (view.trees_sent(), ready, disabled)
                         })
                         .unwrap();

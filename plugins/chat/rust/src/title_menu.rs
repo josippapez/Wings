@@ -70,6 +70,14 @@ fn items(tabs: &[ProjectTab]) -> Vec<Node> {
         items.push(menu_separator().key("title-separator"));
     }
     items.push(menu_pick("New chat", false, |_| chat::new_chat()).key("title-new-chat").child(icon(24, 2.0, &icons::PLUS).prop("size", 16)));
+    // With another agent installed, a chat with each, for one chat: the New chat above starts with the agent last used.
+    let running: Vec<_> = crate::agents::KNOWN.iter().filter(|known| crate::link::installed(known.provider)).collect();
+    if running.len() > 1 {
+        for known in running {
+            let provider = known.provider;
+            items.push(menu_pick(format!("New {} chat", known.name), false, move |_| chat::new_chat_with(Some(provider))).key(format!("title-new-chat-{provider}")).child(crate::agents::mark(provider, 16)));
+        }
+    }
     items.push(menu_pick("New terminal", false, |_| new_terminal()).key("title-new-terminal").child(icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 16)));
     items.push(
         menu_pick("Search everything ⌘K", true, |query| drop(host::open_palette(Some(query).filter(|query| !query.trim().is_empty()))))

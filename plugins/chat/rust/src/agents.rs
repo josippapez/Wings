@@ -1,0 +1,368 @@
+//! The agent a chat runs: which ones a new chat can start with, the one it starts with, and the picker that changes it until
+//! the first message. The message box's picker and the empty screen's choice are the same choice (`pick`), and the header's
+//! +, the menus and the shortcut start a chat with `chat::new_chat`.
+//!
+//! The agents are the ones Wings ships a plugin for (`KNOWN`). One whose plugin runs is listed by Wings (`link::installed`);
+//! one that doesn't, because it isn't installed or is off, shows as "Get <agent>", which opens Settings, Plugins at it.
+//! Claude Code's sign-in is read from its account (`Chat::accounts`) and Antigravity's can't be: `agy` has no status command,
+//! so it counts as signed in until a session of it fails for want of it (`note_failed`).
+
+use std::cell::RefCell;
+
+use serde_json::{Value, json};
+use wings_plugin::{
+    host,
+    ui::{Node, icon, icons, muted, row, stack, text},
+};
+
+use crate::{
+    chat::{self, Chat, State},
+    link,
+    session::Model,
+    signin,
+};
+
+/// An agent a chat can run.
+pub struct Known {
+    /// `<plugin>/<id>`, as `callProvider` and a chat's `provider` arg name it.
+    pub provider: &'static str,
+    /// The plugin to install or turn on for it.
+    pub plugin: &'static str,
+    pub name: &'static str,
+}
+
+/// The agents Wings ships a plugin for, Claude Code first. OpenCode isn't here: there is no plugin for it to install yet.
+pub const KNOWN: [Known; 2] = [
+    Known { provider: link::PROVIDER, plugin: "claude-code", name: "Claude Code" },
+    Known { provider: link::ANTIGRAVITY, plugin: "antigravity", name: "Antigravity" },
+];
+
+/// How long the browser sign-in of Antigravity may take, the most Wings lets a program wait.
+const WAIT_MS: u32 = 300_000;
+
+/// What a session of an agent says when nobody is signed in to it (`plugins/antigravity`'s `said`).
+const NOT_SIGNED_IN: &str = "isn't signed in";
+
+thread_local! {
+    /// The providers a session failed to start for want of a sign-in, until a sign-in works.
+    static SIGNED_OUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// A sign-in of Antigravity that runs.
+    static SIGNING_IN: RefCell<bool> = const { RefCell::new(false) };
+    /// Why the last pick couldn't go on, said under the empty screen's choice until the next pick. A line of the conversation
+    /// would end the choice, as the agent is fixed once there is one.
+    static NOTE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Where an agent stands in the picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Its plugin runs and nothing says it isn't signed in.
+    Ready,
+    /// Its plugin runs, and nobody is signed in to it: picking it signs in and doesn't switch.
+    SignedOut,
+    /// Its plugin isn't installed or isn't on: picking it opens Settings, Plugins at it.
+    Missing,
+}
+
+/// The provider the chat runs, Claude Code's when it names none.
+pub fn current(c: &Chat) -> &str {
+    c.provider.as_deref().unwrap_or(link::PROVIDER)
+}
+
+fn known(provider: &str) -> Option<&'static Known> {
+    KNOWN.iter().find(|known| known.provider == provider)
+}
+
+/// What the picker calls the agent: its manifest's name, else ours.
+fn name_of(provider: &str) -> String {
+    match provider {
+        link::PROVIDER => "Claude Code".to_owned(),
+        _ => known(provider).map_or_else(|| link::agent_name(Some(provider)), |known| known.name.to_owned()),
+    }
+}
+
+/// Whether nobody is signed in to the agent `provider`, as far as the chat can tell.
+fn signed_out(c: &Chat, provider: &str) -> bool {
+    if provider == link::PROVIDER {
+        let account = c.accounts.iter().find(|account| account.current);
+        return account.is_some_and(|account| !account.signed_in) || (current(c) == provider && matches!(&c.state, State::Failed(why) if signin::needed(why)));
+    }
+    SIGNED_OUT.with(|out| out.borrow().iter().any(|signed_out| signed_out == provider))
+}
+
+pub fn standing(c: &Chat, provider: &str) -> Standing {
+    match (link::installed(provider), signed_out(c, provider)) {
+        (false, _) => Standing::Missing,
+        (true, true) => Standing::SignedOut,
+        (true, false) => Standing::Ready,
+    }
+}
+
+/// Whether the chat has no message yet, so its agent can still change: nothing said, nothing working. The same moment the
+/// agent type menu has (`view::pickers`).
+pub fn fresh(c: &Chat) -> bool {
+    c.session.walk().end == 0 && c.session.live.is_empty() && !c.session.working
+}
+
+/// The agent the last chat sent its first message to. Outside Wings nothing is kept in storage, so tests keep it here.
+fn last() -> String {
+    #[cfg(test)]
+    return LAST.with(|last| last.borrow().clone());
+    #[cfg(not(test))]
+    crate::prefs::last_agent().get()
+}
+
+fn keep_last(provider: String) {
+    #[cfg(test)]
+    LAST.with(|last| *last.borrow_mut() = provider);
+    #[cfg(not(test))]
+    drop(crate::prefs::last_agent().set(provider));
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAST: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The provider a new chat starts with, `None` for Claude Code: the one your last chat sent a message to, while it is installed
+/// and on (`installed` says so), else Claude Code.
+pub fn choose(last: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
+    Some(last).filter(|last| *last != link::PROVIDER && known(last).is_some() && installed(last)).map(str::to_owned)
+}
+
+/// `choose` as the page knows the installed agents now.
+pub fn default_provider() -> Option<String> {
+    choose(&last(), link::installed)
+}
+
+/// `default_provider` as Wings lists the agents, for a chat that opens before the page has heard the list.
+pub async fn default_provider_listed() -> Option<String> {
+    let last = last();
+    let listed = host::providers().await.unwrap_or_default();
+    choose(&last, |provider| listed.as_array().into_iter().flatten().any(|listed| listed["provider"] == provider))
+}
+
+/// Keeps the agent of the chat as the one the next new chat starts with. Once a first message goes.
+pub fn remember(c: &Chat) {
+    let provider = current(c).to_owned();
+    if last() != provider {
+        keep_last(provider);
+    }
+}
+
+/// A session of `provider` failed to start with `error`: when it says nobody is signed in, the picker offers Sign in.
+pub fn note_failed(provider: &str, error: &str) {
+    if error.contains(NOT_SIGNED_IN) {
+        SIGNED_OUT.with(|out| {
+            let mut out = out.borrow_mut();
+            if !out.iter().any(|signed_out| signed_out == provider) {
+                out.push(provider.to_owned());
+            }
+        });
+    }
+}
+
+/// The picker's rows and the empty screen's chips: an agent's key in the picker is `agent:<provider>`.
+const AGENT: &str = "agent";
+
+/// A pick in the picker or the choice: `value` is `agent:<provider>`. An agent that runs switches the chat to it, until the
+/// first message; one nobody is signed in to signs in first; one that isn't there opens Settings, Plugins at it.
+pub fn pick(provider: &str) {
+    let Some(known) = known(provider) else { return };
+    NOTE.with(|note| note.borrow_mut().take());
+    match chat::with(|c| (standing(c, provider), fresh(c) && current(c) != provider)) {
+        (Standing::Missing, _) => {
+            let opening = host::open_plugin(known.plugin);
+            // A Wings before 0.2.204 doesn't know the call: say where to go instead.
+            wings_plugin::task::spawn(async move {
+                if opening.await.is_err() {
+                    say(format!("{} isn't on. Install or turn it on in Settings, Plugins.", known.name));
+                }
+            });
+        }
+        (Standing::SignedOut, _) => sign_in(provider),
+        (Standing::Ready, true) => switch(provider),
+        (Standing::Ready, false) => {}
+    }
+}
+
+/// Starts the chat again with `provider`, in its tab, with the draft you typed.
+fn switch(provider: &str) {
+    chat::with(|c| {
+        c.provider = Some(provider.to_owned()).filter(|provider| provider != link::PROVIDER);
+        c.agent_type = None;
+    });
+    chat::launch(None);
+}
+
+/// Signs in to `provider`, then starts the chat again with it. Claude Code's goes through the chat's own sign-in, which opens
+/// the browser; Antigravity's runs `agy acp --login`, which signs in with Google and ends.
+pub fn sign_in(provider: &str) {
+    if provider == link::PROVIDER {
+        return signin::start();
+    }
+    if SIGNING_IN.with(|busy| busy.replace(true)) {
+        return;
+    }
+    let provider = provider.to_owned();
+    wings_plugin::task::spawn(async move {
+        let result = host::exec_timeout("agy", &["acp", "--login"], WAIT_MS).await;
+        SIGNING_IN.with(|busy| busy.replace(false));
+        match result {
+            Ok(out) if out["code"] == 0 => {
+                SIGNED_OUT.with(|out| out.borrow_mut().retain(|signed_out| *signed_out != provider));
+                if chat::with(|c| fresh(c)) {
+                    switch(&provider);
+                }
+            }
+            Ok(out) => say(last_line(&out).unwrap_or_else(|| "Antigravity didn't finish signing in".into())),
+            Err(error) => say(error),
+        }
+    });
+}
+
+fn say(note: String) {
+    NOTE.with(|said| *said.borrow_mut() = Some(note));
+}
+
+/// A line of the end of what a sign-in printed.
+fn last_line(out: &Value) -> Option<String> {
+    ["stderr", "stdout"].iter().find_map(|key| out[key].as_str()?.lines().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned()))
+}
+
+/// The models a provider's `models` call answers (`[{id, label, efforts[], default_effort?, default}]`) as the chat's model
+/// menu has them, with the one it says is the default and its effort.
+pub fn models_of(answer: &Value) -> (Vec<Model>, Option<(String, Option<String>)>) {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let listed: Vec<&Value> = answer.as_array().into_iter().flatten().collect();
+    let models = listed
+        .iter()
+        .filter_map(|model| {
+            let id = text(&model["id"])?;
+            let efforts = model["efforts"].as_array().into_iter().flatten().filter_map(text).collect();
+            Some(Model { name: text(&model["label"]).unwrap_or_else(|| id.clone()), resolved: id.clone(), value: id, efforts, fast: false, description: String::new(), overflow: false })
+        })
+        .collect();
+    let default = listed.iter().find(|model| model["default"] == true).and_then(|model| Some((text(&model["id"])?, text(&model["default_effort"]))));
+    (models, default)
+}
+
+/// Asks the provider of the chat's session for its models, which the model menu lists. Its session runs by now, which is
+/// when an agent says what it offers.
+pub fn load_models(run: u32, provider: String) {
+    wings_plugin::task::spawn(async move {
+        let Ok(answer) = host::call_provider(&provider, "models", &json!({})).await else { return };
+        let (models, default) = models_of(&answer);
+        chat::with(|c| {
+            if c.run != run || models.is_empty() {
+                return;
+            }
+            c.session.models = models;
+            if let Some((model, effort)) = default {
+                c.session.model.get_or_insert(model);
+                if c.session.effort.is_none() {
+                    c.session.effort = effort;
+                }
+            }
+        });
+    });
+}
+
+/// A mark in a square of `size` points: Claude Code's three strokes, a four-pointed star for a manifest's sparkles icon, else a
+/// dot. Never Claude's for another agent.
+pub fn mark(provider: &str, size: u32) -> Node {
+    let strokes = || {
+        [0.0_f64, 60.0, 120.0]
+            .iter()
+            .map(|turn| {
+                let (dx, dy) = (6.5 * turn.to_radians().sin(), 6.5 * turn.to_radians().cos());
+                json!(["line", { "x1": round(8.0 - dx), "y1": round(8.0 - dy), "x2": round(8.0 + dx), "y2": round(8.0 + dy) }])
+            })
+            .collect::<Vec<_>>()
+    };
+    let shapes = match provider {
+        link::PROVIDER => strokes(),
+        _ if link::agent_icon(provider).as_deref() == Some("sparkles") => {
+            vec![json!(["path", { "d": "M8 1.5 L9.9 6.1 L14.5 8 L9.9 9.9 L8 14.5 L6.1 9.9 L1.5 8 L6.1 6.1 Z", "strokeLinejoin": "round" }])]
+        }
+        _ => vec![json!(["circle", { "cx": 8, "cy": 8, "r": 3, "fill": "currentColor", "stroke": "none" }])],
+    };
+    Node::new("Svg").prop("viewBox", "0 0 16 16").prop("size", size).prop("fill", "none").prop("stroke", "currentColor").prop("strokeWidth", 1.6).prop("strokeLinecap", "round").prop("shapes", shapes)
+}
+
+fn round(n: f64) -> f64 {
+    (n * 100.0).round() / 100.0
+}
+
+/// What an agent's row says under its name in the picker.
+fn caption(standing: Standing, last: bool) -> &'static str {
+    match (standing, last) {
+        (Standing::Missing, _) => "Not installed. Opens Plugins",
+        (Standing::SignedOut, _) => "Not signed in. Click to sign in",
+        (Standing::Ready, true) => "Last used",
+        (Standing::Ready, false) => "",
+    }
+}
+
+/// The first button of the message box's bottom row, before the model: the agent the chat runs, with a menu of every agent
+/// there is. Only until the first message, as the agent is fixed then: its mark, the tab's and the placeholder say which.
+pub fn picker(c: &Chat) -> Option<Node> {
+    if !fresh(c) || !link::installed(current(c)) {
+        return None;
+    }
+    let provider = current(c);
+    let last = last();
+    let trigger = Node::new("Button")
+        .prop("variant", "ghost")
+        .prop("size", "sm")
+        .prop("label", "Agent")
+        .prop("title", "Run this chat with another agent. Fixed once you send the first message")
+        .child(mark(provider, 14))
+        .child(text(name_of(provider)).prop("truncate", true))
+        .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
+    let items = KNOWN.iter().map(|known| {
+        let standing = standing(c, known.provider);
+        let picked = known.provider;
+        let label = if standing == Standing::Missing { format!("Get {}", known.name) } else { known.name.to_owned() };
+        let item = Node::new("Button")
+            .key(format!("{AGENT}:{}", known.provider))
+            .prop("pressed", known.provider == provider)
+            .on("onClick", move |_| pick(picked))
+            .child(mark(known.provider, 16))
+            .text(label);
+        match caption(standing, known.provider == last || (last.is_empty() && known.provider == link::PROVIDER)) {
+            "" => item,
+            said => item.prop("description", said),
+        }
+    });
+    Some(Node::new("Menu").key("agent-picker").child(trigger).child(wings_plugin::ui::menu_heading("Run this chat with")).children(items))
+}
+
+/// The empty screen's choice under its title: a chip per agent, the one the chat runs lit. The same choice as the picker's.
+pub fn choice(c: &Chat) -> Option<Node> {
+    if !fresh(c) || !link::installed(current(c)) {
+        return None;
+    }
+    let chips = KNOWN.iter().map(|known| {
+        let standing = standing(c, known.provider);
+        let picked = known.provider;
+        let label = match standing {
+            Standing::Missing => format!("Get {}", known.name),
+            Standing::SignedOut => format!("{} · Sign in", known.name),
+            Standing::Ready => known.name.to_owned(),
+        };
+        Node::new("Button")
+            .key(format!("choice:{}", known.provider))
+            .prop("chip", true)
+            .prop("pressed", known.provider == current(c))
+            .on("onClick", move |_| pick(picked))
+            .child(mark(known.provider, 14))
+            .child(text(label))
+    });
+    let chips = row().prop("gap", "xs").prop("align", "center").prop("wrap", true).prop("justify", "center").children(chips);
+    let note = NOTE.with(|note| note.borrow().clone());
+    Some(stack().prop("gap", "s").prop("align", "center").key("agent-choice").child(chips).children(note.map(|note| muted(note).prop("size", "small"))))
+}
+
+#[cfg(test)]
+mod tests;

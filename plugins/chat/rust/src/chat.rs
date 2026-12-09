@@ -541,7 +541,7 @@ fn first_prompt(saved: &Value, args: &Value, how: &Launch) -> Option<String> {
 }
 
 /// `open`, for the args the tab was opened with and the state it saved.
-async fn open_with(args: Value, saved: Value) {
+pub(crate) async fn open_with(args: Value, saved: Value) {
     let resume = saved["sessionId"].as_str().or(args["resume"].as_str()).map(str::to_owned);
     // A fork opened beside a chat in use (`fork_beside`) starts as one only the first time: after a restart the tab goes on
     // with the session it saved.
@@ -570,6 +570,13 @@ async fn open_with(args: Value, saved: Value) {
     let program = args["program"].as_str().unwrap_or("claude").to_owned();
     let picked = picked_of(&saved, &args);
     let prompt = first_prompt(&saved, &args, &how);
+    // The agent: the one the tab saved or was opened with, and for a chat nothing names one for, the one the last chat started with.
+    let named = saved["agentProvider"].as_str().or(args["provider"].as_str());
+    let provider = match named {
+        Some(named) => Some(named.to_owned()).filter(|provider| provider != crate::link::PROVIDER),
+        None if saved.as_object().is_none_or(|saved| saved.is_empty()) && resume.is_none() && !how.fork && args["prompt"].is_null() && args["account"].is_null() => crate::agents::default_provider_listed().await,
+        None => None,
+    };
     with(|c| {
         c.prompted = c.prompted || saved["prompted"] == true || prompt.is_some();
         c.limit_resume = saved["limitArmed"].as_f64();
@@ -588,7 +595,7 @@ async fn open_with(args: Value, saved: Value) {
         c.picked = picked;
         c.bring = args["bring"] == true;
         c.forked_from = args["forkedFrom"].as_str().filter(|_| how.fork).map(str::to_owned);
-        c.provider = args["provider"].as_str().filter(|provider| *provider != crate::link::PROVIDER).map(str::to_owned);
+        c.provider = provider;
     });
     // After an update or restart of the plugin or of Wings, the Claude Code this tab ran is still going: the chat takes
     // it over, and never starts a second one on its session. A fork is a new session, while the chat it came from still
@@ -615,7 +622,7 @@ async fn session_folder(id: &str) -> Option<String> {
 }
 
 /// Starts Claude Code anew in the tab, going on with `resume` or in a new session, in place of the one running.
-fn launch(resume: Option<String>) {
+pub(crate) fn launch(resume: Option<String>) {
     launch_with(resume, Launch::default());
 }
 
@@ -721,9 +728,13 @@ async fn start_provider(run: u32, provider: String, cwd: String, resume: Option<
     match crate::link::start_session(run, &provider, &cwd, resume.as_deref()).await {
         Ok((input, ended)) => {
             save_tab();
+            crate::agents::load_models(run, provider);
             follow(run, input, ended).await;
         }
-        Err(error) => with(|c| if c.run == run { c.state = State::Failed(error) }),
+        Err(error) => {
+            crate::agents::note_failed(&provider, &error);
+            with(|c| if c.run == run { c.state = State::Failed(error) })
+        }
     }
 }
 
@@ -1019,6 +1030,8 @@ pub(crate) fn save_tab() {
     let (id, dirs, picked, prompted) = with(|c| (c.session.id.clone(), c.dirs.clone(), picked_json(&c.picked), c.prompted));
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
+    // Which agent runs it: a chat that was switched before its first message opens as the one it was switched to.
+    state["agentProvider"] = with(|c| crate::agents::current(c).to_owned()).into();
     // The Claude Code plugin's session the chat follows, which a page that opens in its place follows again.
     state["claudeCodeSession"] = with(|c| crate::link::key(&c.input).map(str::to_owned)).into();
     // A hit usage limit's reset, armed or not, so its card comes back after Wings or the chat restarts.
@@ -1541,6 +1554,10 @@ pub fn send() {
     with(|c| {
         if !c.draft.trim().is_empty() || !c.images.is_empty() {
             c.session.suggestion = None;
+            // The first message of a chat makes its agent the one the next new chat starts with.
+            if crate::agents::fresh(c) {
+                crate::agents::remember(c);
+            }
         }
     });
     let found = with(|c| c.images.is_empty().then(|| crate::builtin::recognize(&c.draft, &c.session.commands).map(|found| (crate::builtin::note(&found), own(&found)))).flatten());
@@ -2181,26 +2198,37 @@ pub(crate) fn open_beside(args: &Value) {
     drop(host::open_new_tab_beside("chat", args));
 }
 
-/// The header's +: a new chat here, or, while this one is in use, in a new tab beside it, under the account you picked here.
+/// A new chat with the agent a chat starts with (`agents::default_provider`): here, or, while this one is in use, in a new tab
+/// beside it under the account you picked here. The header's +, the menus, the shortcut.
 pub fn new_chat() {
+    new_chat_with(None);
+}
+
+/// A new chat that runs `provider` (`<plugin>/<id>`), or the default agent when none is named, in this chat's place, or in a new
+/// tab beside it while it is in use.
+pub fn new_chat_with(provider: Option<&str>) {
+    let target = provider.map(str::to_owned).or_else(crate::agents::default_provider);
     let beside = with(|c| {
         if in_use(c) {
-            return Some(beside(c, json!({ "account": picked_json(&c.picked) })));
+            let mut args = beside(c, json!({ "account": picked_json(&c.picked) }));
+            if let Some(target) = &target {
+                args["provider"] = target.clone().into();
+            }
+            return Some(args);
         }
         c.dirs.clear();
         c.forked_from = None;
+        let target = target.clone().filter(|provider| provider != crate::link::PROVIDER);
+        if c.provider != target {
+            c.agent_type = None;
+        }
+        c.provider = target;
         None
     });
     match beside {
         Some(args) => open_beside(&args),
         None => launch(None),
     }
-}
-
-/// A new chat that runs Google's Antigravity CLI through its plugin, in a new tab beside this one, in its folder.
-pub fn new_antigravity_chat() {
-    let args = with(|c| json!({ "cwd": c.cwd, "provider": crate::link::ANTIGRAVITY }));
-    open_beside(&args);
 }
 
 /// The line that turns Remote Control on as the chat starts, with your setting on; nothing with it off.
