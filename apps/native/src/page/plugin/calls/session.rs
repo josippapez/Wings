@@ -22,6 +22,17 @@ fn require_chat(access: &Access) -> Result<(), String> {
     }
 }
 
+/// A provider of one of Wings' own plugins is a built-in integration plugin's, whose main writes to the agent CLI it runs
+/// without a click: only one of Wings' own chats may call it or follow its sessions. A chat from outside still reaches
+/// providers from outside.
+fn may_reach(access: &Access, provider: &str) -> Result<(), String> {
+    let plugin = provider.split_once('/').map_or(provider, |(plugin, _)| plugin);
+    if !access.builtin && access.env.builtin(plugin) == Some(true) {
+        return Err(format!("{} may not use {provider}: only Wings' own chat drives Wings' own providers", access.plugin.manifest.id));
+    }
+    Ok(())
+}
+
 /// `providers`: the session providers installed, for the chat.
 pub(super) fn providers(access: &Access) -> Result<String, String> {
     require_chat(access)?;
@@ -45,6 +56,7 @@ pub(in crate::page::plugin) fn follow_params(access: &Access, method: &str, para
     if !well_formed(provider) {
         return Err(format!(r#"{method} takes a provider like "claude-code/claude""#));
     }
+    may_reach(access, provider)?;
     let session = params.get("session").and_then(Value::as_str).unwrap_or_default();
     if session.is_empty() || session.chars().count() > SESSION_MAX {
         return Err(format!("{method} takes a session of 1 to {SESSION_MAX} characters"));
@@ -59,6 +71,7 @@ pub(super) fn call_provider(access: &Access, params: &Value, reply: Reply) -> Re
     if !well_formed(provider) {
         return Err(r#"callProvider takes a provider like "claude-code/claude""#.into());
     }
+    may_reach(access, provider)?;
     let method = params.get("method").and_then(Value::as_str).unwrap_or_default();
     if method.is_empty() || method.len() > 64 || !method.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
         return Err("callProvider takes a method of up to 64 lowercase letters, digits and _".into());

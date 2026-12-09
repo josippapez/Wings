@@ -81,16 +81,21 @@ impl World {
 
     /// Starts the plugin `id`, a provider of `claude` when `provider`, which may act as the chat when `chat`.
     fn start(&self, id: &str, provider: bool, chat: bool, answers: bool) -> Running {
+        self.start_as(id, provider, chat, answers, false)
+    }
+
+    /// `start`, as one of Wings' own plugins when `builtin`.
+    fn start_as(&self, id: &str, provider: bool, chat: bool, answers: bool, builtin: bool) -> Running {
         let contributes = if provider { json!({ "sessionProviders": [{ "id": "claude", "name": "Claude Code" }] }) } else { json!({}) };
         let plugin = plugin(json!({ "id": id, "permissions": { "sessionChat": chat }, "contributes": contributes }));
         let host = Arc::new(PluginHost::with_access(
             self.root.config(id),
-            Access { plugin: plugin.clone(), builtin: false, env: self.env.clone() },
+            Access { plugin: plugin.clone(), builtin, env: self.env.clone() },
         ));
         let (sender, heard) = mpsc::channel();
         let source = fake::source("main", move || if answers { Box::new(Answers) } else { Box::new(Hears(sender.clone())) });
         host.start_main(&source, |_| {}).unwrap();
-        self.env.running.add(&plugin, false, &host);
+        self.env.running.add(&plugin, builtin, &host);
         Running { host, heard }
     }
 
@@ -152,6 +157,23 @@ fn a_call_reaches_the_named_provider_and_its_answer_comes_back() {
         Ok(json!({ "provider": "claude", "method": "echo", "params": {} }))
     );
     assert_eq!(chat.call("callProvider", json!({ "provider": "agent/claude", "method": "fail" })), Err("boom".into()));
+}
+
+/// Wings' own provider (a built-in integration plugin's, which writes to its CLI without a click) answers Wings' own chat
+/// only: a chat from outside is refused its calls and its sessions, and still reaches an outside provider.
+#[test]
+fn only_wings_own_chat_drives_wings_own_provider() {
+    let world = World::new();
+    let _own = world.start_as("claude-code", true, false, true, true);
+    let _outside_provider = world.agent();
+    let outside = world.chat();
+    let call = json!({ "provider": "claude-code/claude", "method": "echo", "params": {} });
+    let refused = Err("chat may not use claude-code/claude: only Wings' own chat drives Wings' own providers".to_owned());
+    assert_eq!(outside.call("callProvider", call.clone()), refused);
+    assert_eq!(Page::open(&outside.host).call("followSession", json!({ "provider": "claude-code/claude", "session": "k1" })), refused);
+    assert!(outside.call("callProvider", json!({ "provider": "agent/claude", "method": "echo" })).is_ok());
+    let own = world.start_as("claude-chat", false, true, false, true);
+    assert_eq!(own.call("callProvider", call), Ok(json!({ "provider": "claude", "method": "echo", "params": {} })));
 }
 
 #[test]
