@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.204 · 2026-12-09
+
+- **Pick the agent for a new chat**: an empty chat lets you choose Claude Code or Antigravity in the message box and on its empty screen, and a new chat starts with the one you used last. An agent that isn't signed in offers Sign in, and one that isn't installed offers Get, which opens Settings at its plugin. The + button and the chat's title menu can start a chat on each installed agent. New Antigravity chat is gone from the More menu.
+- **Ask Claude on an artifact stays in Wings**: it opens a Claude Code chat beside the artifact with the artifact already in the message box, instead of claude.ai's web chat.
+- **A smaller helpers strip**: each helper is one line, the finished ones fold into one line you can open, the list shows about four rows before it scrolls, and the strip folds itself once nothing is working.
+- **Chat 0.98.0** and **Claude Code 0.2.0** come with it.
+
 ## 0.2.203 · 2026-12-09
 
 - **The fork menu points at the right message**: after a message was put in earlier in a chat, forking from a later one of yours could start one message off.
