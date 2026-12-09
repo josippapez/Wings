@@ -69,6 +69,11 @@ impl Cx<'_> {
         id
     }
 
+    /// Whether the frame's memory may grow to `bytes`, as its limits say when a module grows it.
+    pub fn may_grow_to(&mut self, bytes: usize) -> bool {
+        wasmtime::ResourceLimiter::memory_growing(&mut self.host.limits, 0, bytes, None).unwrap_or(false)
+    }
+
     /// Stops the frame as a trap does: the last event is a fatal error with `message`.
     pub fn stop(&mut self, message: &str) {
         self.failed = Some(wasmtime::Error::msg(message.to_owned()));

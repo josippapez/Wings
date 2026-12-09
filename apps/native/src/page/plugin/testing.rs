@@ -711,6 +711,18 @@ impl Caller {
         Self { frame: Frame { _runtime: runtime, events }, answers }
     }
 
+    /// The plugin's main, which makes the calls it is asked to.
+    pub fn main(host: &PluginHost) -> Self {
+        let (source, answers) = calls(None);
+        let (sender, events) = std::sync::mpsc::channel();
+        let runtime = host
+            .spawn(super::Role::Main, true, 0, None, &source, move |event| {
+                let _ = sender.send(event);
+            })
+            .unwrap();
+        Self { frame: Frame { _runtime: runtime, events }, answers }
+    }
+
     /// The call `method`, and what it came to.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.streamed(method, params).0

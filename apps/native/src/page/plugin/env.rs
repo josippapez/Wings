@@ -813,6 +813,14 @@ impl Access {
     /// is: with no `account` asked, or for the default account. Picking an account by name needs `claudeAccounts`.
     pub(super) fn claude_config_dir(
         &self,
+    /// Whether the plugin is a built-in integration plugin: one of Wings' own that runs a coding agent's CLI for the chat
+    /// (it declares `sessionProviders`). Its main writes to the programs it starts without a click, keeps them running
+    /// through a restart of Wings. Any other plugin, an outside provider included, keeps the limits
+    /// every plugin has.
+    pub fn integration(&self) -> bool {
+        self.builtin && wings_plugins::permissions::session_provider_ids(&self.plugin).next().is_some()
+    }
+
         account: Option<&super::account::AccountRequest>,
         cwd: &std::path::Path,
     ) -> Result<Option<PathBuf>, String> {

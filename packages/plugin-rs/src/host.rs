@@ -1361,7 +1361,21 @@ pub fn spawn_surviving(account: &Account, program: &str, args: &[&str], cwd: &st
     spawn_with(Some(account), true, program, args, cwd, input, on_line)
 }
 
+/// From the main of a built-in integration plugin (one of Wings' own that declares `sessionProviders`): starts the agent
+/// CLI that runs the provider's session `session`, in Wings' terminal server when it runs one, so it goes on while Wings
+/// quits, restarts or updates, and the plugin's next main takes it over (`processes`, `adopt`). Its main writes to it
+/// without a click. No other program of the plugin may start on `session` while it runs. Anywhere else it runs as
+/// `spawn_as` does, or `spawn` without an `account`. Needs Wings 0.2.202.
+pub fn spawn_for_session(account: Option<&Account>, session: &str, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
+    spawn_params(account, Some(session), true, program, args, cwd, input, on_line)
+}
+
 fn spawn_with(account: Option<&Account>, survive: bool, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
+    spawn_params(account, None, survive, program, args, cwd, input, on_line)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_params(account: Option<&Account>, session: Option<&str>, survive: bool, program: &str, args: &[&str], cwd: &str, input: &str, on_line: impl Fn(&Value) + 'static) -> Process {
     let id = next_id();
     let token = format!("process-{id}");
     OUTPUTS.with(|outputs| outputs.borrow_mut().insert(id, Rc::new(on_line)));
@@ -1370,6 +1384,9 @@ fn spawn_with(account: Option<&Account>, survive: bool, program: &str, args: &[&
     let mut params = json!({ "program": program, "args": args, "cwd": cwd, "token": token, "input": input, "account": account });
     if survive {
         params["survive"] = true.into();
+    }
+    if let Some(session) = session {
+        params["session"] = session.into();
     }
     let answer = call_as(id, "spawn", params);
     Process { input: ProcessInput(token), answer }
@@ -1528,6 +1545,14 @@ mod tests {
         let left = block_on(processes_of(Some("s1"))).unwrap();
         assert!(left[0].elsewhere);
         assert_eq!(left[0].session.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn a_program_for_a_providers_session_survives_and_names_its_session() {
+        let calls = record(&[]);
+        let _kept = spawn_for_session(None, "s1", "opencode", &["serve"], "/repo", "", |_| {});
+        let sent: Vec<(String, Value)> = calls.borrow().clone();
+        assert_eq!((&sent[0].1["survive"], &sent[0].1["session"], &sent[0].1["account"]), (&json!(true), &json!("s1"), &Value::Null));
     }
 
     #[test]

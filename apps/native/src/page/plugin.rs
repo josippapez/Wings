@@ -375,6 +375,14 @@ impl Link for FrameLink {
     fn user_event(&self) {
         *self.acted.lock().unwrap() = Some(Instant::now());
     }
+    /// A provider's main keeps the sessions it streams, so any plugin that declares `sessionProviders`, one from outside
+    /// too, gets the bigger heap (the user decided on 2026-12-09). Only the heap: writing without a click and surviving
+    /// programs stay with built-in integration plugins.
+    fn big_heap(&self) -> bool {
+        self.role == Role::Main
+            && self.shared.access.as_ref().is_some_and(|access| wings_plugins::permissions::session_provider_ids(&access.plugin).next().is_some())
+    }
+
 
     /// The same click `call` lets one call that needs it use (`copyText`, `webExtensions`...): a page's, as no click
     /// reaches main.
@@ -535,8 +543,12 @@ impl Link for FrameLink {
         // Arming a message for later (`processArm`) needs a click too; taking it back, arming what is armed already, or
         // arming the one message of a chat you let continue by itself (`autoContinue`), doesn't.
         let unprompted = match method {
-            "processWrite" => self.unprompted_write(&params),
+            "processWrite" => integration_main || self.unprompted_write(&params),
             "processArm" => params["text"].is_null() || self.armed_already(&params) || self.shared.may_continue(&params),
+        // A built-in integration plugin's main drives the agent CLI it started for the chat, which sends it what you typed
+        // there: the user decided on 2026-12-07 that it needs no click of its own. Any other main, and any other plugin's,
+        // is still refused below.
+        let integration_main = self.role == Role::Main && self.shared.access.as_ref().is_some_and(Access::integration);
             _ => false,
         };
         let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);

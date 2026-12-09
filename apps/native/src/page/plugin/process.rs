@@ -11,6 +11,8 @@
 //! A tab's page can ask for more (`survive`): its program runs in the terminal server (`server`), so it goes on while
 //! Wings itself quits, restarts or updates. The host of the next run of Wings takes it over as the plugin starts
 //! (`take_jobs`), and the page of the tab with the same key takes it over from there as above, within `RESTART_GRACE`.
+//! The main of a built-in integration plugin (`Access::integration`) can too, for the session the program runs: the
+//! plugin's next main takes it over.
 //!
 //! No two programs of a plugin go on with one Claude Code session at once: a start that names the session another one
 //! runs is refused, so two Claudes never write to one transcript.
@@ -486,7 +488,8 @@ impl Shared {
             Some(Value::String(input)) if input.len() <= WRITE_MAX => Some(input.clone()),
             Some(_) => return Err("spawn input is text of up to 8 MB".into()),
         };
-        let session = resumes(&args);
+        // The session it goes on with: the one the frame names (a provider's session id), else Claude Code's `--resume`.
+        let session = session_id(params.get("session"))?.or_else(|| resumes(&args));
         if let Some(session) = &session
             && self.runs_session(session, None)
         {
@@ -509,23 +512,30 @@ impl Shared {
                 reloaded: Mutex::default(),
             })
         };
-        // Only a tab's page has a place that comes back after a restart, and only Wings' own plugins keep a program
-        // running once Wings has quit.
+        // Only a place that comes back after a restart keeps a program running once Wings has quit: a tab's page of one
+        // of Wings' own plugins, or the main of a built-in integration plugin, for the session it runs.
         #[cfg(unix)]
-        let tab = match (&place, survive && access.builtin) {
-            (Some(Place::Page(state)), true) if state.is_tab() => Some(state.key()),
+        let owned_by = match (&place, survive) {
+            (Some(Place::Page(state)), true) if access.builtin && state.is_tab() => Some(("tab", json!(state.key()))),
+            (Some(Place::Main), true) if access.integration() => {
+                if session.is_none() {
+                    return Err("A program main keeps running through a restart of Wings needs the session it runs".into());
+                }
+                Some(("main", json!(true)))
+            }
             _ => None,
         };
         #[cfg(unix)]
-        if let Some(tab) = tab
+        if let Some((key, owned_by)) = owned_by
             && let Some(socket) = access.env.job_server()
         {
             self.room(&self.processes.lock().unwrap(), &token)?;
             let launch = || process::launch(&access.plugin, &program, &args, &cwd, config_dir.as_deref(), notifications);
-            let owner = json!({
-                "plugin": self.config.id, "tab": tab, "token": shown(&token), "program": program, "args": args,
+            let mut owner = json!({
+                "plugin": self.config.id, "token": shown(&token), "program": program, "args": args,
                 "cwd": cwd.to_string_lossy(), "session": session,
             });
+            owner[key] = owned_by;
             // A server that stopped answering (killed, say) is replaced, as for a pane, and the program tried there once.
             let started = server::start(&socket, launch()?, owner.clone(), input.as_deref()).or_else(|error| {
                 let again = access.env.replace_job_server(&socket, &error.to_string()).ok_or(error)?;

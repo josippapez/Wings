@@ -1,6 +1,7 @@
-//! The programs of tabs' pages that the terminal server runs (`spawn`'s `survive`), so they go on while Wings quits,
-//! restarts or updates. The server keeps what they print since their page's last note, and the note, and identifies each
-//! by what it is for (`owner`): its plugin, the key of its tab, its token and its Claude Code session. The next run of
+//! The programs of tabs' pages, and of built-in integration plugins' mains, that the terminal server runs (`spawn`'s
+//! `survive`), so they go on while Wings quits, restarts or updates. The server keeps what they print since their frame's
+//! last note, and the note, and identifies each by what it is for (`owner`): its plugin, the key of its tab or `main`,
+//! its token and its session. The next run of
 //! Wings hands each to its plugin's host as the plugin starts (`take`), which checks the plugin may still run it.
 
 use std::{
@@ -90,14 +91,20 @@ pub(super) fn take(host: &Arc<Shared>, left: &LeftJob) -> Option<(Arc<Job>, JobE
     let owner = &left.info.owner;
     let text = |key: &str| owner[key].as_str().map(str::to_owned);
     let args: Vec<String> = owner["args"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(str::to_owned)).collect();
-    let allowed = match (&host.access, text("program"), text("cwd"), text("tab")) {
-        (Some(access), Some(program), Some(cwd), Some(tab)) => {
-            let allowed = access.builtin && process::check(&access.plugin, &program, &args, Path::new(&cwd)).is_ok();
-            allowed.then_some((program, cwd, tab))
+    // A tab's program comes back to that tab's page, a built-in integration plugin's main's to its next main.
+    let place = match (text("tab"), owner["main"] == true) {
+        (Some(tab), false) => Some((Place::Tab(tab), host.access.as_ref().is_some_and(|access| access.builtin))),
+        (None, true) => Some((Place::Main, host.access.as_ref().is_some_and(super::Access::integration))),
+        _ => None,
+    };
+    let allowed = match (&host.access, text("program"), text("cwd"), place) {
+        (Some(access), Some(program), Some(cwd), Some((place, may))) => {
+            let allowed = may && process::check(&access.plugin, &program, &args, Path::new(&cwd)).is_ok();
+            allowed.then_some((program, cwd, place))
         }
         _ => None,
     };
-    let Some((program, cwd, tab)) = allowed else {
+    let Some((program, cwd, place)) = allowed else {
         if let Err(error) = Control::connect(&left.socket).and_then(|mut control| control.stop_job(left.info.job)) {
             eprintln!("[plugins] couldn't stop a program the terminal server kept: {error}");
         }
@@ -119,7 +126,7 @@ pub(super) fn take(host: &Arc<Shared>, left: &LeftJob) -> Option<(Arc<Job>, JobE
         program,
         args,
         cwd: cwd.into(),
-        place: Some(Place::Tab(tab)),
+        place: Some(place),
         session: Mutex::new(text("session")),
         host: Mutex::new(Arc::downgrade(host)),
         out: Mutex::new(out),

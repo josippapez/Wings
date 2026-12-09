@@ -270,3 +270,195 @@ fn a_tabs_program_runs_in_a_new_terminal_server_once_the_one_it_had_stopped_answ
     let _ = std::fs::remove_file(&gone);
     std::fs::remove_file(&script).unwrap();
 }
+
+// A built-in integration plugin (one of Wings' own that declares `sessionProviders`) runs the chat's agent CLIs from its
+// main: it writes to them without a click and keeps them running through a restart, for the session each one runs. Any
+// other plugin keeps the limits every plugin has.
+
+const CLICK: &str = "A page can write to a program only right after you click or type in it";
+
+/// A plugin that may run `script` with `sh`, one of Wings' own when `builtin`, declaring a session provider when
+/// `provider`, in a fake app whose terminal server listens at `server`.
+fn provider_rig(script: &str, server: &Path, builtin: bool, provider: bool) -> Rig {
+    let contributes = if provider { json!({ "sessionProviders": [{ "id": "agent", "name": "Agent" }] }) } else { json!({}) };
+    let manifest = json!({ "permissions": { "processes": [format!("sh {script} []")] }, "contributes": contributes });
+    let rig = Rig::with(plugin(manifest), builtin, vec![pane("1", "/a")]);
+    *rig.env.projects.lock().unwrap() = vec![tmp()];
+    *rig.env.job_server.lock().unwrap() = Some(server.to_owned());
+    rig
+}
+
+/// What a main sends to start `script` as the program `token` for the provider's session `session`, kept through a
+/// restart of Wings when `survive`.
+fn main_spawn(token: &str, script: &str, session: Option<&str>, survive: bool) -> Value {
+    json!({ "token": token, "program": "sh", "args": [script], "cwd": tmp(), "survive": survive, "session": session })
+}
+
+#[test]
+fn an_integration_plugins_main_writes_to_the_program_it_started_without_a_click() {
+    let (server, _host) = test_host(Config::default());
+    let marker = tmp().join(format!("wings-job-main-write-{}", std::process::id()));
+    let script = marks_its_end(&marker, "main-write");
+    let rig = provider_rig(&script, &server, true, true);
+    let main = Caller::main(&rig.host);
+    main.send("spawn", main_spawn("agent", &script, None, false));
+    // No click reaches main: the write goes because the plugin is a built-in integration plugin.
+    main.send("processWrite", json!({ "token": "agent", "text": "hello\n" }));
+    assert_eq!(hear(&main, 2), (vec!["hello".to_owned()], vec![Ok(Value::Null)]));
+    // Its pages still need your click.
+    let page = Caller::start(&rig.host);
+    page.send("spawn", main_spawn("mine", &script, None, false));
+    assert_eq!(page.call("processWrite", json!({ "token": "mine", "text": "x\n" })), Err(CLICK.into()));
+    main.send("processStop", json!({ "token": "agent" }));
+    page.send("processStop", json!({ "token": "mine" }));
+    hear(&main, 2);
+    hear(&page, 2);
+    let _ = std::fs::remove_file(&marker);
+    std::fs::remove_file(&script).unwrap();
+}
+
+#[test]
+fn an_outside_providers_main_and_a_main_that_provides_nothing_still_cant_write_without_a_click() {
+    let (server, _host) = test_host(Config::default());
+    let marker = tmp().join(format!("wings-job-main-refused-{}", std::process::id()));
+    let script = marks_its_end(&marker, "main-refused");
+    for (builtin, provider, what) in [(false, true, "an outside plugin that provides sessions"), (true, false, "one of Wings' own that provides none")] {
+        let rig = provider_rig(&script, &server, builtin, provider);
+        let main = Caller::main(&rig.host);
+        main.send("spawn", main_spawn("agent", &script, None, false));
+        assert_eq!(main.call("processWrite", json!({ "token": "agent", "text": "x\n" })), Err(CLICK.into()), "{what}");
+        main.send("processStop", json!({ "token": "agent" }));
+        hear(&main, 2);
+    }
+    let _ = std::fs::remove_file(&marker);
+    std::fs::remove_file(&script).unwrap();
+}
+
+#[test]
+fn an_integration_mains_program_runs_on_through_a_restart_of_wings_and_its_next_main_takes_it_over() {
+    let (server, _host) = test_host(Config::default());
+    let flag = tmp().join(format!("wings-job-main-flag-{}", std::process::id()));
+    let script = waits_for(&flag, "main-restart");
+    let rig = provider_rig(&script, &server, true, true);
+    let before = Caller::main(&rig.host);
+    before.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
+    before.send("processWrite", json!({ "token": "agent", "text": "first\n" }));
+    assert_eq!(hear(&before, 2), (vec!["first".to_owned()], vec![Ok(Value::Null)]));
+    // The terminal server runs it for the plugin's main and the session, not for a tab.
+    let jobs = Control::connect(&server).unwrap().jobs().unwrap();
+    assert_eq!(jobs.len(), 1);
+    let owner = &jobs[0].owner;
+    assert_eq!((&owner["plugin"], &owner["main"], &owner["session"], &owner["tab"]), (&json!("probe"), &json!(true), &json!(SESSION), &Value::Null));
+    assert_eq!(before.call("processNote", json!({ "token": "agent", "note": { "seq": 1 }, "heard": 1 })), Ok(Value::Null));
+    // Wings quits and starts again; the program prints while no Wings hears it.
+    let next = rig.next_app(Duration::from_secs(30));
+    drop(before);
+    std::fs::write(&flag, "").unwrap();
+    let after = Caller::main(&next);
+    let start = Instant::now();
+    let left = loop {
+        let left = after.call("processes", json!({})).unwrap();
+        if left[0]["kept"] == 1 {
+            break left[0].clone();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the line printed during the restart never was kept: {left}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!((&left["token"], &left["note"], &left["session"]), (&json!("agent"), &json!({ "seq": 1 }), &json!(SESSION)));
+    // A tab's page finds nothing to take over, and nothing else may start a program on that session.
+    let page = Caller::in_tab(&next, new_tab());
+    assert_eq!(page.call("processes", json!({})), Ok(json!([])));
+    assert!(page.call("adopt", json!({ "from": left["id"], "token": "theirs" })).is_err());
+    assert_eq!(page.call("spawn", main_spawn("again", &script, Some(SESSION), false)), Err(TAKEN.into()));
+    after.send("adopt", json!({ "from": left["id"], "token": "agent" }));
+    assert_eq!(hear(&after, 1).0, ["during"]);
+    // The next main writes to it without a click too.
+    after.send("processWrite", json!({ "token": "agent", "text": "again\n" }));
+    assert_eq!(hear(&after, 2), (vec!["again".to_owned()], vec![Ok(Value::Null)]));
+    after.send("processStop", json!({ "token": "agent" }));
+    assert_eq!(hear(&after, 2).1, [Ok(Value::Null), Ok(json!({ "code": 0, "stderr": "" }))]);
+    std::fs::remove_file(&flag).unwrap();
+    std::fs::remove_file(&script).unwrap();
+}
+
+#[test]
+fn only_an_integration_mains_program_for_a_session_outlives_wings() {
+    let (server, _host) = test_host(Config::default());
+    let marker = tmp().join(format!("wings-job-main-here-{}", std::process::id()));
+    let script = marks_its_end(&marker, "main-here");
+    // An outside provider's main, and the main of one of Wings' own that provides nothing, run it in the app.
+    for (builtin, provider) in [(false, true), (true, false)] {
+        let rig = provider_rig(&script, &server, builtin, provider);
+        let main = Caller::main(&rig.host);
+        main.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
+        main.send("processStop", json!({ "token": "agent" }));
+        assert!(hear(&main, 2).1.iter().all(Result::is_ok));
+        assert!(Control::connect(&server).unwrap().jobs().unwrap().is_empty(), "builtin {builtin}, provider {provider}");
+    }
+    // An integration plugin's main names the session the program is kept for.
+    let rig = provider_rig(&script, &server, true, true);
+    let main = Caller::main(&rig.host);
+    assert_eq!(
+        main.call("spawn", main_spawn("agent", &script, None, true)),
+        Err("A program main keeps running through a restart of Wings needs the session it runs".into())
+    );
+    assert!(Control::connect(&server).unwrap().jobs().unwrap().is_empty());
+    let _ = std::fs::remove_file(&marker);
+    std::fs::remove_file(&script).unwrap();
+}
+
+#[test]
+fn a_mains_program_kept_through_a_restart_is_stopped_when_its_plugin_is_no_longer_an_integration_plugin() {
+    let (server, _host) = test_host(Config::default());
+    let marker = tmp().join(format!("wings-job-main-demoted-{}", std::process::id()));
+    let script = marks_its_end(&marker, "main-demoted");
+    let rig = provider_rig(&script, &server, true, true);
+    let main = Caller::main(&rig.host);
+    main.send("spawn", main_spawn("agent", &script, Some(SESSION), true));
+    main.send("processWrite", json!({ "token": "agent", "text": "first\n" }));
+    hear(&main, 2);
+    assert_eq!(Control::connect(&server).unwrap().jobs().unwrap().len(), 1);
+    rig.host.app_quits();
+    drop(main);
+    // Wings' next run finds the same plugin as an outside one: it may not take the program over, which is stopped.
+    let access = rig.host.shared.access.clone().unwrap();
+    let next = crate::page::plugin::PluginHost::with_access(
+        rig.root.config(&access.plugin.manifest.id),
+        crate::page::plugin::Access { builtin: false, ..access },
+    );
+    next.take_left_jobs_within(Duration::from_secs(30));
+    wait_for_file(&marker, "the program kept running for a plugin that may no longer keep it");
+    assert_eq!(Caller::main(&next).call("processes", json!({})), Ok(json!([])));
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::remove_file(&script).unwrap();
+}
+
+/// Whether the main of a plugin, one of Wings' own when `builtin`, declaring a session provider when `provider`, may grow
+/// its memory to `bytes`.
+fn main_may_grow_to(builtin: bool, provider: bool, bytes: usize) -> bool {
+    use crate::page::runtime::fake::{self, Cx, Guest};
+    struct Grows(usize, std::sync::mpsc::Sender<bool>);
+    impl Guest for Grows {
+        fn start(&mut self, cx: &mut Cx<'_>) {
+            let _ = self.1.send(cx.may_grow_to(self.0));
+        }
+    }
+    let rig = provider_rig("x", &tmp().join("no-server.sock"), builtin, provider);
+    let (sender, grown) = std::sync::mpsc::channel();
+    let source = fake::source("main", move || Box::new(Grows(bytes, sender.clone())));
+    rig.host.start_main(&source, |_| {}).unwrap();
+    grown.recv_timeout(Duration::from_secs(10)).expect("the main to start")
+}
+
+/// A provider's main keeps the sessions it streams: one of Wings' own or from outside, it may grow past the 64 MB another
+/// main keeps to (the user decided on 2026-12-09).
+#[test]
+fn a_session_providers_main_may_grow_past_the_64_mb_another_main_keeps_to() {
+    const MB: usize = 1024 * 1024;
+    assert!(main_may_grow_to(true, true, 500 * MB));
+    assert!(!main_may_grow_to(true, true, 513 * MB));
+    assert!(main_may_grow_to(false, true, 500 * MB), "an outside provider's main");
+    assert!(!main_may_grow_to(true, false, 65 * MB), "a main of Wings' own that provides nothing");
+    assert!(!main_may_grow_to(false, false, 65 * MB), "an outside main that provides nothing");
+    assert!(main_may_grow_to(false, false, 64 * MB));
+}

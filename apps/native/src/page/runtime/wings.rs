@@ -12,6 +12,10 @@ pub trait Link: Send + Sync + 'static {
     /// it starts is answered at once, and an answer sent before the host listed the page was lost.
     fn wait_to_join(&self) {}
     fn set_visible(&self, _visible: bool) {}
+    /// Whether the frame is the main of a plugin that provides sessions, which may grow to `INTEGRATION_HEAP_BYTES`.
+    fn big_heap(&self) -> bool {
+        false
+    }
     /// The app is handing the frame a click, key press or pick of yours.
     fn user_event(&self) {}
     /// Uses up the click or key of yours the app last handed the frame, if it came just now: what the frame does next
