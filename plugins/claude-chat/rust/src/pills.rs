@@ -28,7 +28,7 @@ fn face(said: &str) -> Node {
 }
 
 fn plans(c: &Chat) -> Option<Node> {
-    let shown = c.session.plans.shown(&c.session.items);
+    let shown = c.session.plans.shown(&c.session);
     let said = label("Plan", "Plans", shown.len(), false);
     match shown.as_slice() {
         [] => None,

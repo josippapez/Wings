@@ -36,7 +36,7 @@ fn tone(status: Status) -> Option<&'static str> {
 /// The side panel's group of plans: the newest few by their first line, each with how it stands and how many comments wait
 /// on it, a click opening it. None while Claude has proposed none.
 pub fn section(c: &Chat) -> Option<Node> {
-    let plans = c.session.plans.shown(&c.session.items);
+    let plans = c.session.plans.shown(&c.session);
     if plans.is_empty() {
         return None;
     }
@@ -44,7 +44,7 @@ pub fn section(c: &Chat) -> Option<Node> {
     let rows = plans.iter().map(|(number, plan)| {
         let id = plan.id.clone();
         let comments = c.review.iter().filter(|comment| comment.path == plan_doc::path(*number)).count();
-        let mut said = plan_doc::status(&c.session.items, plan).label().to_owned();
+        let mut said = plan_doc::status(&c.session, plan).label().to_owned();
         if comments > 0 {
             said.push_str(&format!(" · {}", plural(comments, "comment")));
         }
@@ -64,14 +64,14 @@ pub fn section(c: &Chat) -> Option<Node> {
 
 /// The card's link, for the plan whose question shows `text`.
 pub fn card_link(c: &Chat, text: &str) -> Option<Node> {
-    let plan = c.session.plans.shown(&c.session.items).into_iter().find(|(_, plan)| plan.text == text)?.1;
+    let plan = c.session.plans.shown(&c.session).into_iter().find(|(_, plan)| plan.text == text)?.1;
     let id = plan.id.clone();
     Some(button("Open as document", "ghost", false, move || open(&id)).prop("title", "Read the plan as a page and comment on its parts"))
 }
 
 /// The link on the conversation's row for an ExitPlanMode call `tool`.
 pub fn step_link(c: &Chat, tool: &crate::session::Tool) -> Option<Node> {
-    if tool.name != "ExitPlanMode" || !c.session.plans.shown(&c.session.items).iter().any(|(_, plan)| plan.id == tool.id) {
+    if tool.name != "ExitPlanMode" || !c.session.plans.shown(&c.session).iter().any(|(_, plan)| plan.id == tool.id) {
         return None;
     }
     let id = tool.id.clone();
@@ -118,7 +118,7 @@ fn typed(said: String) {
 /// Keeps what was typed as a comment on the block of `id`'s plan that starts at `start`.
 fn add(id: &str, start: u64) {
     let added = chat::with(|c| {
-        let (number, text) = c.session.plans.shown(&c.session.items).into_iter().find(|(_, plan)| plan.id == id).map(|(number, plan)| (number, plan.text.clone()))?;
+        let (number, text) = c.session.plans.shown(&c.session).into_iter().find(|(_, plan)| plan.id == id).map(|(number, plan)| (number, plan.text.clone()))?;
         let block = plan_doc::blocks(&text).into_iter().find(|block| block.start == start)?;
         let comment = plan_doc::comment(number, &block, &c.plan_view.draft, host::now() as u64)?;
         if !crate::review::fits(&c.review, &comment) {
@@ -172,15 +172,15 @@ fn back() -> Node {
 /// The plan page while one is open, else None.
 pub fn page_of(c: &Chat) -> Option<Node> {
     let open = c.plan_view.open.as_deref()?;
-    let plans = c.session.plans.shown(&c.session.items);
+    let plans = c.session.plans.shown(&c.session);
     let Some(&(number, plan)) = plans.iter().find(|(_, plan)| plan.id == open) else {
         return Some(page(
             toolbar_with("Plan", back(), None),
             [empty("This plan is gone", "A rewind went back to before Claude proposed it.")],
         ));
     };
-    let status = plan_doc::status(&c.session.items, plan);
-    let waiting = plan_doc::waiting(&c.session.items, plan).map(str::to_owned);
+    let status = plan_doc::status(&c.session, plan);
+    let waiting = plan_doc::waiting(&c.session, plan).map(str::to_owned);
     let mine = plan_doc::path(number);
     let pending = c.review.iter().filter(|comment| comment.path == mine).count();
     let newest = plans.first().is_some_and(|(_, newest)| newest.id == plan.id);
@@ -323,7 +323,7 @@ mod tests {
             c.session.hear(&serde_json::from_str(line).unwrap());
         });
         let (open_id, shown) = chat::with(|c| {
-            let shown = c.session.plans.shown(&c.session.items);
+            let shown = c.session.plans.shown(&c.session);
             (shown[0].1.id.clone(), shown.len())
         });
         assert_eq!((open_id.as_str(), shown), ("t1", 1));

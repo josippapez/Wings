@@ -364,6 +364,12 @@ impl Session {
         }
     }
 
+    /// The call `id` as the view draws it, when the conversation has it.
+    #[cfg(any(feature = "chat", test))]
+    pub fn call_by_id(&self, id: &str) -> Option<&Tool> {
+        self.calls.get(id)
+    }
+
     /// The session's subagent calls, as the view draws them, oldest first.
     #[cfg(any(feature = "chat", test))]
     pub fn helper_calls(&self) -> impl DoubleEndedIterator<Item = &Tool> {

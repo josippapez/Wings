@@ -65,7 +65,7 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 | `sign_in` | `account?` | starts it in a terminal or the browser |
 | `list_sessions` | `folder?`, `search?`, `cursor?`, `limit` | `{sessions: [{id, title, folder, updated, parent?}], cursor?}` |
 | `read_transcript` | `session`, `cursor?` | `{frames: [...], cursor?}`: the same frames as the stream, final values only |
-| `snapshot` | `session` | the session's items, status, tasks and open requests now, and the `seq` they stand at |
+| `snapshot` | `session` | the session's items, status, tasks and open requests now, and the `seq` they stand at; `closed[]?`: the requests answered, cancelled or expired, oldest first, each `{request, outcome, option?}` as it was asked (a provider may keep only the newest few) |
 | `start` | `folder`, `model?`, `effort?`, `mode?`, `account?`, `text?`, `files?` | `{session}` |
 | `resume` | `session` | `{session}` |
 | `fork` | `session`, `before?` (an item id) | `{session}` |

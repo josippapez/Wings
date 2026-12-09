@@ -1235,7 +1235,31 @@ pub struct Snapshot {
     pub tasks: Vec<Task>,
     /// The requests still open.
     pub requests: Vec<Request>,
+    /// The requests that were answered, cancelled or expired, oldest first, each as it was asked: what the chat shows of a
+    /// plan or a question after the person has answered it. A provider may keep only the newest few.
+    pub closed: Vec<ClosedRequest>,
     pub seq: u64,
+}
+
+/// A request that is no longer open.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ClosedRequest {
+    pub request: Request,
+    pub outcome: Outcome,
+    /// The option the answer was, when it was one.
+    pub option: Option<String>,
+}
+
+impl ClosedRequest {
+    pub fn to_json(&self) -> Value {
+        let mut out = json!({ "request": self.request.to_json(), "outcome": self.outcome.as_str() });
+        put(&mut out, "option", self.option.clone());
+        out
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        Some(Self { request: Request::from_json(value.get("request")?)?, outcome: wire(value, "outcome", Outcome::parse)?, option: text(value, "option") })
+    }
 }
 
 impl Snapshot {
@@ -1244,6 +1268,7 @@ impl Snapshot {
         put_list(&mut out, "items", &self.items, Item::to_json, true);
         put_list(&mut out, "tasks", &self.tasks, Task::to_json, true);
         put_list(&mut out, "requests", &self.requests, Request::to_json, true);
+        put_list(&mut out, "closed", &self.closed, ClosedRequest::to_json, false);
         out
     }
 
@@ -1253,6 +1278,7 @@ impl Snapshot {
             status: wire(value, "status", SessionState::parse)?,
             tasks: list(value, "tasks", Task::from_json),
             requests: list(value, "requests", Request::from_json),
+            closed: list(value, "closed", ClosedRequest::from_json),
             seq: number(value, "seq")?,
         })
     }
@@ -1962,9 +1988,15 @@ mod tests {
             status: SessionState::Working,
             tasks: vec![Task { id: "1".into(), text: "a".into(), status: TaskStatus::Done, active: None }],
             requests: vec![request()],
+            closed: vec![ClosedRequest { request: request(), outcome: Outcome::Answered, option: Some("allow".into()) }],
             seq: 40,
         };
-        assert_eq!(Snapshot::from_json(&snapshot.to_json()), Some(snapshot));
+        assert_eq!(Snapshot::from_json(&snapshot.to_json()), Some(snapshot.clone()));
+        assert_eq!(snapshot.to_json()["closed"][0]["outcome"], "answered");
+        // A snapshot with none says nothing of it, and one from a provider that doesn't know the field reads as none.
+        let none = Snapshot { closed: Vec::new(), ..snapshot };
+        assert!(none.to_json().get("closed").is_none());
+        assert_eq!(Snapshot::from_json(&none.to_json()), Some(none));
 
         let send = SendIn { session: "s".into(), text: "go".into(), files: vec![], delivery: Delivery::Queue };
         assert_eq!(send.to_json(), json!({ "session": "s", "text": "go", "files": [], "delivery": "queue" }));

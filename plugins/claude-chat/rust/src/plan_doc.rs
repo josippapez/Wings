@@ -11,10 +11,11 @@
 use serde_json::Value;
 use wings_plugin::format::truncate;
 
-use crate::{
-    review::Comment,
-    session::{Ask, Item},
-};
+use crate::review::Comment;
+#[cfg(any(feature = "chat", test))]
+use crate::session::Session;
+#[cfg(any(feature = "chat", test))]
+use wings_plugin::session_provider::RequestKind;
 
 /// The id of the `get_plan` request.
 pub const REFRESH: &str = "plan-refresh";
@@ -42,6 +43,7 @@ pub struct Plans {
 }
 
 /// How a plan stands.
+#[cfg(any(feature = "chat", test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Status {
     Waiting,
@@ -51,6 +53,7 @@ pub enum Status {
     Unknown,
 }
 
+#[cfg(any(feature = "chat", test))]
 impl Status {
     pub fn label(self) -> &'static str {
         match self {
@@ -91,8 +94,9 @@ impl Plans {
 
     /// The plans that are still part of the conversation (a rewind drops a call, and its plan with it), newest first, each
     /// with its number: the order they were proposed in, from 1.
-    pub fn shown(&self, items: &[Item]) -> Vec<(usize, &Plan)> {
-        let live = |plan: &&Plan| plan.id.starts_with("ask:") || items.iter().any(|item| matches!(item, Item::Tool(tool) if tool.id == plan.id)) || waiting(items, plan).is_some();
+    #[cfg(any(feature = "chat", test))]
+    pub fn shown(&self, session: &Session) -> Vec<(usize, &Plan)> {
+        let live = |plan: &&Plan| plan.id.starts_with("ask:") || session.call_by_id(&plan.id).is_some() || waiting(session, plan).is_some();
         let mut shown: Vec<(usize, &Plan)> = self.list.iter().filter(live).enumerate().map(|(at, plan)| (at + 1, plan)).collect();
         shown.reverse();
         shown
@@ -130,23 +134,19 @@ impl Plans {
     }
 }
 
-/// The id of the question that waits for an answer to `plan`.
-pub fn waiting<'a>(items: &'a [Item], plan: &Plan) -> Option<&'a str> {
-    items.iter().find_map(|item| match item {
-        Item::Ask(Ask { tool, input, answer: None, request, .. }) if tool.as_str() == "ExitPlanMode" && input["plan"].as_str() == Some(plan.text.as_str()) => Some(request.as_str()),
-        _ => None,
-    })
+/// The id of the question that waits for an answer to `plan`: the conversation's open request that proposes its text.
+#[cfg(any(feature = "chat", test))]
+pub fn waiting<'a>(session: &'a Session, plan: &Plan) -> Option<&'a str> {
+    session.conversation.requests.iter().find(|request| request.kind == RequestKind::Plan && request.detail.as_deref() == Some(plan.text.as_str())).map(|request| request.id.as_str())
 }
 
 /// How `plan` stands: what the call printed once it was answered, else whether a question waits.
-pub fn status(items: &[Item], plan: &Plan) -> Status {
-    if waiting(items, plan).is_some() {
+#[cfg(any(feature = "chat", test))]
+pub fn status(session: &Session, plan: &Plan) -> Status {
+    if waiting(session, plan).is_some() {
         return Status::Waiting;
     }
-    match items.iter().find_map(|item| match item {
-        Item::Tool(tool) if tool.id == plan.id => Some(&tool.output),
-        _ => None,
-    }) {
+    match session.call_by_id(&plan.id).map(|tool| &tool.output) {
         Some(Some((_, false))) => Status::Approved,
         Some(Some((_, true))) => Status::Rejected,
         _ => Status::Unknown,
@@ -305,27 +305,35 @@ pub fn count(comments: &[Comment]) -> usize {
 mod tests {
     use super::*;
     use serde_json::json;
-    use crate::session::{Detail, Tool};
+    use crate::session::{Detail, Item, Tool};
+    use wings_plugin::session_provider as wire;
 
     fn tool(id: &str, output: Option<(&str, bool)>) -> Item {
         Item::Tool(Tool { id: id.into(), name: "ExitPlanMode".into(), summary: String::new(), output: output.map(|(said, failed)| (said.into(), failed)), detail: Detail::Plain, input: Default::default(), images: Vec::new() })
     }
 
-    fn ask(request: &str, plan: &str, answer: Option<bool>) -> Item {
-        Item::Ask(Ask {
-            request: request.into(),
-            tool: "ExitPlanMode".into(),
-            summary: String::new(),
-            detail: String::new(),
-            cut_short: false,
-            reason: None,
-            caution: false,
-            suggestions: Vec::new(),
-            input: json!({ "plan": plan }),
-            preview: Default::default(),
-            asked: 0,
-            answer,
-        })
+    /// A session whose conversation has `items` as rows and, open, the plan requests `asking` (id, plan).
+    fn session(items: Vec<Item>, asking: &[(&str, &str)]) -> Session {
+        let mut session = Session::default();
+        session.set_rows(items);
+        for (id, plan) in asking {
+            session.conversation.requests.push(wire::Request {
+                id: (*id).into(),
+                kind: RequestKind::Plan,
+                item: None,
+                title: "Claude's plan".into(),
+                detail: Some((*plan).into()),
+                options: Vec::new(),
+                questions: Vec::new(),
+                feedback: false,
+                reason: None,
+                caution: false,
+                at: None,
+                edit: None,
+                url: None,
+            });
+        }
+        session
     }
 
     fn spans(plan: &str) -> Vec<(u64, u64)> {
@@ -365,7 +373,7 @@ mod tests {
         // The question for a call already known adds nothing, with or without its call's id.
         plans.asked("r1", Some("t1"), &json!({ "plan": "# One, edited" }));
         plans.asked("r1", None, &json!({ "plan": "# One, edited" }));
-        let items = [tool("t1", None)];
+        let items = session(vec![tool("t1", None)], &[]);
         assert_eq!(plans.shown(&items).iter().map(|(n, plan)| (*n, plan.text.as_str())).collect::<Vec<_>>(), [(1, "# One, edited")]);
         // A question alone is a plan of its own, shown with no call.
         plans.asked("r2", None, &json!({ "plan": "# Two" }));
@@ -378,20 +386,20 @@ mod tests {
         let mut plans = Plans::default();
         plans.seen("t1", &json!({ "plan": "one" }));
         plans.seen("t2", &json!({ "plan": "two" }));
-        assert_eq!(plans.shown(&[tool("t1", None)]).len(), 1);
-        assert_eq!(plans.shown(&[tool("t1", None), tool("t2", None)])[0].0, 2);
+        assert_eq!(plans.shown(&session(vec![tool("t1", None)], &[])).len(), 1);
+        assert_eq!(plans.shown(&session(vec![tool("t1", None), tool("t2", None)], &[]))[0].0, 2);
     }
 
     #[test]
     fn a_plan_is_waiting_while_a_question_asks_then_approved_or_not_as_the_call_ended() {
         let plan = Plan { id: "t1".into(), text: "# One".into() };
-        let pending = [tool("t1", None), ask("r1", "# One", None)];
+        let pending = session(vec![tool("t1", None)], &[("r1", "# One")]);
         assert_eq!(status(&pending, &plan), Status::Waiting);
         assert_eq!(waiting(&pending, &plan), Some("r1"));
-        assert_eq!(status(&[tool("t1", Some(("User has approved your plan", false))), ask("r1", "# One", Some(true))], &plan), Status::Approved);
-        assert_eq!(status(&[tool("t1", Some(("No", true)))], &plan), Status::Rejected);
-        assert_eq!(status(&[tool("t1", None)], &plan), Status::Unknown);
-        assert_eq!(waiting(&[ask("r1", "# Other", None)], &plan), None);
+        assert_eq!(status(&session(vec![tool("t1", Some(("User has approved your plan", false)))], &[]), &plan), Status::Approved);
+        assert_eq!(status(&session(vec![tool("t1", Some(("No", true)))], &[]), &plan), Status::Rejected);
+        assert_eq!(status(&session(vec![tool("t1", None)], &[]), &plan), Status::Unknown);
+        assert_eq!(waiting(&session(Vec::new(), &[("r1", "# Other")]), &plan), None);
     }
 
     #[test]
@@ -408,11 +416,11 @@ mod tests {
         // With no plan proposed here, the file is the plan.
         let file = json!({ "subtype": "success", "response": { "exists": true, "content": "# From the file", "path": "/p.md" } });
         assert!(plans.answered(REFRESH, &file));
-        assert_eq!(plans.shown(&[]).iter().map(|(_, plan)| plan.text.as_str()).collect::<Vec<_>>(), ["# From the file"]);
+        assert_eq!(plans.shown(&Session::default()).iter().map(|(_, plan)| plan.text.as_str()).collect::<Vec<_>>(), ["# From the file"]);
         plans.seen("t1", &json!({ "plan": "# Newer" }));
         let edited = json!({ "subtype": "success", "response": { "exists": true, "content": "# Newer, edited" } });
         plans.answered(REFRESH, &edited);
-        assert_eq!(plans.shown(&[tool("t1", None)])[0].1.text, "# Newer, edited");
+        assert_eq!(plans.shown(&session(vec![tool("t1", None)], &[]))[0].1.text, "# Newer, edited");
         assert!(plans.note.is_none());
         let failed = json!({ "subtype": "error", "error": "no" });
         plans.answered(REFRESH, &failed);

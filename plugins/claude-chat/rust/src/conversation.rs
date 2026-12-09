@@ -27,6 +27,9 @@ impl Entry {
     }
 }
 
+/// How many closed requests a conversation keeps.
+const CLOSED_KEPT: usize = 200;
+
 #[derive(Debug, Default)]
 pub struct Conversation {
     pub session: String,
@@ -38,6 +41,8 @@ pub struct Conversation {
     pub entries: Vec<Entry>,
     /// The requests still open, in the order they opened.
     pub requests: Vec<wire::Request>,
+    /// The requests that closed, oldest first, as they were asked, with how: what a plan or a question shows once answered.
+    pub closed: Vec<wire::ClosedRequest>,
     pub tasks: Vec<wire::Task>,
     /// Each field as last said; limits by their label.
     pub usage: wire::Usage,
@@ -93,7 +98,16 @@ impl Conversation {
                 self.requests.retain(|open| open.id != request.id);
                 self.requests.push(request);
             }
-            wire::Event::RequestClosed { id, .. } => self.requests.retain(|open| open.id != id),
+            wire::Event::RequestClosed { id, outcome, option } => {
+                if let Some(at) = self.requests.iter().position(|open| open.id == id) {
+                    let request = self.requests.remove(at);
+                    self.closed.push(wire::ClosedRequest { request, outcome, option });
+                    // debt: the newest CLOSED_KEPT only, as a long session answers hundreds; older ones are the transcript's.
+                    if self.closed.len() > CLOSED_KEPT {
+                        self.closed.remove(0);
+                    }
+                }
+            }
             wire::Event::Tasks(tasks) => self.tasks = tasks,
             wire::Event::Usage(usage) => self.merge(&usage),
             wire::Event::Notice { level, text, id, after, .. } => {
@@ -262,6 +276,34 @@ mod tests {
             Entry::Item(wire::Item { body: ItemBody::Tool { output, .. }, .. }) => output.clone().unwrap_or_default(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A request that closes leaves the open ones and is kept as it was asked, with how it closed.
+    #[test]
+    fn a_closed_request_is_kept_as_it_was_asked() {
+        let request = |id: &str| wire::Request {
+            id: id.into(),
+            kind: wire::RequestKind::Plan,
+            item: None,
+            title: "Claude's plan".into(),
+            detail: Some("# Plan".into()),
+            options: Vec::new(),
+            questions: Vec::new(),
+            feedback: false,
+            reason: None,
+            caution: false,
+            at: None,
+            edit: None,
+            url: None,
+        };
+        let mut c = Conversation::default();
+        c.frame(frame(1, wire::Event::RequestOpened(request("r1"))));
+        c.frame(frame(2, wire::Event::RequestOpened(request("r2"))));
+        c.frame(frame(3, wire::Event::RequestClosed { id: "r1".into(), outcome: wire::Outcome::Answered, option: Some("keep".into()) }));
+        // One that was never open closes nothing.
+        c.frame(frame(4, wire::Event::RequestClosed { id: "gone".into(), outcome: wire::Outcome::Expired, option: None }));
+        assert_eq!(c.requests.iter().map(|open| open.id.as_str()).collect::<Vec<_>>(), ["r2"]);
+        assert_eq!(c.closed, [wire::ClosedRequest { request: request("r1"), outcome: wire::Outcome::Answered, option: Some("keep".into()) }]);
     }
 
     /// A call's output past what `Session` keeps is kept cut, whole or streamed.
