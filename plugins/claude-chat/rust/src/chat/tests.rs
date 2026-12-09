@@ -108,7 +108,7 @@ fn picking_a_built_in_from_the_slash_list_opens_it_and_any_other_command_is_fill
     let _opened = opened();
     running(false);
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| (c.input, c.plugins, c.draft) = (Some(process.input()), None, "/m".into()));
+    with(|c| (c.input, c.plugins, c.draft) = (Some(process.input().into()), None, "/m".into()));
     super::insert_command("mcp");
     with(|c| assert!(c.plugins.is_some() && c.draft.is_empty(), "{:?}", c.draft));
     with(|c| c.plugins = None);
@@ -400,7 +400,7 @@ fn a_message_from_another_agent_fills_the_message_box_and_is_sent_only_when_wing
     with(|c| (c.input, c.draft) = (None, String::new()));
     assert!(take_agent_message("hi", true).unwrap_err().contains("isn't running"));
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| c.input = Some(process.input()));
+    with(|c| c.input = Some(process.input().into()));
     // Without "Let agents message each other" it waits in the message box for you.
     assert_eq!(take_agent_message("(Message from another agent)\nReview it.", false), Ok(false));
     assert_eq!(with(|c| c.draft.clone()), "(Message from another agent)\nReview it.");
@@ -444,7 +444,7 @@ fn selected_words_can_be_quoted_into_the_message_box_or_asked_as_a_side_question
     });
     assert!(!menu().contains("Quote"), "a pane with no Claude Code of its own offers only Copy");
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| c.input = Some(process.input()));
+    with(|c| c.input = Some(process.input().into()));
     let shown = menu();
     assert!(shown.contains("Quote") && shown.contains("Side question"), "{shown}");
     super::side_question(" what is a monad? ");
@@ -468,7 +468,7 @@ fn review_comments_wait_for_the_next_message_which_carries_them_once() {
     });
     running(false);
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-    with(|c| (c.input, c.draft, c.review) = (Some(process.input()), String::new(), Vec::new()));
+    with(|c| (c.input, c.draft, c.review) = (Some(process.input().into()), String::new(), Vec::new()));
     let key = crate::review::key();
     let event = |chat: &str, id: &str, line: u64, body: &str| json!({ "chat": chat, "path": "src/a.rs", "side": "new", "line": line, "quote": "let a = 1;", "body": body, "id": id });
     review_comment(&event(&key, "1:-1", 12, "Why one?"));
@@ -585,7 +585,7 @@ fn picking_the_ultracode_row_of_the_model_menu_sends_the_setting_and_shows_it_on
     let calls = wings_with_tab(json!({}));
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input());
+        c.input = Some(process.input().into());
         c.session.models = vec![crate::session::Model { value: "opus".into(), name: "Opus 5.5".into(), efforts: vec!["high".into()], resolved: "claude-opus-5-5".into(), fast: false, description: String::new(), overflow: false }];
         c.session.options.applied(&json!({ "ultracode": false, "ultracodeAvailable": true }));
     });
@@ -723,7 +723,7 @@ fn a_bare_slash_command_opens_the_chats_screen_and_sends_nothing() {
     running(false);
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input());
+        c.input = Some(process.input().into());
         c.model_dialog = false;
         c.session.set_rows(vec![crate::session::Item::User("hi".into()), crate::session::Item::Text("Hello there".into())]);
     });
@@ -762,7 +762,7 @@ fn recording() -> Rc<RefCell<Vec<(String, Value)>>> {
     running(false);
     let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
     with(|c| {
-        c.input = Some(process.input());
+        c.input = Some(process.input().into());
         c.session.items.clear();
         c.session.commands.clear();
         c.help = None;

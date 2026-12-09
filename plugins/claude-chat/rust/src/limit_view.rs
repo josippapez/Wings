@@ -229,7 +229,7 @@ mod tests {
         with(|c| {
             c.session = crate::session::Session::default();
             c.draft.clear();
-            c.input = Some(process.input());
+            c.input = Some(process.input().into());
             c.session.send("go on", &[], 1, 1);
         });
         let said = "You've hit your 5-hour limit · resets 4:00pm";

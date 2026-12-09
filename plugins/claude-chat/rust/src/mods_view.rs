@@ -1511,7 +1511,7 @@ mod tests {
         exported.as_array().unwrap().iter().for_each(|node| collect(node, &mut clicks));
         assert_eq!(clicks.iter().map(|(href, _)| href.as_str()).collect::<Vec<_>>(), ["https://example.com/a", "https://example.org/b"]);
         let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-        chat::with(|c| c.input = Some(process.input()));
+        chat::with(|c| c.input = Some(process.input().into()));
         assert!(handlers.call(&clicks[0].1, &json!({})));
         wings_plugin::task::block_on(async {});
         let sent: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "processWrite").filter_map(|(_, params)| serde_json::from_str(params["text"].as_str()?.trim()).ok()).collect();

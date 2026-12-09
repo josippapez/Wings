@@ -13,7 +13,7 @@ use wings_plugin::{
     diff,
     format::{basename, truncate},
     git,
-    host::{self, ProcessInput},
+    host,
     messages, task,
 };
 
@@ -215,7 +215,7 @@ pub struct Chat {
     titled: Option<String>,
     /// The chat was in front since its turn last ended, so how the turn ended no longer needs you (`report_agent`).
     seen: bool,
-    pub(crate) input: Option<ProcessInput>,
+    pub(crate) input: Option<crate::link::Input>,
     /// A new chat still to be switched to the model and effort you last picked under its account, once both its Claude
     /// Code and its account are known (`restore_choice`).
     pub(crate) choice_due: bool,
@@ -451,6 +451,7 @@ pub fn start() {
     wings_plugin::run_filled(crate::view::view);
     wings_plugin::markdown::set_link_hook(hook_link);
     crate::subagent_relay::start();
+    crate::link::listen();
     crate::auto_continue::start();
     crate::mod_pane::start();
     with(|c| {
@@ -585,6 +586,13 @@ async fn open_with(args: Value, saved: Value) {
     if !how.fork && crate::reattach::take_over(resume.clone()).await {
         return;
     }
+    // One the Claude Code plugin runs for it goes on too: the chat follows it again.
+    let key = saved["provider"].as_str().filter(|_| !how.fork);
+    if let Some(key) = key
+        && crate::reattach::follow_again(key, resume.clone()).await
+    {
+        return;
+    }
     launch_with(resume, how);
 }
 
@@ -641,22 +649,18 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let (cwd, program, start_mode, dirs, prompt, agent) =
         with(|c| (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), c.dirs.clone(), c.first_prompt.take(), c.agent_type.clone()));
     // Each value joined to its flag: Wings passes a program nothing else.
-    let mut args: Vec<String> = ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-prompt-tool=stdio", "--replay-user-messages", "--prompt-suggestions=true"]
-        .map(str::to_owned)
-        .to_vec();
-    args.extend(fork::flags(resume.as_deref(), &how, &dirs));
+    let mut flags: Vec<String> = fork::flags(resume.as_deref(), &how, &dirs).into_iter().collect();
     // A session that starts again keeps the agent it was started as.
-    args.extend(fork::agent_flag(agent.as_deref()));
-    args.extend(grant.flag());
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    flags.extend(fork::agent_flag(agent.as_deref()));
+    flags.extend(grant.flag());
     // Under the account the session's transcript is in, which a plain `claude --resume` would not find if it isn't the
     // default one; a new chat gets the account you picked, else its project's, as a terminal there does.
-    let account = with(|c| {
+    let (account, account_params) = with(|c| {
         // A resumed or forked session comes back on what was last picked in it: Claude Code keeps the model it sent a
         // message on, but a pick before one, and the effort, are lost on resume.
         c.choice_due = true;
         c.choice_session = resume.clone();
-        account(c, resume.as_deref())
+        (account(c, resume.as_deref()), account_params(c, resume.as_deref()))
     });
     load_accounts(run, resume.as_deref(), cwd.clone());
     // A fork before a message asks for its rewind as it starts, as the opening requests do: the fork is a new session.
@@ -676,10 +680,41 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     };
     let choice = with(|c| opening_choice(c, accounts, &prefs::model_choice().get(), &prefs::session_choice().get()));
     let opening = opening + &choice + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
-    // In Wings' terminal server, so the turn goes on while Wings restarts or updates, and this tab takes it over after.
+    // The Claude Code plugin runs it in its main, in Wings' terminal server, so the turn goes on while Wings or either
+    // plugin restarts or updates, and this tab follows it again after.
+    if crate::link::provider_on().await {
+        let key = match crate::link::start(&program, &flags, &cwd, &opening, resume.as_deref(), account_params).await {
+            Ok(key) => key,
+            Err(error) => return with(|c| if c.run == run { c.state = State::Failed(error) }),
+        };
+        let Some(attached) = crate::link::attach(&key).await else {
+            return with(|c| if c.run == run { c.state = State::Failed("Claude Code stopped as it started".into()) });
+        };
+        let input = crate::link::Input::Provider(key.clone());
+        crate::reattach::started(run, input.clone());
+        let ended = crate::link::go(run, &key, attached.heard + attached.lines.len() as u64, false);
+        with(|c| if c.run == run { c.input = Some(input.clone()) });
+        save_tab();
+        attached.lines.iter().for_each(|line| hear(run, line));
+        return follow(run, input, ended).await;
+    }
+    // Without the Claude Code plugin the tab runs it itself, in Wings' terminal server, and takes it over after a restart.
+    let mut args: Vec<&str> = BASE_ARGS.to_vec();
+    args.extend(flags.iter().map(String::as_str));
     let process = host::spawn_surviving(&account, &program, &args, &cwd, &opening, move |line| hear(run, line));
-    crate::reattach::started(run, process.input());
-    follow(run, process).await;
+    crate::reattach::started(run, process.input().into());
+    follow(run, process.input().into(), process).await;
+}
+
+/// What the chat starts Claude Code with when it runs it itself: what the Claude Code plugin starts it with too.
+const BASE_ARGS: [&str; 9] = ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-prompt-tool=stdio", "--replay-user-messages", "--prompt-suggestions=true"];
+
+/// `account`, as the Claude Code plugin's `start` takes it.
+fn account_params(c: &Chat, session: Option<&str>) -> Value {
+    match &c.picked {
+        Some(name) => json!({ "session": session, "name": name, "pick": true, "bring": c.bring }),
+        None => json!({ "session": session, "pick": false, "bring": false }),
+    }
 }
 
 /// The lines that switch the chat to the model and effort you last picked, to go with its start: a resumed session's own
@@ -735,17 +770,17 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
 }
 
 /// Follows the Claude Code of the start `run` until it ends.
-pub(crate) async fn follow(run: u32, process: host::Process) {
+pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Future<Output = Result<Value, String>>) {
     let current = with(|c| {
         if c.run != run {
             return false;
         }
-        c.input = Some(process.input());
+        c.input = Some(input.clone());
         c.state = State::Running;
         true
     });
     if !current {
-        return process.input().stop();
+        return input.stop();
     }
     write(restore_choice);
     // A chat moved into a worktree sends its first message once Claude Code runs there.
@@ -775,6 +810,8 @@ pub(crate) fn save_tab() {
     let (id, dirs, picked, prompted) = with(|c| (c.session.id.clone(), c.dirs.clone(), picked_json(&c.picked), c.prompted));
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
+    // The Claude Code plugin's session the chat follows, which a page that opens in its place follows again.
+    state["provider"] = with(|c| crate::link::key(&c.input).map(str::to_owned)).into();
     // A hit usage limit's reset, armed or not, so its card comes back after Wings or the chat restarts.
     state["limitArmed"] = with(|c| c.session.limit.kept(&c.session.limits)).into();
     // Comments left in the diff viewer and not sent yet stay across a restart.

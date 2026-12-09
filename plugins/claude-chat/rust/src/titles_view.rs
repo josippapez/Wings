@@ -101,7 +101,7 @@ mod tests {
         let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
         with(|c| {
             c.session = crate::session::Session::default();
-            c.input = Some(process.input());
+            c.input = Some(process.input().into());
             c.state = State::Running;
             c.session.id = Some("s1".into());
             c.session.set_rows(vec![Item::User("Fix the flaky login test".into())]);

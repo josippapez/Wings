@@ -446,7 +446,7 @@ mod tests {
         let calls = record();
         chat_with_feedback();
         let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-        chat::with(|c| c.input = Some(process.input()));
+        chat::with(|c| c.input = Some(process.input().into()));
         open("feedback");
         assert_eq!(written(&calls), [("ui_pane_show".to_owned(), json!("feedback"))]);
         // The sidebar's page comes, then goes: you closed it.

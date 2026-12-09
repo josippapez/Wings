@@ -206,7 +206,7 @@ mod tests {
             c.cwd = "/work/shop".into();
             c.picked = Some(Some("work".into()));
             c.state = State::Running;
-            c.input = Some(process.input());
+            c.input = Some(process.input().into());
             c.session.items = vec![Item::User("hi".into()), Item::Error("Not logged in · Please run /login".into())];
         });
     }

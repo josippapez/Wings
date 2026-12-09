@@ -403,7 +403,7 @@ mod tests {
         fn always_allow_saves_the_tools_rule_to_your_user_settings_then_retries() {
             let calls = blocked(0, "");
             let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-            chat::with(|c| c.input = Some(process.input()));
+            chat::with(|c| c.input = Some(process.input().into()));
             press("Always allow");
             let spawn = calls.borrow().iter().find(|(method, params)| method == "spawn" && params["args"][0] == "edit-permission-rules").map(|(_, params)| params.clone()).expect("claude ran");
             assert_eq!((&spawn["program"], &spawn["args"], &spawn["cwd"]), (&json!("claude"), &json!(["edit-permission-rules", "--json"]), &json!("/work/shop")));
@@ -429,7 +429,7 @@ mod tests {
         fn a_new_conversation_while_the_rule_is_saved_retries_nothing() {
             let calls = blocked(0, "");
             let process = host::spawn("claude", &[], "/work/shop", "", |_| {});
-            chat::with(|c| c.input = Some(process.input()));
+            chat::with(|c| c.input = Some(process.input().into()));
             let kept = calls.clone();
             host::testing::answer(move |method, params| {
                 kept.borrow_mut().push((method.to_owned(), params.clone()));

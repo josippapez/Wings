@@ -1,0 +1,214 @@
+//! What writes to the Claude Code a chat runs. A chat starts Claude Code through the Claude Code plugin (`claude-code`),
+//! whose main runs the program, writes to it and streams each line it prints back as an `x.claude.line` frame of the
+//! session the chat follows (docs/session-providers.md). A chat whose Claude Code its own page started, before that
+//! plugin existed, takes it over as it always did and runs it to its end (`reattach.rs`); so does a chat in a Wings
+//! without the Claude Code plugin.
+
+use std::{cell::RefCell, future::Future, pin::Pin};
+
+use serde_json::{Value, json};
+use wings_plugin::{
+    host::{self, ProcessInput},
+    task,
+};
+
+/// The provider that runs Claude Code, as `callProvider` addresses it.
+pub const PROVIDER: &str = "claude-code/claude";
+
+type Answer = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
+
+/// The Claude Code a chat writes to.
+#[derive(Clone)]
+pub enum Input {
+    /// One the page itself runs.
+    Here(ProcessInput),
+    /// One the Claude Code plugin runs, by the session key it answered `start` with.
+    Provider(String),
+}
+
+impl From<ProcessInput> for Input {
+    fn from(input: ProcessInput) -> Self {
+        Input::Here(input)
+    }
+}
+
+impl Input {
+    /// Writes `text`, with its own `\n` per line.
+    pub fn write(&self, text: &str) -> Answer {
+        match self {
+            Input::Here(input) => Box::pin(input.write(text)),
+            Input::Provider(key) => Box::pin(ext(key, "write", json!({ "text": text }))),
+        }
+    }
+
+    /// Closes its input, which has Claude Code finish.
+    pub fn stop(&self) {
+        match self {
+            Input::Here(input) => input.stop(),
+            Input::Provider(key) => drop(ext(key, "stop", json!({}))),
+        }
+    }
+
+    /// Lets the page write the message `text` later without a click (`ProcessInput::arm`). The Claude Code plugin writes
+    /// without a click already, so there is nothing to hold for one it runs.
+    pub fn arm(&self, text: Option<&str>, at: f64) -> Answer {
+        match self {
+            Input::Here(input) => Box::pin(input.arm(text, at)),
+            Input::Provider(_) => Box::pin(async { Ok(Value::Null) }),
+        }
+    }
+
+    /// `arm` by the choice you made for `session` to go on by itself (`ProcessInput::arm_by_choice`).
+    pub fn arm_by_choice(&self, session: &str, text: &str, at: f64) -> Answer {
+        match self {
+            Input::Here(input) => Box::pin(input.arm_by_choice(session, text, at)),
+            Input::Provider(_) => Box::pin(async { Ok(Value::Null) }),
+        }
+    }
+
+    /// Keeps `note` with the program for the page that takes it over, and says the page has what it needs of the first
+    /// `heard` lines it heard since it started or took the program over (`ProcessInput::note_session`).
+    pub fn note_session(&self, note: &Value, heard: Option<u64>, claude_session: Option<&str>) {
+        match self {
+            Input::Here(input) => input.note_session(note, heard, claude_session),
+            Input::Provider(key) => drop(ext(key, "note", json!({ "note": note, "heard": heard, "claude_session": claude_session }))),
+        }
+    }
+}
+
+/// The Claude Code plugin's own call `name` on the session `key`.
+fn ext(key: &str, name: &str, mut params: Value) -> impl Future<Output = Result<Value, String>> + use<> {
+    params["session"] = key.into();
+    params["name"] = name.into();
+    host::call_provider(PROVIDER, "ext", &params)
+}
+
+/// Whether the Claude Code plugin is installed and on, to run Claude Code for the chat.
+pub async fn provider_on() -> bool {
+    let listed = host::providers().await.unwrap_or_default();
+    listed.as_array().into_iter().flatten().any(|provider| provider["provider"] == PROVIDER)
+}
+
+/// The session of the Claude Code plugin the page follows, and the lines of it it hears.
+struct Followed {
+    run: u32,
+    key: String,
+    /// The index of the next line to hear: a line the page already heard (`attach` gave it) comes again as a frame.
+    from: u64,
+    /// The page took the session over from a page before, and hears your messages Claude Code read as `reattach` does.
+    taken_over: bool,
+    /// Frames that came before the page knew where to go on from, kept until it does.
+    held: Option<Vec<Value>>,
+    ended: Option<task::Sender<Result<Value, String>>>,
+}
+
+thread_local! {
+    static FOLLOWED: RefCell<Option<Followed>> = const { RefCell::new(None) };
+}
+
+/// Hears the frames of the session the page follows. Once, as the page starts.
+pub fn listen() {
+    host::on_session_frames(|provider, frame| {
+        if provider == PROVIDER {
+            heard(frame);
+        }
+    });
+}
+
+fn heard(frame: &Value) {
+    let ours = FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let followed = followed.as_mut().filter(|followed| frame["session"] == followed.key.as_str())?;
+        if let Some(held) = &mut followed.held {
+            held.push(frame.clone());
+            return None;
+        }
+        Some((followed.run, followed.taken_over))
+    });
+    let Some((run, taken_over)) = ours else { return };
+    match frame["type"].as_str() {
+        Some("x.claude.line") => {
+            let n = frame["n"].as_u64().unwrap_or(0);
+            let new = FOLLOWED.with(|followed| {
+                let mut followed = followed.borrow_mut();
+                let followed = followed.as_mut()?;
+                (n >= followed.from).then(|| followed.from = n + 1)
+            });
+            if new.is_some() {
+                hear(run, &frame["line"], taken_over);
+            }
+        }
+        Some("x.claude.exit") => {
+            let ended = FOLLOWED.with(|followed| followed.borrow_mut().as_mut().and_then(|followed| followed.ended.take()));
+            if let Some(ended) = ended {
+                ended.send(match frame["error"].as_str() {
+                    Some(error) => Err(error.to_owned()),
+                    None => Ok(frame["exit"].clone()),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn hear(run: u32, line: &Value, taken_over: bool) {
+    let heard = taken_over.then(|| crate::chat::with(|c| crate::reattach::as_heard(&c.session, line))).flatten();
+    crate::chat::hear(run, heard.as_ref().unwrap_or(line));
+}
+
+/// What the Claude Code plugin answers `attach` of a session whose Claude Code runs.
+pub struct Attached {
+    pub claude_session: Option<String>,
+    pub note: Value,
+    /// The lines the page before had what it needed of, which `lines` starts after.
+    pub heard: u64,
+    pub lines: Vec<Value>,
+    pub args: Vec<String>,
+}
+
+/// Follows the session `key` and asks what of it the page needs: the lines its Claude Code printed that no page said it
+/// had what it needed of. None when it no longer runs. The frames that come meanwhile wait for `go`.
+pub async fn attach(key: &str) -> Option<Attached> {
+    FOLLOWED.with(|followed| *followed.borrow_mut() = Some(Followed { run: 0, key: key.to_owned(), from: 0, taken_over: false, held: Some(Vec::new()), ended: None }));
+    // Following first, so that a line printed after `attach` answers comes as a frame.
+    host::follow_session(PROVIDER, key).await.ok()?;
+    let answer = ext(key, "attach", json!({})).await.ok().filter(|answer| answer["running"] == true)?;
+    let texts = |value: &Value| value.as_array().into_iter().flatten().filter_map(|text| text.as_str().map(str::to_owned)).collect();
+    Some(Attached {
+        claude_session: answer["claude_session"].as_str().map(str::to_owned),
+        note: answer["note"].clone(),
+        heard: answer["heard"].as_u64().unwrap_or(0),
+        lines: answer["lines"].as_array().cloned().unwrap_or_default(),
+        args: texts(&answer["args"]),
+    })
+}
+
+/// Hears the session `key` for the start `run`, from line `from` on, with the frames that waited: the end of its Claude
+/// Code once it ends.
+pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Output = Result<Value, String>> + use<> {
+    let (ended, end) = task::oneshot();
+    let held = FOLLOWED.with(|followed| {
+        let mut followed = followed.borrow_mut();
+        let followed = followed.as_mut().filter(|followed| followed.key == key)?;
+        (followed.run, followed.from, followed.taken_over, followed.ended) = (run, from, taken_over, Some(ended));
+        followed.held.take()
+    });
+    held.into_iter().flatten().for_each(|frame| heard(&frame));
+    async move { end.await.unwrap_or_else(|| Err("Claude Code stopped".into())) }
+}
+
+/// Starts Claude Code `program` with `flags` beside the chat's own, in `cwd`, reading `opening` first, going on with
+/// `resume`, under the account `account` says (`account_params`): the session key the Claude Code plugin runs it as.
+pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, resume: Option<&str>, account: Value) -> Result<String, String> {
+    let params = json!({ "folder": cwd, "program": program, "flags": flags, "input": opening, "resume": resume, "account": account });
+    let answer = host::call_provider(PROVIDER, "start", &params).await?;
+    answer["session"].as_str().map(str::to_owned).ok_or_else(|| "The Claude Code plugin started no session".into())
+}
+
+/// The session key of the Claude Code plugin's the chat follows, for the tab to keep.
+pub fn key(input: &Option<Input>) -> Option<&str> {
+    match input {
+        Some(Input::Provider(key)) => Some(key),
+        _ => None,
+    }
+}
