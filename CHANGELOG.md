@@ -2,6 +2,18 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.202 · 2026-12-09
+
+- **Antigravity in the chat**: a chat can now run Google's Antigravity CLI (agy) as well as Claude Code. Turn on the Antigravity plugin in Settings, Plugins, then pick New Antigravity chat in the chat's More menu. Replies stream in, its requests to run commands or edit files show as cards to allow or deny, Stop cancels, and a closed chat opens again where it was. Antigravity is listed with its install and sign-in, and a terminal running agy is recognised.
+- **Claude chat is now Chat**: the plugin is named Chat, and a chat on another provider names that provider in the message box, the empty screen, its cards and notes, and wears its mark instead of Claude's. Your installed chat becomes the new one in place on first start, with its approval, settings, bookmarks, claude.ai sign-ins, open chats and running sessions. Agents call `chat__open_chat` and the command is `wings chat …`: update any allow rule or script that names `claude-chat`.
+- **Helpers above the message box**: the helpers Claude starts in a turn are listed in a strip above the message box, folded to "Helpers · 2 working · 1 needs you", open to Needs you, Working and Finished with what each is doing now. A helper's permission request or auto-mode block waits in its row with its buttons, Stop is in the strip, and the header's running pill opens and closes it. The Live panel keeps only quick work: commands, tests, changes, the checklist and Claude's browser.
+- **Always allow for a helper's blocked command**: a command auto mode blocked in a helper can be allowed for good from its card.
+- **Claude Code runs through its own plugin**: the chat runs Claude Code through the Claude Code plugin, installed and approved with it, which keeps a running session through a restart of Wings.
+- **Artifacts download**: a file you download or export from a claude.ai artifact is saved to Downloads and listed under the page, with Open, Show in Finder and Stop. An artifact that's already open shows its tab instead of opening another.
+- **Close key**: Cmd+W closes the docked page that has focus, such as the browser beside a chat, and asks before closing a chat that's working.
+- **Fixes**: the usage popover's bars no longer stay on screen after it closes; a long terminal title no longer stretches the chat's title menu or wraps the side pane's head; deny on a provider's card never sends its first option.
+- **Chat 0.97.0**, **Claude Code 0.1.0** and **Antigravity 0.1.0** need this Wings. **Browser 0.13.2**, **changes 0.18.1** and **schedules 0.11.10** come with it.
+
 ## 0.2.201 · 2026-12-09
 
 - **One head across the Chat view**: every page there that isn't a chat now has the chat's own head: a status dot, its title as a pill and the project's name, in place of the breadcrumbs. The pill opens a menu of the project's chats, terminals and pages, with New chat, New terminal and Search everything.
