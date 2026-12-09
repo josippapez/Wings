@@ -64,6 +64,24 @@ impl Slid {
 }
 
 impl PageView {
+    /// Whether a floating pane of `nodes` has closed and is still on its way out, drawn from what it held: it is as much a
+    /// floating pane as an open one (`floating`), so what moves in it stays in place and goes with it. A pane not yet drawn
+    /// closed (its slide still says open) is on its way out too.
+    pub(super) fn float_leaving(&self, nodes: &[Node], cx: &Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let slides = self.split_slides.borrow();
+        let leaving = |node: &Node| match node {
+            Node::Split(split) if split.float && split.fixed_end && split.end.is_empty() => slides
+                .get(&split.id)
+                .is_some_and(|state| state.open || now.saturating_duration_since(state.at) < state.slide.duration()),
+            _ => false,
+        };
+        fn any(nodes: &[Node], leaving: &dyn Fn(&Node) -> bool) -> bool {
+            nodes.iter().any(|node| leaving(node) || node.parts().into_iter().any(|parts| any(parts, leaving)))
+        }
+        any(nodes, &leaving)
+    }
+
     /// The fixed pane of split `id`, `open` or not now, holding `end`: where its move has got to. A pane seen for the
     /// first time doesn't move: a page that opens with its pane open shows it.
     pub(super) fn slide_split(&self, id: u64, open: bool, end: &[Node], cx: &mut Context<Self>) -> Slid {

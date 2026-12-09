@@ -13,6 +13,8 @@ mod card_fill_tests;
 mod cutoff_tests;
 #[cfg(feature = "ui")]
 pub mod diagram;
+#[cfg(all(test, feature = "test-support"))]
+mod float_slots_tests;
 #[cfg(feature = "ui")]
 pub mod images;
 #[cfg(feature = "ui")]

@@ -565,7 +565,8 @@ impl Render for PageView {
         let placed = ui::view_placed(cx.entity_id(), id);
         // Under a dialog or sheet of its own, or a floating pane (the usage popover), the page's spinners and pulsing lines
         // move in place: the layer draws over the whole page, so it drew them over the card.
-        self.spin_in_layer.set(placed && !covered && !self.floating());
+        let floating = self.floating() || self.tree.as_ref().is_some_and(|tree| self.float_leaving(&tree.children, cx));
+        self.spin_in_layer.set(placed && !covered && !floating);
         // Its terminals' and spinners' places are kept from this draw until the page draws again, which a terminal's
         // output or a spinner's step doesn't make it do.
         let (body, hovers) = if placed {
