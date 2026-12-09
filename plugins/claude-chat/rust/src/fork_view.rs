@@ -310,6 +310,9 @@ mod tests {
         let kept = calls.clone();
         host::testing::answer(move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if let Some(answer) = crate::link::testing::answer(method, params) {
+                return Ok(answer);
+            }
             match (method, params["program"].as_str()) {
                 ("exec", Some("test")) => {
                     let dir = params["cwd"].as_str().unwrap_or_default();
@@ -341,7 +344,7 @@ mod tests {
     }
 
     fn spawned(calls: &Calls) -> Vec<Value> {
-        calls.borrow().iter().filter(|(method, _)| method == "spawn").map(|(_, params)| params.clone()).collect()
+        crate::link::testing::spawned(&calls.borrow())
     }
 
     #[test]

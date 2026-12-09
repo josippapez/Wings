@@ -219,6 +219,9 @@ mod tests {
         let kept = calls.clone();
         host::testing::answer(move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if let Some(answer) = crate::link::testing::answer(method, params) {
+                return Ok(answer);
+            }
             match method {
                 "exec" if params["args"][0] == "workspace-trust" => trust.clone(),
                 _ => Ok(Value::Null),
@@ -233,6 +236,11 @@ mod tests {
 
     fn asked(calls: &Calls, method: &str) -> Vec<Value> {
         calls.borrow().iter().filter(|(called, _)| called == method).map(|(_, params)| params.clone()).collect()
+    }
+
+    /// The starts of Claude Code, as the spawns they come to.
+    fn spawns(calls: &Calls) -> Vec<Value> {
+        crate::link::testing::spawned(&calls.borrow())
     }
 
     /// The reads of Claude Code's trust, among the commands the chat ran.
@@ -281,7 +289,7 @@ mod tests {
         open();
         let read = trust_reads(&calls);
         assert_eq!((read.len(), &read[0]["program"], &read[0]["args"], &read[0]["cwd"]), (1, &json!("claude"), &json!(["workspace-trust", "--json"]), &json!("/work/shop/api")));
-        assert!(asked(&calls, "spawn").is_empty(), "the folder's hooks and MCP servers would run as Claude Code starts");
+        assert!(spawns(&calls).is_empty(), "the folder's hooks and MCP servers would run as Claude Code starts");
         let shown = ui::export(the_card()).0.to_string();
         assert!(shown.contains("Trust this folder?") && shown.contains("/work/shop") && shown.contains("the whole repository"), "{shown}");
         assert_eq!(asked(&calls, "setAgent").last().unwrap()["agent"]["state"], "blocked", "the Agents list says the chat waits on you");
@@ -292,7 +300,7 @@ mod tests {
         let calls = wings(printed(UNTRUSTED));
         open();
         press(the_card(), "Trust");
-        let spawned = asked(&calls, "spawn");
+        let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 1);
         assert!(!flagged(&spawned[0]));
         let first = initialize(&spawned[0]);
@@ -306,7 +314,7 @@ mod tests {
         let calls = wings(printed(UNTRUSTED));
         open();
         press(the_card(), "Don't trust");
-        let spawned = asked(&calls, "spawn");
+        let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 1);
         assert!(flagged(&spawned[0]), "{}", spawned[0]["args"]);
         assert!(initialize(&spawned[0])["request"].get("workspaceTrust").is_none());
@@ -316,7 +324,7 @@ mod tests {
         // The next start in the tab, as a new chat here, goes on without asking.
         open();
         assert_eq!(trust_reads(&calls).len(), 1, "asked once");
-        let spawned = asked(&calls, "spawn");
+        let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 2);
         assert!(flagged(&spawned[1]) && with(|c| card(c).is_none()));
     }
@@ -325,7 +333,7 @@ mod tests {
     fn a_folder_claude_code_trusts_starts_at_once_as_before() {
         let calls = wings(printed(r#"{"trusted":true,"directory":"/work/shop/api","root":"/work/shop"}"#));
         open();
-        let spawned = asked(&calls, "spawn");
+        let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 1);
         assert!(!flagged(&spawned[0]) && initialize(&spawned[0])["request"].get("workspaceTrust").is_none());
         assert!(with(|c| card(c).is_none()));
@@ -336,7 +344,7 @@ mod tests {
         for said in [Err("claude-chat may not run claude workspace-trust".to_owned()), Ok(json!({ "code": 1, "stdout": "", "stderr": "error: unknown command" })), printed("not json")] {
             let calls = wings(said);
             open();
-            let spawned = asked(&calls, "spawn");
+            let spawned = spawns(&calls);
             assert_eq!(spawned.len(), 1);
             assert!(!flagged(&spawned[0]) && with(|c| card(c).is_none()));
         }
@@ -357,11 +365,11 @@ mod tests {
         assert!(with(|c| declined_line(c).is_none()));
         // Mid-turn, it says why and stays.
         press(the_card(), "Trust");
-        assert_eq!(asked(&calls, "spawn").len(), 1);
+        assert_eq!(spawns(&calls).len(), 1);
         assert!(with(|c| matches!(c.session.items.last(), Some(Item::Error(why)) if why.contains("Claude is working"))));
         with(|c| c.session.working = false);
         press(the_card(), "Trust");
-        let spawned = asked(&calls, "spawn");
+        let spawned = spawns(&calls);
         assert_eq!(spawned.len(), 2);
         assert!(spawned[1]["args"].as_array().unwrap().contains(&json!("--resume=s1")) && !flagged(&spawned[1]));
         assert_eq!(initialize(&spawned[1])["request"]["workspaceTrust"]["accepted"], true);
@@ -375,7 +383,7 @@ mod tests {
         with(|c| c.state = State::Running);
         press(with(|c| declined_line(c).into_iter().collect()), "Review trust");
         press(the_card(), "Don't trust");
-        assert_eq!(asked(&calls, "spawn").len(), 1);
+        assert_eq!(spawns(&calls).len(), 1);
         assert!(with(|c| card(c).is_none() && declined_line(c).is_some()));
     }
 }

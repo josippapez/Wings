@@ -210,6 +210,9 @@ mod tests {
         let kept = calls.clone();
         host::testing::answer(move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if let Some(answer) = crate::link::testing::answer(method, params) {
+                return Ok(answer);
+            }
             match method {
                 "project" => Ok(project.clone()),
                 "createWorktree" => made(params),
@@ -221,6 +224,11 @@ mod tests {
 
     fn called(calls: &Calls, method: &str) -> Vec<Value> {
         calls.borrow().iter().filter(|(name, _)| name == method).map(|(_, params)| params.clone()).collect()
+    }
+
+    /// The starts of Claude Code, as the spawns they come to.
+    fn spawned(calls: &Calls) -> Vec<Value> {
+        crate::link::testing::spawned(&calls.borrow())
     }
 
     fn ready(draft: &str) {
@@ -322,13 +330,13 @@ mod tests {
         let made = called(&calls, "createWorktree");
         assert_eq!(made, [json!({ "projectId": "/work/shop", "branch": "claude/fix-the-login-bug", "base": null })]);
         // Claude Code starts in the new folder, once, and the header names it.
-        let spawned = called(&calls, "spawn");
-        assert_eq!(spawned.len(), 1);
-        assert_eq!(spawned[0]["cwd"], "/work/shop-worktrees/claude-fix-the-login-bug");
+        let started = spawned(&calls);
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["cwd"], "/work/shop-worktrees/claude-fix-the-login-bug");
         assert_eq!(chat::with(|c| (c.cwd.clone(), c.folder.clone())), ("/work/shop-worktrees/claude-fix-the-login-bug".to_owned(), "claude-fix-the-login-bug".to_owned()));
         // The message went out from there, as yours.
-        let wrote = called(&calls, "processWrite");
-        assert!(wrote.iter().any(|write| write["text"].as_str().is_some_and(|text| text.contains("Fix the login bug"))), "{wrote:?}");
+        let wrote: Vec<Value> = called(&calls, "callProvider").into_iter().filter(|call| call["method"] == "ext" && call["params"]["name"] == "write").map(|call| call["params"].clone()).chain(spawned(&calls)).collect();
+        assert!(wrote.iter().any(|write| write["text"].as_str().or(write["input"].as_str()).is_some_and(|text| text.contains("Fix the login bug"))), "{wrote:?}");
         assert!(chat::with(|c| c.session.items.iter().any(|item| matches!(item, Item::User(said) if said == "Fix the login bug"))));
         // The button is spent: off, and gone with the message. The tab keeps the folder.
         assert!(!with(|state| state.on) && drawn().is_none());
@@ -373,7 +381,7 @@ mod tests {
         task::block_on(async {});
         let branches: Vec<_> = called(&calls, "createWorktree").iter().map(|params| params["branch"].as_str().unwrap().to_owned()).collect();
         assert_eq!(branches, ["claude/fix-the-login-bug", "claude/fix-the-login-bug-2", "claude/fix-the-login-bug-3"]);
-        assert_eq!(called(&calls, "spawn")[0]["cwd"], "/w/made");
+        assert_eq!(spawned(&calls)[0]["cwd"], "/w/made");
     }
 
     #[test]
@@ -384,7 +392,7 @@ mod tests {
             toggle();
             assert!(intercept());
             task::block_on(async {});
-            assert!(called(&calls, "spawn").is_empty(), "{why}");
+            assert!(spawned(&calls).is_empty(), "{why}");
             let said: Vec<String> = chat::with(|c| c.session.items.iter().filter_map(|item| if let Item::Error(said) = item { Some(said.clone()) } else { None }).collect());
             assert_eq!(said, [format!("Couldn't make a worktree: {why}")]);
             assert_eq!(chat::with(|c| (c.draft.clone(), c.cwd.clone())), ("Fix the login bug".to_owned(), "/work/shop".to_owned()));
@@ -399,6 +407,6 @@ mod tests {
         intercept();
         task::block_on(async {});
         assert_eq!(called(&calls, "createWorktree").len(), TRIES as usize);
-        assert!(called(&calls, "spawn").is_empty());
+        assert!(spawned(&calls).is_empty());
     }
 }

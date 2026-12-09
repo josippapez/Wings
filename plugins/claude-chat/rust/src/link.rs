@@ -212,3 +212,39 @@ pub fn key(input: &Option<Input>) -> Option<&str> {
         _ => None,
     }
 }
+
+/// For tests of a chat that starts Claude Code: Wings' answers with the Claude Code plugin on, and its `start` calls as the
+/// spawns they come to.
+#[cfg(test)]
+pub mod testing {
+    use serde_json::{Value, json};
+
+    /// What the fake Wings answers `method` with for the Claude Code plugin, if it is one of its: the plugin is listed,
+    /// `start` answers the key `k1` and `attach` that Claude Code runs and printed nothing yet.
+    pub fn answer(method: &str, params: &Value) -> Option<Value> {
+        match (method, params["method"].as_str(), params["params"]["name"].as_str()) {
+            ("providers", ..) => Some(json!([{ "provider": super::PROVIDER, "plugin": "claude-code", "id": "claude", "name": "Claude Code" }])),
+            ("callProvider", Some("start"), _) => Some(json!({ "session": "k1" })),
+            ("callProvider", Some("ext"), Some("attach")) => Some(json!({ "running": true, "heard": 0, "lines": [], "args": [] })),
+            _ => None,
+        }
+    }
+
+    /// Each `start` among `calls` (method, params) as the spawn it comes to in the Claude Code plugin: `program`, `args`
+    /// (its own and the chat's flags), `cwd`, `input` and the `account` params.
+    pub fn spawned(calls: &[(String, Value)]) -> Vec<Value> {
+        calls
+            .iter()
+            .filter(|(method, params)| method == "callProvider" && params["method"] == "start")
+            .map(|(_, params)| {
+                let start = &params["params"];
+                let mut args: Vec<Value> = BASE.iter().map(|arg| json!(arg)).collect();
+                args.extend(start["flags"].as_array().cloned().unwrap_or_default());
+                json!({ "program": start["program"], "args": args, "cwd": start["folder"], "input": start["input"], "account": start["account"] })
+            })
+            .collect()
+    }
+
+    /// The arguments the Claude Code plugin starts every Claude Code with, before the chat's flags.
+    const BASE: [&str; 9] = ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-prompt-tool=stdio", "--replay-user-messages", "--prompt-suggestions=true"];
+}

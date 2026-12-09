@@ -688,14 +688,24 @@ mod page {
             assert!(provider_calls(&calls, "start").is_empty());
         }
 
+        /// Without the Claude Code plugin the chat starts nothing, and says what to turn on.
         #[test]
-        fn a_chat_runs_its_claude_code_in_the_terminal_server() {
+        fn a_chat_without_the_claude_code_plugin_starts_nothing_and_says_so() {
             let calls = wings(json!([]));
             chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
             task::block_on(async {});
-            let spawned = called(&calls, "spawn");
+            assert!(called(&calls, "spawn").is_empty() && called(&calls, "callProvider").is_empty());
+            assert!(chat::with(|c| matches!(&c.state, chat::State::Failed(why) if why == chat::NO_PROVIDER)));
+        }
+
+        #[test]
+        fn a_chat_resuming_a_session_has_the_claude_code_plugin_start_it_with_remote_control_on() {
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "heard": 0, "lines": [], "args": [] }));
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            task::block_on(async {});
+            let spawned = crate::link::testing::spawned(&calls.borrow());
             assert_eq!(spawned.len(), 1);
-            assert_eq!(spawned[0]["survive"], true);
+            assert!(called(&calls, "spawn").is_empty());
             assert!(spawned[0]["args"].as_array().unwrap().contains(&json!(format!("--resume={SESSION}"))));
             // Remote Control is on in every new chat unless you turned the setting off.
             assert!(spawned[0]["input"].as_str().unwrap().contains(r#""enabled":true,"subtype":"remote_control""#), "{}", spawned[0]["input"]);

@@ -178,6 +178,9 @@ mod tests {
         let kept = calls.clone();
         host::testing::answer(move |method, params| {
             kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if let Some(answer) = crate::link::testing::answer(method, params) {
+                return Ok(answer);
+            }
             Ok(match method {
                 "exec" => json!({ "code": code, "stdout": "", "stderr": if code == 0 { "" } else { "Login timed out\n" } }),
                 _ => Value::Null,
@@ -190,13 +193,13 @@ mod tests {
         calls.borrow().iter().filter(|(called, _)| called == method).map(|(_, params)| params.clone()).collect()
     }
 
-    /// The sign-ins asked for, and the starts of Claude Code (the fake one `refused` opens has no arguments).
+    /// The sign-ins asked for, and the starts of Claude Code by the Claude Code plugin.
     fn logins(calls: &Calls) -> Vec<Value> {
         asked(calls, "exec").into_iter().filter(|params| params["program"] == "claude" && params["args"][0] == "auth").collect()
     }
 
     fn starts(calls: &Calls) -> Vec<Value> {
-        asked(calls, "spawn").into_iter().filter(|params| params["args"].as_array().is_some_and(|args| !args.is_empty())).collect()
+        crate::link::testing::spawned(&calls.borrow())
     }
 
     /// A chat for the account `work` that Claude Code refused the message "hi" in, for want of a sign-in.

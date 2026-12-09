@@ -219,6 +219,16 @@ fn asked(calls: &Rc<RefCell<Vec<(String, Value)>>>, method: &str) -> Vec<Value> 
     calls.borrow().iter().filter(|(called, _)| called == method).map(|(_, params)| params.clone()).collect()
 }
 
+/// The starts of Claude Code the chat asked the Claude Code plugin for, as the spawns they come to.
+fn spawns(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<Value> {
+    crate::link::testing::spawned(&calls.borrow())
+}
+
+/// Where in `order` (the calls, in order) the chat's Claude Code is started.
+fn start_at(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> usize {
+    calls.borrow().iter().position(|(method, params)| method == "callProvider" && params["method"] == "start").expect("started")
+}
+
 #[test]
 fn past_sessions_opens_wings_own_sheet_and_a_session_picked_there_goes_on_in_this_chat() {
     use super::open_past;
@@ -523,14 +533,17 @@ fn wings_with_tab(saved: Value) -> Rc<RefCell<Vec<(String, Value)>>> {
     let kept = calls.clone();
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
         Ok(if method == "tabState" { saved.clone() } else { Value::Null })
     });
     calls
 }
 
-/// What the start of the tab sent Claude Code with it: the `input` of each `spawn`.
+/// What the start of the tab sent Claude Code with it: the `input` of each start.
 fn started_with(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<String> {
-    asked(calls, "spawn").iter().map(|params| params["input"].as_str().unwrap_or_default().to_owned()).collect()
+    spawns(calls).iter().map(|params| params["input"].as_str().unwrap_or_default().to_owned()).collect()
 }
 
 fn user_lines(input: &str) -> Vec<Value> {
@@ -543,6 +556,9 @@ fn wings_showing_another_project(saved: Value) -> Rc<RefCell<Vec<(String, Value)
     let kept = calls.clone();
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
         Ok(match method {
             "tabState" => saved.clone(),
             "project" => json!({ "path": "/work/shown" }),
@@ -558,7 +574,7 @@ fn a_restored_tab_without_a_saved_folder_starts_where_its_session_ran_not_in_the
     let saved = json!({ "sessionId": "s1", "dirs": [] });
     let calls = wings_showing_another_project(saved.clone());
     wings_plugin::task::block_on(super::open_with(json!({}), saved));
-    assert_eq!(asked(&calls, "spawn")[0]["cwd"], "/work/ran");
+    assert_eq!(spawns(&calls)[0]["cwd"], "/work/ran");
     assert_eq!(with(|c| c.cwd.clone()), "/work/ran");
 }
 
@@ -567,10 +583,10 @@ fn a_saved_folder_wins_over_the_transcript_and_a_new_chat_without_one_starts_in_
     let saved = json!({ "sessionId": "s1", "cwd": "/work/saved" });
     let calls = wings_showing_another_project(saved.clone());
     wings_plugin::task::block_on(super::open_with(json!({}), saved));
-    assert_eq!(asked(&calls, "spawn")[0]["cwd"], "/work/saved");
+    assert_eq!(spawns(&calls)[0]["cwd"], "/work/saved");
     let calls = wings_showing_another_project(json!({}));
     wings_plugin::task::block_on(super::open_with(json!({}), json!({})));
-    assert_eq!(asked(&calls, "spawn")[0]["cwd"], "/work/shown");
+    assert_eq!(spawns(&calls)[0]["cwd"], "/work/shown");
 }
 
 #[test]
@@ -621,7 +637,7 @@ fn a_new_chat_opened_with_a_prompt_sends_it_once_as_the_first_message_and_shows_
     assert_eq!(sent.len(), 1, "{}", inputs[0]);
     assert_eq!(sent[0]["message"]["content"], json!("Run the tests"));
     assert!(sent[0].get("isSynthetic").is_none(), "a prompt another plugin passes is not marked");
-    // The fake Claude Code ends at once, so the turn isn't running any more; the message stays shown as yours.
+    // The message stays shown as yours.
     assert!(with(|c| c.session.items.contains(&crate::session::Item::User("Run the tests".into())) && c.session.prompts.len() == 1 && c.prompted && c.first_prompt.is_none()));
     // The tab keeps that it was sent, so a restart goes on without it.
     let saved = asked(&calls, "setTabState");
@@ -634,6 +650,9 @@ fn a_chat_schedules_opened_with_a_prompt_asks_its_account_before_it_starts_and_w
     let kept = calls.clone();
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
         Ok(match method {
             "claudeAccountChoices" => json!([{ "name": null, "signedIn": true, "current": true }]),
             _ => Value::Null,
@@ -642,7 +661,7 @@ fn a_chat_schedules_opened_with_a_prompt_asks_its_account_before_it_starts_and_w
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "prompt": "Run the tests" }), json!({})));
     let order: Vec<String> = calls.borrow().iter().map(|(method, _)| method.clone()).collect();
     let asked_at = order.iter().position(|method| method == "claudeAccountChoices").expect("asked");
-    let spawned_at = order.iter().position(|method| method == "spawn").expect("spawned");
+    let spawned_at = start_at(&calls);
     // Its model and effort go with the start, as no click comes to let a write through after it.
     assert!(asked_at < spawned_at, "{order:?}");
     assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
@@ -667,12 +686,12 @@ fn a_session_brought_to_the_picked_account_asks_wings_to_copy_its_transcript_and
     let account = |args: Value| {
         let calls = wings_with_tab(json!({}));
         wings_plugin::task::block_on(super::open_with(args, json!({})));
-        asked(&calls, "spawn")[0]["account"].clone()
+        spawns(&calls)[0]["account"].clone()
     };
     let picked = json!({ "name": "personal" });
-    assert_eq!(account(json!({ "cwd": "/work/shop", "resume": id, "fork": true, "account": picked, "bring": true })), json!({ "session": id, "pick": { "name": "personal" }, "bring": true }));
+    assert_eq!(account(json!({ "cwd": "/work/shop", "resume": id, "fork": true, "account": picked, "bring": true })), json!({ "session": id, "name": "personal", "pick": true, "bring": true }));
     // A resume that only names the account still runs where the session's transcript is.
-    assert_eq!(account(json!({ "cwd": "/work/shop", "resume": id, "account": picked })), json!({ "session": id, "pick": { "name": "personal" } }));
+    assert_eq!(account(json!({ "cwd": "/work/shop", "resume": id, "account": picked })), json!({ "session": id, "name": "personal", "pick": true, "bring": false }));
 }
 
 #[test]
@@ -690,7 +709,7 @@ fn a_reloaded_tab_does_not_send_the_prompt_again() {
     let calls = wings_with_tab(json!({}));
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop", "prompt": "Run the tests" }), json!({ "sessionId": "s1" })));
     assert!(user_lines(&started_with(&calls)[0]).is_empty());
-    assert!(asked(&calls, "spawn")[0]["args"].as_array().unwrap().contains(&json!("--resume=s1")));
+    assert!(spawns(&calls)[0]["args"].as_array().unwrap().contains(&json!("--resume=s1")));
 }
 
 #[test]
@@ -926,6 +945,9 @@ fn a_new_chat_with_no_prompt_asks_its_account_before_it_starts_and_writes_nothin
     let kept = calls.clone();
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
         Ok(match method {
             "claudeAccountChoices" => json!([{ "name": null, "signedIn": true, "current": true }]),
             _ => Value::Null,
@@ -934,7 +956,7 @@ fn a_new_chat_with_no_prompt_asks_its_account_before_it_starts_and_writes_nothin
     wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop" }), json!({})));
     let order: Vec<String> = calls.borrow().iter().map(|(method, _)| method.clone()).collect();
     let asked_at = order.iter().position(|method| method == "claudeAccountChoices").expect("asked");
-    let spawned_at = order.iter().position(|method| method == "spawn").expect("spawned");
+    let spawned_at = start_at(&calls);
     assert!(asked_at < spawned_at, "{order:?}");
     assert!(asked(&calls, "processWrite").is_empty(), "{order:?}");
 }

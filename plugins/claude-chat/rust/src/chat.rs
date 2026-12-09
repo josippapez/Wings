@@ -682,32 +682,27 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
     let opening = opening + &choice + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // The Claude Code plugin runs it in its main, in Wings' terminal server, so the turn goes on while Wings or either
     // plugin restarts or updates, and this tab follows it again after.
-    if crate::link::provider_on().await {
-        let key = match crate::link::start(&program, &flags, &cwd, &opening, resume.as_deref(), account_params).await {
-            Ok(key) => key,
-            Err(error) => return with(|c| if c.run == run { c.state = State::Failed(error) }),
-        };
-        let Some(attached) = crate::link::attach(&key).await else {
-            return with(|c| if c.run == run { c.state = State::Failed("Claude Code stopped as it started".into()) });
-        };
-        let input = crate::link::Input::Provider(key.clone());
-        crate::reattach::started(run, input.clone());
-        let ended = crate::link::go(run, &key, attached.heard + attached.lines.len() as u64, false);
-        with(|c| if c.run == run { c.input = Some(input.clone()) });
-        save_tab();
-        attached.lines.iter().for_each(|line| hear(run, line));
-        return follow(run, input, ended).await;
+    if !crate::link::provider_on().await {
+        return with(|c| if c.run == run { c.state = State::Failed(NO_PROVIDER.into()) });
     }
-    // Without the Claude Code plugin the tab runs it itself, in Wings' terminal server, and takes it over after a restart.
-    let mut args: Vec<&str> = BASE_ARGS.to_vec();
-    args.extend(flags.iter().map(String::as_str));
-    let process = host::spawn_surviving(&account, &program, &args, &cwd, &opening, move |line| hear(run, line));
-    crate::reattach::started(run, process.input().into());
-    follow(run, process.input().into(), process).await;
+    let key = match crate::link::start(&program, &flags, &cwd, &opening, resume.as_deref(), account_params).await {
+        Ok(key) => key,
+        Err(error) => return with(|c| if c.run == run { c.state = State::Failed(error) }),
+    };
+    let Some(attached) = crate::link::attach(&key).await else {
+        return with(|c| if c.run == run { c.state = State::Failed("Claude Code stopped as it started".into()) });
+    };
+    let input = crate::link::Input::Provider(key.clone());
+    crate::reattach::started(run, input.clone());
+    let ended = crate::link::go(run, &key, attached.heard + attached.lines.len() as u64, false);
+    with(|c| if c.run == run { c.input = Some(input.clone()) });
+    save_tab();
+    attached.lines.iter().for_each(|line| hear(run, line));
+    follow(run, input, ended).await;
 }
 
-/// What the chat starts Claude Code with when it runs it itself: what the Claude Code plugin starts it with too.
-const BASE_ARGS: [&str; 9] = ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages", "--include-hook-events", "--permission-prompt-tool=stdio", "--replay-user-messages", "--prompt-suggestions=true"];
+/// Said in place of a chat when the Claude Code plugin, which runs Claude Code for it, is turned off or not installed.
+pub const NO_PROVIDER: &str = "The Claude Code plugin runs Claude Code for the chat. Turn it on in Settings, Plugins.";
 
 /// `account`, as the Claude Code plugin's `start` takes it.
 fn account_params(c: &Chat, session: Option<&str>) -> Value {
