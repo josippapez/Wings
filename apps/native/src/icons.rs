@@ -207,6 +207,7 @@ pub fn plugin_glyph(name: &str, own: Option<&str>, size: f32, color: u32) -> Any
         "terminal" => Some(Icon::SquareTerminal),
         "todo" => Some(Icon::ListTodo),
         "puzzle" => Some(Icon::Puzzle),
+        "sparkles" => Some(Icon::Sparkles),
         _ => None,
     };
     let (glyph, _drew) = match (named, own) {

@@ -8,6 +8,7 @@ What changed in each Wings release, newest first.
 - **Long chats keep up**: following a chat with thousands of messages takes a fraction of the time it did per update.
 - **A provider's frames stop with the chat**: a chat that stops following a session while Wings catches up no longer gets that session's frames.
 - **Antigravity chats**: an action only Claude Code has, like a style or fast mode, is skipped quietly instead of showing an error.
+- **Antigravity installs**: installing it failed with "session provider icon \"sparkles\" must be one of …". **Antigravity 0.1.1** needs this Wings.
 - **Chat 0.97.2** and **Claude Code 0.1.1** come with it.
 
 ## 0.2.202 · 2026-12-09

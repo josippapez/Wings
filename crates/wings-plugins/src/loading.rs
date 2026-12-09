@@ -122,6 +122,11 @@ pub fn load(dir: &Path) -> Result<Plugin, String> {
             return Err(format!("needs Wings {min} or newer, this is {}", wings_version()));
         }
     }
+    checked(dir, manifest)
+}
+
+/// What an install checks of a manifest past its id, API and Wings version.
+fn checked(dir: &Path, manifest: Manifest) -> Result<Plugin, String> {
     if !dir.join(manifest.main.trim_start_matches('/')).is_file() {
         // A TypeScript plugin's repo holds its source, and its built files come in its release.
         return Err(if dir.join("src").is_dir() {
@@ -884,5 +889,26 @@ mod tests {
         assert_eq!(plain.settings, None);
         assert!(serde_json::to_value(&plain).unwrap().get("settings").is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod repo_plugins_tests {
+    /// Every plugin in the repo's `plugins/` passes the checks an install runs: a manifest this app refuses can't be
+    /// installed from the store either.
+    #[test]
+    fn every_plugin_in_the_repo_loads() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            if entry.path().join("wings-plugin.json").is_file() {
+                // Past the Wings version, which the crate's own 0.1.0 would refuse.
+                let text = std::fs::read_to_string(entry.path().join("wings-plugin.json")).unwrap();
+                let manifest: super::Manifest = serde_json::from_str(&text).unwrap();
+                super::checked(&entry.path(), manifest).unwrap_or_else(|why| panic!("{}: {why}", entry.path().display()));
+                checked += 1;
+            }
+        }
+        assert!(checked > 5, "found {checked} plugins in {}", root.display());
     }
 }
