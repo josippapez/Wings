@@ -456,6 +456,25 @@ fn a_session_no_page_follows_once_its_page_closes_is_released_to_its_provider() 
     assert_eq!((kind.as_str(), &call["provider"], &call["method"], &call["params"]), ("providerCall", &json!("claude"), &json!("release"), &json!({ "session": "s1" })));
 }
 
+/// A chat that starts over in place stops following its session while its tab stays open: the provider is told to let go
+/// of it as the last page that followed it stops, not before.
+#[test]
+fn a_session_the_last_page_unfollows_is_released_to_its_provider() {
+    let world = World::new();
+    let agent = world.start("agent", true, false, false);
+    let chat = world.chat();
+    let (first, second) = (Page::open(&chat.host), Page::open(&chat.host));
+    let params = json!({ "provider": "agent/claude", "session": "s1" });
+    assert_eq!(first.follow("s1"), Ok(json!(null)));
+    assert_eq!(second.follow("s1"), Ok(json!(null)));
+    assert_eq!(first.call("unfollowSession", params.clone()), Ok(json!(null)));
+    assert!(agent.hears_nothing(), "the other page still follows it");
+    assert_eq!(second.call("unfollowSession", params), Ok(json!(null)));
+    let (kind, call) = agent.next();
+    assert_eq!((kind.as_str(), &call["provider"], &call["method"], &call["params"]), ("providerCall", &json!("claude"), &json!("release"), &json!({ "session": "s1" })));
+    assert!(agent.hears_nothing(), "released once");
+}
+
 /// A page that closes stops following: nothing waits for it, so a stream past what may wait for a page still goes.
 #[test]
 fn a_page_that_closes_stops_following() {

@@ -64,6 +64,17 @@ struct Held {
     gone: bool,
 }
 
+impl super::Shared {
+    /// Tells the providers of `sessions` no page follows any more to let go of them.
+    pub(super) fn release_sessions(&self, sessions: Vec<(String, String)>) {
+        let Some(access) = &self.access else { return };
+        for (provider, session) in sessions {
+            let (reply, _answer) = crate::page::runtime::Reply::channel();
+            access.env.call_provider(&provider, "release", serde_json::json!({ "session": session }), reply);
+        }
+    }
+}
+
 /// `followSession` and `unfollowSession`, from a frame of the plugin.
 pub(super) fn call(link: &FrameLink, method: &str, params: &Value) -> Result<String, String> {
     let shared = &link.shared;
@@ -75,7 +86,9 @@ pub(super) fn call(link: &FrameLink, method: &str, params: &Value) -> Result<Str
         return Err("Only a page follows a session; main hears every frame already".into());
     }
     if method == "unfollowSession" {
-        shared.follows.unfollow(link.id, &provider, &session);
+        if shared.follows.unfollow(link.id, &provider, &session) {
+            shared.release_sessions(vec![(provider, session)]);
+        }
         return Ok("null".into());
     }
     let inbox = || shared.frames.lock().unwrap().iter().find(|frame| frame.id == link.id).map(|frame| frame.inbox.clone());
@@ -113,12 +126,14 @@ impl Follows {
     }
 
     /// The page `frame` stops following `session` of `provider`: what of it waits is dropped, and once it follows
-    /// nothing its thread ends.
-    fn unfollow(&self, frame: u64, provider: &str, session: &str) {
+    /// nothing its thread ends. True when it followed the session and no other page does now, as `forget` says of the
+    /// sessions of a page that closes: the provider is told of it (`release`).
+    fn unfollow(&self, frame: u64, provider: &str, session: &str) -> bool {
         let mut pages = self.0.lock().unwrap();
-        let Some(follower) = pages.get(&frame).cloned() else { return };
+        let Some(follower) = pages.get(&frame).cloned() else { return false };
         let mut held = follower.held.lock().unwrap();
-        held.sessions.remove(&(provider.to_owned(), session.to_owned()));
+        let key = (provider.to_owned(), session.to_owned());
+        let followed = held.sessions.remove(&key);
         let (mut count, mut bytes) = (held.count, held.bytes);
         held.frames.retain(|waiting| {
             let keep = waiting.provider != provider || waiting.session != session;
@@ -133,6 +148,7 @@ impl Follows {
             pages.remove(&frame);
             end(held, &follower);
         }
+        followed && !pages.iter().any(|(other, page)| *other != frame && page.held.lock().unwrap().sessions.contains(&key))
     }
 
     /// How many pages follow a session now.
