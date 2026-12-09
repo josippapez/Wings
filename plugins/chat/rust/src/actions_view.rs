@@ -3,14 +3,13 @@
 
 use wings_plugin::{
     format::truncate,
-    host,
     ui::{self, Node, dialog as panel, muted, row, text_input},
 };
 
 use crate::{
     actions::{self, agent_message},
     chat::{self, Chat, State},
-    session::{Provider, Task, Tool, lines},
+    session::{Outgoing, Task, Tool},
 };
 
 const WIDTH: u32 = 520;
@@ -97,12 +96,6 @@ pub fn send_message() {
         let (task, said) = c.message_to.clone()?;
         let text = agent_message(&c.session, &task, &said)?;
         c.message_to = None;
-        let stamp = host::now() as u64;
-        if c.session.working {
-            return lines(c.session.provider().queue(&text, Vec::new(), stamp, n, false));
-        }
-        let line = lines(c.session.provider().send(&text, &[], stamp, n, false));
-        c.doing = (c.session.activity(), stamp);
-        line
+        chat::say(c, Outgoing::text(text), n)
     });
 }

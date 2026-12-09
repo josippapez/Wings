@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use crate::session::{Item, Session, Tool};
+use crate::session::{Item, Outgoing, Provider, Session, Tool, WriteId, encode_all};
 
 /// Claude Code's `task_type` for a subagent.
 const AGENT: &str = "local_agent";
@@ -268,7 +268,7 @@ pub fn relay_write(session: &mut Session, message: &Value, write: bool, stamp: u
     let name = message["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("a subagent");
     let images = images_of(message)?;
     let text = crate::actions::relayed_message(name, agent, said, images.len());
-    Some(if session.working { session.queue(&text, images, stamp, n) } else { session.send(&text, &images, stamp, n) })
+    Some(encode_all(session.provider().say(Outgoing { text, images, relayed: false }, WriteId { stamp, n })))
 }
 
 /// What SendMessage told the subagent, from a transcript entry of it. Claude Code 2.1.329 writes one that wakes a finished

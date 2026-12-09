@@ -1155,12 +1155,13 @@ pub(crate) use ask::ask_head;
 pub(crate) use ask::shown;
 use ask::{ask_detail, caution, reason};
 use claude_in::said_or_finished;
+#[cfg(any(feature = "chat", test))]
 pub(crate) use tool::doing;
 pub use tool::{Writing, is_subagent_tool, summary};
 use tool::{detail, input_of};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use frames::Place;
-pub(crate) use claude_out::{answer, ask, cancel, encode, shell, ui};
+pub(crate) use claude_out::{answer, ask, cancel, encode, encode_all, shell, ui};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use claude_out::lines;
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};
@@ -1169,8 +1170,7 @@ use claude_out::uuid;
 pub(crate) use claude_in::progress_of;
 use event::{Event, LiveTask, Permission, Revert, Window};
 pub(crate) use heard::Heard;
-#[cfg(any(feature = "chat", test))]
-pub(crate) use provider::Provider;
+pub(crate) use provider::{Outgoing, Provider, WriteId};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use rows::{Row, Walk};
 

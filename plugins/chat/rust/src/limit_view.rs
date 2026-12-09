@@ -9,7 +9,7 @@ use wings_plugin::{
 use crate::{
     chat::{self, Chat},
     limit_wait::{self, Phase},
-    session::{Provider, lines},
+    session::{Outgoing, Provider, WriteId, lines},
 };
 
 /// The card, while a limit is hit and Claude isn't working on something else.
@@ -179,7 +179,7 @@ fn say(said: &'static str) {
         let input = c.input.clone()?;
         c.requests += 1;
         c.auto_sent = host::now();
-        let line = lines(c.session.provider().send(said, &[], host::now() as u64, c.requests, false))?;
+        let line = lines(c.session.provider().send(Outgoing::text(said), WriteId { stamp: host::now() as u64, n: c.requests }))?;
         c.doing = (c.session.activity(), host::now() as u64);
         Some((input, line))
     });

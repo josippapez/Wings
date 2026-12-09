@@ -27,7 +27,7 @@ use crate::{
     mentions::{self, Files},
     plugins, prefs,
     composer::{self, Escape},
-    session::{self, SlashCommand, Draft, Heard, Item, Provider, Restore, Row, Session, lines},
+    session::{self, SlashCommand, Draft, Heard, Item, Outgoing, Provider, Restore, Row, Session, WriteId, lines},
     usage::Panel,
 };
 
@@ -898,16 +898,16 @@ fn act_on_claude(action: Action) {
             });
             save_tab();
         }
-        Action::Interrupt => write(|c, n| lines(c.session.provider().interrupt(n))),
+        Action::Interrupt => write_commands(|c, n| c.session.provider().interrupt(n)),
         Action::SetModel(model) => {
-            write(|c, n| lines(c.session.provider().pick_model(model, n)));
+            write_commands(|c, n| c.session.provider().pick_model(model, n));
             keep_choice("model", model);
         }
         Action::SetEffort(effort) => {
-            write(|c, n| lines(c.session.provider().pick_effort(effort, n)));
+            write_commands(|c, n| c.session.provider().pick_effort(effort, n));
             keep_choice("effort", effort);
         }
-        Action::SetMode(mode) => write(|c, n| lines(c.session.provider().set_mode(mode, n))),
+        Action::SetMode(mode) => write_commands(|c, n| c.session.provider().set_mode(mode, n)),
     }
 }
 
@@ -937,7 +937,7 @@ fn opening_choice(c: &mut Chat, accounts: Vec<host::AccountChoice>, choices: &pr
 fn first_message(c: &mut Chat, text: &str) -> String {
     c.requests += 1;
     let relayed = std::mem::take(&mut c.first_relayed);
-    let line = lines(c.session.provider().send(text, &[], host::now() as u64, c.requests, relayed)).unwrap_or_default();
+    let line = lines(c.session.provider().send(Outgoing { text: text.to_owned(), relayed, ..Outgoing::default() }, WriteId { stamp: host::now() as u64, n: c.requests })).unwrap_or_default();
     c.doing = (c.session.activity(), host::now() as u64);
     line
 }
@@ -1462,6 +1462,23 @@ pub fn name(c: &Chat) -> Option<String> {
 
 /// Writes what `make` makes of the chat and the next request number, while Claude Code runs. A session of a provider that
 /// answers the contract's calls itself takes none of Claude Code's lines, so it gets nothing, and no error either.
+/// `write` for what a provider answers: the commands to write, nothing when there are none.
+pub(crate) fn write_commands(make: impl FnOnce(&mut Chat, u32) -> Vec<session::Command>) {
+    write(|c, n| lines(make(c, n)));
+}
+
+/// The line that sends `message` as yours, or queues it while Claude works. A send starts the status line's time over: it
+/// counts from here, not from the end of the turn before.
+pub(crate) fn say(c: &mut Chat, message: Outgoing, n: u32) -> Option<String> {
+    let id = WriteId { stamp: host::now() as u64, n };
+    let sends = !c.session.working;
+    let line = lines(c.session.provider().say(message, id));
+    if sends {
+        c.doing = (c.session.activity(), id.stamp);
+    }
+    line
+}
+
 pub(crate) fn write(make: impl FnOnce(&mut Chat, u32) -> Option<String>) {
     let written = with(|c| {
         let input = c.input.clone().filter(|input| input.session().is_none())?;
@@ -1655,13 +1672,7 @@ fn send_to_claude() {
         let text = crate::review::message(&text, &std::mem::take(&mut c.review));
         // A line range goes in the form Claude Code reads, and a mentioned terminal gets its note.
         let text = crate::terminals::attach(&mentions::normalize(&text));
-        if c.session.working {
-            return lines(c.session.provider().queue(&text, images, host::now() as u64, n, relayed));
-        }
-        let line = lines(c.session.provider().send(&text, &images, host::now() as u64, n, relayed));
-        // The status line's time counts from here, not from the end of the turn before.
-        c.doing = (c.session.activity(), host::now() as u64);
-        line
+        say(c, Outgoing { text, images, relayed }, n)
     });
     images::flush();
     report_agent();
@@ -1782,12 +1793,12 @@ fn review_comment(data: &Value) {
 
 /// Takes a queued message back.
 pub fn unqueue(uuid: &str) {
-    write(|c, n| lines(c.session.provider().unqueue(uuid, n)));
+    write_commands(|c, n| c.session.provider().unqueue(uuid, n));
 }
 
 /// Has Claude read a queued message at its next step instead of after the turn.
 pub fn send_now(uuid: &str) {
-    write(|c, n| lines(c.session.provider().send_now(uuid, host::now() as u64, n)));
+    write_commands(|c, n| c.session.provider().send_now(uuid, host::now() as u64, n));
 }
 
 /// Changes what you have picked or typed on the card for `request`.
@@ -2451,14 +2462,7 @@ pub fn close_task() {
 
 /// Sends `text` as your message, or queues it while Claude works, as a click on a button does what typing it would.
 pub fn send_text(text: &str) {
-    write(|c, n| {
-        if c.session.working {
-            return lines(c.session.provider().queue(text, Vec::new(), host::now() as u64, n, false));
-        }
-        let line = lines(c.session.provider().send(text, &[], host::now() as u64, n, false));
-        c.doing = (c.session.activity(), host::now() as u64);
-        line
-    });
+    write(|c, n| say(c, Outgoing::text(text), n));
 }
 
 /// Asks Claude to stop the scheduled task `id` (`scheduled.rs`).

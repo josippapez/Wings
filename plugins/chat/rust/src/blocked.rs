@@ -20,7 +20,7 @@ use crate::{
 };
 use crate::session::{Detail, Session, Tool};
 #[cfg(feature = "chat")]
-use crate::session::{Provider, lines};
+use crate::session::{Outgoing, Provider, WriteId, lines};
 
 /// One action auto mode blocked in this chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -223,7 +223,7 @@ fn allow(at: usize) {
 fn settle(at: usize, said: fn(&mut Session, usize, u64) -> Option<String>) {
     chat::write(|c, n| {
         let approval = said(&mut c.session, at, host::now() as u64)?;
-        let line = lines(c.session.provider().send(&approval, &[], host::now() as u64, n, false));
+        let line = lines(c.session.provider().send(Outgoing::text(approval), WriteId { stamp: host::now() as u64, n }));
         c.doing = (c.session.activity(), host::now() as u64);
         line
     });

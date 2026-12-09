@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     builtin::{Found, Local},
-    session::{Request, Session, SlashCommand, ask},
+    session::{Outgoing, Provider, Request, Session, SlashCommand, WriteId, ask, encode_all},
 };
 
 pub const STATUS: &str = "status-dialog";
@@ -149,22 +149,15 @@ impl Session {
                 line
             }
             // Claude Code 2.1.332 answers a bare /plan in -p with "/plan isn't available in this environment."
-            Local::Plan if rest.is_empty() => self.set_mode("plan", n),
+            Local::Plan if rest.is_empty() => encode_all(self.provider().set_mode("plan", n)),
             Local::Plan => {
-                let mode = self.set_mode("plan", n);
-                match self.working {
-                    true => mode + &self.queue(rest, Vec::new(), stamp, n),
-                    false => mode + &self.send(rest, &[], stamp, n),
-                }
+                let mode = encode_all(self.provider().set_mode("plan", n));
+                mode + &encode_all(self.provider().say(Outgoing::text(rest), WriteId { stamp, n }))
             }
             // `claude -p` has no /subtask: Claude is asked for the same thing with its Agent tool, a fork that inherits this
             // conversation and runs in the background, which the background tasks list then shows.
             Local::Subtask if !rest.is_empty() => {
-                let ask = subtask_ask(rest);
-                match self.working {
-                    true => self.queue(&ask, Vec::new(), stamp, n),
-                    false => self.send(&ask, &[], stamp, n),
-                }
+                encode_all(self.provider().say(Outgoing::text(subtask_ask(rest)), WriteId { stamp, n }))
             }
             _ => return None,
         })

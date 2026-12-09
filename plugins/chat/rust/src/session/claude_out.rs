@@ -6,14 +6,16 @@ use wings_plugin::session_provider::Effect;
 use super::*;
 
 impl Session {
-    /// The line that sends `text` and the pictures `images` (media type and base64) as your message, and the message
-    /// shown at once. It goes under a uuid made from `stamp` and `n`, as a queued one does, which a rewind names.
+    /// The lines the provider's calls write (`Provider`), as the tests read them: one string. The commands a send writes put
+    /// your message in at once and go under a uuid made from `stamp` and `n`, as a queued one does, which a rewind names.
+    #[cfg(test)]
     pub fn send(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32) -> String {
         self.send_as(text, images, stamp, n, false)
     }
 
     /// `send`, for text that isn't what you typed: another agent's message or a prompt a tool opened the chat with. Claude
     /// Code is told so (`relayed`), so it doesn't take it for your own words.
+    #[cfg(test)]
     pub fn send_as(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> String {
         encode_all(self.send_commands(text, images, stamp, n, relayed))
     }
@@ -43,11 +45,13 @@ impl Session {
     /// Claude ran command after command. `stamp` (the time in milliseconds) and `n` (this write's number) make its uuid:
     /// the plugin has no randomness, and the uuid must differ from the ones of this session's earlier starts, which share
     /// its transcript.
+    #[cfg(test)]
     pub fn queue(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32) -> String {
         self.queue_as(text, images, stamp, n, false)
     }
 
     /// `queue`, for text that isn't what you typed (`send_as`).
+    #[cfg(test)]
     pub fn queue_as(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> String {
         encode_all(self.queue_commands(text, images, stamp, n, relayed))
     }
@@ -65,6 +69,7 @@ impl Session {
     }
 
     /// The line that takes the queued message `uuid` back, which is then gone from the queue. None when it isn't there.
+    #[cfg(test)]
     pub fn unqueue(&mut self, uuid: &str, n: u32) -> Option<String> {
         lines(self.unqueue_commands(uuid, n))
     }
@@ -81,6 +86,7 @@ impl Session {
     /// The lines that take the queued message `uuid` back and send it again as one that can't wait: Claude Code moves the
     /// command running to the background and reads it at once, as when you type in its terminal. It keeps its place in the
     /// queue, under a new uuid, since Claude Code may keep the cancelled one in mind.
+    #[cfg(test)]
     pub fn send_now(&mut self, uuid: &str, stamp: u64, n: u32) -> Option<String> {
         lines(self.send_now_commands(uuid, stamp, n))
     }
@@ -113,6 +119,7 @@ impl Session {
     }
 
     /// The line that switches the session to `model`, which is then shown.
+    #[cfg(test)]
     pub fn set_model(&mut self, model: &str, n: u32) -> String {
         encode_all(self.set_model_commands(model, n))
     }
@@ -123,6 +130,7 @@ impl Session {
     }
 
     /// The line that sets how hard Claude thinks from the next message on.
+    #[cfg(test)]
     pub fn set_effort(&mut self, effort: &str, n: u32) -> String {
         encode_all(self.set_effort_commands(effort, n))
     }
@@ -133,6 +141,7 @@ impl Session {
     }
 
     /// The line that switches the permission mode.
+    #[cfg(test)]
     pub fn set_mode(&mut self, mode: &str, n: u32) -> String {
         encode_all(self.set_mode_commands(mode, n))
     }
@@ -145,6 +154,7 @@ impl Session {
     /// The lines that switch to the model `model`, from the menu's Model group, then ask Claude Code which effort it will
     /// use on it. An effort picked in the chat stays where the model takes it; otherwise Claude Code's own for that model
     /// applies, as in a terminal. None when it is the one in use, or none is listed.
+    #[cfg(test)]
     pub fn pick_model(&mut self, model: &str, n: u32) -> Option<String> {
         lines(self.pick_model_commands(model, n))
     }
@@ -160,6 +170,7 @@ impl Session {
 
     /// The lines that start a new chat on the model and effort you last picked under its account, then ask Claude Code
     /// which effort it will use. None when nothing was picked.
+    #[cfg(test)]
     pub fn restore_choice(&mut self, model: Option<&str>, effort: Option<&str>, n: u32) -> Option<String> {
         lines(self.restore_choice_commands(model, effort, n))
     }
@@ -176,6 +187,7 @@ impl Session {
 
     /// The line that sets the effort `effort`, from the menu's Effort group, for a model that takes it. None when it is
     /// the one shown, or the model doesn't list it.
+    #[cfg(test)]
     pub fn pick_effort(&mut self, effort: &str, n: u32) -> Option<String> {
         lines(self.pick_effort_commands(effort, n))
     }
@@ -191,6 +203,7 @@ impl Session {
     /// The line that asks Claude to stop the turn it is on, the `n`th time you have. Messages queued behind it stay
     /// queued, as Claude Code leaves them on a plain `interrupt` (they are listed under its `still_queued`): it reads them
     /// as the next turn once this one has stopped. `cancel_queued` would drop them, which is not what Stop is for here.
+    #[cfg(test)]
     pub fn interrupt(&mut self, n: u32) -> String {
         encode_all(self.interrupt_commands(n))
     }
@@ -253,7 +266,7 @@ impl Session {
         self.pending(request)?;
         self.answered(request, None, Some(mode));
         let allow = self.allow(request, false)?;
-        Some(allow + &self.set_mode(mode, n))
+        Some(allow + &encode_all(self.set_mode_commands(mode, n)))
     }
 
     /// Opens the rewind dialog for your message `uuid`, and the dry run that asks which files restoring the code to before
@@ -317,7 +330,7 @@ pub(crate) fn lines(commands: Vec<Command>) -> Option<String> {
 }
 
 /// The lines that say `commands`, in one write.
-pub(super) fn encode_all(commands: impl IntoIterator<Item = Command>) -> String {
+pub(crate) fn encode_all(commands: impl IntoIterator<Item = Command>) -> String {
     commands.into_iter().map(|command| encode(&command)).collect()
 }
 

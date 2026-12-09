@@ -13,7 +13,7 @@ use wings_plugin::{
     git, host, task,
 };
 
-use crate::{chat, session::{Provider, lines}};
+use crate::{chat, session::Outgoing};
 
 /// How often the PR is read again while the panel shows.
 pub const EVERY_MS: u32 = 60_000;
@@ -453,15 +453,7 @@ pub fn failing_prompt(pr: &Pr, cwd: &str) -> String {
 
 /// Sends `text` to Claude as your message, queued while it works.
 pub fn ask_claude(text: String) {
-    chat::write(|c, n| {
-        let stamp = host::now() as u64;
-        if c.session.working {
-            return lines(c.session.provider().queue(&text, Vec::new(), stamp, n, false));
-        }
-        let line = lines(c.session.provider().send(&text, &[], stamp, n, false));
-        c.doing = (c.session.activity(), stamp);
-        line
-    });
+    chat::write(|c, n| chat::say(c, Outgoing::text(text), n));
 }
 
 pub fn create() {

@@ -7,14 +7,47 @@
 use super::command::Command;
 use super::*;
 
+/// A message the chat sends: its words, the pictures sent with it (media type and base64) and `relayed`, that it is another
+/// agent's text and not what you typed.
+#[derive(Clone, Debug, Default)]
+pub struct Outgoing {
+    pub text: String,
+    pub images: Vec<(String, String)>,
+    pub relayed: bool,
+}
+
+impl Outgoing {
+    /// A message of plain words, as you typed them.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..Self::default() }
+    }
+}
+
+/// What a write to the agent is known by: when it was made (`stamp`, the time in milliseconds) and the chat's count of
+/// writes (`n`). The plugin has no randomness, so a message's uuid is made from these, and must differ from the ones of this
+/// session's earlier starts, which share its transcript.
+#[derive(Clone, Copy, Debug)]
+pub struct WriteId {
+    pub stamp: u64,
+    pub n: u32,
+}
+
 /// The page's calls on the agent behind a session. An empty answer is nothing to write: a message not queued, a model
 /// already in use.
 pub trait Provider {
-    /// Sends `text` and the pictures `images` (media type and base64) as your message, shown at once. `relayed`: it is
-    /// another agent's text, not what you typed.
-    fn send(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> Vec<Command>;
-    /// Queues a message while the agent works.
-    fn queue(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> Vec<Command>;
+    /// Whether the agent works on a turn, so a message sent now waits for its end.
+    fn working(&self) -> bool;
+    /// Sends `message` as yours, shown at once.
+    fn send(&mut self, message: Outgoing, id: WriteId) -> Vec<Command>;
+    /// Queues a message while the agent works: it goes in at the agent's next step, as one typed in a terminal does.
+    fn queue(&mut self, message: Outgoing, id: WriteId) -> Vec<Command>;
+    /// Sends `message` at once when the agent is idle, else queues it, as a click on a button does what typing it would.
+    fn say(&mut self, message: Outgoing, id: WriteId) -> Vec<Command> {
+        match self.working() {
+            true => self.queue(message, id),
+            false => self.send(message, id),
+        }
+    }
     /// Takes the queued message `uuid` back.
     fn unqueue(&mut self, uuid: &str, n: u32) -> Vec<Command>;
     /// Has the agent read the queued message `uuid` at once.
@@ -35,12 +68,16 @@ pub trait Provider {
 pub struct ClaudeCode<'a>(pub &'a mut Session);
 
 impl Provider for ClaudeCode<'_> {
-    fn send(&mut self, text: &str, images: &[(String, String)], stamp: u64, n: u32, relayed: bool) -> Vec<Command> {
-        self.0.send_commands(text, images, stamp, n, relayed)
+    fn working(&self) -> bool {
+        self.0.working
     }
 
-    fn queue(&mut self, text: &str, images: Vec<(String, String)>, stamp: u64, n: u32, relayed: bool) -> Vec<Command> {
-        self.0.queue_commands(text, images, stamp, n, relayed)
+    fn send(&mut self, message: Outgoing, id: WriteId) -> Vec<Command> {
+        self.0.send_commands(&message.text, &message.images, id.stamp, id.n, message.relayed)
+    }
+
+    fn queue(&mut self, message: Outgoing, id: WriteId) -> Vec<Command> {
+        self.0.queue_commands(&message.text, message.images, id.stamp, id.n, message.relayed)
     }
 
     fn unqueue(&mut self, uuid: &str, n: u32) -> Vec<Command> {
@@ -88,7 +125,7 @@ mod tests {
     #[test]
     fn the_providers_calls_answer_the_commands_the_session_writes() {
         let mut session = Session::default();
-        let sent = session.provider().send("hello", &[], 7, 1, false);
+        let sent = session.provider().send(Outgoing::text("hello"), WriteId { stamp: 7, n: 1 });
         assert!(matches!(&sent[..], [Command::Send { text, delivery: Delivery::Turn, .. }, Command::Ask(Ask::Usage), Command::Ask(Ask::Context)] if text == "hello"));
         let mut other = Session::default();
         assert_eq!(super::super::claude_out::encode_all(sent), other.send("hello", &[], 7, 1));
@@ -96,5 +133,17 @@ mod tests {
         assert!(session.provider().pick_model("not-listed", 3).is_empty());
         assert!(matches!(&session.provider().interrupt(4)[..], [Command::Interrupt { n: 4 }]));
         assert!(session.stopping, "and the session shows it stops");
+    }
+
+    /// `say` sends while the agent is idle and queues while it works.
+    #[test]
+    fn say_sends_when_idle_and_queues_while_the_agent_works() {
+        let mut session = Session::default();
+        let first = session.provider().say(Outgoing::text("one"), WriteId { stamp: 1, n: 1 });
+        assert!(matches!(&first[..], [Command::Send { delivery: Delivery::Turn, .. }, ..]));
+        assert!(session.working && session.queued.is_empty());
+        let second = session.provider().say(Outgoing::text("two"), WriteId { stamp: 2, n: 2 });
+        assert!(matches!(&second[..], [Command::Send { delivery: Delivery::Next, .. }]));
+        assert_eq!(session.queued.len(), 1);
     }
 }
