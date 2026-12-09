@@ -407,7 +407,7 @@ impl Workspace {
             .ok_or_else(|| format!("No pane {pane}. It was closed."))?;
         if let Some(project) = self.hidden_project_of_pane(id) {
             self.close_hidden_pane(&project, id, cx);
-        } else if self.shown.terminals.iter().any(|tab| tab.layout.panes().contains(&id)) || self.is_page_terminal(id) {
+        } else if self.shown.terminals.iter().any(|tab| tab.layout.panes().contains(&id)) {
             self.close_pane(id, window, cx);
         } else {
             return Err(format!("Pane {pane} isn't in a tab. Close it in Wings."));

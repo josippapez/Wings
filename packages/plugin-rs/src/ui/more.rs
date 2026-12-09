@@ -23,7 +23,7 @@ pub fn skeleton(width: impl Into<Value>, height: f64) -> Node {
     Node::new("Skeleton").prop("width", width.into()).prop("height", height)
 }
 
-/// A live terminal: the pane `pane` of the terminals the agent of this tab opened (`host::on_terminals`), `height` points
+/// A live terminal: the pane `pane` of the terminals lent to this tab (`host::on_terminals`), `height` points
 /// high (80 to 800). Needs `terminals` in `contributes.ui`.
 pub fn terminal(pane: &str, height: u32) -> Node {
     Node::new("Terminal").prop("pane", pane).prop("height", height)

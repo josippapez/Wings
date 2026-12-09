@@ -31,8 +31,4 @@ pub mod tree;
 mod view;
 
 #[cfg(feature = "ui")]
-mod terminal_card;
-#[cfg(feature = "ui")]
-pub use terminal_card::terminal_card;
-#[cfg(feature = "ui")]
 pub use view::{HEAD_HEIGHT, HeadChanged, HeadPlace, PageView, TABS, TERMINALS, tab_slot, terminal_slot};

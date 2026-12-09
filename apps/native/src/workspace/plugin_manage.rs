@@ -528,7 +528,7 @@ impl Workspace {
         let parked_tabs: Vec<usize> =
             self.all_plugin_tabs().filter(|(_, tab)| tab.plugin == id).map(|(_, tab)| tab.id).collect();
         for tab in parked_tabs {
-            self.release_page_terminals(tab, cx);
+            self.release_page_terminals(tab);
         }
         for parked in self.parked.values_mut() {
             let gone: Vec<usize> = parked
@@ -599,7 +599,7 @@ impl Workspace {
             if let Some(index) = self.shown.plugin_tabs.iter().position(|open| open.id == *tab) {
                 self.close_plugin_tab(index, window, cx);
             } else {
-                self.release_page_terminals(*tab, cx);
+                self.release_page_terminals(*tab);
             }
         }
         let no_sidebar = |key: &(String, String)| key.0 == id && !sidebars.contains_key(&key.1);

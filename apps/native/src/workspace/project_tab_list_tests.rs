@@ -266,7 +266,7 @@ fn a_terminal_picked_in_the_chat_view_docks_in_the_chat_until_it_is_given_back()
     assert!(answers(&data).contains(&json!(["show", "resolve", "{\"docked\":true}"])), "{:?}", answers(&data));
     assert_eq!(
         terminals_heard(&data),
-        json!([{ "paneId": pane.to_string(), "title": title, "running": false, "lent": true, "tab": terminal.to_string() }])
+        json!([{ "paneId": pane.to_string(), "title": title, "running": false, "lent": true, "tab": terminal.to_string(), "agent": false }])
     );
     until(&app, &mut window, "the chat never heard the terminal is docked", |_| heard(&data).unwrap()["list"][0]["docked"] == true);
     assert!(window.read(|w, _| w.shown_terminal_panes().contains(&pane)), "it is on screen in the chat");
@@ -477,4 +477,59 @@ fn a_chat_closes_another_tab_of_its_project_but_not_its_own() {
     });
     until(&app, &mut window, "the chat still heard of the closed tabs", |_| heard(&data).unwrap()["list"].as_array().unwrap().len() == 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The chat's agent opens a terminal (Wings' `open_pane`) with the chat in front in the Chat view.
+fn claude_opens(window: &mut TestAppWindow<Workspace>, chat: usize) -> usize {
+    window.update(|w, window, cx| {
+        let plan = wings_connect::panes::OpenPlan {
+            space_id: w.config.project.to_string_lossy().into_owned(),
+            cwd: None,
+            input: Some("make all".into()),
+            run: false,
+            next_to: Some(format!("tab-{chat}")),
+        };
+        w.claude_open_pane(plan, window, cx).unwrap().pane_id.parse::<usize>().unwrap()
+    })
+}
+
+/// A terminal Claude opened in the chat is a tab lent to it: the chat's close button (`closeProjectTab`) ends it, and the
+/// chat stays in front.
+#[test]
+fn closing_a_terminal_claude_opened_from_the_chat_ends_it() {
+    let data = Data::temp();
+    let (app, mut window, _, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    let pane = claude_opens(&mut window, chat);
+    let tab = window.read(|w, _| w.lent_panes_of(chat)).iter().find(|(_, lent)| *lent == pane).map(|(tab, _)| *tab).expect("lent to the chat");
+    until(&app, &mut window, "the chat never heard of Claude's terminal", |_| terminals_heard(&data)[0]["agent"] == true);
+    assert_eq!(close(&mut window, chat, tab), Ok("null".into()));
+    window.read(|w, _| {
+        assert!(!w.panes.contains_key(&pane) && w.shown.terminals.iter().all(|shown| shown.id != tab), "it ended");
+        assert!(w.shown.lent.is_empty());
+        assert_eq!((w.view(), w.shown.active), (View::Chat, Active::Plugin(chat)));
+    });
+    until(&app, &mut window, "the chat still heard of it", |_| terminals_heard(&data) == json!([]));
+}
+
+/// The Open on the call that opened a terminal (`focusPane`) leaves one lent to the chat in front to the chat, which shows
+/// it in its pane: the window stays in Chat. One that isn't lent comes to the front as before.
+#[test]
+fn focusing_a_terminal_lent_to_the_chat_in_front_leaves_it_to_the_chat() {
+    let data = Data::temp();
+    let (_app, mut window, terminal, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    let pane = claude_opens(&mut window, chat);
+    let tab = window.read(|w, _| w.lent_panes_of(chat))[0].0;
+    let focus = |window: &mut TestAppWindow<Workspace>, pane: usize| {
+        let (reply, answer) = Reply::channel();
+        let event = super::plugin_env::UiEvent::FocusPane { pane: pane.to_string(), reply };
+        window.update(|w, window, cx| w.apply_plugin_event(event, window, cx));
+        answer.wait(std::time::Duration::from_secs(5)).expect("an answer")
+    };
+    assert_eq!(focus(&mut window, pane), Ok(json!({ "docked": true, "tab": tab.to_string() }).to_string()));
+    assert_eq!(window.read(|w, _| (w.view(), w.shown.active)), (View::Chat, Active::Plugin(chat)));
+    let own = window.read(|w, _| w.shown.terminals.iter().find(|shown| shown.id == terminal).unwrap().focused);
+    assert_eq!(focus(&mut window, own), Ok("null".into()));
+    assert_eq!(window.read(|w, _| w.shown.active), Active::Terminal(terminal));
 }

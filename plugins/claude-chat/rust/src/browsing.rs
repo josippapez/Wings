@@ -195,7 +195,7 @@ fn profile_note(c: &Chat) -> String {
 }
 
 /// The card after the call `tool` that loaded a page. The newest one, while its tab is there, is a card with Show (Showing while
-/// the pane has it), or Go to tab while the tab is in a tab of its own or the page has no room for the pane; while Claude works
+/// the pane has it, full screen in a page with no room for the pane), or Go to tab while the tab is in a tab of its own; while Claude works
 /// in a tab of its own it says what it does there, with Watch. Any other is the line saying what it looked at. `latest` says the
 /// call is the newest of its kind.
 pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
@@ -225,7 +225,7 @@ pub fn block_of(tool: &Tool, latest: bool, c: &Chat) -> Node {
                 .child(muted(under).prop("size", "small").prop("truncate", true));
             let act = if working.is_some() {
                 go_to_tab_button(id, "Watch", "outline")
-            } else if tab.own || c.pane_narrow == Some(true) {
+            } else if tab.own {
                 go_to_tab_button(id, "Go to tab", "outline")
             } else if c.pane == Some(Pane::Tab(id)) {
                 button("Showing", "secondary", false, || {}).prop("disabled", true).prop("size", "sm").prop("label", "Showing").prop("title", "Claude's tab is in the pane beside the chat")

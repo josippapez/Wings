@@ -86,7 +86,6 @@ impl Workspace {
         let mut panes: Vec<_> = self
             .all_terminal_tabs()
             .flat_map(|(path, tab)| tab.layout.panes().into_iter().map(move |pane| (pane, path)))
-            .chain(self.page_terminal_projects())
             .filter(|(pane, _)| self.panes.contains_key(pane))
             .collect();
         panes.sort_unstable_by_key(|(pane, _)| *pane);

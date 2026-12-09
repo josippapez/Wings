@@ -66,7 +66,16 @@ pub fn hear(list: &[Value]) {
 
 /// Has Wings show the pane `id`: its project and tab come to the front and the keyboard goes to it.
 pub fn focus(id: &str) {
-    drop(host::focus_pane(&id));
+    let asked = host::focus_pane(&id);
+    // One lent to this chat Wings leaves to it, which shows it in the dock.
+    wings_plugin::task::spawn(async move {
+        if let Ok(reply) = asked.await
+            && reply["docked"] == true
+            && let Some(tab) = reply["tab"].as_str().and_then(|tab| tab.parse().ok())
+        {
+            crate::chat::with(|c| crate::dock::show(c, tab));
+        }
+    });
 }
 
 /// The pane a Wings tool call is about: the one `open_pane` opened (named in its result), or the `pane_id` that

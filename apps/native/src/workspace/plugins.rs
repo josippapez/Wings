@@ -254,7 +254,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // The terminals its agent opened go on running, as tabs of their own.
-        self.release_page_terminals(self.shown.plugin_tabs[index].id, cx);
+        self.release_page_terminals(self.shown.plugin_tabs[index].id);
         let tab = self.shown.plugin_tabs.remove(index);
         if Self::is_tasks_board(&tab.plugin, &tab.view) {
             self.shown.issues_open = false;

@@ -97,14 +97,6 @@ struct Opened {
     page: Option<usize>,
 }
 
-/// A terminal a plugin tab's agent opened, which shows in the tab's page instead of a split or a tab of its own: the tab,
-/// the project, and what it was opened to run.
-struct PageTerminal {
-    tab: usize,
-    project: PathBuf,
-    title: String,
-}
-
 /// How Wings' MCP tools name a plugin tab a call came from, as they name a pane by its id.
 pub(super) fn page_caller(tab: usize) -> String {
     format!("tab-{tab}")
@@ -156,8 +148,6 @@ pub(super) struct AgentTerminals {
     floated: HashSet<usize>,
     /// Each agent pane's panel, kept for as long as the app runs.
     panels: HashMap<usize, Float>,
-    /// The terminals plugin tabs' agents opened, by pane, which show in those tabs' pages.
-    pages: HashMap<usize, PageTerminal>,
 }
 
 impl AgentTerminals {
@@ -400,8 +390,10 @@ impl Workspace {
         self.terminal(pane)?
             .update(cx, |view, cx| view.write_input(&typed, cx));
         self.note_agent_terminal(pane, project.to_owned(), cwd, owner, page);
-        if let Some(at) = self.agent_terminals.pages.get_mut(&pane) {
-            at.title = input.trim_end_matches('\r').to_owned();
+        if page.is_some()
+            && let Some(at) = self.panes.get_mut(&pane)
+        {
+            at.name = Some(input.trim_end_matches('\r').to_owned().into());
             self.sync_page_terminals(cx);
         }
         if let Some(owner) = owner {
@@ -994,8 +986,9 @@ impl Workspace {
             .collect()
     }
 
-    /// `open_pane` from the agent of the plugin tab `tab`: a terminal that shows in the tab's page. Wings keeps it as it
-    /// keeps any pane, so it outlives the page and its plugin. It starts without the keys, and the tab isn't shown.
+    /// `open_pane` from the agent of the plugin tab `tab`: a terminal tab of its own, named after what it was opened to
+    /// run and lent to the tab's page, which shows it, as a terminal you lend it. It starts without the keys, and
+    /// neither tab is shown: the window stays where it is.
     pub(super) fn open_page_terminal(
         &mut self,
         tab: usize,
@@ -1010,30 +1003,29 @@ impl Workspace {
         if let Some(input) = plan.input {
             terminal.update(cx, |view, cx| view.write_input(&input, cx));
         }
-        self.agent_terminals.pages.insert(
-            pane,
-            PageTerminal {
-                tab,
-                project: plan.project,
-                title,
-            },
-        );
+        if let Some(at) = self.panes.get_mut(&pane) {
+            at.name = Some(title.into());
+        }
+        let id = self.next_tab;
+        self.next_tab += 1;
+        self.shown.terminals.push(TerminalTab {
+            id,
+            layout: Layout::Pane(pane),
+            focused: pane,
+            zoomed: None,
+            focus: cx.focus_handle().tab_stop(true),
+        });
+        self.shown.lent.insert(id, tab);
+        self.save(cx);
         self.sync_page_terminals(cx);
         self.sync_pane_visibility(cx);
+        cx.notify_workspace();
         Ok(pane)
     }
 
-    /// The open terminals the agent of the plugin tab `tab` opened in its page, oldest first.
-    pub(super) fn page_terminals_of(&self, tab: usize) -> Vec<usize> {
-        let mut panes: Vec<usize> = self
-            .agent_terminals
-            .pages
-            .iter()
-            .filter(|(pane, at)| at.tab == tab && self.panes.contains_key(pane))
-            .map(|(pane, _)| *pane)
-            .collect();
-        panes.sort_unstable();
-        panes
+    /// Whether the agent of the plugin tab `tab` opened `pane` for its page.
+    fn opened_for_page(&self, pane: usize, tab: usize) -> bool {
+        self.agent_terminals.opened.get(&pane).is_some_and(|at| at.page == Some(tab))
     }
 
     /// The terminal tabs of the project on screen lent to the plugin tab `tab`, each with the pane it draws: the one
@@ -1054,54 +1046,35 @@ impl Workspace {
         lent
     }
 
-    /// The terminals the page of the plugin tab `tab` draws: its agent's, then the tabs lent to it.
+    /// The terminals the page of the plugin tab `tab` draws: the tabs lent to it.
     pub(super) fn page_panes_of(&self, tab: usize) -> Vec<usize> {
-        let mut panes = self.page_terminals_of(tab);
-        panes.extend(self.lent_panes_of(tab).into_iter().map(|(_, pane)| pane));
-        panes
+        self.lent_panes_of(tab).into_iter().map(|(_, pane)| pane).collect()
     }
 
-    pub(super) fn is_page_terminal(&self, pane: usize) -> bool {
-        self.agent_terminals.pages.contains_key(&pane)
-    }
-
-    /// The terminals in plugin tabs' pages, each with its project, as `pane_projects` lists the panes of the tabs.
-    pub(super) fn page_terminal_projects(&self) -> impl Iterator<Item = (usize, &Path)> + '_ {
-        self.agent_terminals
-            .pages
-            .iter()
-            .filter(|(pane, _)| self.panes.contains_key(pane))
-            .map(|(pane, at)| (*pane, at.project.as_path()))
-    }
-
-    /// Tells the page of each plugin tab whose agent's terminals show there which they are, what each was opened to run
-    /// and whether it still runs (`terminals`). A page hears the list again only when it changed.
+    /// Tells the page of each plugin tab which terminal tabs are lent to it, what each is called, whether it still runs and
+    /// whether its agent opened it (`agent`) (`terminals`). A page hears the list again only when it changed.
     ///
     /// The sidebar pages of the plugin of the tab on screen hear that tab's list too, and the others an empty one: the
     /// chat's session sidebar shows the terminals of the chat in front, where the chat's page no longer does.
     pub(super) fn sync_page_terminals(&self, cx: &mut Context<Self>) {
         let listed = |tab: usize| {
             let running = |pane: &usize| self.pane_info.get(pane).is_some_and(|info| info.busy);
-            let opened = self.page_terminals_of(tab);
-            let mut list: Vec<serde_json::Value> = opened
+            let lent = self.lent_panes_of(tab);
+            let list: Vec<serde_json::Value> = lent
                 .iter()
-                .map(|pane| {
-                    let title = self.agent_terminals.pages.get(pane).map_or("", |at| at.title.as_str());
-                    serde_json::json!({ "paneId": pane.to_string(), "title": title, "running": running(pane) })
+                .map(|(terminal, pane)| {
+                    let focused = self.shown.terminals.iter().find(|shown| shown.id == *terminal).map_or(*pane, |shown| shown.focused);
+                    serde_json::json!({
+                        "paneId": pane.to_string(),
+                        "title": self.steady_pane_title(focused).to_string(),
+                        "running": running(pane),
+                        "lent": true,
+                        "tab": terminal.to_string(),
+                        "agent": self.opened_for_page(*pane, tab),
+                    })
                 })
                 .collect();
-            let lent = self.lent_panes_of(tab);
-            list.extend(lent.iter().map(|(terminal, pane)| {
-                let focused = self.shown.terminals.iter().find(|shown| shown.id == *terminal).map_or(*pane, |shown| shown.focused);
-                serde_json::json!({
-                    "paneId": pane.to_string(),
-                    "title": self.steady_pane_title(focused).to_string(),
-                    "running": running(pane),
-                    "lent": true,
-                    "tab": terminal.to_string(),
-                })
-            }));
-            let panes = opened.into_iter().chain(lent.into_iter().map(|(_, pane)| pane)).collect();
+            let panes = lent.into_iter().map(|(_, pane)| pane).collect();
             (panes, serde_json::Value::Array(list).to_string())
         };
         for tab in &self.shown.plugin_tabs {
@@ -1131,83 +1104,28 @@ impl Workspace {
         self.sync_page_tabs(cx);
     }
 
-    /// Ends a terminal a plugin tab's agent opened in its page: whether `pane` was one.
-    pub(super) fn close_page_terminal(&mut self, pane: usize, cx: &mut Context<Self>) -> bool {
-        if !self.agent_terminals.pages.contains_key(&pane) {
-            return false;
-        }
-        #[cfg(unix)]
-        let older = self.on_older_server(pane, cx);
-        self.agent_terminals.pages.remove(&pane);
-        self.agent_terminals.opened.remove(&pane);
-        self.panes.remove(&pane);
-        self.sync_page_terminals(cx);
-        #[cfg(unix)]
-        if older {
-            self.tidy_older_servers(cx);
-        }
-        cx.notify_workspace();
-        true
-    }
-
-    /// Moves a terminal out of a plugin tab's page into a tab of its own in its project, which the agent no longer
-    /// types into: the tab's id.
-    fn release_page_terminal(&mut self, pane: usize, cx: &mut Context<Self>) -> Option<usize> {
-        let at = self.agent_terminals.pages.remove(&pane)?;
-        self.agent_terminals.opened.remove(&pane);
-        if !self.panes.contains_key(&pane) {
-            return None;
-        }
-        let id = self.next_tab;
-        self.next_tab += 1;
-        let tab = TerminalTab {
-            id,
-            layout: Layout::Pane(pane),
-            focused: pane,
-            zoomed: None,
-            focus: cx.focus_handle().tab_stop(true),
-        };
-        match self.parked.get_mut(&at.project) {
-            Some(parked) if at.project != self.config.project => parked.tabs.terminals.push(tab),
-            _ => self.shown.terminals.push(tab),
-        }
-        Some(id)
-    }
-
-    /// A page terminal's button that opens it as a tab of its own, and shows that tab.
-    pub(super) fn pop_page_terminal(&mut self, pane: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.release_page_terminal(pane, cx) {
-            self.sync_page_terminals(cx);
-            self.show(Active::Terminal(tab), window, cx);
-        }
-    }
-
-    /// The terminals of the plugin tab `tab`, which is closing, go on as tabs of their own, out of sight.
-    pub(super) fn release_page_terminals(&mut self, tab: usize, cx: &mut Context<Self>) {
-        for pane in self.page_terminals_of(tab) {
-            self.release_page_terminal(pane, cx);
-        }
-        // The terminal tabs lent to it go back to their own place.
+    /// The terminal tabs lent to the plugin tab `tab`, which is closing, go on in their own place.
+    pub(super) fn release_page_terminals(&mut self, tab: usize) {
         self.shown.lent.retain(|_, page| *page != tab);
         for parked in self.parked.values_mut() {
             parked.tabs.lent.retain(|_, page| *page != tab);
         }
     }
 
-    /// The page terminal of the plugin tab on screen that has the keyboard, which Close Pane closes before the tab.
+    /// The terminal the agent of the plugin tab on screen opened that has the keyboard, which Close Pane closes before the
+    /// tab. One you lent the tab is never closed so.
     pub(super) fn focused_page_terminal(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
         use gpui::Focusable as _;
         let Active::Plugin(tab) = self.shown.active else {
             return None;
         };
-        self.page_terminals_of(tab).into_iter().find(|pane| {
+        self.page_panes_of(tab).into_iter().filter(|pane| self.opened_for_page(*pane, tab)).find(|pane| {
             self.terminal(*pane)
                 .is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx))
         })
     }
 
-    /// The terminals of the plugin tab on screen, each at the place its page leaves for it (`page::TERMINALS`), with a
-    /// header naming what it runs and whether it still does, and buttons that open it as a tab and close it.
+    /// The terminal tabs lent to the plugin tab on screen, each at the place its page leaves for it (`page::TERMINALS`).
     pub(super) fn page_terminals_layer(&self, cx: &mut Context<Self>) -> Vec<(SharedString, AnyElement)> {
         let Active::Plugin(tab) = self.shown.active else {
             return Vec::new();
@@ -1215,47 +1133,23 @@ impl Workspace {
         if self.welcome || self.loose_page().is_some() {
             return Vec::new();
         }
-        let workspace = cx.weak_entity();
-        // A tab lent to the page is drawn bare: a card's buttons would end the shell or pull it out of its tab.
-        let lent = self.lent_panes_of(tab).into_iter().filter_map(|(_, pane)| {
-            let view = self.terminal(pane)?;
-            view.read(cx).round_bottom(0.0, 0.0);
-            let terminal = div()
-                .id(("lent-terminal", pane))
-                .size_full()
-                .role(Role::Group)
-                .aria_label(self.pane_title(pane, cx))
-                .child(view.cached(StyleRefinement::default().size_full()))
-                .into_any_element();
-            Some((crate::page::terminal_slot(pane), terminal))
-        });
-        let lent: Vec<_> = lent.collect();
-        self.page_terminals_of(tab)
+        // Drawn bare: the page's own head has the buttons.
+        self.lent_panes_of(tab)
             .into_iter()
-            .filter_map(|pane| {
+            .filter_map(|(_, pane)| {
                 let view = self.terminal(pane)?;
                 view.read(cx).round_bottom(0.0, 0.0);
-                let title = self.agent_terminals.pages.get(&pane)?.title.clone();
-                let running = self.pane_info.get(&pane).is_some_and(|info| info.busy);
-                let (pop, close) = (workspace.clone(), workspace.clone());
-                let card = crate::page::terminal_card(
-                    pane,
-                    title,
-                    running,
-                    view,
-                    move |window, cx| {
-                        let _ = pop.update(cx, |this, cx| this.pop_page_terminal(pane, window, cx));
-                    },
-                    move |window, cx| {
-                        let _ = close.update(cx, |this, cx| this.close_pane(pane, window, cx));
-                    },
-                );
-                Some((crate::page::terminal_slot(pane), card))
+                let terminal = div()
+                    .id(("lent-terminal", pane))
+                    .size_full()
+                    .role(Role::Group)
+                    .aria_label(self.pane_title(pane, cx))
+                    .child(view.cached(StyleRefinement::default().size_full()))
+                    .into_any_element();
+                Some((crate::page::terminal_slot(pane), terminal))
             })
-            .chain(lent)
             .collect()
     }
-
 
     /// The agent of the plugin tab `tab` runs `command` in a terminal, for the screenshots.
     #[cfg(feature = "test-support")]

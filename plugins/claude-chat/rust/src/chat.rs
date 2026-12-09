@@ -52,18 +52,6 @@ pub enum State {
     Failed(String),
 }
 
-/// A terminal Claude opened in Wings, which Wings draws where the page puts its `Terminal` node.
-#[derive(Debug, PartialEq)]
-pub struct Terminal {
-    pub pane: String,
-}
-
-impl Terminal {
-    fn of(listed: &Value) -> Option<Terminal> {
-        Some(Terminal { pane: listed["paneId"].as_str()?.to_owned() })
-    }
-}
-
 pub struct Chat {
     pub session: Session,
     /// The message being typed.
@@ -146,12 +134,6 @@ pub struct Chat {
     /// too (`view::head_at`), as the page's splits say: None until they have measured. Between them the header drops its
     /// least needed words first, and only below both does the strip keep to icons.
     pub head_narrow: [Option<bool>; 2],
-    /// Whether the tab is too narrow for the terminals Claude opened to dock beside the conversation (`view::DOCK_REST` plus the column's width): None
-    /// until the page has measured, which draws them under it as a narrow tab does.
-    pub dock_narrow: Option<bool>,
-    /// How wide the terminals' docked column is, in points, once you dragged its edge: the tab keeps it (`save_tab`). None
-    /// is `view::DOCK`.
-    pub dock_width: Option<u32>,
     /// In a narrow tab, whether the tab has room for the open panel beside a readable column (`view::INSET_BELOW`): the
     /// conversation and the message box then sit left of the panel instead of under it.
     pub inset: bool,
@@ -214,12 +196,11 @@ pub struct Chat {
     pub branch: Option<String>,
     /// Which of the session's edits git shows as not committed yet. None outside a repo and until git answers: then all count.
     pub uncommitted: Option<crate::uncommitted::Uncommitted>,
-    /// The terminals Claude opened with Wings' `open_pane`, as Wings lists them: shown in the side panel.
-    pub terminals: Vec<Terminal>,
-    /// The project's terminal tabs lent to this chat, picked from the title's menu or the rail (`dock.rs`).
+    /// The project's terminal tabs lent to this chat (`dock.rs`): those picked from the title's menu or the rail, and those
+    /// Claude opened with Wings' `open_pane`, which Wings lends it from the start.
     pub lent: Vec<crate::dock::Lent>,
-    /// The lent terminal shown full screen in the conversation's place, by its tab, if one is.
-    pub full: Option<u32>,
+    /// What the dock shows full screen in the conversation's place, a lent terminal or Claude's browser tab, if it shows one.
+    pub full: Option<crate::pane::Pane>,
     /// The lent terminal the dock last showed, which its header button shows again.
     pub dock_front: Option<u32>,
     /// What the sidebar's Agents was last told of this chat: its state, name and what it does, and whether a card of its
@@ -327,8 +308,6 @@ thread_local! {
         forked_from: None,
         narrow: None,
         head_narrow: [None; 2],
-        dock_narrow: None,
-        dock_width: None,
         inset: false,
         diff_split: false,
         wrap_code: false,
@@ -358,7 +337,6 @@ thread_local! {
         count_next: None,
         branch: None,
         uncommitted: None,
-        terminals: Vec::new(),
         lent: Vec::new(),
         full: None,
         dock_front: None,
@@ -515,13 +493,8 @@ pub fn start() {
     // The cache clock in the session panel counts down: a tick only has the page drawn again, and only while Wings is in front.
     wings_plugin::poll::while_focused(crate::spend::CACHE_TICK_MS, false, || {});
     crate::terminals::start();
-    // Claude's own terminals, then the project's terminal tabs lent to this chat.
-    host::on_terminals(|listed| {
-        with(|c| {
-            c.terminals = listed.iter().filter(|terminal| terminal["lent"] != true).filter_map(Terminal::of).collect();
-            crate::dock::heard(c, listed.iter().filter_map(crate::dock::Lent::of).collect());
-        })
-    });
+    // The project's terminal tabs lent to this chat, Claude's own among them.
+    host::on_terminals(|listed| with(|c| crate::dock::heard(c, listed.iter().filter_map(crate::dock::Lent::of).collect())));
     host::on_tabs(crate::browsing::heard);
     host::on_project_tabs(crate::project_tabs::heard);
     host::on_agent_message(take_agent_message);
@@ -594,7 +567,6 @@ async fn open_with(args: Value, saved: Value) {
         c.prompted = c.prompted || saved["prompted"] == true || prompt.is_some();
         c.limit_resume = saved["limitArmed"].as_f64();
         c.review = crate::review::from_json(&saved["reviewComments"]);
-        c.dock_width = saved["dockWidth"].as_u64().map(|width| crate::view::dock_width_of(Some(width as u32)));
         c.first_prompt = prompt;
         c.first_relayed = args["relayed"] == true;
         c.folder = basename(&cwd).to_owned();
@@ -801,7 +773,6 @@ pub(crate) async fn follow(run: u32, process: host::Process) {
 pub(crate) fn save_tab() {
     let (id, dirs, picked, prompted) = with(|c| (c.session.id.clone(), c.dirs.clone(), picked_json(&c.picked), c.prompted));
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
-    state["dockWidth"] = with(|c| c.dock_width).into();
     state["agent"] = with(|c| c.agent_type.clone()).into();
     // A hit usage limit's reset, armed or not, so its card comes back after Wings or the chat restarts.
     state["limitArmed"] = with(|c| c.session.limit.kept(&c.session.limits)).into();
@@ -2204,18 +2175,6 @@ pub fn set_narrow(narrow: bool, inset: bool) {
 /// A split under the page's outer one says whether the page is narrower than the header's `tier` (`view::head_at`).
 pub fn set_head_narrow(tier: usize, narrow: bool) {
     with(|c| c.head_narrow[tier] = Some(narrow));
-}
-
-/// The docked column's edge was let go at `width` points: the tab keeps it for its next start.
-pub fn set_dock_width(width: u32) {
-    with(|c| c.dock_width = Some(crate::view::dock_width_of(Some(width))));
-    save_tab();
-}
-
-/// The outer split says whether the tab is narrower than `view::DOCK_REST` plus the column's width, so the terminals have no column beside the
-/// conversation.
-pub fn set_dock_narrow(narrow: bool) {
-    with(|c| c.dock_narrow = Some(narrow));
 }
 
 /// The header's button for the session panel, at any width: it shows the panel or puts it away in every chat, and the

@@ -4792,11 +4792,11 @@ fn terminals_page() -> String {
     })
 }
 
-/// Claude in a chat tab calls Wings' `open_pane`: the terminal shows in the chat's page, not in a tab of its own, where
-/// Wings' tools still reach it, and goes on in a tab once the chat closes. An agent's tab whose plugin doesn't show its
-/// terminals gets a tab, as before.
+/// Claude in a chat tab calls Wings' `open_pane`: the terminal is a tab of its own, named after its command and lent to the
+/// chat, whose page hears it as Claude's; you stay where you were. It goes on in its tab once the chat closes. An agent's
+/// tab whose plugin doesn't show its terminals gets a tab that isn't lent.
 #[test]
-fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
+fn a_chat_tabs_agent_opens_its_terminals_as_tabs_lent_to_the_chat() {
     let data = Data::temp();
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("chatty", json!({ "contributes": { "ui": ["agents", "terminals"], "views": views } }), &fake::idle("main"),
@@ -4807,8 +4807,10 @@ fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
     let (chatty, quiet) = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
         assert!(w.open_plugin_view("quiet", "chat", None, window, cx));
-        let tab = |plugin: &str| w.shown.plugin_tabs.iter().find(|tab| tab.plugin == plugin).unwrap().id;
-        (tab("chatty"), tab("quiet"))
+        let tab = |w: &Workspace, plugin: &str| w.shown.plugin_tabs.iter().find(|tab| tab.plugin == plugin).unwrap().id;
+        let (chatty, quiet) = (tab(w, "chatty"), tab(w, "quiet"));
+        w.show(Active::Plugin(chatty), window, cx);
+        (chatty, quiet)
     });
     let open_from = |window: &mut TestAppWindow<Workspace>, tab: usize| {
         window.update(|w, window, cx| {
@@ -4822,26 +4824,30 @@ fn a_chat_tabs_agent_opens_its_terminals_in_the_tabs_page() {
             w.claude_open_pane(plan, window, cx).unwrap().pane_id.parse::<usize>().unwrap()
         })
     };
-    let in_a_tab = |w: &Workspace, pane: usize| w.shown.terminals.iter().any(|tab| tab.layout.panes().contains(&pane));
+    let tab_of = |w: &Workspace, pane: usize| w.shown.terminals.iter().find(|tab| tab.layout.panes().contains(&pane)).map(|tab| tab.id);
+    let before = window.read(|w, _| (w.view(), w.shown.active));
     let terminal = open_from(&mut window, chatty);
-    window.read(|w, _| {
-        assert_eq!(w.page_terminals_of(chatty), [terminal]);
-        assert!(!in_a_tab(w, terminal), "not a tab or a split of its own");
+    let tab = window.read(|w, cx| {
+        let tab = tab_of(w, terminal).expect("a tab of its own");
+        assert_eq!(w.lent_panes_of(chatty), [(tab, terminal)], "lent to the chat");
+        assert_eq!((w.view(), w.shown.active), before, "the window stays where it was");
+        assert_eq!(w.pane_title(terminal, cx), "make all", "the tab is named after its command");
         assert!(w.pane_projects().iter().any(|(pane, _)| *pane == terminal), "listed, so read_pane and wait reach it");
+        tab
     });
     until(&app, &mut window, "the chat's page wasn't told of its terminal", |_| {
         data.saved("chatty", "chatty-scope", "terminals")
-            .is_some_and(|list| list[0]["paneId"] == terminal.to_string() && list[0]["title"] == "make all")
+            .is_some_and(|list| list[0]["paneId"] == terminal.to_string() && list[0]["title"] == "make all" && list[0]["agent"] == true && list[0]["lent"] == true && list[0]["tab"] == tab.to_string())
     });
     let other = open_from(&mut window, quiet);
-    window.read(|w, _| assert!(w.page_terminals_of(quiet).is_empty() && in_a_tab(w, other)));
+    window.read(|w, _| assert!(w.lent_panes_of(quiet).is_empty() && tab_of(w, other).is_some()));
     assert_eq!(data.saved("quiet", "quiet-scope", "terminals"), None, "a page that doesn't show terminals hears of none");
-    // The chat closes: its terminal runs on, in a tab of its own.
+    // The chat closes: its terminal runs on, in its tab, lent no more.
     window.update(|w, window, cx| {
         let index = w.shown.plugin_tabs.iter().position(|tab| tab.id == chatty).unwrap();
         w.close_plugin_tab(index, window, cx);
     });
-    window.read(|w, _| assert!(w.panes.contains_key(&terminal) && in_a_tab(w, terminal)));
+    window.read(|w, _| assert!(w.panes.contains_key(&terminal) && tab_of(w, terminal) == Some(tab) && w.shown.lent.is_empty()));
 }
 
 /// A chat page that shows each terminal Wings tells it of, as Claude chat's does.
@@ -5018,7 +5024,7 @@ fn a_pages_terminal_stays_under_the_pages_own_dialog_which_takes_the_clicks_over
 
         // Its output draws the terminal and not the page.
         let renders = window.read(|_, cx| page.read(cx).renders());
-        let pane = window.read(|w, _| w.page_terminals_of(chat)[0]);
+        let pane = window.read(|w, _| w.page_panes_of(chat)[0]);
         for _ in 0..3 {
             window.update(|w, _, cx| w.terminal(pane).unwrap().update(cx, |_, cx| cx.notify()));
             window.draw();
@@ -5109,7 +5115,7 @@ fn a_pages_floating_card_draws_over_its_terminals() {
     let outside = point(place.left() + px(30.0), place.top() + px(100.0));
     // Under the card: the card takes it, which closes nothing.
     let inside = point(place.right() - px(60.0), place.top() + px(24.0));
-    let pane = window.read(|w, _| w.page_terminals_of(chat)[0]);
+    let pane = window.read(|w, _| w.page_panes_of(chat)[0]);
     window.simulate_click(inside, MouseButton::Left);
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(5));

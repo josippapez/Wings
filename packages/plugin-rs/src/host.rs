@@ -300,11 +300,12 @@ pub fn on_panes(listener: impl Fn(&[Value]) + 'static) {
     }
 }
 
-/// The terminals the agent of this tab's page opened with Wings' `open_pane`, each `{ paneId, title, running }`, now and
-/// on every change, for a page whose plugin declares `terminals` in `contributes.ui`. A `Terminal` node with a `pane`
-/// from it draws that terminal live. Needs Wings 0.2.40. After them come the terminal tabs docked in this page
-/// (`show_project_tab` from the Chat view), each with `lent: true` and `tab` its tab's id, drawn bare: no card, and
-/// `undock_project_tab` gives one back (a Wings after 0.2.197).
+/// The terminal tabs lent to this tab's page, each `{ paneId, title, running, lent: true, tab, agent }`, now and on every
+/// change, for a page whose plugin declares `terminals` in `contributes.ui`: those its agent opened with Wings' `open_pane`
+/// (`agent: true`) and those docked in it (`show_project_tab` from the Chat view). A `Terminal` node with a `pane` from it
+/// draws that terminal live, bare; `close_project_tab` with its `tab` ends it, and `undock_project_tab` gives a docked one
+/// back. Needs Wings 0.2.40; `lent` a Wings after 0.2.197; `agent`, and the agent's terminals as lent tabs, a Wings after
+/// 0.2.200 (before, they came first, without `lent`, in a card of Wings').
 pub fn on_terminals(listener: impl Fn(&[Value]) + 'static) {
     on("terminals", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
 }

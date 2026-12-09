@@ -580,43 +580,6 @@ fn a_tab_saves_the_folder_it_runs_in() {
     assert_eq!(asked(&calls, "setTabState").last().unwrap()["state"]["cwd"], "/work/shop");
 }
 
-/// The dock `Split` of the chat's page and the handlers it came with.
-fn dock_export() -> (Value, wings_plugin::ui::Handlers) {
-    fn dock_of(node: &Value) -> Option<Value> {
-        if node["type"] == "Split" && node["props"]["dock"] == true {
-            return Some(node.clone());
-        }
-        node["children"].as_array()?.iter().find_map(dock_of)
-    }
-    let (tree, handlers) = wings_plugin::ui::export(with(|c| {
-        vec![crate::view::chat_page(c)]
-    }));
-    (tree.as_array().unwrap().iter().find_map(dock_of).expect("the dock"), handlers)
-}
-
-#[test]
-fn dragging_the_docks_edge_keeps_the_width_in_the_tab_and_the_page_draws_it() {
-    let calls = wings_with_tab(json!({}));
-    with(|c| c.dock_width = None);
-    let (dock, handlers) = dock_export();
-    assert_eq!((dock["props"]["defaultSize"].as_u64(), dock["props"]["minSize"].as_u64(), dock["props"]["minRest"].as_u64()), (Some(420), Some(280), Some(480)));
-    assert!(handlers.call(dock["props"]["onResize"].as_str().unwrap(), &json!({ "size": 560 })));
-    assert_eq!(asked(&calls, "setTabState").last().unwrap()["state"]["dockWidth"], 560);
-    let (dock, _) = dock_export();
-    // The tab folds the column under the conversation where the conversation would have less than its 480.
-    assert_eq!((dock["props"]["defaultSize"].as_u64(), dock["props"]["collapseBelow"].as_u64()), (Some(560), Some(1040)));
-}
-
-#[test]
-fn a_restored_tab_has_its_dock_width_back_within_bounds() {
-    for (saved, wanted) in [(json!(640), Some(640)), (json!(50), Some(280)), (json!(9000), Some(1000)), (Value::Null, None)] {
-        let state = json!({ "dockWidth": saved });
-        wings_with_tab(state.clone());
-        wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop" }), state));
-        assert_eq!(with(|c| c.dock_width), wanted, "{saved}");
-    }
-}
-
 #[test]
 fn picking_the_ultracode_row_of_the_model_menu_sends_the_setting_and_shows_it_on() {
     let calls = wings_with_tab(json!({}));

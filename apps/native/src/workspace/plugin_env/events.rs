@@ -197,6 +197,10 @@ impl Workspace {
                 else {
                     return reply.err(format!("no pane {pane}"));
                 };
+                // A tab lent to the chat on screen is shown by the chat, in its pane: the window stays where it is.
+                if self.shown.lent.get(&tab.id).is_some_and(|page| self.shown.active == Active::Plugin(*page)) {
+                    return reply.ok(serde_json::json!({ "docked": true, "tab": tab.id.to_string() }).to_string());
+                }
                 // The desktop shows the pane's tab too.
                 self.shown.active = Active::Terminal(tab.id);
                 self.focus_pane(id, window, cx);

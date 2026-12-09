@@ -133,23 +133,18 @@ pub fn view() -> Vec<Node> {
 }
 
 pub(crate) fn chat_page(c: &Chat) -> Node {
-    // A terminal of the project shown full screen takes the conversation's place, over the message box.
+    // A terminal or Claude's browser shown full screen takes the conversation's place, over the message box.
     let full = crate::dock::full_screen(c);
-    let conversation = match full {
-        Some(lent) => crate::dock::terminal(lent),
+    let conversation = match full.and_then(|item| crate::dock::full_body(c, item)) {
+        Some(body) => body,
         None => conversation_column(c),
     };
-    // The conversation and the message box, with the terminals Claude opened docked beside all of it. The pane (Changes,
-    // Tasks, Helpers) docks beside the conversation and the message box and never covers them; where the page has no room for
-    // both it takes the page's place. The usage popover floats over all of it, under the header.
+    // The conversation and the message box. The pane (Changes, Tasks, Helpers, the dock's terminals and browser) docks beside
+    // them and never covers them; where the page has no room for both it takes the page's place. The usage popover floats
+    // over all of it, under the header.
     let pane = if full.is_some() { None } else { crate::pane::panel(c) };
     let in_place = full.is_none() && crate::pane::replaces_chat(c);
-    // With a pane open the terminals sit under the conversation, one of them, as in a narrow tab: three columns left it no room.
-    let (beside, below) = match (c.dock_narrow, pane.is_some()) {
-        (Some(false), false) => (dock_terminals(c, true), Vec::new()),
-        _ => (Vec::new(), dock_terminals(c, false).into_iter().take(1).collect()),
-    };
-    let chat_nodes: Vec<Node> = vec![conversation, stack().prop("gap", "none").children(below), composer(c)];
+    let chat_nodes: Vec<Node> = vec![conversation, composer(c)];
     let (start, end) = match pane {
         Some(pane) if in_place => (vec![pane], Vec::new()),
         pane => (chat_nodes, pane.into_iter().collect()),
@@ -179,23 +174,6 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
         .on("onNarrow", |payload| crate::pane::set_narrow(payload["narrow"].as_bool().unwrap_or(false)))
         .child(Node::new("Slot").prop("name", "start").children(start))
         .child(Node::new("Slot").prop("name", "end").children(end));
-    let docked = {
-        let width = dock_width_of(c.dock_width);
-        Node::new("Split")
-            .prop("defaultSize", width)
-            .prop("side", "end")
-            .prop("dock", true)
-            .prop("collapseBelow", DOCK_REST + width)
-            // The edge is dragged by the app, which tells the page once, when it is let go; the column keeps at least
-            // `DOCK_MIN` and the conversation `DOCK_REST` while it moves, and a double press brings back `DOCK`.
-            .prop("minSize", DOCK_MIN)
-            .prop("minRest", DOCK_REST)
-            .prop("resetSize", DOCK)
-            .on("onResize", |payload| chat::set_dock_width(payload["size"].as_f64().unwrap_or(f64::from(DOCK)) as u32))
-            .on("onNarrow", |payload| chat::set_dock_narrow(payload["narrow"].as_bool().unwrap_or(true)))
-            .child(Node::new("Slot").prop("name", "start").child(docked))
-            .child(Node::new("Slot").prop("name", "end").children(beside))
-    };
     // The rail of the project's tabs, when it is on, down the left of everything under the header.
     let docked = crate::tabs_rail_view::beside(c, docked);
     let main = vec![crate::ring::floating(c, head_steps(c, docked))];
@@ -286,7 +264,7 @@ fn pill_in_flow(c: &Chat) -> Option<Node> {
 /// What is alive in the session panel: a terminal Claude opened, a background task and a subagent that run.
 pub fn live_in_side(c: &Chat) -> usize {
     let subagents = c.session.items.iter().filter(|item| matches!(item, Item::Tool(tool) if matches!(tool.name.as_str(), "Task" | "Agent") && c.session.runs(tool))).count();
-    c.terminals.len() + c.session.tasks.iter().filter(|task| task.active()).count() + subagents
+    c.lent.iter().filter(|lent| lent.agent).count() + c.session.tasks.iter().filter(|task| task.active()).count() + subagents
 }
 
 /// How wide the page is at least for the header's words: the title, the changes, the checklist and the helpers spelled out,
@@ -401,8 +379,8 @@ fn actions(c: &Chat, drops: u8, strip: Option<Node>, switcher: Option<Node>, rin
 
 fn header(c: &Chat) -> Node {
     let name = chat::name(c).unwrap_or_else(|| "Claude chat".into());
-    if let Some(lent) = crate::dock::full_screen(c) {
-        return crate::dock::header(c, lent, &name, more_menu(c));
+    if let Some(item) = crate::dock::full_screen(c) {
+        return crate::dock::header(c, item, &name, more_menu(c));
     }
     // The folder and branch, muted beside the title and in its hover.
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
@@ -2090,7 +2068,7 @@ fn rail_width(c: &Chat) -> u32 {
 /// when pressed. Nothing when the panel has nothing to say.
 fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
     let live = live_in_side(c);
-    if no_sections && live == 0 && c.terminals.is_empty() {
+    if no_sections && live == 0 {
         return None;
     }
     let place = rail_place(c).unwrap_or_else(|| "Session".to_owned());
@@ -2109,8 +2087,8 @@ fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
 
 /// The panel on the right, quiet beside the conversation: a header with the button that collapses it, the folder and
 /// branch, and the sections below, in a raised card. Collapsed, it is a slim rail with the button that opens it again and
-/// how many things run in it. Nothing when there is nothing to say yet. The terminals Claude opened are docked beside the
-/// whole page instead (`dock_terminals`).
+/// how many things run in it. Nothing when there is nothing to say yet. The terminals Claude opened are in the dock instead
+/// (`dock.rs`).
 fn side(c: &Chat) -> Vec<Node> {
     let (cards, capsule) = side_parts(c);
     cards.into_iter().chain(capsule).collect()
@@ -2205,43 +2183,6 @@ pub(crate) fn session_sections(c: &Chat) -> Vec<Node> {
     sections.extend(crate::mods_view::panes(c));
     sections.into_iter().filter(|section| section.count() > 1).collect()
 }
-
-/// The width of the column the terminals Claude opened dock in, beside the conversation and the panel, and the tab width
-/// below which there is no room for it: the conversation would be under 480 points. Narrower, the newest terminal sits under
-/// the conversation, above the message box, `DOCK_BELOW_HEIGHT` tall.
-const DOCK: u32 = 420;
-/// What you can drag it to: the column keeps at least this much (a terminal's prompt and a few words still fit) and the
-/// conversation at least `DOCK_REST` (its column of text and the message box are readable at 480; a tab under
-/// `DOCK_REST` plus the column draws the newest terminal under the conversation instead). The width is also never over
-/// `DOCK_MAX`, the widest the app sizes a split to.
-const DOCK_MIN: u32 = 280;
-const DOCK_REST: u32 = 480;
-const DOCK_MAX: u32 = 1000;
-
-/// The width the column is drawn at: the one you dragged it to, kept in the tab, within its bounds.
-pub(crate) fn dock_width_of(kept: Option<u32>) -> u32 {
-    kept.map_or(DOCK, |width| width.clamp(DOCK_MIN, DOCK_MAX))
-}
-const DOCK_BELOW_HEIGHT: u32 = 200;
-
-/// The terminals Claude opened, newest first: in the docked column (`beside`) each takes an equal share of its height, so
-/// up to `TERMINALS_SHOWN` stack there; under the conversation of a narrow tab, one of `DOCK_BELOW_HEIGHT`. Wings draws each
-/// live where its node is, with what it runs, whether it still does, and buttons that open it as a tab and close it.
-fn dock_terminals(c: &Chat, beside: bool) -> Vec<Node> {
-    c.terminals
-        .iter()
-        .rev()
-        .take(TERMINALS_SHOWN)
-        .map(|terminal| {
-            let node = Node::new("Terminal").prop("pane", terminal.pane.as_str()).key(format!("terminal-{}", terminal.pane));
-            if beside { node.prop("fill", true) } else { node.prop("height", DOCK_BELOW_HEIGHT) }
-        })
-        .collect()
-}
-
-/// How many of the terminals Claude opened the session panel shows, newest first, and how tall each is.
-pub(crate) const TERMINALS_SHOWN: usize = 3;
-pub(crate) const TERMINAL_HEIGHT: u32 = 220;
 
 /// One segment of the usage capsule: a small ring, the label and percent in the segment's hue (`hue`, a tone) and, muted,
 /// when it resets (`soon`). The hue gives way to amber or red from `levels`, as the bar did, and from the `pace` of a limit:
@@ -2918,107 +2859,6 @@ mod composer_place_tests {
         let narrow = drawn_id();
         chat::with(|c| c.narrow = None);
         assert_eq!(unknown, narrow);
-    }
-}
-
-#[cfg(test)]
-mod dock_tests {
-    use super::*;
-
-    fn terminal(pane: &str) -> crate::chat::Terminal {
-        crate::chat::Terminal { pane: pane.into() }
-    }
-
-    /// The `Split` that docks the terminals, in the page's JSON: the one with `dock`.
-    fn dock_of(node: &serde_json::Value) -> Option<&serde_json::Value> {
-        if node["type"] == "Split" && node["props"]["dock"] == true {
-            return Some(node);
-        }
-        node["children"].as_array()?.iter().find_map(dock_of)
-    }
-
-    fn slot_of<'a>(split: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-        split["children"].as_array().unwrap().iter().find(|slot| slot["props"]["name"] == name).unwrap()
-    }
-
-    fn terminals_in(node: &serde_json::Value) -> Vec<serde_json::Value> {
-        let mut found = Vec::new();
-        if node["type"] == "Terminal" {
-            found.push(node.clone());
-        }
-        for child in node["children"].as_array().into_iter().flatten() {
-            found.extend(terminals_in(child));
-        }
-        found
-    }
-
-    fn page(set: impl FnOnce(&mut Chat)) -> serde_json::Value {
-        chat::with(|c| {
-            c.side_open = true;
-            c.session = Session::default();
-            c.terminals = vec![terminal("1"), terminal("2")];
-            set(c);
-            wings_plugin::ui::tree_json(chat_page(c))
-        })
-    }
-
-    #[test]
-    fn in_a_wide_tab_the_terminals_stack_in_a_full_height_column_beside_the_conversation() {
-        let tree = page(|c| c.dock_narrow = Some(false));
-        let dock = dock_of(&tree).expect("the dock");
-        assert_eq!(dock["props"]["side"], "end");
-        let column = terminals_in(slot_of(dock, "end"));
-        // Newest first, each sharing the column's height.
-        let panes: Vec<_> = column.iter().map(|node| node["props"]["pane"].as_str().unwrap()).collect();
-        assert_eq!(panes, ["2", "1"]);
-        assert!(column.iter().all(|node| node["props"]["fill"] == true));
-        assert!(terminals_in(slot_of(dock, "start")).is_empty(), "none under the conversation");
-        assert_eq!(terminals_in(&tree).len(), 2, "and none left in the session panel's card");
-    }
-
-    #[test]
-    fn in_a_narrow_tab_or_before_the_page_has_measured_the_newest_goes_under_the_conversation() {
-        for measured in [None, Some(true)] {
-            let tree = page(|c| c.dock_narrow = measured);
-            let dock = dock_of(&tree).expect("the dock");
-            assert!(terminals_in(slot_of(dock, "end")).is_empty(), "{measured:?}: no column");
-            let below = terminals_in(slot_of(dock, "start"));
-            assert_eq!(below.len(), 1, "{measured:?}");
-            assert_eq!(below[0]["props"]["pane"], "2");
-            assert_eq!(below[0]["props"]["height"], DOCK_BELOW_HEIGHT);
-            assert!(below[0]["props"]["fill"].is_null());
-        }
-    }
-
-    #[test]
-    fn the_dock_is_the_one_split_the_page_keeps_with_or_without_a_terminal() {
-        let none = page(|c| c.terminals.clear());
-        let dock = dock_of(&none).expect("the dock, with nothing in it");
-        assert!(terminals_in(slot_of(dock, "end")).is_empty());
-        assert_eq!(dock["props"]["collapseBelow"], DOCK_REST + DOCK);
-        assert_eq!(dock["props"]["defaultSize"], DOCK);
-    }
-
-    #[test]
-    fn the_message_box_keeps_its_id_when_a_terminal_opens_and_when_the_dock_is_measured() {
-        fn find(node: &serde_json::Value) -> Option<u64> {
-            if node["type"] == "Textarea" && node["props"]["label"] == "Message" {
-                return node["id"].as_u64();
-            }
-            node["children"].as_array()?.iter().find_map(find)
-        }
-        let closed = find(&page(|c| {
-            c.terminals.clear();
-            c.dock_narrow = None;
-            c.narrow = Some(true);
-        }))
-        .expect("a message box");
-        let opened = find(&page(|c| c.dock_narrow = None)).expect("a message box");
-        let measured = find(&page(|c| c.dock_narrow = Some(true))).expect("a message box");
-        assert_eq!(closed, opened);
-        assert_eq!(closed, measured);
-        let dragged = find(&page(|c| c.dock_width = Some(600))).expect("a message box");
-        assert_eq!(closed, dragged);
     }
 }
 

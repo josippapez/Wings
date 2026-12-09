@@ -672,388 +672,134 @@
                                                     {
                                                       "children": [
                                                         {
-                                                          "children": [
-                                                            {
-                                                              "children": [
-                                                                {
-                                                                  "children": [],
-                                                                  "id": 2389537205846317,
-                                                                  "props": {},
-                                                                  "type": "Stack"
-                                                                },
-                                                                {
-                                                                  "children": [
-                                                                    {
-                                                                      "children": [
-                                                                        {
-                                                                          "children": [
-                                                                            {
-                                                                              "children": [
-                                                                                {
-                                                                                  "children": [
-                                                                                    {
-                                                                                      "children": [
-                                                                                        {
-                                                                                          "children": [],
-                                                                                          "id": 8956120392066171,
-                                                                                          "props": {
-                                                                                            "fill": "none",
-                                                                                            "shapes": [
-                                                                                              [
-                                                                                                "path",
-                                                                                                {
-                                                                                                  "d": "M21.801 10A10 10 0 1 1 17 3.335"
-                                                                                                }
-                                                                                              ],
-                                                                                              [
-                                                                                                "path",
-                                                                                                {
-                                                                                                  "d": "m9 11 3 3L22 4"
-                                                                                                }
-                                                                                              ]
-                                                                                            ],
-                                                                                            "size": 16,
-                                                                                            "stroke": "currentColor",
-                                                                                            "strokeLinecap": "round",
-                                                                                            "strokeLinejoin": "round",
-                                                                                            "strokeWidth": 2.0,
-                                                                                            "tone": "success",
-                                                                                            "viewBox": "0 0 24 24"
-                                                                                          },
-                                                                                          "type": "Svg"
-                                                                                        }
-                                                                                      ],
-                                                                                      "id": 6864539452297329,
-                                                                                      "props": {
-                                                                                        "align": "center",
-                                                                                        "justify": "center"
-                                                                                      },
-                                                                                      "type": "Row"
-                                                                                    }
-                                                                                  ],
-                                                                                  "id": 6003810008583195,
-                                                                                  "props": {
-                                                                                    "width": 16
-                                                                                  },
-                                                                                  "type": "Stack"
-                                                                                },
-                                                                                {
-                                                                                  "children": [
-                                                                                    {
-                                                                                      "id": 4508560481493035,
-                                                                                      "text": "Read 1 file",
-                                                                                      "type": "#text"
-                                                                                    }
-                                                                                  ],
-                                                                                  "id": 6053519961773535,
-                                                                                  "props": {
-                                                                                    "tone": "muted",
-                                                                                    "truncate": true
-                                                                                  },
-                                                                                  "type": "Text"
-                                                                                },
-                                                                                {
-                                                                                  "children": [],
-                                                                                  "id": 5888689752692597,
-                                                                                  "props": {
-                                                                                    "fill": "none",
-                                                                                    "shapes": [
-                                                                                      [
-                                                                                        "path",
-                                                                                        {
-                                                                                          "d": "m9 18 6-6-6-6"
-                                                                                        }
-                                                                                      ]
-                                                                                    ],
-                                                                                    "size": 14,
-                                                                                    "stroke": "currentColor",
-                                                                                    "strokeLinecap": "round",
-                                                                                    "strokeLinejoin": "round",
-                                                                                    "strokeWidth": 2.0,
-                                                                                    "tone": "muted",
-                                                                                    "viewBox": "0 0 24 24"
-                                                                                  },
-                                                                                  "type": "Svg"
-                                                                                }
-                                                                              ],
-                                                                              "id": 1787135672886075,
-                                                                              "props": {
-                                                                                "align": "center",
-                                                                                "gap": "s",
-                                                                                "grow": true
-                                                                              },
-                                                                              "type": "Row"
-                                                                            }
-                                                                          ],
-                                                                          "id": 4557493414878273,
-                                                                          "props": {
-                                                                            "onClick": "4557493414878273:onClick",
-                                                                            "title": "Show the steps"
-                                                                          },
-                                                                          "type": "ListButton"
-                                                                        },
-                                                                        {
-                                                                          "children": [],
-                                                                          "id": 8514668079841145,
-                                                                          "props": {
-                                                                            "gap": "s"
-                                                                          },
-                                                                          "type": "Stack"
-                                                                        }
-                                                                      ],
-                                                                      "id": 7097274346006063,
-                                                                      "props": {
-                                                                        "gap": "xs"
-                                                                      },
-                                                                      "type": "Stack"
-                                                                    },
-                                                                    {
-                                                                      "children": [
-                                                                        {
-                                                                          "children": [
-                                                                            {
-                                                                              "children": [],
-                                                                              "id": 6418321518501911,
-                                                                              "props": {
-                                                                                "width": 11
-                                                                              },
-                                                                              "type": "Stack"
-                                                                            },
-                                                                            {
-                                                                              "children": [
-                                                                                {
-                                                                                  "children": [],
-                                                                                  "id": 5056119352324433,
-                                                                                  "props": {
-                                                                                    "label": "Picture from a file read",
-                                                                                    "maxHeight": 150,
-                                                                                    "maxWidth": 200,
-                                                                                    "onClick": "5056119352324433:onClick",
-                                                                                    "radius": 8,
-                                                                                    "src": "p4136a2af2fe3e0b2"
-                                                                                  },
-                                                                                  "type": "Image"
-                                                                                }
-                                                                              ],
-                                                                              "id": 235070748482301,
-                                                                              "props": {
-                                                                                "gap": "s",
-                                                                                "grow": true,
-                                                                                "wrap": true
-                                                                              },
-                                                                              "type": "Row"
-                                                                            }
-                                                                          ],
-                                                                          "id": 8549868468491257,
-                                                                          "props": {
-                                                                            "gap": "s",
-                                                                            "grow": true
-                                                                          },
-                                                                          "type": "Row"
-                                                                        }
-                                                                      ],
-                                                                      "id": 119749157745867,
-                                                                      "props": {
-                                                                        "disabled": true
-                                                                      },
-                                                                      "type": "ListButton"
-                                                                    }
-                                                                  ],
-                                                                  "id": 203085843375985,
-                                                                  "props": {
-                                                                    "gap": "xs"
-                                                                  },
-                                                                  "type": "Stack"
-                                                                },
-                                                                {
-                                                                  "children": [
-                                                                    {
-                                                                      "children": [
-                                                                        {
-                                                                          "children": [
-                                                                            {
-                                                                              "children": [
-                                                                                {
-                                                                                  "id": 4889710832856573,
-                                                                                  "text": "Red.",
-                                                                                  "type": "#text"
-                                                                                }
-                                                                              ],
-                                                                              "id": 3476804071107453,
-                                                                              "props": {
-                                                                                "grow": true
-                                                                              },
-                                                                              "type": "Text"
-                                                                            }
-                                                                          ],
-                                                                          "id": 5977746416744049,
-                                                                          "props": {
-                                                                            "gap": "m",
-                                                                            "links": true,
-                                                                            "markdown": true
-                                                                          },
-                                                                          "type": "Stack"
-                                                                        }
-                                                                      ],
-                                                                      "id": 2262668371262651,
-                                                                      "props": {
-                                                                        "gap": "m"
-                                                                      },
-                                                                      "type": "Stack"
-                                                                    },
-                                                                    {
-                                                                      "children": [
-                                                                        {
-                                                                          "children": [
-                                                                            {
-                                                                              "children": [
-                                                                                {
-                                                                                  "id": 4362132514508263,
-                                                                                  "text": "",
-                                                                                  "type": "#text"
-                                                                                },
-                                                                                {
-                                                                                  "children": [],
-                                                                                  "id": 8886428976975569,
-                                                                                  "props": {
-                                                                                    "fill": "none",
-                                                                                    "shapes": [
-                                                                                      [
-                                                                                        "path",
-                                                                                        {
-                                                                                          "d": "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z"
-                                                                                        }
-                                                                                      ],
-                                                                                      [
-                                                                                        "path",
-                                                                                        {
-                                                                                          "d": "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
-                                                                                        }
-                                                                                      ]
-                                                                                    ],
-                                                                                    "size": 14,
-                                                                                    "stroke": "currentColor",
-                                                                                    "strokeLinecap": "round",
-                                                                                    "strokeLinejoin": "round",
-                                                                                    "strokeWidth": 2.0,
-                                                                                    "tone": "muted",
-                                                                                    "viewBox": "0 0 24 24"
-                                                                                  },
-                                                                                  "type": "Svg"
-                                                                                }
-                                                                              ],
-                                                                              "id": 3452579190851941,
-                                                                              "props": {
-                                                                                "label": "Copy this reply",
-                                                                                "onClick": "3452579190851941:onClick",
-                                                                                "size": "icon-sm",
-                                                                                "title": "Copy this reply",
-                                                                                "variant": "ghost"
-                                                                              },
-                                                                              "type": "Button"
-                                                                            }
-                                                                          ],
-                                                                          "id": 7726667185652799,
-                                                                          "props": {
-                                                                            "align": "center",
-                                                                            "gap": "xs"
-                                                                          },
-                                                                          "type": "Row"
-                                                                        }
-                                                                      ],
-                                                                      "id": 6460562638411133,
-                                                                      "props": {
-                                                                        "align": "center",
-                                                                        "gap": "s"
-                                                                      },
-                                                                      "type": "Row"
-                                                                    }
-                                                                  ],
-                                                                  "id": 7452127906836017,
-                                                                  "props": {
-                                                                    "gap": "xs",
-                                                                    "hoverGroup": true
-                                                                  },
-                                                                  "type": "Stack"
-                                                                }
-                                                              ],
-                                                              "id": 4003037062455679,
-                                                              "props": {
-                                                                "enter": "rise",
-                                                                "gap": "l",
-                                                                "maxWidth": 700,
-                                                                "onContextMenu": "4003037062455679:onContextMenu"
-                                                              },
-                                                              "type": "Stack"
-                                                            }
-                                                          ],
-                                                          "id": 6522340340960047,
-                                                          "props": {
-                                                            "follow": "end",
-                                                            "onFollow": "6522340340960047:onFollow",
-                                                            "textScale": 1.0
-                                                          },
-                                                          "type": "Scroll"
-                                                        }
-                                                      ],
-                                                      "id": 7813310230980819,
-                                                      "props": {
-                                                        "fill": true,
-                                                        "gap": "none"
-                                                      },
-                                                      "type": "Stack"
-                                                    }
-                                                  ],
-                                                  "id": 573851205744231,
-                                                  "props": {
-                                                    "fill": true,
-                                                    "gap": "none"
-                                                  },
-                                                  "type": "Stack"
-                                                },
-                                                {
-                                                  "children": [],
-                                                  "id": 2709353181165041,
-                                                  "props": {
-                                                    "gap": "none"
-                                                  },
-                                                  "type": "Stack"
-                                                },
-                                                {
-                                                  "children": [
-                                                    {
-                                                      "children": [
+                                                          "children": [],
+                                                          "id": 4344052681822091,
+                                                          "props": {},
+                                                          "type": "Stack"
+                                                        },
                                                         {
                                                           "children": [
                                                             {
                                                               "children": [
                                                                 {
-                                                                  "children": [],
-                                                                  "id": 3946801662461565,
+                                                                  "children": [
+                                                                    {
+                                                                      "children": [
+                                                                        {
+                                                                          "children": [
+                                                                            {
+                                                                              "children": [
+                                                                                {
+                                                                                  "children": [],
+                                                                                  "id": 4837574957848375,
+                                                                                  "props": {
+                                                                                    "fill": "none",
+                                                                                    "shapes": [
+                                                                                      [
+                                                                                        "path",
+                                                                                        {
+                                                                                          "d": "M21.801 10A10 10 0 1 1 17 3.335"
+                                                                                        }
+                                                                                      ],
+                                                                                      [
+                                                                                        "path",
+                                                                                        {
+                                                                                          "d": "m9 11 3 3L22 4"
+                                                                                        }
+                                                                                      ]
+                                                                                    ],
+                                                                                    "size": 16,
+                                                                                    "stroke": "currentColor",
+                                                                                    "strokeLinecap": "round",
+                                                                                    "strokeLinejoin": "round",
+                                                                                    "strokeWidth": 2.0,
+                                                                                    "tone": "success",
+                                                                                    "viewBox": "0 0 24 24"
+                                                                                  },
+                                                                                  "type": "Svg"
+                                                                                }
+                                                                              ],
+                                                                              "id": 8422489943949645,
+                                                                              "props": {
+                                                                                "align": "center",
+                                                                                "justify": "center"
+                                                                              },
+                                                                              "type": "Row"
+                                                                            }
+                                                                          ],
+                                                                          "id": 4256141349332117,
+                                                                          "props": {
+                                                                            "width": 16
+                                                                          },
+                                                                          "type": "Stack"
+                                                                        },
+                                                                        {
+                                                                          "children": [
+                                                                            {
+                                                                              "id": 2866014453169093,
+                                                                              "text": "Read 1 file",
+                                                                              "type": "#text"
+                                                                            }
+                                                                          ],
+                                                                          "id": 560353823646609,
+                                                                          "props": {
+                                                                            "tone": "muted",
+                                                                            "truncate": true
+                                                                          },
+                                                                          "type": "Text"
+                                                                        },
+                                                                        {
+                                                                          "children": [],
+                                                                          "id": 8651885915194099,
+                                                                          "props": {
+                                                                            "fill": "none",
+                                                                            "shapes": [
+                                                                              [
+                                                                                "path",
+                                                                                {
+                                                                                  "d": "m9 18 6-6-6-6"
+                                                                                }
+                                                                              ]
+                                                                            ],
+                                                                            "size": 14,
+                                                                            "stroke": "currentColor",
+                                                                            "strokeLinecap": "round",
+                                                                            "strokeLinejoin": "round",
+                                                                            "strokeWidth": 2.0,
+                                                                            "tone": "muted",
+                                                                            "viewBox": "0 0 24 24"
+                                                                          },
+                                                                          "type": "Svg"
+                                                                        }
+                                                                      ],
+                                                                      "id": 584779980954771,
+                                                                      "props": {
+                                                                        "align": "center",
+                                                                        "gap": "s",
+                                                                        "grow": true
+                                                                      },
+                                                                      "type": "Row"
+                                                                    }
+                                                                  ],
+                                                                  "id": 7689465761204239,
                                                                   "props": {
-                                                                    "autoFocus": true,
-                                                                    "autoHighlight": true,
-                                                                    "disabled": true,
-                                                                    "grow": true,
-                                                                    "historyKeys": true,
-                                                                    "label": "Message",
-                                                                    "onChange": "3946801662461565:onChange",
-                                                                    "onKeyDown": "3946801662461565:onKeyDown",
-                                                                    "onPasteImage": "3946801662461565:onPasteImage",
-                                                                    "placeholder": "Reply to Claude…",
-                                                                    "rows": 2,
-                                                                    "submitOnEnter": true,
-                                                                    "takesShiftTab": true,
-                                                                    "takesTab": false,
-                                                                    "value": "",
-                                                                    "variant": "bare"
+                                                                    "onClick": "7689465761204239:onClick",
+                                                                    "title": "Show the steps"
                                                                   },
-                                                                  "type": "Textarea"
+                                                                  "type": "ListButton"
+                                                                },
+                                                                {
+                                                                  "children": [],
+                                                                  "id": 1620680983325581,
+                                                                  "props": {
+                                                                    "gap": "s"
+                                                                  },
+                                                                  "type": "Stack"
                                                                 }
                                                               ],
-                                                              "id": 5414119396571867,
+                                                              "id": 6935393232195441,
                                                               "props": {
-                                                                "gap": "s"
+                                                                "gap": "xs"
                                                               },
                                                               "type": "Stack"
                                                             },
@@ -1062,165 +808,374 @@
                                                                 {
                                                                   "children": [
                                                                     {
-                                                                      "id": 7280794836886911,
-                                                                      "text": "",
-                                                                      "type": "#text"
+                                                                      "children": [],
+                                                                      "id": 7248988429313863,
+                                                                      "props": {
+                                                                        "width": 11
+                                                                      },
+                                                                      "type": "Stack"
                                                                     },
                                                                     {
-                                                                      "children": [],
-                                                                      "id": 7945361209494745,
+                                                                      "children": [
+                                                                        {
+                                                                          "children": [],
+                                                                          "id": 3484415412649821,
+                                                                          "props": {
+                                                                            "label": "Picture from a file read",
+                                                                            "maxHeight": 150,
+                                                                            "maxWidth": 200,
+                                                                            "onClick": "3484415412649821:onClick",
+                                                                            "radius": 8,
+                                                                            "src": "p4136a2af2fe3e0b2"
+                                                                          },
+                                                                          "type": "Image"
+                                                                        }
+                                                                      ],
+                                                                      "id": 4145001166840685,
                                                                       "props": {
-                                                                        "fill": "none",
-                                                                        "shapes": [
-                                                                          [
-                                                                            "path",
-                                                                            {
-                                                                              "d": "M5 12h14"
-                                                                            }
-                                                                          ],
-                                                                          [
-                                                                            "path",
-                                                                            {
-                                                                              "d": "M12 5v14"
-                                                                            }
-                                                                          ]
-                                                                        ],
-                                                                        "size": 16,
-                                                                        "stroke": "currentColor",
-                                                                        "strokeLinecap": "round",
-                                                                        "strokeLinejoin": "round",
-                                                                        "strokeWidth": 2.0,
-                                                                        "tone": "muted",
-                                                                        "viewBox": "0 0 24 24"
+                                                                        "gap": "s",
+                                                                        "grow": true,
+                                                                        "wrap": true
                                                                       },
-                                                                      "type": "Svg"
+                                                                      "type": "Row"
                                                                     }
                                                                   ],
-                                                                  "id": 3634847876246719,
+                                                                  "id": 1900343792846307,
                                                                   "props": {
-                                                                    "disabled": true,
-                                                                    "label": "Attach images",
-                                                                    "onClick": "3634847876246719:onClick",
-                                                                    "round": true,
-                                                                    "size": "icon-sm",
-                                                                    "title": "Attach images",
-                                                                    "variant": "ghost"
-                                                                  },
-                                                                  "type": "Button"
-                                                                },
-                                                                {
-                                                                  "children": [],
-                                                                  "id": 2573162419749403,
-                                                                  "props": {
+                                                                    "gap": "s",
                                                                     "grow": true
                                                                   },
-                                                                  "type": "Stack"
-                                                                },
+                                                                  "type": "Row"
+                                                                }
+                                                              ],
+                                                              "id": 6722973303833121,
+                                                              "props": {
+                                                                "disabled": true
+                                                              },
+                                                              "type": "ListButton"
+                                                            }
+                                                          ],
+                                                          "id": 6845761118883663,
+                                                          "props": {
+                                                            "gap": "xs"
+                                                          },
+                                                          "type": "Stack"
+                                                        },
+                                                        {
+                                                          "children": [
+                                                            {
+                                                              "children": [
                                                                 {
                                                                   "children": [
                                                                     {
-                                                                      "id": 6270312831917241,
-                                                                      "text": "",
-                                                                      "type": "#text"
-                                                                    },
-                                                                    {
-                                                                      "children": [],
-                                                                      "id": 8484310359218531,
+                                                                      "children": [
+                                                                        {
+                                                                          "id": 2344111662088551,
+                                                                          "text": "Red.",
+                                                                          "type": "#text"
+                                                                        }
+                                                                      ],
+                                                                      "id": 5172590029268979,
                                                                       "props": {
-                                                                        "fill": "none",
-                                                                        "shapes": [
-                                                                          [
-                                                                            "path",
-                                                                            {
-                                                                              "d": "M7 12V2M2.5 6.5 7 2l4.5 4.5"
-                                                                            }
-                                                                          ]
-                                                                        ],
-                                                                        "size": 14,
-                                                                        "stroke": "currentColor",
-                                                                        "strokeLinecap": "round",
-                                                                        "strokeLinejoin": "round",
-                                                                        "strokeWidth": 2.0,
-                                                                        "tone": "muted",
-                                                                        "viewBox": "0 0 14 14"
+                                                                        "grow": true
                                                                       },
-                                                                      "type": "Svg"
+                                                                      "type": "Text"
                                                                     }
                                                                   ],
-                                                                  "id": 6432299492962299,
+                                                                  "id": 5664891973063637,
                                                                   "props": {
-                                                                    "disabled": true,
-                                                                    "label": "Send",
-                                                                    "onClick": "6432299492962299:onClick",
-                                                                    "round": true,
-                                                                    "size": "icon-sm",
-                                                                    "title": "Send (Enter)",
-                                                                    "variant": "default"
+                                                                    "gap": "m",
+                                                                    "links": true,
+                                                                    "markdown": true
                                                                   },
-                                                                  "type": "Button"
+                                                                  "type": "Stack"
                                                                 }
                                                               ],
-                                                              "id": 7751284242996631,
+                                                              "id": 6341669886677951,
+                                                              "props": {
+                                                                "gap": "m"
+                                                              },
+                                                              "type": "Stack"
+                                                            },
+                                                            {
+                                                              "children": [
+                                                                {
+                                                                  "children": [
+                                                                    {
+                                                                      "children": [
+                                                                        {
+                                                                          "id": 55090929669087,
+                                                                          "text": "",
+                                                                          "type": "#text"
+                                                                        },
+                                                                        {
+                                                                          "children": [],
+                                                                          "id": 2322286902643737,
+                                                                          "props": {
+                                                                            "fill": "none",
+                                                                            "shapes": [
+                                                                              [
+                                                                                "path",
+                                                                                {
+                                                                                  "d": "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z"
+                                                                                }
+                                                                              ],
+                                                                              [
+                                                                                "path",
+                                                                                {
+                                                                                  "d": "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                                                                                }
+                                                                              ]
+                                                                            ],
+                                                                            "size": 14,
+                                                                            "stroke": "currentColor",
+                                                                            "strokeLinecap": "round",
+                                                                            "strokeLinejoin": "round",
+                                                                            "strokeWidth": 2.0,
+                                                                            "tone": "muted",
+                                                                            "viewBox": "0 0 24 24"
+                                                                          },
+                                                                          "type": "Svg"
+                                                                        }
+                                                                      ],
+                                                                      "id": 6476529768777181,
+                                                                      "props": {
+                                                                        "label": "Copy this reply",
+                                                                        "onClick": "6476529768777181:onClick",
+                                                                        "size": "icon-sm",
+                                                                        "title": "Copy this reply",
+                                                                        "variant": "ghost"
+                                                                      },
+                                                                      "type": "Button"
+                                                                    }
+                                                                  ],
+                                                                  "id": 7148339433119917,
+                                                                  "props": {
+                                                                    "align": "center",
+                                                                    "gap": "xs"
+                                                                  },
+                                                                  "type": "Row"
+                                                                }
+                                                              ],
+                                                              "id": 1422444036902713,
                                                               "props": {
                                                                 "align": "center",
-                                                                "gap": "xs"
+                                                                "gap": "s"
                                                               },
                                                               "type": "Row"
                                                             }
                                                           ],
-                                                          "id": 512165470952713,
+                                                          "id": 5803117154337473,
                                                           "props": {
-                                                            "variant": "well"
+                                                            "gap": "xs",
+                                                            "hoverGroup": true
                                                           },
-                                                          "type": "Card"
+                                                          "type": "Stack"
                                                         }
                                                       ],
-                                                      "id": 2257572214968481,
+                                                      "id": 8076914081692391,
                                                       "props": {
-                                                        "gap": "s",
-                                                        "maxWidth": 700
+                                                        "enter": "rise",
+                                                        "gap": "l",
+                                                        "maxWidth": 700,
+                                                        "onContextMenu": "8076914081692391:onContextMenu"
                                                       },
                                                       "type": "Stack"
                                                     }
                                                   ],
-                                                  "id": 2430434106350125,
+                                                  "id": 2983280497327453,
                                                   "props": {
-                                                    "edge": "none"
+                                                    "follow": "end",
+                                                    "onFollow": "2983280497327453:onFollow",
+                                                    "textScale": 1.0
                                                   },
-                                                  "type": "Bar"
+                                                  "type": "Scroll"
                                                 }
                                               ],
-                                              "id": 6248386182481761,
+                                              "id": 6508650584779827,
                                               "props": {
-                                                "name": "start"
+                                                "fill": true,
+                                                "gap": "none"
                                               },
-                                              "type": "Slot"
-                                            },
-                                            {
-                                              "children": [],
-                                              "id": 4394270324799137,
-                                              "props": {
-                                                "name": "end"
-                                              },
-                                              "type": "Slot"
+                                              "type": "Stack"
                                             }
                                           ],
-                                          "id": 6826321109350137,
+                                          "id": 7422507763217459,
                                           "props": {
-                                            "collapseBelow": 760,
-                                            "defaultSize": 400,
-                                            "dock": true,
-                                            "hairline": false,
-                                            "insetColumn": 728,
-                                            "insetLeast": 508,
-                                            "minRest": 360,
-                                            "minSize": 280,
-                                            "onNarrow": "6826321109350137:onNarrow",
-                                            "onResize": "6826321109350137:onResize",
-                                            "resetSize": 400,
-                                            "side": "end"
+                                            "fill": true,
+                                            "gap": "none"
                                           },
-                                          "type": "Split"
+                                          "type": "Stack"
+                                        },
+                                        {
+                                          "children": [
+                                            {
+                                              "children": [
+                                                {
+                                                  "children": [
+                                                    {
+                                                      "children": [
+                                                        {
+                                                          "children": [],
+                                                          "id": 1955886487810519,
+                                                          "props": {
+                                                            "autoFocus": true,
+                                                            "autoHighlight": true,
+                                                            "disabled": true,
+                                                            "grow": true,
+                                                            "historyKeys": true,
+                                                            "label": "Message",
+                                                            "onChange": "1955886487810519:onChange",
+                                                            "onKeyDown": "1955886487810519:onKeyDown",
+                                                            "onPasteImage": "1955886487810519:onPasteImage",
+                                                            "placeholder": "Reply to Claude…",
+                                                            "rows": 2,
+                                                            "submitOnEnter": true,
+                                                            "takesShiftTab": true,
+                                                            "takesTab": false,
+                                                            "value": "",
+                                                            "variant": "bare"
+                                                          },
+                                                          "type": "Textarea"
+                                                        }
+                                                      ],
+                                                      "id": 2534853290158165,
+                                                      "props": {
+                                                        "gap": "s"
+                                                      },
+                                                      "type": "Stack"
+                                                    },
+                                                    {
+                                                      "children": [
+                                                        {
+                                                          "children": [
+                                                            {
+                                                              "id": 789714039543249,
+                                                              "text": "",
+                                                              "type": "#text"
+                                                            },
+                                                            {
+                                                              "children": [],
+                                                              "id": 4756436323027851,
+                                                              "props": {
+                                                                "fill": "none",
+                                                                "shapes": [
+                                                                  [
+                                                                    "path",
+                                                                    {
+                                                                      "d": "M5 12h14"
+                                                                    }
+                                                                  ],
+                                                                  [
+                                                                    "path",
+                                                                    {
+                                                                      "d": "M12 5v14"
+                                                                    }
+                                                                  ]
+                                                                ],
+                                                                "size": 16,
+                                                                "stroke": "currentColor",
+                                                                "strokeLinecap": "round",
+                                                                "strokeLinejoin": "round",
+                                                                "strokeWidth": 2.0,
+                                                                "tone": "muted",
+                                                                "viewBox": "0 0 24 24"
+                                                              },
+                                                              "type": "Svg"
+                                                            }
+                                                          ],
+                                                          "id": 3130294894638329,
+                                                          "props": {
+                                                            "disabled": true,
+                                                            "label": "Attach images",
+                                                            "onClick": "3130294894638329:onClick",
+                                                            "round": true,
+                                                            "size": "icon-sm",
+                                                            "title": "Attach images",
+                                                            "variant": "ghost"
+                                                          },
+                                                          "type": "Button"
+                                                        },
+                                                        {
+                                                          "children": [],
+                                                          "id": 2485439262541965,
+                                                          "props": {
+                                                            "grow": true
+                                                          },
+                                                          "type": "Stack"
+                                                        },
+                                                        {
+                                                          "children": [
+                                                            {
+                                                              "id": 6095145326333097,
+                                                              "text": "",
+                                                              "type": "#text"
+                                                            },
+                                                            {
+                                                              "children": [],
+                                                              "id": 2400323105640371,
+                                                              "props": {
+                                                                "fill": "none",
+                                                                "shapes": [
+                                                                  [
+                                                                    "path",
+                                                                    {
+                                                                      "d": "M7 12V2M2.5 6.5 7 2l4.5 4.5"
+                                                                    }
+                                                                  ]
+                                                                ],
+                                                                "size": 14,
+                                                                "stroke": "currentColor",
+                                                                "strokeLinecap": "round",
+                                                                "strokeLinejoin": "round",
+                                                                "strokeWidth": 2.0,
+                                                                "tone": "muted",
+                                                                "viewBox": "0 0 14 14"
+                                                              },
+                                                              "type": "Svg"
+                                                            }
+                                                          ],
+                                                          "id": 4942682810591997,
+                                                          "props": {
+                                                            "disabled": true,
+                                                            "label": "Send",
+                                                            "onClick": "4942682810591997:onClick",
+                                                            "round": true,
+                                                            "size": "icon-sm",
+                                                            "title": "Send (Enter)",
+                                                            "variant": "default"
+                                                          },
+                                                          "type": "Button"
+                                                        }
+                                                      ],
+                                                      "id": 3601564755012737,
+                                                      "props": {
+                                                        "align": "center",
+                                                        "gap": "xs"
+                                                      },
+                                                      "type": "Row"
+                                                    }
+                                                  ],
+                                                  "id": 1930941211776429,
+                                                  "props": {
+                                                    "variant": "well"
+                                                  },
+                                                  "type": "Card"
+                                                }
+                                              ],
+                                              "id": 894690688884081,
+                                              "props": {
+                                                "gap": "s",
+                                                "maxWidth": 700
+                                              },
+                                              "type": "Stack"
+                                            }
+                                          ],
+                                          "id": 3379210206223397,
+                                          "props": {
+                                            "edge": "none"
+                                          },
+                                          "type": "Bar"
                                         }
                                       ],
                                       "id": 6970429730539463,
@@ -1240,14 +1195,17 @@
                                   ],
                                   "id": 1740564782242481,
                                   "props": {
-                                    "collapseBelow": 900,
-                                    "defaultSize": 420,
+                                    "collapseBelow": 760,
+                                    "defaultSize": 400,
                                     "dock": true,
-                                    "minRest": 480,
+                                    "hairline": false,
+                                    "insetColumn": 728,
+                                    "insetLeast": 508,
+                                    "minRest": 360,
                                     "minSize": 280,
                                     "onNarrow": "1740564782242481:onNarrow",
                                     "onResize": "1740564782242481:onResize",
-                                    "resetSize": 420,
+                                    "resetSize": 400,
                                     "side": "end"
                                   },
                                   "type": "Split"

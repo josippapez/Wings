@@ -94,9 +94,6 @@ impl Workspace {
                 projects.insert(pane, path.to_string_lossy().into_owned());
             }
         }
-        for (pane, path) in self.page_terminal_projects() {
-            projects.insert(pane, path.to_string_lossy().into_owned());
-        }
         let mut probes: Vec<PaneProbe> = self
             .panes
             .iter()

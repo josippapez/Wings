@@ -56,7 +56,8 @@ pub enum Pane {
     Session,
     /// A tab Claude had Browser open for this chat, by its id, drawn live in the pane (`browsing.rs`).
     Tab(u32),
-    /// A terminal tab of the project lent to this chat, by its tab's id, drawn live in the pane (`dock.rs`).
+    /// A terminal tab of the project lent to this chat, by its tab's id, drawn live in the pane (`dock.rs`): one you picked or
+    /// one Claude opened.
     Terminal(u32),
 }
 
@@ -238,10 +239,22 @@ pub fn set_narrow(narrow: bool) {
     chat::with(|c| {
         // Work that came while the page had no room (or hadn't said yet) didn't bring Live in: it comes once there is room.
         let roomless = c.pane_narrow != Some(false);
+        let unmeasured = c.pane_narrow.is_none();
         c.pane_narrow = Some(narrow);
         if roomless && !narrow && c.pane.is_none() && !c.live_shut && crate::live_stack::busy(c) > 0 {
             c.pane = Some(Pane::Live);
             c.live_came = true;
+        }
+        // So does the newest terminal Claude opened before the page first measured (`dock::heard`), over a Live that came.
+        if unmeasured
+            && !narrow
+            && c.full.is_none()
+            && c.pane.is_none_or(|pane| pane == Pane::Live && c.live_came)
+            && let Some(tab) = c.lent.iter().rev().find(|lent| lent.agent).map(|lent| lent.tab)
+        {
+            c.pane = Some(Pane::Terminal(tab));
+            c.dock_front = Some(tab);
+            c.live_came = false;
         }
     });
 }
@@ -427,7 +440,8 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(tools)
         .maybe(widen_button)
         .children(crate::dock::head_buttons(c, pane))
-        .child(icon_button("Close", &icons::CLOSE, close).tooltip(if crate::dock::is_dock(pane) { "Hide the dock" } else { "Close" }).key("pane-close"));
+        // A dock item's one close button closes it for good; the header's buttons hide the dock.
+        .child(if crate::dock::items(c).contains(&pane) { crate::dock::close_button(pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") });
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
     // The Live stack's cards fade and rise in as tools start, instead of appearing at once, fade out as they finish, and the
     // cards after one glide to its new height instead of jumping (`exit` needs Wings 0.2.185; an older one ignores it).

@@ -1,10 +1,6 @@
 use super::*;
 use crate::session::Report;
 
-fn terminal(pane: &str) -> crate::chat::Terminal {
-    crate::chat::Terminal { pane: pane.into() }
-}
-
 /// Where what the page shows of the conversation starts and ends, as items.
 fn shows(c: &Chat) -> (usize, usize) {
     let end = end_of(c);
@@ -2624,7 +2620,7 @@ mod panes {
 
         fn tabs_asked(asked: &std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>) -> Vec<(String, Value)> {
             wings_plugin::host::testing::settle();
-            asked.borrow().iter().filter(|(method, _)| matches!(method.as_str(), "showTab" | "placeTab")).cloned().collect()
+            asked.borrow().iter().filter(|(method, _)| matches!(method.as_str(), "showTab" | "placeTab" | "closeProjectTab")).cloned().collect()
         }
 
         /// Wings lists the tab `id` as moved into a tab of its own (`own`), or back.
@@ -2634,18 +2630,44 @@ mod panes {
             crate::browsing::heard(&list);
         }
 
-        /// A page too narrow for the pane beside the conversation: the card goes to the tab straight away.
+        /// A page too narrow for the pane beside the conversation: Show puts Claude's tab full screen in the chat, under the
+        /// breadcrumb back to it, and never moves it into a tab of its own.
         #[test]
-        fn too_narrow_for_the_pane_the_card_goes_to_the_tab() {
+        fn too_narrow_for_the_pane_show_puts_the_tab_full_screen_in_the_chat() {
             opened(&[13]);
             chat::with(|c| {
+                (c.pane, c.full) = (None, None);
                 c.pane_narrow = Some(true);
                 c.session.set_rows(vec![browsed("b1", "shop.test/orders")]);
             });
-            assert!(!has("Show"), "{}", drawn());
+            assert!(!has("Go to tab"), "{}", drawn());
             let asked = asked();
-            click("Go to tab");
-            assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "13" }))]);
+            click("Show");
+            assert!(tabs_asked(&asked).is_empty(), "nothing moved: {:?}", tabs_asked(&asked));
+            assert_eq!(chat::with(|c| crate::dock::full_screen(c)), Some(Pane::Tab(13)));
+            let page = drawn();
+            assert!(page.contains("OpenedTab") && page.contains("Back to Claude chat") && page.contains("Close Claude's browser tab"), "{page}");
+            assert!(!page.contains("Looked at Cart"), "in the conversation's place: {page}");
+        }
+
+        /// Claude's tab beside the chat has the terminals' head: Full screen puts it in the conversation's place under the
+        /// breadcrumb, Beside the chat puts it back, and its one close button closes the tab; nothing moves it into a tab of
+        /// its own.
+        #[test]
+        fn the_browser_beside_the_chat_goes_full_screen_in_the_chat_and_closes_its_tab() {
+            opened(&[13]);
+            chat::with(|c| (c.pane_narrow, c.pane, c.full) = (Some(false), Some(Pane::Tab(13)), None));
+            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/orders")]));
+            let asked = asked();
+            click("Full screen");
+            assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(Pane::Tab(13)), None));
+            let page = drawn();
+            assert!(page.contains("OpenedTab") && page.contains("Back to Claude chat") && !page.contains("Looked at Cart"), "{page}");
+            click("Beside the chat");
+            assert_eq!(chat::with(|c| (c.full, c.pane)), (None, Some(Pane::Tab(13))));
+            click("Close");
+            assert_eq!(tabs_asked(&asked), [("closeProjectTab".to_owned(), json!({ "tab": "13" }))]);
+            assert_eq!(chat::with(|c| c.pane), None);
         }
 
         /// Moved into a tab of its own, the tab stays there: the pane points at it with Go to tab and Bring it back here, the

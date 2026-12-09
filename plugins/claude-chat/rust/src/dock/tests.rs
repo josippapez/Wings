@@ -118,7 +118,7 @@ fn full_screen_takes_the_conversations_place_under_a_breadcrumb_back_to_the_chat
     chat::with(|c| heard(c, listed(&[4])));
     let (docked, _) = page();
     press("Full screen");
-    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(4), None));
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(Pane::Terminal(4)), None));
     let (tree, _) = page();
     let split = pane_split(&tree);
     assert_eq!(lent_terminals(slot(split, "start")), ["104"], "in the conversation's place");
@@ -143,13 +143,13 @@ fn in_a_page_too_narrow_for_the_dock_a_lent_terminal_opens_full_screen() {
     setup(true);
     calls(|_| Value::Null);
     chat::with(|c| heard(c, listed(&[4])));
-    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(4), None));
+    assert_eq!(chat::with(|c| (c.full, c.pane)), (Some(Pane::Terminal(4)), None));
     let (tree, _) = page();
     assert_eq!(lent_terminals(slot(pane_split(&tree), "start")), ["104"]);
     assert!(all(&tree, &|n| n["props"]["label"] == "Beside the chat").is_empty(), "no room beside the chat, so no button to put it there");
     // A terminal in the dock before the page said it was narrow shows full screen too, not as a pane in the chat's place.
     chat::with(|c| (c.full, c.pane) = (None, Some(Pane::Terminal(4))));
-    assert_eq!(chat::with(|c| full_screen(c).map(|lent| lent.tab)), Some(4));
+    assert_eq!(chat::with(|c| full_screen(c)), Some(Pane::Terminal(4)));
     let (tree, _) = page();
     assert!(!all(&tree, &|n| n["props"]["label"] == "Back to Claude chat").is_empty());
     press("Back to Claude chat");
@@ -157,7 +157,7 @@ fn in_a_page_too_narrow_for_the_dock_a_lent_terminal_opens_full_screen() {
 }
 
 #[test]
-fn give_back_undocks_the_terminal_and_the_dock_shows_what_else_it_holds() {
+fn close_ends_the_terminal_and_the_dock_shows_what_else_it_holds() {
     setup(false);
     let asked = calls(|_| Value::Null);
     chat::with(|c| heard(c, listed(&[4, 6])));
@@ -165,17 +165,86 @@ fn give_back_undocks_the_terminal_and_the_dock_shows_what_else_it_holds() {
     let (tree, _) = page();
     let tabs: Vec<_> = all(&tree, &|n| n["type"] == "Button" && n["props"].get("pressed").is_some() && n["props"]["title"].as_str().is_some_and(|title| title.starts_with("pnpm dev"))).iter().map(|n| (said(n), n["props"]["pressed"] == true)).collect();
     assert_eq!(tabs, [("pnpm dev 4".to_owned(), false), ("pnpm dev 6".to_owned(), true)], "a tab for each, the front one lit");
-    press("Give back");
-    assert!(asked.borrow().contains(&("undockProjectTab".to_owned(), json!({ "tab": "6" }))), "{:?}", asked.borrow());
+    assert!(all(&tree, &|n| n["props"]["label"] == "Give back").is_empty(), "no giving back");
+    assert_eq!(all(&tree, &|n| n["props"]["label"] == "Close").len(), 1, "one close button: {tree}");
+    press("Close");
+    assert!(asked.borrow().contains(&("closeProjectTab".to_owned(), json!({ "tab": "6" }))), "{:?}", asked.borrow());
     assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
     // Wings lists it no more.
     chat::with(|c| heard(c, listed(&[4])));
     assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)));
-    // Given back from full screen.
+    // Closed from full screen.
     press("Full screen");
-    press("Give back");
-    assert!(asked.borrow().contains(&("undockProjectTab".to_owned(), json!({ "tab": "4" }))));
+    let (tree, _) = page();
+    assert!(all(&tree, &|n| n["props"]["label"] == "Give back").is_empty());
+    press("Close");
+    assert!(asked.borrow().contains(&("closeProjectTab".to_owned(), json!({ "tab": "4" }))));
     assert_eq!(chat::with(|c| c.full), None);
+}
+
+/// Wings lends the chat the terminal Claude opened, as tab `tab`.
+fn claudes(tab: u32, running: bool) -> Lent {
+    Lent::of(&json!({ "paneId": format!("{}", 200 + tab), "title": "make all", "running": running, "lent": true, "tab": tab.to_string(), "agent": true })).unwrap()
+}
+
+#[test]
+fn a_terminal_claude_opens_shows_in_the_dock_as_claudes_with_full_screen_and_close() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| heard(c, vec![claudes(8, true)]));
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (Some(Pane::Terminal(8)), None), "the pane opens on it beside the chat");
+    let (tree, _) = page();
+    let split = pane_split(&tree);
+    let drawn: Vec<_> = all(slot(split, "end"), &|n| n["type"] == "Terminal").iter().map(|n| n["props"]["pane"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(drawn, ["208"]);
+    let head = slot(split, "end");
+    assert!(said(head).contains("make all") && said(head).contains("Running · Claude's terminal"), "{}", said(head));
+    let labels: Vec<_> = all(head, &|n| n["type"] == "Button").iter().filter_map(|n| n["props"]["label"].as_str()).map(str::to_owned).collect();
+    assert!(labels.contains(&"Full screen".to_owned()) && labels.contains(&"Close".to_owned()) && !labels.contains(&"Give back".to_owned()), "{labels:?}");
+    // Your own terminal says so.
+    chat::with(|c| heard(c, listed(&[4])));
+    let (tree, _) = page();
+    assert!(said(&tree).contains("Running · your terminal"));
+}
+
+#[test]
+fn in_a_narrow_page_a_terminal_claude_opens_waits_behind_the_headers_button() {
+    setup(true);
+    calls(|_| Value::Null);
+    chat::with(|c| heard(c, vec![claudes(8, true)]));
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (None, None), "the conversation stays");
+    let (tree, _) = page();
+    let button = all(&tree, &|n| n["props"]["label"] == "Terminals");
+    assert_eq!(button.len(), 1, "the header's button: {tree}");
+    assert!(!all(button[0], &|n| n["type"] == "Dot").is_empty(), "with a dot while it runs");
+    press("Terminals");
+    assert_eq!(chat::with(|c| c.full), Some(Pane::Terminal(8)), "the button shows it, full screen where there's no room beside the chat");
+}
+
+#[test]
+fn a_terminal_claude_opened_before_the_page_measured_comes_in_once_it_has_room() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| c.pane_narrow = None);
+    chat::with(|c| heard(c, vec![claudes(8, false)]));
+    assert_eq!(chat::with(|c| c.pane), None, "not yet: the page may be narrow");
+    crate::pane::set_narrow(false);
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (Some(Pane::Terminal(8)), None));
+    // A narrow page keeps it behind the header's button.
+    setup(false);
+    chat::with(|c| c.pane_narrow = None);
+    chat::with(|c| heard(c, vec![claudes(8, false)]));
+    crate::pane::set_narrow(true);
+    assert_eq!(chat::with(|c| (c.pane, c.full)), (None, None));
+}
+
+#[test]
+fn a_terminal_claude_opens_leaves_a_pane_you_opened_alone() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| c.pane = Some(Pane::Session));
+    chat::with(|c| heard(c, vec![claudes(8, false)]));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Session));
 }
 
 #[test]

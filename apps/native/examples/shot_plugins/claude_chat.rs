@@ -1739,7 +1739,7 @@ esac"##,
         // The menu open with a terminal docked beside this chat: its row has the dock's mark in place of the terminal's icon.
         ("tabs-menu-docked", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
         // A terminal of the project picked from the title's menu, lent to the chat (Wings lists it `lent`): in the pane beside the
-        // chat, with its Full screen and Give back; at 640 there is no room beside the chat, so it opens full screen.
+        // chat, with its Full screen and Close; at 640 there is no room beside the chat, so it opens full screen.
         ("dock-terminal", panes_session.clone(), None, Some("wait:1500"), "pnpm dev"),
         // The same with Claude's browser beside the chat too: a tab in the pane's head for each.
         ("dock-browser", browsing.clone(), None, Some("wait:1500"), "pnpm dev"),
@@ -1775,6 +1775,11 @@ esac"##,
         ("browser-pane", browsing.clone(), None, Some("press:Show"), "Showing"),
         // The same, with the Browser plugin's own page drawn in the pane's place, as the workspace draws it (a web view is blank offscreen).
         ("browser-docked", browsing.clone(), None, Some("press:Show"), "Showing"),
+        // Full screen from the pane's head: the Browser plugin's page in the conversation's place, under the breadcrumb of the
+        // chat's title and the page's, with Beside the chat and Close, as a terminal full screen has. At 640 there is no room
+        // beside the chat, so Show puts it full screen straight away.
+        ("browser-full", browsing.clone(), None, Some("press:Show;wait:300;press:Full screen;wait:500"), "Beside the chat"),
+        ("browser-full-narrow", browsing.clone(), None, Some("press:Show;wait:500"), "Browser"),
         ("browser-button", browsing.clone(), None, Some("press:Browser"), "Claude's tab"),
         ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Showing"),
         // Moved into a tab of its own (Wings lists it `own`): the pane points at it with Go to tab and Bring it back here, the
@@ -2013,11 +2018,12 @@ esac"##,
         ("read-ts", read_ts, None, None, "Show 5 more lines"),
         // Issue keys Issues knows and a dev server's address are links; UTF-8 and a key never filed aren't.
         ("links", linked, None, None, "never filed"),
-        // The terminal Claude opened, live in the side panel with what it runs and buttons to open it as a tab and close it.
+        // The terminal Claude opened, a tab of its own lent to the chat: in the pane beside the chat, its head saying it is
+        // Claude's, with Full screen and Close; at 640 there is no room beside the chat, so the header's Terminals button counts it.
         ("terminal", built.clone(), None, None, "beside the chat"),
-        // The same, with the column dragged to 600 and kept by the tab (1,280 and 1,000 fold it under the conversation).
         // The page's own dialog over a terminal beside the chat, which stays under it.
         ("terminal-dialog", built.clone(), None, Some("press:Rename session"), "Generate a name"),
+        // The same in a wide window.
         ("terminal-wide", built.clone(), None, None, "beside the chat"),
         // The ring's popover over a terminal beside the chat: the card draws over the terminal.
         ("terminal-usage", built.clone(), None, Some("press:Account and limits"), "Where it goes"),
@@ -2480,9 +2486,13 @@ esac"##,
         } else if ["chat-wide", "chat-full"].contains(&name) {
             &[1700.0, 1500.0, 1200.0, 1000.0, 640.0]
         } else if ["browser-narrow", "browser-pane", "browser-docked"].contains(&name) {
-            // Docked beside the chat, so the card says Showing: 1,000 points has room for both. At 640 the card has Go to tab in
-            // place of Show (`browser-card`).
+            // Docked beside the chat, so the card says Showing: 1,000 points has room for both. At 640 Show puts the tab full
+            // screen in the chat (`browser-full-narrow`).
             if name == "browser-narrow" { &[1280.0] } else { &[1280.0, 1000.0] }
+        } else if name == "browser-full" {
+            &[1000.0]
+        } else if name == "browser-full-narrow" {
+            &[640.0]
         } else if name == "browser-button" {
             &[1280.0, 1000.0, 640.0]
         } else if ["browser-two", "browser-pointer"].contains(&name) {
@@ -2551,11 +2561,10 @@ esac"##,
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
             // The comments the tab kept, as a restart reads them.
-            let kept = (name == "terminal-wide").then(|| json!({ "dockWidth": 600 }));
-            let kept = kept.or((name == "review-comments").then(|| json!({ "reviewComments": [
+            let kept = (name == "review-comments").then(|| json!({ "reviewComments": [
                 { "id": "1:-1", "path": "src/config.rs", "old": false, "line": 3, "quote": "    let timeout = 30;", "body": "Why 30? The load balancer drops idle connections after 25 s." },
                 { "id": "1:-2", "path": "src/client/retry.rs", "old": false, "line": 2, "quote": "    200 * 2u64.pow(attempt)", "body": "This doubles forever. Cap it at 30 s." },
-            ] })));
+            ] }));
             let handle = cx
                 .open_offscreen_window(size(px(width), px(if name == "read-ts" { 940.0 } else { 760.0 })), |_, cx| cx.new(|cx| match kept {
                     Some(kept) => {
@@ -2582,7 +2591,7 @@ esac"##,
                         view.set_tabs(vec![13], listed, cx);
                     })
                     .unwrap();
-                if name == "browser-docked" {
+                if matches!(name, "browser-docked" | "browser-full" | "browser-full-narrow") {
                     // The Browser plugin's page, opened for this chat's Claude under the Work account, drawn where the chat's `OpenedTab` is.
                     let manifest: wings_plugins::manifest::Manifest =
                         serde_json::from_str(include_str!("../../../../plugins/browser/wings-plugin.json")).unwrap();
@@ -2659,30 +2668,21 @@ esac"##,
                 ]);
                 handle.update(&mut cx, |view, _, _| view.set_project_tabs(listed.to_string())).unwrap();
             }
-            if let Some(terminal) = shot_terminal.clone().filter(|_| name.starts_with("dock-")) {
-                // What the workspace does when a terminal tab is lent to the chat: it lists it after Claude's own, `lent`, and
-                // draws it bare where the page puts it.
+            if let Some(terminal) = shot_terminal {
+                // What the workspace does with a terminal tab lent to the chat: one picked from the title's menu (`dock-*`), or
+                // the one Claude opened (`terminal*`, `agent`), listed `lent` and drawn bare where the page puts it.
+                let listed = if name.starts_with("dock-") {
+                    json!([{ "paneId": "1", "title": "pnpm dev", "running": true, "lent": true, "tab": "4", "agent": false }])
+                } else {
+                    json!([{ "paneId": "1", "title": "make all", "running": false, "lent": true, "tab": "3", "agent": true }])
+                };
                 handle
                     .update(&mut cx, |view, _, cx| {
-                        let listed = json!([{ "paneId": "1", "title": "pnpm dev", "running": true, "lent": true, "tab": "4" }]).to_string();
-                        view.set_terminals(vec![1], listed, cx);
+                        view.set_terminals(vec![1], listed.to_string(), cx);
                         view.draw_terminals_for_shots(move |_| {
                             use gpui::{IntoElement, ParentElement, Styled};
                             let bare = gpui::div().size_full().child(terminal.clone()).into_any_element();
                             vec![(wings_native::page::terminal_slot(1), bare)]
-                        });
-                    })
-                    .unwrap();
-            } else if let Some(terminal) = shot_terminal {
-                // What the workspace does over the page: it hands the tab the terminal its agent opened, and draws it there,
-                // here over made-up output of a build, in a shell of its own rather than the scene's fake one.
-                handle
-                    .update(&mut cx, |view, _, cx| {
-                        let listed = json!([{ "paneId": "1", "title": "make all", "running": true }]).to_string();
-                        view.set_terminals(vec![1], listed, cx);
-                        view.draw_terminals_for_shots(move |_| {
-                            let card = wings_native::page::terminal_card(1, "make all".into(), false, terminal.clone(), |_, _| {}, |_, _| {});
-                            vec![(wings_native::page::terminal_slot(1), card)]
                         });
                     })
                     .unwrap();
