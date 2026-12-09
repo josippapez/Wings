@@ -149,7 +149,7 @@ pub fn tools() -> Vec<Value> {
     let tools = vec![
         json!({
             "name": "list_sessions",
-            "description": format!("List the terminal panes open in Wings, with each one's project, folder, running program and, for a pane running an agent (Claude Code or opencode), its kind, state (working, blocked, done or idle), what it is waiting for, session id and name. thisPane marks the pane you run in. Read one pane's output with read_pane. tabs lists the agents that run in a tab instead of a terminal, like a Claude chat: each one's tabId (send_to_agent takes it as pane_id), project, folder, state, what it is waiting for, what it does, session id, name and Claude Code account; one that is blocked with no waitingFor ended its turn with something for the user, and takes messages; thisTab marks the one you run in. {CROSS_SESSION}"),
+            "description": format!("List the terminal panes open in Wings, with each one's project, folder (cwd, only when it isn't the project's), running program, title (when it has one) and, for a pane running an agent (Claude Code or opencode), its kind, state (working, blocked, done or idle), what it is waiting for, session id and name. thisPane: true marks the pane you run in. Read one pane's output with read_pane. tabs lists the agents that run in a tab instead of a terminal, like a Claude chat: each one's tabId (send_to_agent takes it as pane_id), project, folder, state, what it is waiting for, what it does, session id, name and Claude Code account; one that is blocked with no waitingFor ended its turn with something for the user, and takes messages; thisTab: true marks the one you run in. {CROSS_SESSION}"),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
@@ -576,16 +576,21 @@ fn list_sessions(host: &dyn Host, caller: Option<&str>) -> Value {
             let agent = agents.iter().find(|a| a.pane_id == p.id).map(|a| {
                 json!({ "kind": a.kind, "state": a.state, "waitingFor": a.waiting_for, "sessionId": a.session_id, "name": a.name })
             });
-            json!({
-                "paneId": p.id,
-                "project": space.map(|s| s.name.as_str()),
-                "projectPath": space.map(|s| s.path.as_str()),
-                "cwd": p.cwd,
-                "program": p.command,
-                "title": p.title,
-                "agent": agent,
-                "thisPane": caller == Some(p.id.as_str()),
-            })
+            let mut pane = json!({ "paneId": p.id, "project": space.map(|s| s.name.as_str()), "projectPath": space.map(|s| s.path.as_str()), "program": p.command });
+            // Only what tells the pane apart: its folder when it isn't the project's, a title, an agent, and the caller's own.
+            if space.is_none_or(|s| std::path::Path::new(&s.path) != p.cwd) {
+                pane["cwd"] = json!(p.cwd);
+            }
+            if !p.title.is_empty() {
+                pane["title"] = p.title.clone().into();
+            }
+            if let Some(agent) = agent {
+                pane["agent"] = agent;
+            }
+            if caller == Some(p.id.as_str()) {
+                pane["thisPane"] = true.into();
+            }
+            pane
         })
         .collect();
     let tabs: Vec<Value> = host
@@ -596,16 +601,21 @@ fn list_sessions(host: &dyn Host, caller: Option<&str>) -> Value {
             let account = t.account.map(|name| name.unwrap_or_else(|| "default".into()));
             // Null for one that needs the user but shows no prompt.
             let waiting_for = t.asking.then(|| t.summary.clone().unwrap_or_else(|| "an answer".into()));
-            json!({
+            let mut tab = json!({
                 "tabId": t.id,
                 "project": space.map(|s| s.name.as_str()),
                 "projectPath": space.map(|s| s.path.as_str()),
-                "cwd": t.cwd,
                 "plugin": t.plugin,
                 "title": t.title,
                 "agent": { "state": t.state, "waitingFor": waiting_for, "summary": t.summary, "sessionId": t.session_id, "name": t.name, "account": account },
-                "thisTab": caller == Some(t.id.as_str()),
-            })
+            });
+            if space.is_none_or(|s| std::path::Path::new(&s.path) != t.cwd) {
+                tab["cwd"] = json!(t.cwd);
+            }
+            if caller == Some(t.id.as_str()) {
+                tab["thisTab"] = true.into();
+            }
+            tab
         })
         .collect();
     json!({ "panes": panes, "tabs": tabs })
@@ -983,8 +993,13 @@ mod tests {
         let first = &listed["panes"][0];
         assert_eq!((first["paneId"].as_str(), first["project"].as_str(), first["thisPane"].as_bool()), (Some("p1"), Some("app"), Some(true)));
         assert_eq!(first["agent"], json!({ "kind": "claude", "state": "blocked", "waitingFor": "approval to run rm", "sessionId": "abc", "name": "refactor" }));
+        // Only what tells a pane apart: no folder that repeats the project's, no empty title, no agent or thisPane it lacks.
+        assert!(first.get("cwd").is_none(), "{first}");
         let second = &listed["panes"][1];
-        assert!(second["agent"].is_null() && second["project"].is_null() && second["thisPane"] == json!(false));
+        assert_eq!(second, &json!({ "paneId": "p2", "project": null, "projectPath": null, "program": "claude", "title": "✳ Fix", "cwd": "/tmp" }));
+        let untitled = Fake { panes: vec![PaneRow { title: String::new(), ..row("p1", "s1", "/work/app/src") }], spaces: vec![space("s1", "app", "/work/app")].into(), ..Fake::default() };
+        let listed: Value = serde_json::from_str(&run(&untitled, "list_sessions", json!({}), None).unwrap()).unwrap();
+        assert_eq!(listed["panes"][0], json!({ "paneId": "p1", "project": "app", "projectPath": "/work/app", "program": "claude", "cwd": "/work/app/src" }));
     }
 
     #[test]
@@ -1119,11 +1134,11 @@ mod tests {
             ..Fake::default()
         };
         let listed: Value = serde_json::from_str(&run(&host, "list_sessions", json!({}), Some("tab-4")).unwrap()).unwrap();
-        assert_eq!(listed["panes"][0]["thisPane"], false);
+        assert!(listed["panes"][0].get("thisPane").is_none());
         let tabs = listed["tabs"].as_array().unwrap();
         assert_eq!((tabs[0]["tabId"].as_str(), tabs[0]["project"].as_str(), tabs[0]["thisTab"].as_bool()), (Some("tab-4"), Some("app"), Some(true)));
         assert_eq!(tabs[0]["agent"], json!({ "state": "working", "waitingFor": null, "summary": null, "sessionId": "s-9", "name": "Fix login", "account": "work" }));
-        assert_eq!((tabs[1]["agent"]["account"].as_str(), tabs[1]["thisTab"].as_bool()), (Some("default"), Some(false)));
+        assert_eq!((tabs[1]["agent"]["account"].as_str(), tabs[1].get("thisTab")), (Some("default"), None));
         assert!(tabs[2]["agent"]["account"].is_null(), "an account the page hasn't said is unknown");
     }
 

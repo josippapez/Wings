@@ -2,6 +2,7 @@
 //! which a page asks it to open.
 
 use crate::{
+    answers::{commits_text, files_text},
     COMMIT, DONE, GRAPH, GRAPH_REPO, GRAPH_WANT, OPEN, POLL_MS,
     changes::{Changes, Mode, changes, forget_repos},
     diff::{open_changes, open_changes_as, open_commit},
@@ -142,19 +143,7 @@ fn register_tools() {
         |input, _| async move {
             let root = root_of(input["cwd"].as_str().unwrap_or_default()).await?;
             let c = changes(&root, Mode::named(input["against"].as_str().unwrap_or_default()), true).await?;
-            let files: Vec<Value> = c
-                .files
-                .iter()
-                .take(500)
-                .map(|file| {
-                    let mut out = json!({ "path": file.path, "status": file.status, "added": file.added, "removed": file.removed });
-                    if let Some(old) = &file.old_path {
-                        out["oldPath"] = old.clone().into();
-                    }
-                    out
-                })
-                .collect();
-            Ok(json!({ "repo": c.root, "branch": c.branch, "against": c.against, "added": c.added, "removed": c.removed, "total": c.files.len(), "files": files }))
+            Ok(Value::String(files_text(&c)))
         },
     );
     tools::register(
@@ -162,22 +151,19 @@ fn register_tools() {
         json!({ "type": "object", "properties": { "cwd": folder, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }, "required": ["cwd"], "additionalProperties": false }),
         |input, _| async move {
             let root = root_of(input["cwd"].as_str().unwrap_or_default()).await?;
+            let branch = ok(&root, &["branch", "--show-current"]).await;
             let Some(head) = ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await.filter(|head| !head.is_empty()) else {
-                return Ok(json!({ "repo": root, "commits": [] }));
+                return Ok(Value::String(commits_text(&root, &branch_label(branch.as_deref(), None), &[])));
             };
             let max = format!("--max-count={}", input["limit"].as_u64().unwrap_or(20));
-            let commits: Vec<Value> = parse_log(&raw(&root, &[&["log"], &LOG[..], &[&max]].concat()).await?)
-                .iter()
+            let commits: Vec<_> = parse_log(&raw(&root, &[&["log"], &LOG[..], &[&max]].concat()).await?)
+                .into_iter()
                 .map(|c| {
-                    let mut out = json!({ "hash": c.hash, "subject": c.subject, "author": c.author, "date": crate::dates::date_time_of(c.at), "refs": c.refs.iter().map(|name| ref_name(name)).collect::<Vec<_>>() });
-                    if c.parents.len() > 1 {
-                        out["merge"] = true.into();
-                    }
-                    out
+                    let refs = c.refs.iter().map(|name| ref_name(name)).collect();
+                    (c, refs)
                 })
                 .collect();
-            let branch = ok(&root, &["branch", "--show-current"]).await;
-            Ok(json!({ "repo": root, "branch": branch_label(branch.as_deref(), Some(&head)), "commits": commits }))
+            Ok(Value::String(commits_text(&root, &branch_label(branch.as_deref(), Some(&head)), &commits)))
         },
     );
 }

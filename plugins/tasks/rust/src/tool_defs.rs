@@ -102,7 +102,7 @@ pub async fn run(name: String, input: Value, context: Value) -> Result<String, S
             let store = stored(&id, &project_name)?;
             let status = text(&input, "status").and_then(|s| Status::parse(&s));
             let kind = text(&input, "type").and_then(|s| IssueType::parse(&s));
-            Ok(format_list(&store.issues, status, &project_name, kind, input["query"].as_str()))
+            Ok(format_list(&store.issues, status, &project_name, kind, input["query"].as_str(), input["status"] == "all"))
         }
         "get" => {
             let (id, project_name) = reader_of(&context, text(&input, "project")).await?;
@@ -269,9 +269,12 @@ mod tests {
         assert!(call("create", json!({ "title": "Do it", "description": "Goal", "status": "in_progress" })).unwrap().starts_with("Created WEB-1 in web."));
         assert_eq!(call("log", json!({ "key": "web-1", "text": "next: tests" })).unwrap(), "Logged on WEB-1.");
         let got = call("get", json!({ "key": " web-1 " })).unwrap();
-        for part in ["WEB-1 [in_progress] (task) Do it", "Goal", "s-1", "agent one", "agent one note: next: tests"] {
+        for part in ["WEB-1 [in_progress] (task) Do it", "Goal", "s-1", "agent one", "Log (2, oldest first):\n  agent one:\n    "] {
             assert!(got.contains(part), "{part} in {got}");
         }
+        // The session is named once for its run of entries.
+        assert_eq!(got.matches("agent one:").count(), 1, "{got}");
+        assert!(got.ends_with(" note: next: tests"), "{got}");
         assert_eq!(call("update", json!({ "key": "WEB-1", "status": "done" })).unwrap(), "Updated WEB-1: Do it [done].");
         assert_eq!(call("update", json!({ "key": "WEB-1", "status": "done" })).unwrap(), "WEB-1 already has that. Nothing changed.");
         assert!(call("list", json!({ "query": "  do " })).unwrap().starts_with("Issues for web matching \"do\"."));

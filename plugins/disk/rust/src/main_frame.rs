@@ -48,7 +48,7 @@ async fn answer(asked: Value) -> Result<Value, String> {
 
 fn register_tools() {
     let path = json!({ "type": "string", "minLength": 1 });
-    tools::register("list_disks", json!({ "type": "object", "properties": {}, "additionalProperties": false }), |_, _| answers::list_disks());
+    tools::register("list_disks", json!({ "type": "object", "properties": {}, "additionalProperties": false }), |_, _| async { answers::list_disks().await.map(|disks| Value::String(answers::disks_text(&disks))) });
     tools::register(
         "folder_usage",
         json!({ "type": "object", "properties": {
@@ -57,12 +57,12 @@ fn register_tools() {
             "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
             "fresh": { "type": "boolean" },
         }, "required": ["path"], "additionalProperties": false }),
-        |input, _| answers::folder_usage(input),
+        |input, _| async move { answers::folder_usage(input).await.map(|answer| Value::String(answers::usage_text(&answer))) },
     );
     tools::register(
         "largest_files",
         json!({ "type": "object", "properties": { "path": path, "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }, "required": ["path"], "additionalProperties": false }),
-        |input, _| answers::largest_files(input),
+        |input, _| async move { answers::largest_files(input).await.map(|answer| Value::String(answers::largest_text(&answer))) },
     );
     tools::register(
         "collect",

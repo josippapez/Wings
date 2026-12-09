@@ -51,7 +51,7 @@
       {
         "name": "changed_files",
         "cliOnly": true,
-        "description": "Lists the files changed in the git repo containing a folder, with each file's status (M modified, A added, D deleted, R renamed, ? untracked) and added and removed line counts. `against` is \"uncommitted\" (the working tree, staged and untracked included, against HEAD; the default) or \"branch\" (everything since this branch left the default branch). Read-only.",
+        "description": "Lists the files changed in the git repo containing a folder, as text: a line with the branch and the totals, then one line per file with its status (M modified, A added, D deleted, R renamed, ? untracked) and added and removed line counts. Untracked files in a folder with no tracked change show as that folder with their count. `against` is \"uncommitted\" (the working tree, staged and untracked included, against HEAD; the default) or \"branch\" (everything since this branch left the default branch). Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -65,7 +65,7 @@
       {
         "name": "recent_commits",
         "cliOnly": true,
-        "description": "Lists the newest commits on the current branch of the git repo containing a folder: hash, subject, author, ISO date, refs (branches and tags pointing at it) and whether it's a merge. `limit` is 1 to 200, 20 by default. Read-only.",
+        "description": "Lists the newest commits on the current branch of the git repo containing a folder, one line each: short hash, UTC time to the minute, author (named once in the header when all are one person's), subject, refs (branches and tags pointing at it) and [merge] for a merge. `limit` is 1 to 200, 20 by default. Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {

@@ -188,6 +188,88 @@ pub async fn largest_files(input: Value) -> Result<Value, String> {
     }))
 }
 
+/// A scan's time to the minute, from the ISO time an answer carries.
+fn minute(iso: &Value) -> String {
+    iso.as_str().map_or(String::new(), |iso| format!("{}Z", &iso[..iso.len().min(16)]))
+}
+
+/// `list_disks` as text: a line per disk, and the other volumes that share its space under it.
+pub fn disks_text(disks: &Value) -> String {
+    let mut out = Vec::new();
+    for d in disks.as_array().into_iter().flatten() {
+        out.push(format!(
+            "{} ({}, {}): {} used of {}, {} free, {} purgeable",
+            d["name"].as_str().unwrap_or_default(),
+            d["mount"].as_str().unwrap_or_default(),
+            d["kind"].as_str().unwrap_or_default(),
+            d["usedText"].as_str().unwrap_or_default(),
+            d["totalText"].as_str().unwrap_or_default(),
+            d["freeText"].as_str().unwrap_or_default(),
+            d["purgeableText"].as_str().unwrap_or_default()
+        ));
+        let others: Vec<String> = d["others"].as_array().into_iter().flatten().map(|v| format!("{} ({}) {}", v["name"].as_str().unwrap_or_default(), v["mount"].as_str().unwrap_or_default(), v["usedText"].as_str().unwrap_or_default())).collect();
+        if !others.is_empty() {
+            out.push(format!("  shares its space with: {}", others.join(", ")));
+        }
+    }
+    if out.is_empty() { "No disks found.".into() } else { out.join("\n") }
+}
+
+/// A node of a listing and what is under it, as indented lines: size, name (a folder ends in `/` with its item count),
+/// then what `limit` left out and what the scan didn't keep one by one.
+fn tree_lines(node: &Value, depth: usize, out: &mut Vec<String>) {
+    let pad = "  ".repeat(depth);
+    for child in node["children"].as_array().into_iter().flatten() {
+        let dir = child["kind"] == "dir";
+        let items = if dir { format!(" ({} items)", child["items"]) } else { String::new() };
+        let restricted = if child["restricted"] == true { " [couldn't open]" } else { "" };
+        out.push(format!("{pad}{}  {}{}{items}{restricted}", child["sizeText"].as_str().unwrap_or_default(), child["name"].as_str().unwrap_or_default(), if dir { "/" } else { "" }));
+        tree_lines(child, depth + 1, out);
+    }
+    if let Some(others) = node.get("others") {
+        out.push(format!("{pad}{}  ({} more)", others["sizeText"].as_str().unwrap_or_default(), others["count"]));
+    }
+    if let Some(smaller) = node.get("smaller") {
+        out.push(format!("{pad}{}  ({} smaller items)", smaller["sizeText"].as_str().unwrap_or_default(), smaller["items"]));
+    }
+}
+
+/// `folder_usage` as text: the folder's size, then its biggest entries as an indented tree.
+pub fn usage_text(answer: &Value) -> String {
+    let dir = answer["kind"] == "dir";
+    let mut out = vec![format!(
+        "{}{}: {}{}, scanned {}",
+        answer["path"].as_str().unwrap_or_default(),
+        if dir { "/" } else { "" },
+        answer["sizeText"].as_str().unwrap_or_default(),
+        if dir { format!(", {} items", answer["items"]) } else { String::new() },
+        minute(&answer["scannedAt"])
+    )];
+    tree_lines(answer, 1, &mut out);
+    let hidden = &answer["hidden"];
+    if hidden.is_object() {
+        let text = |v: &Value| v["sizeText"].as_str().unwrap_or_default().to_owned();
+        out.push(format!("Used space no folder explains: {}, of it {} purgeable, {} the rest", text(hidden), text(&hidden["purgeable"]), text(&hidden["rest"])));
+        for v in hidden["otherVolumes"].as_array().into_iter().flatten() {
+            out.push(format!("  volume {} ({}) {}", v["name"].as_str().unwrap_or_default(), v["mount"].as_str().unwrap_or_default(), text(v)));
+        }
+        let snapshots: Vec<&str> = hidden["snapshots"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if !snapshots.is_empty() {
+            out.push(format!("  local snapshots: {}", snapshots.join(", ")));
+        }
+    }
+    out.extend(answer["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+    out.join("\n")
+}
+
+/// `largest_files` as text: size and full path, biggest first.
+pub fn largest_text(answer: &Value) -> String {
+    let mut out = vec![format!("Biggest files under {}, scanned {}:", answer["path"].as_str().unwrap_or_default(), minute(&answer["scannedAt"]))];
+    out.extend(answer["files"].as_array().into_iter().flatten().map(|f| format!("{}  {}", f["sizeText"].as_str().unwrap_or_default(), f["path"].as_str().unwrap_or_default())));
+    out.extend(answer["note"].as_str().map(str::to_owned));
+    out.join("\n")
+}
+
 /// Why `raw` can't be collected, before anything is spent on measuring it: measuring `/` or a home folder is a long walk
 /// for a refusal. A `~` path is judged as under a home folder while no scan has told which one is the user's.
 fn screen(raw: &str, mounts: &[String]) -> Option<String> {
@@ -321,6 +403,20 @@ mod tests {
     }
 
     #[test]
+    fn a_listing_reads_as_an_indented_tree_of_sizes_and_names() {
+        let mut answer = listing(&tree(), 2, 1);
+        answer["path"] = answer["name"].clone();
+        answer["scannedAt"] = json!("2026-11-12T10:00:00.123Z");
+        assert_eq!(
+            usage_text(&answer),
+            "/Users/ada/Code/: 122 KB, 3 items, scanned 2026-11-12T10:00Z\n  \
+             90 KB  big.iso\n  31.6 KB  (2 more)\n  77 bytes  (12 smaller items)"
+        );
+        let files = json!({ "path": "/a", "scannedAt": "2026-11-12T10:00:00.123Z", "files": [{ "path": "/a/b.iso", "size": 9, "sizeText": "9 bytes" }], "note": "Files under 1 MB aren't listed." });
+        assert_eq!(largest_text(&files), "Biggest files under /a, scanned 2026-11-12T10:00Z:\n9 bytes  /a/b.iso\nFiles under 1 MB aren't listed.");
+    }
+
+    #[test]
     fn a_time_is_written_the_way_json_writes_a_date() {
         assert_eq!(iso_of(0.0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso_of(1_794_477_600_123.0), "2026-11-12T10:00:00.123Z");
@@ -376,6 +472,9 @@ mod tests {
         assert!(answer["notes"][0].as_str().unwrap().starts_with("2 folders couldn't be opened"));
         let disks = wings_plugin::task::block_on(list_disks()).unwrap();
         assert_eq!((disks[0]["name"].as_str(), disks[0]["usedText"].as_str(), disks[0]["others"][0]["name"].as_str()), (Some("Macintosh HD"), Some("50 GB"), Some("VM")));
+        assert_eq!(disks_text(&disks), "Macintosh HD (/, ssd): 50 GB used of 100 GB, 50 GB free, 0 bytes purgeable\n  shares its space with: VM (/System/Volumes/VM) 5.1 GB");
+        let text = usage_text(&answer);
+        assert!(text.contains("\nUsed space no folder explains: 20 GB, of it ") && text.contains("\n  volume VM (/System/Volumes/VM) ") && text.contains("\n  local snapshots: 2026-10-22-101010"), "{text}");
     }
 
     #[test]
