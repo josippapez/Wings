@@ -2154,6 +2154,7 @@ esac"##,
     let manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/claude-chat/wings-plugin.json")).unwrap();
     let project = root.canonicalize().unwrap().display().to_string();
     // A host over a storage folder of its own that holds `seed`, the settings of the Settings page: the page reads them as it builds.
+    let chat_plugin = wings_plugins::manifest::Plugin { manifest: manifest.clone(), dir: root.clone(), icon_svg: None };
     let host_as = |folder: &str, seed: &[(&str, serde_json::Value)], builtin: bool| {
         let storage = out.join(folder);
         let _ = std::fs::remove_dir_all(&storage);
@@ -2172,18 +2173,18 @@ esac"##,
             let value = if *key == "claude-latest" { json!({ "version": value, "at": now }) } else { value.clone() };
             store.set("claude-chat", "shot", key, value).unwrap();
         }
-        let host = PluginHost::with_access(
+        let host = std::sync::Arc::new(PluginHost::with_access(
             PluginConfig { id: "claude-chat".into(), root: storage, scope: "shot".into() },
             Access {
-                plugin: wings_plugins::manifest::Plugin { manifest: manifest.clone(), dir: root.clone(), icon_svg: None },
+                plugin: chat_plugin.clone(),
                 builtin,
                 env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())),
             },
-        );
+        ));
         host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
         host
     };
-    let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, false);
+    let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, true);
     let host = host_over("fixture-storage-claude-chat", &[]);
     let ring_numbers = host_over("fixture-storage-claude-chat-ring-numbers", &[("usage-in-ring", json!(true))]);
     // The `hash-issues` scene's host is one of Wings' own plugins, which may call Issues' tools (made up in `FixtureEnv`).
@@ -2235,6 +2236,33 @@ esac"##,
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
     wings_native::page::runtime::wasm::compile_now(&page.to_string_lossy()).unwrap();
     let source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, page.display());
+    // Claude Code runs as Wings runs it: the built-in provider plugin's main, which the chat starts its programs through
+    // (`callProvider`) and whose frames it follows. Its main finds the scene's fake `claude` on the same PATH as before.
+    let running = std::sync::Arc::new(wings_native::page::plugin::Running::default());
+    *PROVIDERS.lock().unwrap() = Some(running.clone());
+    let code_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/claude-code");
+    let code_manifest: wings_plugins::manifest::Manifest = serde_json::from_str(include_str!("../../../../plugins/claude-code/wings-plugin.json")).unwrap();
+    let code_plugin = wings_plugins::manifest::Plugin { manifest: code_manifest, dir: root.clone(), icon_svg: None };
+    let code_storage = out.join("fixture-storage-claude-code");
+    let code_main = code_dir.join("dist/native/main.wasm").canonicalize().expect("claude-code is built, in plugins/");
+    wings_native::page::runtime::wasm::compile_now(&code_main.to_string_lossy()).unwrap();
+    let code_host: std::cell::RefCell<Option<std::sync::Arc<PluginHost>>> = Default::default();
+    // Every chat host is the plugin `claude-chat`, and Wings knows a plugin by its id: the scene's own host is the one the
+    // provider's frames go to, so it is set before the scene opens its pages. Each scene gets a Claude Code of its own:
+    // dropping the last one stops the programs it ran, which no scene closes (it keeps at most 8).
+    let route = |host: &std::sync::Arc<PluginHost>| {
+        drop(code_host.borrow_mut().take());
+        let _ = std::fs::remove_dir_all(&code_storage);
+        let code = std::sync::Arc::new(PluginHost::with_access(
+            PluginConfig { id: "claude-code".into(), root: code_storage.clone(), scope: "shot".into() },
+            Access { plugin: code_plugin.clone(), builtin: true, env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())) },
+        ));
+        code.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        code.start_main(&format!("{}{}", wings_native::page::runtime::wasm::MARKER, code_main.display()), fail_on_error).unwrap();
+        running.add(&code_plugin, true, &code);
+        running.add(&chat_plugin, true, host);
+        *code_host.borrow_mut() = Some(code);
+    };
     let mut cx = app();
     // The links Wings gives the pages with Issues and Dev servers on: the keys of the issues there are, and local addresses.
     let link = |id: &str, pattern: &str| wings_plugins::manifest::Link {
@@ -2264,6 +2292,7 @@ esac"##,
             std::env::var("CHAT_TYPING_SETTINGS").ok().map(|said| serde_json::from_str(&said).expect("CHAT_TYPING_SETTINGS is a JSON object")).unwrap_or_default();
         let seed: Vec<(&str, serde_json::Value)> = settings.iter().map(|(key, value)| (key.as_str(), value.clone())).collect();
         let host = host_over("fixture-storage-claude-chat-typing", &seed);
+        route(&host);
         let lines = |id: &str| opened(vec![json!({ "type": "system", "subtype": "init", "session_id": id, "model": "claude-opus-5-5" })]);
         typing::typing(&mut cx, &host, &source, &root, std::path::Path::new(&transcript), lines);
         return;
@@ -2543,6 +2572,7 @@ esac"##,
         };
         let mut kept_hosts = Vec::new();
         for &width in widths {
+            route(host);
             // The fake `claude` says it is on 2.1.331 once `claude upgrade` ran in this scene, so each width starts before that.
             let _ = std::fs::remove_file(format!("{}.upgraded", fixture.display()));
             // The shell of the terminal the workspace draws over the page, opened before the page so the fake `claude` the
@@ -2827,7 +2857,14 @@ esac"##,
                             source: Default::default(),
                         }),
                         Some(("chip", label)) => assert!(handle.read_with(&cx, |view, _| view.press_chip(label)).unwrap()),
-                        Some(("press", label)) => assert!(handle.read_with(&cx, |view, _| view.press(label, 0)).unwrap()),
+                        // Claude Code's lines come through its plugin in batches, so the button may come a frame after the picker.
+                        Some(("press", label)) => {
+                            let deadline = Instant::now() + Duration::from_secs(30);
+                            while !handle.read_with(&cx, |view, _| view.press(label, 0)).unwrap() {
+                                assert!(Instant::now() < deadline, "no button {label:?}: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+                                wait(&mut cx, window, Duration::from_millis(20));
+                            }
+                        }
                         // A button that toggles, pressed only if what the scene waits for isn't showing: the Live pane comes in by itself
                         // where the page has room, at a time that depends on when the page was measured, so a press may shut it.
                         Some(("ensure", label)) => {
@@ -2952,6 +2989,7 @@ esac"##,
             std::env::set_var("CHAT_ANSWERS", &answers);
         }
         for width in [1000.0, 640.0] {
+            route(host);
             let handle = cx
                 .open_offscreen_window(size(px(width), px(760.0)), |_, cx| {
                     let page = cx.new(|cx| PageView::in_plugin_with_args(host, &source, args, cx).in_card());
@@ -3083,6 +3121,7 @@ esac"##,
             }
             let widths: &[f32] = if sidebar { &[420.0] } else { &[1000.0, 640.0] };
             for &width in widths {
+                route(&host);
                 let chat_view = chat_open.then(|| {
                     let handle = cx
                         .open_offscreen_window(size(px(1000.0), px(760.0)), |_, cx| cx.new(|cx| PageView::in_plugin_with_args(&host, &source, None, cx)))
@@ -3173,6 +3212,7 @@ esac"##,
         let side_page = side_page.canonicalize().expect("sh build-rust.sh claude-chat, in plugins/");
         wings_native::page::runtime::wasm::compile_now(&side_page.to_string_lossy()).unwrap();
         let side_source = format!("{}{}", wings_native::page::runtime::wasm::MARKER, side_page.display());
+        route(&host);
         let lines = opened(vec![
             init.clone(),
             answer("ui-attach", json!({ "surfaces": ["desktop"] })),

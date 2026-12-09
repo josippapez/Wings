@@ -197,8 +197,28 @@ static STATUSLINE: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mute
 /// The folder the Browser's folder picker answers with, if a scene sets one: none is a cancelled picker.
 static PICKED_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
+/// The plugins the Claude chat scenes run beside the chat (Claude Code's provider), which the chat's calls to a session
+/// provider reach: none in every other scene.
+static PROVIDERS: std::sync::Mutex<Option<std::sync::Arc<wings_native::page::plugin::Running>>> = std::sync::Mutex::new(None);
+
+fn providers() -> Option<std::sync::Arc<wings_native::page::plugin::Running>> {
+    PROVIDERS.lock().unwrap().clone()
+}
+
 struct FixtureEnv(PathBuf);
 impl Env for FixtureEnv {
+    fn session_providers(&self) -> Vec<serde_json::Value> {
+        providers().map(|running| running.session_providers()).unwrap_or_default()
+    }
+    fn call_provider(&self, provider: &str, method: &str, params: serde_json::Value, reply: wings_native::page::runtime::Reply) {
+        match providers() {
+            Some(running) => running.call_provider(provider, method, params, reply),
+            None => reply.err(format!("There is no session provider {provider}")),
+        }
+    }
+    fn send_frame(&self, from: &str, provider: &str, session: &str, frame: &str) -> Result<(), String> {
+        providers().map_or(Ok(()), |running| running.send_frame(from, provider, session, frame))
+    }
     // This Mac has WebKit's extensions, and nothing else WebKit does reaches a screenshot.
     fn web(&self, job: wings_native::web::Job, done: Box<dyn FnOnce(Result<String, String>) + Send>) {
         match job {
@@ -264,7 +284,10 @@ impl Env for FixtureEnv {
     // one of Wings' own plugins, which may call it. Everywhere else no plugin runs, as before.
     fn builtin(&self, plugin: &str) -> Option<bool> {
         let set = |name: &str| std::env::var_os(name).is_some_and(|dir| !dir.is_empty());
-        ((plugin == "tasks" && set("CHAT_ISSUES")) || (plugin == "pr-tracker" && set("CHAT_PR"))).then_some(true)
+        if (plugin == "tasks" && set("CHAT_ISSUES")) || (plugin == "pr-tracker" && set("CHAT_PR")) {
+            return Some(true);
+        }
+        providers().and_then(|running| running.builtin(plugin))
     }
     fn call_tool(&self, call: wings_native::page::plugin::ToolCall, reply: wings_native::page::runtime::Reply) {
         // The PR tracker's answer for the side panel's Pull request section: the text in the file `$CHAT_PR` names.
