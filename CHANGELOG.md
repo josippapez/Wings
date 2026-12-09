@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.203 · 2026-12-09
+
+- **The fork menu points at the right message**: after a message was put in earlier in a chat, forking from a later one of yours could start one message off.
+- **Long chats keep up**: following a chat with thousands of messages takes a fraction of the time it did per update.
+- **A provider's frames stop with the chat**: a chat that stops following a session while Wings catches up no longer gets that session's frames.
+- **Antigravity chats**: an action only Claude Code has, like a style or fast mode, is skipped quietly instead of showing an error.
+- **Chat 0.97.2** and **Claude Code 0.1.1** come with it.
+
 ## 0.2.202 · 2026-12-09
 
 - **Antigravity in the chat**: a chat can now run Google's Antigravity CLI (agy) as well as Claude Code. Turn on the Antigravity plugin in Settings, Plugins, then pick New Antigravity chat in the chat's More menu. Replies stream in, its requests to run commands or edit files show as cards to allow or deny, Stop cancels, and a closed chat opens again where it was. Antigravity is listed with its install and sign-in, and a terminal running agy is recognised.
