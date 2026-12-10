@@ -333,3 +333,15 @@ fn a_long_terminal_title_is_one_line_in_the_pane_head_with_the_whole_title_on_ho
     assert_eq!(titles[0]["props"]["title"], json!(title), "the whole title on hover");
     assert!(said(&tree).contains("Running · your terminal"), "the subtitle stays");
 }
+
+#[test]
+fn the_live_button_over_a_terminal_hides_it_and_keeps_it_when_nothing_is_live() {
+    setup(false);
+    calls(|_| Value::Null);
+    chat::with(|c| heard(c, listed(&[4])));
+    chat::with(|c| c.pane = Some(Pane::Terminal(4)));
+    press("Back to live");
+    assert_eq!(chat::with(|c| (c.pane, c.lent.len())), (None, 1), "the dock hides and the terminal stays lent");
+    press("Terminals");
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Terminal(4)), "the header's button brings it back");
+}

@@ -153,9 +153,14 @@ pub fn show(pane: Pane) {
     });
 }
 
-/// The "‹ Live" button: back to the stack from a full view.
+/// The "‹ Live" button: back to the stack from a full view, or, with nothing live, the pane hides, keeping a terminal or tab
+/// beside the chat for the header's button and the tab menu.
 pub fn back() {
-    show(Pane::Live);
+    if chat::with(|c| has(c, Pane::Live)) {
+        show(Pane::Live);
+    } else {
+        chat::with(|c| c.pane = None);
+    }
 }
 
 /// The pane's close button.
@@ -384,7 +389,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         let dot = if c.session.working { Node::new("Dot").prop("state", "working") } else { Node::new("Dot").prop("tone", "info") };
         Some(dot)
     } else {
-        (c.pane_narrow != Some(true) && has(c, Pane::Live)).then(|| {
+        (c.pane_narrow != Some(true) && (has(c, Pane::Live) || crate::dock::items(c).contains(&pane))).then(|| {
             let face = row().prop("gap", "xs").prop("align", "center").child(icon(24, 2.0, &icons::CHEVRON_LEFT).prop("size", 14)).child(text("Live").prop("size", "small"));
             button("", "ghost", false, back).prop("size", "sm").prop("label", "Back to live").prop("title", "Back to everything that is going on").child(face).key("pane-back")
         })
