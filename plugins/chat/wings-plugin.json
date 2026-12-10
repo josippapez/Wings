@@ -86,6 +86,17 @@
           },
           "additionalProperties": false
         }
+      },
+      {
+        "name": "usage",
+        "description": "How much of the user's Claude plan limits is used, per Claude Code account: the 5-hour and the weekly window, each with percent used and when it resets, and how old the numbers are (updated ... ago). Use it to honour a stop such as \"keep working until 85% of the weekly limit\": check it between steps. Asks nothing of Anthropic: Wings reads the numbers about once a minute while it is in front, for accounts with a Claude Code session open in Wings, so an account nobody has open may be old (the answer says how old) or missing. A window that has reset since the numbers were read is marked, not shown as a percent. Per-model weekly limits are not kept. Plain text, then a JSON block with the same fields (usedPercent, resetsAt in epoch seconds, ageSeconds). Without account, a call from a chat gets its own account and any other call gets every account.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "account": { "type": "string", "description": "The Claude Code account's name as the chat's account menu shows it, or \"default\". Leave out for the caller's own account, or all accounts when the call has none." }
+          },
+          "additionalProperties": false
+        }
       }
     ],
     "settings": {

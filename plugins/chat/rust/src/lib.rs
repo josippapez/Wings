@@ -91,6 +91,8 @@ mod fork_view;
 mod main_frame;
 #[cfg(any(feature = "main", all(test, not(feature = "chat"))))]
 mod open_chat;
+#[cfg(any(feature = "main", all(test, not(feature = "chat"))))]
+mod usage_tool;
 mod images;
 #[cfg(feature = "chat")]
 mod issues;
