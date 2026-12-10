@@ -151,11 +151,21 @@ pub fn waiting_on<'a>(session: &'a Session, call: &str) -> Option<(usize, &'a Bl
     session.blocked.iter().enumerate().find(|(_, blocked)| blocked.helper.as_deref() == Some(call) && blocked.allowed.is_none() && !blocked.dismissed && blocked.at > 0)
 }
 
-/// Keeps `blocked`, unless the same call was blocked already.
+/// Keeps `blocked`, unless the same call was blocked already, and tells you the first time: the call waits for your
+/// approval, which a chat in the background has no other way to ask for. One read back from a conversation (`at` 0) was
+/// told when it happened.
 pub fn keep(session: &mut Session, blocked: Blocked) {
-    if !session.blocked.iter().any(|kept| kept.tool_id == blocked.tool_id) {
-        session.blocked.push(blocked);
+    if session.blocked.iter().any(|kept| kept.tool_id == blocked.tool_id) {
+        return;
     }
+    if blocked.at > 0 {
+        let title = match &blocked.subagent {
+            Some(agent) => format!("{agent} was blocked"),
+            None => "Auto mode blocked a command".to_owned(),
+        };
+        session.alerts.push((title, wings_plugin::format::truncate(&blocked.summary, 200)));
+    }
+    session.blocked.push(blocked);
 }
 
 /// The message that approves `tool`'s call, naming what makes it what it is: the whole command, or the file or address.
@@ -694,6 +704,33 @@ mod tests {
         // And one of this chat's own stays in the list.
         keep(&mut session, of("n", &tool("Bash", "ls", Detail::Plain), 6_000));
         assert_eq!(listed(&session, 6_000).len(), 1);
+    }
+
+    #[test]
+    fn a_block_alerts_once_and_a_subagents_names_its_helper() {
+        let mut session = with_agent();
+        session.now = 5_000;
+        // Its own, whose `permission_denied` line comes with the call row.
+        session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "git push --force" } }] } }));
+        let denied = serde_json::json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "t1", "decision_reason_type": "classifier", "decision_reason": "No" });
+        let mut alerts = session.hear(&denied).alerts;
+        alerts.extend(session.hear(&denied).alerts);
+        assert_eq!(alerts, [("Auto mode blocked a command".to_owned(), "Bash git push --force".to_owned())]);
+        // A subagent's, listed from its failed result and again by its denial line: once.
+        let mut alerts = Vec::new();
+        for (id, command, result) in [("s1", "container run x", AUTO), ("s2", "ls", NO_VERDICT), ("s3", "rm x", DECLINED), ("s1", "container run x", AUTO)] {
+            let line = |kind: &str, message: serde_json::Value| serde_json::json!({ "type": kind, "parent_tool_use_id": "agent1", "message": message });
+            alerts.extend(session.hear(&line("assistant", serde_json::json!({ "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": command } }] }))).alerts);
+            alerts.extend(session.hear(&line("user", serde_json::json!({ "content": [{ "type": "tool_result", "tool_use_id": id, "is_error": true, "content": result }] }))).alerts);
+        }
+        assert_eq!(alerts, [("Probe Vaultwarden was blocked".to_owned(), "Bash container run x".to_owned())]);
+    }
+
+    #[test]
+    fn a_block_read_back_does_not_alert() {
+        let mut session = Session::default();
+        keep(&mut session, of("n", &tool("Bash", "git push", Detail::Command("git push".into())), 0));
+        assert!(session.alerts.is_empty());
     }
 
     #[test]
