@@ -2,9 +2,9 @@
 //! provider's sessions from: what its lines say (`lines::events`) as the frames a provider streams, and `describe`.
 //! The conversation folds these (`conversation.rs`); the item ids they carry are the ones `event.rs` describes.
 //!
-//! What has no frame stays the chat's own: Claude Code's dialogs (a refusal, a consent, auto mode's fallback), its
-//! background tasks, a rewind, and the models and commands (`models` and `commands` answer those). An answer to a request
-//! closes it (`answered`); a message the chat sends is an item as it is sent (`sent`).
+//! What the contract has no frame for Claude Code's session is `ext.rs`'s: its dialogs, background tasks, subagents and the
+//! answers to the chat's requests, and the notices, compactions and cuts the neutral frames say beside these. An answer to a
+//! request closes it (`answered`); a message the chat sends is an item as it is sent (`sent`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -131,6 +131,12 @@ impl Frames {
         if !line["parent_tool_use_id"].is_null() {
             return Vec::new();
         }
+        self.own_line(line, now)
+    }
+
+    /// `line`, whoever's it is: the frames of a subagent's own session are made of its lines, which carry the call that
+    /// started it as `parent_tool_use_id`.
+    pub fn own_line(&mut self, line: &Value, now: u64) -> Vec<wire::Frame> {
         let mut blocks = std::mem::take(&mut self.blocks);
         let events = lines::events(line, &mut blocks);
         self.blocks = blocks;
@@ -190,6 +196,18 @@ impl Frames {
     /// The conversation was cut back to the item `after`, or to nothing.
     pub fn cut(&mut self, after: Option<String>) -> Vec<wire::Frame> {
         self.frames(vec![wire::Event::ItemsCut { after }])
+    }
+
+    /// The program ended, with `error` when it failed: a turn still open ends as interrupted (or failed), and the session is
+    /// idle, or in error.
+    pub fn ended(&mut self, error: Option<String>) -> Vec<wire::Frame> {
+        let mut said = Vec::new();
+        if std::mem::take(&mut self.turn_open) {
+            let status = if error.is_some() { TurnStatus::Failed } else { TurnStatus::Interrupted };
+            said.push(wire::Event::TurnDone { status, error: error.clone(), duration_ms: 0, usage: None, spend: None });
+        }
+        said.push(wire::Event::SessionStatus { state: if error.is_some() { SessionState::Error } else { SessionState::Idle }, detail: error, retry_at: None });
+        self.frames(said)
     }
 
     /// The `seq` the next frame goes out with.

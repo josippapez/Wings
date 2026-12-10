@@ -119,8 +119,10 @@ OpenCode is not offered: there is no plugin for it to install.
 ## Claude Code's own (`x.claude.*` and `ext`)
 
 Additive to the contract above. A provider's own frame types start with `x.<provider>.`, and a chat skips the ones it
-doesn't know, so another chat ignores these. `claude-code/claude` is a process host: it runs the `claude -p` programs
-and streams each stdout line as it is, and the chat reads the lines itself.
+doesn't know, so another chat ignores these. `claude-code/claude` is a process host: it runs the `claude -p` programs,
+streams each stdout line as it is (`x.claude.line`), and beside each line the frames it makes: the contract's own, and the
+`x.claude.*` below for what only Claude Code has, so a chat can draw a Claude Code session from the frames alone. The chat
+reads the lines for now (the crate `plugins/claude-code/parse`: `frames.rs`, `ext.rs`).
 
 Calls it adds, `ext` being a provider-defined call, `{ session, name, ... }`, that fails with "No Claude Code runs
 session <key>" for a key it doesn't run (`attach` answers `{ running: false }` instead):
@@ -131,7 +133,7 @@ session <key>" for a key it doesn't run (`attach` answers `{ running: false }` i
 | `ext` `write` | `text` (as it is, with its trailing `\n`) | |
 | `ext` `stop` | | closes the program's input |
 | `ext` `note` | `note` (kept with the program), `heard?` (once a turn has ended: the lines the chat has heard since its last start or attach, which the plugin and Wings may then let go of), `claude_session?` | |
-| `ext` `attach` | | `{ running, claude_session, note, heard, lines[], program, args[], cwd }`: `heard` is the absolute index of `lines[0]`, and `lines` the ones not acknowledged. `{ running: false }` when it doesn't run |
+| `ext` `attach` | | `{ running, claude_session, note, heard, lines[], frames[], program, args[], cwd }`: `heard` is the absolute index of `lines[0]`, and `lines` the ones not acknowledged. `frames` are all the frames the program said so far, neutral and `x.claude.*` (not the lines and the end), in order, at most the last 20,000: a chat that draws from them has the whole history of a program it comes back to. `{ running: false }` when it doesn't run |
 
 Frames, with the key as `session` and a rising `seq`:
 
@@ -141,7 +143,52 @@ Frames, with the key as `session` and a rising `seq`:
 | `x.claude.exit` | `exit` (`{ code, stderr }`) or `error` |
 
 After a restart of Wings or of the plugin the program goes on and its next main takes it over: `attach` gives the chat
-the lines it hasn't acknowledged.
+the lines it hasn't acknowledged, and the frames: the main makes them of the lines Wings replays to it, all it kept. A chat
+that draws from the frames doesn't pass `heard` to `ext note`, so Wings keeps every line (up to what it keeps for room) for the
+next main to read again.
+
+### What the neutral frames say of Claude Code
+
+Beside the contract's frames of the messages, calls, cards, tasks and usage (the tables above), each line also makes
+these, with the texts the chat shows:
+
+| line | frame |
+|---|---|
+| `status` `compacting`, `compact_boundary` | `session.status` `working` with `detail` "Compacting the conversation", until `compact_boundary` ends it; the boundary is a `compaction` item (`trigger`, `tokens_before`, `tokens_after`) |
+| `api_retry` | `session.status` `retrying` with `detail` ("Retrying in 3s, attempt 2 of 5") and `retry_at`; the next message of Claude's ends it |
+| `hook_started`, `hook_response` | `session.status` `working` with `detail` "Running lint hook"; a failed hook (not a stop hook, which `stop_hook_summary` says) is a notice |
+| `api_error`, `model_fallback`, `model_refusal_fallback`, `model_refusal_no_fallback`, `notification`, `informational`, `per_turn_effort_changed`, `stop_hook_summary`, `memory_saved`, `instruction_size_warning`, `file_attachments_missing`, `agents_killed` | `notice` `info`, left out when it repeats the one before |
+| `session_writes_lost` | `notice` `error` |
+| `permission_denied` | `notice` `warning` with `after` the call it is about (and `x.claude.blocked` for auto mode) |
+| `away_summary` | a `note` item "While you were away" |
+| `session_title_changed` | `session.title` |
+| a scheduled round starting | a `divider` item "Scheduled run · 09:00" |
+| `task_notification` of a task the live set had | a `job` item, `outcome` Claude Code's word, `report` when it says one or the task did not complete |
+| `last-prompt` `rewound`, or a conversation rewind's answer naming its message | `items.cut` after the item before that message |
+| `conversation_reset` | `items.cut` with no `after`, `tasks` empty, then `x.claude.reset` |
+| a `result` | `turn.done` with `spend` (its usage when it has output tokens, `cost` the session's total less the turn before's) |
+| the program ends | `turn.done` (`interrupted`, or `failed` with the exit code) when a turn was open, then `session.status` `idle`, or `error` when it failed |
+
+### Frames of its own
+
+| type | fields |
+|---|---|
+| `x.claude.session` | `per_token` (billed by the token: an API key), `effort_rewrites_cache?`. After each `session.started` |
+| `x.claude.turn` | `retryable` (a second try can get past the error), `credential_ends?` (ms: when the login ends), `answered[]` (the uuids of the messages it read), `cost_total?`. After each `turn.done` |
+| `x.claude.stream` | `kind`: `block` (`block` `text` \| `thinking` \| `tool` \| `other`, `tool?`: a block of the message starts), `stop` (it ended), `tool_input` (`chunk`: more of the call's input being written), `thinking_tokens` (`tokens`) |
+| `x.claude.lifecycle` | `uuid`, `state` (`queued` \| `started` \| `completed` \| `cancelled`), `scheduled` (a round of a loop or a scheduled task, with no message of yours) |
+| `x.claude.echo` | `uuid`, `text?`: Claude Code read a message of yours again (`text` is what a `!` command printed) |
+| `x.claude.reply` | `id`, `response`: Claude Code's `control_response` to a request of the chat's, as it gave it (`initialize`: models and commands; usage, context, rewind, rename, settings, plugin, hook, memory and permission answers). Read by what made the request |
+| `x.claude.dialog` | `state` `asked` with `request`, `dialog_kind` (`refusal_fallback_prompt`, `fable_overage_consent_prompt`, `auto_mode_server_fallback`) and `payload` as Claude Code sent them, or `cancelled` with `request` (Claude Code no longer needs the answer) |
+| `x.claude.blocked` | `call?`, `tool`, `agent?`, `said`: auto mode's classifier refused the call |
+| `x.claude.task` | `kind`: `live` (`tasks[]`: `id`, `kind`, `description`, `ambient`, `parent?`: the whole set), `started` (`task`, `call?`, `parent?`), `progress` (`task?`, `call?`, `tokens`, `tool_uses`, `duration_ms`, `agent?`, `last_tool?`, `summary?`, `workflow?`), `ended` (`task`, `status`), `notice` (`task`, `status`, `call?`, `summary`, `report`) |
+| `x.claude.subagent` | `call`, `frame`: a neutral frame of the subagent's own session, the one that started it by `call`. Its `seq` counts in that session |
+| `x.claude.held` | the `peer_message_hold` line's fields: a message another session sent that Claude Code holds until you answer |
+| `x.claude.ui` | `event` (`ui_status`, `ui_toast`, `ui_notify`, `ui_panes`, `ui_prompt_read`, ...), `data`: what a Claude Code plugin shows or asks, as the line says it |
+| `x.claude.reset` | `conversation`: the new session's id after `/clear`, `/new`, `/reset` |
+
+Not framed yet (the chat reads them from the lines): `/goal`'s state, which Claude Code says as text of a local command's reply;
+`post_turn_summary`; the `workflow_progress` of a task beyond `x.claude.task`; and the permission mode a `/plan` goes on in.
 
 Its main writes to the program without a click (a built-in integration plugin's), so Wings lets only one of its own
 chats call `claude-code/claude` or follow its sessions; a chat from outside reaches providers from outside only.

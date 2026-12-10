@@ -6,6 +6,7 @@ pub mod ask;
 pub mod dialogs;
 pub mod elicitation;
 pub mod event;
+pub mod ext;
 pub mod frames;
 pub mod images;
 pub mod lines;

@@ -15,7 +15,6 @@
 
 use serde_json::{Value, json};
 use crate::neutral::Neutral;
-use wings_plugin::session_provider::Frame;
 use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}};
 use wings_plugin::{
     host::{self, Account, Process, ProcessInput, on_provider_call, send_frame},
@@ -35,6 +34,8 @@ const BASE_ARGS: [&str; 9] = [
     "--prompt-suggestions=true",
 ];
 const PROGRAMS: [&str; 2] = ["claude", "claude-rtk"];
+/// The frames kept for a chat that attaches: the most it can be told of a program that has said more than this.
+const MAX_FRAMES: usize = 20_000;
 /// The lines kept for a chat that hasn't acknowledged them. Past this the oldest go, as a chat that is this far behind
 /// reads its session's transcript instead.
 const MAX_LINES: usize = 20_000;
@@ -59,6 +60,8 @@ struct Run {
     seq: u64,
     /// What the lines and the writes say as `wings.session.v1` frames.
     neutral: Neutral,
+    /// The frames sent for this program so far, newest last, for a chat that attaches to it (`attach`).
+    sent: VecDeque<Value>,
     /// The generation of the last release (`release`), counting up from 0 with each one, while no chat page follows the
     /// program: it stops once `RELEASE_GRACE_MS` has passed since that release, if none has come since. None once a chat
     /// attaches.
@@ -83,6 +86,7 @@ impl Run {
             lost: 0,
             seq: first,
             neutral: Neutral::new(&cwd),
+            sent: VecDeque::new(),
             release_generation: None,
             program,
             args,
@@ -218,11 +222,10 @@ fn heard(key: &str, line: &Value) {
 
 /// Sends the neutral `frames` of the program `key` after the line or the write that made them: they go under its key, which
 /// is the session the chat follows, whatever session id they were made with.
-fn emit_neutral(key: &str, frames: Vec<Frame>) {
+fn emit_neutral(key: &str, frames: Vec<Value>) {
     // The pictures they name go to Wings first.
     claude_code_parse::images::flush();
-    for frame in frames {
-        let mut frame = frame.to_json();
+    for mut frame in frames {
         frame["session"] = key.into();
         emit(key, frame);
     }
@@ -234,6 +237,14 @@ fn emit(key: &str, mut frame: Value) {
         run.seq += 1;
         run.seq
     })).into();
+    RUNS.with(|runs| {
+        if let Some(run) = runs.borrow_mut().get_mut(key).filter(|_| frame["type"] != "x.claude.line" && frame["type"] != "x.claude.exit") {
+            run.sent.push_back(frame.clone());
+            if run.sent.len() > MAX_FRAMES {
+                run.sent.pop_front();
+            }
+        }
+    });
     drop(send_frame(&frame));
 }
 
@@ -241,6 +252,13 @@ fn emit(key: &str, mut frame: Value) {
 fn watch(key: String, process: Process) {
     task::spawn(async move {
         let result = ended(&key, process).await;
+        // What it said of the session's end, before the program is gone.
+        let error = match &result {
+            Ok(exit) => exit["code"].as_i64().filter(|code| *code != 0).map(|code| format!("Claude Code exited with code {code}")),
+            Err(error) => Some(error.clone()),
+        };
+        let closing = RUNS.with(|runs| runs.borrow_mut().get_mut(&key).map(|run| run.neutral.ended(error))).unwrap_or_default();
+        emit_neutral(&key, closing);
         let mut frame = json!({ "session": key, "type": "x.claude.exit" });
         match result {
             Ok(exit) => frame["exit"] = exit,
@@ -300,7 +318,7 @@ fn attach(key: &str) -> Value {
             run.release_generation = None;
             json!({
                 "running": true, "claude_session": run.claude_session, "note": run.note, "heard": run.base,
-                "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd
+                "lines": run.lines, "program": run.program, "args": run.args, "cwd": run.cwd, "frames": run.sent
             })
         }
     })
@@ -457,10 +475,13 @@ mod tests {
         print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc" }));
         print(id, &json!({ "type": "assistant" }));
         // The init line's neutral frame comes right after it, and the seq counts both.
-        let sent = claude_frames(&calls);
+        let sent: Vec<Value> = claude_frames(&calls).into_iter().filter(|frame| frame["type"] == "x.claude.line").collect();
         assert_eq!((&sent[0]["type"], &sent[0]["seq"], &sent[0]["n"]), (&json!("x.claude.line"), &json!(1), &json!(0)));
-        assert_eq!((&sent[1]["seq"], &sent[1]["n"], &sent[1]["line"]), (&json!(3), &json!(1), &json!({ "type": "assistant" })));
-        assert_eq!((&frames(&calls)[1]["type"], &frames(&calls)[1]["seq"]), (&json!("session.started"), &json!(2)));
+        assert_eq!((&sent[1]["n"], &sent[1]["line"]), (&json!(1), &json!({ "type": "assistant" })));
+        // The init line's neutral frame, then what is Claude Code's own of it, come right after it.
+        let all = frames(&calls);
+        let after: Vec<(&str, u64)> = all.iter().skip(1).take(2).map(|frame| (frame["type"].as_str().unwrap(), frame["seq"].as_u64().unwrap())).collect();
+        assert_eq!(after, [("session.started", 2), ("x.claude.session", 3)]);
         let attached = ext_ok(&key, "attach", json!({}));
         assert_eq!((&attached["running"], &attached["claude_session"]), (&json!(true), &json!("abc")));
     }
@@ -554,12 +575,16 @@ mod tests {
     }
 
     /// The recorded Claude Code streams the chat's tests read (`claude-code-parse/tests`), each one a program.
-    const FIXTURES: [(&str, &str); 5] = [
+    const FIXTURES: [(&str, &str); 9] = [
         ("turn", include_str!("../../parse/tests/turn.jsonl")),
         ("image_turn", include_str!("../../parse/tests/image_turn.jsonl")),
         ("handback", include_str!("../../parse/tests/handback.jsonl")),
         ("failed_command", include_str!("../../parse/tests/failed_command.jsonl")),
         ("replies", include_str!("../../parse/tests/replies.jsonl")),
+        ("notices", include_str!("../../parse/tests/notices.jsonl")),
+        ("plugins", include_str!("../../parse/tests/plugins.jsonl")),
+        ("setup", include_str!("../../parse/tests/setup.jsonl")),
+        ("mods_probe", include_str!("../../parse/tests/mods_probe.jsonl")),
     ];
 
     /// The ids of the programs spawned so far, as Wings sends their output under.
@@ -568,10 +593,10 @@ mod tests {
         ids
     }
 
-    /// What the neutral frames of every fixture come to, as `fixtures/frames.jsonl` holds them, in the order they were sent.
+    /// What the neutral frames and Claude Code's own (`x.claude.*` but the lines and the end) of every fixture come to, as `fixtures/frames.jsonl` holds them, in the order they were sent.
     /// `WINGS_UPDATE_FRAMES=1` writes it anew; read the diff before keeping it.
     #[test]
-    fn the_recorded_streams_come_to_the_neutral_frames_the_golden_holds() {
+    fn the_recorded_streams_come_to_the_frames_the_golden_holds() {
         let calls = record(Value::Null);
         for (_, stream) in FIXTURES {
             let key = started("");
@@ -581,7 +606,7 @@ mod tests {
             }
             end(&key, Ok(json!({ "code": 0, "stderr": "" })));
         }
-        let made: String = frames(&calls).iter().filter(|frame| !frame["type"].as_str().unwrap().starts_with("x.")).map(|frame| frame.to_string() + "\n").collect();
+        let made: String = frames(&calls).iter().filter(|frame| !matches!(frame["type"].as_str().unwrap(), "x.claude.line" | "x.claude.exit")).map(|frame| frame.to_string() + "\n").collect();
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/frames.jsonl");
         if std::env::var_os("WINGS_UPDATE_FRAMES").is_some() {
             std::fs::write(path, &made).unwrap();
@@ -609,6 +634,54 @@ mod tests {
         assert_eq!((&sent[before + 1]["item"]["kind"], &sent[before + 1]["item"]["id"], &sent[before + 1]["item"]["text"]), (&json!("user_message"), &json!("u1"), &json!("run it")));
         assert_eq!((&sent[before + 2]["id"], &sent[before + 2]["outcome"], &sent[before + 2]["option"]), (&json!("r1"), &json!("answered"), &json!("always")));
         assert!(sent.windows(2).all(|pair| pair[1]["seq"].as_u64() > pair[0]["seq"].as_u64()));
+    }
+
+    /// A chat that attaches draws the session from the frames, so it is given all of them: the ones a program already said and
+    /// the ones a main that took it over makes of the lines Wings replays.
+    #[test]
+    fn an_attaching_chat_gets_the_frames_of_the_program_so_far() {
+        let calls = record(Value::Null);
+        let key = started("");
+        let id = id_of(&calls, "spawn");
+        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc", "model": "m", "permissionMode": "default" }));
+        print(id, &json!({ "type": "assistant", "message": { "id": "a1", "content": [{ "type": "text", "text": "hi" }] } }));
+        let attached = ext_ok(&key, "attach", json!({}));
+        let kinds: Vec<&str> = attached["frames"].as_array().unwrap().iter().map(|frame| frame["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["session.started", "x.claude.session", "item.updated"]);
+        assert!(attached["frames"].as_array().unwrap().iter().all(|frame| frame["session"] == json!(key)));
+
+        let left = json!([{ "id": "left-0", "program": "claude", "args": ["-p"], "cwd": "/repo", "session": "abc", "note": { "key": "claude-5-1", "note": {}, "acked": 0 } }]);
+        let calls = record(left);
+        block_on(adopt_left());
+        let id = id_of(&calls, "adopt");
+        print(id, &json!({ "type": "system", "subtype": "init", "session_id": "abc", "model": "m", "permissionMode": "default" }));
+        print(id, &json!({ "type": "assistant", "message": { "id": "a1", "content": [{ "type": "text", "text": "hi" }] } }));
+        let attached = ext_ok("claude-5-1", "attach", json!({}));
+        assert_eq!(attached["frames"].as_array().unwrap().len(), 3);
+        assert_eq!(attached["frames"][2]["item"]["text"], json!("hi"));
+    }
+
+    /// The program's end is a status of the session, and a turn it cut short ends with it.
+    #[test]
+    fn an_ended_program_says_the_session_is_idle_or_failed_before_its_exit() {
+        let calls = record(Value::Null);
+        let key = started("");
+        print(id_of(&calls, "spawn"), &json!({ "type": "system", "subtype": "status", "status": "requesting" }));
+        end(&key, Ok(json!({ "code": 1, "stderr": "boom" })));
+        let sent = frames(&calls);
+        let tail: Vec<(&str, Option<&str>)> = sent[sent.len() - 3..].iter().map(|frame| (frame["type"].as_str().unwrap(), frame["status"].as_str().or(frame["state"].as_str()))).collect();
+        assert_eq!(tail, [("turn.done", Some("failed")), ("session.status", Some("error")), ("x.claude.exit", None)]);
+    }
+
+    /// A subagent's own lines are frames of its own session, under the call that started it.
+    #[test]
+    fn a_subagents_lines_are_its_own_frames_under_its_call() {
+        let calls = record(Value::Null);
+        started("");
+        let id = id_of(&calls, "spawn");
+        print(id, &json!({ "type": "assistant", "parent_tool_use_id": "call1", "message": { "id": "s1", "content": [{ "type": "text", "text": "inside" }] } }));
+        let sent: Vec<Value> = frames(&calls).into_iter().filter(|frame| frame["type"] == "x.claude.subagent").collect();
+        assert_eq!((&sent[0]["call"], &sent[0]["frame"]["type"], &sent[0]["frame"]["item"]["text"]), (&json!("call1"), &json!("item.updated"), &json!("inside")));
     }
 
     /// Lines per second through the main, which now reads each line as well as keeping and sending it: `cargo test --release
