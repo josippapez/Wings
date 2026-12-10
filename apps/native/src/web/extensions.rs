@@ -397,6 +397,11 @@ pub fn set_lender(lender: Profile) {
     LENT.lock().unwrap().lender = Some(lender.with_partition(""));
 }
 
+/// Whether `profile` is the lender itself, the Browser's own profile.
+pub fn is_lender(profile: &Profile) -> bool {
+    LENT.lock().unwrap().lender.as_ref() == Some(profile)
+}
+
 /// Whether the plugin `plugin` installed as `scope` may use the Browser's extensions in its pages, from its manifest as
 /// it starts: one updated without the permission no longer does.
 pub fn lend_to(plugin: &str, scope: &str, on: bool) {

@@ -326,7 +326,7 @@ fn load_checked() {
 /// Browser's, `web::extensions::lender_of`). `done` hears whether the first did. Nothing when Chromium isn't up for
 /// `profile`: it loads its extensions as it starts, and a plugin's context as it is ready (`context_ready`).
 pub fn load(profile: &Profile, extension: &extensions::Verified, done: impl FnOnce(Result<(), String>) + 'static) {
-    let borrowing = runtime::watching().then(|| BORROWING.with_borrow(|borrowing| borrowing.iter().filter(|into| extensions::lender_of(into).as_ref() == Some(profile)).cloned().collect::<Vec<_>>())).unwrap_or_default();
+    let borrowing = runtime::watching().then(|| BORROWING.with_borrow(|borrowing| borrowing.iter().filter(|into| borrows_from(into, profile)).cloned().collect::<Vec<_>>())).unwrap_or_default();
     for into in borrowing {
         load_into(&into, profile, extension, |result| {
             if let Err(why) = result {
@@ -344,7 +344,7 @@ pub fn load(profile: &Profile, extension: &extensions::Verified, done: impl FnOn
 /// pass `extensions::verify` load in it, checked off the main thread as `load_checked` does. Its own load as Chromium
 /// starts, for the profile that started it.
 pub fn context_ready(profile: &Profile) {
-    let Some(lender) = extensions::lender_of(profile) else { return };
+    let Some(lender) = lender_of_kept(profile) else { return };
     BORROWING.with_borrow_mut(|borrowing| {
         if !borrowing.contains(profile) {
             borrowing.push(profile.clone());
@@ -696,7 +696,19 @@ pub fn buttons(profile: &Profile, imported: bool, url: &str) -> Vec<views::Exten
 /// Browser's and the Browser's partitions those. One that started again without the permission has none, though they
 /// stay loaded for the run.
 fn has_extensions(profile: &Profile) -> bool {
-    runtime::global().as_ref() == Some(profile) || extensions::lender_of(profile).is_some()
+    runtime::global().as_ref() == Some(profile) || extensions::lender_of(profile).is_some() || extensions::is_lender(profile)
+}
+
+/// Whose extensions the kept context of `profile` loads: the Browser's for a plugin that borrows them, and for the
+/// Browser's own profile when it didn't start Chromium (it loads its own, else its sign-ins in them would only
+/// last for the runs where a Browser page happened to be first).
+fn lender_of_kept(profile: &Profile) -> Option<Profile> {
+    extensions::lender_of(profile).or_else(|| (extensions::is_lender(profile) && runtime::global().as_ref() != Some(profile)).then(|| profile.clone()))
+}
+
+/// Whether the extensions of `owner` load in the kept context `into` (`lender_of_kept`).
+fn borrows_from(into: &Profile, owner: &Profile) -> bool {
+    lender_of_kept(into).as_ref() == Some(owner)
 }
 
 /// Tells every page of `profile` its buttons again.
@@ -1292,6 +1304,31 @@ mod tests {
         assert!(buttons(&browser.with_partition("personal"), false, url).is_empty(), "loaded in another partition's profile only");
         context_ready(&work);
         assert_eq!(BORROWING.with_borrow(Vec::clone), [work.clone()], "the Browser's load in its context, and those it adds later");
+    }
+
+    /// Whichever page started Chromium, the Browser's own profile loads its extensions: with a plugin's page first, its
+    /// own context took none, so what the person signed in to in an extension there started over in every run where a
+    /// Browser page wasn't the first.
+    #[test]
+    fn the_browsers_own_profile_loads_its_extensions_when_another_pages_profile_started_chromium() {
+        let storage = std::path::Path::new("/data/plugin-storage");
+        let browser = Profile::of("browser", "lend-own", storage);
+        crate::web::extensions::set_lender(browser.clone());
+        let vault = Loaded {
+            id: "vault".into(),
+            chrome: "abcdefghijklmnopabcdefghijklmnop".into(),
+            name: "Bitwarden".into(),
+            popup: None,
+            button: true,
+            icon: None,
+            hosts: vec![],
+            into: browser.clone(),
+        };
+        LOADED.with_borrow_mut(|loaded| loaded.push(vault));
+        assert_eq!(buttons(&browser, false, "https://a.example/").len(), 1, "its own buttons show");
+        context_ready(&browser);
+        assert_eq!(BORROWING.with_borrow(Vec::clone), [browser.clone()], "its own extensions load in its context, and those it adds later");
+        assert!(buttons(&Profile::of("other", "x", storage), false, "https://a.example/").is_empty(), "no other plugin's");
     }
 
     /// A press on the button while its popup shows takes the keyboard from the popup, which closes it: the click that
