@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.208 · 2026-12-10
+
+- **Agents list shows only agents**: a chat's helpers no longer appear under it. Chats an agent opened still nest under it.
+- **Terminal agents nest too**: an agent like OpenCode, started in a terminal another agent opened, sits under that agent, also after a restart.
+- **Open in your editor from the "…" menu**: the Open in button left the chat's header and the Terminals view's project bar. It's a row in each one's "…" menu now, one per editor.
+- **Chat 0.99.8** needs this Wings.
+
 ## 0.2.207 · 2026-12-10
 
 - **A tidier agents list**: agents sit under their project, one line each. A chat another agent opened sits under it, and a chat's helpers show under it while they run, with finished ones folded into one line.
