@@ -9170,7 +9170,7 @@ dependencies = [
 
 [[package]]
 name = "wings-native"
-version = "0.2.206"
+version = "0.2.207"
 dependencies = [
  "accesskit",
  "async-channel",

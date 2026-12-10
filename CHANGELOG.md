@@ -2,6 +2,16 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.207 · 2026-12-10
+
+- **A tidier agents list**: agents sit under their project, one line each. A chat another agent opened sits under it, and a chat's helpers show under it while they run, with finished ones folded into one line.
+- **Antigravity's own mark in the agents list**: an Antigravity chat no longer shows the Claude mark.
+- **A shorter tab menu**: the chat's tab menu is one list of what's open, and everything you can start is behind one New... item with its own search. Typing in the menu shows matching things to start too.
+- **New terminal stays beside the chat**: it no longer switches you to the terminals view.
+- **Notifications open their agent**: clicking a blocked-command or permission notification opens that chat.
+- **Browser extensions stay signed in**: your Browser tabs always get their extensions, even when another page started the browser first, so a sign-in in one survives a restart. Sign in to them once more after this update.
+- **Chat 0.99.6** needs this Wings. An Antigravity chat opened by an agent with a prompt now sends it.
+
 ## 0.2.206 · 2026-12-10
 
 - **Agents of every project after a restart**: chats in projects you hadn't opened yet are loaded at launch, so their running agents show in the agents list again.
