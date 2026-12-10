@@ -233,8 +233,7 @@ impl Workspace {
             // A page whose program the terminal server kept, like a chat's Claude Code, opens now, so it takes the
             // program over before the server's wait for it runs out. The project's other pages open with it.
             let keeps_jobs = servers.as_ref().is_some_and(|servers| {
-                let tabs = servers.0.job_tabs();
-                project.plugin_tabs.iter().any(|tab| tab.key.as_ref().is_some_and(|key| tabs.contains(key)))
+                keeps_a_job(&project.plugin_tabs, servers.0.job_tabs(), servers.0.job_sessions())
             });
             let (plugin_tabs, pages) = if keeps_jobs {
                 let shown = std::mem::take(&mut self.shown.plugin_tabs);
@@ -529,5 +528,37 @@ impl Workspace {
 
     pub(super) fn project_key(&self) -> String {
         self.config.project.to_string_lossy().into_owned()
+    }
+}
+
+/// Whether a saved page goes on with a program the terminal server kept: one it owned itself (its key), or one a plugin's
+/// main kept for the session the page follows, like a chat's Claude Code from a provider.
+fn keeps_a_job(tabs: &[saved::SavedPluginTab], keys: &[String], sessions: &[String]) -> bool {
+    let follows = |tab: &saved::SavedPluginTab| {
+        let named = |value: Option<&serde_json::Value>, field: &str| value.and_then(|value| value[field].as_str()).map(str::to_owned);
+        [named(tab.state.as_ref(), "sessionId"), named(tab.args.as_ref(), "resume")]
+            .into_iter()
+            .flatten()
+            .any(|session| sessions.contains(&session))
+    };
+    tabs.iter().any(|tab| tab.key.as_ref().is_some_and(|key| keys.contains(key)) || follows(tab))
+}
+
+#[cfg(test)]
+mod keeps_a_job_tests {
+    use super::*;
+
+    fn tab(key: &str, state: serde_json::Value) -> saved::SavedPluginTab {
+        saved::SavedPluginTab { plugin: "chat".into(), view: "chat".into(), args: None, state: Some(state), key: Some(key.into()) }
+    }
+
+    #[test]
+    fn a_page_opens_at_launch_for_a_program_its_key_or_its_session_has() {
+        let tabs = [tab("k1", serde_json::json!({ "sessionId": "s1" }))];
+        assert!(!keeps_a_job(&tabs, &[], &[]));
+        assert!(keeps_a_job(&tabs, &["k1".into()], &[]));
+        // A provider's main keeps the program, so only the session names the page.
+        assert!(keeps_a_job(&tabs, &[], &["s1".into()]));
+        assert!(!keeps_a_job(&tabs, &[], &["s2".into()]));
     }
 }

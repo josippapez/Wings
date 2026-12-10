@@ -533,6 +533,8 @@ pub struct Servers {
     jobs: Arc<Mutex<Vec<(PathBuf, JobInfo)>>>,
     /// The keys of the tabs those jobs are for.
     job_tabs: Vec<String>,
+    /// The sessions of the jobs a plugin's main keeps for the chats that follow them (a provider's Claude Code).
+    job_sessions: Vec<String>,
     /// What the saved panes whose idle shells an older server ran printed, by history id, once `tidy_older` ended
     /// them: each pane starts again in the current server below it.
     retired: Mutex<Vec<(String, Vec<u8>)>>,
@@ -589,6 +591,7 @@ impl Servers {
                 found: Mutex::new(found),
                 jobs: Arc::default(),
                 job_tabs: Vec::new(),
+                job_sessions: Vec::new(),
                 retired: Mutex::default(),
                 other_login: left,
                 dir: dir.to_owned(),
@@ -689,6 +692,11 @@ impl Servers {
             .iter()
             .filter_map(|(_, job)| job.owner["tab"].as_str().map(str::to_owned))
             .collect();
+        let job_sessions = jobs
+            .iter()
+            .filter(|(_, job)| job.owner["main"] == true)
+            .filter_map(|(_, job)| job.owner["session"].as_str().map(str::to_owned))
+            .collect();
         let jobs = Arc::new(Mutex::new(jobs));
         if !jobs.lock().unwrap().is_empty() {
             let left = jobs.clone();
@@ -708,6 +716,7 @@ impl Servers {
             found: Mutex::new(found),
             jobs,
             job_tabs,
+            job_sessions,
             retired: Mutex::default(),
             other_login: left,
             dir: dir.to_owned(),
@@ -850,6 +859,12 @@ impl Servers {
     /// The keys of the plugin tabs whose programs the servers ran when the app started.
     pub fn job_tabs(&self) -> &[String] {
         &self.job_tabs
+    }
+
+    /// The sessions of the programs a plugin's main kept through the restart, which no tab owns: a chat that goes on
+    /// with one shows it in the agents list once its page is open.
+    pub fn job_sessions(&self) -> &[String] {
+        &self.job_sessions
     }
 
     /// The output `tidy_older` kept of the saved pane `history`, once, for its new shell.
