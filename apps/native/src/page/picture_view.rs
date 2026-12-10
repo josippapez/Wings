@@ -99,6 +99,13 @@ pub(super) struct Zoomed {
     take_focus: Cell<bool>,
 }
 
+/// A square of 6 points, nearly transparent, that the layer paints at the corner of its picture's box, so a test reads
+/// from the painted scene what is drawn before and after it.
+#[cfg(feature = "test-support")]
+fn mark(at: gpui::Point<Pixels>, window: &mut Window) {
+    window.paint_quad(gpui::fill(gpui::Bounds::new(at, gpui::size(px(6.0), px(6.0))), gpui::hsla(0.0, 0.0, 0.0, 0.004)));
+}
+
 /// The layer a zooming picture draws in: it changes only as you zoom or move it, as the words a pointer shows do.
 const ZOOM_LAYER: ui::live::Kind = ui::live::Kind::Hovers;
 
@@ -213,8 +220,19 @@ impl ui::live::Draw for ZoomedDraw {
             .overflow_hidden()
             .child(img(image).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).object_fit(ObjectFit::Fill))
             .children(map)
+            .children(marked_as_painted())
             .into_any_element()
     }
+}
+
+#[cfg(feature = "test-support")]
+fn marked_as_painted() -> Option<impl IntoElement> {
+    Some(canvas(|_, _, _| {}, |bounds, _, window, _| mark(bounds.origin, window)).absolute().top_0().left_0())
+}
+
+#[cfg(not(feature = "test-support"))]
+fn marked_as_painted() -> Option<gpui::Empty> {
+    None
 }
 
 /// How far a zooming picture is zoomed, as a percentage, in its bar.

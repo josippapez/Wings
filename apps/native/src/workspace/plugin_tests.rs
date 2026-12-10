@@ -5055,6 +5055,76 @@ fn a_pages_terminal_stays_under_the_pages_own_dialog_which_takes_the_clicks_over
     }
 }
 
+/// A chat page that shows each terminal Wings tells it of, and a dialog over them once its button is pressed with a zooming
+/// picture in it, as Claude chat's picture viewer is.
+fn terminals_under_picture_viewer() -> String {
+    fake::script("page", move || {
+        let (mut panes, mut open) = (Vec::new(), false);
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            match hear {
+                Hear::Deliver("terminals", _, text) => panes = said(text).as_array().unwrap().clone(),
+                Hear::Event("90:click", _) => open = true,
+                _ => return,
+            }
+            let mut nodes: Vec<Value> = panes
+                .iter()
+                .enumerate()
+                .map(|(at, pane)| json!({ "id": at + 1, "type": "Terminal", "props": { "pane": pane["paneId"], "height": 300 }, "children": [] }))
+                .collect();
+            nodes.push(json!({ "id": 90, "type": "Button", "props": { "onClick": "90:click" }, "children": [{ "id": 92, "type": "#text", "text": "Open" }] }));
+            if open {
+                nodes.push(json!({ "id": 91, "type": "Dialog", "props": { "title": "Picture", "fill": true, "onClose": "91:close" }, "children": [
+                    { "id": 93, "type": "Image", "props": { "src": "viewer-pic", "label": "Picture", "zoom": true } }] }));
+            }
+            cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": nodes }));
+        }
+    })
+}
+
+/// The picture a page's viewer shows is drawn over the dialog it is in, also when the page has terminals, which makes the
+/// page draw its dialog after the window's layers: the zoomed picture draws in a layer, and that went under the dialog's own
+/// surface, leaving the viewer's picture an empty box.
+#[test]
+fn a_zooming_picture_in_a_pages_dialog_draws_over_it_when_the_page_has_terminals() {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(2000, 1520, image::Rgba([90, 120, 200, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    crate::page::images::register_bytes("chatty", "viewer-pic", png).unwrap();
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents", "terminals"], "views": views } }), &fake::idle("main"),
+        &[("chat", &terminals_under_picture_viewer())], "chatty-scope");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let chat = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").unwrap().id
+    });
+    window.update(|w, window, cx| w.sample_page_terminal(chat, "make all", window, cx));
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    until(&app, &mut window, "the terminal never showed", |_| !crate::ui::slots::shown(id, crate::page::TERMINALS).is_empty());
+    let page = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().page.clone());
+    assert!(window.update(|_, _, cx| page.read(cx).press("Open", 0)));
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !window.read(|_, cx| page.read(cx).zoom_of(93).is_some_and(|(_, stage, ready)| ready && stage.size.height > px(100.0))) {
+        assert!(std::time::Instant::now() < deadline, "the picture never came in");
+        std::thread::sleep(Duration::from_millis(5));
+        app.run_until_parked();
+        window.draw();
+    }
+    assert!(window.read(|_, cx| page.read(cx).covers_terminals()), "the page's dialog isn't over its terminal");
+    // The dialog's fade in is over.
+    app.advance_clock(crate::ui::motion::RISE * 2);
+    for _ in 0..5 {
+        app.run_until_parked();
+        window.draw();
+    }
+    // The painted quads come in the order they were drawn. The dialog is drawn after the page's terminal, so what draws over
+    // the dialog's picture (a transparent marker of 6 points at its corner) is drawn after the terminal too.
+    let (quads, scale) = window.update(|_, window, _| (window.painted_quads(), window.scale_factor()));
+    let marker = quads.iter().rposition(|quad| (quad.bounds.size.width.0 - 6.0 * scale).abs() < 0.5).expect("the picture was never painted");
+    let terminal = quads.iter().rposition(|quad| (quad.bounds.size.height.0 - 300.0 * scale).abs() < 0.5).expect("the terminal was never painted");
+    assert!(marker > terminal, "the picture's layer is drawn under the dialog it is in ({marker} before the terminal's {terminal})");
+}
+
 /// A chat page that shows each terminal Wings tells it of in the start of a floating split, and a card in its end once its
 /// button is pressed, which counts how often it was asked to close.
 fn terminals_beside_float() -> String {

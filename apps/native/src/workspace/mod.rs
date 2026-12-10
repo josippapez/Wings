@@ -994,8 +994,9 @@ impl Render for Workspace {
                     // Beside the main column; what follows is laid over the main column alone, so draws over neither.
                     .children(right)
                     // What moves in the pages of the tab and the right panel (spinners, working dots, pulsing and
-                    // counting lines), as if in them: over both, under what the window draws over the main column.
-                    .children(self.parts.iter().flat_map(|parts| parts.view_layers.clone()))
+                    // counting lines), as if in them: over both, under what the window draws over the main column. A dialog a page
+                    // with terminals draws after their layer is over them too, so they draw after it.
+                    .children(self.parts.iter().flat_map(|parts| parts.view_layers.clone()).map(|layer| lift(layer.into_any_element())))
                     // The text of the field being typed in, in the main column or the right panel, as if in its place.
                     .children(self.parts.as_ref().map(|parts| parts.fields.clone()))
                     // Over the main column, as if in it: what draws over the terminals in it follows.

@@ -725,6 +725,37 @@ esac"##,
         ]);
         opened(items)
     };
+    // 19 Retina screenshots of 2000 x 1520, each a Read gave back, as a session that reads its own screenshots has: every
+    // one is larger than the viewer decodes to, so the viewer's picture is another decode than the thumbnail's.
+    let large_pictures = {
+        let large = |n: u32| {
+            png(2000, 1520, &|x, y| {
+                let noise = ((x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503) ^ n.wrapping_mul(97)) >> 7) as u8 % 3;
+                match (x, y) {
+                    (_, 0..72) if (32..128).contains(&x) && y > 24 && y < 48 && x % 32 < 20 => [217, 119, 87, 255],
+                    (_, 0..72) => [46, 42, 56, 255],
+                    (80..320, 800..880) => [217, 119, 87, 255],
+                    (80..1440, 140..940) if (y - 140) % 56 < 20 && x < 80 + 1280 - ((y + n * 13) * 37 % 600) => [90 + noise, 86, 100, 255],
+                    _ => [30 + noise, 28, 38, 255],
+                }
+            })
+        };
+        let mut items = vec![init.clone()];
+        for n in 0..2 {
+            items.push(json!({ "type": "user", "message": { "role": "user", "content": [
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": large(n) } },
+                { "type": "text", "text": format!("Screen {}.", n + 1) }] } }));
+            items.push(text("Noted."));
+        }
+        items.extend([
+            text("Noted."),
+            tool("v1", "Read", json!({ "file_path": "/work/shop/shots/chat-agent-choose-open-1000.png" })),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "v1",
+                "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": large(2) } }] }] } }),
+        ]);
+        items.push(text("The third bar is a fraction of the first because the cart reloads and its counter starts again, as the checkout screen shows."));
+        opened(items)
+    };
     // Claude shares two screenshots and two files with SendUserFile: the pictures inline, the files as cards.
     let shared_dir = out.join("fixture-shared-files");
     std::fs::create_dir_all(&shared_dir).unwrap();
@@ -2051,6 +2082,9 @@ esac"##,
         ("picture-open", pictures.clone(), None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
         // 35 pictures, opened on the 33rd: the strip under it is one line, scrolled to it, with the arrows at its ends.
         ("picture-many", many_pictures, None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
+        // A 2000 x 1520 screenshot opened last of 19, then another picture from its strip: each shows in the viewer, not an empty box.
+        ("picture-large", large_pictures.clone(), None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
+        ("picture-large-step", large_pictures, None, Some("row:Read 1 file;image:Picture from the tool;wait:3000;image:Picture 1 of 3;wait:3000"), "its counter starts again"),
         // Zoomed to 200% in the viewer: the map in its corner shows what of it is in view.
         ("picture-zoomed", pictures, None, Some("row:Read 1 file;image:Picture from the tool;zoom:2"), "its counter starts again"),
         // A compaction leaves a divider with the tokens before and after, and a request Claude Code retries is the status line.
@@ -2484,6 +2518,29 @@ esac"##,
                     "permission-rules" => "list_permission_rules",
                     _ => "get_settings",
                 };
+                let mut line = line.to_owned();
+                // The memory dialog also lists rules in a plugin's long path and more saved memories, with notes of their own.
+                if subtype == "get_memory_dialog" {
+                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let long = "/home/me/.claude/plugins/data/dev-core-ai-setup/rules";
+                    let files = value["response"]["response"]["files"].as_array_mut().unwrap();
+                    for rule in ["evidence-first", "proactive-execution", "external-facts"] {
+                        let path = format!("{long}/{rule}.instruction.md");
+                        files.push(serde_json::json!({ "kind": "user", "path": path, "label": path.replace("/home/me", "~"), "description": "Saved in ~/.claude/CLAUDE.md", "exists": true }));
+                    }
+                    let memories = value["response"]["response"]["memories"].as_array_mut().unwrap();
+                    memories.push(serde_json::json!({ "name": "wings-ui-direction.md", "path": "/home/me/.claude/projects/-work-shop/memory/wings-ui-direction.md", "description": "Wings project conventions: Notion sidebar, Rex-style tabs and pane cards, fluid motion", "type": "feedback", "modified_ms": 1795030845337.0 }));
+                    memories.push(serde_json::json!({ "name": "reference_where_to_read.md", "path": "/home/me/.claude/projects/-work-shop/memory/reference_where_to_read.md", "description": "Where to read the user's weekly usage and the five hour window from", "type": "reference", "modified_ms": 1795030845337.0 }));
+                    line = value.to_string();
+                }
+                if subtype == "get_context_usage" {
+                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let sizes = value["response"]["response"]["memoryFiles"].as_array_mut().unwrap();
+                    for (rule, tokens) in [("evidence-first", 1240), ("proactive-execution", 980), ("external-facts", 1530)] {
+                        sizes.push(serde_json::json!({ "path": format!("/home/me/.claude/plugins/data/dev-core-ai-setup/rules/{rule}.instruction.md"), "type": "User", "tokens": tokens }));
+                    }
+                    line = value.to_string();
+                }
                 std::fs::write(answers.join(subtype), format!("{line}\n")).unwrap();
             }
         }
@@ -2518,29 +2575,6 @@ esac"##,
             // quiet-tools' row of an MCP call: a plain button holding the call's whole summary, cut short.
             let call = answer("REQUEST_ID", json!({ "tree": { "type": "Button", "props": { "key": "call-figma-1", "plain": true }, "press": { "plugin": "quiet-tools", "handle": 12 }, "children": [
                 { "type": "Text", "props": { "bold": true, "color": "magenta", "wrap": "truncate-end" }, "children": ["·", " ", "claude_ai_Figma › create_session Check the updated sidebar menu button (btn-menu) padding after the designer's fix, to match code."] }] }, "props": {}, "rewritten": false, "hooked": true }));
-                let mut line = line.to_owned();
-                // The memory dialog also lists rules in a plugin's long path and more saved memories, with notes of their own.
-                if subtype == "get_memory_dialog" {
-                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
-                    let long = "/home/me/.claude/plugins/data/dev-core-ai-setup/rules";
-                    let files = value["response"]["response"]["files"].as_array_mut().unwrap();
-                    for rule in ["evidence-first", "proactive-execution", "external-facts"] {
-                        let path = format!("{long}/{rule}.instruction.md");
-                        files.push(serde_json::json!({ "kind": "user", "path": path, "label": path.replace("/home/me", "~"), "description": "Saved in ~/.claude/CLAUDE.md", "exists": true }));
-                    }
-                    let memories = value["response"]["response"]["memories"].as_array_mut().unwrap();
-                    memories.push(serde_json::json!({ "name": "wings-ui-direction.md", "path": "/home/me/.claude/projects/-work-shop/memory/wings-ui-direction.md", "description": "Wings project conventions: Notion sidebar, Rex-style tabs and pane cards, fluid motion", "type": "feedback", "modified_ms": 1795030845337.0 }));
-                    memories.push(serde_json::json!({ "name": "reference_where_to_read.md", "path": "/home/me/.claude/projects/-work-shop/memory/reference_where_to_read.md", "description": "Where to read the user's weekly usage and the five hour window from", "type": "reference", "modified_ms": 1795030845337.0 }));
-                    line = value.to_string();
-                }
-                if subtype == "get_context_usage" {
-                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
-                    let sizes = value["response"]["response"]["memoryFiles"].as_array_mut().unwrap();
-                    for (rule, tokens) in [("evidence-first", 1240), ("proactive-execution", 980), ("external-facts", 1530)] {
-                        sizes.push(serde_json::json!({ "path": format!("/home/me/.claude/plugins/data/dev-core-ai-setup/rules/{rule}.instruction.md"), "type": "User", "tokens": tokens }));
-                    }
-                    line = value.to_string();
-                }
             std::fs::write(answers.join("component-ToolUse-figma-1"), format!("{call}\n")).unwrap();
             let feedback = feedback_pane();
             let pane = answer("REQUEST_ID", json!({ "tree": feedback, "props": {}, "rewritten": false, "hooked": true }));
