@@ -1089,7 +1089,7 @@ fn the_sidebar_text_size_is_its_own_setting_and_comes_back_after_a_relaunch() {
 }
 
 /// An agent's row in the Agents list is drawn outside the sidebar's own files, and its text follows the setting too: the
-/// name, the project and state line and the summary, with the row's height.
+/// name and age, with the row's height.
 #[test]
 fn an_agents_row_follows_the_sidebar_text_size() {
     let dir = test_dir("sidebar-text-agent-row");

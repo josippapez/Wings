@@ -608,6 +608,10 @@ fn scenes() {
         return setup_existing_worktree(&mut cx, &config, &out);
     }
     // `-- <out-dir> plugins-drop` renders only dropping a .wings-plugin file on the window and a plugin's README.
+    // `-- <out-dir> agents-tree` renders only the sidebar's Agents grouped by project, with helpers and opened chats nested.
+    if std::env::args().nth(2).as_deref() == Some("agents-tree") {
+        return agents_tree(&mut cx, &config, &out);
+    }
     // `-- <out-dir> plugins-agent` renders only the sidebar's Agents with a plugin tab's agent, as Claude chat lists one.
     if std::env::args().nth(2).as_deref() == Some("plugins-agent") {
         return plugins_agent(&mut cx, &config, &out);

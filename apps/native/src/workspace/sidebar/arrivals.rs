@@ -148,23 +148,6 @@ impl<K: Hash + Eq, G> Plan<K, G> {
             .map(|(_, number, label, ghost)| motion::row(list, label, *number, Phase::Out(*number), draw(ghost)))
             .collect()
     }
-
-    /// Every row now, `rows` in order, with the rows that went among them.
-    pub(in crate::workspace) fn arrange(
-        &self,
-        list: &'static str,
-        rows: Vec<(K, String, AnyElement)>,
-        mut draw: impl FnMut(&G) -> AnyElement,
-    ) -> Vec<AnyElement> {
-        let total = rows.len();
-        let mut out = Vec::with_capacity(total);
-        for (at, (key, label, row)) in rows.into_iter().enumerate() {
-            out.extend(self.ghosts_at(list, at, &mut draw));
-            out.push(self.row(list, &key, &label, row));
-        }
-        out.extend(self.ghosts_at(list, total, &mut draw));
-        out
-    }
 }
 
 /// An agent as a card or a row was last drawn from it.

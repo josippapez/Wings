@@ -281,6 +281,94 @@ pub(super) fn plugins_agent(cx: &mut VisualTestAppContext, base: &Config, out: &
     }
 }
 
+/// The sidebar's Agents as chats report them: grouped under their projects, one line each, a chat's helpers and the chats it
+/// opened under its row, one of them in another project.
+pub(super) fn agents_tree(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = std::env::temp_dir().join("wings-native-shot-agents-tree");
+    let _ = std::fs::remove_dir_all(&dir);
+    for folder in ["acme-web", "acme-api"] {
+        std::fs::create_dir_all(dir.join(folder).join(".git")).expect("make a fake project");
+        std::fs::write(dir.join(folder).join(".git/HEAD"), "ref: refs/heads/main\n").expect("write a fake branch");
+    }
+    let spaces = format!(
+        r#"[{{"id":"w","name":"acme-web","path":"{}"}},{{"id":"a","name":"acme-api","path":"{}"}}]"#,
+        dir.join("acme-web").display(),
+        dir.join("acme-api").display()
+    );
+    std::fs::write(dir.join("spaces.json"), spaces).expect("write the fake list");
+    // Each chat tab's project and agent, in the order the tabs open.
+    let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64) - 95_000;
+    let helpers = |list: &[(&str, &str, &str)]| -> serde_json::Value {
+        list.iter().map(|(id, state, name)| json!({ "id": id, "name": name, "state": state, "since": began })).collect()
+    };
+    let chats: Vec<(&str, serde_json::Value)> = vec![
+        ("acme-web", json!({ "state": "working", "name": "Refactor the API client", "summary": "Running the client tests", "sessionId": "s1",
+            "helpers": helpers(&[("h1", "working", "Check the callers"), ("h2", "done", "Read the old client"), ("h3", "done", "Find the retry code"), ("h4", "failed", "Run the slow suite")]) })),
+        ("acme-web", json!({ "state": "blocked", "name": "Fix the login redirect", "summary": "Asks to use Bash", "sessionId": "s2" })),
+        ("acme-web", json!({ "state": "done", "name": "Write the release notes", "summary": "Drafted", "sessionId": "s3" })),
+        ("acme-api", json!({ "state": "idle", "name": "Review the retry work", "sessionId": "s4", "opener": "s1", "mark": "antigravity" })),
+        ("acme-api", json!({ "state": "idle", "name": "Update the schema docs", "sessionId": "s5" })),
+        ("acme-web", json!({ "state": "working", "name": "Port the tests to the new runner and check that nothing is left behind", "sessionId": "s6", "opener": "s1" })),
+    ];
+    let order: Vec<String> = chats.iter().map(|(project, _)| dir.join(project).to_string_lossy().into_owned()).collect();
+    let main = fake::script("main", move || {
+        let mut opened = false;
+        let order = order.clone();
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Deliver("panes", _, _) = hear
+                && !std::mem::replace(&mut opened, true)
+            {
+                for (n, project) in order.iter().enumerate() {
+                    cx.call("openView", json!({ "id": "chat", "as": "tab", "newTab": true, "projectId": project, "args": { "n": n } }));
+                }
+            }
+        }
+    });
+    let next = std::sync::Arc::new(AtomicUsize::new(0));
+    let restart = next.clone();
+    let reports: Vec<serde_json::Value> = chats.into_iter().map(|(_, agent)| agent).collect();
+    let page = fake::script("page", move || {
+        let mine = reports.get(next.fetch_add(1, Ordering::SeqCst)).cloned();
+        let mut said = false;
+        move |cx: &mut Cx<'_>, _: Hear<'_>| {
+            if let Some(agent) = &mine
+                && !std::mem::replace(&mut said, true)
+            {
+                cx.call("setAgent", json!({ "agent": agent }));
+            }
+        }
+    });
+    let data = Data::temp();
+    data.install_script(
+        "chat",
+        json!({ "name": "Chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
+            "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "multiple": true, "button": false }] } }),
+        &main,
+        &[("chat", &page)],
+        "chat-scope",
+    );
+    let mut config = base.clone();
+    config.plugins = Some(data.paths());
+    config.projects = Some(dir.join("spaces.json"));
+    config.project = dir.join("acme-web");
+    for width in [1000.0, 640.0] {
+        // Each window's pages are handed the chats from the first again.
+        restart.store(0, Ordering::SeqCst);
+        let config = config.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(820.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        wait(cx, window, Duration::from_secs(3));
+        save(cx, window, &out.join(format!("agents-tree-{width}.png")));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 /// A made-up chat in a tab, laid out as Claude chat's: its message on the left, and on the right the terminal its agent
 /// opened with Wings' `open_pane`, which Wings draws live there. An issue tracker that is on makes the key in the message a
 /// link.

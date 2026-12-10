@@ -1620,9 +1620,9 @@ fn an_agents_row_shows_the_named_account_its_claude_runs_under_and_nothing_for_t
     });
 }
 
-/// As on the desktop, an agent's row says what it just did under its status, once the model has summed up its turn.
+/// An agent's row is one line: what it just did is in its tooltip and label, not a line of its own.
 #[test]
-fn an_agents_row_shows_its_summary_under_its_status() {
+fn an_agents_row_is_one_line_and_leaves_its_summary_to_its_tooltip() {
     use crate::agents::{AgentKind, AgentState, Scan};
     let (_app, mut window) = open();
     let agent = |pane: usize, summary: Option<&str>| crate::agents::Agent {
@@ -1654,11 +1654,8 @@ fn an_agents_row_shows_its_summary_under_its_status() {
         );
     });
     window.draw();
-    assert!(crate::ui::spot_at("agent-summary:0").is_some());
-    assert!(
-        crate::ui::spot_at("agent-summary:1").is_none(),
-        "no summary, no line"
-    );
+    assert!(crate::ui::spot_at("agent-row:0").is_some() && crate::ui::spot_at("agent-row:1").is_some());
+    assert!(crate::ui::spot_at("agent-summary:0").is_none(), "the summary is in the row's tooltip, not a line of its own");
 }
 
 /// An agent run in one of the sidebar's one-off terminals shows in the Agents list too: the terminal is probed like a
@@ -1701,7 +1698,7 @@ fn an_agent_in_a_one_off_terminal_shows_in_the_agents_list() {
         assert_eq!(w.loose_agents.keys().copied().collect::<Vec<_>>(), [0]);
     });
     window.draw();
-    assert!(crate::ui::spot_at("loose-agent-summary:0").is_some(), "its row is in the Agents list");
+    assert!(crate::ui::spot_at(&format!("agent-row:{}", usize::MAX)).is_some(), "its row is in the Agents list");
 }
 
 #[test]

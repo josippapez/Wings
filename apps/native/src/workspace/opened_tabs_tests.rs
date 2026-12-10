@@ -428,7 +428,7 @@ fn an_opened_page_moves_itself_and_hears_its_chat_while_it_is_open() {
     // What the chat's agent does comes again as it changes.
     window.update(|w, _, _| {
         let state = w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().state.clone();
-        let agent = crate::page::plugin::TabAgent { state: "working".into(), name: "Claude".into(), summary: None, asking: false, session_id: None, account: None, mark: None };
+        let agent = crate::page::plugin::TabAgent { state: "working".into(), name: "Claude".into(), summary: None, asking: false, session_id: None, account: None, mark: None, opener: None, helpers: Vec::new() };
         state.set_agent(Some(agent)).unwrap();
     });
     until(&app, &mut window, "the page never heard the chat works", |_| heard().is_some_and(|heard| heard["opener"]["state"] == "working"));

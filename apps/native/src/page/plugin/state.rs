@@ -68,6 +68,32 @@ pub struct TabAgent {
     pub account: Option<Option<String>>,
     /// The provider mark its card wears (`icons::provider_mark`), the Claude mark when `None`.
     pub mark: Option<String>,
+    /// The Claude Code session of the agent that opened it (Claude chat's `open_chat`): the sidebar lists it under that
+    /// agent's row, in whichever project it runs.
+    pub opener: Option<String>,
+    /// The helpers (subagents) it runs, oldest first, which the sidebar lists under its row.
+    pub helpers: Vec<TabHelper>,
+}
+
+/// A helper of a tab's agent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabHelper {
+    /// Unique among the agent's helpers.
+    pub id: String,
+    pub name: String,
+    pub state: HelperState,
+    /// When it began working, in ms.
+    pub since: Option<u64>,
+}
+
+/// Where a helper stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelperState {
+    Working,
+    /// It needs you.
+    Blocked,
+    Done,
+    Failed,
 }
 
 #[derive(Clone)]

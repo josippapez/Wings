@@ -52,7 +52,7 @@ mod process;
 mod state;
 pub use pick::{MAX_IMAGE_BYTES, picked_images};
 pub use process::Handover;
-pub use state::{FrameState, StatePlace, TabAgent};
+pub use state::{FrameState, HelperState, StatePlace, TabAgent, TabHelper};
 
 
 #[cfg(test)]
@@ -706,7 +706,41 @@ fn tab_agent(agent: &serde_json::Value) -> Result<TabAgent, String> {
         session_id,
         account,
         mark: text("mark", 32)?,
+        opener: match &agent["opener"] {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(id) if (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(id.clone()),
+            _ => return Err("An agent's opener is a Claude Code session id or null".into()),
+        },
+        helpers: tab_helpers(&agent["helpers"])?,
     })
+}
+
+/// The most helpers an agent lists under its row: the newest.
+const HELPERS_MOST: usize = 40;
+
+/// `setAgent`'s `helpers`, checked: each has an id, a short name and a state the sidebar knows.
+fn tab_helpers(helpers: &serde_json::Value) -> Result<Vec<TabHelper>, String> {
+    let list = match helpers {
+        serde_json::Value::Null => return Ok(Vec::new()),
+        serde_json::Value::Array(list) => list,
+        _ => return Err("An agent's helpers are a list or null".into()),
+    };
+    let skip = list.len().saturating_sub(HELPERS_MOST);
+    list.iter()
+        .skip(skip)
+        .map(|helper| {
+            let state = match helper["state"].as_str() {
+                Some("working") => HelperState::Working,
+                Some("blocked") => HelperState::Blocked,
+                Some("done") => HelperState::Done,
+                Some("failed") => HelperState::Failed,
+                other => return Err(format!("A helper's state is working, blocked, done or failed, not {other:?}")),
+            };
+            let id = helper["id"].as_str().filter(|id| (1..=128).contains(&id.len())).ok_or("A helper needs an id of at most 128 characters")?;
+            let name = helper["name"].as_str().unwrap_or_default().chars().take(80).collect::<String>();
+            Ok(TabHelper { id: id.to_owned(), name, state, since: helper["since"].as_u64() })
+        })
+        .collect()
 }
 
 /// `setTabTitle`'s `title` (a sidebar's too), checked: one line of at most 80 characters, or none (null or blank) for the view's title.
@@ -1582,3 +1616,23 @@ mod testing;
 pub(super) mod tests;
 #[cfg(test)]
 pub(crate) mod wasm_tests;
+
+#[cfg(test)]
+mod agent_report_tests {
+    use super::{HelperState, tab_agent};
+    use serde_json::json;
+
+    #[test]
+    fn a_report_names_its_opener_and_lists_its_helpers_newest_last_and_at_most_forty() {
+        let helpers: Vec<_> = (0..45).map(|n| json!({ "id": format!("h{n}"), "name": "Look", "state": if n == 44 { "working" } else { "done" }, "since": 7 })).collect();
+        let agent = tab_agent(&json!({ "state": "idle", "name": "Chat", "sessionId": "s2", "opener": "s1", "helpers": helpers })).unwrap();
+        assert_eq!(agent.opener.as_deref(), Some("s1"));
+        assert_eq!(agent.helpers.len(), 40);
+        assert_eq!(agent.helpers[0].id, "h5");
+        assert_eq!((agent.helpers[39].state, agent.helpers[39].since), (HelperState::Working, Some(7)));
+        let bare = tab_agent(&json!({ "state": "idle", "name": "Chat" })).unwrap();
+        assert!(bare.opener.is_none() && bare.helpers.is_empty());
+        assert!(tab_agent(&json!({ "state": "idle", "name": "Chat", "helpers": [{ "id": "a", "state": "napping" }] })).is_err());
+        assert!(tab_agent(&json!({ "state": "idle", "name": "Chat", "opener": "../x" })).is_err());
+    }
+}
