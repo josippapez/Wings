@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.209 · 2026-12-10
+
+- **Chat and Terminals views for everyone**: the switch between them is always in the title bar, no longer a preview in Settings, Experimental. You start in Terminals.
+- **One sidebar**: the sidebar always lists your projects. The Sessions style, with its Working, Ready and Recent lists, is gone. Inbox and Past sessions stay.
+- **A chat's Changes show the whole repo**: the Changes button counts every uncommitted file in the repo, not only what the chat edited, and opens them in the diff viewer. Comes with **Chat 0.99.9**.
+
 ## 0.2.208 · 2026-12-10
 
 - **Agents list shows only agents**: a chat's helpers no longer appear under it. Chats an agent opened still nest under it.
