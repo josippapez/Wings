@@ -12,7 +12,7 @@
 use wings_plugin::{
     format::{ago, tokens},
     host, task,
-    ui::{Node, actions, badge, button, card, chips, confirm as asks, dialog as panel, empty, heading, loading, muted, notice, row, search_field, select, stack, text, text_input, textarea, title},
+    ui::{Node, actions, badge, button, card, chips, confirm as asks, dialog as panel, empty, heading, icon_button, icons, loading, muted, notice, row, search_field, select, stack, text, text_input, textarea, title},
 };
 
 use crate::{
@@ -203,32 +203,65 @@ fn file_row(setup: &Setup, file: &File) -> Node {
     path_row(setup, &file.path, file.label.as_str(), file.description.as_str(), size, file.depth, file.exists)
 }
 
-/// A file or folder by its name, a line about it, its path, a fact at its end, and the buttons that open a file that is
-/// there (`openable`) and copy its path.
+/// The longest a row's title is drawn, in characters, before its middle is left out.
+const TITLE_CHARS: usize = 44;
+/// The width of the slot each of a row's icon buttons keeps, so a row without one still lines up with the rest.
+const ICON_SLOT: u32 = 28;
+
+/// A path or name for a title: kept whole when it is short, else its first part, an ellipsis and as many of its last
+/// parts as fit, so the file's name always shows.
+fn short_title(name: &str) -> String {
+    if name.chars().count() <= TITLE_CHARS {
+        return name.to_owned();
+    }
+    let parts: Vec<&str> = name.split('/').collect();
+    let Some((last, dirs)) = parts.split_last().filter(|(_, dirs)| !dirs.is_empty()) else {
+        let keep: String = name.chars().take(TITLE_CHARS - 1).collect();
+        return format!("{keep}…");
+    };
+    // `~/` or `/` stays in front, as it says where the path starts.
+    let head = if dirs[0].is_empty() || dirs[0] == "~" { format!("{}/", dirs[0]) } else { String::new() };
+    let mut tail = (*last).to_owned();
+    for dir in dirs.iter().skip(1).rev() {
+        let longer = format!("{dir}/{tail}");
+        if head.chars().count() + 2 + longer.chars().count() > TITLE_CHARS {
+            break;
+        }
+        tail = longer;
+    }
+    format!("{head}…/{tail}")
+}
+
+/// A file or folder by its name (a long path cut in the middle) over a line with what it is, the fact about it and its
+/// buttons at the end: edit (an instruction file), open (a file that is there) and copy the path. The path itself is the
+/// name's tooltip and what Copy path copies.
 fn path_row(setup: &Setup, path: &str, name: &str, about: &str, fact: String, depth: usize, openable: bool) -> Node {
-    let head = row().prop("gap", "s").prop("align", "baseline").child(title(name).prop("truncate", true).prop("shrink", "last").prop("title", name)).maybe((!about.is_empty()).then(|| small(about).prop("truncate", true).prop("title", about)));
-    let place = text(path).prop("mono", true).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("title", path);
+    let facts = row()
+        .prop("gap", "s")
+        .prop("align", "baseline")
+        .maybe((!about.is_empty()).then(|| small(about).prop("truncate", true).prop("grow", true).prop("title", about)))
+        .maybe((!fact.is_empty()).then(|| small(fact.clone()).prop("shrink", "last")));
+    let tip = if name == path { path.to_owned() } else { format!("{name}\n{path}") };
+    let head = title(short_title(name)).prop("truncate", true).prop("title", tip);
     let copied = setup.copied.as_deref() == Some(path);
     let owned = path.to_owned();
-    let copy_button = button(if copied { "Copied" } else { "Copy path" }, "outline", false, move || copy(&owned)).prop("size", "sm").prop("title", "Copies the path, to open it in Finder");
+    let copy_button = if copied { icon_button("Copied", &icons::CHECK, || {}) } else { icon_button("Copy path", &icons::COPY, move || copy(&owned)).tooltip("Copies the path, to open it in Finder") };
+    let slot = |node: Option<Node>| stack().prop("width", ICON_SLOT).child(row().prop("justify", "center").maybe(node));
     row()
         .prop("gap", "s")
         .prop("align", "center")
         .key(path)
         .maybe((depth > 0).then(|| stack().prop("width", 20 * depth as u32)))
-        .child(stack().prop("grow", true).prop("gap", "xs").child(head).child(place))
-        .maybe((!fact.is_empty()).then(|| small(fact)))
-        .maybe(instructions::editable(path).then(|| edit_button(path, name, openable)))
-        .maybe(openable.then(|| open_button(path)))
-        .child(copy_button)
+        .child(stack().prop("grow", true).prop("gap", "xs").child(head).child(facts))
+        .child(slot(instructions::editable(path).then(|| edit_button(path, name, openable))))
+        .child(slot(openable.then(|| open_icon(path))))
+        .child(slot(Some(copy_button)))
 }
 
 /// The button that edits the instruction file at `path` in the dialog, or makes it when it isn't there yet.
 fn edit_button(path: &str, name: &str, exists: bool) -> Node {
     let (owned, label) = (path.to_owned(), name.to_owned());
-    button(if exists { "Edit" } else { "Create" }, "outline", false, move || open_editor(&owned, &label))
-        .prop("size", "sm")
-        .prop("title", format!("{} {path} here", if exists { "Edit" } else { "Write" }))
+    icon_button(if exists { "Edit" } else { "Create" }, &icons::PENCIL, move || open_editor(&owned, &label)).tooltip(&format!("{} {path} here", if exists { "Edit" } else { "Write" }))
 }
 
 /// The text box that edits an instruction file, in place of the memory dialog's lists: the file, what went wrong or
@@ -252,6 +285,12 @@ fn editor_dialog(editor: &Editor, claude_runs: bool) -> Node {
     panel(&editor.label, WIDTH, instructions_close)
         .child(text(editor.path.as_str()).prop("mono", true).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("title", editor.path.as_str()))
         .child(body)
+}
+
+/// An icon button that opens the file at `path` in your editor, for a row with little room.
+fn open_icon(path: &str) -> Node {
+    let owned = path.to_owned();
+    icon_button("Open", &icons::EXTERNAL_LINK, move || open(&owned)).tooltip(&format!("Opens {path} in your editor"))
 }
 
 /// The button that opens the file at `path` in your editor.
@@ -545,12 +584,13 @@ fn set_rule_file(file: &str) {
 mod tests {
     use super::*;
 
-    /// A memory file's name keeps its width while the line about it has any to give: "feedback_tes…" was cut short beside a
-    /// description that read nearly whole.
+    /// A long path keeps where it starts and the file's name, and a short one is left whole.
     #[test]
-    fn a_files_name_shrinks_after_the_line_about_it() {
-        let shown = wings_plugin::ui::tree_json(path_row(&Setup::default(), "/m/feedback_tests.md", "feedback_tests.md", "Run the checkout tests before saying it is done", String::new(), 0, true)).to_string();
-        assert!(shown.contains(r#""shrink":"last""#), "{shown}");
+    fn a_long_title_is_cut_in_the_middle() {
+        assert_eq!(short_title("docs/style.md"), "docs/style.md");
+        assert_eq!(short_title("~/.claude/plugins/data/dev-core-ai-setup/rules/evidence-first.instruction.md"), "~/…/rules/evidence-first.instruction.md");
+        assert_eq!(short_title("/Users/me/Desktop/shop/packages/checkout/src/discount/rules.md"), "/…/packages/checkout/src/discount/rules.md");
+        assert_eq!(short_title(&"x".repeat(60)).chars().count(), TITLE_CHARS);
     }
 
     use serde_json::{Value, json};

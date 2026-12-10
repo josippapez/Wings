@@ -2518,6 +2518,29 @@ esac"##,
             // quiet-tools' row of an MCP call: a plain button holding the call's whole summary, cut short.
             let call = answer("REQUEST_ID", json!({ "tree": { "type": "Button", "props": { "key": "call-figma-1", "plain": true }, "press": { "plugin": "quiet-tools", "handle": 12 }, "children": [
                 { "type": "Text", "props": { "bold": true, "color": "magenta", "wrap": "truncate-end" }, "children": ["·", " ", "claude_ai_Figma › create_session Check the updated sidebar menu button (btn-menu) padding after the designer's fix, to match code."] }] }, "props": {}, "rewritten": false, "hooked": true }));
+                let mut line = line.to_owned();
+                // The memory dialog also lists rules in a plugin's long path and more saved memories, with notes of their own.
+                if subtype == "get_memory_dialog" {
+                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let long = "/home/me/.claude/plugins/data/dev-core-ai-setup/rules";
+                    let files = value["response"]["response"]["files"].as_array_mut().unwrap();
+                    for rule in ["evidence-first", "proactive-execution", "external-facts"] {
+                        let path = format!("{long}/{rule}.instruction.md");
+                        files.push(serde_json::json!({ "kind": "user", "path": path, "label": path.replace("/home/me", "~"), "description": "Saved in ~/.claude/CLAUDE.md", "exists": true }));
+                    }
+                    let memories = value["response"]["response"]["memories"].as_array_mut().unwrap();
+                    memories.push(serde_json::json!({ "name": "wings-ui-direction.md", "path": "/home/me/.claude/projects/-work-shop/memory/wings-ui-direction.md", "description": "Wings project conventions: Notion sidebar, Rex-style tabs and pane cards, fluid motion", "type": "feedback", "modified_ms": 1795030845337.0 }));
+                    memories.push(serde_json::json!({ "name": "reference_where_to_read.md", "path": "/home/me/.claude/projects/-work-shop/memory/reference_where_to_read.md", "description": "Where to read the user's weekly usage and the five hour window from", "type": "reference", "modified_ms": 1795030845337.0 }));
+                    line = value.to_string();
+                }
+                if subtype == "get_context_usage" {
+                    let mut value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let sizes = value["response"]["response"]["memoryFiles"].as_array_mut().unwrap();
+                    for (rule, tokens) in [("evidence-first", 1240), ("proactive-execution", 980), ("external-facts", 1530)] {
+                        sizes.push(serde_json::json!({ "path": format!("/home/me/.claude/plugins/data/dev-core-ai-setup/rules/{rule}.instruction.md"), "type": "User", "tokens": tokens }));
+                    }
+                    line = value.to_string();
+                }
             std::fs::write(answers.join("component-ToolUse-figma-1"), format!("{call}\n")).unwrap();
             let feedback = feedback_pane();
             let pane = answer("REQUEST_ID", json!({ "tree": feedback, "props": {}, "rewritten": false, "hooked": true }));
