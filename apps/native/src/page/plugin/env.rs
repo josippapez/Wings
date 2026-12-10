@@ -72,6 +72,9 @@ pub struct OpenPane {
     pub claude_account: Option<AccountPick>,
     /// The plugin and frame of the page whose tab the new tab takes the place of (`openPane`'s `"replace"`).
     pub replace: Option<(String, u64)>,
+    /// The plugin and frame of the page the new terminal is shown beside, when the window is in the Chat view and that
+    /// page draws terminals (`openPane`'s `"beside"`); anywhere else it opens as a tab.
+    pub beside: Option<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

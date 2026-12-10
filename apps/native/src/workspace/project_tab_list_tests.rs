@@ -32,12 +32,16 @@ fn chat_page() -> String {
                 asked.insert(cx.call("openPalette", json!({ "query": "unclicked" })), "unclicked");
                 cx.render(&json!({ "id": 0, "type": "#root", "props": {}, "children": [
                     { "id": 1, "type": "Button", "props": { "onClick": "1:onClick", "shortcut": "cmd-shift-p", "label": "Palette" }, "children": [] },
-                    { "id": 2, "type": "Button", "props": { "onClick": "2:onClick", "shortcut": "cmd-shift-y", "label": "Terminal" }, "children": [] }] }));
+                    { "id": 2, "type": "Button", "props": { "onClick": "2:onClick", "shortcut": "cmd-shift-y", "label": "Terminal" }, "children": [] },
+                    { "id": 3, "type": "Button", "props": { "onClick": "3:onClick", "shortcut": "cmd-shift-n", "label": "New terminal" }, "children": [] }] }));
             }
             Hear::Event("1:onClick", _) => drop(asked.insert(cx.call("openPalette", json!({ "query": "build" })), "palette")),
             Hear::Event("2:onClick", _) => {
                 let terminal = tabs.iter().find(|tab| tab["kind"] == "terminal").map(|tab| tab["tab"].clone());
                 asked.insert(cx.call("showProjectTab", json!({ "tab": terminal })), "show");
+            }
+            Hear::Event("3:onClick", _) => {
+                asked.insert(cx.call("openPane", json!({ "command": null, "args": [], "cwd": null, "placement": "beside" })), "open");
             }
             Hear::Deliver("terminals", _, text) => cx.save("terminals", &said(text)),
             Hear::Deliver("projectTabs", _, text) => {
@@ -61,7 +65,7 @@ fn chat_page() -> String {
 pub(super) fn install(data: &Data, terminals: bool) {
     let chat = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     let ui = if terminals { json!(["terminals"]) } else { json!([]) };
-    data.install_script("chat", json!({ "permissions": { "projectTabs": true, "sessionChat": true }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
+    data.install_script("chat", json!({ "permissions": { "projectTabs": true, "sessionChat": true, "panes": [] }, "contributes": { "ui": ui, "views": chat } }), &idle("main"), &[("chat", &chat_page())], "chat-scope");
     let board = json!([{ "id": "board", "title": "Board", "page": "dist/board.html", "icon": "list", "opens": ["tab"] }]);
     data.install_script("board", json!({ "contributes": { "views": board } }), &idle("main"), &[("board", &chat_page())], "board-scope");
 }
@@ -275,6 +279,21 @@ fn a_terminal_picked_in_the_chat_view_docks_in_the_chat_until_it_is_given_back()
     until(&app, &mut window, "the chat still heard of the terminal", |_| terminals_heard(&data) == json!([]));
     until(&app, &mut window, "the chat still heard it docked", |_| heard(&data).unwrap()["list"][0].get("docked").is_none());
     assert!(window.read(|w, _| w.shown.lent.is_empty() && !w.shown_terminal_panes().contains(&pane)));
+}
+
+/// A new terminal the chat opens "beside" in the Chat view is lent to the chat: the window stays in Chat with the chat in
+/// front, instead of switching to the Terminals view to show it.
+#[test]
+fn a_terminal_the_chat_opens_beside_itself_in_the_chat_view_stays_in_the_chat() {
+    let data = Data::temp();
+    let (app, mut window, terminal, chat, _) = open_chat(&data, None, true);
+    in_chat_view(&mut window, chat);
+    press(&app, &mut window, chat, "cmd-shift-n");
+    until(&app, &mut window, "the terminal never opened", |w| w.shown.terminals.len() == 2);
+    assert_eq!(window.read(|w, _| (w.view(), w.shown.active)), (View::Chat, Active::Plugin(chat)));
+    let opened = window.read(|w, _| w.shown.terminals.iter().map(|t| t.id).find(|id| *id != terminal).unwrap());
+    assert_eq!(window.read(|w, _| w.shown.lent.get(&opened).copied()), Some(chat), "the new terminal is lent to the chat");
+    until(&app, &mut window, "the chat never heard of its terminal", |_| terminals_heard(&data).as_array().is_some_and(|list| !list.is_empty()));
 }
 
 /// A lent terminal is drawn once: in the chat's place for terminals while the chat is in front, in the strip's while its

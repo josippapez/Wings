@@ -994,9 +994,22 @@ impl Workspace {
             return self.open_plugin_pane_behind(plan, reply, window, cx);
         }
         let replace = plan.replace.clone();
+        let beside = plan.beside.clone();
         match self.place_plugin_pane(plan, window, cx) {
             Ok((pane, tab)) => {
-                self.show(tab, window, cx);
+                // Beside a chat that draws terminals, in the Chat view, the terminal is lent to the chat and the window
+                // stays where it is, as `showProjectTab` does; anywhere else it is a tab that comes to the front.
+                let chat = beside
+                    .and_then(|(plugin, frame)| self.page_tab_of(&plugin, frame))
+                    .filter(|page| self.view() == super::views::View::Chat && self.shows_terminals(*page));
+                match (chat, tab) {
+                    (Some(page), Active::Terminal(id)) => {
+                        self.shown.lent.insert(id, page);
+                        self.sync_pane_visibility(cx);
+                        cx.notify_workspace();
+                    }
+                    _ => self.show(tab, window, cx),
+                }
                 // The page's tab goes once its terminal is on screen, as a terminal goes when its session moves to a chat.
                 let replaced = replace.and_then(|(plugin, frame)| {
                     self.shown.plugin_tabs.iter().position(|tab| tab.plugin == plugin && tab.state.frame() == Some(frame))

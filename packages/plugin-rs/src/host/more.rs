@@ -141,7 +141,9 @@ impl<'a> OpenPane<'a> {
         self
     }
 
-    /// `"tab"` (the default), `"right"`, `"down"` or `"replace"`, which takes the place of this page's tab.
+    /// `"tab"` (the default), `"right"`, `"down"`, `"replace"`, which takes the place of this page's tab, or `"beside"`,
+    /// which in the Chat view lends the terminal to this page, if its plugin declares `terminals`, and leaves the window
+    /// where it is; anywhere else it is a `"tab"`.
     pub fn placement(mut self, placement: &'a str) -> Self {
         self.placement = Some(placement);
         self

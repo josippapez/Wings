@@ -207,7 +207,7 @@ impl Workspace {
     }
 
     /// The plugin tab of the project on screen whose page is the frame `frame` of `plugin`.
-    fn page_tab_of(&self, plugin: &str, frame: u64) -> Option<usize> {
+    pub(super) fn page_tab_of(&self, plugin: &str, frame: u64) -> Option<usize> {
         self.shown
             .plugin_tabs
             .iter()

@@ -345,6 +345,7 @@ impl Workspace {
             placement: "tab".into(),
             claude_account: None,
             replace: None,
+            beside: None,
         };
         let owner = owner.filter(|_| tab.is_some());
         let pane = match (page, tab, owner) {

@@ -48,10 +48,10 @@ pub(crate) fn dot(tab: &ProjectTab) -> Option<Node> {
     }
 }
 
-/// A new terminal at the chat's folder.
+/// A new terminal at the chat's folder, beside the chat: the window stays in the chat, which shows it.
 pub(crate) fn new_terminal() {
     let cwd = chat::with(|c| c.cwd.clone());
     task::spawn(async move {
-        let _ = host::open_pane(&cwd).await;
+        let _ = host::OpenPane::new().cwd(&cwd).placement("beside").open().await;
     });
 }

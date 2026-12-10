@@ -167,13 +167,13 @@ impl Shared {
     /// `openPane` from the frame `tab`, when that frame's page is shown as a tab: `"replace"` puts the new tab in that tab's
     /// place.
     fn open_pane(&self, access: &Access, params: &Value, tab: Option<u64>, reply: Reply) -> Result<(), String> {
-        const PLACEMENTS: &str = "openPane placement is \"tab\", \"right\", \"down\" or \"replace\"";
+        const PLACEMENTS: &str = "openPane placement is \"tab\", \"right\", \"down\", \"replace\" or \"beside\"";
         let mut placement = match params.get("placement") {
             None | Some(Value::Null) => "tab",
             Some(Value::String(value)) => value,
             _ => return Err(PLACEMENTS.into()),
         };
-        if !["tab", "right", "down", "replace"].contains(&placement) {
+        if !["tab", "right", "down", "replace", "beside"].contains(&placement) {
             return Err(PLACEMENTS.into());
         }
         let mut replace = None;
@@ -182,10 +182,16 @@ impl Shared {
             replace = Some((access.plugin.manifest.id.clone(), frame));
             placement = "tab";
         }
+        let mut beside = None;
+        if placement == "beside" {
+            let frame = tab.ok_or("openPane placement \"beside\" works only from a page shown as a tab")?;
+            beside = Some((access.plugin.manifest.id.clone(), frame));
+            placement = "tab";
+        }
         // In its project without showing it: the project on screen, its tab and the keyboard stay as they are.
         match params.get("background") {
             None | Some(Value::Null | Value::Bool(false)) => {}
-            Some(Value::Bool(true)) if placement == "tab" && replace.is_none() => placement = "background",
+            Some(Value::Bool(true)) if placement == "tab" && replace.is_none() && beside.is_none() => placement = "background",
             Some(Value::Bool(true)) => return Err("openPane background only works with placement \"tab\"".into()),
             _ => return Err("openPane background must be true or false".into()),
         }
@@ -249,6 +255,7 @@ impl Shared {
             placement: placement.into(),
             claude_account,
             replace,
+            beside,
         };
         let Some(name) = name else {
             access.env.open_pane(plan, reply);

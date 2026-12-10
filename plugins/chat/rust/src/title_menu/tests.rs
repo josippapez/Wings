@@ -130,7 +130,7 @@ fn a_pick_shows_the_tab_and_search_everything_takes_what_was_typed_to_the_palett
     assert!(calls.contains(&("showProjectTab".into(), json!({ "tab": "3" }))), "{calls:?}");
     assert!(calls.contains(&("openPalette".into(), json!({ "query": "build logs" }))), "{calls:?}");
     assert!(calls.contains(&("openPalette".into(), json!({ "query": null }))), "nothing typed opens the palette empty: {calls:?}");
-    assert!(calls.iter().any(|(method, params)| method == "openPane" && params["cwd"] == "/work/shop"), "{calls:?}");
+    assert!(calls.iter().any(|(method, params)| method == "openPane" && params["cwd"] == "/work/shop" && params["placement"] == "beside"), "{calls:?}");
 }
 
 #[test]

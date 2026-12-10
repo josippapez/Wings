@@ -108,6 +108,7 @@ impl Workspace {
             placement: "tab".into(),
             claude_account: None,
             replace: None,
+            beside: None,
         };
         let (reply, _answer) = Reply::channel();
         self.open_plugin_pane(plan, reply, window, cx);

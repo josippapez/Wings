@@ -335,6 +335,7 @@ impl Workspace {
             placement: "tab".into(),
             claude_account: None,
             replace: None,
+            beside: None,
         };
         match self.place_plugin_pane(plan, window, cx) {
             Ok((pane, tab)) => {
