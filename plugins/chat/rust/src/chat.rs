@@ -735,6 +735,10 @@ async fn start_provider(run: u32, provider: String, cwd: String, resume: Option<
     match crate::link::start_session(run, &provider, &cwd, resume.as_deref()).await {
         Ok((input, ended)) => {
             save_tab();
+            // A chat opened with a prompt (`open_chat`, Schedules) sends it as your first message, as one typed would go.
+            if let Some(text) = with(|c| c.first_prompt.take()) {
+                call_session(&input, "send", json!({ "text": text, "files": [], "delivery": "queue" }));
+            }
             crate::agents::load_models(run, provider);
             follow(run, input, ended).await;
         }

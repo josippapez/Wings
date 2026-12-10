@@ -191,6 +191,18 @@ fn an_antigravity_chat_that_opens_again_follows_its_session_before_it_goes_on_wi
     assert_eq!(resume, json!({ "session": ANTIGRAVITY_SESSION, "folder": "/work/demo" }));
 }
 
+/// An Antigravity chat opened with a prompt (`open_chat`) sends it once the session starts, as your first message.
+#[test]
+fn an_antigravity_chat_opened_with_a_prompt_sends_it_once_its_session_starts() {
+    let calls = antigravity();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY, "prompt": "Review the retry work", "relayed": true }), json!({})));
+    let order: Vec<(String, Value)> = calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["provider"] == crate::link::ANTIGRAVITY).map(|(_, params)| (params["method"].as_str().unwrap_or_default().to_owned(), params["params"].clone())).collect();
+    assert_eq!(order[0].0, "start");
+    assert_eq!(order[1], ("send".to_owned(), json!({ "session": ANTIGRAVITY_SESSION, "text": "Review the retry work", "files": [], "delivery": "queue" })));
+    assert_eq!(order.iter().filter(|(method, _)| method == "send").count(), 1, "sent once");
+}
+
 /// Opens a chat on the provider with a permission card `r1` offering `options` as (id, effect).
 fn with_card(options: &[(&str, &str)]) -> Calls {
     let calls = wings();
