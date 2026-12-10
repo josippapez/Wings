@@ -171,6 +171,11 @@ impl Snapshot {
         }
     }
 
+    /// The project of the pane or plugin tab `id`, as a project info tool's caller.
+    fn space_of(&self, id: &str) -> Option<String> {
+        self.panes.iter().chain(&self.pages).find(|p| p.id == id).map(|p| p.space_id.clone())
+    }
+
     /// The tools the project of `pane` chose to load at session start (a worktree follows its project), or `None` for
     /// the default ones, as for a caller from no pane.
     fn always_load(&self, pane: Option<String>) -> Option<Vec<String>> {
@@ -484,13 +489,7 @@ impl Server {
                     .info
                     .as_ref()
                     .filter(|_| name.starts_with("project_info_"))?;
-                let space = pane().and_then(|id| {
-                    snapshot
-                        .panes
-                        .iter()
-                        .find(|p| p.id == id)
-                        .map(|p| p.space_id.clone())
-                });
+                let space = pane().and_then(|id| snapshot.space_of(&id));
                 wings_connect::project_info::call_tool(
                     store,
                     &snapshot.spaces,
@@ -1325,6 +1324,8 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
     let pane = snapshot.pane(Some(program), None);
     assert_eq!(pane.as_deref(), Some("tab-4"));
     assert_eq!(snapshot.caller(pane.clone()).project["path"], "/work/shop");
+    // The project info tools take the tab's project too, as they take a terminal's.
+    assert_eq!(snapshot.space_of("tab-4").as_deref(), Some("/work/shop"));
     // Its session is the one the tab's page says it runs, so an issue it touches knows it, and the journal links its turns.
     assert!(snapshot.caller(pane.clone()).session.is_null());
     let snapshot = Snapshot {
