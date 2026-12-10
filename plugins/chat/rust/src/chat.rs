@@ -419,9 +419,16 @@ fn page_account() -> Value {
     crate::subagent_tab::with(|tab| tab.state["account"].clone()).unwrap_or_else(|| with(|c| link_account(c)))
 }
 
+/// The name of the chat's page that a link on this page belongs to (`subagents::chat_page`): this chat's, or the chat a
+/// subagent's page belongs to. None while the chat has no session, which is when it takes no name.
+fn page_opener() -> Option<String> {
+    let session = crate::subagent_tab::with(|tab| tab.session.clone()).unwrap_or_else(|| with(|c| c.session.id.clone().unwrap_or_default()));
+    (!session.is_empty()).then(|| crate::subagents::chat_page(&session))
+}
+
 /// Opens `href` in a tab of its own when it is an artifact link, and says whether it did: the markdown's link hook.
 pub(crate) fn hook_link(href: &str) -> bool {
-    crate::artifact::open_link(href, page_account())
+    crate::artifact::open_link(href, page_account(), page_opener())
 }
 
 /// The account this chat's links open under, for its subagents' pages (`subagent_relay`).
@@ -431,7 +438,7 @@ pub(crate) fn links_account() -> Value {
 
 /// Opens the artifact at `url` in a tab beside this chat, from the pill's menu.
 pub(crate) fn open_artifact(url: &str) {
-    crate::artifact::open_link(url, with(|c| link_account(c)));
+    crate::artifact::open_link(url, with(|c| link_account(c)), page_opener());
 }
 
 /// Signs in to claude.ai in a tab beside this chat, as the account its links open under.
@@ -2042,6 +2049,17 @@ pub fn recall_newer() {
     with(|c| {
         if let Some(said) = composer::newer(&composer::prompts(c.session.rows_in(..).map(|(_, row)| row))) {
             c.draft = said;
+        }
+    });
+}
+
+/// Adds `text`, which another tab of the plugin sent (the artifact's "Ask Claude"), to the message box after what is typed there,
+/// unsent.
+pub fn append_draft(text: &str) {
+    with(|c| {
+        c.draft = match c.draft.trim_end() {
+            "" => text.to_owned(),
+            typed => format!("{typed}\n\n{text}"),
         }
     });
 }

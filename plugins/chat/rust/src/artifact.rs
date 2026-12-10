@@ -3,7 +3,7 @@
 //! in to claude.ai side by side. This is what both frames know: which link it is, and the key of an account's cookies.
 
 use serde_json::{Value, json};
-use wings_plugin::{host, task};
+use wings_plugin::{host, pages, task};
 
 /// The address of the artifact `href` links to, as `https://claude.ai/artifact/<id>` or `https://claude.ai/code/artifact/<id>`
 /// (an id can lead with the title's slug, a query and a fragment stay), or None for any other address, any other page of
@@ -75,9 +75,14 @@ pub fn open_authorize(href: &str, account: Value) {
 /// Opens `href` in the `artifact` view beside this tab if it is an artifact link, under `account` (`{ "name": ... }` as
 /// `chat::picked_json` gives it), or shows the tab that has it open under that account already. False for any other link,
 /// which the caller opens as before.
-pub fn open_link(href: &str, account: Value) -> bool {
+pub fn open_link(href: &str, account: Value, opener: Option<String>) -> bool {
     let Some(url) = artifact_link(href) else { return false };
-    in_chromium(move || drop(host::open_tab_beside("artifact", &json!({ "url": url, "account": account }))));
+    let mut args = json!({ "url": url, "account": account });
+    // The page of the chat that opened it, which "Ask Claude" on the artifact goes back to.
+    if let Some(opener) = opener {
+        args["opener"] = opener.into();
+    }
+    in_chromium(move || drop(host::open_tab_beside("artifact", &args)));
     true
 }
 
@@ -122,10 +127,21 @@ pub fn ask_draft(artifact: &str, title: &str, href: &str) -> String {
     }
 }
 
-/// "Ask Claude" on an artifact page, which claude.ai would answer in its web chat: opens a chat of Claude Code in a tab beside
-/// this one (the same project), under `account` (`{ "name": ... }`), with the artifact in the message box for you to ask about.
-pub fn ask_here(artifact: &str, title: &str, href: &str, account: Value) {
-    drop(host::open_new_tab_beside("chat", &json!({ "account": account, "draft": ask_draft(artifact, title, href) })));
+/// "Ask Claude" on an artifact page, which claude.ai would answer in its web chat: the chat that opened the artifact (`opener`,
+/// its page's name) comes to the front with the artifact added to its message box, after what is typed there. Without one, or
+/// when it has been closed since, a chat of Claude Code opens in a tab beside this one (the same project), under `account`
+/// (`{ "name": ... }`), with the artifact in the message box for you to ask about.
+pub fn ask_here(artifact: &str, title: &str, href: &str, account: Value, opener: Option<String>) {
+    let draft = ask_draft(artifact, title, href);
+    task::spawn(async move {
+        if let Some(opener) = opener
+            && pages::tell(&opener, &json!({ "kind": "draft", "text": draft }), false).await.is_ok()
+        {
+            drop(pages::show(&opener).await);
+            return;
+        }
+        drop(host::open_new_tab_beside("chat", &json!({ "account": account, "draft": draft })));
+    });
 }
 
 /// Opens claude.ai's sign-in in the `artifact` view under the account `name` (None is the default one), or shows the tab
@@ -505,12 +521,27 @@ mod tests {
             }
             Ok(Value::Null)
         });
-        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" })));
+        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" }), None));
         host::testing::settle();
         assert_eq!(
             *opened.borrow(),
             [json!({ "id": "artifact", "as": "tab", "args": { "url": "https://claude.ai/artifact/abc", "account": { "name": "work" } }, "newTab": false, "after": "self" })]
         );
+    }
+
+    #[test]
+    fn an_artifact_a_chat_opens_remembers_the_chat_for_ask_claude() {
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let kept = opened.clone();
+        host::testing::answer(move |method, params| {
+            if method == "openView" {
+                kept.borrow_mut().push(params["args"].clone());
+            }
+            Ok(Value::Null)
+        });
+        assert!(open_link("https://claude.ai/artifact/abc", json!({ "name": "work" }), Some("chat:s1".into())));
+        host::testing::settle();
+        assert_eq!(*opened.borrow(), [json!({ "url": "https://claude.ai/artifact/abc", "account": { "name": "work" }, "opener": "chat:s1" })]);
     }
 
     #[test]

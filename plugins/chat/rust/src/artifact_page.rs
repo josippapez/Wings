@@ -49,6 +49,8 @@ struct Page {
     artifact: Option<(String, String)>,
     /// The chat address the page last went to, so the several states of one navigation ask once.
     asked: Option<String>,
+    /// The page of the chat that opened this tab (`artifact::open_link`), which "Ask Claude" goes back to.
+    opener: Option<String>,
 }
 
 thread_local! {
@@ -81,6 +83,7 @@ async fn open() {
         page.ready = true;
         page.artifact = url.clone().filter(|url| artifact_link(url).is_some()).map(|url| (url, String::new()));
         page.url = url;
+        page.opener = args["opener"].as_str().map(str::to_owned);
         page.account = account;
         page.email = email;
     });
@@ -282,7 +285,7 @@ fn asked_claude(state: &WebState) -> bool {
     match go_ask {
         Some(Some(((artifact, title), account))) => {
             go("back");
-            ask_here(&artifact, &title, &state.url, json!({ "name": account }));
+            ask_here(&artifact, &title, &state.url, json!({ "name": account }), with(|p| p.opener.clone()));
             true
         }
         Some(None) => true,
@@ -297,7 +300,7 @@ fn popup_opened(popup: WebPopup) {
         return;
     }
     if chat_link(&popup.url) && let Some((artifact, title)) = with(|p| p.artifact.clone()) {
-        return ask_here(&artifact, &title, &popup.url, json!({ "name": with(|p| p.account.clone()) }));
+        return ask_here(&artifact, &title, &popup.url, json!({ "name": with(|p| p.account.clone()) }), with(|p| p.opener.clone()));
     }
     match popup.popup {
         Some(id) => with(|p| p.popups.push(id)),
@@ -469,6 +472,46 @@ mod tests {
         assert_eq!(views.len(), 1, "{views:?}");
         assert_eq!((views[0]["id"].clone(), views[0]["newTab"].clone(), views[0]["after"].clone()), (json!("chat"), json!(true), json!("self")));
         assert_eq!(views[0]["args"], json!({ "account": { "name": "Work" }, "draft": "About this artifact: Q3 deck https://claude.ai/artifact/abc\n\n" }));
+    }
+
+    /// Wings answering every call, but `tellPage` with `told`; keeps every call.
+    fn wings_telling(told: Result<Value, String>) -> std::rc::Rc<RefCell<Vec<(String, Value)>>> {
+        let calls = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if method == "tellPage" { told.clone() } else { Ok(Value::Null) }
+        });
+        calls
+    }
+
+    fn named(calls: &std::rc::Rc<RefCell<Vec<(String, Value)>>>, method: &str) -> Vec<Value> {
+        calls.borrow().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
+    }
+
+    #[test]
+    fn ask_claude_on_an_artifact_a_chat_opened_goes_back_to_that_chat_with_the_artifact_for_its_message_box() {
+        let calls = wings_telling(Ok(Value::Null));
+        on_artifact();
+        with(|p| p.opener = Some("chat:s1".into()));
+        popup_opened(WebPopup { url: "https://claude.ai/new".into(), popup: None, ..WebPopup::default() });
+        host::testing::settle();
+        assert_eq!(named(&calls, "tellPage"), [json!({ "name": "chat:s1", "message": { "kind": "draft", "text": "About this artifact: Q3 deck https://claude.ai/artifact/abc\n\n" }, "write": false })]);
+        assert_eq!(named(&calls, "showPage"), [json!({ "name": "chat:s1" })]);
+        assert!(chats(&calls).0.is_empty(), "no new chat");
+    }
+
+    #[test]
+    fn ask_claude_on_an_artifact_the_chat_closed_on_opens_a_new_chat() {
+        let calls = wings_telling(Err("no page has that name".into()));
+        on_artifact();
+        with(|p| p.opener = Some("chat:s1".into()));
+        popup_opened(WebPopup { url: "https://claude.ai/new".into(), popup: None, ..WebPopup::default() });
+        host::testing::settle();
+        let (views, _) = chats(&calls);
+        assert_eq!(views.len(), 1, "{views:?}");
+        assert_eq!(views[0]["args"]["draft"], "About this artifact: Q3 deck https://claude.ai/artifact/abc\n\n");
+        assert!(named(&calls, "showPage").is_empty());
     }
 
     #[test]

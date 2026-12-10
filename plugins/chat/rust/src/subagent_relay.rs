@@ -50,6 +50,13 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
     if message["kind"] == "pop" {
         return pop(message);
     }
+    // The artifact's "Ask Claude", for the chat that opened the artifact: its text goes into the message box, unsent.
+    if message["kind"] == "draft" {
+        if let Some(text) = message["text"].as_str() {
+            chat::append_draft(text);
+        }
+        return;
+    }
     // A picture clicked in the subagent's sidebar, shown large over the chat.
     if message["kind"] == "picture" {
         // The subagent's page registered it with Wings, which keeps a plugin's pictures for all its pages.
@@ -223,6 +230,16 @@ mod tests {
 
     fn told_pages(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<(String, Value)> {
         calls.borrow().iter().filter(|(method, _)| method == "tellPage").map(|(_, params)| (params["name"].as_str().unwrap().to_owned(), params["message"].clone())).collect()
+    }
+
+    #[test]
+    fn the_artifacts_ask_claude_adds_its_text_to_the_message_box_after_what_is_typed() {
+        chat::with(|c| c.draft = "typed so far".into());
+        told(&json!({ "kind": "draft", "text": "About this artifact: Deck https://claude.ai/artifact/a\n\n" }), Some("artifact"), false);
+        assert_eq!(chat::with(|c| c.draft.clone()), "typed so far\n\nAbout this artifact: Deck https://claude.ai/artifact/a\n\n");
+        chat::with(|c| c.draft.clear());
+        told(&json!({ "kind": "draft", "text": "About this artifact: Deck\n\n" }), Some("artifact"), false);
+        assert_eq!(chat::with(|c| c.draft.clone()), "About this artifact: Deck\n\n");
     }
 
     #[test]
