@@ -485,10 +485,13 @@ impl Session {
                 // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
                 // After a restart only the transcript knows that call.
                 let first = self.agents.call_of(&task).map(str::to_owned);
+                // Started under a call other than its first: woken by SendMessage. Under its first call it's a foreground
+                // agent, which its own tool row tracks.
+                let woken = first.is_some() && call.is_some() && call != first;
                 let call = first.clone().or(call).unwrap_or_default();
                 if let Some(known) = self.tasks.iter_mut().find(|known| known.id == task && known.call.is_empty()) {
                     known.call = call;
-                } else if let Some(first) = first.filter(|_| !self.tasks.iter().any(|known| known.id == task)) {
+                } else if let Some(first) = first.filter(|_| woken && !self.tasks.iter().any(|known| known.id == task)) {
                     // An agent a restart left no task for, woken by SendMessage: its row is its first call's, whether or not
                     // Claude Code lists it among the live tasks before or after this line.
                     let description = self.items.iter().find_map(|item| match item {
