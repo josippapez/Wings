@@ -63,6 +63,10 @@ wings tasks log key=WEB-12 text="what changed or what blocks it"
 - Move the status as the work moves, and `log` a note when a turn changed files or finished, paused or blocked the work. Link the branch, PR and commits with the `update` fields.
 - **Never put a tracker key in a commit message, branch name or PR.** Keys stay local; the plugin's setting denies such commands by default.
 
+## Usage limits
+
+To work until a usage threshold ("stop at 85% of the weekly limit"), read the numbers with `wings chat usage` (a chat's own account by default, `account=<name>` for another). It reports each account's 5-hour and weekly use, their reset times and how old the numbers are. Don't read claude-hud's status-line file: it isn't written in a Wings chat.
+
 ## Commits
 
 Read `git log --oneline -30` and match it.
