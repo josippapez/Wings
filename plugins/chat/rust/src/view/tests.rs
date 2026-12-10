@@ -1751,8 +1751,7 @@ mod panes {
 
     fn reset() {
         chat::with(|c| {
-            (c.pane, c.pane_width, c.pane_file, c.pane_narrow, c.usage_open) = (None, None, 0, None, false);
-            c.changes_width = None;
+            (c.pane, c.pane_width, c.pane_narrow, c.usage_open) = (None, None, None, false);
             c.accounts.clear();
             c.cwd = "/shop".into();
             c.session = Session::default();
@@ -1826,57 +1825,15 @@ mod panes {
         assert_eq!(chat::with(|c| pane::width_of(c)), 400);
     }
 
-    /// Diffs read far better wide: Changes opens as wide as the page allows, and keeps a width of its own.
     #[test]
-    fn changes_opens_as_wide_as_the_page_allows_and_keeps_its_own_width() {
+    fn the_changes_button_opens_the_diff_viewer_and_no_pane() {
         reset();
         with_changes();
-        with_todos();
-        crate::pane::open_changes(None);
-        assert_eq!(chat::with(|c| pane::width_of(c)), pane::FULL, "every way in opens it whole");
-        click("Make the pane narrower");
-        assert_eq!(chat::with(|c| pane::width_of(c)), 400);
-        pane::resized(1_400);
-        assert_eq!(chat::with(|c| pane::width_of(c)), 1_400, "no 1,000 cap for Changes");
-        click("Tasks");
-        assert_eq!(chat::with(|c| pane::width_of(c)), 400, "the other panes keep theirs");
+        let calls = crate::uncommitted::tests::fake_repo();
         click("Changes");
-        assert_eq!(chat::with(|c| pane::width_of(c)), 1_400);
-        let tree = chat::with(|c| tree_json(chat_page(c)));
-        let docked = find_node(&tree, &|node| node["type"] == "Split" && node["props"]["dock"] == true && node["props"]["minRest"] == pane::CHAT_LEAST).expect("the pane's split");
-        assert_eq!(docked["props"]["collapseBelow"], pane::CHAT_LEAST + pane::NARROW, "it gives way to the conversation, as a browser tab does");
-    }
-
-    #[test]
-    fn the_changes_pane_follows_the_side_by_side_setting_and_switches_it() {
-        reset();
-        let edit = json!({ "tool_use_result": { "filePath": "/shop/f.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-let a = 1;", "+let a = 2;"] }] } });
-        chat::with(|c| c.session.edits.heard(&edit, 1));
-        crate::pane::open_changes(None);
-        // Side by side puts a change's removed and added bands in one row; one column stacks them.
-        let side_by_side = || {
-            let tree = chat::with(|c| tree_json(chat_page(c)));
-            let band = |node: &serde_json::Value, tone: &str| find_node(node, &|n| n["type"] == "Code" && n["props"]["tone"] == tone).is_some();
-            find_node(&tree, &|node| node["type"] == "Row" && node["children"].as_array().is_some_and(|kids| kids.len() == 2 && band(&kids[0], "danger") && band(&kids[1], "success"))).is_some()
-        };
-        chat::with(|c| c.diff_split = true);
-        assert!(side_by_side(), "the pane follows the setting");
-        chat::with(|c| c.diff_split = false);
-        assert!(!side_by_side());
-        assert!(has("Side by side"), "the pane has its own switch");
-    }
-
-    #[test]
-    fn the_changes_cards_review_opens_the_changes_pane() {
-        reset();
-        with_changes();
-        chat::with(|c| c.session.set_rows(vec![Item::User("Fix it".into()), Item::Text("Done.".into())]));
-        assert!(chat::with(|c| c.pane).is_none());
-        crate::pane::open_changes(None);
-        assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
-        let page = chat::with(|c| page_text(c));
-        // Keep only closed the pane, which its close button does: the head has the counts and no Keep.
-        assert!(page.contains("1 file changed") && !page.contains("Keep"), "the pane's head counts the files: {page}");
+        wings_plugin::task::block_on(async {});
+        assert_eq!(chat::with(|c| c.pane), None, "the viewer is the way in, not a pane");
+        assert!(calls.borrow().iter().any(|(method, params)| method == "openDiff" && params["allowNewComments"] == true));
     }
 
     #[test]
@@ -2518,9 +2475,9 @@ mod panes {
             // An edit's result, as `chat::hear` takes it: a changed file is the newest thing.
             heard(json!({ "type": "user", "tool_use_result": { "filePath": "/shop/src/a.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+x"] }] }, "message": { "content": [] } }));
             chat::with(|c| c.cwd = "/shop".into());
-            assert_eq!(stack(), [Pane::Tasks, Pane::Changes], "tasks, then the changes; the helper is in its strip");
+            assert_eq!(stack(), [Pane::Tasks], "the checklist; the changes and the helper are in the strip");
             blocked("b1");
-            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks, Pane::Changes]);
+            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks]);
         }
 
         #[test]
@@ -2636,18 +2593,6 @@ mod panes {
             click("Browser");
             assert_eq!(chat::with(|c| c.pane), None, "a second click shuts it");
             assert!(!drawn().contains("OpenedTab"));
-        }
-
-        #[test]
-        fn opening_changes_closes_the_browser_pane() {
-            opened(&[13]);
-            with_changes();
-            click("Browser");
-            click("Changes");
-            assert_eq!(chat::with(|c| c.pane), Some(Pane::Changes));
-            assert!(!drawn().contains("OpenedTab"), "one pane at a time: the tab is not drawn beside the diffs");
-            click("Browser");
-            assert!(drawn().contains("OpenedTab") && chat::with(|c| c.pane) == Some(Pane::Tab(13)));
         }
 
         #[test]
@@ -2924,16 +2869,17 @@ fn a_turn_ends_with_a_one_row_changes_card_and_one_footer_row_under_it() {
     // Under the reply there is no Copy row of its own now.
     let reply = chat::with(|c| wings_plugin::ui::tree_json(crate::status_view::reply(1, "Rounded once.", c)).to_string());
     assert!(!reply.contains("Copy this reply"), "{reply}");
-    // Undo asks first; Review opens the Changes pane.
+    // Undo asks first; Review opens the diff viewer.
     let click = |find: &dyn Fn(&serde_json::Value) -> bool| {
         let node = find_node(&card[0], find).expect("the button");
         assert!(drawn.call(node["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
     };
     click(&|n| n["type"] == "Button" && n["props"]["label"] == "Undo");
     assert!(chat::with(|c| c.session.edits.undo.is_some()), "Undo opens its question and writes nothing");
+    let calls = crate::uncommitted::tests::fake_repo();
     click(&|n| n["type"] == "Button" && n["children"][0]["text"] == "Review");
-    assert_eq!(chat::with(|c| c.pane), Some(crate::pane::Pane::Changes));
-    chat::with(|c| c.pane = None);
+    wings_plugin::task::block_on(async {});
+    assert!(calls.borrow().iter().any(|(method, _)| method == "openDiff"), "Review opens the viewer");
 }
 
 /// The message box: "Reply to Claude…" once the chat has messages, a plus to attach, and the model alone on its button (its

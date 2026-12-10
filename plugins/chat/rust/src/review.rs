@@ -326,6 +326,7 @@ mod session_review_tests {
     use crate::chat;
 
     fn wings() -> Rc<RefCell<Vec<(String, Value)>>> {
+        wings_plugin::git::forget_repo_roots();
         let calls = Rc::new(RefCell::new(Vec::new()));
         let kept = calls.clone();
         host::testing::answer(move |method, params| {
@@ -335,9 +336,9 @@ mod session_review_tests {
         calls
     }
 
-    /// A file changed outside the chat's folder, or one git ignores, is counted apart from the folder's changes.
+    /// Where the folder is in no git repo, a file changed outside it, or one git ignores, is counted apart from the folder's.
     #[test]
-    fn the_count_is_the_folders_files_git_shows_and_the_rest_are_elsewhere() {
+    fn outside_a_repo_the_count_is_the_folders_edits_and_the_rest_are_elsewhere() {
         let _calls = wings();
         let edit = |path: &str, added: usize| json!({ "tool_use_result": { "filePath": path, "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": added, "lines": (0..added).map(|n| format!("+l{n}")).collect::<Vec<_>>() }] } });
         chat::with(|c| {
@@ -348,14 +349,14 @@ mod session_review_tests {
             c.session.edits.heard(&edit("/shop/notes/ignored.md", 5), 2);
             c.session.edits.heard(&edit("/home/me/.claude/rules/x.md", 7), 3);
         });
-        let (here, elsewhere) = chat::with(|c| chat::changes(c)).expect("changed");
-        assert_eq!((here.files.len(), here.added, elsewhere), (1, 3, 2));
+        let here = chat::with(|c| chat::changes(c)).expect("changed");
+        assert_eq!((here.files, here.added, here.elsewhere), (1, 3, 2));
         let drawn = chat::with(|c| crate::view::side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
         assert!(drawn.contains("Changes · 1 file") && drawn.contains("+2 elsewhere"), "{drawn}");
     }
 
     #[test]
-    fn the_counts_and_the_viewer_cover_only_what_claude_changed_in_this_session() {
+    fn outside_a_repo_the_counts_and_the_viewer_cover_what_claude_changed_in_this_session() {
         let calls = wings();
         chat::with(|c| {
             c.session = crate::session::Session::default();
@@ -365,15 +366,42 @@ mod session_review_tests {
         });
         // A later turn's edit adds to the same file's count.
         chat::with(|c| c.session.edits.heard_counts(1, 0));
-        let (total, _) = chat::with(|c| chat::changes(c)).expect("changed");
-        assert_eq!((total.files.len(), total.added, total.removed), (1, 6, 2));
+        let total = chat::with(|c| chat::changes(c)).expect("changed");
+        assert_eq!((total.files, total.added, total.removed), (1, 6, 2));
         chat::review_changes();
         task::block_on(async {});
         let opened = calls.borrow().iter().find(|(method, _)| method == "openDiff").cloned().expect("opened the viewer").1;
         assert_eq!(opened["allowNewComments"], true);
-        let patch = opened["patch"].as_str().unwrap();
+        let patch = calls.borrow().iter().find(|(method, _)| method == "updateDiff").cloned().expect("filled the viewer").1["patch"].as_str().unwrap().to_owned();
         assert!(patch.contains("f.rs") && patch.contains("+new 4") && patch.contains("-old 1"), "{patch}");
         assert!(chat::with(|c| c.reviewing == ["chat:1"]));
+    }
+
+    /// The chat edited one file; git shows three changed in the repo, one of them new. The button counts git's three with git's
+    /// lines, and the viewer opens all three, the new file as all added.
+    #[test]
+    fn in_a_repo_the_button_and_the_viewer_cover_every_uncommitted_file_not_only_the_chats_edits() {
+        let calls = crate::uncommitted::tests::fake_repo();
+        chat::with(|c| {
+            c.session = crate::session::Session::default();
+            c.uncommitted = None;
+            c.cwd = "/shop".into();
+            c.session.edits.heard_counts(1, 0);
+        });
+        assert_eq!(chat::with(|c| chat::changes(c).map(|total| total.files)), Some(1), "until git answers, the chat's own edit");
+        let run = chat::with(|c| c.run);
+        chat::load_git(run, "/shop".into());
+        task::block_on(async {});
+        let total = chat::with(|c| chat::changes(c)).expect("changed");
+        assert_eq!((total.files, total.added, total.removed, total.elsewhere), (3, 5, 5, 0));
+        let drawn = chat::with(|c| crate::view::side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
+        assert!(drawn.contains("Changes · 3 files"), "{drawn}");
+        chat::review_changes();
+        task::block_on(async {});
+        let patch = calls.borrow().iter().find(|(method, _)| method == "updateDiff").cloned().expect("filled the viewer").1["patch"].as_str().unwrap().to_owned();
+        assert!(patch.contains("a/src/cart.ts") && patch.contains("a/src/old.ts") && patch.contains("+++ b/src/new.ts\n@@ -0,0 +1,3 @@\n+one"), "{patch}");
+        let opened = calls.borrow().iter().find(|(method, _)| method == "openDiff").cloned().expect("opened the viewer").1;
+        assert_eq!((opened["title"].as_str(), opened["cwd"].as_str()), (Some("Uncommitted changes"), Some("/shop")));
     }
 
     #[test]

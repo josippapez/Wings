@@ -14,19 +14,16 @@ use wings_plugin::{
 };
 
 use crate::{
-    chat::{self, Chat},
-    edits::relative,
-    edits_view,
+    chat::Chat,
     pane::{self, Pane},
     view,
 };
 
-/// The most changed files and checklist lines a card lists; the card's header opens the rest.
-const FILES_LISTED: usize = 3;
+/// The most checklist lines a card lists; the card's header opens the rest.
 const TODOS_LISTED: usize = 8;
 
 /// The things that can be in the stack.
-pub const THINGS: [Pane; 3] = [Pane::Blocked, Pane::Tasks, Pane::Changes];
+pub const THINGS: [Pane; 2] = [Pane::Blocked, Pane::Tasks];
 
 /// The things that have something to show now, in no order.
 pub fn things(c: &Chat) -> Vec<Pane> {
@@ -37,7 +34,7 @@ pub fn things(c: &Chat) -> Vec<Pane> {
         .filter(|pane| match pane {
             Pane::Blocked => crate::blocked::any(c),
             Pane::Tasks => !c.session.conversation.tasks.is_empty(),
-            _ => chat::changes(c).is_some(),
+            _ => false,
         })
         .collect();
     things.extend(crate::browsing::tabs(c).map(|tab| Pane::Tab(tab.id)));
@@ -111,14 +108,11 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
             let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
             ("tasks", "Tasks", &pane::TASKS, format!("{done} of {}", todos.len()), None)
         }
-        _ => {
-            let (turn, _) = chat::changes(c).expect("changes has something");
-            ("changes", "Changes", &pane::DIFF, format!("{} · +{} −{}", plural(turn.files.len(), "file"), turn.added, turn.removed), None)
-        }
+        _ => unreachable!("only blocked calls and the checklist are things in the stack"),
     };
     let tone = tone.filter(|_| !folded(c, pane)).unwrap_or("muted");
     let head = thing_head(icon_paths, tone, title, &summary, pane).key(format!("live-head-{key}"));
-    let rows = if folded(c, pane) && pane != Pane::Changes { Vec::new() } else { rows_of(c, pane) };
+    let rows = if folded(c, pane) { Vec::new() } else { rows_of(c, pane) };
     let mut inside = stack().prop("gap", "s").child(head);
     if !rows.is_empty() {
         // In the header row's own inset, so its icon and chevron sit over the rows' marks and right edges.
@@ -180,28 +174,7 @@ fn rows_of(c: &Chat, pane: Pane) -> Vec<Node> {
             }
             rows
         }
-        _ => {
-            let Some((turn, _)) = chat::changes(c) else { return Vec::new() };
-            let more = turn.files.len().saturating_sub(FILES_LISTED);
-            let mut rows: Vec<Node> = turn
-                .files
-                .iter()
-                .take(FILES_LISTED)
-                .map(|file| {
-                    let shown = relative(&c.cwd, &file.path);
-                    row()
-                        .prop("gap", "s")
-                        .prop("align", "baseline")
-                        .key(format!("live-file-{}", file.path))
-                        .child(text(shown).prop("mono", true).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", file.path.as_str()))
-                        .child(edits_view::counts(file.added, file.removed))
-                })
-                .collect();
-            if more > 0 {
-                rows.push(muted(format!("{} more", plural(more, "file"))).prop("size", "small"));
-            }
-            rows
-        }
+        _ => Vec::new(),
     }
 }
 

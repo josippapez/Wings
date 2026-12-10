@@ -48,7 +48,7 @@ pub fn card_of(c: &Chat, from: usize, end: usize, turn: &Turn) -> Node {
         .child(counts(turn.added, turn.removed))
         .child(stack().prop("grow", true))
         .maybe(undo)
-        .child(ui::button("Review", "secondary", false, || crate::pane::open_changes(None)).prop("size", "sm"));
+        .child(ui::button("Review", "secondary", false, crate::chat::review_changes).prop("size", "sm"));
     card().child(line).key(format!("edits-{}", c.row_key(from)))
 }
 

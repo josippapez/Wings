@@ -159,10 +159,6 @@ pub struct Chat {
     pub pane_width: Option<u32>,
     /// The same for a browser tab in the pane, which starts as wide as the page lets it (`pane::FULL`).
     pub tab_width: Option<u32>,
-    /// The same for the Changes pane, which starts as wide as the page allows (`pane::FULL`).
-    pub changes_width: Option<u32>,
-    /// The file the Changes pane shows, by its place among the session's changed files.
-    pub pane_file: usize,
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
     /// measured. Then the pane takes the page's place.
     pub pane_narrow: Option<bool>,
@@ -326,8 +322,6 @@ thread_local! {
         pane: None,
         pane_width: None,
         tab_width: None,
-        changes_width: None,
-        pane_file: 0,
         pane_narrow: None,
         live_came: false,
         live_shut: false,
@@ -1179,8 +1173,7 @@ pub(crate) fn load_git(run: u32, cwd: String) {
         let (mut run, mut cwd) = (run, cwd);
         loop {
             let branch = git::ok(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
-            let paths = with(|c| c.session.edits.files().to_vec());
-            let uncommitted = crate::uncommitted::read(&cwd, &paths).await;
+            let uncommitted = crate::uncommitted::read(&cwd).await;
             let next = with(|c| {
                 if c.run == run {
                     // A detached head has no branch to name.
@@ -2344,22 +2337,28 @@ pub fn open_changes() {
     drop(host::emit("open-changes", &Value::Null));
 }
 
-/// What Claude changed in this session and hasn't committed: the files of the chat's folder that git shows changed against
-/// the last commit, or new, with git's counts, and how many others it changed elsewhere (outside the folder, or ignored by
-/// git). Outside a repo, every file the session changed there. None until it changed a file, and once git shows all the
-/// folder's ones committed.
-pub fn changes(c: &Chat) -> Option<(crate::edits::Turn, usize)> {
-    let total = c.session.edits.total();
-    if total.files.is_empty() {
-        return None;
+/// What the Changes button counts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Summary {
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+    /// Files Claude changed outside the chat's folder, counted apart (only where the folder isn't in a git repo).
+    pub elsewhere: usize,
+}
+
+/// What the repo has uncommitted: every file git shows changed against the last commit, or new and not ignored, with git's
+/// counts, whoever changed it. Where the chat's folder isn't in a git repo (or until git has answered), what Claude changed in
+/// this session under the folder, and how many others outside it. None when there is nothing.
+pub fn changes(c: &Chat) -> Option<Summary> {
+    if let Some(git) = &c.uncommitted {
+        let (added, removed) = git.totals();
+        return (!git.files.is_empty()).then_some(Summary { files: git.files.len(), added, removed, elsewhere: 0 });
     }
+    let total = c.session.edits.total();
     let (here, elsewhere): (Vec<_>, Vec<_>) = total.files.into_iter().partition(|file| in_folder(c, &file.path));
-    let here = match &c.uncommitted {
-        Some(git) if !here.is_empty() => Some(git.only(here)).filter(|kept| !kept.is_empty())?,
-        _ => here,
-    };
     let (added, removed) = here.iter().fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed));
-    Some((crate::edits::Turn { files: here, added, removed }, elsewhere.len()))
+    (!here.is_empty()).then_some(Summary { files: here.len(), added, removed, elsewhere: elsewhere.len() })
 }
 
 /// Whether the full `path` is in the chat's folder and git shows it: tracked, or new and not ignored. Outside a repo, or
@@ -2369,31 +2368,32 @@ fn in_folder(c: &Chat, path: &str) -> bool {
     inside != path && (c.files.is_empty() || c.files.contains(inside) || c.files.len() >= crate::mentions::MOST_FILES)
 }
 
-/// The patch of `path`, a file `changes` lists: git's against the last commit, else the session's own edits.
-pub fn file_patch(c: &Chat, path: &str) -> Option<String> {
-    c.uncommitted.as_ref().and_then(|git| git.patch(path)).map(str::to_owned).or_else(|| c.session.edits.file_patch(path, &c.cwd))
-}
-
-/// The side panel's "Review changes": what Claude changed and hasn't committed in the diff viewer, which takes comments.
-/// Outside a repo, everything it changed in this session.
+/// The Changes button: the repo's uncommitted changes in the diff viewer, which takes comments. The viewer opens at once and
+/// fills when git has answered. Where the folder isn't in a git repo, what Claude changed in this session.
 pub fn review_changes() {
     check_edited_files();
-    let (patch, cwd, folder) = with(|c| {
-        let patch = match (&c.uncommitted, changes(c)) {
-            (Some(_), Some((turn, _))) => turn.files.iter().filter_map(|file| file_patch(c, &file.path)).collect(),
-            (Some(_), None) => String::new(),
-            (None, _) => c.session.edits.all_patch(&c.cwd),
-        };
-        (patch, c.cwd.clone(), c.folder.clone())
-    });
-    if patch.is_empty() {
-        return with(|c| c.session.say(Item::Notice("Claude hasn't changed any files in this session".into())));
-    }
+    let (known, cwd, folder) = with(|c| (c.uncommitted.is_some(), c.cwd.clone(), c.folder.clone()));
     task::spawn(async move {
-        match diff::open(json!({ "title": "Changes in this session", "subtitle": folder, "cwd": cwd, "patch": patch, "allowNewComments": true })).await {
-            Ok(id) => with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned())),
-            Err(why) => with(|c| c.session.say(Item::Error(format!("Couldn't open the changes: {why}")))),
-        }
+        let (title, root) = if known { ("Uncommitted changes", with(|c| c.uncommitted.as_ref().map(|git| git.root.clone())).unwrap_or_else(|| cwd.clone())) } else { ("Changes in this session", cwd.clone()) };
+        let id = match diff::open(json!({ "title": title, "subtitle": folder, "cwd": root, "allowNewComments": true })).await {
+            Ok(id) => id,
+            Err(why) => return with(|c| c.session.say(Item::Error(format!("Couldn't open the changes: {why}")))),
+        };
+        with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned()));
+        // Asked again, so the viewer shows the tree as it is now and not as it was at the last count.
+        let shown = match crate::uncommitted::read(&cwd).await {
+            Some(fresh) => {
+                with(|c| c.uncommitted = Some(fresh.clone()));
+                fresh.patch().await
+            }
+            None => Ok(with(|c| c.session.edits.all_patch(&c.cwd))),
+        };
+        let update = match shown {
+            Ok(patch) if patch.is_empty() => json!({ "error": "Nothing is uncommitted." }),
+            Ok(patch) => json!({ "patch": patch }),
+            Err(why) => json!({ "error": why }),
+        };
+        drop(diff::update(&id, &update).await);
     });
 }
 

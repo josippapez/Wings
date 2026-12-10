@@ -1105,12 +1105,14 @@ fn each_option_of_a_request_card_sends_its_answer_and_closes_the_request() {
     with(|c| (c.session = crate::session::Session::default(), c.drafts.clear()));
 }
 
-/// Once git shows every file Claude changed as committed, the chat has no changes to show: no Changes button, no panel row.
+/// Once git shows nothing uncommitted in the repo, the chat has no changes to show: no Changes button, no panel row.
 #[test]
-fn edits_all_committed_leave_no_changes() {
+fn a_repo_with_nothing_uncommitted_leaves_no_changes() {
+    wings_plugin::git::forget_repo_roots();
     host::testing::answer(|method, params| {
         let args: Vec<&str> = params["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         Ok(match (method, args.first()) {
+            ("exec", Some(&"rev-parse")) if args.contains(&"--show-toplevel") => json!({ "code": 0, "stdout": "/work/shop\n", "stderr": "" }),
             ("exec", Some(&"rev-parse")) => json!({ "code": 0, "stdout": "main\n", "stderr": "" }),
             // Nothing differs from the last commit, and nothing is new.
             ("exec", Some(_)) => json!({ "code": 0, "stdout": "", "stderr": "" }),

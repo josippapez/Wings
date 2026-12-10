@@ -41,7 +41,7 @@ struct Hunk {
 }
 
 /// A file a turn changed, with the lines it added and took out over all the calls that touched it.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Changed {
     pub path: String,
     pub added: usize,

@@ -2053,7 +2053,7 @@ fn rail_place(c: &Chat) -> Option<String> {
 /// an estimate: the pane has a width, not a size from its content), up to the panel's own width.
 fn rail_width(c: &Chat) -> u32 {
     let place = rail_place(c).map_or("Session".len(), |place| place.chars().count());
-    let changes = chat::changes(c).map_or(0, |(total, _)| format!("+{} −{}", total.added, total.removed).chars().count() + 1);
+    let changes = chat::changes(c).map_or(0, |total| format!("+{} −{}", total.added, total.removed).chars().count() + 1);
     let badge = if live_in_side(c) > 0 { 30 } else { 0 };
     // The pane's padding either side, the button's, the chevron and the gaps.
     (24 + 40 + 20 + (place as u32 + changes as u32) * 63 / 10 + badge).clamp(120, RAIL_MOST)
@@ -2069,7 +2069,7 @@ fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
     let place = rail_place(c).unwrap_or_else(|| "Session".to_owned());
     let title = if live == 0 { "Expand the side panel".to_owned() } else { format!("Expand the side panel, {live} running") };
     let mut face = row().prop("gap", "s").prop("align", "center").child(text(place.as_str()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true));
-    if let Some((total, _)) = chat::changes(c) {
+    if let Some(total) = chat::changes(c) {
         let (added, removed) = (total.added, total.removed);
         face = face.child(fact(format!("+{added}"), "success")).child(fact(format!("−{removed}"), "danger"));
     }
@@ -2129,20 +2129,20 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
     if let Some(Some(place)) = place {
         head = head.child(inset(small(place.clone()).prop("tone", "muted").prop("truncate", true).prop("title", place)));
     }
-    // What Claude changed and hasn't committed: the files it edited that git shows changed, with git's counts.
-    if let Some((total, elsewhere)) = chat::changes(c) {
-        let (added, removed) = (total.added, total.removed);
-        // The files it changed outside the folder, or that git ignores, aren't the folder's changes: they are counted apart.
+    // What the repo has uncommitted, with git's counts; where the folder is in no repo, what Claude changed.
+    if let Some(total) = chat::changes(c) {
+        let (added, removed, elsewhere) = (total.added, total.removed, total.elsewhere);
+        // Outside a git repo, the files Claude changed outside the folder aren't the folder's changes: they are counted apart.
         let elsewhere = (elsewhere > 0).then(|| small(format!("+{elsewhere} elsewhere")).prop("tone", "muted"));
         head = head.child(
             list_button(
-                [small(format!("Changes · {}", plural(total.files.len(), "file"))).prop("grow", true)]
+                [small(format!("Changes · {}", plural(total.files, "file"))).prop("grow", true)]
                     .into_iter()
                     .chain(elsewhere)
                     .chain([fact(format!("+{added}"), "success"), fact(format!("−{removed}"), "danger")]),
                 chat::review_changes,
             )
-            .prop("title", "Review Claude's uncommitted changes in the diff viewer"),
+            .prop("title", "Review the uncommitted changes in the diff viewer"),
         );
         // A click shows Wings' Changes sidebar, which lists the folder's whole working tree.
         head = head.child(list_button([small("Open Changes".into()).prop("grow", true).prop("tone", "muted")], chat::open_changes).prop("title", "Open Changes"));

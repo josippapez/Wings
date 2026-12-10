@@ -1,7 +1,7 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "0.99.8",
+  "version": "0.99.9",
   "minWingsVersion": "0.2.208",
   "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
@@ -21,8 +21,9 @@
     "events": ["changes review-comment"],
     "exec": [
       "git ls-files [--cached --others --exclude-standard -z --]",
-      "git diff [--shortstat --numstat -z --relative --no-color --no-ext-diff --no-renames --]",
-      "git rev-parse [--abbrev-ref --show-toplevel]",
+      "git diff [--shortstat --numstat --name-status -z --no-color --no-ext-diff --no-textconv --no-renames --]",
+      "git grep [--untracked -I -z --count --no-color --no-line-number --no-column -e --]",
+      "git rev-parse [--abbrev-ref --show-toplevel --verify --quiet]",
       "git for-each-ref [--format]",
       "git switch []",
       "claude plugin list [--available --json]",
