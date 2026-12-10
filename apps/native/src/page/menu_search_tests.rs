@@ -391,3 +391,23 @@ fn typing_in_the_first_view_shows_the_search_view_items_and_enter_opens_a_view()
     assert!(ui::spot_at("menu:Terminal").is_some(), "Enter opened the view");
     assert!(window.read(|tab, cx| tab.page.read(cx).menu_open()));
 }
+
+/// A tab named for a long command keeps the menu narrow: the menu stops at its widest and the name is cut short.
+#[test]
+fn a_long_item_keeps_the_menu_narrow() {
+    let long = "wings call project_info_write_section title=\"A section\" markdown=\"$(cat notes.md)\" ".repeat(4);
+    let (app, mut window) = open_page(fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Text", "children": [text_node(2, "picked nothing")] },
+            { "id": 3, "type": "Menu", "props": { "search": { "placeholder": "Search tabs" } }, "children": [
+                { "id": 4, "type": "Button", "props": { "label": "Tabs" }, "children": [text_node(40, "Tabs")] },
+                item(5, "Fix the build"),
+                item(6, &long),
+            ]},
+        ]})
+    }));
+    window.update(|_, window, _| window.resize(gpui::size(gpui::px(1600.0), gpui::px(800.0))));
+    open_menu(&app, &mut window);
+    let rows = ui::spot_at("menu-search-rows").expect("the items are drawn");
+    assert!(rows.size.width <= gpui::px(480.0), "the menu is {:?} wide", rows.size.width);
+}
