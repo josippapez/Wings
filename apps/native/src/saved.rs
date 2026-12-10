@@ -43,6 +43,10 @@ pub enum SavedLayout {
         /// desktop's `asleep`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         asleep: bool,
+        /// The Claude Code session of the agent that opened the pane with `open_pane`, which the Agents list nests its
+        /// agent under.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opener: Option<String>,
     },
     Split {
         dir: SavedDir,
@@ -680,6 +684,7 @@ mod tests {
                             history: None,
                             name: None,
                             asleep: false,
+                            opener: None,
                             claude_account: None,
                             session: None,
                         }),
@@ -688,6 +693,7 @@ mod tests {
                             history: None,
                             name: None,
                             asleep: false,
+                            opener: None,
                             claude_account: None,
                             session: Some(SavedSession {
                                 kind: SessionKind::Opencode,
@@ -707,6 +713,7 @@ mod tests {
                         history: Some("1a-2".into()),
                         name: Some("server".into()),
                         asleep: false,
+                        opener: None,
                         claude_account: Some(wings_spaces::claude_accounts::AccountPick {
                             name: Some("work".into()),
                         }),
@@ -940,6 +947,7 @@ mod tests {
                 history: None,
                 name: None,
                 asleep: false,
+                opener: None,
                 claude_account: None,
                 session: None,
             }

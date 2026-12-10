@@ -166,6 +166,8 @@ struct Pane {
     resuming: Option<std::time::Instant>,
     /// Wings ended its idle agent to free memory: `session` resumes when the pane is shown (`sleep.rs`).
     asleep: bool,
+    /// The Claude Code session of the agent that opened it with `open_pane`, which the Agents list nests its agent under.
+    opener: Option<String>,
     /// Its folder is on a drive that isn't mounted yet: it starts once the drive is there (`panes::start_mounted`).
     mount: Option<panes::MountWait>,
     /// The name field while you edit it, in place of the title.

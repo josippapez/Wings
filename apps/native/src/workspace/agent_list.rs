@@ -52,7 +52,7 @@ impl Workspace {
         let mut entries: Vec<tree::Entry> = Vec::new();
         let mut tracked: Vec<(AgentKey, Snap, AnyElement)> = Vec::new();
         for (pane, agent) in in_place(&self.agents) {
-            entries.push(tree::Entry { project: Some(PathBuf::from(&agent.space_id)), session: agent.session_id.clone(), opener: None });
+            entries.push(tree::Entry { project: Some(PathBuf::from(&agent.space_id)), session: agent.session_id.clone(), opener: self.panes.get(&pane).and_then(|pane| pane.opener.clone()) });
             tracked.push((AgentKey::Pane(pane), Snap::Pane(pane, agent.clone()), self.agent_row(At::Pane(pane), agent, focused == Some(pane), cx)));
         }
         let shown_loose = self.loose_page();

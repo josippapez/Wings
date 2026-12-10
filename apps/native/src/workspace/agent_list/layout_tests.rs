@@ -107,3 +107,41 @@ fn a_chat_with_helpers_shows_only_its_own_row() {
     let strays: Vec<_> = crate::ui::spot_names().into_iter().filter(|name| name.starts_with("helper")).collect();
     assert!(strays.is_empty(), "no helper rows or folded line in the sidebar: {strays:?}");
 }
+
+/// A terminal an agent opens with `open_pane` remembers that agent, so the OpenCode the user starts in it is listed under the
+/// chat that opened it, as a chat an agent opened is, here from another project.
+#[test]
+fn an_agent_started_in_a_terminal_a_chat_opened_nests_under_that_chat() {
+    let data = Data::temp();
+    data.install_script("chatty", json!({
+        "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }] }
+    }), &fake::idle("main"), &[("chat", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "children": [] })))], WINGS_VERSION);
+    let (app, mut window) = open_config(|config| config.plugins = Some(data.paths()));
+    let (chat_tab, pane) = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        let tab = w.shown.plugin_tabs.last().unwrap();
+        tab.state.set_agent(Some(chat("Parent chat", "s-parent", None))).unwrap();
+        let id = tab.id;
+        let plan = wings_connect::panes::OpenPlan {
+            space_id: w.config.project.to_string_lossy().into_owned(),
+            cwd: None,
+            input: None,
+            run: false,
+            next_to: Some(format!("tab-{id}")),
+        };
+        let pane = w.claude_open_pane(plan, window, cx).unwrap().pane_id.parse::<usize>().unwrap();
+        assert_eq!(w.panes[&pane].opener.as_deref(), Some("s-parent"), "the pane remembers the chat that opened it");
+        // The user starts OpenCode in it, in a project of its own.
+        w.agents.insert(pane, Agent {
+            pane_id: pane.to_string(), space_id: "/elsewhere".into(), pid: 1, kind: AgentKind::Opencode, session_id: Some("s-opencode".into()),
+            name: Some("OpenCode".into()), state: AgentState::Idle, waiting_for: None, args: Vec::new(), launcher: None,
+            started_at: 0, state_since: None, direct: true, summary: None, weak_name: false, claude_dir: None,
+        });
+        cx.notify_workspace();
+        (id, pane)
+    });
+    app.run_until_parked();
+    window.draw();
+    let (parent, child) = (bounds(&format!("tab-agent-row:{chat_tab}")), bounds(&format!("agent-row:{pane}")));
+    assert!(child.origin.y > parent.origin.y && f32::from(child.origin.x - parent.origin.x) == 16.0, "{child:?} under {parent:?}");
+}

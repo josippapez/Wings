@@ -350,6 +350,7 @@ impl Workspace {
                 agent_seen: false,
                 resuming: None,
                 asleep: false,
+                opener: None,
                 mount: None,
                 renaming: None,
                 _exit: exit,

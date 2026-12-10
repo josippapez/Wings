@@ -649,3 +649,21 @@ fn moving_two_agent_terminals_to_the_right_stacks_them_and_below_puts_them_side_
         split(Dir::Column, 0.65, Pane(0), split(Dir::Row, 0.5, Pane(1), Pane(2)))
     );
 }
+
+/// A terminal Claude opens remembers the agent that asked, by its session, and it is saved with the pane.
+#[test]
+fn a_terminal_an_agent_opens_remembers_that_agent() {
+    let (_app, mut window) = open();
+    let agent = window.read(|w, _| w.shown.terminals[0].focused);
+    window.update(|w, _, _| {
+        w.agents.insert(agent, crate::agents::Agent {
+            pane_id: agent.to_string(), space_id: w.config.project.to_string_lossy().into_owned(), pid: 1, kind: crate::agents::AgentKind::Claude,
+            session_id: Some("s-caller".into()), name: None, state: crate::agents::AgentState::Idle, waiting_for: None, args: Vec::new(),
+            launcher: None, started_at: 0, state_since: None, direct: true, summary: None, weak_name: false, claude_dir: None,
+        });
+    });
+    let opened = open_from(&mut window, agent, "echo hi");
+    let pane: usize = opened.pane_id.parse().unwrap();
+    assert_eq!(window.read(|w, _| w.panes[&pane].opener.clone()), Some("s-caller".into()));
+    assert_eq!(window.read(|w, _| w.panes[&agent].opener.clone()), None, "the agent's own pane wasn't opened by one");
+}

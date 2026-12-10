@@ -30,6 +30,7 @@ pub(super) struct WaitingPane {
     claude_account: Option<wings_spaces::claude_accounts::AccountPick>,
     pub(super) session: Option<saved::SavedSession>,
     asleep: bool,
+    opener: Option<String>,
 }
 
 impl Workspace {
@@ -95,6 +96,7 @@ impl Workspace {
             );
             if let Some(saved) = self.panes.get_mut(&pane.id) {
                 saved.name = pane.name;
+                saved.opener = pane.opener;
             }
         }
         let project = &waiting.project;
@@ -171,6 +173,7 @@ impl Workspace {
                 claude_account,
                 session,
                 asleep,
+                opener,
             } => {
                 let name: Option<gpui::SharedString> =
                     name.clone().filter(|name| !name.is_empty()).map(Into::into);
@@ -216,6 +219,7 @@ impl Workspace {
                                 claude_account: claude_account.clone(),
                                 session: session.clone(),
                                 asleep: *asleep,
+                                opener: opener.clone(),
                             });
                             id
                         })
@@ -223,6 +227,7 @@ impl Workspace {
                 };
                 if let Some(saved) = self.panes.get_mut(&pane) {
                     saved.name = name;
+                    saved.opener = opener.clone();
                 }
                 Layout::Pane(pane)
             }
@@ -261,6 +266,7 @@ impl Workspace {
                 claude_account: pane.and_then(|pane| pane.claude_account.clone()),
                 session: pane.and_then(|pane| pane.session.clone()),
                 asleep: pane.is_some_and(|pane| pane.asleep),
+                opener: pane.and_then(|pane| pane.opener.clone()),
             }
         };
         let layout = |node: &Layout| saved_layout(node, &pane);

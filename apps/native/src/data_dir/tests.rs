@@ -91,6 +91,7 @@ fn pane_as(cwd: &str, history: &str, name: Option<&str>) -> SavedLayout {
         history: Some(history.into()),
         name: None,
         asleep: false,
+        opener: None,
         claude_account: Some(wings_spaces::claude_accounts::AccountPick {
             name: name.map(Into::into),
         }),
@@ -118,6 +119,7 @@ fn pane(cwd: &str, history: Option<&str>, name: Option<&str>) -> SavedLayout {
         history: history.map(Into::into),
         name: name.map(Into::into),
         asleep: false,
+        opener: None,
         claude_account: None,
         session: None,
     }

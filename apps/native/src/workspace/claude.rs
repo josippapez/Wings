@@ -353,12 +353,26 @@ impl Workspace {
             (None, Some(tab), Some(owner)) => self.open_agent_split(tab, owner, open, window, cx)?,
             _ => self.place_plugin_pane(open, window, cx)?.0,
         };
+        // The agent that asked for it, so the Agents list nests the agent that starts in it under that one.
+        let opener = plan.next_to.as_deref().and_then(|caller| self.caller_session(caller));
+        if let Some(pane) = self.panes.get_mut(&pane) {
+            pane.opener = opener;
+        }
         self.note_agent_terminal(pane, project, plan.cwd, owner, page);
         Ok(Opened {
             pane_id: pane.to_string(),
             ran,
             reused: false,
         })
+    }
+
+    /// The Claude Code session of the agent that made a call from `caller`, a pane's id or a plugin tab's (`page_caller`),
+    /// once its agent has one.
+    fn caller_session(&self, caller: &str) -> Option<String> {
+        match super::agent_terminals::page_of_caller(caller) {
+            Some(_) => self.agent_tabs().into_iter().find(|row| row.id == caller)?.session_id,
+            None => self.agents.get(&self.plugin_pane(caller)?)?.session_id.clone(),
+        }
     }
 
     /// The tabs whose page runs an agent and says so, like Claude chat's, in every project, as Wings' MCP tools list them.

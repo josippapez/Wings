@@ -319,6 +319,7 @@ impl Workspace {
                     }),
                     session: self.session(id),
                     asleep: self.asleep.contains(id),
+                    opener: None,
                 }
             }
             Layout::Split { dir, ratio, a, b } => SavedLayout::Split {
