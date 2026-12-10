@@ -31,6 +31,7 @@ mod branch;
 mod browsing;
 #[cfg(feature = "chat")]
 mod chat;
+mod agent_list;
 #[cfg(feature = "chat")]
 mod agents;
 #[cfg(feature = "chat")]

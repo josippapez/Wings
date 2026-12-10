@@ -1,7 +1,7 @@
 //! The `open_chat` tool: a coding agent opens a chat tab in one of the user's projects, under a Claude Code account it
 //! names, and either goes on with a session or starts with a prompt, so "hand this over to my other account" is one call.
 //! The tab is the chat page (`chat.rs`) opened with the args it already reads: `cwd`, `account`, `resume`, `fork`, `prompt`,
-//! and `bring`, which has Wings copy the session's transcript into the picked account, since Claude Code resumes a session
+//! `provider` (the agent, as the header's + names it for a new chat), and `bring`, which has Wings copy the session's transcript into the picked account, since Claude Code resumes a session
 //! only from its own account's folder.
 
 use serde_json::{Value, json};
@@ -75,6 +75,20 @@ fn account_of(choices: &[host::AccountChoice], wanted: &str) -> Result<Option<St
     }
 }
 
+/// The agent a name picks, as the picker knows it: its provider id (`antigravity/agy`), its plugin's id (`antigravity`) or its
+/// display name ("Antigravity"), in any case. Only an agent whose plugin runs counts; otherwise why none does, naming the ones
+/// that do.
+fn agent_of(listed: &Value, wanted: &str) -> Result<&'static crate::agent_list::Known, String> {
+    let installed: Vec<&crate::agent_list::Known> = crate::agent_list::KNOWN.iter().filter(|known| listed.as_array().into_iter().flatten().any(|provider| provider["provider"] == known.provider)).collect();
+    let want = wanted.trim().to_lowercase();
+    let names = || installed.iter().map(|known| format!("{} ({})", known.name, known.plugin)).collect::<Vec<_>>().join(", ");
+    match installed.iter().find(|known| [known.provider, known.plugin, known.name].iter().any(|key| key.to_lowercase() == want)) {
+        Some(known) => Ok(known),
+        None if installed.is_empty() => Err(format!("No agent \"{wanted}\", and no agent is installed here.")),
+        None => Err(format!("No installed agent \"{wanted}\". The installed agents are: {}.", names())),
+    }
+}
+
 /// The folder a session ran in, from its transcript's first entry that has one, or why it can't be read.
 async fn session_folder(id: &str) -> Result<String, String> {
     let entries = host::transcript_cut(id, &["user"], crate::session::HISTORY_ALL, CUT).await.map_err(|why| format!("No session {id} in any Claude Code account here: {why}"))?;
@@ -85,7 +99,17 @@ async fn session_folder(id: &str) -> Result<String, String> {
 /// `Some(None)` is the default. A session picked for another account is brought there; a session goes on as a fork unless
 /// `fork` is false, since the one that asks is still running in its own terminal.
 pub fn tab_args(cwd: &str, account: Option<Option<String>>, resume: Option<&str>, fork: bool, prompt: Option<&str>) -> Value {
+    tab_args_for(cwd, account, resume, fork, prompt, None)
+}
+
+/// `tab_args` for a new chat that runs `provider`, as `chat::new_chat_with` names it in the tab it opens beside one in use:
+/// the `provider` arg, which the chat page starts that agent for. Claude Code is named too, so an empty chat doesn't fall back
+/// to the agent the last chat used.
+fn tab_args_for(cwd: &str, account: Option<Option<String>>, resume: Option<&str>, fork: bool, prompt: Option<&str>, provider: Option<&str>) -> Value {
     let mut args = json!({ "cwd": cwd });
+    if let Some(provider) = provider {
+        args["provider"] = json!(provider);
+    }
     if let Some(name) = &account {
         args["account"] = json!({ "name": name });
     }
@@ -108,6 +132,10 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
         Some(id) if id == CURRENT => Some(context["session"]["id"].as_str().map(str::to_owned).ok_or("resume \"current\" needs the call to come from a Claude Code session in Wings. Pass the session id.")?),
         other => other,
     };
+    let wanted_agent = text(&input, "agent");
+    if wanted_agent.is_some() && resume.is_some() {
+        return Err("Give agent or resume, not both: a resumed session keeps the agent it ran with. Leave agent out to resume it.".into());
+    }
     if resume.is_some() && prompt.is_some() {
         return Err("Give resume or prompt, not both: a session that goes on has its own conversation. Open it, then send the message with send_to_agent.".into());
     }
@@ -117,6 +145,13 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
     let projects = host::projects().await?;
     let projects = projects.as_array().map_or(&[][..], Vec::as_slice);
     let project = project_of(projects, text(&input, "project").as_deref(), &context["project"])?;
+    let agent = match wanted_agent.as_deref() {
+        Some(wanted) => Some(agent_of(&host::providers().await?, wanted)?),
+        None => None,
+    };
+    if let Some(agent) = agent.filter(|agent| agent.provider != crate::agent_list::PROVIDER && wanted_account.is_some()) {
+        return Err(format!("account is for Claude Code: {} has no accounts here. Leave account out, or use agent Claude Code.", agent.name));
+    }
     let account = match wanted_account.as_deref() {
         Some(wanted) => Some(account_of(&host::accounts().await?, wanted)?),
         None => None,
@@ -128,7 +163,7 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
     };
     let (project_id, project_name) = (project["id"].as_str().unwrap_or_default().to_owned(), project["name"].as_str().unwrap_or_default().to_owned());
     let fork = input["fork"] != false;
-    let args = tab_args(&cwd, account.clone(), resume.as_deref(), fork, prompt.as_deref());
+    let args = tab_args_for(&cwd, account.clone(), resume.as_deref(), fork, prompt.as_deref(), agent.map(|agent| agent.provider));
     let opened = host::open_plugin_tab_in("chat", "chat", &project_id, &args).await.map_err(|why| format!("Wings couldn't open the chat: {why}"))?;
     // Wings 0.2.101 answers the tab's id; an older one answers nothing, and the tab is found in list_sessions.
     let tab = opened["tabId"].as_str().map(str::to_owned);
@@ -137,6 +172,7 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
         Some(None) => " under the default account".to_owned(),
         None => String::new(),
     };
+    let by = agent.map_or_else(String::new, |agent| format!(" running {}", agent.name));
     let what = match (&resume, fork) {
         (Some(id), true) => format!("a fork of session {id}, so the original goes on untouched"),
         (Some(id), false) => format!("session {id}"),
@@ -147,7 +183,7 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
         Some(tab) => format!("Its tabId is {tab}: send_to_agent with it sends the chat a message."),
         None => "list_sessions shows it under tabs, and send_to_agent with its tabId sends it a message.".to_owned(),
     };
-    Ok(Value::String(format!("Opened a chat tab in {project_name}{under} with {what}, in the background. {reach}")))
+    Ok(Value::String(format!("Opened a chat tab in {project_name}{under}{by} with {what}, in the background. {reach}")))
 }
 
 #[cfg(test)]
@@ -182,6 +218,10 @@ mod tests {
             match method {
                 "projects" => Ok(projects()),
                 "claudeAccountChoices" => Ok(accounts()),
+                "providers" => Ok(json!([
+                    { "provider": crate::agent_list::PROVIDER, "plugin": "claude-code", "id": "claude", "name": "Claude Code" },
+                    { "provider": crate::agent_list::ANTIGRAVITY, "plugin": "antigravity", "id": "agy", "name": "Antigravity" },
+                ])),
                 "transcript" if params["sessionId"] == SESSION => Ok(json!([{ "type": "user", "cwd": "/work/shop/web" }])),
                 "transcript" => Err("no transcript".into()),
                 _ => Ok(Value::Null),
@@ -257,11 +297,46 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_opens_a_new_chat_that_runs_it_with_the_first_message_and_names_claude_code_too() {
+        let calls = wings();
+        let said = call(json!({ "project": "shop", "agent": "antigravity", "prompt": "Review the retry work" })).unwrap();
+        assert!(said.as_str().unwrap().contains("running Antigravity"), "{said}");
+        call(json!({ "agent": "ANTIGRAVITY/agy" })).unwrap();
+        call(json!({ "agent": "Claude Code", "account": "personal" })).unwrap();
+        let args: Vec<Value> = opened(&calls).iter().map(|open| open["args"].clone()).collect();
+        assert_eq!(args[0], json!({ "cwd": "/work/shop", "provider": crate::agent_list::ANTIGRAVITY, "prompt": "Review the retry work", "relayed": true }));
+        assert_eq!(args[1], json!({ "cwd": "/work/api", "provider": crate::agent_list::ANTIGRAVITY }));
+        assert_eq!(args[2], json!({ "cwd": "/work/api", "provider": crate::agent_list::PROVIDER, "account": { "name": "personal" } }));
+    }
+
+    #[test]
+    fn an_agent_with_resume_or_an_account_of_another_agent_or_an_unknown_one_fails_and_opens_nothing() {
+        let calls = wings();
+        let fails = |input: Value, part: &str| {
+            let why = call(input).unwrap_err();
+            assert!(why.contains(part), "{part:?} in {why:?}");
+        };
+        fails(json!({ "agent": "antigravity", "resume": SESSION }), "agent or resume, not both");
+        fails(json!({ "agent": "claude-code", "resume": "current" }), "agent or resume, not both");
+        fails(json!({ "agent": "gemini" }), "No installed agent \"gemini\". The installed agents are: Claude Code (claude-code), Antigravity (antigravity).");
+        fails(json!({ "agent": "antigravity", "account": "personal" }), "account is for Claude Code");
+        assert!(opened(&calls).is_empty());
+        // An agent whose plugin isn't on isn't offered, and the error lists the ones that are.
+        host::testing::answer(|method, _| match method {
+            "providers" => Ok(json!([{ "provider": crate::agent_list::PROVIDER }])),
+            "projects" => Ok(projects()),
+            _ => Ok(Value::Null),
+        });
+        let why = call(json!({ "agent": "Antigravity" })).unwrap_err();
+        assert!(why.contains("The installed agents are: Claude Code (claude-code)."), "{why}");
+    }
+
+    #[test]
     fn the_manifest_declares_the_tool_with_the_inputs_it_reads() {
         let schema = schema();
         let names: Vec<&str> = schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(names.len(), 5, "{names:?}");
-        for name in ["project", "account", "resume", "prompt", "fork"] {
+        assert_eq!(names.len(), 6, "{names:?}");
+        for name in ["project", "agent", "account", "resume", "prompt", "fork"] {
             assert!(names.contains(&name), "{name}");
         }
         assert_eq!(schema["additionalProperties"], false);

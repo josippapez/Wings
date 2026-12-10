@@ -22,20 +22,7 @@ use crate::{
     signin,
 };
 
-/// An agent a chat can run.
-pub struct Known {
-    /// `<plugin>/<id>`, as `callProvider` and a chat's `provider` arg name it.
-    pub provider: &'static str,
-    /// The plugin to install or turn on for it.
-    pub plugin: &'static str,
-    pub name: &'static str,
-}
-
-/// The agents Wings ships a plugin for, Claude Code first. OpenCode isn't here: there is no plugin for it to install yet.
-pub const KNOWN: [Known; 2] = [
-    Known { provider: link::PROVIDER, plugin: "claude-code", name: "Claude Code" },
-    Known { provider: link::ANTIGRAVITY, plugin: "antigravity", name: "Antigravity" },
-];
+pub use crate::agent_list::{KNOWN, Known};
 
 /// How long the browser sign-in of Antigravity may take, the most Wings lets a program wait.
 const WAIT_MS: u32 = 300_000;

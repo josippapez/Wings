@@ -12,8 +12,7 @@ use wings_plugin::{
     task,
 };
 
-/// The provider that runs Claude Code, as `callProvider` addresses it.
-pub const PROVIDER: &str = "claude-code/claude";
+pub use crate::agent_list::{ANTIGRAVITY, PROVIDER};
 
 type Answer = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
 
@@ -196,9 +195,6 @@ pub fn agent_name(provider: Option<&str>) -> String {
 pub fn agent_icon(provider: &str) -> Option<String> {
     PROVIDERS.with(|providers| providers.borrow().iter().find(|known| known.key == provider).and_then(|known| known.icon.clone()))
 }
-
-/// The provider that runs Google's Antigravity CLI, which a chat can run instead of Claude Code.
-pub const ANTIGRAVITY: &str = "antigravity/agy";
 
 fn heard(provider: &str, frame: &Value) {
     let ours = FOLLOWED.with(|followed| {
