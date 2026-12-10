@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.210 · 2026-12-10
+
+- **Project info from a chat**: Claude in a Chat tab can read and write the project's info. It used to say that only works from a Wings terminal.
+
 ## 0.2.209 · 2026-12-10
 
 - **Chat and Terminals views for everyone**: the switch between them is always in the title bar, no longer a preview in Settings, Experimental. You start in Terminals.
