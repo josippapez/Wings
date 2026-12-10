@@ -2,6 +2,17 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.205 · 2026-12-10
+
+- **Real agent marks**: Claude Code shows the orange Claude spark and Antigravity its own blue logo, in the agent picker, the chat header, the sidebar and Settings, Plugins. Wings keeps one set of AI provider marks that every place uses.
+- **Ask Claude goes back to its chat**: Ask Claude on an artifact a chat opened puts the artifact in that chat's message box, after what you'd typed. An artifact no chat opened still starts a new chat.
+- **A blocked command tells you**: when auto mode blocks a command, in the chat or in a helper, you get a notification with your notification sound, as for a permission request.
+- **Pictures reach helpers**: a picture pasted in a helper's tab is saved as a file and its path goes along with your message, so the helper can open it.
+- **Issues from a chat**: `wings tasks` and other Wings commands now work from a Chat tab's Claude, in the chat's project.
+- **Usage for agents**: `wings chat usage` tells an agent each account's 5-hour and weekly use, when they reset, and how old the numbers are.
+- **Memory**: long file names no longer run into the token counts and buttons; each row is a short name over its note, with icon buttons.
+- **Chat 0.99.0** needs this Wings.
+
 ## 0.2.204 · 2026-12-09
 
 - **Pick the agent for a new chat**: an empty chat lets you choose Claude Code or Antigravity in the message box and on its empty screen, and a new chat starts with the one you used last. An agent that isn't signed in offers Sign in, and one that isn't installed offers Get, which opens Settings at its plugin. The + button and the chat's title menu can start a chat on each installed agent. New Antigravity chat is gone from the More menu.
