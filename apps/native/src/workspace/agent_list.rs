@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::{
     agents::{self, Agent, AgentKind, AgentState},
-    page::plugin::{HelperState, TabAgent, TabHelper},
+    page::plugin::TabAgent,
     icons::{Icon, icon},
     saved::SessionKind,
     theme,
@@ -60,12 +60,9 @@ impl Workspace {
             entries.push(tree::Entry { project: None, session: agent.session_id.clone(), opener: None });
             tracked.push((AgentKey::Loose(key), Snap::Loose(key, agent.clone()), self.agent_row(At::Loose(key), agent, shown_loose == Some(key), cx)));
         }
-        // What a chat's helpers add under its row, by place among `tracked`.
-        let mut helpers: Vec<Vec<Branch>> = (0..tracked.len()).map(|_| Vec::new()).collect();
         for (project, tab, agent) in tabs {
             let state = tab_state(&agent.state);
             entries.push(tree::Entry { project: Some(project.clone()), session: agent.session_id.clone(), opener: agent.opener.clone() });
-            helpers.push(self.helper_branches(&project, tab, &agent, cx));
             let snap = Snap::Tab(project.clone(), tab, agent.clone(), state);
             tracked.push((AgentKey::Tab(tab), snap, self.tab_agent_row(project, tab, agent, state, cx)));
         }
@@ -96,7 +93,7 @@ impl Workspace {
             let rows = group
                 .roots
                 .into_iter()
-                .flat_map(|node| place_node(scale, node, &mut places, &mut helpers, &mut ghosts, live))
+                .flat_map(|node| place_node(scale, node, &mut places, &mut ghosts, live))
                 .collect::<Vec<_>>();
             sections.push(group_section(scale, name, tint, total, rows));
         }
@@ -338,71 +335,6 @@ impl Workspace {
         self.leave_loose(cx);
         self.show(Active::Plugin(tab), window, cx);
         cx.notify_workspace();
-    }
-
-    /// What the row of a chat has under it: its running helpers, each a small row, and one line for the finished ones
-    /// that a click opens into their rows.
-    fn helper_branches(&self, path: &std::path::Path, tab: usize, agent: &TabAgent, cx: &mut Context<Self>) -> Vec<Branch> {
-        let scale = Scale::of(cx);
-        let mark = tab_glyph(agent.mark.as_deref());
-        let (running, finished): (Vec<&TabHelper>, Vec<&TabHelper>) = agent.helpers.iter().partition(|helper| matches!(helper.state, HelperState::Working | HelperState::Blocked));
-        let mut out: Vec<Branch> = running.into_iter().map(|helper| Branch { mid: scale.px(HELPER / 2.0), el: self.helper_row(path, tab, helper, mark, cx) }).collect();
-        if finished.is_empty() {
-            return out;
-        }
-        let open = self.side.helpers_open.contains(&tab);
-        let failed = finished.iter().filter(|helper| helper.state == HelperState::Failed).count();
-        let mut said = format!("{} finished {}", finished.len(), if finished.len() == 1 { "helper" } else { "helpers" });
-        if failed > 0 {
-            said.push_str(&format!(", {failed} failed"));
-        }
-        let muted = theme::muted_foreground();
-        let fold = line_frame(("helpers-fold", tab), said.clone(), scale.px(HELPER), None, false)
-            .children(crate::ui::spot(move || format!("helper-fold:{tab}")))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.side.helpers_open.remove(&tab) {
-                    this.side.helpers_open.insert(tab);
-                }
-                this.redraw_sidebar(cx);
-            }))
-            .child(div().size(px(10.0)).flex_none().child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10.0, muted)))
-            .child(div().min_w_0().flex_1().truncate().text_size(scale.px(12.0)).text_color(rgb(muted)).child(said));
-        out.push(Branch { mid: scale.px(HELPER / 2.0), el: fold.into_any_element() });
-        if open {
-            out.extend(finished.into_iter().map(|helper| Branch { mid: scale.px(HELPER / 2.0), el: self.helper_row(path, tab, helper, mark, cx) }));
-        }
-        out
-    }
-
-    /// One helper of a chat, a smaller row than an agent's: a click shows the chat.
-    fn helper_row(&self, path: &std::path::Path, tab: usize, helper: &TabHelper, mark: (Icon, u32), cx: &mut Context<Self>) -> AnyElement {
-        let scale = Scale::of(cx);
-        let state = match helper.state {
-            HelperState::Working => AgentState::Working,
-            HelperState::Blocked => AgentState::Blocked,
-            HelperState::Done | HelperState::Failed => AgentState::Idle,
-        };
-        let said = match helper.state {
-            HelperState::Working => "working",
-            HelperState::Blocked => "needs you",
-            HelperState::Done => "done",
-            HelperState::Failed => "failed",
-        };
-        let key = format!("{tab}:{}", helper.id);
-        let path = path.to_path_buf();
-        let name = if helper.name.is_empty() { "Helper" } else { helper.name.as_str() };
-        let spot = key.clone();
-        let row = line_frame(SharedString::from(format!("helper:{key}")), format!("Helper {name}, {said}"), scale.px(HELPER), None, state == AgentState::Blocked)
-            .children(crate::ui::spot(move || format!("helper-row:{spot}")))
-            .on_click(cx.listener(move |this, _, window, cx| this.show_agent_tab(path.clone(), tab, window, cx)));
-        let name = crate::ui::behaviors::cut_text("name", name.to_owned())
-            .min_w_0()
-            .flex_1()
-            .text_size(scale.px(12.0))
-            .text_color(rgb(theme::muted_foreground()));
-        let age = agent_metadata(scale, format!("helper-age:{key}"), None, helper.since.filter(|_| state == AgentState::Working));
-        let mark = div().size(px(16.0)).flex_none().flex().items_center().justify_center().opacity(0.55).child(icon(mark.0, 14.0, mark.1));
-        row.child(crate::ui::status_dot_slot(state, format!("helper-dot:{key}"))).child(mark).child(name).child(age).into_any_element()
     }
 
     /// Shows the agent's project and tab, and focuses its pane.
@@ -754,9 +686,8 @@ fn row_name(scale: Scale, name: impl Into<SharedString>, unread: bool, unread_sp
         .when(unread, |name| name.children(crate::ui::spot(move || unread_spot)))
 }
 
-/// How tall an agent's row is, and a helper's, drawn for 13px names (`Scale`): 30 and 26 points at the default text size.
+/// How tall an agent's row is, drawn for 13px names (`Scale`): 30 points at the default text size.
 const LINE: f32 = 32.5;
-const HELPER: f32 = 28.0;
 
 /// The button an agent's one-line row is: its status icon, provider mark, name and age laid out in a row of `height`, in
 /// the open row's look or a hover, and in the blocked colour when the agent needs you.
@@ -822,20 +753,19 @@ fn tree_node(row: AnyElement, branches: Vec<Branch>) -> AnyElement {
 }
 
 /// The place of `node` in its group: its row with the agents it opened under it, after the rows that went from where it
-/// is. `places` and `helpers` hold the rows and the helper branches by place among the agents.
+/// is. `places` holds the rows by place among the agents.
 fn place_node(
     scale: Scale,
     node: tree::Node,
     places: &mut [Option<AnyElement>],
-    helpers: &mut [Vec<Branch>],
     ghosts: &mut [Vec<AnyElement>],
     live: usize,
 ) -> Vec<AnyElement> {
     let mut out = if node.at < live { std::mem::take(&mut ghosts[node.at]) } else { Vec::new() };
     let row = places[node.at].take().expect("each agent is placed once");
-    let mut branches = helpers.get_mut(node.at).map(std::mem::take).unwrap_or_default();
+    let mut branches: Vec<Branch> = Vec::new();
     for child in node.children {
-        branches.extend(place_node(scale, child, places, helpers, ghosts, live).into_iter().map(|el| Branch { mid: scale.px(LINE / 2.0), el }));
+        branches.extend(place_node(scale, child, places, ghosts, live).into_iter().map(|el| Branch { mid: scale.px(LINE / 2.0), el }));
     }
     out.push(tree_node(row, branches));
     out

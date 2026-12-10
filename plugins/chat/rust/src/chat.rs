@@ -211,9 +211,7 @@ pub struct Chat {
     /// And the session and account it was told with them, by name (`Some(None)` the default one), for the other Claude
     /// Code sessions that list and message this chat through Wings.
     told: (Option<String>, Option<Option<String>>),
-    /// The helpers it was told with them, and the session of the agent that opened this chat (`open_chat`), which Wings
-    /// lists it under.
-    helpers_told: Vec<crate::helpers_strip::Reported>,
+    /// The session of the agent that opened this chat (`open_chat`), which Wings lists it under.
     opener: Option<String>,
     /// What the tab was last named, none for its view's title.
     titled: Option<String>,
@@ -352,7 +350,6 @@ thread_local! {
         findings_wait: None,
         agent: None,
         told: (None, None),
-        helpers_told: Vec::new(),
         opener: None,
         titled: None,
         seen: false,
@@ -1462,20 +1459,17 @@ pub(crate) fn report_agent() {
         });
         let agent = (state.to_owned(), title.unwrap_or_else(|| "Chat".into()), summary, asking);
         let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()));
-        let helpers = crate::helpers_strip::report(c);
-        let agent = (c.agent.as_ref() != Some(&agent) || c.told != told || c.helpers_told != helpers).then(|| {
+        let agent = (c.agent.as_ref() != Some(&agent) || c.told != told).then(|| {
             c.agent = Some(agent.clone());
             c.told = told.clone();
-            c.helpers_told = helpers.clone();
-            (agent, told, helpers)
+            (agent, told)
         });
         (agent, retitled)
     });
-    if let Some(((state, name, summary, asking), (session, account), helpers)) = agent {
+    if let Some(((state, name, summary, asking), (session, account))) = agent {
         let account = account.as_ref().map(Option::as_deref);
         let (mark, opener) = with(|c| (c.provider.as_deref().and_then(crate::agents::icon_name), c.opener.clone()));
-        let helpers: Vec<host::AgentHelper> = helpers.iter().map(|helper| host::AgentHelper { id: &helper.id, name: &helper.name, state: helper.state, since: helper.since }).collect();
-        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark, opener: opener.as_deref(), helpers: &helpers };
+        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark, opener: opener.as_deref() };
         drop(host::set_agent_report(Some(report)));
     }
     if let Some(title) = retitled {

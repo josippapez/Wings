@@ -579,19 +579,6 @@ pub struct AgentReport<'a> {
     /// The Claude Code session of the agent that opened this one (`open_chat`'s caller): Wings lists this agent under that
     /// agent's row, in whichever project it runs.
     pub opener: Option<&'a str>,
-    /// The helpers (subagents) this agent runs, as the sidebar lists them under its row.
-    pub helpers: &'a [AgentHelper<'a>],
-}
-
-/// One helper of an agent (`AgentReport::helpers`).
-pub struct AgentHelper<'a> {
-    /// Unique among this agent's helpers.
-    pub id: &'a str,
-    pub name: &'a str,
-    /// `working`, `blocked` (it needs you), `done` or `failed`.
-    pub state: &'a str,
-    /// When it began working, in ms; the row counts up from it.
-    pub since: Option<u64>,
 }
 
 /// `set_agent`, with the session and the account, which other Claude Code sessions see in Wings' `list_sessions` and
@@ -605,9 +592,6 @@ pub fn set_agent_report(agent: Option<AgentReport>) -> Pending<Result<Value, Str
         }
         if let Some(opener) = agent.opener {
             said["opener"] = json!(opener);
-        }
-        if !agent.helpers.is_empty() {
-            said["helpers"] = agent.helpers.iter().map(|helper| json!({ "id": helper.id, "name": helper.name, "state": helper.state, "since": helper.since })).collect();
         }
         said
     });
@@ -1633,16 +1617,16 @@ mod tests {
         });
         deliver("agentMessage", 3, r#"{"text":"hi","submit":true}"#.into());
         deliver("agentMessage", 4, r#"{"text":"busy","submit":false}"#.into());
-        let report = AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: Some("s1"), account: Some(None), mark: None, opener: None, helpers: &[] };
+        let report = AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: Some("s1"), account: Some(None), mark: None, opener: None };
         drop(set_agent_report(Some(report)));
-        drop(set_agent_report(Some(AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: None, account: None, mark: None, opener: Some("s0"), helpers: &[AgentHelper { id: "h1", name: "Look", state: "working", since: Some(5) }] })));
+        drop(set_agent_report(Some(AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: None, account: None, mark: None, opener: Some("s0") })));
         assert_eq!(
             *calls.borrow(),
             [
                 ("toolDone".to_owned(), json!({ "token": 3, "text": "{\"submitted\":true}", "isError": false })),
                 ("toolDone".to_owned(), json!({ "token": 4, "text": "Someone typed into the message box", "isError": true })),
                 ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": "s1", "mark": null, "account": { "name": null } } })),
-                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": null, "mark": null, "opener": "s0", "helpers": [{ "id": "h1", "name": "Look", "state": "working", "since": 5 }] } })),
+                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": null, "mark": null, "opener": "s0" } })),
             ]
         );
     }

@@ -62,8 +62,6 @@ pub(super) struct State {
     /// The Sessions list's "Earlier" group and its "Projects" part are open.
     earlier_open: bool,
     projects_open: bool,
-    /// The chat tabs whose finished helpers are listed under their row in the Agents section.
-    pub(in crate::workspace) helpers_open: BTreeSet<usize>,
     /// The past sessions under the Sessions list.
     pub(super) recent: recent::Recent,
     style_menu: Option<style::Menu>,
@@ -154,7 +152,6 @@ impl Default for State {
             drag: None,
             rows: drag::Rows::default(),
             arrivals: Default::default(),
-            helpers_open: BTreeSet::new(),
             swallow_click: false,
             sort_menu: false,
             filters: filters::Filters::default(),

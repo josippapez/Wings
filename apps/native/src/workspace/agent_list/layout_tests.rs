@@ -1,5 +1,5 @@
 //! The Agents section as it is laid out: a header for each project, one line for each agent, the agents an agent opened
-//! under its row, and a chat's helpers under it, the finished ones folded into a line.
+//! under its row. A chat's helpers (subagents) are not listed: its own row is all it has.
 
 use gpui::{MouseButton, Pixels, point, px};
 use serde_json::json;
@@ -8,13 +8,13 @@ use crate::{
     agents::{Agent, AgentKind, AgentState},
     installed::{WINGS_VERSION, fixture::Data},
     page::{
-        plugin::{HelperState, TabAgent, TabHelper},
+        plugin::{TabAgent, tab_agent},
         runtime::fake,
     },
     workspace::{NotifyWorkspace, sidebar::Scale, tests::open_config},
 };
 
-fn chat(name: &str, session: &str, opener: Option<&str>, helpers: Vec<TabHelper>) -> TabAgent {
+fn chat(name: &str, session: &str, opener: Option<&str>) -> TabAgent {
     TabAgent {
         state: "idle".into(),
         name: name.into(),
@@ -24,12 +24,7 @@ fn chat(name: &str, session: &str, opener: Option<&str>, helpers: Vec<TabHelper>
         account: None,
         mark: None,
         opener: opener.map(Into::into),
-        helpers,
     }
-}
-
-fn helper(id: &str, state: HelperState) -> TabHelper {
-    TabHelper { id: id.into(), name: format!("Helper {id}"), state, since: Some(1) }
 }
 
 fn bounds(name: &str) -> gpui::Bounds<Pixels> {
@@ -50,10 +45,10 @@ fn agents_sit_on_one_line_under_their_project_with_the_ones_they_opened_nested()
             ids.push(w.shown.plugin_tabs.last().unwrap().id);
         }
         let reports = [
-            chat("Parent chat", "s-parent", None, vec![helper("a", HelperState::Working), helper("b", HelperState::Done), helper("c", HelperState::Failed)]),
-            chat("Opened chat", "s-child", Some("s-parent"), Vec::new()),
+            chat("Parent chat", "s-parent", None),
+            chat("Opened chat", "s-child", Some("s-parent")),
             // Opened by a terminal's agent that runs in another project.
-            chat("Far chat", "s-far", Some("s-terminal"), Vec::new()),
+            chat("Far chat", "s-far", Some("s-terminal")),
         ];
         for (id, report) in ids.iter().zip(reports) {
             w.shown.plugin_tabs.iter().find(|tab| tab.id == *id).unwrap().state.set_agent(Some(report)).unwrap();
@@ -74,7 +69,7 @@ fn agents_sit_on_one_line_under_their_project_with_the_ones_they_opened_nested()
     let (here, there) = (bounds(&format!("agent-group:{project}")), bounds("agent-group:/elsewhere"));
     assert!(there.origin.y < here.origin.y, "the terminal's group comes first: {there:?} {here:?}");
     // One line each: 30 points tall at the default text size, which is 28 inside the row's 1px border, where its spot is.
-    let (line, small) = window.read(|_, cx| (Scale::of(cx).px(32.5), Scale::of(cx).px(28.0)));
+    let line = window.read(|_, cx| Scale::of(cx).px(32.5));
     let (p, c, f) = (bounds(&format!("tab-agent-row:{parent}")), bounds(&format!("tab-agent-row:{child}")), bounds(&format!("tab-agent-row:{far}")));
     let terminal = bounds("agent-row:900");
     assert_eq!(p.size.height + px(2.0), line);
@@ -84,16 +79,31 @@ fn agents_sit_on_one_line_under_their_project_with_the_ones_they_opened_nested()
     assert!(c.origin.y > p.origin.y && f32::from(c.origin.x - p.origin.x) == 16.0, "{c:?} under {p:?}");
     assert!(f.origin.y > terminal.origin.y && f32::from(f.origin.x - terminal.origin.x) == 16.0, "{f:?} under {terminal:?}");
     assert!(f.origin.y < here.origin.y, "in the other project's group, above this one's header");
+}
 
-    // The running helper is its own small row; the two finished ones are folded into one line.
-    let running = bounds(&format!("helper-row:{parent}:a"));
-    assert_eq!(running.size.height + px(2.0), small);
-    assert!(running.origin.y > p.origin.y);
-    assert!(crate::ui::spot_at(&format!("helper-row:{parent}:b")).is_none(), "a finished helper shows only when its line is opened");
-    let fold = bounds(&format!("helper-fold:{parent}"));
-    crate::ui::forget_spots();
-    window.simulate_click(point(fold.origin.x + fold.size.width / 2.0, fold.origin.y + fold.size.height / 2.0), MouseButton::Left);
+#[test]
+fn a_chat_with_helpers_shows_only_its_own_row() {
+    let data = Data::temp();
+    data.install_script("chatty", json!({
+        "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }] }
+    }), &fake::idle("main"), &[("chat", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "children": [] })))], WINGS_VERSION);
+    let (app, mut window) = open_config(|config| config.plugins = Some(data.paths()));
+    let tab = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        let tab = w.shown.plugin_tabs.last().unwrap();
+        // A report as an older page sends it, with helpers: the sidebar takes the chat and nothing of them.
+        let report = tab_agent(&json!({
+            "state": "working", "name": "Parent chat", "sessionId": "s-parent",
+            "helpers": [{ "id": "a", "name": "Look", "state": "working" }, { "id": "b", "name": "Read", "state": "done" }],
+        })).unwrap();
+        tab.state.set_agent(Some(report)).unwrap();
+        let id = tab.id;
+        cx.notify_workspace();
+        id
+    });
     app.run_until_parked();
     window.draw();
-    assert!(crate::ui::spot_at(&format!("helper-row:{parent}:b")).is_some() && crate::ui::spot_at(&format!("helper-row:{parent}:c")).is_some(), "both finished helpers are listed");
+    assert!(crate::ui::spot_at(&format!("tab-agent-row:{tab}")).is_some(), "the chat's own row: {:?}", crate::ui::spot_names());
+    let strays: Vec<_> = crate::ui::spot_names().into_iter().filter(|name| name.starts_with("helper")).collect();
+    assert!(strays.is_empty(), "no helper rows or folded line in the sidebar: {strays:?}");
 }

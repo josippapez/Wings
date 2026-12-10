@@ -102,7 +102,7 @@ fn chat_with_browser() -> (Data, TestApp, TestAppWindow<Workspace>, usize, usize
 
 fn works(window: &mut TestAppWindow<Workspace>, chat: usize, state: &str) {
     window.update(|w, _, _| {
-        let agent = TabAgent { state: state.into(), name: "Claude".into(), summary: None, asking: false, session_id: None, account: None, mark: None, opener: None, helpers: Vec::new() };
+        let agent = TabAgent { state: state.into(), name: "Claude".into(), summary: None, asking: false, session_id: None, account: None, mark: None, opener: None };
         w.shown.plugin_tabs.iter().find(|tab| tab.id == chat).unwrap().state.set_agent(Some(agent)).unwrap();
     });
 }

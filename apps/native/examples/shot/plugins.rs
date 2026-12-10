@@ -281,7 +281,7 @@ pub(super) fn plugins_agent(cx: &mut VisualTestAppContext, base: &Config, out: &
     }
 }
 
-/// The sidebar's Agents as chats report them: grouped under their projects, one line each, a chat's helpers and the chats it
+/// The sidebar's Agents as chats report them: grouped under their projects, one line each, and the chats a chat
 /// opened under its row, one of them in another project.
 pub(super) fn agents_tree(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
     use serde_json::json;
@@ -300,12 +300,8 @@ pub(super) fn agents_tree(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     std::fs::write(dir.join("spaces.json"), spaces).expect("write the fake list");
     // Each chat tab's project and agent, in the order the tabs open.
     let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64) - 95_000;
-    let helpers = |list: &[(&str, &str, &str)]| -> serde_json::Value {
-        list.iter().map(|(id, state, name)| json!({ "id": id, "name": name, "state": state, "since": began })).collect()
-    };
     let chats: Vec<(&str, serde_json::Value)> = vec![
-        ("acme-web", json!({ "state": "working", "name": "Refactor the API client", "summary": "Running the client tests", "sessionId": "s1",
-            "helpers": helpers(&[("h1", "working", "Check the callers"), ("h2", "done", "Read the old client"), ("h3", "done", "Find the retry code"), ("h4", "failed", "Run the slow suite")]) })),
+        ("acme-web", json!({ "state": "working", "name": "Refactor the API client", "summary": "Running the client tests", "sessionId": "s1" })),
         ("acme-web", json!({ "state": "blocked", "name": "Fix the login redirect", "summary": "Asks to use Bash", "sessionId": "s2" })),
         ("acme-web", json!({ "state": "done", "name": "Write the release notes", "summary": "Drafted", "sessionId": "s3" })),
         ("acme-api", json!({ "state": "idle", "name": "Review the retry work", "sessionId": "s4", "opener": "s1", "mark": "antigravity" })),

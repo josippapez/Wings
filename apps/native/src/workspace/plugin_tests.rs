@@ -329,7 +329,6 @@ fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_ma
         account: None,
         mark: None,
         opener: None,
-        helpers: Vec::new(),
     };
     let state = window.read(|w, _| w.shown.plugin_tabs[0].state.clone());
     let before = drawn(&window);
