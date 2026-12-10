@@ -1191,6 +1191,10 @@ impl Workspace {
         let Some(pane) = self.plugin_ui.notified_panes.remove(tag) else {
             return;
         };
+        // A plugin's notification from a page's tab: the tab comes to the front, in its project, as its row in the sidebar does.
+        if let Some((plugin, frame)) = parse_tab_target(&pane) {
+            return self.show_page_frame(&plugin, frame, window, cx);
+        }
         let Some(id) = self.plugin_pane(&pane) else {
             return;
         };
@@ -1204,10 +1208,6 @@ impl Workspace {
         }
     }
 
-        // A plugin's notification from a page's tab: the tab comes to the front, in its project, as its row in the sidebar does.
-        if let Some((plugin, frame)) = parse_tab_target(&pane) {
-            return self.show_page_frame(&plugin, frame, window, cx);
-        }
     /// The pane a plugin named, if it is still open: one that closed since the call has nothing to draw on.
     pub(super) fn plugin_pane(&self, pane: &str) -> Option<usize> {
         let pane = pane.parse().ok()?;

@@ -486,11 +486,11 @@ pub struct Notification {
     /// The folder of the project its tabs open in; else they open in the one on screen.
     pub project: Option<String>,
     pub buttons: Vec<NotifyButton>,
+    /// The frame of the page whose tab a click on the system's notification comes back to (`notify`'s `tab`).
+    pub tab: Option<u64>,
 }
 
 impl Notification {
-    /// The frame of the page whose tab a click on the system's notification comes back to (`notify`'s `tab`).
-    pub tab: Option<u64>,
     /// The system notification's title: the plugin's name leads it, so a plugin can't pass for Wings or Claude.
     pub fn system_title(&self) -> String {
         format!("{}: {}", self.name, self.title)

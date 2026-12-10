@@ -833,6 +833,7 @@ impl Shared {
             body,
             project,
             buttons,
+            tab: params.get("tabFrame").and_then(Value::as_u64),
         })?;
         Ok("null".into())
     }
@@ -840,7 +841,6 @@ impl Shared {
 
 /// The desktop's `cleanButtons`: plugin data is untrusted, so it keeps up to 3 buttons with a label of up to 32
 /// characters, each opening one of the plugin's views that open as a tab (with args of up to 16 KB) or an https link.
-            tab: params.get("tabFrame").and_then(Value::as_u64),
 fn notify_buttons(
     plugin: &Plugin,
     buttons: Option<&Value>,

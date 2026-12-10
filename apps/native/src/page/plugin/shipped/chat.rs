@@ -119,12 +119,12 @@ fn chat_open_chat_opens_a_chat_tab_in_the_named_project_and_refuses_what_it_cann
     assert_eq!((open[0].plugin.as_str(), open[0].id.as_str(), open[0].place.as_str(), open[0].new_tab), ("chat", "chat", "tab", true));
     assert_eq!(open[0].project, Some(PathBuf::from("/work/api")));
     // The prompt is the calling agent's, so the chat sends it to Claude Code marked as not the user's.
-    assert_eq!(open[0].args, Some(json!({ "cwd": "/work/api", "prompt": "Take over the retry work", "relayed": true })));
+    assert_eq!(open[0].args, Some(json!({ "cwd": "/work/api", "openedBy": SESSION, "prompt": "Take over the retry work", "relayed": true })));
 
     // The caller's own session goes on in the folder it ran in, as a fork.
     let said = call(json!({ "resume": "current" }));
     assert!(said["isError"] != true, "{said}");
-    assert_eq!(opened(&rig)[1].args, Some(json!({ "cwd": "/work/api/web", "resume": SESSION, "fork": true, "bring": false })));
+    assert_eq!(opened(&rig)[1].args, Some(json!({ "cwd": "/work/api/web", "openedBy": SESSION, "resume": SESSION, "fork": true, "bring": false })));
 
     for (input, part) in [
         (json!({ "account": "nobody" }), "No Claude Code account \"nobody\""),
