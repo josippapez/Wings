@@ -211,6 +211,10 @@ pub struct Chat {
     /// And the session and account it was told with them, by name (`Some(None)` the default one), for the other Claude
     /// Code sessions that list and message this chat through Wings.
     told: (Option<String>, Option<Option<String>>),
+    /// The helpers it was told with them, and the session of the agent that opened this chat (`open_chat`), which Wings
+    /// lists it under.
+    helpers_told: Vec<crate::helpers_strip::Reported>,
+    opener: Option<String>,
     /// What the tab was last named, none for its view's title.
     titled: Option<String>,
     /// The chat was in front since its turn last ended, so how the turn ended no longer needs you (`report_agent`).
@@ -348,6 +352,8 @@ thread_local! {
         findings_wait: None,
         agent: None,
         told: (None, None),
+        helpers_told: Vec::new(),
+        opener: None,
         titled: None,
         seen: false,
         input: None,
@@ -590,6 +596,7 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
         c.review = crate::review::from_json(&saved["reviewComments"]);
         c.first_prompt = prompt;
         c.first_relayed = args["relayed"] == true;
+        c.opener = saved["openedBy"].as_str().or(args["openedBy"].as_str()).map(str::to_owned);
         // A chat opened with a `draft` (the artifact's "Ask Claude") starts with it in the message box, unsent.
         if let Some(draft) = args["draft"].as_str().filter(|_| saved["sessionId"].is_null()) {
             c.draft = draft.to_owned();
@@ -1041,6 +1048,8 @@ pub(crate) fn save_tab() {
     let (id, dirs, picked, prompted) = with(|c| (c.session.id.clone(), c.dirs.clone(), picked_json(&c.picked), c.prompted));
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
+    // The agent that opened it, so a chat that comes back after a restart is still listed under it.
+    state["openedBy"] = with(|c| c.opener.clone()).into();
     // Which agent runs it: a chat that was switched before its first message opens as the one it was switched to.
     state["agentProvider"] = with(|c| crate::agents::current(c).to_owned()).into();
     // The Claude Code plugin's session the chat follows, which a page that opens in its place follows again.
@@ -1453,17 +1462,20 @@ pub(crate) fn report_agent() {
         });
         let agent = (state.to_owned(), title.unwrap_or_else(|| "Chat".into()), summary, asking);
         let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()));
-        let agent = (c.agent.as_ref() != Some(&agent) || c.told != told).then(|| {
+        let helpers = crate::helpers_strip::report(c);
+        let agent = (c.agent.as_ref() != Some(&agent) || c.told != told || c.helpers_told != helpers).then(|| {
             c.agent = Some(agent.clone());
             c.told = told.clone();
-            (agent, told)
+            c.helpers_told = helpers.clone();
+            (agent, told, helpers)
         });
         (agent, retitled)
     });
-    if let Some(((state, name, summary, asking), (session, account))) = agent {
+    if let Some(((state, name, summary, asking), (session, account), helpers)) = agent {
         let account = account.as_ref().map(Option::as_deref);
-        let mark = with(|c| c.provider.as_deref().and_then(crate::agents::icon_name));
-        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark };
+        let (mark, opener) = with(|c| (c.provider.as_deref().and_then(crate::agents::icon_name), c.opener.clone()));
+        let helpers: Vec<host::AgentHelper> = helpers.iter().map(|helper| host::AgentHelper { id: &helper.id, name: &helper.name, state: helper.state, since: helper.since }).collect();
+        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark, opener: opener.as_deref(), helpers: &helpers };
         drop(host::set_agent_report(Some(report)));
     }
     if let Some(title) = retitled {

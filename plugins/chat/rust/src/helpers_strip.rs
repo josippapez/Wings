@@ -96,6 +96,41 @@ pub struct Line {
     pub need: Option<Need>,
 }
 
+/// A helper as the sidebar's Agents is told of it (`AgentReport::helpers`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reported {
+    pub id: String,
+    pub name: String,
+    /// `working`, `blocked`, `done` or `failed`.
+    pub state: &'static str,
+    pub since: Option<u64>,
+}
+
+/// The most helpers the sidebar is told of: the newest.
+const REPORTED: usize = 30;
+
+/// The session's helpers, oldest first, for the sidebar to list under this chat's row.
+pub fn report(c: &Chat) -> Vec<Reported> {
+    let mut helpers: Vec<Reported> = c
+        .session
+        .helper_calls()
+        .rev()
+        .take(REPORTED)
+        .map(|tool| {
+            let line = line_of(tool, c);
+            let state = match line.phase {
+                Phase::Needs => "blocked",
+                Phase::Working => "working",
+                Phase::Done => "done",
+                Phase::Failed => "failed",
+            };
+            Reported { id: line.id, name: truncate(&line.title, 60), state, since: line.since }
+        })
+        .collect();
+    helpers.reverse();
+    helpers
+}
+
 /// What a helper that needs you waits for, by where its card's state is kept.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Need {
@@ -404,6 +439,18 @@ mod tests {
         );
         assert_eq!(summary(&lines), "1 working · 1 finished · 1 failed");
         assert_eq!(summary(&lines[..1]), "1 working");
+    }
+
+    #[test]
+    fn the_sidebar_is_told_every_helper_oldest_first_with_where_it_stands_and_at_most_thirty() {
+        let reported = |session: Session| chat::with(|c| {
+            c.session = session;
+            report(c)
+        });
+        let told: Vec<_> = reported(finished_session(3, true)).into_iter().map(|helper| (helper.name, helper.state)).collect();
+        assert_eq!(told, [("Helper 0".to_owned(), "done"), ("Helper 1".to_owned(), "failed"), ("Helper 2".to_owned(), "done"), ("Still going".to_owned(), "working")]);
+        let many = reported(finished_session(40, false));
+        assert_eq!((many.len(), many[0].name.as_str(), many[29].name.as_str()), (30, "Helper 10", "Helper 39"));
     }
 
     #[test]

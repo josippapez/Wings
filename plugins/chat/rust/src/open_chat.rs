@@ -163,7 +163,11 @@ async fn run(input: Value, context: Value) -> Result<Value, String> {
     };
     let (project_id, project_name) = (project["id"].as_str().unwrap_or_default().to_owned(), project["name"].as_str().unwrap_or_default().to_owned());
     let fork = input["fork"] != false;
-    let args = tab_args_for(&cwd, account.clone(), resume.as_deref(), fork, prompt.as_deref(), agent.map(|agent| agent.provider));
+    let mut args = tab_args_for(&cwd, account.clone(), resume.as_deref(), fork, prompt.as_deref(), agent.map(|agent| agent.provider));
+    // The caller's session, so Wings lists the new chat under the agent that opened it.
+    if let Some(caller) = context["session"]["id"].as_str().filter(|id| !id.is_empty()) {
+        args["openedBy"] = json!(caller);
+    }
     let opened = host::open_plugin_tab_in("chat", "chat", &project_id, &args).await.map_err(|why| format!("Wings couldn't open the chat: {why}"))?;
     // Wings 0.2.101 answers the tab's id; an older one answers nothing, and the tab is found in list_sessions.
     let tab = opened["tabId"].as_str().map(str::to_owned);
@@ -246,7 +250,7 @@ mod tests {
         let open = opened(&calls);
         assert_eq!(open.len(), 1);
         assert_eq!((open[0]["plugin"].as_str(), open[0]["id"].as_str(), open[0]["projectId"].as_str(), open[0]["newTab"].clone()), (Some("chat"), Some("chat"), Some("/work/shop"), json!(true)));
-        assert_eq!(open[0]["args"], json!({ "cwd": "/work/shop", "account": { "name": "personal" }, "prompt": "Take over the retry work", "relayed": true }));
+        assert_eq!(open[0]["args"], json!({ "openedBy": SESSION, "cwd": "/work/shop", "account": { "name": "personal" }, "prompt": "Take over the retry work", "relayed": true }));
     }
 
     #[test]
@@ -257,8 +261,8 @@ mod tests {
         let open = opened(&calls);
         // No project given: the caller's own.
         assert_eq!(open[0]["projectId"], "/work/api");
-        assert_eq!(open[0]["args"], json!({ "cwd": "/work/api", "account": { "name": null } }));
-        assert_eq!(open[1]["args"], json!({ "cwd": "/work/api" }));
+        assert_eq!(open[0]["args"], json!({ "openedBy": SESSION, "cwd": "/work/api", "account": { "name": null } }));
+        assert_eq!(open[1]["args"], json!({ "openedBy": SESSION, "cwd": "/work/api" }));
     }
 
     #[test]
@@ -268,7 +272,7 @@ mod tests {
         call(json!({ "resume": SESSION, "account": "personal", "fork": false })).unwrap();
         call(json!({ "resume": SESSION })).unwrap();
         let args: Vec<Value> = opened(&calls).iter().map(|open| open["args"].clone()).collect();
-        assert_eq!(args[0], json!({ "cwd": "/work/shop/web", "account": { "name": "personal" }, "resume": SESSION, "fork": true, "bring": true }));
+        assert_eq!(args[0], json!({ "openedBy": SESSION, "cwd": "/work/shop/web", "account": { "name": "personal" }, "resume": SESSION, "fork": true, "bring": true }));
         assert_eq!(args[1]["fork"], false);
         // No account named: nothing to bring.
         assert_eq!((args[2]["bring"].clone(), args[2].get("account")), (json!(false), None));
@@ -304,9 +308,9 @@ mod tests {
         call(json!({ "agent": "ANTIGRAVITY/agy" })).unwrap();
         call(json!({ "agent": "Claude Code", "account": "personal" })).unwrap();
         let args: Vec<Value> = opened(&calls).iter().map(|open| open["args"].clone()).collect();
-        assert_eq!(args[0], json!({ "cwd": "/work/shop", "provider": crate::agent_list::ANTIGRAVITY, "prompt": "Review the retry work", "relayed": true }));
-        assert_eq!(args[1], json!({ "cwd": "/work/api", "provider": crate::agent_list::ANTIGRAVITY }));
-        assert_eq!(args[2], json!({ "cwd": "/work/api", "provider": crate::agent_list::PROVIDER, "account": { "name": "personal" } }));
+        assert_eq!(args[0], json!({ "openedBy": SESSION, "cwd": "/work/shop", "provider": crate::agent_list::ANTIGRAVITY, "prompt": "Review the retry work", "relayed": true }));
+        assert_eq!(args[1], json!({ "openedBy": SESSION, "cwd": "/work/api", "provider": crate::agent_list::ANTIGRAVITY }));
+        assert_eq!(args[2], json!({ "openedBy": SESSION, "cwd": "/work/api", "provider": crate::agent_list::PROVIDER, "account": { "name": "personal" } }));
     }
 
     #[test]
