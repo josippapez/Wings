@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.206 · 2026-12-10
+
+- **Agents of every project after a restart**: chats in projects you hadn't opened yet are loaded at launch, so their running agents show in the agents list again.
+- **The picture viewer shows the picture**: in a chat with terminals or tabs open, the viewer's picture area was blank for every picture.
+- **Helpers that run again after a restart**: a helper picked up again after the chat restarted shows in the strip above the message box. Comes with **Chat 0.99.1**.
+
 ## 0.2.205 · 2026-12-10
 
 - **Real agent marks**: Claude Code shows the orange Claude spark and Antigravity its own blue logo, in the agent picker, the chat header, the sidebar and Settings, Plugins. Wings keeps one set of AI provider marks that every place uses.
