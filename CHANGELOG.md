@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.211 · 2026-12-10
+
+- **A tidy tab menu**: a tab named for a long command no longer stretches the chat's tab menu across the window. The menu keeps its width and cuts the name short.
+- **‹ Live is back over a terminal beside the chat**: with nothing live it hides the terminal and keeps it open, for the Terminals button and the tab menu. Comes with **Chat 0.99.10**.
+
 ## 0.2.210 · 2026-12-10
 
 - **Project info from a chat**: Claude in a Chat tab can read and write the project's info. It used to say that only works from a Wings terminal.
