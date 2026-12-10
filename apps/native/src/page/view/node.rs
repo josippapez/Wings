@@ -17,6 +17,29 @@ pub(super) fn in_float_pane<R>(draw: impl FnOnce() -> R) -> R {
     drawn
 }
 
+/// The app's icon a plugin names: the ones that are an AI provider's in its own colour, from the one table of
+/// `icons::provider_mark`, the rest in the text colour.
+pub(in crate::page) fn named_icon(name: tree::IconName, size: f32) -> gpui::Svg {
+    let (glyph, color) = match name {
+        tree::IconName::Check => (crate::icons::Icon::Check, None),
+        tree::IconName::ChevronDown => (crate::icons::Icon::ChevronDown, None),
+        tree::IconName::Copy => (crate::icons::Icon::Copy, None),
+        tree::IconName::Trash => (crate::icons::Icon::Trash, None),
+        provider => {
+            let id = match provider {
+                tree::IconName::Claude => "claude",
+                tree::IconName::Antigravity => "antigravity",
+                tree::IconName::Opencode => "opencode",
+                tree::IconName::Codex => "codex",
+                tree::IconName::Cursor => "cursor",
+                _ => "grok",
+            };
+            crate::icons::provider_mark(id).map_or((crate::icons::Icon::Puzzle, None), |(glyph, color)| (glyph, Some(color)))
+        }
+    };
+    crate::icons::icon(glyph, size, color.unwrap_or(theme::palette().foreground))
+}
+
 impl PageView {
     /// What the page's cards lie on: its own plain colour, and none known over a backdrop or a gradient.
     fn ground(&self) -> Option<gpui::Rgba> {
@@ -444,22 +467,7 @@ impl PageView {
             Node::ListButton(item) => self.list_button(item, None, cx),
             Node::SearchField(field) => self.search_field(field, cx),
             Node::Input(input) => self.input(input, cx),
-            Node::Icon(icon) => crate::icons::icon(
-                match icon.name {
-                    tree::IconName::Check => crate::icons::Icon::Check,
-                    tree::IconName::ChevronDown => crate::icons::Icon::ChevronDown,
-                    tree::IconName::Copy => crate::icons::Icon::Copy,
-                    tree::IconName::Trash => crate::icons::Icon::Trash,
-                    tree::IconName::Claude => crate::icons::Icon::Claude,
-                },
-                icon.size,
-                // The Claude spark is drawn in its own orange, as Wings draws it beside a Claude session.
-                match icon.name {
-                    tree::IconName::Claude => theme::claude(),
-                    _ => theme::palette().foreground,
-                },
-            )
-            .into_any_element(),
+            Node::Icon(icon) => named_icon(icon.name, icon.size).into_any_element(),
             // GPUI draws an svg as a mask in its text colour, which is the drawing's `currentColor`.
             Node::Svg(drawing) => {
                 let layer = |markup: &str, tone: Option<tree::Tone>| {
@@ -481,6 +489,16 @@ impl PageView {
                             layer(markup, tone.or(drawing.tone)).absolute().top_0().left_0()
                         }))
                         .into_any_element(),
+                };
+                let image = match drawing.mark {
+                    Some((name, size)) => div()
+                        .relative()
+                        .flex_none()
+                        .size(px(drawing.size))
+                        .child(image)
+                        .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(named_icon(name, size)))
+                        .into_any_element(),
+                    None => image,
                 };
                 match &drawing.label {
                     Some(label) => div()

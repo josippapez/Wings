@@ -168,7 +168,6 @@ fn numbers(c: &Chat, tight: bool) -> String {
 /// track), as the button always was. The shapes are fixed by the numbers: nothing in it moves.
 fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
     let mid = 14.0_f64;
-    let round = |n: f64| (n * 100.0).round() / 100.0;
     let arc = |ring: f64, percent: u64| {
         let angle = (percent as f64).clamp(0.0, 99.9) / 100.0 * TAU;
         let (x, y) = (mid + ring * angle.sin(), mid - ring * angle.cos());
@@ -194,14 +193,7 @@ fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
             shapes.push(json!(["path", { "d": arc(ring, *percent) }]));
         }
     }
-    // The mark is the provider's plugin icon (Claude Code's when the chat runs none), a dot for an agent Wings ships no icon for.
-    let size = (reach + 1.0) * 2.0;
-    let own = crate::agents::own_shapes(provider.unwrap_or(crate::link::PROVIDER), 28.0, size, Some(if many { 1.3 } else { 1.5 }));
-    match own {
-        Some(own) => shapes.extend(own),
-        None => shapes.push(json!(["circle", { "cx": mid, "cy": mid, "r": 2.2, "fill": "currentColor", "stroke": "none" }])),
-    }
-    Node::new("Svg")
+    let face = Node::new("Svg")
         .prop("viewBox", "0 0 28 28")
         .prop("size", 26)
         .prop("tone", ring_tone)
@@ -210,7 +202,13 @@ fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
         .prop("strokeWidth", stroke)
         .prop("strokeLinecap", "round")
         .prop("strokeLinejoin", "round")
-        .prop("shapes", shapes)
+        .prop("shapes", shapes);
+    // The mark in the middle: the agent's own, in its colour, drawn by Wings over the rings (Wings 0.2.205). An agent Wings has
+    // no mark for shows the rings alone.
+    match crate::agents::icon_name(provider.unwrap_or(crate::link::PROVIDER)) {
+        Some(name) => face.prop("mark", name).prop("markSize", (reach + 1.0) * 2.0 * 26.0 / 28.0),
+        None => face,
+    }
 }
 
 /// `main` with the popover floating over its right side while it is open.
@@ -364,7 +362,7 @@ mod tests {
     #[test]
     fn a_ring_with_nothing_used_has_only_its_track() {
         let shapes = shapes(&drawn(&[("this chat", 0, "info"), ("this week", 8, "info")]));
-        assert_eq!(shapes.iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 1);
+        assert_eq!(shapes.iter().filter(|s| s[0] == "path").count(), 1);
         assert_eq!(shapes.iter().filter(|s| s[0] == "circle").count(), 2);
     }
 
@@ -373,10 +371,10 @@ mod tests {
         let face = drawn(&[("this chat", 92, "danger")]);
         assert_eq!(face["props"]["tone"], "danger");
         assert!(shapes(&face).iter().all(|s| s[1].get("tone").is_none()));
-        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 1);
+        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path").count(), 1);
         let none = drawn(&[]);
         assert_eq!(none["props"]["tone"], "info");
-        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 0);
+        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path").count(), 0);
     }
 
     #[test]

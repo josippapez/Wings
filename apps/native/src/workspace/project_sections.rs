@@ -911,7 +911,7 @@ impl Workspace {
         let filled = matches!(tone, Tone::Success | Tone::Danger | Tone::Merged);
         let mark = match (row.mark, row.icon) {
             // Whose chat it is: Claude's spark in its own colour, the other in the muted text.
-            (Some(SectionMark::Claude), _) => div().w(px(14.0)).flex_none().flex().justify_center().child(icon(Icon::Claude, 12.0, theme::claude())).into_any_element(),
+            (Some(SectionMark::Claude), _) => div().w(px(14.0)).flex_none().flex().justify_center().child(icon(Icon::Claude, 12.0, crate::icons::provider_mark("claude").map_or(theme::claude(), |(_, color)| color))).into_any_element(),
             (Some(SectionMark::OpenCode), _) => div().w(px(14.0)).flex_none().flex().justify_center().child(icon(Icon::Opencode, 11.0, theme::muted_foreground())).into_any_element(),
             (None, Some(row_icon)) => icon(glyph(row_icon), 14.0, color).into_any_element(),
             (None, None) => div()

@@ -5,7 +5,7 @@
 use super::{Node, slot};
 use serde_json::{Value, json};
 
-/// One of the app's own icons by `name`: `check`, `chevron-down`, `copy`, `trash` or `claude`, `size` points wide (8 to 32).
+/// One of the app's own icons by `name`: `check`, `chevron-down`, `copy`, `trash`, or an AI provider's mark in its own colour: `claude`, `antigravity`, `opencode`, `codex`, `cursor` or `grok` (Wings 0.2.205), `size` points wide (8 to 32).
 /// A name the app doesn't have draws nothing. `icon` draws your own paths instead.
 pub fn icon_named(name: &str, size: u8) -> Node {
     Node::new("Icon").prop("name", name).prop("size", size)

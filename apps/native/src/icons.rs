@@ -1,4 +1,4 @@
-//! The desktop app's icons: Lucide's (ISC) and the Claude spark, see `assets/icons/LICENSE`. Built into
+//! The desktop app's icons: Lucide's (ISC) and the AI providers' marks (`provider_mark`), see `assets/icons/LICENSE`. Built into
 //! the binary.
 
 use std::borrow::Cow;
@@ -37,6 +37,7 @@ icons!(
     ArrowDown = "arrow-down",
     ArrowLeft = "arrow-left",
     ArrowRight = "arrow-right",
+    Antigravity = "antigravity",
     ArrowUp = "arrow-up",
     ArrowUpDown = "arrow-up-down",
     Bell = "bell",
@@ -145,6 +146,20 @@ impl AssetSource for Assets {
     }
 }
 
+/// The mark and colour of an AI provider, the one table every place that shows one reads: the sidebar, Settings, a plugin's
+/// `Icon` node and the chat's agent picker. `id` is an agent's or a plugin's id, or a provider as `<plugin>/<id>`.
+pub fn provider_mark(id: &str) -> Option<(Icon, u32)> {
+    Some(match id.split('/').next()? {
+        "claude" | "claude-code" => (Icon::Claude, crate::theme::claude()),
+        "antigravity" | "agy" => (Icon::Antigravity, 0x3186ff),
+        "opencode" => (Icon::Opencode, crate::theme::foreground()),
+        "codex" => (Icon::Codex, crate::theme::foreground()),
+        "cursor" => (Icon::Cursor, crate::theme::foreground()),
+        "grok" => (Icon::Grok, crate::theme::foreground()),
+        _ => return None,
+    })
+}
+
 /// `icon`, `size` points square, in `color`.
 pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
     svg()
@@ -210,9 +225,10 @@ pub fn plugin_glyph(name: &str, own: Option<&str>, size: f32, color: u32) -> Any
         "sparkles" => Some(Icon::Sparkles),
         _ => None,
     };
-    let (glyph, _drew) = match (named, own) {
-        (Some(glyph), _) => (icon(glyph, size, color).into_any_element(), name),
-        (None, Some(own)) => (
+    let (glyph, _drew) = match (provider_mark(name), named, own) {
+        (Some((glyph, own_color)), _, _) => (icon(glyph, size, own_color).into_any_element(), name),
+        (None, Some(glyph), _) => (icon(glyph, size, color).into_any_element(), name),
+        (None, None, Some(own)) => (
             svg()
                 .data(own.as_bytes())
                 .size(px(size))
@@ -221,10 +237,10 @@ pub fn plugin_glyph(name: &str, own: Option<&str>, size: f32, color: u32) -> Any
                 .into_any_element(),
             "own",
         ),
-        (None, None) if name.is_empty() => {
+        (None, None, None) if name.is_empty() => {
             (icon(Icon::Puzzle, size, color).into_any_element(), "puzzle")
         }
-        (None, None) => (icon(Icon::Globe, size, color).into_any_element(), "globe"),
+        (None, None, None) => (icon(Icon::Globe, size, color).into_any_element(), "globe"),
     };
     // Tests find where each plugin icon was drawn, as `plugin-glyph:<name>`, `:own` for the plugin's SVG.
     #[cfg(feature = "test-support")]
@@ -241,6 +257,21 @@ pub fn plugin_glyph(name: &str, own: Option<&str>, size: f32, color: u32) -> Any
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_ai_provider_has_one_mark_and_colour_whatever_id_names_it() {
+        let claude = (Icon::Claude, crate::theme::claude());
+        for id in ["claude", "claude-code", "claude-code/claude"] {
+            assert_eq!(provider_mark(id), Some(claude), "{id}");
+        }
+        for id in ["antigravity", "agy", "antigravity/agy"] {
+            assert_eq!(provider_mark(id), Some((Icon::Antigravity, 0x3186ff)), "{id}");
+        }
+        for (id, glyph) in [("opencode", Icon::Opencode), ("codex", Icon::Codex), ("cursor", Icon::Cursor), ("grok", Icon::Grok)] {
+            assert_eq!(provider_mark(id), Some((glyph, crate::theme::foreground())), "{id}");
+        }
+        assert_eq!(provider_mark("clock"), None);
+    }
 
     #[test]
     fn a_disclosure_chevron_turns_a_quarter_only_when_it_flips() {

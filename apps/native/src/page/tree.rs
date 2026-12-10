@@ -98,7 +98,10 @@ choice!(
 choice!(Weight { Normal = "normal", Medium = "medium", Strong = "strong" });
 choice!(
     /// The names `Icon` draws.
-    IconName { Check = "check", ChevronDown = "chevron-down", Copy = "copy", Trash = "trash", Claude = "claude" }
+    IconName {
+        Check = "check", ChevronDown = "chevron-down", Copy = "copy", Trash = "trash", Claude = "claude",
+        Antigravity = "antigravity", Opencode = "opencode", Codex = "codex", Cursor = "cursor", Grok = "grok",
+    }
 );
 choice!(
     /// A button's `size`, as plugin-ui.css's `.w-button[data-size]`.

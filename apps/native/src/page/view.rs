@@ -58,7 +58,7 @@ mod head;
 mod helpers;
 mod layout;
 mod lifecycle;
-mod node;
+pub(in crate::page) mod node;
 mod probes;
 mod scroll;
 mod split;

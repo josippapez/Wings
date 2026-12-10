@@ -1522,10 +1522,12 @@ const AGENT_MARK_GAP: Pixels = px(6.0);
 const AGENT_MARK_INDENT: Pixels = px(AGENT_MARK_SIZE + 6.0);
 
 fn agent_mark(agent: Agent) -> impl IntoElement {
-    match agent {
-        Agent::Claude => icon(Icon::Claude, AGENT_MARK_SIZE, theme::claude()),
-        Agent::OpenCode => icon(Icon::Opencode, AGENT_MARK_SIZE, theme::foreground()),
-    }
+    let (glyph, color) = crate::icons::provider_mark(match agent {
+        Agent::Claude => "claude",
+        Agent::OpenCode => "opencode",
+    })
+    .expect("a provider mark");
+    icon(glyph, AGENT_MARK_SIZE, color)
 }
 
 fn muted_lines(content: impl IntoElement) -> Div {

@@ -1289,11 +1289,8 @@ mod menu_trigger_tests {
 }
 
 /// The drawing an item of a menu has in front of its text, if any.
-pub(super) fn menu_icon(item: &tree::Button) -> Option<&tree::Svg> {
-    item.children.iter().find_map(|child| match child {
-        Node::Svg(drawing) => Some(drawing),
-        _ => None,
-    })
+pub(super) fn menu_icon(item: &tree::Button) -> Option<&Node> {
+    item.children.iter().find(|child| matches!(child, Node::Svg(_) | Node::Icon(_)))
 }
 
 /// A menu's `Heading`: a small muted label over the items of its group, or a line between groups when it has no words.
@@ -1320,7 +1317,12 @@ pub(super) fn menu_glyph(item: &tree::Button, label: &str, destructive: bool) ->
     let palette = crate::theme::palette();
     let slot = div().relative().size(px(16.0)).flex_none();
     match menu_icon(item) {
-        Some(drawing) => slot
+        // An app icon a plugin names (an AI provider's mark) keeps its own colour.
+        Some(Node::Icon(named)) => slot
+            .children(ui::spot(|| format!("menu-icon:{label}")))
+            .child(crate::page::view::node::named_icon(named.name, 16.0))
+            .into_any_element(),
+        Some(Node::Svg(drawing)) => slot
             .children(ui::spot(|| format!("menu-icon:{label}")))
             .child(
                 gpui::svg()
@@ -1329,6 +1331,6 @@ pub(super) fn menu_glyph(item: &tree::Button, label: &str, destructive: bool) ->
                     .text_color(rgb(if destructive { palette.danger } else { palette.muted_foreground })),
             )
             .into_any_element(),
-        None => slot.children(ui::spot(|| format!("menu-slot:{label}"))).into_any_element(),
+        _ => slot.children(ui::spot(|| format!("menu-slot:{label}"))).into_any_element(),
     }
 }

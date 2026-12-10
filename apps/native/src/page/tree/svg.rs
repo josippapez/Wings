@@ -33,6 +33,9 @@ pub struct Svg {
     pub size: f32,
     /// The colour it's drawn in; the text's when there is none.
     pub tone: Option<Tone>,
+    /// A named icon (`mark`, one of the names `Icon` draws) centred over the drawing, `markSize` points wide: an AI provider's
+    /// mark in its own colour inside a ring.
+    pub mark: Option<(super::IconName, f32)>,
     /// What a screen reader says; without one it's decoration.
     pub label: Option<String>,
     /// `<svg …>…</svg>`, written here from what was checked: the shapes with no `tone` of their own.
@@ -109,6 +112,9 @@ pub fn parse(id: u64, props: &Map<String, Value>) -> Option<Svg> {
         id,
         size: number(props, "size").unwrap_or(16.0).clamp(1.0, 64.0) as f32,
         tone: str_prop(props, "tone").and_then(Tone::choose),
+        mark: str_prop(props, "mark")
+            .and_then(super::IconName::choose)
+            .map(|name| (name, number(props, "markSize").unwrap_or(12.0).clamp(1.0, 64.0) as f32)),
         label: str_prop(props, "label").map(|label| cut(label.to_owned())),
         markup,
         plain,

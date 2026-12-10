@@ -49,15 +49,7 @@ fn state(h: &HarnessStatus) -> (String, u32) {
 }
 
 fn glyph(h: &HarnessStatus) -> AnyElement {
-    let mark = match h.id.as_str() {
-        "claude" => Some((Icon::Claude, theme::claude())),
-        "opencode" => Some((Icon::Opencode, theme::foreground())),
-        "codex" => Some((Icon::Codex, theme::foreground())),
-        "cursor" => Some((Icon::Cursor, theme::foreground())),
-        "grok" => Some((Icon::Grok, theme::foreground())),
-        "antigravity" => Some((Icon::Sparkles, theme::foreground())),
-        _ => None,
-    };
+    let mark = crate::icons::provider_mark(&h.id);
     match mark {
         Some((glyph, color)) => icon(glyph, 16.0, color).into_any_element(),
         None => div()

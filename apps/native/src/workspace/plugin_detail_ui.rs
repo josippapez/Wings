@@ -78,7 +78,7 @@ impl Workspace {
             .flex_wrap()
             .items_center()
             .gap(px(12.0))
-            .child(plugin_icon(on, view.icon_svg.as_deref(), 48.0))
+            .child(plugin_icon(on, &view.manifest.id, view.icon_svg.as_deref(), 48.0))
             .child(
                 div()
                     .flex_1()

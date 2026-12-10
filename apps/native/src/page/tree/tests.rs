@@ -891,6 +891,15 @@ fn an_svg_is_drawn_from_markup_the_app_writes_from_its_checked_shapes() {
 }
 
 #[test]
+fn an_icon_named_for_an_ai_provider_is_drawn_and_an_unknown_name_is_left_out() {
+    let icon = |name: &str| tree(json!([{"id":1,"type":"Icon","props":{"name":name},"children":[]}])).unwrap().children.pop();
+    for (name, want) in [("claude", IconName::Claude), ("antigravity", IconName::Antigravity), ("opencode", IconName::Opencode), ("codex", IconName::Codex), ("cursor", IconName::Cursor), ("grok", IconName::Grok)] {
+        assert!(matches!(icon(name), Some(Node::Icon(drawn)) if drawn.name == want), "{name}");
+    }
+    assert!(icon("gemini").is_none());
+}
+
+#[test]
 fn an_svg_with_no_shape_tone_is_one_layer_written_as_before() {
     let drawing = svg(json!({
         "viewBox":"0 0 16 16","tone":"info","fill":"none","stroke":"currentColor",

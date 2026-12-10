@@ -251,9 +251,12 @@ pub(super) fn access_list(manifest: &Manifest) -> AnyElement {
         .into_any_element()
 }
 
-/// The plugin's own SVG (`own`), else a puzzle piece, dimmed for a plugin that is off. It has no colour of its own:
-/// amber is the page's one accent, for what needs you.
-pub(super) fn plugin_icon(on: bool, own: Option<&str>, side: f32) -> gpui::Div {
+/// The mark of an AI provider's plugin in its own colour (`icons::provider_mark`), else the plugin's own SVG (`own`), else a
+/// puzzle piece, dimmed for a plugin that is off. Any other has no colour of its own: amber is the page's one accent, for
+/// what needs you.
+pub(super) fn plugin_icon(on: bool, id: &str, own: Option<&str>, side: f32) -> gpui::Div {
+    // On or off, an AI provider's plugin keeps its mark's colour.
+    let provider = crate::icons::provider_mark(id);
     div()
         .size(px(side))
         .flex_none()
@@ -263,7 +266,7 @@ pub(super) fn plugin_icon(on: bool, own: Option<&str>, side: f32) -> gpui::Div {
         .rounded(px(8.0))
         .bg(rgba(0xffffff0f))
         .child(plugin_glyph(
-            "",
+            if provider.is_some() { id } else { "" },
             own,
             side / 2.0,
             if on {
@@ -898,7 +901,7 @@ impl Workspace {
                 cx.notify_workspace();
             }))
             .children(ui::spot(move || format!("plugin-row-{index}")))
-            .child(plugin_icon(on, view.icon_svg.as_deref(), 36.0))
+            .child(plugin_icon(on, &view.manifest.id, view.icon_svg.as_deref(), 36.0))
             .child(Self::row_words(
                 view.manifest.name.clone(),
                 view.manifest.version.clone(),
@@ -923,7 +926,7 @@ impl Workspace {
             .gap(px(12.0))
             .px(px(16.0))
             .h(px(ROW_H))
-            .child(plugin_icon(false, None, 36.0))
+            .child(plugin_icon(false, &plugin.id, None, 36.0))
             .child(Self::row_words(
                 plugin.name.clone(),
                 plugin.version,

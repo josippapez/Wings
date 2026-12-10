@@ -646,11 +646,12 @@ pub(super) fn tab_state(state: &str) -> AgentState {
 
 /// An agent's icon and its color, as the desktop's `PaneIcon` draws it.
 fn glyph(kind: AgentKind) -> (Icon, u32) {
-    match kind {
-        AgentKind::Claude => (Icon::Claude, theme::claude()),
-        AgentKind::Opencode => (Icon::Opencode, theme::foreground()),
-        _ => (Icon::Terminal, theme::foreground()),
-    }
+    let id = match kind {
+        AgentKind::Claude => "claude",
+        AgentKind::Opencode => "opencode",
+        _ => "",
+    };
+    crate::icons::provider_mark(id).unwrap_or((Icon::Terminal, theme::foreground()))
 }
 
 /// The button every sidebar row is: laid out, padded, in the open row's look or a hover, and in the blocked colour

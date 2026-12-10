@@ -538,10 +538,12 @@ impl Workspace {
 fn recent_row(scale: Scale, at: usize, past: &Past, now: u64, cx: &mut Context<Workspace>) -> AnyElement {
     let session = past.session.clone();
     let id = past.session.id.clone();
-    let mark = match past.agent() {
-        wings_agents::history::Agent::Claude => icon(Icon::Claude, 14.0, theme::claude()),
-        wings_agents::history::Agent::OpenCode => icon(Icon::Opencode, 14.0, theme::foreground()),
-    };
+    let (glyph, color) = crate::icons::provider_mark(match past.agent() {
+        wings_agents::history::Agent::Claude => "claude",
+        wings_agents::history::Agent::OpenCode => "opencode",
+    })
+    .expect("a provider mark");
+    let mark = icon(glyph, 14.0, color);
     crate::ui::material::row_hover(
         div()
             .id(("recent-session", at))
