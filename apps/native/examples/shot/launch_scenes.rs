@@ -311,6 +311,7 @@ pub(super) fn restored(
             history: None,
             name: None,
             asleep: false,
+            opener: None,
             claude_account: None,
             session: name.map(|name| SavedSession {
                 kind: SessionKind::Claude,

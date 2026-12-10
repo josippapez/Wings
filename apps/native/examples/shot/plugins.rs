@@ -299,7 +299,6 @@ pub(super) fn agents_tree(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     );
     std::fs::write(dir.join("spaces.json"), spaces).expect("write the fake list");
     // Each chat tab's project and agent, in the order the tabs open.
-    let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64) - 95_000;
     let chats: Vec<(&str, serde_json::Value)> = vec![
         ("acme-web", json!({ "state": "working", "name": "Refactor the API client", "summary": "Running the client tests", "sessionId": "s1" })),
         ("acme-web", json!({ "state": "blocked", "name": "Fix the login redirect", "summary": "Asks to use Bash", "sessionId": "s2" })),
