@@ -652,7 +652,7 @@ impl Workspace {
             .max_w(px(MAX_MENU_WIDTH))
             .child(field_row)
             .child(ui::menu_separator())
-            .child(div().relative().flex().flex_col().children(ui::spot(|| "tabs-menu-rows".into())).child(list))
+            .child(ui::scroll_fade(list, &menu.scroll, theme::palette().dialog << 8 | 0xff, "tabs-menu").flex().flex_col().children(ui::spot(|| "tabs-menu-rows".into())))
             // Before the field, which would move its caret with the arrows.
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.as_str();

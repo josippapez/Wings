@@ -212,13 +212,11 @@ impl Workspace {
         let order = self.project_order();
         self.follow_project(&order);
         let kept = order.shown.len().min(ROWS_KEPT);
-        div()
+        let list = div()
             .id("sidebar")
             .role(Role::Navigation)
             .aria_label("Projects")
-            .flex_1()
-            .flex_basis(Scale::of(cx).px(43.0) * kept as f32 + px(8.0))
-            .min_h_0()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(1.0))
@@ -227,7 +225,11 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.side.follow = None))
-            .children(self.project_rows(order, cx))
+            .children(self.project_rows(order, cx));
+        ui::scroll_fade(list, &self.side.scroll, theme::glass(), "sidebar")
+            .flex_1()
+            .flex_basis(Scale::of(cx).px(43.0) * kept as f32 + px(8.0))
+            .min_h_0()
             .into_any_element()
     }
 

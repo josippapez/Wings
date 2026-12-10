@@ -722,7 +722,7 @@ impl Workspace {
                             this.palette_move(|_, count| count - 1, cx)
                         }))
                         .child(search)
-                        .child(list)
+                        .child(ui::scroll_fade(list, &palette.scroll, theme::palette().dialog << 8 | 0xff, "palette"))
                         .child(hints)
                         .children(ui::spot(|| "palette".into())),
                 ))

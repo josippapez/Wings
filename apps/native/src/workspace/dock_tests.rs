@@ -543,3 +543,66 @@ fn a_pinned_plugin_without_a_status_shows_its_popover_page_when_you_point_at_its
     app.run_until_parked();
     window.read(|w, _| assert_eq!(w.plugin_ui.popover.open, None));
 }
+
+/// Twelve plugins that all say something for every project: more rows than the Plugins list shows at once.
+fn crowded() -> (Data, TestApp, TestAppWindow<Workspace>) {
+    let data = Data::temp();
+    let ids: Vec<String> = (0..12).map(|n| format!("crowd{n:02}")).collect();
+    for id in &ids {
+        install(&data, id, "server");
+    }
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == ids.len());
+    for id in &ids {
+        say(&mut window, id, None, status("fine", "info"));
+    }
+    until_held(&app, &mut window, &ids[11], None, true);
+    settle(&app, &mut window);
+    (data, app, window)
+}
+
+fn open_list(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
+    click(window, "dock-toggle");
+    app.advance_clock(crate::ui::motion::POPUP_IN * 3);
+    app.run_until_parked();
+    // The first draw lays the list out, the next knows how far it runs.
+    redraw(window);
+    redraw(window);
+}
+
+#[test]
+fn a_list_that_runs_on_past_its_height_is_shaded_where_rows_run_on() {
+    let (_data, app, mut window) = crowded();
+    open_list(&app, &mut window);
+    assert!(spot("dock-list-fade-bottom").is_some(), "rows run on below the last one shown");
+    assert!(spot("dock-list-fade-top").is_none(), "nothing above the first");
+
+    let over = spot("dock-row:crowd02").expect("the list is open").center();
+    let mut steps = Vec::new();
+    for delta in [-50.0, -50.0, -10_000.0] {
+        let before = drawn(&window);
+        crate::ui::forget_spots();
+        window.simulate_scroll(over, gpui::point(gpui::px(0.0), gpui::px(delta)));
+        let after = drawn(&window);
+        steps.push([after.0 - before.0, after.1 - before.1, after.2 - before.2]);
+        if steps.len() == 1 {
+            assert!(spot("dock-list-fade-top").is_some(), "off the top, rows run on above");
+            assert!(spot("dock-list-fade-bottom").is_some(), "and below");
+        }
+    }
+    println!("[measure] renders (main, title bar, sidebar) per wheel step: {steps:?}");
+    assert_eq!(steps[0], steps[1], "a shade appearing drew more than the wheel step does");
+    assert_eq!(steps[1], steps[2], "a shade going drew more than the wheel step does");
+    assert!(spot("dock-list-fade-top").is_some(), "scrolled to the end, rows run on above");
+    assert!(spot("dock-list-fade-bottom").is_none(), "and none below");
+}
+
+#[test]
+fn a_short_list_is_not_shaded() {
+    let (_data, app, mut window) = world(|_| {});
+    fill(&app, &mut window);
+    open_list(&app, &mut window);
+    assert!(spot("dock-row:usage").is_some());
+    assert!(spot("dock-list-fade-bottom").is_none());
+    assert!(spot("dock-list-fade-top").is_none());
+}

@@ -9,7 +9,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use gpui::{
-    AnyElement, Context, FocusHandle, FontWeight, HoverListenerMode, MouseButton, Role, SharedString, Subscription,
+    AnyElement, Context, FocusHandle, FontWeight, HoverListenerMode, MouseButton, Role, ScrollHandle, SharedString, Subscription,
     Task, Transformation, Window, div, point, prelude::*, px, radians, rgb,
 };
 
@@ -39,6 +39,8 @@ const LIST_MAX: f32 = 300.0;
 /// What each plugin said, by plugin and then project (none for every project), and the line's own state.
 #[derive(Default)]
 pub(super) struct Dock {
+    /// The Plugins list's scroll, which says whether it runs on past either end.
+    list_scroll: ScrollHandle,
     statuses: HashMap<String, PluginStatus>,
     /// The Plugins list is open.
     pub(super) open: bool,
@@ -670,7 +672,7 @@ impl Workspace {
         };
         let groups = [group("All projects", false), group("This project", true)];
         let empty = groups.iter().all(Option::is_none);
-        div()
+        let list = div()
             .id("dock-list")
             .role(Role::List)
             .max_h(px(LIST_MAX))
@@ -678,11 +680,12 @@ impl Workspace {
             .flex_col()
             .pb(px(6.0))
             .overflow_y_scroll()
+            .track_scroll(&self.plugin_ui.dock.list_scroll)
             .children(groups.into_iter().flatten())
             .when(empty, |list| {
                 list.child(div().px(px(10.0)).py(px(8.0)).text_size(px(12.0)).text_color(rgb(theme::muted_foreground())).child("No plugin has anything to show yet."))
-            })
-            .into_any_element()
+            });
+        ui::scroll_fade(list, &self.plugin_ui.dock.list_scroll, theme::glass(), "dock-list").into_any_element()
     }
 
     fn dock_list_row(&self, shown: &Shown<'_>, pins: &[String], cx: &mut Context<Self>) -> AnyElement {

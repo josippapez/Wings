@@ -42,6 +42,7 @@ mod native_spinners;
 mod parts;
 pub mod readout;
 #[cfg(target_os = "macos")]
+mod scroll_fade;
 mod shader;
 mod sheet;
 mod shimmer;
@@ -65,6 +66,7 @@ pub(crate) use backdrop::STEP as BACKDROP_STEP;
 #[cfg(test)]
 pub(crate) use backdrop::use_blank_shader;
 pub use button::{Variant, badge, button, chip};
+pub(crate) use scroll_fade::scroll_fade;
 pub use glow::glow;
 pub use live::view_spinner_layer;
 pub use drag::{RESIZE_EDGE, Side, resize_edge, window_drag};

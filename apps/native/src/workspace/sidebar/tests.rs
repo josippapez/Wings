@@ -1050,6 +1050,61 @@ fn going_to_an_agent_scrolls_the_project_list_to_its_project() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A project list longer than its room is shaded where rows run on, a shade appearing or going draws nothing beyond the
+/// wheel step that moved it, and a short list is not shaded.
+#[test]
+fn a_project_list_cut_at_its_height_is_shaded_where_rows_run_on() {
+    let dir = test_dir("sidebar-fade");
+    let names: Vec<String> = (0..40).map(|i| format!("p{i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (_app, mut window, _folders) = open(&dir, &names);
+    let draw = |window: &mut TestAppWindow<Workspace>| {
+        crate::ui::forget_spots();
+        window.update(|_, _, cx| cx.notify_workspace());
+        window.draw();
+    };
+    // The first draw lays the list out, the next knows how far it runs.
+    draw(&mut window);
+    draw(&mut window);
+    assert!(crate::ui::spot_at("sidebar-fade-bottom").is_some(), "rows run on below the last one shown");
+    assert!(crate::ui::spot_at("sidebar-fade-top").is_none());
+
+    let drawn = |window: &TestAppWindow<Workspace>| {
+        window.read(|w, cx| {
+            let parts = w.parts.as_ref().expect("the pieces");
+            [parts.main.read(cx).drawn, parts.title_bar.read(cx).drawn, parts.sidebar.read(cx).drawn]
+        })
+    };
+    let over = crate::ui::spot_at("project:p02").expect("a row in the list").center();
+    // A step off the top, one in the middle and one to the end: each draws what a wheel step draws anyway (GPUI redraws
+    // the window for it), and a shade appearing or going adds nothing to that.
+    let mut steps = Vec::new();
+    for delta in [-50.0, -50.0, -100_000.0] {
+        let before = drawn(&window);
+        crate::ui::forget_spots();
+        window.simulate_scroll(over, point(px(0.0), px(delta)));
+        let after = drawn(&window);
+        steps.push([after[0] - before[0], after[1] - before[1], after[2] - before[2]]);
+        if steps.len() == 1 {
+            assert!(crate::ui::spot_at("sidebar-fade-top").is_some(), "off the top, rows run on above");
+            assert!(crate::ui::spot_at("sidebar-fade-bottom").is_some(), "and below");
+        }
+    }
+    println!("[measure] renders (main, title bar, sidebar) per wheel step: {steps:?}");
+    assert_eq!(steps[0], steps[1], "a shade appearing drew more than the wheel step does");
+    assert_eq!(steps[1], steps[2], "a shade going drew more than the wheel step does");
+    assert!(crate::ui::spot_at("sidebar-fade-top").is_some(), "scrolled to the end, rows run on above");
+    assert!(crate::ui::spot_at("sidebar-fade-bottom").is_none(), "and none below");
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let dir = test_dir("sidebar-fade-short");
+    let (_app, mut window, _folders) = open(&dir, &["alpha", "beta"]);
+    draw(&mut window);
+    draw(&mut window);
+    assert!(crate::ui::spot_at("sidebar-fade-bottom").is_none() && crate::ui::spot_at("sidebar-fade-top").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The height of a project's row, which follows its name's size: the line, plus the row's padding.
 fn row_height(name: &str) -> f32 {
     crate::ui::spot_at(&format!("project:{name}"))

@@ -418,7 +418,7 @@ impl live::Draw for SearchDraw {
             .children(back)
             .children(rows)
             .children(nothing);
-        let rows = div().relative().flex().flex_col().children(ui::spot(|| "menu-search-rows".to_owned())).child(rows);
+        let rows = ui::scroll_fade(rows, &self.scroll, theme::palette().dialog << 8 | 0xff, "menu-search").flex().flex_col().children(ui::spot(|| "menu-search-rows".to_owned()));
         let list = ui::menu(ElementId::NamedInteger("page-menu".into(), id), self.name.clone())
             .min_w(px(240.0))
             // A tab named for a long command would stretch it across the window: its rows cut their labels short instead.
