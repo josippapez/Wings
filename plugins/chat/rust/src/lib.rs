@@ -161,6 +161,8 @@ mod refs_view;
 mod session;
 #[cfg(any(feature = "chat", feature = "settings"))]
 mod claude_version;
+#[cfg(feature = "chat")]
+mod open_in;
 #[cfg(feature = "settings")]
 mod settings_page;
 #[cfg(any(feature = "settings", test))]

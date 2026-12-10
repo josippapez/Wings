@@ -1119,6 +1119,38 @@ fn every_row_of_the_more_menu_has_an_icon() {
     }
 }
 
+/// Open in <editor> is a row of the "…" menu, with a row for each other editor Wings found, and a pick opens the chat's
+/// folder in that editor.
+#[test]
+fn the_more_menu_opens_the_chats_folder_in_the_chosen_editor_and_in_each_other_one() {
+    use serde_json::json;
+    use std::{cell::RefCell, rc::Rc};
+    let calls: Rc<RefCell<Vec<(String, serde_json::Value)>>> = Default::default();
+    let kept = calls.clone();
+    wings_plugin::host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(serde_json::Value::Null)
+    });
+    crate::open_in::set_editors(&[("zed", "Zed"), ("vscode", "VS Code")]);
+    let (tree, handlers) = chat::with(|c| {
+        c.cwd = "/work/shop".into();
+        wings_plugin::ui::export(vec![more_menu(c)])
+    });
+    let menu = &tree[0];
+    let labels: Vec<&str> = menu["children"].as_array().unwrap().iter().filter_map(|row| row["children"][0]["text"].as_str()).collect();
+    let at = |label: &str| labels.iter().position(|row| *row == label).unwrap_or_else(|| panic!("no {label} row in {labels:?}"));
+    assert!(at("Open in Zed") < at("Open in VS Code"), "the chosen editor comes first: {labels:?}");
+    let row = menu["children"].as_array().unwrap().iter().find(|row| row["children"][0]["text"] == "Open in VS Code").unwrap();
+    assert!(row["children"].as_array().unwrap().iter().any(|child| child["type"] == "Svg"), "an icon in front of it");
+    assert!(handlers.call(row["props"]["onClick"].as_str().unwrap(), &json!({})));
+    assert_eq!(calls.borrow().last().cloned(), Some(("openInEditor".to_owned(), json!({ "path": "/work/shop", "editor": "vscode" }))));
+    // No folder yet, or no editor found: no row.
+    chat::with(|c| c.cwd.clear());
+    assert!(chat::with(|c| crate::open_in::menu_items(c)).is_empty());
+    crate::open_in::set_editors(&[]);
+    assert!(chat::with(|c| { c.cwd = "/work/shop".into(); crate::open_in::menu_items(c) }).is_empty());
+}
+
 #[test]
 fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_rows_of_the_menu() {
     use wings_plugin::ui::tree_json;

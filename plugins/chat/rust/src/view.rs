@@ -444,6 +444,7 @@ fn menu_icon(label: &str) -> Option<Node> {
         "Switch branch" => &crate::branch::BRANCH,
         "Remote Control" => &PHONE,
         "Chat settings" => &icons::SETTINGS,
+        label if label.starts_with("Open in ") => &crate::open_in::CODE,
         _ => return None,
     };
     Some(menu_glyph(paths))
@@ -492,6 +493,7 @@ fn more_menu(c: &Chat) -> Node {
     .into_iter()
     .flatten()
     .chain(crate::view_mode::mode_items(c))
+    .chain(crate::open_in::menu_items(c))
     .chain(crate::claude_version::menu_item())
     .chain([menu_item("Chat settings", chat::open_settings)])
     .collect();

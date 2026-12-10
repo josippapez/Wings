@@ -503,6 +503,7 @@ pub fn start() {
     });
     // Which Claude Code this is, and whether a newer one is out, for the header's pill: once now, then hourly in front.
     crate::claude_version::start();
+    crate::open_in::start();
     wings_plugin::poll::while_focused(crate::refs_view::ISSUES_EVERY_MS, false, crate::refs_view::refresh_issues);
     wings_plugin::poll::while_focused(crate::pull::EVERY_MS, false, crate::pull::tick);
     wings_plugin::poll::while_focused(EDITED_FILES_EVERY_MS, false, check_edited_files);
