@@ -565,9 +565,19 @@ fn open_list(app: &TestApp, window: &mut TestAppWindow<Workspace>) {
     click(window, "dock-toggle");
     app.advance_clock(crate::ui::motion::POPUP_IN * 3);
     app.run_until_parked();
-    // The first draw lays the list out, the next knows how far it runs.
     redraw(window);
-    redraw(window);
+}
+
+/// What the user sees on opening the list and looking at it: no hover, no scroll, no redraw asked for.
+#[test]
+fn a_list_just_opened_shows_its_bottom_shade_without_a_scroll_or_a_pointer() {
+    let (_data, app, mut window) = crowded();
+    click(&mut window, "dock-toggle");
+    app.advance_clock(crate::ui::motion::POPUP_IN * 3);
+    app.run_until_parked();
+    window.draw();
+    assert!(spot("dock-row:crowd02").is_some(), "the list is open");
+    assert!(spot("dock-list-fade-bottom").is_some(), "rows run on below, and nothing says so");
 }
 
 #[test]
