@@ -53,6 +53,56 @@ pub(super) fn register_image_file(access: &Access, params: &Value) -> Result<Str
     Ok("null".into())
 }
 
+/// The most of a picture `saveImage` keeps, decoded: what `registerImage` keeps.
+const SAVED_MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// How long a saved picture stays: each save removes the plugin's saved pictures older than this.
+const SAVED_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The extension of a png, jpeg, gif or webp by its first bytes.
+fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        _ => None,
+    }
+}
+
+/// `saveImage`: `data`, the base64 of a png, jpeg, gif or webp of up to 5 MB. Saves it as a file in a folder of the
+/// system's temporary folder that is the plugin's, and answers the file's full path, so a program that reads files (a
+/// subagent) can open a picture the plugin only holds in memory. The same picture is the same file, and a file stays a day.
+pub(super) fn save_image(access: &Access, params: &Value) -> Result<String, String> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    if !may_use_local_files(&access.plugin) {
+        return Err(format!("{} may not use local files", access.plugin.manifest.id));
+    }
+    let data = params.get("data").and_then(Value::as_str).filter(|data| !data.is_empty()).ok_or("saveImage needs the picture's base64")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "saveImage needs base64")?;
+    if bytes.len() > SAVED_MAX_BYTES {
+        return Err("an image is limited to 5 MB".into());
+    }
+    let extension = picture_extension(&bytes).ok_or("saveImage saves a png, jpeg, gif or webp")?;
+    let folder = std::env::temp_dir().join("wings-images").join(&access.plugin.manifest.id);
+    std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't make {}: {error}", folder.display()))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|error| error.to_string())?;
+    // Pictures of earlier chats go, so the folder stays small.
+    for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let aged = old.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > SAVED_KEPT);
+        if aged && old.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let digest = Sha256::digest(&bytes);
+    let name = format!("{}.{extension}", digest[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    let file = folder.join(name);
+    std::fs::write(&file, &bytes).map_err(|error| format!("Couldn't save {}: {error}", file.display()))?;
+    Ok(Value::String(file.to_string_lossy().into_owned()).to_string())
+}
+
 /// The most of a file the window shows itself. Past it a file of a kind the window shows gets a note and the two
 /// buttons, and one of any other kind goes to its default app unread.
 pub const MAX_SHOWN_BYTES: u64 = 1024 * 1024;
@@ -175,6 +225,28 @@ mod tests {
         for id in ["i2", "i3", "i4"] {
             assert!(matches!(show("probe", id, 64, None), Shown::Missing), "{id}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_is_saved_as_a_file_that_is_read_back_and_what_is_not_a_picture_is_refused() {
+        use base64::Engine;
+        let denied = Rig::new(json!({}), Vec::new());
+        assert!(denied.refuses("saveImage", json!({ "data": "iVBORw0KGgo=" })).ends_with("may not use local files"));
+        let rig = Rig::new(json!({ "permissions": { "localFiles": true } }), Vec::new());
+        let dir = folder("saved");
+        png(&dir.join("shot.png"));
+        let bytes = fs::read(dir.join("shot.png")).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let path = rig.allows("saveImage", json!({ "data": data }));
+        let path = std::path::PathBuf::from(path.as_str().unwrap());
+        assert!(path.is_absolute() && path.extension().unwrap() == "png");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        // The same picture is the same file.
+        assert_eq!(rig.allows("saveImage", json!({ "data": data })), json!(path));
+        assert!(rig.refuses("saveImage", json!({ "data": base64::engine::general_purpose::STANDARD.encode("just words") })).contains("png, jpeg"));
+        assert!(rig.refuses("saveImage", json!({ "data": "not base64!" })).contains("base64"));
+        let _ = fs::remove_file(path);
         let _ = fs::remove_dir_all(&dir);
     }
 

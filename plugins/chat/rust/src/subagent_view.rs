@@ -172,8 +172,8 @@ fn conversation(c: &Chat, tab: &Tab) -> Node {
         (false, _) => None,
     };
     // What you sent that the chat hasn't passed on yet, at the end, as yours with a line that says so.
-    let on_the_way = tab.sent.iter().enumerate().map(|(n, said)| {
-        let message = view::item_node(n, Row::Message { said, pictures: &[] }, c, false).unwrap_or_else(stack);
+    let on_the_way = tab.sent.iter().enumerate().map(|(n, sent)| {
+        let message = view::item_node(n, Row::Message { said: &sent.said, pictures: &sent.pictures }, c, false).unwrap_or_else(stack);
         let note = row().prop("justify", "end").child(muted("On its way").prop("size", "small"));
         stack().prop("gap", "xs").child(message).child(note).key(format!("sent-{n}"))
     });
@@ -250,11 +250,21 @@ mod tests {
     fn what_you_sent_shows_at_the_end_as_on_its_way() {
         crate::chat::with(|c| {
             crate::subagents::Heard::default().load(&crate::subagents::tests::woken(), &mut c.session, &mut Vec::new());
-            let tab = Tab { session: "s".into(), sent: vec!["Also check the tests.".into()], ..Tab::default() };
+            let tab = Tab { session: "s".into(), sent: vec![crate::subagents::Sent::new("Also check the tests.")], ..Tab::default() };
             let shown = wings_plugin::ui::tree_json(page(c, &tab)).to_string();
             c.session = crate::session::Session::default();
             let (said, note, reply) = (shown.find("Also check the tests."), shown.find("On its way"), shown.find("Starting with the helper."));
             assert!(matches!((reply, said, note), (Some(reply), Some(said), Some(note)) if reply < said && said < note), "after the conversation, with its note: {shown}");
+        });
+    }
+
+    #[test]
+    fn what_you_sent_with_a_picture_shows_the_picture_with_it() {
+        crate::chat::with(|c| {
+            let sent = crate::subagents::Sent { said: "Look at this.".into(), told: "Look at this.\n\nImage attached: /tmp/a.png".into(), pictures: vec!["p0123456789abcdef".into()] };
+            let tab = Tab { session: "s".into(), sent: vec![sent], ..Tab::default() };
+            let shown = wings_plugin::ui::tree_json(page(c, &tab)).to_string();
+            assert!(shown.contains("p0123456789abcdef") && shown.contains("Look at this.") && !shown.contains("/tmp/a.png"), "{shown}");
         });
     }
 

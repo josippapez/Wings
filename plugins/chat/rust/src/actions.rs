@@ -88,18 +88,12 @@ pub fn agent_message(session: &Session, task: &str, said: &str) -> Option<String
     Some(format!("Use the SendMessage tool to pass this message on, word for word, to the background agent \"{name}\" (to: \"{}\"): {said}", task.id))
 }
 
-pub use claude_code_parse::{ATTACHED, RELAYED, relayed_note};
+pub use claude_code_parse::{RELAYED, relayed_note};
 
-/// The message that has Claude pass `said` on to the subagent `name` (`to`, its id) from its tab (`subagents.rs`).
-/// With `images` pictures attached, it asks Claude to put each one's path at the end of the message too: SendMessage
-/// carries only text, and the subagent reads a picture from its file.
-pub fn relayed_message(name: &str, to: &str, said: &str, images: usize) -> String {
-    let mut text = format!("{RELAYED}\"{name}\" (to: \"{to}\"): {said}");
-    if images > 0 {
-        let (count, paths) = if images == 1 { ("1 image".to_owned(), "the image's source path") } else { (format!("{images} images"), "each image's source path") };
-        text.push_str(&format!("{ATTACHED}{count} to this message. When you pass it on, put {paths} at the end of the message, so the subagent can read the file."));
-    }
-    text
+/// The message that has Claude pass `said` on to the subagent `name` (`to`, its id) from its tab (`subagents.rs`). `said`
+/// holds the files of the pictures too, as SendMessage carries only text.
+pub fn relayed_message(name: &str, to: &str, said: &str) -> String {
+    format!("{RELAYED}\"{name}\" (to: \"{to}\"): {said}")
 }
 
 #[cfg(test)]

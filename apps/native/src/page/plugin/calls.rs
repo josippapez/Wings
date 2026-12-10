@@ -613,6 +613,7 @@ impl Shared {
             // Right after your click or key, which the frame has checked, as a link in a page is clicked.
             "openFile" => self.off_thread(reply, move |_| open_file(&access, &params)),
             "registerImageFile" => self.off_thread(reply, move |_| local_files::register_image_file(&access, &params)),
+            "saveImage" => self.off_thread(reply, move |_| local_files::save_image(&access, &params)),
             "openLocalFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, false)),
             "revealFile" => self.off_thread(reply, move |_| local_files::open(&access, &params, true)),
             // Right after your click or key, like opening a file: it changes one.

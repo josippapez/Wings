@@ -1068,6 +1068,14 @@ pub fn register_image_file(id: &str, path: &str) -> Pending<Result<Value, String
     call("registerImageFile", json!({ "id": id, "path": path }))
 }
 
+/// `wings.saveImage` (Wings 0.2.205): saves a picture, `data` as the base64 of a png, jpeg, gif or webp of up to 5 MB, as a
+/// file in a folder of the system's temporary folder that is the plugin's, and answers the file's full path, so a program
+/// that reads files (a subagent) can open a picture the plugin holds only in memory. The same picture is the same file, and
+/// a file is removed a day later. Needs the `localFiles` permission. An error on an older Wings. The call goes out now.
+pub fn save_image(data: &str) -> Pending<Result<Value, String>> {
+    call("saveImage", json!({ "data": data }))
+}
+
 /// `wings.openLocalFile` (Wings 0.2.161): opens the file at `path`, anywhere on this computer, in its default app. Needs
 /// the `localFiles` permission, and Wings opens it only right after your click or key in the page, once per click. A
 /// program or script (an app, a `.command`, a file with the execute bit) is refused: use `reveal_file`. The call goes out now.

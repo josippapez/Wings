@@ -11,7 +11,7 @@ use wings_plugin::{host, pages, task};
 use crate::{
     chat, prefs,
     session::Session,
-    subagents::{self, Heard},
+    subagents::{self, Heard, Sent},
 };
 
 /// How many of the transcript's newest entries the tab reads as it opens, and how much of each string of them: as many as
@@ -35,7 +35,7 @@ pub struct Tab {
     pub refused: Option<String>,
     /// What you sent from here that hasn't reached the subagent yet, shown at the end as on its way: it leaves once the chat
     /// passes it on, or the transcript shows it (`Heard`).
-    pub sent: Vec<String>,
+    pub sent: Vec<Sent>,
     /// This is the sidebar, which shows one subagent at a time and none (an empty `session`) until the chat says which.
     pub sidebar: bool,
     /// The names the plugin's pages have, to tell whether the chat is open when the subagent changes.
@@ -220,32 +220,50 @@ pub fn send() {
         return;
     }
     let images = chat::with(|c| c.images.clone());
-    // A page's message to another is limited, and a picture is large: say so, and keep the message in the box.
-    if images.iter().map(|(_, data)| data.len()).sum::<usize>() > subagents::IMAGES_MOST {
-        change(|tab| tab.refused = Some(format!("The pictures are too big to pass on to a subagent: up to {} KB together.", subagents::IMAGES_MOST / 1000)));
-        return;
-    }
-    let sent = pages::tell(&subagents::chat_page(&session), &subagents::send_message_with_images(&agent, &title, &said, &images), true);
     chat::with(|c| {
         c.draft.clear();
         c.images.clear();
     });
     change(|tab| tab.refused = None);
+    // The subagent opens a picture from a file, so each one is saved first (`host::save_image`) and its path goes along. That
+    // takes a moment, well within the few seconds Wings lets a click's write wait. With none, it goes at once.
+    let saved: Vec<_> = images.iter().map(|(_, data)| host::save_image(data)).collect();
+    let pictures: Vec<String> = images.iter().map(|(_, data)| crate::images::keep(data)).collect();
+    crate::images::flush();
+    let words = said.clone();
+    let tell = move |paths: &[String]| pages::tell(&subagents::chat_page(&session), &subagents::send_message_with_pictures(&agent, &title, &words, paths), true);
+    let now = saved.is_empty().then(|| tell(&[]));
     task::spawn(async move {
-        match sent.await {
-            Ok(_) => change(|tab| tab.sent.push(said)),
-            Err(error) => {
-                // Back in the box, to send again.
-                chat::with(|c| {
-                    if c.draft.is_empty() && c.images.is_empty() {
-                        c.draft = said;
-                        c.images = images;
+        let (paths, told) = match now {
+            Some(told) => (Vec::new(), told),
+            None => {
+                let mut paths = Vec::new();
+                for saving in saved {
+                    match saving.await {
+                        Ok(path) => paths.extend(path.as_str().map(str::to_owned)),
+                        Err(error) => return put_back(said, images, format!("Couldn't save the pictures to pass them on: {error}")),
                     }
-                });
-                change(|tab| tab.refused = Some(error));
+                }
+                let told = tell(&paths);
+                (paths, told)
             }
+        };
+        match told.await {
+            Ok(_) => change(|tab| tab.sent.push(Sent { told: subagents::with_pictures(&said, &paths), said, pictures })),
+            Err(error) => put_back(said, images, error),
         }
     });
+}
+
+/// Back in the box, to send again, when what you typed couldn't be passed on.
+fn put_back(said: String, images: Vec<(String, String)>, error: String) {
+    chat::with(|c| {
+        if c.draft.is_empty() && c.images.is_empty() {
+            c.draft = said;
+            c.images = images;
+        }
+    });
+    change(|tab| tab.refused = Some(error));
 }
 
 /// Adds a picture pasted into the message box.
@@ -389,8 +407,13 @@ mod tests {
     }
 
     #[test]
-    fn pictures_in_the_box_go_with_the_message_and_leave_the_box() {
-        let calls = record();
+    fn pictures_in_the_box_are_saved_as_files_whose_paths_go_with_the_message() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(if method == "saveImage" { json!("/tmp/wings-images/chat/0a0b.png") } else { Value::Null })
+        });
         start_sidebar();
         told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
         change(|tab| {
@@ -400,18 +423,38 @@ mod tests {
         paste_image("image/png", "AAAA");
         chat::with(|c| c.draft = "see this".into());
         send();
-        let images = [("image/png".to_owned(), "AAAA".to_owned())];
-        assert_eq!(tells(&calls), [json!({ "name": "chat:s1", "message": subagents::send_message_with_images("a1b2c3d4e5f60718a", "count lines", "see this", &images), "write": true })]);
+        wings_plugin::task::block_on(async {});
+        let paths = ["/tmp/wings-images/chat/0a0b.png".to_owned()];
+        assert_eq!(calls.borrow().iter().filter(|(method, _)| method == "saveImage").map(|(_, params)| params.clone()).collect::<Vec<_>>(), [json!({ "data": "AAAA" })]);
+        assert_eq!(tells(&calls), [json!({ "name": "chat:s1", "message": subagents::send_message_with_pictures("a1b2c3d4e5f60718a", "count lines", "see this", &paths), "write": true })]);
         assert_eq!(chat::with(|c| c.images.len()), 0);
-        // Too many pictures for a page's message: kept in the box, with a notice, and nothing is told.
-        chat::with(|c| {
-            c.draft = "again".into();
-            c.images = vec![("image/png".into(), "A".repeat(subagents::IMAGES_MOST + 1))];
+        // It waits on its way with its picture until the chat passes it on.
+        let (said, pictures) = with(|tab| (tab.sent[0].said.clone(), tab.sent[0].pictures.len())).unwrap();
+        assert_eq!((said.as_str(), pictures), ("see this", 1));
+        assert_eq!(with(|tab| tab.sent[0].told.clone()).unwrap(), subagents::with_pictures("see this", &paths));
+    }
+
+    #[test]
+    fn a_picture_that_cant_be_saved_stays_in_the_box_and_nothing_is_passed_on() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if method == "saveImage" { Err("unknown method".to_owned()) } else { Ok(Value::Null) }
         });
+        start_sidebar();
+        told(&subagents::show_message("s1", "a1b2c3d4e5f60718a", "count lines"));
+        change(|tab| {
+            tab.chat_open = Some(true);
+            tab.state = json!({ "kind": "state", "ready": true });
+        });
+        paste_image("image/png", "AAAA");
+        chat::with(|c| c.draft = "see this".into());
         send();
-        assert_eq!(tells(&calls).len(), 1);
-        assert_eq!(chat::with(|c| (c.draft.clone(), c.images.len())), ("again".to_owned(), 1));
-        assert!(with(|tab| tab.refused.clone()).flatten().unwrap().contains("too big"));
+        wings_plugin::task::block_on(async {});
+        assert!(tells(&calls).is_empty());
+        assert_eq!(chat::with(|c| (c.draft.clone(), c.images.len())), ("see this".to_owned(), 1));
+        assert!(with(|tab| tab.refused.clone()).flatten().unwrap().contains("Couldn't save the pictures"));
         chat::with(|c| c.images.clear());
     }
 }

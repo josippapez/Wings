@@ -174,15 +174,18 @@ pub fn untagged(text: &str) -> String {
 /// How a message from a subagent's tab starts, which the chat knows it by.
 pub const RELAYED: &str = "Use the SendMessage tool to pass on this message from the user, word for word, to the subagent ";
 
-/// Where the words about the pictures begin in a message the chat relays, after what the user said.
-pub const ATTACHED: &str = "\n\nThe user attached ";
+/// Where the words about the pictures begin in a message the chat relays, after what the user said: one picture's file, or
+/// a list of several. Older chats have the longer note that asked Claude for the pictures' paths.
+pub const ATTACHED_ONE: &str = "\n\nImage attached: ";
+pub const ATTACHED_MANY: &str = "\n\nImages attached:\n";
+const ATTACHED_OLD: &str = "\n\nThe user attached ";
 
 /// What the chat shows for a message of `relayed_message`'s (`actions.rs`), in place of the words that ask Claude to pass it on.
 pub fn relayed_note(text: &str) -> Option<String> {
     let rest = text.strip_prefix(RELAYED)?.strip_prefix('"')?;
     let (name, rest) = rest.split_once("\" (to: \"")?;
     let (_, said) = rest.split_once("\"): ")?;
-    let said = said.split_once(ATTACHED).map_or(said, |(said, _)| said);
+    let said = [ATTACHED_ONE, ATTACHED_MANY, ATTACHED_OLD].iter().filter_map(|mark| said.find(mark)).min().map_or(said, |at| &said[..at]);
     Some(format!("You messaged {name}: {said}"))
 }
 

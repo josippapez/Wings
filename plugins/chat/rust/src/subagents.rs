@@ -19,6 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use claude_code_parse::{ATTACHED_MANY, ATTACHED_ONE};
 use serde_json::{Map, Value, json};
 
 use crate::session::{Item, Outgoing, Provider, Session, Tool, WriteId, encode_all};
@@ -228,32 +229,48 @@ pub fn send_message(agent: &str, title: &str, text: &str) -> Value {
 /// The most of a message passed on to a subagent.
 const SAID_MOST: usize = 16_000;
 
-/// The most base64 text the pictures sent with a message may hold together. A page's message to another page is up to
-/// 1,000,000 characters of JSON (`MAX_PAGE_MESSAGE_CHARS` in the app), which the text and names take a little of.
-pub const IMAGES_MOST: usize = 900_000;
-
-/// `send_message` with the pictures that go along, as (media type, base64). Without any it is `send_message`'s.
-pub fn send_message_with_images(agent: &str, title: &str, text: &str, images: &[(String, String)]) -> Value {
+/// `send_message` with the files of the pictures that go along, by their full paths. Without any it is `send_message`'s.
+pub fn send_message_with_pictures(agent: &str, title: &str, text: &str, paths: &[String]) -> Value {
     let mut message = send_message(agent, title, text);
-    if !images.is_empty() {
-        message["images"] = images.iter().map(|(media_type, data)| json!({ "mediaType": media_type, "data": data })).collect();
+    if !paths.is_empty() {
+        message["paths"] = paths.iter().map(|path| json!(path)).collect();
     }
     message
 }
 
-/// The pictures of a `send` message, as (media type, base64). None when one isn't a picture or they are over `IMAGES_MOST`.
-fn images_of(message: &Value) -> Option<Vec<(String, String)>> {
-    let Some(images) = message["images"].as_array() else {
+/// What `said` becomes with the pictures' files: the chat's Claude passes the message on as text, and the subagent opens
+/// a picture from its file, as its Read tool does.
+pub fn with_pictures(said: &str, paths: &[String]) -> String {
+    match paths {
+        [] => said.to_owned(),
+        [path] => format!("{said}{ATTACHED_ONE}{path}\nRead it with the Read tool."),
+        paths => format!("{said}{ATTACHED_MANY}{}\nRead them with the Read tool.", paths.iter().map(|path| format!("- {path}")).collect::<Vec<_>>().join("\n")),
+    }
+}
+
+/// The files of the pictures of a `send` message. None when one isn't a full path on one line.
+fn paths_of(message: &Value) -> Option<Vec<String>> {
+    let Some(paths) = message["paths"].as_array() else {
         return Some(Vec::new());
     };
-    let images: Option<Vec<(String, String)>> = images
-        .iter()
-        .map(|image| {
-            let (media_type, data) = (image["mediaType"].as_str()?, image["data"].as_str()?);
-            (media_type.starts_with("image/") && !data.is_empty()).then(|| (media_type.to_owned(), data.to_owned()))
-        })
-        .collect();
-    images.filter(|images| images.iter().map(|(_, data)| data.len()).sum::<usize>() <= IMAGES_MOST)
+    paths.iter().map(|path| path.as_str().filter(|path| path.starts_with('/') && !path.contains(['\n', '\r'])).map(str::to_owned)).collect()
+}
+
+/// A message you sent from a tab that the subagent hasn't got yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    /// What you typed.
+    pub said: String,
+    /// What the chat's Claude is to pass on: `said` and the pictures' files (`with_pictures`).
+    pub told: String,
+    /// The ids of the pictures (`images::keep`), shown with it.
+    pub pictures: Vec<String>,
+}
+
+impl Sent {
+    pub fn new(said: &str) -> Self {
+        Sent { said: said.to_owned(), told: said.to_owned(), pictures: Vec::new() }
+    }
 }
 
 /// The chat's side of a `send` message from a tab: the line that has its Claude pass the text on to the agent with
@@ -266,9 +283,9 @@ pub fn relay_write(session: &mut Session, message: &Value, write: bool, stamp: u
     let agent = message["agent"].as_str().filter(|agent| is_agent_id(agent))?;
     let said = message["text"].as_str().map(str::trim).filter(|said| !said.is_empty() && said.len() <= SAID_MOST)?;
     let name = message["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("a subagent");
-    let images = images_of(message)?;
-    let text = crate::actions::relayed_message(name, agent, said, images.len());
-    Some(encode_all(session.provider().say(Outgoing { text, images, relayed: false }, WriteId { stamp, n })))
+    let paths = paths_of(message)?;
+    let text = crate::actions::relayed_message(name, agent, &with_pictures(said, &paths));
+    Some(encode_all(session.provider().say(Outgoing { text, images: Vec::new(), relayed: false }, WriteId { stamp, n })))
 }
 
 /// What SendMessage told the subagent, from a transcript entry of it. Claude Code 2.1.329 writes one that wakes a finished
@@ -324,7 +341,7 @@ pub struct Heard {
 
 impl Heard {
     /// The transcript's entries, oldest first, then the lines that waited for them.
-    pub fn load(&mut self, entries: &[Value], session: &mut Session, sent: &mut Vec<String>) {
+    pub fn load(&mut self, entries: &[Value], session: &mut Session, sent: &mut Vec<Sent>) {
         for entry in entries {
             self.hear(entry, session, sent);
         }
@@ -335,7 +352,7 @@ impl Heard {
     }
 
     /// A line the chat passed on.
-    pub fn line(&mut self, line: Value, session: &mut Session, sent: &mut Vec<String>) {
+    pub fn line(&mut self, line: Value, session: &mut Session, sent: &mut Vec<Sent>) {
         if self.loaded {
             self.hear(&line, session, sent);
         } else {
@@ -343,7 +360,7 @@ impl Heard {
         }
     }
 
-    fn hear(&mut self, entry: &Value, session: &mut Session, sent: &mut Vec<String>) {
+    fn hear(&mut self, entry: &Value, session: &mut Session, sent: &mut Vec<Sent>) {
         if let Some(uuid) = entry["uuid"].as_str()
             && !self.uuids.insert(uuid.to_owned())
         {
@@ -352,15 +369,22 @@ impl Heard {
         let Some(said) = passed_on(entry) else {
             return session.take_in(entry);
         };
-        // Word for word, or with the pictures' paths after it.
-        let after_yours = |yours: &String| said.strip_prefix(yours.as_str()).is_some_and(|rest| rest.starts_with(char::is_whitespace));
-        if let Some(at) = sent.iter().position(|yours| yours == said).or_else(|| sent.iter().position(after_yours)) {
-            sent.remove(at);
-        }
+        // Word for word, or with something after it.
+        let after_yours = |yours: &Sent| said.strip_prefix(yours.told.as_str()).is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        let yours = sent.iter().position(|yours| yours.told == said).or_else(|| sent.iter().position(after_yours)).map(|at| sent.remove(at));
         let mut shown = Map::new();
         shown.insert("type".into(), "user".into());
         shown.insert("uuid".into(), entry["uuid"].clone());
-        shown.insert("message".into(), json!({ "role": "user", "content": said }));
+        // Yours shows as you wrote it, with its pictures, not with the files' paths the subagent was told.
+        let content = match yours {
+            Some(yours) if !yours.pictures.is_empty() => {
+                let pictures = yours.pictures.iter().map(|id| json!({ "type": "image", "source": { "type": "registered", "id": id } }));
+                json!(pictures.chain([json!({ "type": "text", "text": yours.said })]).collect::<Vec<_>>())
+            }
+            Some(yours) => json!(yours.said),
+            None => json!(said),
+        };
+        shown.insert("message".into(), json!({ "role": "user", "content": content }));
         session.take_in(&Value::Object(shown));
     }
 }
@@ -514,11 +538,11 @@ pub(crate) mod tests {
         let mut entries = transcript();
         entries.extend([delivered, answer]);
         let (mut session, mut heard) = (Session::default(), Heard::default());
-        let mut sent = vec!["Write to the issue immediately".to_owned(), "and keep the log short".to_owned()];
+        let mut sent = vec![Sent::new("Write to the issue immediately"), Sent::new("and keep the log short")];
         heard.load(&entries, &mut session, &mut sent);
         let end: Vec<&Item> = session.items.iter().rev().take(2).rev().collect();
         assert_eq!(end, [&Item::User("Write to the issue immediately".into()), &Item::Text("logged it".into())]);
-        assert_eq!(sent, ["and keep the log short"], "the delivered one is off the list");
+        assert_eq!(sent, [Sent::new("and keep the log short")], "the delivered one is off the list");
     }
 
     /// What the chat's Claude printed as it passed a message on to a woken subagent, as `claude -p --output-format
@@ -551,7 +575,7 @@ pub(crate) mod tests {
         // The subagent handed its report back and finished; then you send from its tab.
         heard.load(&woken()[..3], &mut session, &mut sent);
         let before = session.items.len();
-        sent.push("Also check the tests.".to_owned());
+        sent.push(Sent::new("Also check the tests."));
         // The chat's Claude passes it on with SendMessage, which the chat tells the tab.
         let (_, told) = sent_with(&lead_sends("ac2b16a32fc5e240c", "Also check the tests.")).remove(0);
         heard.line(told["line"].clone(), &mut session, &mut sent);
@@ -646,44 +670,54 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pictures_sent_from_the_tab_go_to_claude_code_with_the_words_that_have_their_paths_passed_on() {
+    fn pictures_sent_from_the_tab_reach_the_subagent_as_files_whose_paths_the_chats_claude_passes_on() {
         let mut session = Session::default();
-        let images = [("image/png".to_owned(), "AAAA".to_owned()), ("image/jpeg".to_owned(), "BBBB".to_owned())];
-        let message = send_message_with_images("a1b2c3d4e5f60718a", "count lines", " look at these ", &images);
+        let paths = ["/tmp/wings-images/chat/a1.png".to_owned(), "/tmp/wings-images/chat/b2.jpg".to_owned()];
+        let message = send_message_with_pictures("a1b2c3d4e5f60718a", "count lines", " look at these ", &paths);
         let line = relay_write(&mut session, &message, true, 1_800_000_000_000, 1).expect("one line for Claude Code");
         let sent: Value = serde_json::from_str(line.lines().next().unwrap()).unwrap();
-        let content = sent["message"]["content"].as_array().expect("text and pictures");
-        let words = content.iter().find_map(|block| block["text"].as_str()).unwrap();
-        assert!(words.starts_with("Use the SendMessage tool to pass on this message from the user, word for word, to the subagent \"count lines\" (to: \"a1b2c3d4e5f60718a\"): look at these\n\n"), "{words}");
-        assert!(words.contains("2 images") && words.contains("source path"), "{words}");
-        let pictures: Vec<&Value> = content.iter().filter(|block| block["type"] == "image").collect();
-        assert_eq!(pictures.len(), 2, "{content:?}");
-        assert_eq!(pictures[0]["source"]["data"], "AAAA");
-        // The chat notes only what you said.
+        let words = sent["message"]["content"].as_str().expect("words only: SendMessage carries text");
+        assert_eq!(
+            words,
+            "Use the SendMessage tool to pass on this message from the user, word for word, to the subagent \"count lines\" (to: \"a1b2c3d4e5f60718a\"): look at these\n\nImages attached:\n- /tmp/wings-images/chat/a1.png\n- /tmp/wings-images/chat/b2.jpg\nRead them with the Read tool."
+        );
+        // The chat notes only what you said, now and read back.
         assert_eq!(session.items.last(), Some(&Item::Notice("You messaged count lines: look at these".into())));
-        // Queued while Claude works, with its pictures.
-        session.working = true;
-        relay_write(&mut session, &message, true, 1_800_000_000_000, 2).unwrap();
-        assert_eq!(session.queued[0].images.len(), 2);
-        // Over the page message limit, or not pictures: nothing is written.
-        let big = [("image/png".to_owned(), "A".repeat(IMAGES_MOST + 1))];
-        assert_eq!(relay_write(&mut session, &send_message_with_images("a1b2c3d4e5f60718a", "x", "hi", &big), true, 0, 3), None);
-        let not = [("text/plain".to_owned(), "AAAA".to_owned())];
-        assert_eq!(relay_write(&mut session, &send_message_with_images("a1b2c3d4e5f60718a", "x", "hi", &not), true, 0, 4), None);
+        let one = send_message_with_pictures("a1b2c3d4e5f60718a", "count lines", "this", &paths[..1]);
+        assert!(with_pictures("this", &paths[..1]).ends_with("Image attached: /tmp/wings-images/chat/a1.png\nRead it with the Read tool."));
+        let line = relay_write(&mut session, &one, true, 1_800_000_000_000, 2).unwrap();
+        assert!(line.contains("Image attached: /tmp/wings-images/chat/a1.png"));
+        assert_eq!(crate::actions::relayed_note(&crate::actions::relayed_message("count lines", "a1b2c3d4e5f60718a", &with_pictures("this", &paths[..1]))).as_deref(), Some("You messaged count lines: this"));
+        // Something that isn't a full path on one line is not written into the message.
+        for bad in ["relative.png", "/a\n/b"] {
+            assert_eq!(relay_write(&mut session, &send_message_with_pictures("a1b2c3d4e5f60718a", "x", "hi", &[bad.to_owned()]), true, 0, 3), None);
+        }
         // No pictures, the message is the same as before.
-        assert_eq!(send_message_with_images("a", "x", "hi", &[]), send_message("a", "x", "hi"));
+        assert_eq!(send_message_with_pictures("a", "x", "hi", &[]), send_message("a", "x", "hi"));
+    }
+
+    #[test]
+    fn a_message_with_pictures_shows_as_you_wrote_it_with_them_when_the_chat_passes_it_on() {
+        let mut heard = Heard { loaded: true, ..Heard::default() };
+        let mut session = Session::default();
+        let told = with_pictures("look", &["/tmp/p/a.png".to_owned()]);
+        let mut sent = vec![Sent { said: "look".into(), told: told.clone(), pictures: vec!["p0123456789abcdef".into()] }];
+        let passed = json!({ "type": "attachment", "uuid": "u1", "attachment": { "type": "queued_command", "prompt": told, "origin": { "kind": "coordinator" } } });
+        heard.line(passed, &mut session, &mut sent);
+        assert!(sent.is_empty());
+        assert_eq!(session.items, [Item::UserImages("look".into(), vec!["p0123456789abcdef".into()])]);
     }
 
     #[test]
     fn a_message_passed_on_with_picture_paths_after_it_is_the_one_you_sent() {
         let mut heard = Heard { loaded: true, ..Heard::default() };
         let mut session = Session::default();
-        let mut sent = vec!["Also check the tests.".to_owned(), "Also".to_owned()];
+        let mut sent = vec![Sent::new("Also check the tests."), Sent::new("Also")];
         let passed = |text: &str, uuid: &str| json!({ "type": "attachment", "uuid": uuid, "attachment": { "type": "queued_command", "prompt": text, "origin": { "kind": "coordinator" } } });
         heard.line(passed("Also check the tests.\n\n/private/tmp/claude-501/p/s/images/2.png", "u1"), &mut session, &mut sent);
-        assert_eq!(sent, ["Also"], "the longer one went, not a message that only begins with the same word");
+        assert_eq!(sent, [Sent::new("Also")], "the longer one went, not a message that only begins with the same word");
         heard.line(passed("Alsogood", "u2"), &mut session, &mut sent);
-        assert_eq!(sent, ["Also"], "the same letters are not the same words");
+        assert_eq!(sent, [Sent::new("Also")], "the same letters are not the same words");
         heard.line(passed("Also", "u3"), &mut session, &mut sent);
         assert!(sent.is_empty());
     }
