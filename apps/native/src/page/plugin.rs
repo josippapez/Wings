@@ -1201,6 +1201,11 @@ impl PluginHost {
         self.shared.pids(state.frame(), &process::Place::Page(state.clone()))
     }
 
+    /// The process ids of the Claude Code chat programs the plugin runs, with the session each goes on with.
+    pub fn chat_sessions(&self) -> Vec<(u32, String)> {
+        self.shared.chat_sessions()
+    }
+
     /// The programs of the plugin's tabs and main, for its next run to take over (`take_handover`), as an update or a
     /// restart of the plugin hands them on. They no longer reach the frames that started them.
     pub fn hand_over(&self) -> Handover {

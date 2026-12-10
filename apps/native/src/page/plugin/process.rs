@@ -927,6 +927,20 @@ impl Shared {
         pids
     }
 
+    /// The process ids of the plugin's Claude Code chat programs, each with the Claude Code session it goes on with. The
+    /// plugin that starts Claude for a chat (Claude Code) isn't the one whose tab shows it, so a call from the program
+    /// comes from the tab that runs this session.
+    pub(super) fn chat_sessions(&self) -> Vec<(u32, String)> {
+        let running: Vec<Arc<Running>> = self.processes.lock().unwrap().values().cloned().collect();
+        let left: Vec<Arc<Running>> = self.orphans.lock().unwrap().iter().map(|orphan| orphan.running.clone()).collect();
+        running
+            .iter()
+            .chain(&left)
+            .filter(|running| is_chat_claude(&running.program, &running.args))
+            .filter_map(|running| Some((running.process.pid()?, running.session.lock().unwrap().clone()?)))
+            .collect()
+    }
+
     fn room(&self, processes: &HashMap<String, Arc<Running>>, token: &str) -> Result<(), String> {
         if processes.contains_key(token) {
             return Err(format!("A program is already running as {}", shown(token)));

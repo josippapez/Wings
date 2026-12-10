@@ -967,13 +967,17 @@ impl Workspace {
     /// The plugin tabs whose agent has its terminals in their page, as Wings' MCP tools see a pane (`page_caller`), each in
     /// its project and with the programs its page runs: a call from its agent comes from one of them.
     pub(super) fn page_callers(&self) -> Vec<(PaneRow, Vec<u32>)> {
+        // A chat's Claude is started by the Claude Code plugin, not by the plugin whose tab shows it: its tab is the one
+        // that says it runs the program's session.
+        let chats: Vec<(u32, String)> = self.plugins.iter().flat_map(|installed| installed.host.chat_sessions()).collect();
         self.all_plugin_tabs()
             .filter_map(|(project, tab)| {
                 let installed = self.plugins.iter().find(|installed| installed.id == tab.plugin)?;
                 if !installed.plugin.manifest.contributes.ui.iter().any(|ui| ui == "terminals" || ui == "tabs") {
                     return None;
                 }
-                let pids = installed.host.pids(&tab.state);
+                let mut pids = installed.host.pids(&tab.state);
+                pids.extend(chat_pids(&chats, tab.state.agent().and_then(|agent| agent.session_id).as_deref()));
                 let row = PaneRow {
                     id: page_caller(tab.id),
                     space_id: project.to_string_lossy().into_owned(),
@@ -1223,5 +1227,24 @@ impl Workspace {
             eprintln!("Couldn't open the sample terminal: {error}");
         }
         self.prefs.agents_run_commands = allowed;
+    }
+}
+
+/// The programs among `chats` (process id, session) that go on with `session`, the one a tab's page says it runs.
+fn chat_pids(chats: &[(u32, String)], session: Option<&str>) -> Vec<u32> {
+    let Some(session) = session else { return Vec::new() };
+    chats.iter().filter(|(_, at)| at == session).map(|(pid, _)| *pid).collect()
+}
+
+#[cfg(test)]
+mod chat_pids_tests {
+    use super::chat_pids;
+
+    #[test]
+    fn a_tab_gets_the_claude_programs_other_plugins_run_for_its_session() {
+        let chats = [(10, "s-1".to_owned()), (11, "s-2".to_owned())];
+        assert_eq!(chat_pids(&chats, Some("s-2")), [11]);
+        assert!(chat_pids(&chats, Some("s-3")).is_empty());
+        assert!(chat_pids(&chats, None).is_empty());
     }
 }
