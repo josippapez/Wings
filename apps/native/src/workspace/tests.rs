@@ -1760,6 +1760,7 @@ fn a_new_notification_plays_the_chosen_sound_as_settings_say_and_once_per_burst(
             body: String::new(),
             project: None,
             buttons: Vec::new(),
+            tab: None,
         });
         assert_eq!(played(), []);
         assert_eq!(w.inbox.events.len(), 4);

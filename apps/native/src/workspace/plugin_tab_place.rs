@@ -24,6 +24,18 @@ impl Workspace {
         }
     }
 
+    /// Shows the tab of the page `frame` of `plugin`, in its project, as a click on it in the sidebar does. A tab that closed
+    /// since leaves the window as it is.
+    pub(super) fn show_page_frame(&mut self, plugin: &str, frame: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let found = self.all_plugin_tabs().find(|(_, tab)| tab.plugin == plugin && tab.state.frame() == Some(frame)).map(|(path, tab)| (path.to_path_buf(), tab.id));
+        let Some((project, id)) = found else { return };
+        self.switch_project(project.clone(), window, cx);
+        self.reveal_project(&project);
+        self.leave_loose(cx);
+        self.show(Active::Plugin(id), window, cx);
+        cx.notify_workspace();
+    }
+
     /// Shows the tab that holds `state`, in its project, as a click on it would.
     pub(super) fn show_tab_of(&mut self, state: &FrameState, window: &mut Window, cx: &mut Context<Self>) {
         let found = self.all_plugin_tabs().find(|(_, tab)| tab.state.same(state)).map(|(path, tab)| (path.to_path_buf(), tab.id));
@@ -122,6 +134,42 @@ mod tests {
             assert_eq!(w.shown.terminals.len(), terminals + 1);
             assert_eq!(w.shown.active, Active::Terminal(w.shown.terminals.last().unwrap().id));
         });
+    }
+
+    /// A page that notifies from its tab as it starts, in its first tab only.
+    fn notifying() -> String {
+        fake::script("page", || {
+            |cx: &mut Cx<'_>, hear: Hear<'_>| {
+                let args: Value = cx.link().view_args().and_then(|args| serde_json::from_str(&args).ok()).unwrap_or_default();
+                if matches!(hear, Hear::Start) && args["n"] == 1 {
+                    cx.call("notify", json!({ "title": "Blocked", "body": "git push", "tab": true }));
+                }
+            }
+        })
+    }
+
+    /// A click on a notification a chat raised did nothing: it named no pane or tab to go to, so the window stayed where it was.
+    #[test]
+    fn a_click_on_the_notification_of_a_pages_tab_shows_that_tab() {
+        let data = Data::temp();
+        let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
+        data.install_script("chatty", json!({ "permissions": { "notify": true }, "contributes": { "views": views } }), &fake::idle("main"), &[("chat", &notifying())], "chatty-scope");
+        let system = Arc::new(super::super::plugin_tests::FakeSystem::default());
+        let (app, mut window) = open_plugins(&data, &system, |_| {});
+        window.update(|w, window, cx| {
+            assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 1 })), window, cx));
+            assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": 2 })), window, cx));
+        });
+        until(&app, &mut window, "the page never notified", |_| !system.targets.lock().unwrap().is_empty());
+        let target = system.targets.lock().unwrap()[0].clone().expect("the notification names its tab");
+        let (first, second) = window.read(|w, _| (w.shown.plugin_tabs[0].id, w.shown.plugin_tabs[1].id));
+        assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(second));
+        window.update(|w, window, cx| {
+            let notification = gpui::SystemNotification { tag: "blocked".into(), title: "Chatty: Blocked".into(), body: "git push".into(), actions: Vec::new() };
+            w.apply_plugin_event(super::super::plugin_env::UiEvent::SystemNotification { notification, pane: Some(target) }, window, cx);
+            w.notification_clicked("blocked", window, cx);
+        });
+        assert_eq!(window.read(|w, _| w.shown.active), Active::Plugin(first));
     }
 
     /// Two projects, the first on screen, with a plugin whose main asks `call` of Wings once it hears of the second: the

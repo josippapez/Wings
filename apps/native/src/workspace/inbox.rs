@@ -649,6 +649,7 @@ impl Workspace {
                 label: "Open run".into(),
                 url: "https://ci.example/run/1".into(),
             }],
+            tab: None,
         };
         let inbox = &mut self.inbox;
         inbox.add(

@@ -1323,7 +1323,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
             });
             if !host::focused() {
                 for (title, body) in alerts {
-                    drop(host::notify(&title, &body));
+                    drop(host::notify_tab(&title, &body));
                 }
             }
         });
@@ -1331,7 +1331,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
     // Only for what you'd miss: someone looking at this tab sees it happen.
     if !host::focused() {
         for (title, body) in alerts {
-            drop(host::notify(&title, &body));
+            drop(host::notify_tab(&title, &body));
         }
     }
     if named.is_some() {

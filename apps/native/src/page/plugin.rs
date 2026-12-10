@@ -620,6 +620,19 @@ impl Link for FrameLink {
             let tab = self.state.as_ref().filter(|state| state.is_tab()).map(|_| self.id);
             return self.shared.tab_call(method, params, tab, reply);
         }
+        // A click on the notification comes back to this page's tab: only the frame knows which tab that is, so a page's own
+        // `tabFrame` is dropped and the frame's put in its place.
+        if method == "notify" {
+            let tab = self.state.as_ref().filter(|state| state.is_tab()).map(|_| self.id);
+            match (params.get("tab") == Some(&serde_json::Value::Bool(true)), tab) {
+                (true, Some(frame)) => params["tabFrame"] = frame.into(),
+                _ => {
+                    if let Some(params) = params.as_object_mut() {
+                        params.remove("tabFrame");
+                    }
+                }
+            }
+        }
         if method == "project"
             && let Some(project) = self.state.as_ref().and_then(|state| state.project())
         {

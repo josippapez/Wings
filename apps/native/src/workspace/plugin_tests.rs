@@ -33,6 +33,8 @@ pub(super) struct FakeSystem {
     /// The files opened in their default app (false) or shown in the file manager (true).
     pub(super) local: Mutex<Vec<(std::path::PathBuf, bool)>>,
     notified: Mutex<Vec<(String, String)>>,
+    /// The pane or tab each notification said a click on it goes to.
+    pub(super) targets: Mutex<Vec<Option<String>>>,
     /// The system can't show notifications.
     no_notifications: bool,
     /// The named Claude Code accounts made ready for a terminal, never in the user's home.
@@ -52,10 +54,11 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn notify(&self, title: &str, body: &str, _pane: Option<String>) -> Result<(), String> {
+    fn notify(&self, title: &str, body: &str, pane: Option<String>) -> Result<(), String> {
         if self.no_notifications {
             return Err("no notification centre".into());
         }
+        self.targets.lock().unwrap().push(pane);
         self.notified
             .lock()
             .unwrap()

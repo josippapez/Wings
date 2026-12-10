@@ -379,6 +379,12 @@ pub fn notify(title: &str, body: &str) -> Pending<Result<Value, String>> {
     call("notify", json!({ "title": title, "body": body }))
 }
 
+/// `wings.notify` from a page shown as a tab, which a click on the system's notification comes back to: Wings comes forward, in
+/// the tab's project, with that tab shown. From anywhere else it is `notify`.
+pub fn notify_tab(title: &str, body: &str) -> Pending<Result<Value, String>> {
+    call("notify", json!({ "title": title, "body": body, "tab": true }))
+}
+
 /// `wings.statusline`: what Claude Code last told `wings statusline`: each account's limits, and each session's
 /// context.
 pub fn statusline() -> Pending<Result<Value, String>> {

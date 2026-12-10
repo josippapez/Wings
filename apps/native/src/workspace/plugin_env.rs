@@ -294,6 +294,17 @@ impl AppEnv {
     }
 }
 
+/// What a system notification from the tab of the page `frame` of `plugin` holds in place of a pane id, for a click to find the
+/// tab by (`notification_clicked`).
+fn tab_target(plugin: &str, frame: u64) -> String {
+    format!("tab:{frame}:{plugin}")
+}
+
+fn parse_tab_target(target: &str) -> Option<(String, u64)> {
+    let (frame, plugin) = target.strip_prefix("tab:")?.split_once(':')?;
+    Some((plugin.to_owned(), frame.parse().ok()?))
+}
+
 impl Env for AppEnv {
     #[cfg(unix)]
     fn job_server(&self) -> Option<PathBuf> {
@@ -722,7 +733,7 @@ impl Env for AppEnv {
         // Where the system has no way to show it, the window does, so a notification is never lost.
         if self
             .system()
-            .notify(&title, &notification.body, None)
+            .notify(&title, &notification.body, notification.tab.map(|frame| tab_target(&notification.plugin, frame)))
             .is_err()
         {
             self.send(UiEvent::Notice {
@@ -1180,6 +1191,10 @@ impl Workspace {
         }
     }
 
+        // A plugin's notification from a page's tab: the tab comes to the front, in its project, as its row in the sidebar does.
+        if let Some((plugin, frame)) = parse_tab_target(&pane) {
+            return self.show_page_frame(&plugin, frame, window, cx);
+        }
     /// The pane a plugin named, if it is still open: one that closed since the call has nothing to draw on.
     pub(super) fn plugin_pane(&self, pane: &str) -> Option<usize> {
         let pane = pane.parse().ok()?;
