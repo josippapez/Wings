@@ -484,9 +484,18 @@ impl Session {
             Event::TaskStarted { task, call } => {
                 // Waking an agent with SendMessage starts it again under that message's call: the first call is its row's.
                 // After a restart only the transcript knows that call.
-                let call = self.agents.call_of(&task).or(call.as_deref()).unwrap_or_default().to_owned();
-                if let Some(task) = self.tasks.iter_mut().find(|known| known.id == task && known.call.is_empty()) {
-                    task.call = call;
+                let first = self.agents.call_of(&task).map(str::to_owned);
+                let call = first.clone().or(call).unwrap_or_default();
+                if let Some(known) = self.tasks.iter_mut().find(|known| known.id == task && known.call.is_empty()) {
+                    known.call = call;
+                } else if let Some(first) = first.filter(|_| !self.tasks.iter().any(|known| known.id == task)) {
+                    // An agent a restart left no task for, woken by SendMessage: its row is its first call's, whether or not
+                    // Claude Code lists it among the live tasks before or after this line.
+                    let description = self.items.iter().find_map(|item| match item {
+                        Item::Tool(tool) if tool.id == first => Some(tool.summary.clone()),
+                        _ => None,
+                    });
+                    self.tasks.push(Task { id: task, kind: "local_agent".into(), description: description.unwrap_or_default(), call: first, started: self.now, ended: None, ended_at: 0, stopping: false, output: None, error: None, ambient: false });
                 }
             }
             Event::TaskProgress { task, call, progress } => {

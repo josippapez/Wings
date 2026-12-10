@@ -2031,6 +2031,20 @@ fn a_background_agent_woken_after_a_restart_runs_again_under_the_call_that_start
 }
 
 #[test]
+fn a_background_agent_woken_after_a_restart_runs_again_even_when_no_live_set_lists_it_first() {
+    let mut session = Session::default();
+    session.now = 7_000;
+    session.hear(&json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_first", "content": "Async agent launched" }] },
+        "toolUseResult": { "isAsync": true, "status": "async_launched", "agentId": "ag1" } }));
+    // `task_started` under the SendMessage's call, with no `background_tasks_changed` before it.
+    session.hear(&json!({ "type": "system", "subtype": "task_started", "task_id": "ag1", "run_id": "run-2", "tool_use_id": "toolu_send", "description": "tiny", "is_backgrounded": true, "task_type": "local_agent" }));
+    assert_eq!((session.tasks.len(), session.tasks[0].call.as_str(), session.tasks[0].ended.as_deref()), (1, "toolu_first", None));
+    // The live set that follows finds the task and doesn't add another.
+    session.hear(&json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "ag1", "run_id": "run-2", "task_type": "local_agent", "description": "tiny" }] }));
+    assert_eq!((session.tasks.len(), session.tasks[0].call.as_str()), (1, "toolu_first"));
+}
+
+#[test]
 fn a_background_agent_or_command_that_ends_makes_a_line_with_its_time_and_a_note_for_when_you_are_away() {
     let mut session = Session::default();
     session.now = 10_000;
