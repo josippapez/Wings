@@ -257,6 +257,6 @@ fn an_antigravity_chat_replies_to_antigravity_and_wears_no_claude_mark() {
     assert!(shown.contains("Reply to Antigravity…"), "{shown}");
     assert!(!shown.contains("Reply to Claude"), "{shown}");
     assert!(shown.contains("\"label\":\"Account and limits\""), "the ring stands for the context: {shown}");
-    assert!(shown.contains("\"d\":\"M 14.00 8.60 L"), "the sparkles star: {shown}");
+    assert!(shown.contains("\"d\":\"M13.072 15.575 A"), "the sparkles icon of the Antigravity plugin: {shown}");
     assert!(!shown.contains("[\"line\",{\"strokeWidth\""), "no strokes of Claude's mark: {shown}");
 }

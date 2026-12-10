@@ -268,30 +268,101 @@ pub fn load_models(run: u32, provider: String) {
     });
 }
 
-/// A mark in a square of `size` points: Claude Code's three strokes, a four-pointed star for a manifest's sparkles icon, else a
-/// dot. Never Claude's for another agent.
-pub fn mark(provider: &str, size: u32) -> Node {
-    let strokes = || {
-        [0.0_f64, 60.0, 120.0]
-            .iter()
-            .map(|turn| {
-                let (dx, dy) = (6.5 * turn.to_radians().sin(), 6.5 * turn.to_radians().cos());
-                json!(["line", { "x1": round(8.0 - dx), "y1": round(8.0 - dy), "x2": round(8.0 + dx), "y2": round(8.0 + dy) }])
-            })
-            .collect::<Vec<_>>()
-    };
-    let shapes = match provider {
-        link::PROVIDER => strokes(),
-        _ if link::agent_icon(provider).as_deref() == Some("sparkles") => {
-            vec![json!(["path", { "d": "M8 1.5 L9.9 6.1 L14.5 8 L9.9 9.9 L8 14.5 L6.1 9.9 L1.5 8 L6.1 6.1 Z", "strokeLinejoin": "round" }])]
-        }
-        _ => vec![json!(["circle", { "cx": 8, "cy": 8, "r": 3, "fill": "currentColor", "stroke": "none" }])],
-    };
-    Node::new("Svg").prop("viewBox", "0 0 16 16").prop("size", size).prop("fill", "none").prop("stroke", "currentColor").prop("strokeWidth", 1.6).prop("strokeLinecap", "round").prop("shapes", shapes)
+/// The drawing of each known agent's plugin icon (`plugins/<plugin>/icon.svg`, Lucide's `terminal` and `sparkles`, 24 point
+/// view box, stroke 2). The paths are the ones in those files, so the picker shows what Settings, Plugins shows, installed
+/// or not: the chat cannot read another plugin's file, and a plugin that isn't installed has no icon to ask for.
+const TERMINAL: [&str; 2] = ["M12 19h8", "m4 17 6-6-6-6"];
+const SPARKLES: [&str; 1] = ["M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"];
+
+/// The icon paths of the plugin that runs `provider` (`<plugin>/<id>`), when it is one Wings ships.
+fn own_paths(provider: &str) -> Option<&'static [&'static str]> {
+    match provider.split('/').next()? {
+        "claude-code" => Some(&TERMINAL),
+        "antigravity" => Some(&SPARKLES),
+        _ => None,
+    }
 }
 
-fn round(n: f64) -> f64 {
-    (n * 100.0).round() / 100.0
+/// `d` drawn `k` times as big with its origin moved to `(dx, dy)`: absolute coordinates are scaled and moved, relative ones
+/// only scaled, an arc's flags and turn left alone.
+fn scaled(d: &str, k: f64, dx: f64, dy: f64) -> String {
+    let mut out = String::new();
+    let (mut command, mut at) = (' ', 0usize);
+    let mut chars = d.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_ascii_alphabetic() {
+            command = c;
+            at = 0;
+            out.push(c);
+            chars.next();
+        } else if c.is_ascii_digit() || matches!(c, '-' | '+' | '.') {
+            let mut number = String::new();
+            let mut dotted = false;
+            while let Some(&c) = chars.peek() {
+                let sign = matches!(c, '-' | '+') && number.is_empty();
+                let dot = c == '.' && !dotted;
+                if !(c.is_ascii_digit() || sign || dot) {
+                    break;
+                }
+                dotted |= c == '.';
+                number.push(c);
+                chars.next();
+            }
+            let n: f64 = number.parse().unwrap_or(0.0);
+            let absolute = command.is_ascii_uppercase();
+            let arity = match command.to_ascii_uppercase() {
+                'H' | 'V' => 1,
+                'M' | 'L' | 'T' => 2,
+                'S' | 'Q' => 4,
+                'C' => 6,
+                'A' => 7,
+                _ => 1,
+            };
+            let place = at % arity;
+            at += 1;
+            let value = match (command.to_ascii_uppercase(), place) {
+                ('A', 2..=4) => n,
+                ('A', 0 | 1) => n * k,
+                ('H', _) => if absolute { n * k + dx } else { n * k },
+                ('V', _) => if absolute { n * k + dy } else { n * k },
+                (_, place) if absolute => n * k + if place % 2 == 0 { dx } else { dy },
+                _ => n * k,
+            };
+            out.push_str(&format!("{} ", round3(value)));
+        } else {
+            chars.next();
+        }
+    }
+    out.trim_end().to_owned()
+}
+
+fn round3(n: f64) -> f64 {
+    (n * 1000.0).round() / 1000.0
+}
+
+/// The agent's own icon as shapes in a view box of `box_size` points, its 24 point drawing `size` points wide in the middle.
+/// For a drawing that has room for something else round it (the header's rings).
+pub fn own_shapes(provider: &str, box_size: f64, size: f64, stroke: Option<f64>) -> Option<Vec<Value>> {
+    let k = size / 24.0;
+    let at = (box_size - size) / 2.0;
+    Some(
+        own_paths(provider)?
+            .iter()
+            .map(|d| {
+                let mut props = json!({ "d": scaled(d, k, at, at) });
+                if let Some(stroke) = stroke {
+                    props["strokeWidth"] = stroke.into();
+                }
+                json!(["path", props])
+            })
+            .collect(),
+    )
+}
+
+/// A mark in a square of `size` points: the agent's plugin icon, else a dot.
+pub fn mark(provider: &str, size: u32) -> Node {
+    let shapes = own_shapes(provider, 24.0, 24.0, None).unwrap_or_else(|| vec![json!(["circle", { "cx": 12, "cy": 12, "r": 4.5, "fill": "currentColor", "stroke": "none" }])]);
+    Node::new("Svg").prop("viewBox", "0 0 24 24").prop("size", size).prop("fill", "none").prop("stroke", "currentColor").prop("strokeWidth", 2).prop("strokeLinecap", "round").prop("strokeLinejoin", "round").prop("shapes", shapes)
 }
 
 /// What an agent's row says under its name in the picker.

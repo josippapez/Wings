@@ -162,7 +162,7 @@ fn numbers(c: &Chat, tight: bool) -> String {
     parts.join(" · ")
 }
 
-/// A 26-point drawing: the account's mark (an asterisk) inside one ring for each of `rings` (outside in), each a faint track
+/// A 26-point drawing: the account's mark (the agent's plugin icon) inside one ring for each of `rings` (outside in), each a faint track
 /// with its percent drawn over it from 12 o'clock clockwise, in the ring's own tone (a shape's `tone`, Wings 0.2.187). With
 /// none or one ring it is one ring round the mark on a faint well, drawn in that ring's tone (info with none, an empty
 /// track), as the button always was. The shapes are fixed by the numbers: nothing in it moves.
@@ -194,27 +194,12 @@ fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
             shapes.push(json!(["path", { "d": arc(ring, *percent) }]));
         }
     }
-    match provider {
-        // The mark of Claude Code: three strokes through the middle.
-        None => {
-            for turn in [0.0_f64, 60.0, 120.0] {
-                let (dx, dy) = (reach * turn.to_radians().sin(), reach * turn.to_radians().cos());
-                shapes.push(json!(["line", { "x1": round(mid - dx), "y1": round(mid - dy), "x2": round(mid + dx), "y2": round(mid + dy), "strokeWidth": if many { 1.3 } else { 1.5 } }]));
-            }
-        }
-        // Another provider's: its manifest's sparkles as a four-pointed star, any other icon (or none) as a dot, never Claude's.
-        Some(provider) => {
-            let star = crate::link::agent_icon(provider).as_deref() == Some("sparkles");
-            shapes.push(if star {
-                let tip = reach + 1.0;
-                let waist = tip * 0.3;
-                let points = [(0.0, -tip), (waist, -waist), (tip, 0.0), (waist, waist), (0.0, tip), (-waist, waist), (-tip, 0.0), (-waist, -waist)];
-                let path: Vec<String> = points.iter().enumerate().map(|(at, (x, y))| format!("{} {:.2} {:.2}", if at == 0 { "M" } else { "L" }, mid + x, mid + y)).collect();
-                json!(["path", { "d": format!("{} Z", path.join(" ")), "strokeLinejoin": "round", "strokeWidth": 1.2 }])
-            } else {
-                json!(["circle", { "cx": mid, "cy": mid, "r": 2.2, "fill": "currentColor", "stroke": "none" }])
-            });
-        }
+    // The mark is the provider's plugin icon (Claude Code's when the chat runs none), a dot for an agent Wings ships no icon for.
+    let size = (reach + 1.0) * 2.0;
+    let own = crate::agents::own_shapes(provider.unwrap_or(crate::link::PROVIDER), 28.0, size, Some(if many { 1.3 } else { 1.5 }));
+    match own {
+        Some(own) => shapes.extend(own),
+        None => shapes.push(json!(["circle", { "cx": mid, "cy": mid, "r": 2.2, "fill": "currentColor", "stroke": "none" }])),
     }
     Node::new("Svg")
         .prop("viewBox", "0 0 28 28")
@@ -224,6 +209,7 @@ fn face(rings: &[(&str, u64, &str)], provider: Option<&str>) -> Node {
         .prop("stroke", "currentColor")
         .prop("strokeWidth", stroke)
         .prop("strokeLinecap", "round")
+        .prop("strokeLinejoin", "round")
         .prop("shapes", shapes)
 }
 
@@ -378,7 +364,7 @@ mod tests {
     #[test]
     fn a_ring_with_nothing_used_has_only_its_track() {
         let shapes = shapes(&drawn(&[("this chat", 0, "info"), ("this week", 8, "info")]));
-        assert_eq!(shapes.iter().filter(|s| s[0] == "path").count(), 1);
+        assert_eq!(shapes.iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 1);
         assert_eq!(shapes.iter().filter(|s| s[0] == "circle").count(), 2);
     }
 
@@ -387,10 +373,10 @@ mod tests {
         let face = drawn(&[("this chat", 92, "danger")]);
         assert_eq!(face["props"]["tone"], "danger");
         assert!(shapes(&face).iter().all(|s| s[1].get("tone").is_none()));
-        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path").count(), 1);
+        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 1);
         let none = drawn(&[]);
         assert_eq!(none["props"]["tone"], "info");
-        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path").count(), 0);
+        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 0);
     }
 
     #[test]
