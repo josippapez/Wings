@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn a_ring_with_nothing_used_has_only_its_track() {
         let shapes = shapes(&drawn(&[("this chat", 0, "info"), ("this week", 8, "info")]));
-        assert_eq!(shapes.iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 1);
+        assert_eq!(shapes.iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 1);
         assert_eq!(shapes.iter().filter(|s| s[0] == "circle").count(), 2);
     }
 
@@ -373,10 +373,10 @@ mod tests {
         let face = drawn(&[("this chat", 92, "danger")]);
         assert_eq!(face["props"]["tone"], "danger");
         assert!(shapes(&face).iter().all(|s| s[1].get("tone").is_none()));
-        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 1);
+        assert_eq!(shapes(&face).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 1);
         let none = drawn(&[]);
         assert_eq!(none["props"]["tone"], "info");
-        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none()).count(), 0);
+        assert_eq!(shapes(&none).iter().filter(|s| s[0] == "path" && s[1].get("strokeWidth").is_none() && s[1].get("fill").is_none()).count(), 0);
     }
 
     #[test]

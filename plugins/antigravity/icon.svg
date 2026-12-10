@@ -1,4 +1,2 @@
-<!-- lucide "sparkles" (ISC license, https://lucide.dev) -->
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
-</svg>
+<!-- Antigravity's mark: the outline of https://antigravity.google/favicon.svg, in the text colour -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 91.58 91.58" fill="currentColor"><path d="M79.917 81.667C84.583 85.167 91.583 82.833 85.167 76.417C65.917 57.75 70 6.417 46.083 6.417C22.167 6.417 26.25 57.75 7 76.417C0 83.417 7.583 85.167 12.25 81.667C30.333 69.417 29.167 47.833 46.083 47.833C63 47.833 61.833 69.417 79.917 81.667Z"/></svg>
