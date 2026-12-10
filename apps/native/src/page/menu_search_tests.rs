@@ -303,3 +303,91 @@ fn an_item_s_x_tells_the_page_its_close_and_leaves_the_menu_open() {
     settle(&app, &mut window, |page| page.text().contains("picked 7:onClose query=none"));
     assert!(window.read(|tab, cx| tab.page.read(cx).menu_open()), "the menu stays open");
 }
+
+/// A searchable menu with a tab, a row that opens the view "new" (its own field, a heading and an item) and, in the first
+/// view while something is typed, the same item and a kept "Search everything".
+fn viewed() -> String {
+    let mut picked = "nothing".to_owned();
+    fake::page("page", move |event| {
+        if let Some((handler, payload)) = event {
+            picked = format!("{handler} query={}", payload["query"].as_str().unwrap_or("none"));
+        }
+        let with = |id: u64, text: &str, props: Value| {
+            let mut props = props;
+            props["onClick"] = json!(format!("{id}:onClick"));
+            json!({ "id": id, "type": "Button", "props": props, "children": [text_node(id + 100, text)] })
+        };
+        let heading = |id: u64, text: &str, view: &str| json!({ "id": id, "type": "Heading", "props": { "level": 4, "view": view }, "children": [text_node(id + 100, text)] });
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Text", "children": [text_node(2, &format!("picked {picked}"))] },
+            { "id": 3, "type": "Menu", "props": { "search": { "placeholder": "Search tabs", "views": { "new": "New..." } } }, "children": [
+                { "id": 4, "type": "Button", "props": { "label": "Tabs" }, "children": [text_node(40, "Tabs")] },
+                item(5, "Fix the build"),
+                { "id": 14, "type": "Heading", "props": { "level": 4 }, "children": [] },
+                with(6, "New...", json!({ "opens": "new" })),
+                heading(10, "Beside the chat", "new"),
+                with(7, "Terminal", json!({ "view": "new" })),
+                heading(11, "New", "search"),
+                with(8, "New terminal", json!({ "view": "search" })),
+                with(9, "Search everything", json!({ "view": "search", "keep": true })),
+            ]},
+        ]})
+    })
+}
+
+#[test]
+fn an_item_that_opens_a_view_shows_its_items_under_a_back_row_and_the_page_hears_nothing() {
+    let (app, mut window) = open_page(viewed());
+    open_menu(&app, &mut window);
+    assert!(ui::spot_at("menu:Fix the build").is_some() && ui::spot_at("menu:New...").is_some());
+    assert!(ui::spot_at("menu:Terminal").is_none() && ui::spot_at("menu:New terminal").is_none(), "the other views' items are out of the first");
+    let before = renders(&window);
+    click_spot(&mut window, "page-menu-search:Tabs");
+    app.run_until_parked();
+    window.draw();
+    // A click draws the page twice whatever it hits (the window's input turned to the mouse), so that is the floor.
+    let floor = renders(&window) - before;
+    let before = renders(&window);
+    click_spot(&mut window, "menu:New...");
+    app.run_until_parked();
+    ui::forget_spots();
+    window.draw();
+    assert!(window.read(|tab, cx| tab.page.read(cx).menu_open()), "opening a view leaves the menu open");
+    assert!(ui::spot_at("menu:Terminal").is_some() && ui::spot_at("menu-heading:Beside the chat").is_some());
+    assert!(ui::spot_at("menu:Back").is_some(), "a back row leads to the first view");
+    assert!(ui::spot_at("menu:Fix the build").is_none(), "the first view's items are gone");
+    assert_eq!(renders(&window) - before, floor, "opening a view draws the page no more than any click does");
+    assert!(window.read(|tab, cx| tab.page.read(cx).text()).contains("picked nothing"), "the page heard nothing");
+    // Typing filters the view's own items, and Back returns.
+    type_in(&app, &mut window, "zzz");
+    assert!(ui::spot_at("menu:Terminal").is_none());
+    click_spot(&mut window, "menu:Back");
+    app.run_until_parked();
+    ui::forget_spots();
+    window.draw();
+    assert!(ui::spot_at("menu:Fix the build").is_some() && ui::spot_at("menu:Terminal").is_none());
+    let text = window.update(|tab, _, cx| tab.page.read(cx).search_menu_field().unwrap().read(cx).text.clone());
+    assert_eq!(text, "", "going back empties the field");
+}
+
+#[test]
+fn typing_in_the_first_view_shows_the_search_view_items_and_enter_opens_a_view() {
+    let (app, mut window) = open_page(viewed());
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "term");
+    assert!(ui::spot_at("menu:New terminal").is_some() && ui::spot_at("menu-heading:New").is_some());
+    assert!(ui::spot_at("menu:Search everything").is_some(), "the kept item of search shows");
+    assert!(ui::spot_at("menu:Fix the build").is_none() && ui::spot_at("menu:Terminal").is_none());
+    key(&mut window, "enter");
+    settle(&app, &mut window, |page| page.text().contains("picked 8:onClick query=term"));
+    // Enter on a row that opens a view opens it.
+    let (app, mut window) = open_page(viewed());
+    open_menu(&app, &mut window);
+    type_in(&app, &mut window, "new...");
+    key(&mut window, "enter");
+    app.run_until_parked();
+    ui::forget_spots();
+    window.draw();
+    assert!(ui::spot_at("menu:Terminal").is_some(), "Enter opened the view");
+    assert!(window.read(|tab, cx| tab.page.read(cx).menu_open()));
+}

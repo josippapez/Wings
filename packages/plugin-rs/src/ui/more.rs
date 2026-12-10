@@ -126,6 +126,15 @@ pub fn search_menu(trigger: Node, items: impl IntoIterator<Item = Node>, end: bo
     menu(trigger, items, end).prop("search", json!({ "placeholder": placeholder }))
 }
 
+/// `search_menu` with more views: an item's `.prop("view", name)` (a `menu_heading`'s too) shows it only in the view `name`,
+/// and one without a `view` in the first. An item with `.prop("opens", name)` opens that view, with an empty field showing
+/// `views`' placeholder for `name` and a back row over its items, and the page hears nothing. The view `"search"` is the
+/// first one while something is typed: its items show only then, under what matches. Needs a Wings with menu views.
+pub fn search_menu_views(trigger: Node, items: impl IntoIterator<Item = Node>, end: bool, placeholder: &str, views: &[(&str, &str)]) -> Node {
+    let views: serde_json::Map<String, Value> = views.iter().map(|(name, placeholder)| ((*name).to_owned(), json!(placeholder))).collect();
+    menu(trigger, items, end).prop("search", json!({ "placeholder": placeholder, "views": views }))
+}
+
 /// A small muted label over the items after it in a `menu` or `search_menu`. Needs a Wings after 0.2.196.
 pub fn menu_heading(text: impl Into<String>) -> Node {
     Node::new("Heading").prop("level", 4).text(text)
@@ -981,6 +990,10 @@ mod tests {
         assert_eq!(props(menu(text("Menu"), [], true)), json!(["Menu", { "align": "end" }]));
         assert_eq!(props(menu(text("Menu"), [], false)), json!(["Menu", {}]));
         assert_eq!(props(search_menu(text("Tabs"), [], false, "Search tabs")), json!(["Menu", { "search": { "placeholder": "Search tabs" } }]));
+        assert_eq!(
+            props(search_menu_views(text("Tabs"), [], false, "Search tabs", &[("new", "New…")])),
+            json!(["Menu", { "search": { "placeholder": "Search tabs", "views": { "new": "New…" } } }])
+        );
         assert_eq!(props(menu_heading("Chats")), json!(["Heading", { "level": 4 }]));
         assert_eq!(props(menu_separator()), json!(["Heading", { "level": 4 }]));
         assert_eq!(props(menu_pick("Search everything", true, |_| {}))[1]["keep"], json!(true));

@@ -1096,6 +1096,11 @@ pub struct Button {
     /// `onClose`: an item of a `Menu` with `search` draws an X at its end, whose click sends this instead of the item's
     /// `onClick` and leaves the menu open, as a tab's close button in a list of tabs.
     pub on_close: Option<String>,
+    /// `view`: the view of a `Menu` with `search` the item belongs to, so it shows only there; none is the menu's
+    /// first view. `"search"` is the first view while something is typed, as a "New terminal" that shows for "term".
+    pub view: Option<String>,
+    /// `opens`: picking the item opens the menu's view of that name, with its own field, and the page hears nothing.
+    pub opens: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -1342,6 +1347,8 @@ pub struct Heading {
     pub id: u64,
     /// Level 3 names a section of a page, as `h3.w-heading` does.
     pub section: bool,
+    /// `view`, as a `Button`'s: the view of a searchable `Menu` the heading shows in.
+    pub view: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -1699,10 +1706,16 @@ pub struct Menu {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuSearch {
     pub placeholder: String,
+    /// `views`: the placeholder of each other view of the menu, by its name, which an item's `opens` leads to.
+    pub views: Vec<(String, String)>,
 }
 
 /// The most characters of a menu's search placeholder.
 const MAX_PLACEHOLDER_CHARS: usize = 200;
+
+/// The most characters of a menu view's name, and the most views a menu names.
+const MAX_VIEW_CHARS: usize = 40;
+const MAX_MENU_VIEWS: usize = 8;
 
 /// wings-plugin-ui/native's `Combobox`, which has no node of its own: the page sends a stack of its field and, under
 /// it, the options that match the field as chips, or a muted line saying none do. The app draws them as a list over
@@ -2541,6 +2554,8 @@ impl Walk {
                 show_on_hover: on("showOnHover"),
                 keep: on("keep"),
                 on_close: handler("onClose"),
+                view: view_prop(&props, "view"),
+                opens: view_prop(&props, "opens"),
                 children: parts(children),
             }),
             "Notice" => Node::Notice(Notice {
@@ -2617,6 +2632,7 @@ impl Walk {
             "Heading" => Node::Heading(Heading {
                 id,
                 section: number(&props, "level") == Some(3.0),
+                view: view_prop(&props, "view"),
                 children: parts(children),
             }),
             "Dot" => Node::Dot(Dot {
@@ -2909,6 +2925,8 @@ impl Walk {
                     show_on_hover: false,
                     keep: false,
                     on_close: None,
+                    view: None,
+                    opens: None,
                     children: parts(children),
                 },
                 indent: number(&props, "indent")
@@ -2955,6 +2973,14 @@ impl Walk {
                         .chars()
                         .take(MAX_PLACEHOLDER_CHARS)
                         .collect(),
+                    views: search
+                        .get("views")
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(name, placeholder)| Some((name.chars().take(MAX_VIEW_CHARS).collect(), placeholder.as_str()?.chars().take(MAX_PLACEHOLDER_CHARS).collect())))
+                        .take(MAX_MENU_VIEWS)
+                        .collect(),
                 });
                 Node::Menu(Menu {
                     id,
@@ -2984,6 +3010,11 @@ const MAX_FIND_CHARS: usize = 200;
 /// A `find` as it is looked for: trimmed and in lower case.
 fn find_words(words: &str) -> String {
     words.trim().chars().take(MAX_FIND_CHARS).flat_map(char::to_lowercase).collect()
+}
+
+/// An item's `view` or `opens`: the name of a view of a searchable menu, when it is a non-empty string.
+fn view_prop(props: &Map<String, Value>, name: &str) -> Option<String> {
+    str_prop(props, name).filter(|view| !view.is_empty()).map(|view| view.chars().take(MAX_VIEW_CHARS).collect())
 }
 
 fn str_prop<'a>(props: &'a Map<String, Value>, name: &str) -> Option<&'a str> {

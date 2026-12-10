@@ -101,6 +101,8 @@ pub(super) fn list_row(id: u64, children: Vec<Node>, on_click: Option<String>, t
                 show_on_hover: false,
                 keep: false,
                 on_close: None,
+                view: None,
+                opens: None,
                 children: vec![line],
             },
             indent: 0.0,
@@ -136,7 +138,7 @@ pub(super) fn section(id: u64, children: Vec<Node>, fold: Option<(Option<bool>, 
         return Node::Disclosure(Disclosure { id, open, on_open_change, section: true, summary: title, body });
     }
     if !title.is_empty() {
-        let heading = Node::Heading(Heading { id: part(id, 2), section: false, children: title });
+        let heading = Node::Heading(Heading { id: part(id, 2), section: false, view: None, children: title });
         out.push(Node::Stack(Stack { inset, ..stack(part(id, 1), Gap::M, vec![heading]) }));
     }
     if !description.is_empty() {

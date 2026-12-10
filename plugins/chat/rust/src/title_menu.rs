@@ -8,7 +8,7 @@ use crate::chat::{self, Chat};
 use crate::project_tabs::{Kind, ProjectTab};
 use crate::tab_face::{dot, glyph, new_terminal};
 use wings_plugin::host;
-use wings_plugin::ui::{Node, icon, icons, menu_heading, menu_pick, menu_separator, search_menu, text};
+use wings_plugin::ui::{Node, icon, icons, menu_heading, menu_pick, menu_separator, search_menu_views, text};
 
 /// What the title's dot says of the project's other tabs: one waits on you, which wins, or one runs or works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,35 +55,74 @@ fn row(tab: &ProjectTab) -> Node {
     item.on("onClose", move |_| drop(host::close_project_tab(&id)))
 }
 
-/// The menu's rows: the tabs under Chats, Terminals and Pages (a heading only over a group that has some), then under a
-/// line a new chat and a new terminal, and "Search everything" last, which shows whatever is typed.
+/// The view of the menu `New…` opens, and the one that shows while something is typed (`ui::search_menu_views`).
+const NEW: &str = "new";
+const FOUND: &str = "search";
+
+/// The agents a new chat can start with: each one Wings lists as installed, none while it hasn't listed them, when one new
+/// chat starts with the agent last used.
+fn agents() -> Vec<&'static crate::agents::Known> {
+    crate::agents::KNOWN.iter().filter(|known| crate::link::installed(known.provider)).collect()
+}
+
+fn plus() -> Node {
+    icon(24, 2.0, &icons::PLUS).prop("size", 16)
+}
+
+/// What a new tab can be, as rows under the group each has: a chat for each agent and a terminal beside the chat. `label`
+/// writes an agent's row from its name and `terminal` is the terminal's, and the rows carry `view`'s name and `key`'s prefix.
+fn actions(view: &str, key: &str, label: impl Fn(&str) -> String, terminal: &str) -> Vec<(&'static str, Node)> {
+    let mark = |provider: &str| crate::agents::mark(provider, 16);
+    let mut rows = Vec::new();
+    let installed = agents();
+    if installed.is_empty() {
+        rows.push(("Chat", menu_pick("New chat", false, |_| chat::new_chat()).key(format!("{key}-chat")).prop("view", view).child(plus())));
+    }
+    for known in installed {
+        let provider = known.provider;
+        rows.push((
+            "Chat",
+            menu_pick(label(known.name), false, move |_| chat::new_chat_with(Some(provider))).key(format!("{key}-chat-{provider}")).prop("view", view).child(mark(provider)),
+        ));
+    }
+    rows.push(("Beside the chat", menu_pick(terminal, false, |_| new_terminal()).key(format!("{key}-terminal")).prop("view", view).child(icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 16))));
+    rows
+}
+
+/// "Search everything", which takes what was typed to Wings' palette.
+fn search_everything(view: &str, key: &str) -> Node {
+    menu_pick("Search everything ⌘K", true, |query| drop(host::open_palette(Some(query).filter(|query| !query.trim().is_empty()))))
+        .key(key)
+        .prop("view", view)
+        .child(icon(24, 2.0, &icons::SEARCH).prop("size", 16))
+}
+
+/// The menu's rows. The first view: every open tab under "Open here", in the order of Chats, Terminals and Pages, then under
+/// a line "New…", which opens the second view. The second: a chat for each agent under "Chat", then a terminal under "Beside
+/// the chat", and "Search everything". While something is typed in the first, the new tabs that match show under "New", and
+/// "Search everything" last, so a tab opens without going into the second.
 fn items(tabs: &[ProjectTab]) -> Vec<Node> {
     let mut items = Vec::new();
-    for (kind, heading) in [(Kind::Chat, "Chats"), (Kind::Terminal, "Terminals · open beside the chat"), (Kind::Page, "Pages")] {
-        let group: Vec<Node> = tabs.iter().filter(|tab| tab.kind == kind).map(row).collect();
-        if !group.is_empty() {
-            items.push(menu_heading(heading).key(format!("title-heading-{heading}")));
-            items.extend(group);
-        }
-    }
-    if !items.is_empty() {
+    let open: Vec<Node> = [Kind::Chat, Kind::Terminal, Kind::Page].into_iter().flat_map(|kind| tabs.iter().filter(move |tab| tab.kind == kind)).map(row).collect();
+    if !open.is_empty() {
+        items.push(menu_heading(format!("Open here · {}", open.len())).key("title-heading-open"));
+        items.extend(open);
         items.push(menu_separator().key("title-separator"));
     }
-    items.push(menu_pick("New chat", false, |_| chat::new_chat()).key("title-new-chat").child(icon(24, 2.0, &icons::PLUS).prop("size", 16)));
-    // With another agent installed, a chat with each, for one chat: the New chat above starts with the agent last used.
-    let running: Vec<_> = crate::agents::KNOWN.iter().filter(|known| crate::link::installed(known.provider)).collect();
-    if running.len() > 1 {
-        for known in running {
-            let provider = known.provider;
-            items.push(menu_pick(format!("New {} chat", known.name), false, move |_| chat::new_chat_with(Some(provider))).key(format!("title-new-chat-{provider}")).child(crate::agents::mark(provider, 16)));
+    items.push(menu_pick("New…", false, |_| {}).key("title-new").prop("opens", NEW).child(plus()));
+    items.push(menu_heading("New").key("title-heading-found").prop("view", FOUND));
+    items.extend(actions(FOUND, "title-found", |name| format!("New {name} chat"), "New terminal").into_iter().map(|(_, node)| node));
+    items.push(search_everything(FOUND, "title-found-search-everything"));
+    let mut group = "";
+    for (heading, node) in actions(NEW, "title-new", str::to_owned, "Terminal") {
+        if heading != group {
+            group = heading;
+            items.push(menu_heading(heading).key(format!("title-new-heading-{heading}")).prop("view", NEW));
         }
+        items.push(node);
     }
-    items.push(menu_pick("New terminal", false, |_| new_terminal()).key("title-new-terminal").child(icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 16)));
-    items.push(
-        menu_pick("Search everything ⌘K", true, |query| drop(host::open_palette(Some(query).filter(|query| !query.trim().is_empty()))))
-            .key("title-search-everything")
-            .child(icon(24, 2.0, &icons::SEARCH).prop("size", 16)),
-    );
+    items.push(menu_separator().key("title-new-separator").prop("view", NEW));
+    items.push(search_everything(NEW, "title-new-search-everything"));
     items
 }
 
@@ -104,7 +143,7 @@ pub(crate) fn title(c: &Chat, name: &str, hover: &str) -> Node {
         .child(text(name).prop("weight", "strong").prop("truncate", true))
         .maybe(busy.map(busy_dot))
         .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
-    search_menu(trigger, items(&c.project_tabs), false, "Search tabs").prop("shrink", true).prop("trigger", "chip").key("title-menu")
+    search_menu_views(trigger, items(&c.project_tabs), false, "Search tabs, or type to open one", &[(NEW, "New…")]).prop("shrink", true).prop("trigger", "chip").key("title-menu")
 }
 
 #[cfg(test)]

@@ -71,6 +71,219 @@
                         {
                           "children": [
                             {
+                              "id": 2207689378160133,
+                              "text": "New…",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 2875854906487959,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M5 12h14"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M12 5v14"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 1601525902193179,
+                          "props": {
+                            "onClick": "1601525902193179:onClick",
+                            "opens": "new"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 6418022338700311,
+                              "text": "New",
+                              "type": "#text"
+                            }
+                          ],
+                          "id": 2504522190037291,
+                          "props": {
+                            "level": 4,
+                            "view": "search"
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 2994531375829619,
+                              "text": "New chat",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 1028400873861717,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M5 12h14"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M12 5v14"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 2073650900971711,
+                          "props": {
+                            "onClick": "2073650900971711:onClick",
+                            "view": "search"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 6568694018052095,
+                              "text": "New terminal",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 7323906388837113,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m7 11 2-2-2-2"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M11 13h4"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 4371679895734429,
+                          "props": {
+                            "onClick": "4371679895734429:onClick",
+                            "view": "search"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 4717138557789069,
+                              "text": "Search everything ⌘K",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 2225928207109231,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m21 21-4.3-4.3"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 4782131633413281,
+                          "props": {
+                            "keep": true,
+                            "onClick": "4782131633413281:onClick",
+                            "view": "search"
+                          },
+                          "type": "Button"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 8333793298481969,
+                              "text": "Chat",
+                              "type": "#text"
+                            }
+                          ],
+                          "id": 2810551162056179,
+                          "props": {
+                            "level": 4,
+                            "view": "new"
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
                               "id": 4918999318856959,
                               "text": "New chat",
                               "type": "#text"
@@ -107,15 +320,31 @@
                           ],
                           "id": 2032584713038765,
                           "props": {
-                            "onClick": "2032584713038765:onClick"
+                            "onClick": "2032584713038765:onClick",
+                            "view": "new"
                           },
                           "type": "Button"
                         },
                         {
                           "children": [
                             {
+                              "id": 7999777024760381,
+                              "text": "Beside the chat",
+                              "type": "#text"
+                            }
+                          ],
+                          "id": 2315069725348865,
+                          "props": {
+                            "level": 4,
+                            "view": "new"
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
                               "id": 3561726653323477,
-                              "text": "New terminal",
+                              "text": "Terminal",
                               "type": "#text"
                             },
                             {
@@ -156,20 +385,30 @@
                           ],
                           "id": 6112887649552935,
                           "props": {
-                            "onClick": "6112887649552935:onClick"
+                            "onClick": "6112887649552935:onClick",
+                            "view": "new"
                           },
                           "type": "Button"
                         },
                         {
+                          "children": [],
+                          "id": 5787128175727597,
+                          "props": {
+                            "level": 4,
+                            "view": "new"
+                          },
+                          "type": "Heading"
+                        },
+                        {
                           "children": [
                             {
-                              "id": 825342323049195,
+                              "id": 112271808629667,
                               "text": "Search everything ⌘K",
                               "type": "#text"
                             },
                             {
                               "children": [],
-                              "id": 6842534028420557,
+                              "id": 329231631356405,
                               "props": {
                                 "fill": "none",
                                 "shapes": [
@@ -197,10 +436,11 @@
                               "type": "Svg"
                             }
                           ],
-                          "id": 6919643418502915,
+                          "id": 1039178465572667,
                           "props": {
                             "keep": true,
-                            "onClick": "6919643418502915:onClick"
+                            "onClick": "1039178465572667:onClick",
+                            "view": "new"
                           },
                           "type": "Button"
                         }
@@ -208,7 +448,10 @@
                       "id": 2204391742437743,
                       "props": {
                         "search": {
-                          "placeholder": "Search tabs"
+                          "placeholder": "Search tabs, or type to open one",
+                          "views": {
+                            "new": "New…"
+                          }
                         },
                         "shrink": true,
                         "trigger": "chip"

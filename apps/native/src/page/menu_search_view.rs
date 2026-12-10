@@ -13,6 +13,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::ui::behaviors::{DismissReason, Reveal, RevealExt, bind_layer};
 use crate::ui::live;
 use gpui::{Entity, ScrollHandle, WeakEntity};
+use std::cell::RefCell;
 
 /// The layer the open menu draws in: it changes only as you type or move through it, as the words a pointer shows do.
 const LAYER: live::Kind = live::Kind::Hovers;
@@ -32,6 +33,10 @@ pub(super) struct SearchMenu {
     field: Entity<TextField>,
     highlight: Rc<Cell<Option<usize>>>,
     scroll: ScrollHandle,
+    /// The view of the menu that shows: none for its first, else the name an item's `opens` gave.
+    view: Rc<RefCell<Option<String>>>,
+    /// The first view's placeholder and the other views', to put in the field as the view changes.
+    placeholders: (String, Vec<(String, String)>),
 }
 
 /// What an item says: its text, or its `label` when it has none.
@@ -40,25 +45,54 @@ fn item_label(item: &tree::Button) -> String {
     if text.trim().is_empty() { item.label.clone().unwrap_or_default() } else { text }
 }
 
-/// What picking the item at `node` sends, none for one that is off or isn't a button.
+/// What picking the item at `node` sends, none for one that is off, opens a view or isn't a button.
 fn pick_of(node: &Node) -> Option<&str> {
     match node {
-        Node::Button(item) if !item.disabled => item.on_click.as_deref(),
+        Node::Button(item) if !item.disabled && item.opens.is_none() => item.on_click.as_deref(),
         _ => None,
     }
 }
 
-/// The items that show for `query`, by their index: every one while nothing is typed; then the buttons whose text holds
+/// The view picking the item at `node` opens, none for one that is off or opens nothing.
+fn opens_of(node: &Node) -> Option<&str> {
+    match node {
+        Node::Button(item) if !item.disabled => item.opens.as_deref(),
+        _ => None,
+    }
+}
+
+/// The view an item or a heading belongs to.
+fn view_of(node: &Node) -> Option<&str> {
+    match node {
+        Node::Button(item) => item.view.as_deref(),
+        Node::Heading(heading) => heading.view.as_deref(),
+        _ => None,
+    }
+}
+
+/// Whether `node` is in `view` (none: the first) while `typed` is whether anything is typed: an item of the view `"search"`
+/// shows in the first view only while something is typed.
+fn in_view(node: &Node, view: Option<&str>, typed: bool) -> bool {
+    match (view, view_of(node)) {
+        (None, None) => true,
+        (None, Some("search")) => typed,
+        (Some(view), Some(of)) => view == of,
+        _ => false,
+    }
+}
+
+/// The items that show in `view` for `query`, by their index: every one of the view while nothing is typed; then the buttons whose text holds
 /// it, in any case, and those kept whatever is typed (`keep`), each under the heading of its group, which shows only
 /// when something in its group does.
-pub(super) fn shown(items: &[Node], query: &str) -> Vec<usize> {
+pub(super) fn shown(items: &[Node], query: &str, view: Option<&str>) -> Vec<usize> {
     let query = query.trim().to_lowercase();
+    let in_view = |node: &Node| in_view(node, view, !query.is_empty());
     if query.is_empty() {
-        return (0..items.len()).collect();
+        return (0..items.len()).filter(|at| in_view(&items[*at])).collect();
     }
     let mut shown = Vec::new();
     let mut heading = None;
-    for (at, node) in items.iter().enumerate() {
+    for (at, node) in items.iter().enumerate().filter(|(_, node)| in_view(node)) {
         match node {
             Node::Heading(_) => heading = Some(at),
             Node::Button(item) if item.keep || item_label(item).to_lowercase().contains(&query) => {
@@ -73,7 +107,7 @@ pub(super) fn shown(items: &[Node], query: &str) -> Vec<usize> {
 
 /// The items among `shown` that can be picked.
 fn pickable(items: &[Node], shown: &[usize]) -> Vec<usize> {
-    shown.iter().copied().filter(|at| pick_of(&items[*at]).is_some()).collect()
+    shown.iter().copied().filter(|at| pick_of(&items[*at]).is_some() || opens_of(&items[*at]).is_some()).collect()
 }
 
 /// The item Enter picks and that is drawn lit: the one the arrow keys are on while it shows, else, once something is
@@ -115,7 +149,24 @@ impl PageView {
         })
         .detach();
         self.menu_recovery.open(&field.focus_handle(cx), window, cx);
-        self.menu_search = Some(SearchMenu { id, field, highlight, scroll: ScrollHandle::new() });
+        let placeholders = (search.placeholder.clone(), search.views.clone());
+        self.menu_search = Some(SearchMenu { id, field, highlight, scroll: ScrollHandle::new(), view: Rc::new(RefCell::new(None)), placeholders });
+    }
+
+    /// Shows the view `view` of the open searchable menu (none: its first) with an empty field and nothing lit, as an item's
+    /// `opens` or the back row asks. The page hears nothing.
+    fn show_search_view(&mut self, view: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(search) = &self.menu_search else { return };
+        let (first, views) = &search.placeholders;
+        let placeholder = view.as_ref().and_then(|view| views.iter().find(|(name, _)| name == view)).map_or(first.as_str(), |(_, placeholder)| placeholder.as_str());
+        search.field.update(cx, |field, cx| {
+            field.set_text(String::new());
+            field.set_placeholder(placeholder, cx);
+        });
+        search.highlight.set(None);
+        *search.view.borrow_mut() = view;
+        search.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        live::redraw(LAYER, window, cx);
     }
 
     /// Closes the searchable menu and gives the keyboard back to its button.
@@ -160,6 +211,7 @@ impl PageView {
             field: search.field.clone(),
             highlight: search.highlight.clone(),
             scroll: search.scroll.clone(),
+            current: search.view.clone(),
         };
         let slot = format!("page-menu-search-{}-{}", cx.entity_id(), menu.id);
         Some(div().absolute().top_0().left_0().size_full().child(live::slot(LAYER, slot, draw)).into_any_element())
@@ -180,6 +232,7 @@ struct SearchDraw {
     field: Entity<TextField>,
     highlight: Rc<Cell<Option<usize>>>,
     scroll: ScrollHandle,
+    current: Rc<RefCell<Option<String>>>,
 }
 
 /// An item's `Dot` at its end, as a tab's status, in its state's colour: still, since the menu draws again only as you
@@ -217,7 +270,8 @@ impl live::Draw for SearchDraw {
         let (bounds, window_height) = page.read(cx).select_bounds.get(&id).copied().unwrap_or_default();
         let query = self.field.read(cx).text.clone();
         let items = &self.menu.items;
-        let visible = shown(items, &query);
+        let view = self.current.borrow().clone();
+        let visible = shown(items, &query, view.as_deref());
         let picks = pickable(items, &visible);
         let lit_at = lit(self.highlight.get(), &picks, !query.trim().is_empty());
         // As a plain menu decides it, with the field's row, and by all of its items, so it doesn't jump as you type.
@@ -228,8 +282,26 @@ impl live::Draw for SearchDraw {
         let has_icons = items.iter().any(|node| matches!(node, Node::Button(item) if menu_icon(item).is_some()));
         // One checked item gives the others an empty place for the check, so their dots line up; one item with an X
         // makes that place as wide as the X, which takes it in its row.
-        let has_check = items.iter().any(|node| matches!(node, Node::Button(item) if item.pressed || item.on_close.is_some()));
+        let has_check = items.iter().any(|node| matches!(node, Node::Button(item) if item.pressed || item.on_close.is_some() || item.opens.is_some()));
         let end_width = if items.iter().any(|node| matches!(node, Node::Button(item) if item.on_close.is_some())) { 20.0 } else { 14.0 };
+        // Inside another view a first row goes back to the first one.
+        let back = view.is_some().then(|| {
+            let page = self.view.clone();
+            ui::menu_item_with(
+                ElementId::NamedInteger(format!("page-menu-{id}-back").into(), 0),
+                div().relative().size(px(16.0)).flex_none().children(ui::spot(|| "menu-back".to_owned())).child(crate::icons::icon(crate::icons::Icon::ArrowLeft, 16.0, theme::palette().muted_foreground)),
+                "Back",
+                false,
+                false,
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                if let Some(page) = page.upgrade() {
+                    page.update(cx, |view, cx| view.show_search_view(None, window, cx));
+                }
+            })
+            .into_any_element()
+        });
         let rows = visible.iter().enumerate().map(|(place, &at)| match &items[at] {
             // A line between groups doesn't open the list, right under the field's own.
             Node::Heading(heading) if place == 0 && plain_text(&heading.children).trim().is_empty() => div().into_any_element(),
@@ -277,7 +349,28 @@ impl live::Draw for SearchDraw {
                     });
                     row.child(close)
                 })
-                .when(has_check && !item.pressed && item.on_close.is_none(), |row| row.child(div().w(px(end_width)).h(px(14.0)).flex_none()));
+                .when(item.opens.is_some(), |row| {
+                    row.child(
+                        div()
+                            .w(px(end_width))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .child(crate::icons::icon(crate::icons::Icon::ChevronRight, 14.0, theme::palette().muted_foreground)),
+                    )
+                })
+                .when(has_check && !item.pressed && item.on_close.is_none() && item.opens.is_none(), |row| row.child(div().w(px(end_width)).h(px(14.0)).flex_none()));
+                if let Some(next) = opens_of(&items[at]) {
+                    let (view, next) = (self.view.clone(), next.to_owned());
+                    return row
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            if let Some(view) = view.upgrade() {
+                                view.update(cx, |view, cx| view.show_search_view(Some(next.clone()), window, cx));
+                            }
+                        })
+                        .into_any_element();
+                }
                 match pick_of(&items[at]) {
                     Some(handler) => {
                         let (view, handler) = (self.view.clone(), handler.to_owned());
@@ -313,8 +406,8 @@ impl live::Draw for SearchDraw {
             .children(ui::spot(|| format!("page-menu-search:{}", self.name)))
             .child(crate::icons::icon(crate::icons::Icon::Search, 14.0, theme::palette().muted_foreground))
             .child(div().flex_1().min_w_0().overflow_hidden().child(self.field.clone()));
-        let (keys_view, keys_menu, keys_field, keys_highlight, keys_scroll) =
-            (self.view.clone(), self.menu.clone(), self.field.clone(), self.highlight.clone(), self.scroll.clone());
+        let (keys_view, keys_menu, keys_field, keys_highlight, keys_scroll, keys_view_name) =
+            (self.view.clone(), self.menu.clone(), self.field.clone(), self.highlight.clone(), self.scroll.clone(), self.current.clone());
         let rows = div()
             .id(ElementId::NamedInteger("page-menu-search-rows".into(), id))
             .flex()
@@ -322,6 +415,7 @@ impl live::Draw for SearchDraw {
             .max_h(list_height)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .children(back)
             .children(rows)
             .children(nothing);
         let rows = div().relative().flex().flex_col().children(ui::spot(|| "menu-search-rows".to_owned())).child(rows);
@@ -336,6 +430,17 @@ impl live::Draw for SearchDraw {
                     return;
                 }
                 let key = event.keystroke.key.as_str();
+                // Backspace in an empty field of another view goes back to the first one.
+                if key == "backspace" {
+                    if keys_view_name.borrow().is_some() && keys_field.read(cx).text.is_empty() {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        if let Some(view) = keys_view.upgrade() {
+                            view.update(cx, |view, cx| view.show_search_view(None, window, cx));
+                        }
+                    }
+                    return;
+                }
                 if !matches!(key, "up" | "down" | "enter" | "escape") {
                     return;
                 }
@@ -348,15 +453,18 @@ impl live::Draw for SearchDraw {
                 }
                 let query = keys_field.read(cx).text.clone();
                 let items = &keys_menu.items;
-                let picks = pickable(items, &shown(items, &query));
+                let current = keys_view_name.borrow().clone();
+                let visible = shown(items, &query, current.as_deref());
+                let picks = pickable(items, &visible);
                 if key == "enter" {
                     let at = lit(keys_highlight.get(), &picks, true);
-                    if let Some(handler) = at.and_then(|at| pick_of(&items[at])).map(str::to_owned) {
+                    if let Some(next) = at.and_then(|at| opens_of(&items[at])).map(str::to_owned) {
+                        view.update(cx, |view, cx| view.show_search_view(Some(next), window, cx));
+                    } else if let Some(handler) = at.and_then(|at| pick_of(&items[at])).map(str::to_owned) {
                         view.update(cx, |view, cx| view.pick_searched(&handler, window, cx));
                     }
                     return;
                 }
-                let visible = shown(items, &query);
                 keys_highlight.set(moved(keys_highlight.get(), &picks, key == "up"));
                 // The item the arrows are on scrolls into view in a long list.
                 if let Some(place) = keys_highlight.get().and_then(|at| visible.iter().position(|shown| *shown == at)) {
@@ -380,16 +488,25 @@ mod tests {
     use super::*;
 
     fn button(id: u64, text: &str, keep: bool) -> Node {
+        view_button(id, text, keep, "")
+    }
+
+    /// A button with `extra` props written after its `keep`, like `, "view": "new"`.
+    fn view_button(id: u64, text: &str, keep: bool, extra: &str) -> Node {
         let json = format!(
-            r##"{{ "id": 0, "type": "#root", "children": [{{ "id": {id}, "type": "Button", "props": {{ "onClick": "{id}:onClick", "keep": {keep} }}, "children": [{{ "id": {}, "type": "#text", "text": "{text}" }}] }}] }}"##,
+            r##"{{ "id": 0, "type": "#root", "children": [{{ "id": {id}, "type": "Button", "props": {{ "onClick": "{id}:onClick", "keep": {keep}{extra} }}, "children": [{{ "id": {}, "type": "#text", "text": "{text}" }}] }}] }}"##,
             id + 1000
         );
         tree::Tree::parse(&json).unwrap().children.remove(0)
     }
 
     fn heading(id: u64, text: &str) -> Node {
+        view_heading(id, text, "")
+    }
+
+    fn view_heading(id: u64, text: &str, extra: &str) -> Node {
         let json = format!(
-            r##"{{ "id": 0, "type": "#root", "children": [{{ "id": {id}, "type": "Heading", "props": {{ "level": 4 }}, "children": [{{ "id": {}, "type": "#text", "text": "{text}" }}] }}] }}"##,
+            r##"{{ "id": 0, "type": "#root", "children": [{{ "id": {id}, "type": "Heading", "props": {{ "level": 4{extra} }}, "children": [{{ "id": {}, "type": "#text", "text": "{text}" }}] }}] }}"##,
             id + 1000
         );
         tree::Tree::parse(&json).unwrap().children.remove(0)
@@ -405,15 +522,37 @@ mod tests {
             button(5, "zsh", false),
             button(6, "Search everything", true),
         ];
-        assert_eq!(shown(&items, ""), vec![0, 1, 2, 3, 4, 5]);
-        assert_eq!(shown(&items, "BUILD"), vec![0, 1, 3, 5], "a heading shows over what shows of its group");
-        assert_eq!(shown(&items, "zsh"), vec![3, 4, 5], "a group with nothing that shows loses its heading");
-        assert_eq!(shown(&items, "nothing like it"), vec![3, 5], "the kept item shows whatever is typed");
-        let picks = pickable(&items, &shown(&items, "e"));
+        assert_eq!(shown(&items, "", None), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(shown(&items, "BUILD", None), vec![0, 1, 3, 5], "a heading shows over what shows of its group");
+        assert_eq!(shown(&items, "zsh", None), vec![3, 4, 5], "a group with nothing that shows loses its heading");
+        assert_eq!(shown(&items, "nothing like it", None), vec![3, 5], "the kept item shows whatever is typed");
+        let picks = pickable(&items, &shown(&items, "e", None));
         assert_eq!(picks, vec![1, 2, 5]);
         assert_eq!(moved(None, &picks, false), Some(1));
         assert_eq!(moved(Some(1), &picks, true), Some(5), "Up wraps past the top");
         assert_eq!(lit(None, &picks, true), Some(1), "Enter picks the first match");
         assert_eq!(lit(Some(4), &picks, true), Some(1), "a highlight that no longer shows is dropped");
+    }
+
+    #[test]
+    fn an_item_shows_only_in_its_view_and_a_search_view_item_only_while_something_is_typed() {
+        let new = r#", "view": "new""#;
+        let find = r#", "view": "search""#;
+        let items = vec![
+            button(1, "Fix the build", false),
+            view_button(2, "New...", false, r#", "opens": "new""#),
+            view_heading(3, "New", find),
+            view_button(4, "New terminal", false, find),
+            view_button(5, "Search everything", true, find),
+            view_heading(6, "Beside the chat", new),
+            view_button(7, "Terminal", false, new),
+        ];
+        assert_eq!(shown(&items, "", None), vec![0, 1], "the first view holds what has no view, and nothing of search");
+        assert_eq!(shown(&items, "term", None), vec![2, 3, 4], "typing shows the matching items of search under their heading, and the kept one");
+        assert_eq!(shown(&items, "", Some("new")), vec![5, 6]);
+        assert_eq!(shown(&items, "zzz", Some("new")), Vec::<usize>::new(), "no item of the view matches");
+        assert_eq!(opens_of(&items[1]), Some("new"));
+        assert_eq!(pick_of(&items[1]), None, "an item that opens a view picks nothing");
+        assert_eq!(pickable(&items, &shown(&items, "", None)), vec![0, 1]);
     }
 }

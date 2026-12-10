@@ -1827,6 +1827,11 @@ esac"##,
         ("tabs-menu-open", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
         ("tabs-menu-search", panes_session.clone(), None, Some("click:100,15;wait:300;type:cart;wait:300"), "Review"),
         ("tabs-menu-search-empty", panes_session.clone(), None, Some("click:100,15;wait:300;type:nothing like it;wait:300"), "Review"),
+        // Typed "term": the new terminal that matches shows under the open tabs, with Search everything.
+        ("tabs-menu-find", panes_session.clone(), None, Some("click:100,15;wait:300;type:term;wait:300"), "Review"),
+        // The menu's New… row picked: the second view, with its own field, a back row, a chat for each agent and a terminal beside the chat.
+        ("tabs-menu-new", panes_session.clone(), None, Some("click:100,15;wait:300;click:140,268;wait:300"), "Review"),
+        ("tabs-menu-new-search", panes_session.clone(), None, Some("click:100,15;wait:300;click:140,268;wait:300;type:cl;wait:300"), "Review"),
         ("tabs-title-running", panes_session.clone(), None, None, "Review"),
         // The menu open with a terminal docked beside this chat: its row has the dock's mark in place of the terminal's icon.
         ("tabs-menu-docked", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
