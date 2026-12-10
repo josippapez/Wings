@@ -11,7 +11,7 @@ use crate::{
         ActivateTab, CheckForUpdates, ClosePane, CloseTab, CloseWindow, DecreaseFontSize, FocusDown,
         FocusLeft, FocusRight, FocusUp, GoBack, GoForward, IncreaseFontSize, Minimize, MoveTabLeft,
         MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
-        ResetFontSize, ShowNotifications, SidebarProjects, SidebarSessions, SplitDown, SplitRight,
+        ResetFontSize, ShowNotifications, SplitDown, SplitRight,
         ToggleFullScreen, TogglePalette, ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar,
         NewChat, ThemeDark, ThemeLight, ThemeSystem, ToggleView, Zoom, ZoomPane,
     },
@@ -20,7 +20,7 @@ use crate::{
     terminal_view::{DEFAULT_FONT_SIZE, font_size},
 };
 
-use super::{Active, NotifyWorkspace, Workspace, settings::ThemeMode, sidebar};
+use super::{Active, NotifyWorkspace, Workspace, settings::ThemeMode};
 
 impl Workspace {
     /// Binds the window's actions on its root, in the order they are tried.
@@ -121,11 +121,9 @@ impl Workspace {
                     this.new_chat(window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &SidebarProjects, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Projects, cx)))
             .on_action(cx.listener(|this, _: &ThemeLight, _, cx| this.set_theme_mode(ThemeMode::Light, cx)))
             .on_action(cx.listener(|this, _: &ThemeDark, _, cx| this.set_theme_mode(ThemeMode::Dark, cx)))
             .on_action(cx.listener(|this, _: &ThemeSystem, _, cx| this.set_theme_mode(ThemeMode::System, cx)))
-            .on_action(cx.listener(|this, _: &SidebarSessions, _, cx| this.set_sidebar_style(sidebar::SidebarStyle::Sessions, cx)))
             .on_action(
                 cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),
             )

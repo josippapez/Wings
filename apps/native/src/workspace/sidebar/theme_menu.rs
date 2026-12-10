@@ -1,7 +1,9 @@
 //! The sidebar footer's theme button: one icon (a sun while Light shows, a moon while a dark theme does, a monitor while
 //! following the system) that opens Light, Dark and "Follow the system", so the theme is a click away from Settings.
 
-use gpui::{AnyElement, Context, KeyDownEvent, Role, Toggled, Window, div, prelude::*};
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{AnyElement, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, Role, Toggled, Window, div, prelude::*};
 
 use crate::{
     icons::{Icon, icon},
@@ -10,7 +12,21 @@ use crate::{
     workspace::{NotifyWorkspace, Workspace, settings::ThemeMode},
 };
 
-use super::style::Menu;
+/// The open menu of a footer button, with its focus and keys.
+pub(super) struct Menu {
+    pub(super) focus: FocusHandle,
+    pub(super) keys: MenuKeys,
+}
+
+impl Menu {
+    pub(super) fn new(focus: FocusHandle) -> Self {
+        Self { focus, keys: MenuKeys::default() }
+    }
+}
+
+/// Where the button is, so a press on it toggles the menu rather than reopens it.
+#[derive(Default)]
+pub(super) struct Trigger(pub(super) Rc<Cell<Option<Bounds<Pixels>>>>);
 
 impl Workspace {
     fn toggle_theme_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -35,8 +35,6 @@ actions!(
         ToggleSidebar,
         ToggleView,
         NewChat,
-        SidebarProjects,
-        SidebarSessions,
         ThemeLight,
         ThemeDark,
         ThemeSystem,

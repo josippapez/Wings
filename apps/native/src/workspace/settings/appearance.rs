@@ -154,12 +154,6 @@ impl Workspace {
                     .into(),
                 cx,
             ),
-            ui::setting_row(
-                "Sidebar style",
-                "Projects lists your projects, with the agents under them. Sessions lists every agent in one list.",
-                None,
-                self.sidebar_style_control(cx),
-            ),
             self.select_row(
                 "line-height",
                 "Line height",

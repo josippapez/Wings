@@ -20,7 +20,7 @@ use crate::{
     page::plugin::TabAgent,
     theme,
     ui::motion::{self, Phase},
-    workspace::{Workspace, agent_list::{At, Shape}},
+    workspace::{Workspace, agent_list::At},
 };
 
 use super::{AgentKey, text::Scale};
@@ -150,7 +150,7 @@ impl<K: Hash + Eq, G> Plan<K, G> {
     }
 }
 
-/// An agent as a card or a row was last drawn from it.
+/// An agent as a row was last drawn from it.
 #[derive(Clone)]
 pub(in crate::workspace) enum Snap {
     Pane(usize, Agent),
@@ -177,7 +177,6 @@ impl ProjectSnap {
 /// The lists that rise and fade their rows.
 #[derive(Default)]
 pub(in crate::workspace) struct Lists {
-    pub(in crate::workspace) sessions: Arrivals<AgentKey, Snap>,
     pub(in crate::workspace) agents: Arrivals<AgentKey, Snap>,
     pub(in crate::workspace) projects: Arrivals<PathBuf, ProjectSnap>,
     flips: RefCell<Flips>,
@@ -196,12 +195,8 @@ struct Flip {
     at: Instant,
 }
 
-pub(in crate::workspace) fn key_label(key: AgentKey) -> String {
-    format!("{key:?}")
-}
-
 impl Workspace {
-    /// The Sessions list's `Earlier`, its Projects part or the project list's Older was opened or closed.
+    /// The project list's Older was opened or closed.
     pub(in crate::workspace) fn flip_disclosure(&self, name: &'static str, open: bool, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let mut flips = self.side.arrivals.flips.borrow_mut();
@@ -259,13 +254,13 @@ impl Workspace {
         vec![motion::disclosure(name, number, phase, body)]
     }
 
-    /// An agent that went, as a card or a row, drawn from what it was.
-    pub(in crate::workspace) fn agent_ghost(&self, snap: &Snap, shape: Shape, cx: &mut Context<Self>) -> AnyElement {
+    /// An agent that went, as a row, drawn from what it was.
+    pub(in crate::workspace) fn agent_ghost(&self, snap: &Snap, cx: &mut Context<Self>) -> AnyElement {
         match snap {
-            Snap::Pane(pane, agent) => self.agent_entry(At::Pane(*pane), agent, false, shape, cx),
-            Snap::Loose(key, agent) => self.agent_entry(At::Loose(*key), agent, false, shape, cx),
+            Snap::Pane(pane, agent) => self.agent_row(At::Pane(*pane), agent, false, cx),
+            Snap::Loose(key, agent) => self.agent_row(At::Loose(*key), agent, false, cx),
             Snap::Tab(path, tab, agent, state) => {
-                self.tab_agent_entry(path.clone(), *tab, agent.clone(), *state, shape, cx)
+                self.tab_agent_row(path.clone(), *tab, agent.clone(), *state, cx)
             }
         }
     }

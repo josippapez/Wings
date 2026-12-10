@@ -11,6 +11,7 @@ use wings_spaces::spaces::GitStatus;
 
 use super::{INITIAL_WIDTH, MAX_WIDTH, MIN_WIDTH, State, order::Sort};
 use crate::{
+    agents::AgentState,
     projects::{test_dir, test_repo},
     saved,
     workspace::{
@@ -77,9 +78,9 @@ fn sidebar_unread_completion_is_bold_until_its_project_and_agent_are_opened() {
 fn sidebar_current_project_and_worktrees_share_one_card() {
     let dir = test_dir("sidebar-project-card");
     let (_app, mut window, folders) = open(&dir, &["alpha", "alpha-fix", "beta"]);
-    window.update(|w, _, cx| {
     // The Terminals view lists terminals under the shown project, which this spacing leaves out.
     window.update(|w, window, cx| w.set_view(crate::workspace::views::View::Chat, None, window, cx));
+    window.update(|w, _, cx| {
         w.projects[1].child = true;
         cx.notify_workspace();
     });
@@ -870,11 +871,11 @@ fn dragging_a_project_past_others_moves_it_there_and_saves_the_list_once_it_is_l
 fn a_press_that_hardly_moves_still_selects_and_escape_puts_a_dragged_project_back() {
     let dir = test_dir("sidebar-drag-click");
     let (app, mut window, folders) = open(&dir, &["alpha", "beta", "gamma"]);
+    // The Terminals view lists terminals under the shown project, which this leaves out.
+    window.update(|w, window, cx| w.set_view(crate::workspace::views::View::Chat, None, window, cx));
     window.draw();
     let file = dir.join("spaces.json");
     let before = std::fs::read(&file).unwrap();
-    // The Terminals view lists terminals under the shown project, which this leaves out.
-    window.update(|w, window, cx| w.set_view(crate::workspace::views::View::Chat, None, window, cx));
     let shown = |window: &TestAppWindow<Workspace>| window.read(|w, _| w.project().to_path_buf());
 
     let beta = row("beta");
@@ -1168,302 +1169,6 @@ fn a_file_saved_before_the_sidebar_text_setting_gets_the_default_size() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-// ---- The Sessions style ----
-
-use super::{GroupBy, SidebarStyle};
-use crate::agents::{Agent, AgentState, Scan};
-
-/// An agent in `project`, started at `started` so a scan after scan gives the same process.
-fn made(pane: usize, project: &Path, state: AgentState, name: &str, started: u64) -> Agent {
-    Agent { name: Some(name.into()), started_at: started, state_since: Some(started), ..sidebar_agent(pane, project, state) }
-}
-
-fn apply(window: &mut TestAppWindow<Workspace>, agents: Vec<Agent>) {
-    window.update(|w, _, cx| w.apply(Scan { agents, panes: Default::default() }, cx));
-    window.draw();
-}
-
-fn y(name: &str) -> f32 {
-    crate::ui::spot_at(name).unwrap_or_else(|| panic!("{name} wasn't drawn")).origin.y.as_f32()
-}
-
-fn style_of(window: &TestAppWindow<Workspace>) -> (SidebarStyle, GroupBy) {
-    window.read(|w, _| (w.side.style, w.side.group))
-}
-
-fn click(window: &mut TestAppWindow<Workspace>, spot: &str) {
-    window.simulate_click(crate::ui::spot_at(spot).unwrap_or_else(|| panic!("{spot} wasn't drawn")).center(), MouseButton::Left);
-    window.draw();
-}
-
-/// Three agents over two projects, one pane each: alpha's first, beta's, then a new tab of alpha, so the last is the
-/// newest. Their processes started at `starts`, oldest first. Returns their panes, in that order.
-fn three_agents(
-    window: &mut TestAppWindow<Workspace>,
-    folders: &[PathBuf],
-    states: [AgentState; 3],
-    starts: [u64; 3],
-) -> [usize; 3] {
-    let panes = window.update(|w, window, cx| {
-        let first = w.focused_pane().unwrap();
-        w.switch_project(folders[1].clone(), window, cx);
-        let second = w.focused_pane().unwrap();
-        w.switch_project(folders[0].clone(), window, cx);
-        w.new_terminal(window, cx);
-        [first, second, w.focused_pane().unwrap()]
-    });
-    let projects = [&folders[0], &folders[1], &folders[0]];
-    let names = ["Fix checkout", "Review API", "Write docs"];
-    apply(window, (0..3).map(|at| made(panes[at], projects[at], states[at], names[at], starts[at])).collect());
-    panes
-}
-
-fn sessions_open() -> (TestApp, TestAppWindow<Workspace>, Vec<PathBuf>, PathBuf) {
-    let dir = test_dir(&format!("sidebar-sessions-{}", std::thread::current().name().unwrap_or("t").replace("::", "-")));
-    let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
-    window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Sessions, cx));
-    window.draw();
-    (app, window, folders, dir)
-}
-
-#[test]
-fn the_sidebar_style_switches_from_the_menu_settings_and_palette_and_is_kept_after_a_relaunch() {
-    let dir = test_dir("sidebar-style");
-    let (app, mut window, _) = open(&dir, &["alpha", "beta"]);
-    window.draw();
-    assert_eq!(style_of(&window), (SidebarStyle::Projects, GroupBy::Flat), "the default is today's list");
-    assert!(crate::ui::spot_at("sessions-projects").is_none());
-
-    // The button in the heading opens the menu: the styles, and the groupings only in Sessions.
-    click(&mut window, "sidebar-style");
-    assert!(crate::ui::spot_at("sidebar-style:Sessions").is_some() && crate::ui::spot_at("sidebar-group:Status").is_none());
-    click(&mut window, "sidebar-style:Sessions");
-    assert_eq!(style_of(&window).0, SidebarStyle::Sessions);
-    assert!(window.read(|w, _| w.side.style_menu.is_none()), "picking closes the menu");
-    assert!(crate::ui::spot_at("sessions-projects").is_some(), "Sessions isn't drawn");
-    click(&mut window, "sidebar-style");
-    click(&mut window, "sidebar-group:Status");
-    assert_eq!(style_of(&window), (SidebarStyle::Sessions, GroupBy::Status));
-
-    // The palette has an entry for each style.
-    let titles = window.read(|w, _| w.palette_commands().into_iter().map(|command| command.0).collect::<Vec<_>>());
-    assert!(titles.contains(&"Sidebar: Sessions") && titles.contains(&"Sidebar: Projects"));
-    crate::ui::forget_spots();
-    window.update(|_, window, cx| window.dispatch_action(Box::new(crate::actions::SidebarProjects), cx));
-    window.draw();
-    assert_eq!(style_of(&window).0, SidebarStyle::Projects);
-    assert!(crate::ui::spot_at("sessions-projects").is_none());
-    window.update(|_, window, cx| window.dispatch_action(Box::new(crate::actions::SidebarSessions), cx));
-    assert_eq!(style_of(&window).0, SidebarStyle::Sessions);
-
-    // Settings, next to the sidebar's text size.
-    window.update(|w, window, cx| {
-        w.open_settings(window, cx);
-        w.set_settings_section(crate::workspace::settings::Section::Text, cx);
-    });
-    window.draw();
-    click(&mut window, "setting-sidebar-style:Projects");
-    assert_eq!(style_of(&window).0, SidebarStyle::Projects);
-    click(&mut window, "setting-sidebar-style:Sessions");
-    assert_eq!(style_of(&window).0, SidebarStyle::Sessions);
-
-    drop((window, app));
-    let (_app, window, _) = open(&dir, &["alpha", "beta"]);
-    assert_eq!(style_of(&window), (SidebarStyle::Sessions, GroupBy::Status), "a relaunch forgot the choice");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn a_file_from_before_the_style_setting_opens_as_projects() {
-    let old: saved::Settings = serde_json::from_str(r#"{"sidebar_width": 260.0, "project_sort": "name"}"#).unwrap();
-    let state = State::load(&old, &[]);
-    assert_eq!((state.style, state.group, state.earlier_open, state.projects_open), (SidebarStyle::Projects, GroupBy::Flat, true, false));
-    assert_eq!(state.saved().sidebar_style.as_deref(), Some("projects"));
-}
-
-#[test]
-fn the_peek_of_a_closed_sidebar_shows_the_style_and_follows_a_change_at_once() {
-    let (app, mut window, _, dir) = sessions_open();
-    press(&mut window, "b");
-    window.draw();
-    window.simulate_mouse_move(point(px(3.0), px(300.0)));
-    app.advance_clock(Duration::from_millis(70));
-    app.run_until_parked();
-    window.draw();
-    assert!(window.read(|w, _| w.side.peek.open));
-    assert!(crate::ui::spot_at("sessions-projects").is_some(), "the peek shows the project list");
-    crate::ui::forget_spots();
-    window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Projects, cx));
-    window.draw();
-    assert!(crate::ui::spot_at("sessions-projects").is_none() && crate::ui::spot_at("sidebar-style").is_some());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn cards_keep_their_place_newest_first_and_a_click_goes_to_the_agent_in_its_project() {
-    let (_app, mut window, folders, dir) = sessions_open();
-    let now = super::now_ms();
-    let [first, second, third] = three_agents(&mut window, &folders, [AgentState::Idle; 3], [now - 3000, now - 2000, now - 1000]);
-    let order = |window: &TestAppWindow<Workspace>| {
-        let _ = window;
-        let mut cards = [first, second, third].map(|pane| (y(&format!("agent-row:{pane}")) as i32, pane)).to_vec();
-        cards.sort();
-        cards.into_iter().map(|(_, pane)| pane).collect::<Vec<_>>()
-    };
-    assert_eq!(order(&window), [third, second, first], "the newest isn't first");
-    // A state change, a project switch and a click leave them where they are.
-    for states in [[AgentState::Blocked, AgentState::Done, AgentState::Working], [AgentState::Working, AgentState::Idle, AgentState::Blocked]] {
-        let projects = [&folders[0], &folders[1], &folders[0]];
-        let panes = [first, second, third];
-        apply(&mut window, (0..3).map(|at| made(panes[at], projects[at], states[at], ["Fix checkout", "Review API", "Write docs"][at], now - 3000 + 1000 * at as u64)).collect());
-        assert_eq!(order(&window), [third, second, first], "a state change moved a card");
-    }
-    window.update(|w, window, cx| w.switch_project(folders[1].clone(), window, cx));
-    window.draw();
-    assert_eq!(order(&window), [third, second, first], "a project switch moved a card");
-    // The agent of the other project: the click shows that project and its pane.
-    window.update(|w, window, cx| w.switch_project(folders[0].clone(), window, cx));
-    window.draw();
-    click(&mut window, &format!("agent-row:{second}"));
-    window.read(|w, _| {
-        assert_eq!(w.project(), folders[1]);
-        assert_eq!(w.focused_pane(), Some(second));
-    });
-    window.draw();
-    assert_eq!(order(&window), [third, second, first], "a click moved a card");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn group_by_status_project_and_date_group_the_cards_and_leave_out_empty_groups() {
-    let (_app, mut window, folders, dir) = sessions_open();
-    let now = super::now_ms();
-    let day = 24 * 60 * 60 * 1000;
-    // Noon yesterday, local time: 25 hours back is two days ago in the first hour after midnight.
-    let yesterday = chrono::Local::now().date_naive().pred_opt().and_then(|date| date.and_hms_opt(12, 0, 0));
-    let yesterday = yesterday.and_then(|noon| noon.and_local_timezone(chrono::Local).single()).unwrap().timestamp_millis() as u64;
-    // Oldest first: three days ago (blocked), yesterday (working), now (idle).
-    let [a, b, c] = three_agents(&mut window, &folders, [AgentState::Blocked, AgentState::Working, AgentState::Idle], [now - 3 * day, yesterday, now - 1000]);
-    let group = |window: &mut TestAppWindow<Workspace>, group: GroupBy| {
-        crate::ui::forget_spots();
-        window.update(|w, _, cx| w.set_group_by(group, cx));
-        window.draw();
-    };
-    let label = |name: &str| y(&format!("sessions-group:{name}"));
-    group(&mut window, GroupBy::Flat);
-    assert!(crate::ui::spot_at("sessions-group:Working").is_none(), "None shows no heading");
-
-    group(&mut window, GroupBy::Status);
-    assert!(label("Needs you") < y(&format!("agent-row:{a}")) && y(&format!("agent-row:{a}")) < label("Working"));
-    assert!(label("Working") < y(&format!("agent-row:{b}")) && y(&format!("agent-row:{b}")) < label("Ready"));
-    assert!(label("Ready") < y(&format!("agent-row:{c}")));
-    // No agent is working any more: the group goes.
-    crate::ui::forget_spots();
-    apply(&mut window, vec![
-        made(a, &folders[0], AgentState::Blocked, "Fix checkout", now - 3 * day),
-        made(b, &folders[1], AgentState::Idle, "Review API", yesterday),
-        made(c, &folders[0], AgentState::Idle, "Write docs", now - 1000),
-    ]);
-    assert!(crate::ui::spot_at("sessions-group:Working").is_none() && crate::ui::spot_at("sessions-group:Ready").is_some());
-
-    group(&mut window, GroupBy::Project);
-    assert!(label("alpha") < y(&format!("agent-row:{c}")) && y(&format!("agent-row:{c}")) < y(&format!("agent-row:{a}")), "alpha's cards are newest first");
-    assert!(y(&format!("agent-row:{a}")) < label("beta") && label("beta") < y(&format!("agent-row:{b}")));
-    // The sidebar's project order decides, not the names.
-    crate::ui::forget_spots();
-    window.update(|w, _, cx| { w.projects.swap(0, 1); cx.notify_workspace(); });
-    window.draw();
-    assert!(label("beta") < label("alpha"));
-
-    group(&mut window, GroupBy::Date);
-    assert!(label("Today") < label("Yesterday") && label("Yesterday") < label("Earlier this week"));
-    assert!(label("Today") < y(&format!("agent-row:{c}")) && label("Yesterday") < y(&format!("agent-row:{b}")) && label("Earlier this week") < y(&format!("agent-row:{a}")));
-    assert!(crate::ui::spot_at("sessions-group:Older").is_none());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn the_agents_section_is_only_drawn_in_the_projects_style() {
-    let (_app, mut window, folders, dir) = sessions_open();
-    let [first, ..] = three_agents(&mut window, &folders, [AgentState::Idle; 3], [1, 2, 3]);
-    assert!(crate::ui::spot_at("agents-section").is_none(), "Sessions still draws the Agents section");
-    assert!(crate::ui::spot_at(&format!("agent-row:{first}")).is_some());
-    crate::ui::forget_spots();
-    window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Projects, cx));
-    window.draw();
-    assert!(crate::ui::spot_at("agents-section").is_some() && crate::ui::spot_at(&format!("agent-row:{first}")).is_some());
-    assert!(crate::ui::spot_at("sessions-empty").is_none());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn an_empty_sessions_list_says_what_to_do() {
-    let (_app, window, _, dir) = sessions_open();
-    assert!(crate::ui::spot_at("sessions-empty").is_some());
-    drop(window);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn earlier_and_projects_stay_open_or_shut_after_a_relaunch() {
-    let dir = test_dir("sidebar-sessions-disclosures");
-    let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
-    crate::ui::forget_spots();
-    window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Sessions, cx));
-    // A session that sleeps is a slim row under Earlier.
-    let pane = window.update(|w, _, cx| {
-        cx.notify_workspace();
-        let pane = w.focused_pane().unwrap();
-        let open = w.panes.get_mut(&pane).unwrap();
-        open.session = Some(saved::SavedSession { kind: saved::SessionKind::Claude, id: "s1".into(), args: Vec::new(), name: Some("Old chat".into()), launcher: None });
-        open.asleep = true;
-        pane
-    });
-    window.draw();
-    assert!(crate::ui::spot_at(&format!("earlier-row:{pane}")).is_some(), "Earlier starts open");
-    assert!(crate::ui::spot_at("project:alpha").is_none(), "Projects starts shut");
-    click(&mut window, "earlier-sessions");
-    click(&mut window, "sessions-projects");
-    rest(&app, &mut window);
-    crate::ui::forget_spots();
-    window.update(|_, _, cx| cx.notify_workspace());
-    window.draw();
-    assert!(crate::ui::spot_at(&format!("earlier-row:{pane}")).is_none());
-    assert!(crate::ui::spot_at("project:alpha").is_some() && crate::ui::spot_at("project:beta").is_some(), "Projects has the project rows");
-    drop((window, app));
-    let (_app, window, _) = open(&dir, &["alpha", "beta"]);
-    window.read(|w, _| assert_eq!((w.side.earlier_open, w.side.projects_open), (false, true)));
-    let _ = folders;
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn a_cards_age_and_spinner_step_in_live_slots_without_redrawing_the_sidebar() {
-    let (app, mut window, folders, dir) = sessions_open();
-    window.update(|w, _, cx| {
-        w.agents.insert(77, sidebar_agent(77, &folders[0], AgentState::Working));
-        cx.notify_workspace();
-    });
-    window.draw();
-    app.run_until_parked();
-    window.draw();
-    assert!(crate::ui::live::placed("agent-age-77").is_some(), "the card's age isn't in a live slot");
-    let drawn = |window: &TestAppWindow<Workspace>| window.read(|w, cx| {
-        let parts = w.parts.as_ref().unwrap();
-        (parts.sidebar.read(cx).drawn, parts.main.read(cx).drawn, parts.title_bar.read(cx).drawn)
-    });
-    let before = drawn(&window);
-    for _ in 0..3 {
-        app.advance_clock(Duration::from_secs(1));
-        app.run_until_parked();
-        window.draw();
-    }
-    let after = drawn(&window);
-    eprintln!("[measure] Sessions card, 3 clock steps: sidebar {}, main {}, title bar {}", after.0 - before.0, after.1 - before.1, after.2 - before.2);
-    assert_eq!(after, before, "a clock step redrew the window's pieces");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 mod card_slide {
     use super::*;
 
@@ -1634,42 +1339,18 @@ fn the_list_gives_back_scroll_it_no_longer_needs() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A settings file written when the sidebar had a Sessions style still loads: its width and sort are kept and the
+/// choice and its grouping are dropped.
 #[test]
-fn the_sessions_menu_sorts_the_cards_by_each_of_the_sidebars_sorts() {
-    let (_app, mut window, folders, dir) = sessions_open();
-    let now = super::now_ms();
-    let [first, second, third] = three_agents(&mut window, &folders, [AgentState::Idle; 3], [now - 3000, now - 2000, now - 1000]);
-    // beta was added after alpha, and the oldest session was the last to change state.
-    window.update(|w, _, cx| {
-        for entry in &mut w.projects {
-            entry.added = Some(if entry.path == folders[1] { 20 } else { 10 });
-        }
-        cx.notify();
-    });
-    let mut agents = window.read(|w, _| [first, second, third].map(|pane| w.agents[&pane].clone()));
-    agents[0].state_since = Some(now);
-    apply(&mut window, agents.into());
-    let order = |window: &TestAppWindow<Workspace>| {
-        let _ = window;
-        let mut cards = [first, second, third].map(|pane| (y(&format!("agent-row:{pane}")) as i32, pane)).to_vec();
-        cards.sort();
-        cards.into_iter().map(|(_, pane)| pane).collect::<Vec<_>>()
-    };
-    let pick = |window: &mut TestAppWindow<Workspace>, label: &str| {
-        click(window, "sidebar-style");
-        click(window, &format!("sidebar-sort:{label}"));
-        assert!(window.read(|w, _| w.side.style_menu.is_none()), "picking a sort closes the menu");
-    };
-    assert_eq!(order(&window), [third, second, first], "Manual isn't newest first");
-    pick(&mut window, "Name");
-    assert_eq!(order(&window), [first, second, third], "Name isn't by the session's name");
-    pick(&mut window, "Last worked on");
-    assert_eq!(order(&window), [first, third, second], "Last worked on isn't by the latest change");
-    pick(&mut window, "Added");
-    assert_eq!(order(&window), [second, third, first], "Added isn't by the project's added time");
-    pick(&mut window, "Manual");
-    assert_eq!(order(&window), [third, second, first]);
-    std::fs::remove_dir_all(dir).unwrap();
+fn a_file_that_chose_the_sessions_style_still_loads() {
+    let old: saved::Settings = serde_json::from_str(
+        r#"{"sidebar_width": 260.0, "project_sort": "name", "sidebar_style": "sessions", "sidebar_group": "date", "sessions_earlier_open": false, "sessions_projects_open": true}"#,
+    )
+    .unwrap();
+    let state = State::load(&old, &[]);
+    assert_eq!((state.width, state.sort), (260.0, Sort::Name));
+    let kept = serde_json::to_string(&state.saved()).unwrap();
+    assert!(!kept.contains("sidebar_style") && !kept.contains("sessions_"), "{kept}");
 }
 
 /// What the sidebar's lists do when something comes into them, goes out of them or is dragged: the disclosures' bodies
@@ -1693,73 +1374,6 @@ mod motion {
         for _ in 0..8 {
             pass(app, window, 60);
         }
-    }
-
-    fn sleeper(window: &mut TestAppWindow<Workspace>) -> usize {
-        window.update(|w, _, cx| {
-            cx.notify_workspace();
-            let pane = w.focused_pane().unwrap();
-            let open = w.panes.get_mut(&pane).unwrap();
-            open.session = Some(saved::SavedSession { kind: saved::SessionKind::Claude, id: "s1".into(), args: Vec::new(), name: Some("Old chat".into()), launcher: None });
-            open.asleep = true;
-            pane
-        })
-    }
-
-    #[test]
-    fn earlier_rises_in_when_it_opens_and_fades_out_when_it_closes() {
-        let (app, mut window, _, dir) = sessions_open();
-        let pane = sleeper(&mut window);
-        window.draw();
-        settle(&app, &mut window);
-        assert!(noted("disclosure:earlier").is_none(), "it starts open and settled, with no rise");
-        let row = format!("earlier-row:{pane}");
-        forget_noted();
-        click(&mut window, "earlier-sessions");
-        let (opacity, offset) = noted("disclosure:earlier").expect("kept while it fades");
-        assert!(opacity > 0.95 && offset == 0.0, "{opacity} {offset}");
-        assert!(crate::ui::spot_at(&row).is_some());
-        pass(&app, &mut window, 60);
-        let (opacity, _) = noted("disclosure:earlier").unwrap();
-        assert!(opacity > 0.0 && opacity < 0.8, "going: {opacity}");
-        pass(&app, &mut window, 100);
-        crate::ui::forget_spots();
-        window.update(|_, _, cx| cx.notify_workspace());
-        window.draw();
-        assert!(crate::ui::spot_at(&row).is_none(), "gone once it has faded");
-        forget_noted();
-        click(&mut window, "earlier-sessions");
-        let (opacity, offset) = noted("disclosure:earlier").expect("rising in");
-        assert!(opacity < 0.05 && offset > 7.0, "clear and below its place: {opacity} {offset}");
-        pass(&app, &mut window, 80);
-        let (opacity, offset) = noted("disclosure:earlier").unwrap();
-        assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
-        settle(&app, &mut window);
-        assert_eq!(noted("disclosure:earlier"), Some((1.0, 0.0)));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn projects_part_rises_in_and_fades_out_like_earlier() {
-        let (app, mut window, _, dir) = sessions_open();
-        settle(&app, &mut window);
-        forget_noted();
-        click(&mut window, "sessions-projects");
-        let (opacity, offset) = noted("disclosure:projects").expect("rising in");
-        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
-        settle(&app, &mut window);
-        forget_noted();
-        click(&mut window, "sessions-projects");
-        let (opacity, _) = noted("disclosure:projects").expect("fading out");
-        assert!(opacity > 0.95);
-        pass(&app, &mut window, 60);
-        assert!(noted("disclosure:projects").unwrap().0 < 0.8);
-        settle(&app, &mut window);
-        crate::ui::forget_spots();
-        window.update(|_, _, cx| cx.notify_workspace());
-        window.draw();
-        assert!(crate::ui::spot_at("project:alpha").is_none(), "gone after it faded");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1792,94 +1406,12 @@ mod motion {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    fn card(window: &TestAppWindow<Workspace>, pane: usize) -> Option<(f32, f32)> {
-        let _ = window;
-        noted(&format!("row:sessions:Pane({pane})"))
-    }
-
     fn add_agent(window: &mut TestAppWindow<Workspace>, folders: &[PathBuf], pane: usize, state: AgentState) {
         window.update(|w, _, cx| {
             w.agents.insert(pane, sidebar_agent(pane, &folders[0], state));
             cx.notify_workspace();
         });
         window.draw();
-    }
-
-    #[test]
-    fn a_new_card_rises_in_once_and_a_card_present_at_the_first_draw_doesnt() {
-        let dir = test_dir("sidebar-card-in");
-        let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
-        window.update(|w, _, cx| {
-            w.agents.insert(5, sidebar_agent(5, &folders[0], AgentState::Working));
-            w.set_sidebar_style(SidebarStyle::Sessions, cx);
-        });
-        window.draw();
-        assert_eq!(card(&window, 5), None, "the first draw is settled");
-        add_agent(&mut window, &folders, 6, AgentState::Working);
-        let (opacity, offset) = card(&window, 6).expect("it comes in");
-        assert!(opacity < 0.05 && offset > 7.0, "{opacity} {offset}");
-        pass(&app, &mut window, 80);
-        let (opacity, offset) = card(&window, 6).unwrap();
-        assert!(opacity > 0.2 && opacity < 0.98 && offset > 0.0 && offset < 7.0, "partway: {opacity} {offset}");
-        assert_eq!(card(&window, 5), None, "the one that was there doesn't");
-        settle(&app, &mut window);
-        assert_eq!(card(&window, 6), Some((1.0, 0.0)));
-        // A state change, a regrouping and a project switch move no card.
-        forget_noted();
-        add_agent(&mut window, &folders, 6, AgentState::Done);
-        window.update(|w, _, cx| w.set_sort(Sort::Name, cx));
-        window.draw();
-        window.update(|w, window, cx| w.switch_project(folders[1].clone(), window, cx));
-        window.draw();
-        settle(&app, &mut window);
-        assert_eq!((card(&window, 5), card(&window, 6)), (None, None));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_card_that_is_gone_fades_out_where_it_was_then_goes() {
-        let dir = test_dir("sidebar-card-out");
-        let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
-        window.update(|w, _, cx| {
-            w.agents.insert(5, sidebar_agent(5, &folders[0], AgentState::Working));
-            w.agents.insert(6, sidebar_agent(6, &folders[0], AgentState::Working));
-            w.set_sidebar_style(SidebarStyle::Sessions, cx);
-        });
-        window.draw();
-        settle(&app, &mut window);
-        forget_noted();
-        window.update(|w, _, cx| {
-            w.agents.remove(&5);
-            cx.notify_workspace();
-        });
-        window.draw();
-        let (opacity, offset) = card(&window, 5).expect("still drawn, fading");
-        assert!(opacity > 0.95 && offset == 0.0, "{opacity} {offset}");
-        assert!(crate::ui::spot_at("agent-row:5").is_some());
-        pass(&app, &mut window, 70);
-        let (opacity, _) = card(&window, 5).unwrap();
-        assert!(opacity > 0.0 && opacity < 0.7, "going: {opacity}");
-        crate::ui::forget_spots();
-        pass(&app, &mut window, 150);
-        assert!(crate::ui::spot_at("agent-row:5").is_none(), "gone once its exit is over");
-        assert!(crate::ui::spot_at("agent-row:6").is_some());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn under_reduce_motion_a_card_only_fades_in() {
-        let dir = test_dir("sidebar-card-reduce");
-        let (mut app, mut window, folders) = open(&dir, &["alpha", "beta"]);
-        window.update(|_, _, cx| cx.notify_workspace());
-        window.update(|w, _, cx| w.set_sidebar_style(SidebarStyle::Sessions, cx));
-        window.draw();
-        app.update(|cx| cx.set_reduce_motion(true));
-        add_agent(&mut window, &folders, 6, AgentState::Working);
-        assert_eq!(card(&window, 6).map(|(_, offset)| offset), Some(0.0));
-        pass(&app, &mut window, 80);
-        let (opacity, offset) = card(&window, 6).unwrap();
-        assert!(opacity > 0.2 && opacity < 0.98 && offset == 0.0, "{opacity} {offset}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

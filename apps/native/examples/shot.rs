@@ -553,12 +553,8 @@ fn scenes() {
     if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish")) {
         return sidebar(&mut cx, &config, &out);
     }
-    // `-- <out-dir> sidebar-sessions` renders only the Sessions style of the sidebar beside the Projects style.
     if std::env::args().nth(2).as_deref() == Some("sections") {
         return sections(&mut cx, &config, &out);
-    }
-    if std::env::args().nth(2).as_deref() == Some("sidebar-sessions") {
-        return sidebar_sessions(&mut cx, &config, &out);
     }
     // `-- <out-dir> project-board` renders the Project page as a board at 1440, 1000 and 640, resizing and moving items.
     if std::env::args().nth(2).as_deref() == Some("project-board") {
@@ -576,7 +572,7 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("page-motion") {
         return page_motion(&mut cx, &config, &out);
     }
-    // `-- <out-dir> sidebar-motion` renders the sidebar's disclosures, cards and a dragged project, partway and settled.
+    // `-- <out-dir> sidebar-motion` renders a dragged project of the sidebar, partway and settled.
     if std::env::args().nth(2).as_deref() == Some("sidebar-motion") {
         return sidebar_motion(&mut cx, &config, &out);
     }

@@ -10,12 +10,7 @@ pub(in crate::workspace) use arrivals::Snap;
 mod git;
 pub(super) mod highlight;
 mod nav_rows;
-mod recent;
-mod sessions;
-mod style;
 mod theme_menu;
-pub(super) use style::{GroupBy, SidebarStyle};
-pub(super) use sessions::{CardParts, card};
 pub(super) use nav_rows::{Look, NAV_GAP, NAV_ROW, nav_row, nav_row_tipped, row_hint};
 pub(super) use text::{Scale, SidebarText, TEXT_SIZES, snap_text, text_size};
 mod text;
@@ -55,20 +50,9 @@ pub(super) struct State {
     pub(super) width: f32,
     sort: Sort,
     older_open: bool,
-    /// Projects (the project list) or Sessions (one list of every agent).
-    style: SidebarStyle,
-    /// How the Sessions list is grouped.
-    group: GroupBy,
-    /// The Sessions list's "Earlier" group and its "Projects" part are open.
-    earlier_open: bool,
-    projects_open: bool,
-    /// The past sessions under the Sessions list.
-    pub(super) recent: recent::Recent,
-    style_menu: Option<style::Menu>,
-    style_trigger: style::Trigger,
     /// The footer's theme button: its open menu, and where the button is.
-    theme_menu: Option<style::Menu>,
-    theme_trigger: style::Trigger,
+    theme_menu: Option<theme_menu::Menu>,
+    theme_trigger: theme_menu::Trigger,
     /// The plugin sections turned off under each project, as `plugin:section`, by folder.
     sections_off: BTreeMap<String, BTreeSet<String>>,
     /// The plugin sections hidden under every project, as `plugin:section`.
@@ -135,15 +119,8 @@ impl Default for State {
             width: INITIAL_WIDTH,
             sort: Sort::default(),
             older_open: false,
-            style: SidebarStyle::default(),
-            group: GroupBy::default(),
-            earlier_open: true,
-            projects_open: false,
-            recent: Default::default(),
-            style_menu: None,
-            style_trigger: style::Trigger::default(),
             theme_menu: None,
-            theme_trigger: style::Trigger::default(),
+            theme_trigger: theme_menu::Trigger::default(),
             sections_off: BTreeMap::new(),
             sections_hidden: BTreeSet::new(),
             last_active: BTreeMap::new(),
@@ -186,11 +163,6 @@ impl State {
             },
             sort: Sort::parse(settings.project_sort.as_deref()),
             older_open: settings.older_open.unwrap_or(false),
-            style: SidebarStyle::parse(settings.sidebar_style.as_deref()),
-            group: GroupBy::parse(settings.sidebar_group.as_deref()),
-            earlier_open: settings.sessions_earlier_open.unwrap_or(true),
-            projects_open: settings.sessions_projects_open.unwrap_or(false),
-            recent: Default::default(),
             filters: filters::Filters {
                 idle: settings.sidebar_show_idle.unwrap_or(true),
                 worktrees: settings.sidebar_show_worktrees.unwrap_or(true),
@@ -211,10 +183,6 @@ impl State {
             sidebar_width: Some(self.width),
             project_sort: Some(self.sort.key().to_owned()),
             older_open: Some(self.older_open),
-            sidebar_style: Some(self.style.key().to_owned()),
-            sidebar_group: Some(self.group.key().to_owned()),
-            sessions_earlier_open: Some(self.earlier_open),
-            sessions_projects_open: Some(self.projects_open),
             sidebar_show_idle: Some(self.filters.idle),
             sidebar_show_worktrees: Some(self.filters.worktrees),
             sections_off: self.sections_off.clone(),

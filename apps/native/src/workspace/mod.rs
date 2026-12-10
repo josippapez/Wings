@@ -599,9 +599,6 @@ impl Workspace {
                 if this.window_active && this.disk_access.granting {
                     this.check_disk_access(cx);
                 }
-                if this.window_active {
-                    this.refresh_recent(false, cx);
-                }
                 if this.window_active && this.manage.check_due {
                     this.manage.check_due = false;
                     this.check_plugin_updates(false, cx);
@@ -690,7 +687,6 @@ impl Workspace {
         .detach();
         this.sidebar = settings.sidebar_open.unwrap_or(true);
         this.start_sidebar(&settings, window, cx);
-        this.refresh_recent(true, cx);
         this.plugin_ui.right_size = right_edge::Size::load(&settings);
         this.plugin_ui.diff_dock = diff::Dock::load(&settings);
         // The desktop showed the projects in its own saved order, not the list's. Once, the list takes that order.

@@ -32,7 +32,7 @@ use crate::workspace::{
 };
 
 use super::{
-    MIN_WIDTH, SidebarStyle, arrivals::ProjectSnap, now_ms,
+    MIN_WIDTH, arrivals::ProjectSnap, now_ms,
     text::{Scale, text_size},
     order::{self, Context as OrderBy, Ordered, Sort},
 };
@@ -139,21 +139,10 @@ impl Workspace {
             // The desktop's `nav px-2 pb-2` and its Terminals, the Projects heading, the list, the sections under it,
             // then Settings in `mx-2 mt-1` above the sidebar's `pb-2`.
             .children(self.sidebar_nav(cx))
-            .children(match self.side.style {
-                SidebarStyle::Projects => {
-                    self.side.arrivals.sessions.forget();
-                    vec![self.projects_header(cx), self.project_list(cx)]
-                }
-                SidebarStyle::Sessions => {
-                    self.side.arrivals.agents.forget();
-                    self.sessions_parts(cx)
-                }
-            })
+            .child(self.projects_header(cx))
+            .child(self.project_list(cx))
             .children(self.plugin_list(cx))
-            .children(match self.side.style {
-                SidebarStyle::Projects => self.agent_list(cx),
-                SidebarStyle::Sessions => None,
-            })
+            .children(self.agent_list(cx))
             .children(self.dock_line(cx))
             .child(
                 div()
@@ -383,9 +372,8 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            // The Chat view's header is "Projects" and a plus: how the list is shown comes up where the pointer is.
+                            // The Chat view's header is "Projects" and a plus: the filter and sort come up where the pointer is.
                             .when(chat, |tools| tools.opacity(0.0).group_hover("projects-header", |style| style.opacity(1.0)))
-                            .child(self.style_button(cx))
                     .child(
                         div().relative()
                             .child(ui::icon_button("filter-projects", Icon::SlidersHorizontal, "Filter projects", ButtonSize::Xs)

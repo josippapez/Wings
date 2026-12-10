@@ -202,8 +202,7 @@ pub(super) fn page_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     }
 }
 
-/// The sidebar's Sessions list: Earlier and Projects closing and opening, a card coming in and going out, and the
-/// Projects style's project dragged, each caught partway (60ms in) and settled.
+/// The sidebar's project dragged, most of the way onto the one above and let go, caught partway (60ms in) and settled.
 pub(super) fn sidebar_motion(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
     for width in [1000.0, 640.0] {
         let config = base.clone();
@@ -215,36 +214,6 @@ pub(super) fn sidebar_motion(cx: &mut VisualTestAppContext, base: &Config, out: 
         let window: AnyWindowHandle = handle.into();
         let name = |state: &str| out.join(format!("sidebar-motion-{state}-{width}.png"));
         settle(cx, window, Duration::from_secs(2));
-        let show = |cx: &mut VisualTestAppContext, agents: usize, sessions: bool| {
-            handle
-                .update(cx, |w, _, cx| {
-                    w.sample_sessions(agents, cx);
-                    w.sample_sidebar(sessions, "none", 248.0, false, cx);
-                })
-                .expect("set the sidebar");
-        };
-        let both = |cx: &mut VisualTestAppContext, state: &str| {
-            wait(cx, window, Duration::from_millis(60));
-            save(cx, window, &name(&format!("{state}-mid")));
-            wait(cx, window, Duration::from_millis(400));
-            save(cx, window, &name(&format!("{state}-done")));
-        };
-        show(cx, 5, true);
-        wait(cx, window, Duration::from_millis(400));
-        click(cx, window, spot("earlier-sessions"));
-        both(cx, "earlier-close");
-        click(cx, window, spot("earlier-sessions"));
-        both(cx, "earlier-open");
-        click(cx, window, spot("sessions-projects"));
-        both(cx, "projects-open");
-        click(cx, window, spot("sessions-projects"));
-        both(cx, "projects-close");
-        show(cx, 6, true);
-        both(cx, "card-in");
-        show(cx, 5, true);
-        both(cx, "card-out");
-        // A project dragged up the Projects style's list, most of the way onto the one above, then let go.
-        show(cx, 5, false);
         wait(cx, window, Duration::from_millis(400));
         let (from, over) = (spot("project:acme-api"), spot("project:acme-web"));
         let to = point(from.x, over.y - px(4.0));
@@ -930,79 +899,6 @@ pub(super) fn finder(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
         cx.simulate_keystrokes(window, "escape");
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
         wait(cx, window, Duration::from_millis(300));
-    }
-}
-
-/// The Sessions style of the sidebar beside the Projects style, with the same made-up agents: empty, flat at the
-/// narrowest, the default and the widest sidebar, each Group by, the menu in each style, Projects open, another theme,
-/// and Settings, Text, at 1000 and 640 points.
-pub(super) fn sidebar_sessions(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
-    for width in [1000.0, 640.0] {
-        let config = base.clone();
-        let handle = cx
-            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
-                cx.new(|cx| Workspace::new(config, window, cx))
-            })
-            .expect("open an offscreen window");
-        let window: AnyWindowHandle = handle.into();
-        let name = |state: &str| out.join(format!("sidebar-sessions-{state}-{width}.png"));
-        settle(cx, window, Duration::from_secs(2));
-        let show = |cx: &mut VisualTestAppContext, agents: usize, sessions: bool, group: &str, side: f32, projects: bool| {
-            handle
-                .update(cx, |w, _, cx| {
-                    w.sample_sessions(agents, cx);
-                    w.sample_sidebar(sessions, group, side, projects, cx);
-                })
-                .expect("set the sidebar");
-            wait(cx, window, Duration::from_millis(300));
-        };
-        show(cx, 0, true, "none", 248.0, false);
-        save(cx, window, &name("empty"));
-        for side in [200.0, 248.0, 420.0] {
-            show(cx, 6, true, "none", side, false);
-            save(cx, window, &name(&format!("flat-{side}")));
-            show(cx, 6, false, "none", side, false);
-            save(cx, window, &name(&format!("projects-style-{side}")));
-        }
-        for group in ["status", "project", "date"] {
-            show(cx, 6, true, group, 248.0, false);
-            save(cx, window, &name(group));
-        }
-        show(cx, 6, true, "status", 248.0, true);
-        save(cx, window, &name("projects-open"));
-        // Few sessions: the sleeping one under "Earlier" shows, as a slim row.
-        for side in [200.0, 248.0] {
-            show(cx, 2, true, "none", side, false);
-            save(cx, window, &name(&format!("earlier-{side}")));
-        }
-        for (sessions, group, side) in [(true, "status", 248.0), (true, "status", 200.0), (false, "none", 248.0)] {
-            show(cx, 6, sessions, group, side, false);
-            click(cx, window, spot("sidebar-style"));
-            wait(cx, window, Duration::from_millis(300));
-            save(cx, window, &name(&format!("menu-{}-{side}", if sessions { "sessions" } else { "projects" })));
-            click(cx, window, point(px(width - 20.0), px(600.0)));
-            wait(cx, window, Duration::from_millis(300));
-        }
-        if width == 1000.0 {
-            show(cx, 6, true, "none", 248.0, false);
-            handle
-                .update(cx, |w, _, cx| w.set_appearance(wings_native::theme::Theme::Nord, false, cx))
-                .expect("choose the theme");
-            wait(cx, window, Duration::from_millis(300));
-            save(cx, window, &name("nord"));
-            handle
-                .update(cx, |w, _, cx| w.set_appearance(wings_native::theme::Theme::Wings, true, cx))
-                .expect("choose the theme");
-        }
-        show(cx, 6, true, "none", 248.0, false);
-        cx.simulate_keystrokes(window, "cmd-,");
-        wait(cx, window, Duration::from_millis(300));
-        let left = (width - 820.0f32.min(width - 64.0)) / 2.0;
-        let (nav_x, first_row) = if width < 800.0 { (28.0, 65.0) } else { (70.0, 117.0) };
-        click(cx, window, point(px(left + nav_x), px(first_row + 34.0 * 2.0)));
-        settle(cx, window, Duration::from_millis(200));
-        save(cx, window, &name("settings"));
-        let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }
 
