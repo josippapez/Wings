@@ -725,6 +725,15 @@ pub trait Env: Send + Sync + 'static {
     fn open_file(&self, _file: &std::path::Path, _line: Option<u32>) -> Result<(), String> {
         Err("Opening a file isn't available in this host".into())
     }
+    /// The installed editors and the id of the one chosen in Settings (else the first one found), for `editors`.
+    fn editors(&self) -> Result<(Vec<wings_editors::EditorView>, Option<String>), String> {
+        Err("Opening an editor isn't available in this host".into())
+    }
+    /// Opens `folder` in the editor with id `editor`, else the one chosen in Settings. The host has checked the folder is in
+    /// one of your projects and that you just clicked.
+    fn open_in_editor(&self, _folder: &std::path::Path, _editor: Option<&str>) -> Result<(), String> {
+        Err("Opening an editor isn't available in this host".into())
+    }
     /// Opens `file` in its default app (`reveal` false) or shows it selected in the file manager (`reveal` true). The host
     /// has checked the plugin may, that it is a plain file and, for opening, that you just clicked.
     fn open_local_file(&self, _file: &std::path::Path, _reveal: bool) -> Result<(), String> {

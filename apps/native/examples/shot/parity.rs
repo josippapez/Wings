@@ -70,12 +70,11 @@ pub(super) fn parity(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
         let name = |state: &str| out.join(format!("{state}-{width}.png"));
         settle(cx, window, Duration::from_secs(2));
         save(cx, window, &name("editor"));
-        // The editor's chevron, which plugin buttons now sit to the right of; narrow, the editor's button is the menu.
-        let chevron = if wings_native::ui::spot_at("open-in-menu").is_some() { spot("open-in-menu") } else { spot("open-in-editor") };
-        click(cx, window, chevron);
+        // The project bar's "…" menu, where Open in <editor> is.
+        click(cx, window, spot("plugin-buttons"));
         wait(cx, window, Duration::from_millis(200));
         save(cx, window, &name("editor-menu"));
-        click(cx, window, chevron);
+        click(cx, window, spot("plugin-buttons"));
 
         // Made-up Claude Code accounts for Agents: this window serves no socket, so it reads none of yours.
         let status = |connected, statusline| wings_connect::register::Status {

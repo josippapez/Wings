@@ -195,7 +195,7 @@ fn page_renders(window: &TestAppWindow<Workspace>) -> usize {
     window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).renders())
 }
 
-/// A second editor is found, so Open in has a menu of both.
+/// A second editor is found, so the chat's "…" menu and the project bar's offer both.
 fn add_zed(window: &mut TestAppWindow<Workspace>) {
     window.update(|w, _, cx| {
         w.editors.push(wings_editors::EditorView { id: "zed".into(), name: "Zed".into() });
@@ -206,36 +206,48 @@ fn add_zed(window: &mut TestAppWindow<Workspace>) {
 }
 
 #[test]
-fn open_in_at_the_heads_end_has_its_words_and_the_other_editors_in_a_dropdown() {
+fn the_chat_head_has_no_open_in_button_and_keeps_its_end_for_the_page() {
     let (_data, _app, mut window) = open_head(true);
     add_zed(&mut window);
-    let head = spot("page-head").expect("the head");
-    let button = spot("open-in-control").expect("Open in <editor> with its words");
-    let chevron = spot("open-in-menu").expect("the other editors' chevron");
-    assert!(chevron.top() >= head.top() && chevron.bottom() <= head.bottom() && chevron.right() <= head.right());
-    let content = spot("page-head-content").expect("the head's content");
-    assert!(content.right() <= button.left(), "the head's content {content:?} runs under Open in {button:?}");
-    window.simulate_click(chevron.center(), MouseButton::Left);
-    window.draw();
-    assert!(window.read(|w, _| w.editor_menu), "the chevron didn't open the editors' menu");
-    assert_eq!(head_presses(&window), 0, "the click on the chevron moved the window");
+    for width in [1000.0, 640.0] {
+        window.simulate_resize(size(px(width), px(640.0)));
+        window.update(|_, window, cx| window.bounds_changed(cx));
+        redraw(&mut window);
+        redraw(&mut window);
+        assert!(spot("page-head").is_some(), "the head at {width}");
+        for name in ["open-in-control", "open-in-editor", "open-in-menu"] {
+            assert!(spot(name).is_none(), "{name} is over the chat's head at {width}");
+        }
+        let reserved = window.read(|w, cx| w.shown.plugin_tabs[0].page.read(cx).head_place().map(|place| place.right));
+        assert_eq!(reserved, Some(0.0), "the head keeps room at its end for a button at {width}");
+    }
 }
 
 #[test]
-fn in_a_narrow_window_open_in_is_one_icon_that_opens_the_editors_menu() {
+fn the_terminals_project_bar_has_no_open_in_button_and_its_more_menu_offers_every_editor() {
     let (_data, _app, mut window) = open_head(true);
     add_zed(&mut window);
-    window.simulate_resize(size(px(640.0), px(640.0)));
-    window.update(|_, window, cx| window.bounds_changed(cx));
-    redraw(&mut window);
-    redraw(&mut window);
-    assert!(spot("open-in-menu").is_none(), "a narrow head has the chevron");
-    let icon = spot("open-in-editor").expect("the Open in icon");
-    let content = spot("page-head-content").expect("the head's content");
-    assert!(content.right() <= icon.left(), "the head's content {content:?} runs under Open in {icon:?}");
-    window.simulate_click(icon.center(), MouseButton::Left);
-    window.draw();
-    assert!(window.read(|w, _| w.editor_menu), "the icon didn't open the editors' menu");
+    set_view(&mut window, View::Terminals);
+    for width in [1000.0, 640.0] {
+        window.simulate_resize(size(px(width), px(640.0)));
+        window.update(|_, window, cx| window.bounds_changed(cx));
+        redraw(&mut window);
+        redraw(&mut window);
+        assert!(spot("project-bar").is_some(), "the project bar at {width}");
+        for name in ["open-in-control", "open-in-editor", "open-in-menu"] {
+            assert!(spot(name).is_none(), "{name} is in the project bar at {width}");
+        }
+        let more = spot("plugin-buttons").expect("the bar's … button");
+        let bar = spot("project-bar").unwrap();
+        assert!(more.right() <= bar.right(), "{more:?} is outside {bar:?}");
+        window.simulate_click(more.center(), MouseButton::Left);
+        redraw(&mut window);
+        redraw(&mut window);
+        assert!(spot("open-in-code").is_some(), "no Open in VS Code row at {width}");
+        assert!(spot("open-in-zed").is_some(), "no Open in Zed row at {width}");
+        window.simulate_click(more.center(), MouseButton::Left);
+        redraw(&mut window);
+    }
 }
 
 #[test]
@@ -253,7 +265,7 @@ fn the_right_panel_rises_beside_the_head_with_its_first_header_level_with_it() {
 }
 
 #[test]
-fn chat_with_a_page_head_has_one_top_row_with_the_head_at_the_windows_top_and_open_in_at_its_end() {
+fn chat_with_a_page_head_has_one_top_row_with_the_head_at_the_windows_top_and_nothing_of_wings_at_its_end() {
     let (_data, app, mut window) = open_head(true);
     // The Terminals view, as before: the strip in the title bar, the project bar under it.
     set_view(&mut window, View::Terminals);
@@ -286,12 +298,9 @@ fn chat_with_a_page_head_has_one_top_row_with_the_head_at_the_windows_top_and_op
     let switch = spot("view-switch:Terminals").unwrap();
     assert!(switch.right() <= card.left() + px(12.0), "the switch overlaps the head");
     assert_eq!(spot("sidebar-filter").unwrap().top(), first_row, "the sidebar's rows moved");
-    // Open in <editor> is at the head's end, in its row.
-    let open_in = spot("open-in-control").expect("Open in <editor>, with its words");
-    assert!(open_in.top() >= head.top() && open_in.bottom() <= head.bottom(), "{open_in:?} isn't in the head's row {head:?}");
-    assert!(head.right() - open_in.right() <= px(8.0) && open_in.right() <= head.right(), "{open_in:?} isn't at the end of {head:?}");
+    // Nothing of Wings' is at the head's end: Open in <editor> is a row of the chat's "…" menu.
+    assert!(spot("open-in-control").is_none(), "Open in <editor> is over the chat's head");
     let content = spot("page-head-content").expect("the head's content");
-    assert!(content.right() <= open_in.left(), "the head's content {content:?} runs under Open in {open_in:?}");
     assert!(content.left() >= head.left());
 
     set_view(&mut window, View::Terminals);
@@ -335,7 +344,8 @@ fn chat_over_a_page_without_a_head_keeps_the_project_bar_in_the_title_row() {
     assert_eq!((bar.top(), bar.bottom()), (px(0.0), px(TITLE_BAR_HEIGHT)));
     assert_eq!(spot("page-card").unwrap().top(), px(TITLE_BAR_HEIGHT));
     assert!(spot("page-head").is_none());
-    assert!(spot("open-in-control").is_some_and(|button| button.bottom() <= px(TITLE_BAR_HEIGHT)));
+    assert!(spot("plugin-buttons").is_some_and(|button| button.bottom() <= px(TITLE_BAR_HEIGHT)), "the bar's … menu is in the title row");
+    assert!(spot("open-in-control").is_none());
 }
 
 #[test]

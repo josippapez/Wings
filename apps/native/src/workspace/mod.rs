@@ -318,8 +318,6 @@ pub struct Workspace {
     prefs: settings::Prefs,
     /// The editors found on this computer, looked up once.
     editors: Vec<wings_editors::EditorView>,
-    /// The project bar's menu of the other editors is open.
-    editor_menu: bool,
     /// The menu beside the new tab button is open.
     new_tab_menu: bool,
     /// Back and forward between the places shown.
@@ -527,7 +525,6 @@ impl Workspace {
             updates: updater::Updates::new(cx),
             prefs: settings::Prefs::default(),
             editors: Vec::new(),
-            editor_menu: false,
             new_tab_menu: false,
             nav: Default::default(),
             loose: Vec::new(),

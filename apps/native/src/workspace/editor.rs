@@ -1,26 +1,16 @@
 //! "Open in <editor>" for the project on screen: the desktop's editor detection and launch (`wings-editors`), its
-//! choice in Settings, Editor, and the project bar's button with the other editors one click further.
+//! choice in Settings, Editor, and the rows of the project bar's "…" menu, the chosen editor first.
 
 use crate::workspace::NotifyWorkspace;
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Context, SharedString, prelude::*};
 use wings_editors::EditorView;
 
 use crate::{
     icons::{Icon, icon},
-    theme,
-    ui::{self, Variant, motion},
+    theme, ui,
 };
 
 use super::Workspace;
-
-/// How the project bar draws "Open in <editor>": with its words, as an icon, or as the one icon that also stands for the
-/// menu of the other editors.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EditorForm {
-    Full,
-    Icon,
-    Merged,
-}
 
 impl Workspace {
     /// Looks the installed editors up once, off the UI thread, as the desktop does for the app's lifetime.
@@ -53,11 +43,19 @@ impl Workspace {
 
     /// Opens the project on screen in the editor with this id, and says why when it can't.
     pub(super) fn open_in_editor(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.editor_menu = false;
-        let Some(editor) = self.editors.iter().find(|editor| editor.id == id).cloned() else {
+        let folder = self.config.project.clone();
+        self.open_folder_in_editor(folder, Some(id), cx);
+    }
+
+    /// Opens `folder` in the editor with this id, else the one chosen in Settings, and says why when it can't.
+    pub(super) fn open_folder_in_editor(&mut self, folder: std::path::PathBuf, id: Option<&str>, cx: &mut Context<Self>) {
+        let editor = match id {
+            Some(id) => self.editors.iter().find(|editor| editor.id == id).cloned(),
+            None => self.default_editor().cloned(),
+        };
+        let Some(editor) = editor else {
             return;
         };
-        let folder = self.config.project.clone();
         let opened = cx.background_executor().spawn(async move {
             wings_editors::open(&editor.id, &folder).map_err(|e| (editor.name, e))
         });
@@ -90,117 +88,32 @@ impl Workspace {
         .detach();
     }
 
-    /// The project bar's "Open in <editor>", and with more editors a menu of the others. Nothing without one.
-    pub(super) fn editor_button(&self, form: EditorForm, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let main = self.default_editor()?.clone();
-        let items: Vec<AnyElement> = self
-            .editors
-            .iter()
+    /// The "Open in <editor>" rows of the project bar's "…" menu: the editor chosen in Settings first, then the others. None
+    /// without an editor.
+    pub(super) fn editor_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(main) = self.default_editor() else {
+            return Vec::new();
+        };
+        let main = main.id.clone();
+        let first = self.editors.iter().filter(|editor| editor.id == main);
+        let others = self.editors.iter().filter(|editor| editor.id != main);
+        first
+            .chain(others)
             .map(|editor| {
                 let id = editor.id.clone();
-                ui::select_item(
+                let spot = format!("open-in-{id}");
+                ui::select_item_with(
                     SharedString::from(format!("open-in-{}", editor.id)),
-                    editor.name.clone(),
-                    editor.id == main.id,
+                    icon(Icon::Code, 16.0, theme::muted_foreground()),
+                    format!("Open in {}", editor.name),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&id, cx)))
+                .children(ui::spot(move || spot.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.plugin_ui.buttons_menu = false;
+                    this.open_in_editor(&id, cx)
+                }))
                 .into_any_element()
             })
-            .collect();
-        let more = self.editors.len() > 1;
-        let menu_open = more && self.editor_menu;
-        let id = main.id.clone();
-        // One control in a bar with room for no more: with several editors it opens their menu, else the one editor.
-        let merged = form == EditorForm::Merged;
-        let full = form == EditorForm::Full;
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.0))
-                        .children(ui::spot(|| "open-in-control".into()))
-                        // The redesign's outlined `.btn`: with its words, the button and its chevron share one line.
-                        .when(full, |row| {
-                            row.h(px(26.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(rgba(theme::line_strong()))
-                        })
-                        .child(match form {
-                            EditorForm::Full => ui::button(
-                                "open-in-editor",
-                                format!("Open in {}", main.name),
-                                Variant::Ghost,
-                                false,
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(theme::secondary_foreground()))
-                                    .child(icon(Icon::Code, 14.0, theme::muted_foreground()))
-                                    .child(format!("Open in {}", main.name)),
-                            )
-                            .h(px(24.0))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.open_in_editor(&id, cx)),
-                            ),
-                            // Its name as the tooltip, as a button of only an icon has.
-                            EditorForm::Icon | EditorForm::Merged => ui::icon_button(
-                                "open-in-editor",
-                                Icon::Code,
-                                format!("Open in {}", main.name),
-                                ui::ButtonSize::Sm,
-                            )
-                            .map(|button| ui::behaviors::note_press(button, "open-in-editor", menu_open))
-                            .children(ui::spot(|| "open-in-editor".into()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if merged && more {
-                                    this.editor_menu = !ui::behaviors::was_open("open-in-editor", menu_open, cx);
-                                    cx.notify_workspace();
-                                } else {
-                                    this.open_in_editor(&id, cx)
-                                }
-                            })),
-                        })
-                        .when(more && !merged, |row| {
-                            row.child(
-                                ui::icon_button(
-                                    "open-in-menu",
-                                    Icon::ChevronDown,
-                                    "Open in…",
-                                    if full { ui::ButtonSize::Xs } else { ui::ButtonSize::Sm },
-                                )
-                                .map(|button| ui::behaviors::note_press(button, "open-in-menu", menu_open))
-                                .children(ui::spot(|| "open-in-menu".into()))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.editor_menu = !ui::behaviors::was_open("open-in-menu", menu_open, cx);
-                                        cx.notify_workspace();
-                                    },
-                                )),
-                            )
-                        }),
-                )
-                .children(
-                    self.popover_phase("editor-menu", more && self.editor_menu, cx)
-                        .map(|phase| {
-                            motion::with_phase(phase, || {
-                                ui::popover(ui::select_menu(items).mt(px(32.0)).on_mouse_down_out(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.editor_menu = false;
-                                        cx.notify_workspace();
-                                    }),
-                                ))
-                            })
-                        }),
-                )
-                .into_any_element(),
-        )
+            .collect()
     }
 }

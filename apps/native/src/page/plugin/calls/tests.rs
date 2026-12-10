@@ -827,6 +827,39 @@ fn a_page_opens_a_file_of_a_project_in_the_editor_only_right_after_a_click() {
 }
 
 #[test]
+fn a_page_lists_the_editors_and_opens_a_folder_of_a_project_in_one_only_right_after_a_click() {
+    const REFUSED: &str = "A page can open an editor only right after you click or type in it";
+    let rig = Rig::new(json!({}), panes());
+    let project = tmp().join(format!("wings-native-calls-open-editor-{}", std::process::id()));
+    let outside = tmp().join(format!("wings-native-calls-open-editor-out-{}", std::process::id()));
+    fs::create_dir_all(project.join("app")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    *rig.env.projects.lock().unwrap() = vec![project.clone()];
+    *rig.env.editors.lock().unwrap() = vec![("zed".into(), "Zed".into()), ("code".into(), "VS Code".into())];
+    let page = Caller::start(&rig.host);
+    assert_eq!(
+        page.call("editors", json!({})),
+        Ok(json!({ "editors": [{ "id": "zed", "name": "Zed" }, { "id": "code", "name": "VS Code" }], "default": "zed" }))
+    );
+    let app = project.join("app");
+    assert_eq!(call_from_main(&rig.host, "openInEditor", json!({ "path": app })), Err(REFUSED.into()));
+    assert_eq!(page.call("openInEditor", json!({ "path": app })), Err(REFUSED.into()));
+    assert_eq!(page.call_after_click("openInEditor", json!({ "path": app, "editor": "code" })), Ok(Value::Null));
+    assert_eq!(page.call_after_click("openInEditor", json!({ "path": app })), Ok(Value::Null));
+    // The click is used up.
+    assert_eq!(page.call("openInEditor", json!({ "path": app })), Err(REFUSED.into()));
+    // Never a folder outside your projects, or a relative one.
+    assert!(page.call_after_click("openInEditor", json!({ "path": outside })).unwrap_err().ends_with("isn't inside any of your Wings projects"));
+    assert_eq!(page.call_after_click("openInEditor", json!({ "path": "app" })), Err("openInEditor needs the folder's full path".into()));
+    assert_eq!(
+        rig.env.seen(),
+        [Seen::Editor(app.canonicalize().unwrap(), Some("code".into())), Seen::Editor(app.canonicalize().unwrap(), None)]
+    );
+    let _ = fs::remove_dir_all(&project);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[test]
 fn a_page_opens_claude_codes_own_instruction_settings_and_memory_files_and_nothing_else_outside_projects() {
     let rig = Rig::new(json!({}), panes());
     let root = tmp().join(format!("wings-native-calls-open-claude-{}", std::process::id()));

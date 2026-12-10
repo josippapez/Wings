@@ -4,7 +4,6 @@ use gpui::{px, size};
 
 use super::{
     Dir,
-    editor::EditorForm,
     plugin_ui::count_of,
     project::{BarPlan, Plugins, bar_plan},
     tests::open_sized,
@@ -66,12 +65,11 @@ fn no_pane_is_round_at_the_areas_corner() {
 
 #[test]
 fn a_wide_project_bar_shows_plugin_titles_and_a_narrow_one_keeps_only_their_icons() {
-    let editor = Some((3, true));
-    let wide = bar_plan(900.0, editor, &Plugins { letters: &[7, 7], menu: false });
-    assert_eq!(wide, BarPlan { editor: EditorForm::Full, inline: 2, branch: true, labels: true });
+    let wide = bar_plan(900.0, &Plugins { letters: &[7, 7], menu: false });
+    assert_eq!(wide, BarPlan { inline: 2, branch: true, labels: true });
     // Room for everything but the titles: they go first, before any button leaves the bar.
-    let narrower = bar_plan(450.0, editor, &Plugins { letters: &[7, 7], menu: false });
-    assert_eq!(narrower, BarPlan { editor: EditorForm::Full, inline: 2, branch: true, labels: false });
+    let narrower = bar_plan(300.0, &Plugins { letters: &[7, 7], menu: false });
+    assert_eq!(narrower, BarPlan { inline: 2, branch: true, labels: false });
 }
 
 #[test]

@@ -99,7 +99,7 @@ impl Workspace {
         let (inline, overflow) = split_buttons(&keys, &self.plugin_ui.pinned, usize::MAX);
         let pinned_any = inline.iter().any(|at| self.plugin_ui.pinned.contains(&keys[*at]));
         let letters = inline.iter().map(|at| all[*at].title.chars().count()).collect();
-        (letters, !overflow.is_empty() || pinned_any)
+        (letters, !overflow.is_empty() || pinned_any || self.default_editor().is_some())
     }
 
     /// The plugins' sidebar buttons, at the project bar's right end: each opens its page in the panel on the right. A
@@ -120,7 +120,7 @@ impl Workspace {
             .iter()
             .map(|at| self.bar_button(&all[*at], labels, cx))
             .collect();
-        if !overflow.is_empty() || pinned_any {
+        if !overflow.is_empty() || pinned_any || self.default_editor().is_some() {
             let overflow: Vec<&BarButton> = overflow.iter().map(|at| &all[*at]).collect();
             let keys: Vec<_> = all
                 .iter()
@@ -192,7 +192,10 @@ impl Workspace {
         all: Vec<(String, String)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut items: Vec<AnyElement> = overflow
+        // Open in <editor> first, then the plugin buttons that didn't fit, then which of them stay in the bar: each group
+        // under a line.
+        let editors = self.editor_rows(cx);
+        let rows: Vec<AnyElement> = overflow
             .iter()
             .map(|button| {
                 let (plugin, page) = (button.installed.id.clone(), button.id.clone());
@@ -234,19 +237,30 @@ impl Workspace {
                 .into_any_element()
             })
             .collect();
-        if !overflow.is_empty() {
-            items.push(ui::menu_separator());
+        let mut items: Vec<AnyElement> = Vec::new();
+        for group in [editors, rows] {
+            if !group.is_empty() {
+                if !items.is_empty() {
+                    items.push(ui::menu_separator());
+                }
+                items.extend(group);
+            }
         }
-        items.push(
-            div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(theme::muted_foreground()))
-                .child("Keep in bar")
-                .into_any_element(),
-        );
+        if !all.is_empty() {
+            if !items.is_empty() {
+                items.push(ui::menu_separator());
+            }
+            items.push(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme::muted_foreground()))
+                    .child("Keep in bar")
+                    .into_any_element(),
+            );
+        }
         // The pinned ones first, in the bar's order, each with arrows that move it along the bar (up is left).
         let pinned: Vec<&String> = self.plugin_ui.pinned.iter().filter(|key| all.iter().any(|(at, _)| at == *key)).collect();
         let mut all = all;
@@ -298,7 +312,7 @@ impl Workspace {
                 .into_any_element()
         }));
         let label = if overflow.is_empty() {
-            "Plugin buttons".to_string()
+            "More".to_string()
         } else {
             format!("{} more from plugins", overflow.len())
         };
@@ -309,7 +323,8 @@ impl Workspace {
             .items_end()
             .child(
                 ui::behaviors::note_press(
-                    ui::icon_button("plugin-buttons", Icon::Ellipsis, label, ButtonSize::Sm),
+                    ui::icon_button("plugin-buttons", Icon::Ellipsis, label, ButtonSize::Sm)
+                        .children(ui::spot(|| "plugin-buttons".into())),
                     "plugin-buttons",
                     open,
                 )

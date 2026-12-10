@@ -63,13 +63,6 @@ pub(super) fn views(cx: &mut VisualTestAppContext, base: &Config, out: &Path, sc
         settle(cx, window, Duration::from_millis(800));
         let light = if std::env::var("SHOT_THEME").is_ok_and(|name| name == "light") { "-light" } else { "" };
         save(cx, window, &out.join(format!("views-{scene}{light}-{width}.png")));
-        // The head's Open in with its editors' menu open: the chevron, or the one icon in a narrow head.
-        if scene == "chat" {
-            let opener = if wings_native::ui::spot_at("open-in-menu").is_some() { "open-in-menu" } else { "open-in-editor" };
-            click(cx, window, spot(opener));
-            settle(cx, window, Duration::from_millis(400));
-            save(cx, window, &out.join(format!("views-{scene}-editors{light}-{width}.png")));
-        }
         // The footer's theme button with its menu open, in Terminals (`theme`) and in Chat (`chat-theme`).
         if scene.ends_with("theme") {
             click(cx, window, spot("theme-switch"));

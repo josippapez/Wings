@@ -707,6 +707,18 @@ impl Env for AppEnv {
         self.system().open_url(url)
     }
 
+    fn editors(&self) -> Result<(Vec<wings_editors::EditorView>, Option<String>), String> {
+        self.on_window(PANE_WAIT, |workspace, _, _| {
+            (workspace.editors.clone(), workspace.default_editor().map(|editor| editor.id.clone()))
+        })
+    }
+
+    fn open_in_editor(&self, folder: &std::path::Path, editor: Option<&str>) -> Result<(), String> {
+        self.events
+            .try_send(UiEvent::OpenInEditor { folder: folder.to_owned(), editor: editor.map(str::to_owned) })
+            .map_err(|_| "The Wings window is closed or busy".into())
+    }
+
     fn open_file(&self, file: &std::path::Path, line: Option<u32>) -> Result<(), String> {
         self.events
             .try_send(UiEvent::OpenFile { file: file.to_owned(), line })

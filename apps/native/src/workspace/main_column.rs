@@ -143,8 +143,6 @@ impl Workspace {
         };
         let dock = self.diff_dock(window.viewport_size().width, cx);
         let rail = (self.tabs_rail_width(main_width) > 0.0).then(|| self.tabs_rail(cx));
-        // In the page's head, which is in the window's top row (`chat_head`), Wings draws Open in <editor> at its end.
-        let open_in = if self.chat_head(cx) && self.loose_page().is_none() { self.head_open_in(window, cx) } else { None };
         // And, unless it is a chat's, which draws its own, Wings' dot, pill and project name at the head's start.
         let head_start = if self.chat_head(cx) && self.loose_page().is_none() { self.head_start(window, cx) } else { None };
         div()
@@ -177,7 +175,6 @@ impl Workspace {
                                     .child(body),
                                 cx,
                             ))
-                            .children(open_in)
                             .children(head_start)
                             // The terminals floating over the tab draw at this slot in the window's quick layer, over
                             // the panes' terminals (`render`).

@@ -10,7 +10,7 @@ use crate::{
     saved, theme,
 };
 
-use super::{Parked, Workspace, editor::EditorForm, project_tabs::ProjectTabs};
+use super::{Parked, Workspace, project_tabs::ProjectTabs};
 
 /// The desktop's `--sidebar-foreground`.
 pub(super) fn sidebar_foreground() -> u32 {
@@ -28,11 +28,6 @@ const NAME_MIN: f32 = 44.0;
 const BRANCH_MIN: f32 = 12.0 + BAR_GAP + 36.0;
 const BAR_BUTTON: f32 = 28.0;
 const PLUGIN_GAP: f32 = 4.0;
-/// What "Open in <editor>" takes besides its editor's name (its padding, icon, gap and "Open in "), and a letter of the
-/// name. Counted at 40, the bar kept the words of a 151 point button while the project's name was cut to four letters.
-/// Measured: "Open in VS Code" is 155 points, "Open in Visual Studio Code" 237.
-const EDITOR_LABEL: f32 = 104.0;
-const EDITOR_LETTER: f32 = 7.5;
 const LETTER: f32 = 6.5;
 /// What a plugin button with its title takes besides the title's letters: its padding, icon and the gap after it, and
 /// room for a count.
@@ -41,7 +36,6 @@ const LABELLED_BUTTON: f32 = 20.0 + 16.0 + 6.0 + 26.0;
 /// How the project bar fits its column: what it draws, in the order a narrow column takes things away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BarPlan {
-    pub(super) editor: EditorForm,
     /// The plugin buttons in the bar; the rest are in its menu.
     pub(super) inline: usize,
     /// The branch after the name.
@@ -52,33 +46,19 @@ pub(super) struct BarPlan {
 
 impl BarPlan {
     /// The least width the bar needs for the parts of this plan, the name and the branch at their shortest.
-    fn needs(&self, editor: Option<(usize, bool)>, plugins: &Plugins) -> f32 {
+    fn needs(&self, plugins: &Plugins) -> f32 {
         let mut parts = 2; // the name, the spacer
         let mut width = BAR_PADDING + NAME_MIN;
         if self.branch {
             parts += 2;
             width += BRANCH_MIN - BAR_GAP;
         }
-        if let Some((letters, more)) = editor {
-            parts += 1;
-            width += editor_width(self.editor, letters, more);
-        }
-        if !plugins.letters.is_empty() {
+        if !plugins.letters.is_empty() || plugins.menu {
             parts += 1;
             width += plugins.width(self.inline, self.labels);
         }
         width + (parts - 1) as f32 * BAR_GAP
     }
-}
-
-/// What the bar counts for the Open in button in `form`, for an editor's name of `letters`, with its menu's chevron
-/// beside it when other editors are installed (`more`).
-pub(super) fn editor_width(form: EditorForm, letters: usize, more: bool) -> f32 {
-    let button = match form {
-        EditorForm::Full => EDITOR_LABEL + EDITOR_LETTER * letters as f32,
-        _ => BAR_BUTTON,
-    };
-    button + if more && form != EditorForm::Merged { BAR_BUTTON + 2.0 } else { 0.0 }
 }
 
 /// The plugin buttons the bar wants: the letters in each one's title, in the order the bar draws them, and whether its
@@ -103,27 +83,24 @@ impl Plugins<'_> {
     }
 }
 
-/// What the bar draws in a column `width` wide, for an `editor` of that many letters, with whether others are installed,
-/// and the `plugins` buttons: the buttons show their titles while those fit and take no more than half the bar, then
-/// only their icons, then the ones that don't fit go into the bar's menu, then the editor's words go, then its menu of
-/// the other editors joins its button, and the branch goes last. All of it when it fits.
-pub(super) fn bar_plan(width: f32, editor: Option<(usize, bool)>, plugins: &Plugins) -> BarPlan {
+/// What the bar draws in a column `width` wide, for the `plugins` buttons: the buttons show their titles while those fit
+/// and take no more than half the bar, then only their icons, then the ones that don't fit go into the bar's "…" menu, and
+/// the branch goes last. All of it when it fits.
+pub(super) fn bar_plan(width: f32, plugins: &Plugins) -> BarPlan {
     let most = plugins.letters.len();
-    let last = BarPlan { editor: EditorForm::Merged, inline: 0, branch: false, labels: false };
+    let last = BarPlan { inline: 0, branch: false, labels: false };
     let mut candidates = Vec::new();
     // Titles only while they take no more than half the bar.
     if most > 0 && plugins.width(most, true) <= width / 2.0 {
-        candidates.push(BarPlan { editor: EditorForm::Full, inline: most, branch: true, labels: true });
+        candidates.push(BarPlan { inline: most, branch: true, labels: true });
     }
-    for form in [EditorForm::Full, EditorForm::Icon, EditorForm::Merged] {
-        for inline in (0..=most).rev() {
-            candidates.push(BarPlan { editor: form, inline, branch: true, labels: false });
-        }
+    for inline in (0..=most).rev() {
+        candidates.push(BarPlan { inline, branch: true, labels: false });
     }
     candidates.push(last);
     candidates
         .iter()
-        .find(|plan| plan.needs(editor, plugins) <= width)
+        .find(|plan| plan.needs(plugins) <= width)
         .copied()
         .unwrap_or(last)
 }
@@ -423,14 +400,11 @@ impl Workspace {
         self.config.project = path;
     }
 
-    /// The desktop's project bar above the panes: the project's name and its branch, and Open in <editor>.
+    /// The desktop's project bar above the panes: the project's name and its branch, with the plugins' buttons and a "…" menu (Open in <editor> among them) at the end.
     /// `in_title_bar`: in the Chat view, in the title bar's row, on the window's glass instead of the canvas.
     pub(super) fn project_bar(&self, width: f32, in_title_bar: bool, cx: &mut Context<Self>) -> AnyElement {
         let entry = self.projects.iter().find(|p| p.path == self.config.project);
         let name = self.project_label();
-        let editor = self
-            .default_editor()
-            .map(|editor| (editor.name.chars().count(), self.editors.len() > 1));
         let (letters, menu) = self.bar_fit();
         // In Chat, a page that isn't a chat has Wings' head (the dot, the tab's title as a pill, the project's name) in
         // the place of the name, with the terminal's tools at the end when it is shown alone.
@@ -439,7 +413,7 @@ impl Workspace {
         // The room the head claims when the buttons are picked. Drawn, it takes whatever they leave.
         let head_room = if head { self.tab_head_width(width * super::tab_head::BAR_SHARE) } else { 0.0 };
         let reserve = if head { (head_room - NAME_MIN).max(0.0) + self.chat_terminal_reserve() } else { 0.0 };
-        let plan = bar_plan((width - reserve).max(0.0), editor, &Plugins { letters: &letters, menu });
+        let plan = bar_plan((width - reserve).max(0.0), &Plugins { letters: &letters, menu });
         let branch = entry.and_then(|p| p.branch.clone()).filter(|_| plan.branch && !head);
         let buttons = self.sidebar_buttons(plan.inline, plan.labels, cx);
         div()
@@ -506,7 +480,6 @@ impl Workspace {
             })
             .child(div().flex_1())
             .children(tools)
-            .children(self.editor_button(plan.editor, cx))
             // The plugins' sidebar buttons at the right end, as in the desktop's project bar.
             .when(!buttons.is_empty(), |bar| {
                 bar.child(

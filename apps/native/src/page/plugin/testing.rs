@@ -55,6 +55,8 @@ pub(super) enum Seen {
     Url(String),
     /// A file opened in the editor, at a line.
     File(std::path::PathBuf, Option<u32>),
+    /// A folder opened in an editor, by its id when the page named one.
+    Editor(std::path::PathBuf, Option<String>),
     /// A file opened in its default app (false) or shown in the file manager (true).
     Local(std::path::PathBuf, bool),
     /// A file shown in the window itself, with what was read of it.
@@ -90,6 +92,8 @@ pub(super) struct FakeEnv {
     pub spaces: Mutex<Projects>,
     /// The folders of the Claude Code accounts, which `transcript` reads.
     pub claude: Mutex<Vec<PathBuf>>,
+    /// The editors `editors` lists, as (id, name), the first being the chosen one.
+    pub editors: Mutex<Vec<(String, String)>>,
     pub ports: Mutex<Result<Vec<PanePort>, String>>,
     /// What each terminal pane printed, by pane id, which `readPane` reads.
     pub output: Mutex<std::collections::HashMap<String, Vec<u8>>>,
@@ -123,6 +127,7 @@ impl FakeEnv {
             projects: Mutex::default(),
             spaces: Mutex::new(Projects::open(None, "/nowhere".into())),
             claude: Mutex::default(),
+            editors: Mutex::default(),
             ports: Mutex::new(Ok(Vec::new())),
             output: Mutex::default(),
             opencode: Mutex::default(),
@@ -429,6 +434,17 @@ impl Env for FakeEnv {
             return Err(why);
         }
         self.record(Seen::Url(url.into()));
+        Ok(())
+    }
+
+    fn editors(&self) -> Result<(Vec<wings_editors::EditorView>, Option<String>), String> {
+        let listed = self.editors.lock().unwrap();
+        let editors = listed.iter().map(|(id, name)| wings_editors::EditorView { id: id.clone(), name: name.clone() }).collect();
+        Ok((editors, listed.first().map(|(id, _)| id.clone())))
+    }
+
+    fn open_in_editor(&self, folder: &std::path::Path, editor: Option<&str>) -> Result<(), String> {
+        self.record(Seen::Editor(folder.to_owned(), editor.map(str::to_owned)));
         Ok(())
     }
 

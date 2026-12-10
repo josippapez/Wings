@@ -51,7 +51,7 @@ const NAME_MAX: f32 = 140.0;
 const DOT: f32 = 10.0;
 /// The share of the main column the head may take in the project bar.
 pub(super) const BAR_SHARE: f32 = 0.55;
-/// What a headed page keeps of its head's row for its own title and buttons, besides Open in.
+/// What a headed page keeps of its head's row for its own title and buttons.
 const HEAD_KEEPS: f32 = 210.0;
 /// What the terminal shown alone keeps at the bar's end: its "Your terminal" and Close.
 const TERMINAL_TOOLS: f32 = 150.0;
@@ -334,8 +334,7 @@ impl Workspace {
     fn head_start_width(&self, window: &Window) -> f32 {
         let main = self.main_width(window.viewport_size().width);
         let room = main - self.head_base(window);
-        let open_in = self.head_open_in_reserve(window);
-        self.tab_head_width((room - HEAD_KEEPS - open_in).max(0.0))
+        self.tab_head_width((room - HEAD_KEEPS).max(0.0))
     }
 
     /// How much of a headed page's head start the Wings head takes, for `HeadPlace::left`: what the page keeps clear of,

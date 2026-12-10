@@ -1074,6 +1074,39 @@ pub fn open_file(path: &str, line: Option<u32>) -> Pending<Result<Value, String>
     call("openFile", json!({ "path": path, "line": line }))
 }
 
+/// An editor Wings found on this computer (`editors`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editor {
+    /// What `open_in_editor` takes.
+    pub id: String,
+    /// What to show, like "VS Code".
+    pub name: String,
+}
+
+/// `wings.editors` (Wings 0.2.208): the editors installed on this computer, the one chosen in Wings' Settings first. Empty
+/// where there is none, and an error on an older Wings. The call goes out now.
+pub fn editors() -> impl Future<Output = Result<Vec<Editor>, String>> + use<> {
+    let answer = call("editors", json!({}));
+    async move {
+        let answer = answer.await?;
+        let listed = answer["editors"].as_array().cloned().unwrap_or_default();
+        let found = |id: &str| listed.iter().find(|editor| editor["id"] == id).cloned();
+        let first = answer["default"].as_str().and_then(found);
+        Ok(first
+            .into_iter()
+            .chain(listed.iter().filter(|editor| editor["id"] != answer["default"]).cloned())
+            .filter_map(|editor| Some(Editor { id: editor["id"].as_str()?.to_owned(), name: editor["name"].as_str()?.to_owned() }))
+            .collect())
+    }
+}
+
+/// `wings.openInEditor` (Wings 0.2.208): `path`, the full path of a folder inside one of your Wings projects, in the editor
+/// with the id `editor` (from `editors`), else the one chosen in Wings' Settings. Wings opens it only right after your click
+/// or key in the page, once per click. The call goes out now.
+pub fn open_in_editor(path: &str, editor: Option<&str>) -> Pending<Result<Value, String>> {
+    call("openInEditor", json!({ "path": path, "editor": editor }))
+}
+
 /// `wings.registerImageFile` (Wings 0.2.161): like `register_image`, but Wings reads the picture from `path`, the full path
 /// of a png, jpeg, gif or webp of up to 5 MB anywhere on this computer (judged by its first bytes, not its name). Needs the
 /// `localFiles` permission. The answer is an error when the file is missing, too big or not a picture. On an older Wings
