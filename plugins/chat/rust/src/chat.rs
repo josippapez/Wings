@@ -1462,7 +1462,8 @@ pub(crate) fn report_agent() {
     });
     if let Some(((state, name, summary, asking), (session, account))) = agent {
         let account = account.as_ref().map(Option::as_deref);
-        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account };
+        let mark = with(|c| c.provider.as_deref().and_then(crate::agents::icon_name));
+        let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark };
         drop(host::set_agent_report(Some(report)));
     }
     if let Some(title) = retitled {

@@ -203,6 +203,17 @@ fn an_antigravity_chat_opened_with_a_prompt_sends_it_once_its_session_starts() {
     assert_eq!(order.iter().filter(|(method, _)| method == "send").count(), 1, "sent once");
 }
 
+/// An Antigravity chat tells Wings to draw the Antigravity mark on its card in the agents list.
+#[test]
+fn an_antigravity_chat_names_its_mark_for_the_agents_list() {
+    let calls = antigravity();
+    crate::link::listen();
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/demo", "provider": crate::link::ANTIGRAVITY }), json!({})));
+    antigravity_batch(&antigravity_frames()[..2]);
+    let reported = calls.borrow().iter().rev().find(|(method, params)| method == "setAgent" && !params["agent"].is_null()).map(|(_, params)| params["agent"]["mark"].clone());
+    assert_eq!(reported, Some(json!("antigravity")));
+}
+
 /// Opens a chat on the provider with a permission card `r1` offering `options` as (id, effect).
 fn with_card(options: &[(&str, &str)]) -> Calls {
     let calls = wings();

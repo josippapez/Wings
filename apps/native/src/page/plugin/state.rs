@@ -66,6 +66,8 @@ pub struct TabAgent {
     pub session_id: Option<String>,
     /// The Claude Code account it runs under, by name, `Some(None)` being the default one. `None` while the page hasn't said.
     pub account: Option<Option<String>>,
+    /// The provider mark its card wears (`icons::provider_mark`), the Claude mark when `None`.
+    pub mark: Option<String>,
 }
 
 #[derive(Clone)]

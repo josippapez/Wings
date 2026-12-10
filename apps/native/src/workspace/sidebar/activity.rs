@@ -214,7 +214,7 @@ mod tests {
             (id, state, terminal)
         });
         let report = |status: &str| {
-            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: None, asking: false, session_id: None, account: None })).unwrap();
+            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: None, asking: false, session_id: None, account: None, mark: None })).unwrap();
             app.run_until_parked();
         };
         report("working");
@@ -252,7 +252,7 @@ mod tests {
             (tab.id, tab.state.clone(), terminal)
         });
         let report = |status: &str, summary: &str| {
-            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: Some(summary.into()), asking: false, session_id: None, account: None })).unwrap();
+            state.set_agent(Some(TabAgent { state: status.into(), name: "Review".into(), summary: Some(summary.into()), asking: false, session_id: None, account: None, mark: None })).unwrap();
             app.run_until_parked();
         };
         played();

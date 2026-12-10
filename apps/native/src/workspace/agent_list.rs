@@ -301,7 +301,7 @@ impl Workspace {
             Some(summary) => format!("{}, {project}, {status}. {summary}", agent.name),
             None => format!("{}, {project}, {status}", agent.name),
         };
-        let (glyph, color) = glyph(AgentKind::Claude);
+        let (glyph, color) = tab_glyph(agent.mark.as_deref());
         let name_text = row_name(scale, agent.name, unread, format!("tab-agent-unread:{tab}"));
         let line2 = self.card_place(&project, Some(&path));
         let row = row_frame(("tab-agent", tab), label, card, shown.then_some(self.project_color(&path)), blocked)
@@ -654,6 +654,11 @@ fn glyph(kind: AgentKind) -> (Icon, u32) {
     crate::icons::provider_mark(id).unwrap_or((Icon::Terminal, theme::foreground()))
 }
 
+/// A tab agent's icon and color: the provider mark its page names, else Claude's.
+fn tab_glyph(mark: Option<&str>) -> (Icon, u32) {
+    mark.and_then(crate::icons::provider_mark).unwrap_or_else(|| glyph(AgentKind::Claude))
+}
+
 /// The button every sidebar row is: laid out, padded, in the open row's look or a hover, and in the blocked colour
 /// when the agent needs you. `here` is the open row's project color. The caller adds what makes the row its own
 /// (clicks, spots).
@@ -796,7 +801,7 @@ fn in_place(agents: &std::collections::HashMap<usize, Agent>) -> Vec<(usize, &Ag
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentKind, Icon, age, model_flag, glyph, in_place};
+    use super::{AgentKind, Icon, age, model_flag, glyph, in_place, tab_glyph};
     use crate::agents::{Agent, AgentState};
     use std::collections::HashMap;
 
@@ -843,6 +848,8 @@ mod tests {
     fn opencode_shows_its_own_icon() {
         assert_eq!(glyph(AgentKind::Opencode).0, Icon::Opencode);
         assert_eq!(glyph(AgentKind::Claude).0, Icon::Claude);
+        assert_eq!(tab_glyph(Some("antigravity")).0, Icon::Antigravity, "a chat running Antigravity wears its mark");
+        assert_eq!(tab_glyph(None).0, Icon::Claude);
     }
 
     #[test]

@@ -568,6 +568,8 @@ pub struct AgentReport<'a> {
     pub session: Option<&'a str>,
     /// The Claude Code account it runs under, by name, `Some(None)` being the default one; `None` while unknown.
     pub account: Option<Option<&'a str>>,
+    /// The name of the provider mark Wings draws on its card, like `claude` or `antigravity`; the Claude mark when `None`.
+    pub mark: Option<&'a str>,
 }
 
 /// `set_agent`, with the session and the account, which other Claude Code sessions see in Wings' `list_sessions` and
@@ -575,7 +577,7 @@ pub struct AgentReport<'a> {
 /// in the sidebar without them.
 pub fn set_agent_report(agent: Option<AgentReport>) -> Pending<Result<Value, String>> {
     let agent = agent.map(|agent| {
-        let mut said = json!({ "state": agent.state, "name": agent.name, "summary": agent.summary, "asking": agent.asking, "sessionId": agent.session });
+        let mut said = json!({ "state": agent.state, "name": agent.name, "summary": agent.summary, "asking": agent.asking, "sessionId": agent.session, "mark": agent.mark });
         if let Some(name) = agent.account {
             said["account"] = json!({ "name": name });
         }
@@ -1603,16 +1605,16 @@ mod tests {
         });
         deliver("agentMessage", 3, r#"{"text":"hi","submit":true}"#.into());
         deliver("agentMessage", 4, r#"{"text":"busy","submit":false}"#.into());
-        let report = AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: Some("s1"), account: Some(None) };
+        let report = AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: Some("s1"), account: Some(None), mark: None };
         drop(set_agent_report(Some(report)));
-        drop(set_agent_report(Some(AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: None, account: None })));
+        drop(set_agent_report(Some(AgentReport { state: "idle", name: "Fix", summary: None, asking: false, session: None, account: None, mark: None })));
         assert_eq!(
             *calls.borrow(),
             [
                 ("toolDone".to_owned(), json!({ "token": 3, "text": "{\"submitted\":true}", "isError": false })),
                 ("toolDone".to_owned(), json!({ "token": 4, "text": "Someone typed into the message box", "isError": true })),
-                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": "s1", "account": { "name": null } } })),
-                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": null } })),
+                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": "s1", "mark": null, "account": { "name": null } } })),
+                ("setAgent".to_owned(), json!({ "agent": { "state": "idle", "name": "Fix", "summary": null, "asking": false, "sessionId": null, "mark": null } })),
             ]
         );
     }

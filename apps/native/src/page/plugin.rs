@@ -692,6 +692,7 @@ fn tab_agent(agent: &serde_json::Value) -> Result<TabAgent, String> {
         asking: agent["asking"].as_bool().unwrap_or(state == "blocked"),
         session_id,
         account,
+        mark: text("mark", 32)?,
     })
 }
 
