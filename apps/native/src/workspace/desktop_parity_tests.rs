@@ -123,7 +123,6 @@ fn the_new_settings_are_saved_and_come_back() {
                 follow_system: false,
                 last_dark: crate::theme::Theme::Nord,
                 update_channel: crate::updater::Channel::Stable,
-                preview_views: false,
                 chat_tabs_rail: false,
                 dock_pins: None,
             }
@@ -191,21 +190,6 @@ fn settings_is_the_desktops_size_for_each_section() {
     click_spot(&mut window, "settings-nav:General");
     wait(&mut window, settings::RESIZE * 2);
     assert_eq!(drawn(&mut window), (820.0, 576.0));
-}
-
-#[test]
-fn the_chat_and_terminals_views_switch_is_in_settings_experimental_not_general() {
-    use super::plugin_tests::click_spot;
-    let (app, mut window) = super::tests::open_sized(Some(gpui::size(gpui::px(1280.0), gpui::px(900.0))), |_| {});
-    press(&mut window, ",");
-    window.draw();
-    assert!(crate::ui::spot_at("switch-knob:preview-views").is_none(), "General still has the views switch");
-    click_spot(&mut window, "settings-nav:Experimental");
-    app.advance_clock(settings::RESIZE * 2);
-    app.run_until_parked();
-    assert!(!window.read(|w, _| w.prefs.preview_views));
-    click_spot(&mut window, "switch-knob:preview-views");
-    assert!(window.read(|w, _| w.prefs.preview_views), "the switch in Experimental didn't turn the views on");
 }
 
 #[test]

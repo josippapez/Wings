@@ -194,8 +194,6 @@ pub(super) struct Prefs {
     pub(super) last_dark: theme::Theme,
     /// "Updates": the releases a check offers.
     pub(super) update_channel: crate::updater::Channel,
-    /// Feature preview: the Chat and Terminals views (`views`).
-    pub(super) preview_views: bool,
     /// The Chat view's rail of the project's tabs at its left edge (`tabs_rail`).
     pub(super) chat_tabs_rail: bool,
     /// The plugins pinned in the sidebar's plugin line, in order; `None` until one is pinned or unpinned.
@@ -248,7 +246,6 @@ impl Default for Prefs {
             follow_system: false,
             last_dark: theme::Theme::Wings,
             update_channel: Default::default(),
-            preview_views: false,
             chat_tabs_rail: false,
             dock_pins: None,
         }
@@ -291,7 +288,6 @@ impl Prefs {
                     (false, true) => theme::Theme::Wings,
                 }
             },
-            preview_views: settings.preview_views == Some(true),
             chat_tabs_rail: settings.chat_tabs_rail == Some(true),
             dock_pins: settings.dock_pins.clone(),
             update_channel: if settings.update_channel.as_deref() == Some("preview") {
@@ -304,7 +300,6 @@ impl Prefs {
 
     /// Puts these into the file's settings, each as `load` reads it back.
     pub(super) fn write(&self, settings: &mut saved::Settings) {
-        settings.preview_views = self.preview_views.then_some(true);
         settings.chat_tabs_rail = self.chat_tabs_rail.then_some(true);
         settings.dock_pins = self.dock_pins.clone();
         settings.quick_terminal = Some(self.quick_terminal);

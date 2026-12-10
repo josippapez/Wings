@@ -324,11 +324,8 @@ impl Workspace {
                 if has_status {
                     self.dock_track_focus(&plugin, window, cx);
                 }
-                // The line shows the status for the project on screen, and every plugin's for all of them, with the
-                // preview on.
-                if !self.prefs.preview_views
-                    || project.is_some_and(|project| project != self.config.project.to_string_lossy())
-                {
+                // The line shows the status for the project on screen, and every plugin's for all of them.
+                if project.is_some_and(|project| project != self.config.project.to_string_lossy()) {
                     return;
                 }
                 // With the sidebar hidden the title bar counts the plugins that need you.

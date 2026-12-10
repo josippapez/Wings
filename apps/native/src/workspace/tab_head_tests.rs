@@ -9,7 +9,7 @@ use super::{
     project_tab_list_tests::{in_chat_view, open_chat},
     tests::{open_config, open_sized},
     views::View,
-    views_tests::{head_page, preview_on, redraw, spot},
+    views_tests::{head_page, redraw, spot},
 };
 use crate::{
     agents::{Agent, AgentKind, AgentState},
@@ -19,7 +19,6 @@ use crate::{
 /// A window in the Chat view with nothing open and two terminals.
 fn blank() -> (TestApp, TestAppWindow<Workspace>, Vec<usize>) {
     let (app, mut window) = open_config(|_| {});
-    preview_on(&mut window);
     let tabs = window.update(|w, window, cx| {
         w.add_terminal(cx);
         w.shown.issues_open = false;
@@ -184,7 +183,6 @@ fn a_page_with_a_head_of_its_own_has_one_bar_the_dot_pill_and_name_then_the_page
     data.install_script("chatty", json!({ "contributes": { "views": views } }), &crate::page::runtime::fake::idle("main"), &[("first", page.as_str())], "chatty-scope");
     let (app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| config.plugins = Some(data.paths()));
     window.draw();
-    preview_on(&mut window);
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "first", None, window, cx)));
     set_view_chat(&mut window);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -211,7 +209,6 @@ fn set_view_chat(window: &mut TestAppWindow<Workspace>) {
 #[test]
 fn a_narrow_window_with_room_to_spare_draws_the_head_whole() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |_| {});
-    preview_on(&mut window);
     window.update(|w, window, cx| {
         let project = w.config.project.clone();
         w.projects.iter_mut().find(|p| p.path == project).expect("the project is listed").name = "acme-web".into();

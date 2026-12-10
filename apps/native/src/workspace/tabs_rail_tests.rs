@@ -8,7 +8,7 @@ use super::{
     project_tab_list_tests::{chat_page_renders, in_chat_view, open_chat},
     tests::open_config,
     views::View,
-    views_tests::{preview_on, redraw, set_view, spot},
+    views_tests::{redraw, set_view, spot},
 };
 use crate::{
     agents::{Agent, AgentKind, AgentState, PaneInfo, Scan},
@@ -18,7 +18,6 @@ use crate::{
 /// A window in the Chat view with nothing open, two terminals running `pnpm dev` and `pnpm test`, and the rail `on`.
 fn blank(on: bool) -> (TestApp, TestAppWindow<Workspace>, Vec<usize>) {
     let (app, mut window) = open_config(|_| {});
-    preview_on(&mut window);
     let tabs = window.update(|w, window, cx| {
         w.add_terminal(cx);
         w.shown.issues_open = false;

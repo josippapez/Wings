@@ -252,7 +252,7 @@ fn head_chat_page() -> String {
     })
 }
 
-/// `-- <out-dir> views-rows[-light]`: the sidebar's project rows with the preview on. Terminals view with its terminal
+/// `-- <out-dir> views-rows[-light]`: the sidebar's project rows. Terminals view with its terminal
 /// rows (a shell, an agent that needs you, a working one) above the plugin rows, whose badge values are in a danger, a
 /// warning, a success, an info and a neutral tone; then a row pointed at with its hide button, a project with a hidden
 /// row and its "Show 4 hidden" row, and the Chat view.

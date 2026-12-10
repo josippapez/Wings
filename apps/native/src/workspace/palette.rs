@@ -401,13 +401,11 @@ impl Workspace {
                 true,
             ),
         ];
-        if self.prefs.preview_views {
-            let label = match self.view() {
-                super::views::View::Chat => "Switch to Terminals view",
-                super::views::View::Terminals => "Switch to Chat view",
-            };
-            commands.insert(15, (label, "View", Rc::new(ToggleView), !self.welcome));
-        }
+        let label = match self.view() {
+            super::views::View::Chat => "Switch to Terminals view",
+            super::views::View::Terminals => "Switch to Chat view",
+        };
+        commands.insert(15, (label, "View", Rc::new(ToggleView), !self.welcome));
         // Only with an editor installed, as on the desktop.
         if self.default_editor().is_some() {
             commands.push((

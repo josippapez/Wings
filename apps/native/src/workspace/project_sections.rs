@@ -220,7 +220,7 @@ pub(super) struct TerminalRow {
     state: Option<AgentState>,
 }
 
-/// The colour of a row's badge text in the views preview: warning and danger have theirs, the rest is muted.
+/// The colour of a row's badge text: warning and danger have theirs, the rest is muted.
 pub(super) fn badge_color(tone: Tone) -> u32 {
     match tone {
         Tone::Warning | Tone::Danger => palette(tone).text,
@@ -314,7 +314,7 @@ impl Workspace {
             // reads every project's chats anyway, and hiding them made a project's chats appear only once you went to it.
             if let (true, Some(project)) = (last, project) {
                 let groups = self.section_groups(project);
-                // With the views preview on, a project with terminals listed or rows hidden has its list to draw even
+                // A project with terminals listed or rows hidden has its list to draw even
                 // with no plugin section to show.
                 if !groups.is_empty() || self.has_view_rows(project) {
                     slots.push(ListItem::Sections(project, groups));
@@ -337,7 +337,7 @@ impl Workspace {
     fn section_groups(&self, project: &Path) -> Vec<Group> {
         let mut groups = self.plugin_section_groups(project);
         // The Chat view lists the chats first, then the counts.
-        if self.prefs.preview_views && self.view() == super::views::View::Chat {
+        if self.view() == super::views::View::Chat {
             groups.sort_by_key(|group| !self.is_chats_section(&group.key));
         }
         groups
@@ -466,16 +466,13 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The Terminals view of the views preview lists each project's terminal tabs.
+    /// The Terminals view lists each project's terminal tabs.
     fn lists_terminals(&self) -> bool {
-        self.prefs.preview_views && self.view() == super::views::View::Terminals
+        self.view() == super::views::View::Terminals
     }
 
     /// The sections `project` has turned off for itself and nothing else hid, by key.
     pub(super) fn own_hidden_sections(&self, project: &Path) -> Vec<String> {
-        if !self.prefs.preview_views {
-            return Vec::new();
-        }
         self.section_choices(project)
             .into_iter()
             .filter(|(_, _, on)| !on)
@@ -483,7 +480,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Whether the views preview has a row to draw under `project` besides its plugin sections.
+    /// Whether there is a row to draw under `project` besides its plugin sections.
     fn has_view_rows(&self, project: &Path) -> bool {
         (self.lists_terminals()
             && self.all_tabs().any(|(path, tabs)| path == project && !tabs.terminals.is_empty()))
@@ -614,7 +611,7 @@ impl Workspace {
         let scale = Scale::of(cx);
         let at = (project.to_path_buf(), group.key.clone());
         // In the Chat view the chats are listed, and every other section is a line with its count, opening its page.
-        let chat_view = self.prefs.preview_views && self.view() == super::views::View::Chat;
+        let chat_view = self.view() == super::views::View::Chat;
         let summary = chat_view && group.all.is_some();
         let open = self.sections.opened.contains(&at) || (chat_view && !summary);
         let all = self.sections.expanded.contains(&at);
@@ -927,7 +924,6 @@ impl Workspace {
             .detail
             .as_deref()
             .and_then(|detail| reference(detail).0.map(str::to_owned));
-        let preview = self.prefs.preview_views;
         let reference_text = reference.clone();
         let (target, plugin, view, args) = (
             project.to_path_buf(),
@@ -994,26 +990,14 @@ impl Workspace {
                             .text_color(rgb(theme::foreground()))
                             .child(title(&row.label).to_owned()),
                     )
-                    .when(!preview, |line| {
-                        line.children(reference.map(|reference| {
-                            div()
-                                .flex_none()
-                                .opacity(0.0)
-                                .group_hover(hover.clone(), |style| style.opacity(1.0))
-                                .text_size(scale.px(10.0))
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(rgb(theme::muted_foreground()))
-                                .child(reference)
-                        }))
-                    })
-                    .when(preview, |line| line.child(self.row_end(project, group, index, &hover, reference_text, cx))),
+                    .child(self.row_end(project, group, index, &hover, reference_text, cx)),
             )
             .into_any_element()
     }
 
     /// Whether `row` is the page on screen: the active tab is the plugin's view opened with the row's args.
     fn row_is_open(&self, project: &Path, group: &Group, row: &SectionRow) -> bool {
-        if !self.prefs.preview_views || self.config.project != project {
+        if self.config.project != project {
             return false;
         }
         let Active::Plugin(id) = self.shown.active else { return false };
@@ -1023,7 +1007,7 @@ impl Workspace {
             .any(|tab| tab.id == id && tab.plugin == group.plugin && tab.view == row.view && tab.args == row.args)
     }
 
-    /// The end of a row in the views preview: its badge text, and in place of it while pointed at a button that hides the
+    /// The end of a row: its badge text, and in place of it while pointed at a button that hides the
     /// row's section under this project. The text never wraps, and the label before it gives way first.
     fn row_end(
         &self,

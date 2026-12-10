@@ -1,4 +1,4 @@
-//! The Chat and Terminals views (a feature preview, Settings, General): Terminals is the window's tab strip and panes;
+//! The Chat and Terminals views: Terminals is the window's tab strip and panes;
 //! Chat has no strip, carries the project bar in the title bar's row, and shows only the pages: a chat, the project page,
 //! Issues or another plugin's page. Each view remembers the tab it last showed in each project.
 
@@ -48,9 +48,9 @@ pub(super) fn in_chat(tab: Active) -> bool {
 }
 
 impl Workspace {
-    /// The view the window is in. With the preview off it is always Terminals, as before the views existed.
+    /// The view the window is in.
     pub(super) fn view(&self) -> View {
-        if self.prefs.preview_views { self.view } else { View::Terminals }
+        self.view
     }
 
     /// The tabs `view` shows, in strip order.
@@ -120,7 +120,6 @@ impl Workspace {
 
     /// Switches to `view` and shows its tab, or `show` when a tab is being shown by what switches (a terminal, from Chat).
     pub(super) fn set_view(&mut self, view: View, show: Option<Active>, window: &mut Window, cx: &mut Context<Self>) {
-        let view = if self.prefs.preview_views { view } else { View::Terminals };
         if view == self.view() && show.is_none() {
             return;
         }
@@ -136,7 +135,7 @@ impl Workspace {
     }
 
     pub(super) fn toggle_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.prefs.preview_views && !self.welcome {
+        if !self.welcome {
             self.set_view(self.view().other(), None, window, cx);
         }
     }
@@ -153,14 +152,6 @@ impl Workspace {
         self.issues_focus.focus(window, cx);
         self.save(cx);
         cx.notify_workspace();
-    }
-
-    /// Settings, General: turns the preview on or off. Off, the window goes back to the Terminals view.
-    pub(super) fn set_preview_views(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !on {
-            self.set_view(View::Terminals, None, window, cx);
-        }
-        self.set_prefs(|prefs| prefs.preview_views = on, cx);
     }
 
     /// The chat's page is there to open.
@@ -348,11 +339,10 @@ pub(super) fn chat_view(plugins: &[Installed]) -> Option<(&str, &str)> {
     Some((installed.id.as_str(), view.id.as_str()))
 }
 
-/// For the screenshots: the preview on and the window in a view, with the plugin's page open for Chat to show.
+/// For the screenshots: the window in a view, with the plugin's page open for Chat to show.
 #[cfg(feature = "test-support")]
 impl Workspace {
     pub fn shot_view(&mut self, chat: bool, page: Option<(&str, &str)>, hide_sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_preview_views(true, window, cx);
         if let Some((plugin, view)) = page {
             self.open_plugin_view(plugin, view, None, window, cx);
         }
@@ -384,7 +374,6 @@ impl Workspace {
 
     /// Chat with every page closed.
     pub fn shot_chat_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_preview_views(true, window, cx);
         self.shown.issues_open = false;
         self.set_view(View::Chat, None, window, cx);
     }

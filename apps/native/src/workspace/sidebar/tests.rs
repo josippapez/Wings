@@ -78,6 +78,8 @@ fn sidebar_current_project_and_worktrees_share_one_card() {
     let dir = test_dir("sidebar-project-card");
     let (_app, mut window, folders) = open(&dir, &["alpha", "alpha-fix", "beta"]);
     window.update(|w, _, cx| {
+    // The Terminals view lists terminals under the shown project, which this spacing leaves out.
+    window.update(|w, window, cx| w.set_view(crate::workspace::views::View::Chat, None, window, cx));
         w.projects[1].child = true;
         cx.notify_workspace();
     });
@@ -385,12 +387,7 @@ fn pinning_a_project_moves_it_to_the_top_and_keeps_it_there_after_a_relaunch() {
     };
     assert_eq!(names(&window), ["alpha", "beta"]);
     window.draw();
-    // Below the 40px title bar, the nav's four 28px rows 1px apart, 8px of padding and the 28px header: alpha's row, then
-    // beta's, 44px and 2px apart.
-    let beta = point(
-        px(100.0),
-        px(40.0 + 4.0 * 28.0 + 3.0 + 8.0 + 28.0 + 2.0 + 44.0 + 2.0 + 22.0),
-    );
+    let beta = row("beta");
     window.simulate_mouse_move(beta);
     // One frame notices the pointer, the next draws the buttons.
     window.draw();
@@ -876,6 +873,8 @@ fn a_press_that_hardly_moves_still_selects_and_escape_puts_a_dragged_project_bac
     window.draw();
     let file = dir.join("spaces.json");
     let before = std::fs::read(&file).unwrap();
+    // The Terminals view lists terminals under the shown project, which this leaves out.
+    window.update(|w, window, cx| w.set_view(crate::workspace::views::View::Chat, None, window, cx));
     let shown = |window: &TestAppWindow<Workspace>| window.read(|w, _| w.project().to_path_buf());
 
     let beta = row("beta");

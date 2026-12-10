@@ -49,7 +49,6 @@ fn world(change: impl FnOnce(&mut crate::host::Config)) -> (Data, TestApp, TestA
     }
     let (app, mut window) = open_plugins(&data, &Arc::default(), change);
     until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
-    window.update(|w, window, cx| w.set_preview_views(true, window, cx));
     window.draw();
     (data, app, window)
 }
@@ -186,8 +185,7 @@ fn a_pin_saves_the_whole_list_and_it_comes_back_after_a_restart() {
     {
         let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.state = Some(file.clone()));
         until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
-        window.update(|w, window, cx| w.set_preview_views(true, window, cx));
-        fill(&app, &mut window);
+            fill(&app, &mut window);
         // Open the list and pin Usage, which the line doesn't show yet, and unpin Pulls.
         click(&mut window, "dock-toggle");
         redraw(&mut window);
@@ -204,7 +202,6 @@ fn a_pin_saves_the_whole_list_and_it_comes_back_after_a_restart() {
     // A Wings opened again keeps them, and a pinned plugin with no status still shows, to open its page.
     let (app, mut window) = open_plugins(&data, &Arc::default(), |config| config.state = Some(file.clone()));
     until(&app, &mut window, "the plugins never started", |w| w.plugins.len() == IDS.len());
-    window.update(|w, window, cx| w.set_preview_views(true, window, cx));
     let here = project(&window);
     say(&mut window, "pulls", Some(&here), status("x", "info"));
     say(&mut window, "usage", None, status("62%", "info"));
@@ -305,33 +302,6 @@ fn a_click_on_a_cards_button_tells_the_plugin_where_it_came_from_and_shows_what_
     until(&app, &mut window, "the error never showed", |w| w.plugin_ui.dock.error.is_some());
     assert_eq!(data.saved("usage", "usage-scope", "clicked"), Some(json!({ "source": "dock", "projectId": null, "actionId": "bad" })));
     assert_eq!(window.read(|w, _| w.plugin_ui.dock.error.as_ref().map(|(_, error)| error.clone())).as_deref(), Some("It broke"));
-}
-
-#[test]
-fn with_the_preview_off_there_is_no_line_no_list_and_no_count() {
-    let (_data, app, mut window) = world(|_| {});
-    fill(&app, &mut window);
-    redraw(&mut window);
-    assert!(spot("dock-toggle").is_some());
-    window.update(|w, window, cx| w.set_preview_views(false, window, cx));
-    window.update(|w, window, cx| {
-        if w.docked() {
-            w.toggle_docked(cx);
-        }
-        let _ = window;
-    });
-    redraw(&mut window);
-    // Nothing a plugin says now is drawn.
-    let before = drawn(&window);
-    say(&mut window, "pulls", None, status("changed", "danger"));
-    until_held(&app, &mut window, "pulls", None, true);
-    settle(&app, &mut window);
-    assert_eq!(drawn(&window), before);
-    // The tests' windows draw spots by name: none of the line's.
-    for name in ["dock-toggle", "dock-chip:pulls", "dock-alert", "dock-list"] {
-        assert_eq!(spot(name), None, "{name}");
-    }
-    window.read(|w, _| assert!(w.dock_alerts().is_empty()));
 }
 
 #[test]
@@ -556,10 +526,7 @@ fn a_pinned_plugin_without_a_status_shows_its_popover_page_when_you_point_at_its
     );
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     until(&app, &mut window, "the plugin never started", |w| w.plugins.len() == 1);
-    window.update(|w, window, cx| {
-        w.set_preview_views(true, window, cx);
-        w.prefs.dock_pins = Some(vec!["timer".to_owned()]);
-    });
+    window.update(|w, _, _| w.prefs.dock_pins = Some(vec!["timer".to_owned()]));
     redraw(&mut window);
     let key = ("timer".to_owned(), "tracker".to_owned());
     let chip = spot("dock-chip:timer").expect("a pinned plugin with no status still has its icon");

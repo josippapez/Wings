@@ -188,12 +188,10 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The sidebar toggle, Back and Forward beside the traffic lights, and with the Chat and Terminals views on, their
-    /// switch: at the docked sidebar's right edge, or after Forward while it is hidden.
+    /// The sidebar toggle, Back and Forward beside the traffic lights, and the Chat and Terminals switch: at the docked sidebar's right edge, or after Forward while it is hidden.
     fn nav_cluster(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let (sidebar, width) = (self.docked(), self.side.width);
         let (back, forward) = (self.can_navigate(true), self.can_navigate(false));
-        let switch = self.prefs.preview_views;
         // Open, it is as wide as the sidebar plus the project bar's padding, so the tabs start where the project name
         // does; sliding, the tabs move with the sidebar's edge.
         div()
@@ -204,7 +202,7 @@ impl Workspace {
             .gap(px(4.0))
             .pl(px(ui::zoom::traffic_lights(window)))
             // The switch ends where the sidebar's rows do, 12 points in from its edge.
-            .when(sidebar, |left| left.w(px(width + 12.0)).pr(px(if switch { 24.0 } else { 0.0 })))
+            .when(sidebar, |left| left.w(px(width + 12.0)).pr(px(24.0)))
             .when(!sidebar, |left| left.pr(px(4.0)))
             .child(
                 shortcut_icon_button(
@@ -222,15 +220,14 @@ impl Workspace {
             )
             .child(nav_button("go-back", Icon::ArrowLeft, "Back", "[", back))
             .child(nav_button("go-forward", Icon::ArrowRight, "Forward", "]", forward))
-            .when(switch && sidebar, |left| left.child(div().flex_1()))
-            .when(switch, |left| left.child(self.view_switch(cx)))
+            .when(sidebar, |left| left.child(div().flex_1()))
+            .child(self.view_switch(cx))
             .children(self.dock_alert())
     }
 
     /// How wide `nav_cluster` is with the sidebar hidden: the traffic lights, three buttons and the switch.
     pub(super) fn nav_width(&self, window: &Window) -> f32 {
-        let (gaps, switch) = if self.prefs.preview_views { (3.0, VIEW_SWITCH) } else { (2.0, 0.0) };
-        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + gaps * 4.0 + switch + 4.0 + self.dock_alert_width()
+        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + 3.0 * 4.0 + VIEW_SWITCH + 4.0 + self.dock_alert_width()
     }
 
     /// Chat and Terminals, side by side, the one in front lit.

@@ -1,4 +1,4 @@
-//! The plugin line (a feature preview, Settings, General): above the sidebar's footer, "Plugins" at the left and the
+//! The plugin line: above the sidebar's footer, "Plugins" at the left and the
 //! pinned plugins' icons at the right, each with a dot in its status's tone and, while you point at or focus it, a card
 //! of what the plugin said (`setDockStatus`). "Plugins" opens a list of every plugin that has a status, to pin and unpin
 //! them. With the sidebar hidden, the title bar says how many plugins need you.
@@ -159,7 +159,7 @@ fn alerts(tone: Option<Tone>) -> bool {
 
 impl Workspace {
     fn dock_on(&self) -> bool {
-        self.prefs.preview_views && !self.welcome
+        !self.welcome
     }
 
     /// Each running plugin's status for the project on screen: its own for the project if it sent one, else the one for
@@ -378,7 +378,7 @@ impl Workspace {
         .detach();
     }
 
-    /// The plugin line, above the sidebar's footer. None with the preview off.
+    /// The plugin line, above the sidebar's footer. None on the welcome page.
     pub(super) fn dock_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.dock_on() {
             return None;

@@ -97,12 +97,10 @@ fn switching_projects_keeps_each_projects_tabs_and_shells() {
     press(&mut window, "d");
     let shell = window.read(|w, cx| w.terminal(0).unwrap().read(cx).process_id().unwrap());
 
-    // The pinned project is the first row: below the 40px title bar, the nav's four 28px rows 1px apart and its 8px of
-    // padding and the 32px Projects heading, rows of 44px, 1px apart.
-    let nav = 4.0 * 28.0 + 3.0;
-    let row = |index: f32| point(px(60.0), px(40.0 + nav + 8.0 + 32.0 + 22.0 + index * 45.0));
+    // The pinned project is the first row; the Terminals view lists terminals under the shown one, so rows are found by name.
+    let row = |name: &str| crate::ui::spot_at(&format!("project:{name}")).unwrap().center();
     window.draw();
-    window.simulate_click(row(0.0), MouseButton::Left);
+    window.simulate_click(row("beta"), MouseButton::Left);
     assert_eq!(window.read(|w, _| w.project().to_path_buf()), beta);
     assert_eq!(state(&window), (vec![Terminal(1), Issues], Terminal(1)));
     assert!(
@@ -111,7 +109,7 @@ fn switching_projects_keeps_each_projects_tabs_and_shells() {
     );
 
     window.draw();
-    window.simulate_click(row(1.0), MouseButton::Left);
+    window.simulate_click(row("alpha"), MouseButton::Left);
     assert_eq!(window.read(|w, _| w.project().to_path_buf()), alpha);
     assert_eq!(state(&window), (vec![Terminal(0), Issues], Terminal(0)));
     assert_eq!(panes(&window), (vec![0, 1], 1));

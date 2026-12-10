@@ -10,7 +10,7 @@ use super::{
     Active, Workspace,
     plugin_tests::{open_plugins, said, until},
     views::View,
-    views_tests::{preview_on, set_view},
+    views_tests::{set_view},
 };
 use crate::{
     installed::fixture::Data,
@@ -67,7 +67,6 @@ fn chat_with_browser() -> (Data, TestApp, TestAppWindow<Workspace>, usize, usize
     let views = json!([{ "id": "web", "title": "Web", "page": "dist/web.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("browser", json!({ "contributes": { "views": views } }), &idle("main"), &[("web", &browser_page())], "browser-scope");
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
-    preview_on(&mut window);
     set_view(&mut window, View::Chat);
     let chat = window.update(|w, window, cx| {
         assert!(w.open_plugin_view("chat", "chat", Some(json!({ "n": 1 })), window, cx));

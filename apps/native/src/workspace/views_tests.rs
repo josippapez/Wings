@@ -1,4 +1,4 @@
-//! The Chat and Terminals views: the preview flag, what each view shows and remembers, and how a switch draws.
+//! The Chat and Terminals views: what each view shows and remembers, and how a switch draws.
 
 use gpui::{MouseButton, TestApp, TestAppWindow, px, size};
 use serde_json::json;
@@ -18,12 +18,6 @@ use crate::{
     page::runtime::fake,
     saved,
 };
-
-/// The preview turned on, as Settings, General does.
-pub(super) fn preview_on(window: &mut TestAppWindow<Workspace>) {
-    window.update(|w, window, cx| w.set_preview_views(true, window, cx));
-    window.draw();
-}
 
 pub(super) fn set_view(window: &mut TestAppWindow<Workspace>, view: View) {
     window.update(|w, window, cx| w.set_view(view, None, window, cx));
@@ -86,30 +80,27 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn with_the_preview_off_there_is_no_switch_and_a_saved_chat_view_is_not_taken() {
-    let dir = scratch("views-off");
+fn a_fresh_window_has_the_view_switch_and_a_saved_chat_view_comes_back() {
+    let dir = scratch("views-default");
     let file = dir.join("workspace.json");
     {
         let (_app, mut window) = open_with(Some(file.clone()));
-        preview_on(&mut window);
-        set_view(&mut window, View::Chat);
+        window.draw();
+        assert_eq!(view(&window), View::Terminals, "a new window starts in Terminals");
+        assert!(spot("view-switch:Chat").is_some() && spot("view-switch:Terminals").is_some(), "the switch isn't drawn");
+        super::plugin_tests::click_spot(&mut window, "view-switch:Chat");
         assert_eq!(view(&window), View::Chat);
     }
-    // The file says Chat, and the preview is turned off in it.
-    let (mut settings, projects) = saved::read_all(&file).unwrap();
-    assert_eq!(settings.view.as_deref(), Some("chat"));
-    settings.preview_views = None;
-    saved::write_all(&file, settings, projects).unwrap();
+    // A settings file that still has the old preview key loads, and the saved view is taken.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json.as_object_mut().unwrap().insert("preview_views".into(), serde_json::json!(false));
+    std::fs::write(&file, json.to_string()).unwrap();
 
     crate::ui::forget_spots();
     let (_app, mut window) = open_with(Some(file));
     window.draw();
-    assert_eq!(view(&window), View::Terminals);
-    assert!(spot("view-switch:Chat").is_none() && spot("view-switch:Terminals").is_none(), "the switch is drawn");
-    assert!(spot("tab-strip").is_some(), "the tab strip is gone");
-    // The key does nothing either.
-    window.update(|w, window, cx| w.toggle_view(window, cx));
-    assert_eq!(view(&window), View::Terminals);
+    assert_eq!(view(&window), View::Chat);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -169,7 +160,6 @@ fn open_head(headed: bool) -> (Data, TestApp, TestAppWindow<Workspace>) {
         config.editors = Some(vec![wings_editors::EditorView { id: "code".into(), name: "VS Code".into() }]);
     });
     window.draw();
-    preview_on(&mut window);
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     set_view(&mut window, View::Chat);
     until_shows(&app, &mut window, "Clicked 0");
@@ -436,7 +426,6 @@ fn each_view_remembers_its_last_tab_in_each_project_across_a_project_switch() {
         config.plugins = Some(data.paths());
     });
     window.draw();
-    preview_on(&mut window);
     open_fixture_page(&mut window);
     assert_eq!(state(&window), (vec![Terminal(0), Plugin(1), Issues], Plugin(1)));
     window.update(|w, window, cx| w.show(Terminal(0), window, cx));
@@ -477,7 +466,6 @@ fn each_view_remembers_its_last_tab_in_each_project_across_a_project_switch() {
 #[test]
 fn showing_a_terminal_from_chat_switches_to_terminals() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |_| {});
-    preview_on(&mut window);
     set_view(&mut window, View::Chat);
     assert_eq!(view(&window), View::Chat);
     assert!(!window.read(|w, _| w.view_tabs(View::Chat).iter().any(|tab| matches!(tab, Terminal(_)))));
@@ -503,7 +491,6 @@ fn the_view_and_each_views_tab_come_back_after_a_restart() {
     let data = demo();
     {
         let (_app, mut window) = open_with_demo(&data, Some(file.clone()));
-        preview_on(&mut window);
         open_fixture_page(&mut window);
         window.update(|w, window, cx| w.show(Terminal(0), window, cx));
         set_view(&mut window, View::Chat);
@@ -530,7 +517,6 @@ fn a_chat_page_left_in_chat_comes_back_in_its_view_after_a_restart() {
     let data = demo();
     {
         let (_app, mut window) = open_with_demo(&data, Some(file.clone()));
-        preview_on(&mut window);
         open_fixture_page(&mut window);
         window.update(|w, window, cx| w.show(Terminal(0), window, cx));
         set_view(&mut window, View::Chat);
@@ -571,7 +557,6 @@ fn blank(window: &mut TestAppWindow<Workspace>) {
 fn the_empty_state_opens_a_chat_when_the_chat_plugin_is_there() {
     let data = chat_plugin();
     let (_app, mut window) = open_with_demo(&data, None);
-    preview_on(&mut window);
     blank(&mut window);
     assert!(window.read(|w, _| w.chat_blank()));
     redraw(&mut window);
@@ -589,7 +574,6 @@ fn the_empty_state_opens_a_chat_when_the_chat_plugin_is_there() {
 fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
     let data = chat_plugin();
     let (_app, mut window) = open_with_demo(&data, None);
-    preview_on(&mut window);
     redraw(&mut window);
     assert!(spot("nav-new-chat").is_none(), "Terminals shows the Terminal row");
     set_view(&mut window, View::Chat);
@@ -606,7 +590,6 @@ fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
 fn in_chat_new_chat_comes_before_search_and_command_n_opens_a_chat_tab() {
     let data = chat_plugin();
     let (_app, mut window) = open_with_demo(&data, None);
-    preview_on(&mut window);
     set_view(&mut window, View::Chat);
     redraw(&mut window);
     let (new_chat, search) = (spot("nav-new-chat").expect("New chat"), spot("nav-search").expect("Search"));
@@ -625,7 +608,7 @@ fn in_chat_new_chat_comes_before_search_and_command_n_opens_a_chat_tab() {
 #[test]
 fn in_chat_a_section_that_is_not_the_chats_is_a_line_with_its_count_that_opens_its_page() {
     let rows = Rows::new();
-    let (_app, mut window) = rows.open(true);
+    let (_app, mut window) = rows.open();
     set_view(&mut window, View::Chat);
     redraw(&mut window);
     assert!(spot("section-toggle:badged:pulls").is_some());
@@ -658,7 +641,7 @@ fn in_chat_the_sections_of_every_project_are_listed_and_each_can_be_hidden_and_s
     let rows = Rows::new();
     let key = "badged:pulls";
     {
-        let (app, mut window) = rows.open(true);
+        let (app, mut window) = rows.open();
         set_view(&mut window, View::Chat);
         redraw(&mut window);
         // The project that is not open has its sections too, not only the open one.
@@ -676,7 +659,7 @@ fn in_chat_the_sections_of_every_project_are_listed_and_each_can_be_hidden_and_s
         assert!(spot("sections-restore").is_some(), "no \"Show hidden\" in Chat");
     }
     // It stays off after a restart, and "Show hidden" brings it back.
-    let (_app, mut window) = rows.open(true);
+    let (_app, mut window) = rows.open();
     set_view(&mut window, View::Chat);
     redraw(&mut window);
     assert!(!chat_sections(&window, &rows.two).contains(&key.to_owned()), "the choice was not kept");
@@ -714,7 +697,7 @@ fn in_chat_a_project_that_is_not_open_lists_its_chats_too() {
         &[("chat", &fake::idle("page"))],
         "chatter-scope",
     );
-    let (app, mut window) = rows.open(true);
+    let (app, mut window) = rows.open();
     let (one, two) = (rows.one.clone(), rows.two.clone());
     super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
         w.sections.rows(&one, "chat:chats").is_some() && w.sections.rows(&two, "chat:chats").is_some()
@@ -742,7 +725,7 @@ fn a_projects_chats_plus_opens_a_new_chat_tab_in_that_project() {
         &[("chat", &fake::idle("page"))],
         "chatter-scope",
     );
-    let (app, mut window) = rows.open(true);
+    let (app, mut window) = rows.open();
     let (one, two) = (rows.one.clone(), rows.two.clone());
     super::plugin_tests::until(&app, &mut window, "the chats never came", move |w| {
         w.sections.rows(&one, "chat:chats").is_some() && w.sections.rows(&two, "chat:chats").is_some()
@@ -773,7 +756,6 @@ fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
         config.project_info = Some(std::env::temp_dir().join(format!("wings-native-views-info-{}", std::process::id())));
     });
     window.draw();
-    preview_on(&mut window);
     blank(&mut window);
     assert!(window.read(|w, _| w.chat_blank() && !w.has_chat()));
     redraw(&mut window);
@@ -786,7 +768,6 @@ fn the_empty_state_opens_the_project_page_without_the_chat_plugin() {
 #[test]
 fn a_view_switch_draws_the_title_bar_the_main_column_and_the_sidebar_once_each() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |_| {});
-    preview_on(&mut window);
     redraw(&mut window);
     for to in [View::Chat, View::Terminals, View::Chat] {
         let before = drawn(&window);
@@ -805,7 +786,6 @@ fn a_view_switch_draws_the_title_bar_the_main_column_and_the_sidebar_once_each()
 #[test]
 fn the_switch_in_the_title_bar_changes_the_view() {
     let (_app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |_| {});
-    preview_on(&mut window);
     redraw(&mut window);
     // It sits clear of the sidebar's edge, as the rows' ends do, and its two segments are not squeezed.
     let (chat, terminals) = (spot("view-switch:Chat").unwrap(), spot("view-switch:Terminals").unwrap());
@@ -832,7 +812,6 @@ fn the_switch_in_the_title_bar_changes_the_view() {
 fn the_welcome_forgets_what_each_view_last_showed() {
     let data = demo();
     let (_app, mut window) = open_with_demo(&data, None);
-    preview_on(&mut window);
     window.update(|w, window, cx| w.show(Issues, window, cx));
     set_view(&mut window, View::Chat);
     assert_eq!(window.read(|w, _| w.shown.terminals_tab), Some(Issues));
@@ -840,7 +819,7 @@ fn the_welcome_forgets_what_each_view_last_showed() {
     assert_eq!(window.read(|w, _| w.saved_tabs()), (None, None));
 }
 
-// The project rows of the preview: badge text, hiding a row for one project, and the terminals the Terminals view lists.
+// The project rows: badge text, hiding a row for one project, and the terminals the Terminals view lists.
 
 /// A plugin that lists one badged row in each of three sections under every project, named after the project so each
 /// project's rows have spots of their own, and skips what a project has off, as a real one does.
@@ -901,16 +880,14 @@ impl Rows {
         Self { data, one, two }
     }
 
-    /// The window, with the preview on when `preview`.
-    fn open(&self, preview: bool) -> (TestApp, TestAppWindow<Workspace>) {
+    /// The window.
+    fn open(&self) -> (TestApp, TestAppWindow<Workspace>) {
         let (one, root) = (self.one.clone(), self.data.root.clone());
         let (app, mut window) = super::plugin_tests::open_plugins(&self.data, &Default::default(), move |config| {
             config.project = one;
             config.projects = Some(root.join("spaces.json"));
             config.state = Some(root.join("workspace.json"));
         });
-        // The file remembers the preview from the window before.
-        window.update(|w, window, cx| w.set_preview_views(preview, window, cx));
         window.draw();
         let (one, two) = (self.one.clone(), self.two.clone());
         super::plugin_tests::until(&app, &mut window, "the rows never drew", move |w| {
@@ -922,7 +899,7 @@ impl Rows {
     }
 }
 
-/// The preview's badge text is muted but for the warning and the danger tones, which take the theme's colours.
+/// A row's badge text is muted but for the warning and the danger tones, which take the theme's colours.
 #[test]
 fn a_rows_badge_text_is_coloured_only_for_warning_and_danger() {
     use super::{plugin_ui::palette, project_sections::badge_color};
@@ -937,33 +914,19 @@ fn a_rows_badge_text_is_coloured_only_for_warning_and_danger() {
 }
 
 #[test]
-fn with_the_preview_on_a_row_draws_its_badge_text_and_a_hide_button_and_off_it_does_neither() {
+fn a_row_draws_its_badge_text_and_a_hide_button() {
     let rows = Rows::new();
-    {
-        let (_app, window) = rows.open(true);
-        for name in ["pulls-one", "issues-one", "dev-one"] {
-            assert!(spot(&format!("section-badge:{name}")).is_some(), "{name} has no badge text");
-            assert!(spot(&format!("section-hide:{name}")).is_some(), "{name} has no hide button");
-        }
-        // The text sits at the row's end, after the label, and the button over it.
-        let (badge, row) = (spot("section-badge:pulls-one").unwrap(), spot("section-row:pulls-one").unwrap());
-        assert!(badge.right() <= row.right() && badge.left() > row.center().x, "{badge:?} in {row:?}");
-        let hide = spot("section-hide:pulls-one").unwrap();
-        assert!(hide.right() <= row.right() && hide.intersects(&badge), "{hide:?} over {badge:?}");
-        drop(window);
-    }
-    let (_app, window) = rows.open(false);
+    let (_app, window) = rows.open();
     for name in ["pulls-one", "issues-one", "dev-one"] {
-        assert!(spot(&format!("section-row:{name}")).is_some(), "{name} is gone");
-        assert!(spot(&format!("section-badge:{name}")).is_none(), "{name} draws a badge");
-        assert!(spot(&format!("section-hide:{name}")).is_none(), "{name} draws a hide button");
+        assert!(spot(&format!("section-badge:{name}")).is_some(), "{name} has no badge text");
+        assert!(spot(&format!("section-hide:{name}")).is_some(), "{name} has no hide button");
     }
-    // Rows a project has off give no "Show hidden" row without the preview either.
-    let one = rows.one.clone();
-    let mut window = window;
-    window.update(|w, _, cx| w.set_section_off(&one, "badged:pulls", true, cx));
-    redraw(&mut window);
-    assert!(spot("sections-restore").is_none());
+    // The text sits at the row's end, after the label, and the button over it.
+    let (badge, row) = (spot("section-badge:pulls-one").unwrap(), spot("section-row:pulls-one").unwrap());
+    assert!(badge.right() <= row.right() && badge.left() > row.center().x, "{badge:?} in {row:?}");
+    let hide = spot("section-hide:pulls-one").unwrap();
+    assert!(hide.right() <= row.right() && hide.intersects(&badge), "{hide:?} over {badge:?}");
+    drop(window);
 }
 
 #[test]
@@ -973,7 +936,7 @@ fn hiding_a_row_hides_it_in_that_project_only_and_it_stays_hidden_after_a_restar
         window.read(|w, _| w.own_hidden_sections(folder))
     };
     {
-        let (app, mut window) = rows.open(true);
+        let (app, mut window) = rows.open();
         assert!(spot("sections-restore").is_none(), "nothing is hidden yet");
         super::plugin_tests::click_spot(&mut window, "section-hide:pulls-one");
         super::plugin_tests::until(&app, &mut window, "the row never went", |w| w.sections.rows(&rows.one, "badged:pulls").is_none());
@@ -985,7 +948,7 @@ fn hiding_a_row_hides_it_in_that_project_only_and_it_stays_hidden_after_a_restar
         assert!(hidden(&window, &rows.two).is_empty());
     }
     // The file keeps it for that project alone.
-    let (app, mut window) = rows.open(true);
+    let (app, mut window) = rows.open();
     assert_eq!(hidden(&window, &rows.one), ["badged:pulls"]);
     assert!(hidden(&window, &rows.two).is_empty());
     assert!(spot("section-row:pulls-one").is_none() && spot("section-row:pulls-two").is_some());
@@ -1010,7 +973,7 @@ fn hiding_a_row_hides_it_in_that_project_only_and_it_stays_hidden_after_a_restar
 #[test]
 fn the_restore_row_says_how_many_are_hidden() {
     let rows = Rows::new();
-    let (app, mut window) = rows.open(true);
+    let (app, mut window) = rows.open();
     let one = rows.one.clone();
     window.update(|w, _, cx| {
         w.set_section_off(&one, "badged:pulls", true, cx);
@@ -1025,7 +988,7 @@ fn the_restore_row_says_how_many_are_hidden() {
 
 /// A second terminal in each project, so each lists more than one.
 fn two_projects_with_terminals(rows: &Rows) -> (TestApp, TestAppWindow<Workspace>) {
-    let (app, mut window) = rows.open(true);
+    let (app, mut window) = rows.open();
     let two = rows.two.clone();
     window.update(|w, window, cx| w.new_terminal(window, cx));
     window.update(|w, window, cx| w.switch_project(two, window, cx));
@@ -1060,7 +1023,7 @@ fn the_terminals_view_lists_the_terminal_tabs_of_the_shown_and_the_parked_projec
 }
 
 #[test]
-fn the_chat_view_lists_no_terminals_and_the_preview_off_draws_none_of_the_rows() {
+fn the_chat_view_lists_no_terminals() {
     let rows = Rows::new();
     let (_app, mut window) = two_projects_with_terminals(&rows);
     assert!(spot("terminal-row:0").is_some());
@@ -1072,19 +1035,13 @@ fn the_chat_view_lists_no_terminals_and_the_preview_off_draws_none_of_the_rows()
     // The plugin's lists stay as lines with their counts, under the project you are in only.
     assert!(spot("section-toggle:badged:pulls").is_some());
     assert!(spot("section-badge:pulls-one").is_none() && spot("section-badge:pulls-two").is_none(), "Chat lists rows of a section it summarises");
-    window.update(|w, window, cx| w.set_preview_views(false, window, cx));
-    redraw(&mut window);
-    for id in 0..8 {
-        assert!(spot(&format!("terminal-row:{id}")).is_none(), "terminal {id} is listed with the preview off");
-    }
-    assert!(spot("section-badge:pulls-one").is_none() && spot("section-hide:pulls-one").is_none());
 }
 
 /// Pointing at a row only paints: the sidebar is drawn once at most, the main column and the title bar not at all.
 #[test]
 fn pointing_at_a_row_draws_the_sidebar_once_at_most_and_nothing_else() {
     let rows = Rows::new();
-    let (_app, mut window) = rows.open(true);
+    let (_app, mut window) = rows.open();
     window.draw();
     let row = spot("section-row:issues-one").unwrap();
     let away = spot("section-row:pulls-one").unwrap();
@@ -1110,7 +1067,6 @@ fn palette_opens(window: &mut TestAppWindow<Workspace>) -> bool {
 fn in_chat_the_shortcuts_work_with_focus_left_on_a_terminal_it_doesnt_draw() {
     let (_app, mut window) = open_with_demo(&demo(), None);
     window.update(|_, window, _| window.activate_window());
-    preview_on(&mut window);
     open_fixture_page(&mut window);
     set_view(&mut window, View::Chat);
     window.update(|w, window, cx| {
@@ -1129,7 +1085,6 @@ fn in_chat_the_shortcuts_work_with_focus_left_on_a_terminal_it_doesnt_draw() {
 fn in_chat_the_shortcuts_work_after_focus_is_cleared() {
     let (_app, mut window) = open_with_demo(&demo(), None);
     window.update(|_, window, _| window.activate_window());
-    preview_on(&mut window);
     open_fixture_page(&mut window);
     set_view(&mut window, View::Chat);
     window.update(|_, window, cx| window.blur(cx));
@@ -1145,7 +1100,6 @@ fn in_chat_the_shortcuts_work_on_the_project_page() {
     });
     window.update(|_, window, _| window.activate_window());
     window.draw();
-    preview_on(&mut window);
     blank(&mut window);
     redraw(&mut window);
     let button = spot("chat-blank-open").expect("the empty state's button");
@@ -1164,7 +1118,6 @@ fn the_theme_switch_is_in_both_views_and_keeps_the_dark_theme() {
     let file = dir.join("workspace.json");
     {
         let (_app, mut window) = open_with(Some(file.clone()));
-        preview_on(&mut window);
         for view in [View::Terminals, View::Chat] {
             set_view(&mut window, view);
             redraw(&mut window);

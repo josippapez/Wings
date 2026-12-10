@@ -8,16 +8,6 @@ impl Workspace {
     pub(super) fn experimental_cards(&self, cx: &mut Context<Self>) -> Vec<Vec<AnyElement>> {
         vec![vec![
             ui::setting_row(
-                "Chat and Terminals views",
-                "A switch in the title bar between a full-height chat view and today's tabs.",
-                None,
-                ui::switch("preview-views", self.prefs.preview_views).on_click(cx.listener({
-                    let on = self.prefs.preview_views;
-                    move |this, _, window, cx| this.set_preview_views(!on, window, cx)
-                })),
-            )
-            .into_any_element(),
-            ui::setting_row(
                 "Project tabs rail",
                 "A column of the project's tabs at the left edge of the Chat view.",
                 None,

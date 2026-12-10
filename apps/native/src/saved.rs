@@ -273,9 +273,6 @@ pub struct Settings {
     pub sidebar_text: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_open: Option<bool>,
-    /// Feature preview: the Chat and Terminals views. Absent is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview_views: Option<bool>,
     /// The Chat view's rail of the project's tabs at the left edge. Absent is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_tabs_rail: Option<bool>,

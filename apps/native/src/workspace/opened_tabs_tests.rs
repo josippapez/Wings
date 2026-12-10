@@ -10,7 +10,7 @@ use super::{
     Active, Workspace,
     plugin_tests::{open_plugins, said, until},
     views::View,
-    views_tests::{preview_on, set_view},
+    views_tests::{set_view},
 };
 use crate::{
     installed::fixture::Data,
@@ -117,7 +117,6 @@ fn open_chat(view: View) -> (Data, TestApp, TestAppWindow<Workspace>, usize, usi
     install(&data);
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     if view == View::Chat {
-        preview_on(&mut window);
         set_view(&mut window, View::Chat);
     }
     let (chat, other) = window.update(|w, window, cx| {
@@ -273,7 +272,6 @@ fn a_chats_dialog_over_a_docked_web_view_dims_or_hides_it() {
         let id = window.update(|_, window, _| window.window_handle().window_id());
         let (did, _, engine) = record_engines(id);
         engine.set(chromium);
-        preview_on(&mut window);
         set_view(&mut window, View::Chat);
         let chat = window.update(|w, window, cx| {
             assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "dialog": true })), window, cx));

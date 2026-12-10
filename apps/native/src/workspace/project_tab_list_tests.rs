@@ -10,7 +10,7 @@ use super::{
     Active, Workspace,
     plugin_tests::{open_plugins, said, until},
     views::View,
-    views_tests::{preview_on, set_view},
+    views_tests::{set_view},
 };
 use crate::{
     agents::{PaneInfo, Scan},
@@ -187,7 +187,6 @@ fn show(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Resul
 fn a_click_shows_a_terminal_of_the_project_from_the_chat_view_in_the_terminals_view() {
     let data = Data::temp();
     let (app, mut window, terminal, chat, _) = open_chat(&data, None, false);
-    preview_on(&mut window);
     set_view(&mut window, View::Chat);
     window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
     assert_eq!(window.read(|w, _| (w.view(), w.shown.active)), (View::Chat, Active::Plugin(chat)));
@@ -245,7 +244,6 @@ fn undock(window: &mut TestAppWindow<Workspace>, chat: usize, tab: usize) -> Res
 
 /// The Chat view with the chat `chat` in front.
 pub(super) fn in_chat_view(window: &mut TestAppWindow<Workspace>, chat: usize) {
-    preview_on(window);
     set_view(window, View::Chat);
     window.update(|w, window, cx| w.show(Active::Plugin(chat), window, cx));
 }

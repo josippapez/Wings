@@ -9,7 +9,7 @@ use super::{
     Workspace,
     tests::open_sized,
     views::ChatAgent,
-    views_tests::{preview_on, set_view},
+    views_tests::{set_view},
 };
 use crate::{
     installed::fixture::Data,
@@ -32,7 +32,6 @@ fn data(agents: &[(&str, &str, &str, &str)]) -> Data {
 fn open(data: &Data) -> (TestApp, TestAppWindow<Workspace>) {
     let (app, mut window) = open_sized(Some(size(px(1000.0), px(640.0))), |config| config.plugins = Some(data.paths()));
     window.draw();
-    preview_on(&mut window);
     set_view(&mut window, View::Chat);
     (app, window)
 }
