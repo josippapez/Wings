@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.217 · 2026-12-11
+
+- **Wings no longer keeps a core busy at rest**: with the current repo below the fold of the sidebar's Repos list, the list drew itself again on every frame, about 40% of a core while nothing happened. It draws once now, and shows its top shade while scrolled.
+- **GPUI 0.3.16**, the UI library Wings draws with: frames draw about 10% faster.
+
 ## 0.2.216 · 2026-12-11
 
 - **Projects**: a third view beside Chat and Terminals for work that spans several repos. New project picks the repos from your sidebar and makes a folder in `~/Wings Projects` for its instructions, memory and files. Its chat reads every repo, splits the work into threads (a chat per repo, each in its own worktree) and gets a report from each thread when its turn ends.
