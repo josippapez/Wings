@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.215 · 2026-12-11
+
+- **A closed account's Browser lets go of its memory**: once the last Browser tab of a Claude account's profile closes, the profile unloads and its extensions stop, so they no longer hold memory until Wings quits. The next tab of that account loads them again. The profile of the first page Wings opened stays loaded.
+- **Plugins since 0.2.214**: Chat 0.100.3 shows messages you send from your phone, pasted pictures as thumbnails, and spaces a quote's paragraphs; Browser 0.13.4 shows a download in Finder after its tab closed; Claude Code 0.2.3 keeps a chat reopened during an update from being refused as running elsewhere.
+
 ## 0.2.214 · 2026-12-11
 
 - **Tables fit what they hold**: a table in a chat or a page is as wide as its cells, so a short column no longer sits at the far edge, and its columns grow with the chat's Text size, so a code in Large text isn't cut off.
