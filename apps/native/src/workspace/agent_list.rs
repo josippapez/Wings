@@ -272,7 +272,7 @@ impl Workspace {
     }
 
     /// Shows a tab agent's tab, in its project.
-    fn show_agent_tab(&mut self, path: PathBuf, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn show_agent_tab(&mut self, path: PathBuf, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switch_project(path.clone(), window, cx);
         self.reveal_project(&path);
         self.leave_loose(cx);

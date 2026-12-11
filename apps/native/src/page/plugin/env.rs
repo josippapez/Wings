@@ -880,6 +880,30 @@ pub struct PaneEntry {
     pub focused: bool,
 }
 
+/// An agent that runs in a tab's page, like a chat's, as `wings.onAgents` lists it. The terminals' agents are in
+/// `onPanes`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEntry {
+    /// The tab's id as `send_to_agent` and `list_sessions` name it, like `tab-4`.
+    pub tab: String,
+    /// The project it runs in, by name, and its folder, which is its id.
+    pub project: String,
+    pub project_id: String,
+    pub name: String,
+    /// `working`, `blocked`, `done` or `idle`.
+    pub state: String,
+    /// What it does now, or what it waits for.
+    pub summary: Option<String>,
+    /// It shows a prompt that a message could answer.
+    pub asking: bool,
+    /// The name of its provider mark, like `claude` or `antigravity`.
+    pub mark: String,
+    pub session_id: Option<String>,
+    /// When it came to `state` (ms since 1970), which the page counts up from, once Wings knows.
+    pub since: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionEntry {
@@ -894,4 +918,7 @@ pub struct SessionEntry {
     /// The wrapper it was started through, like `claude-rtk`, to start it again the same way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launcher: Option<String>,
+    /// When it came to `state` (ms since 1970), once Wings knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }

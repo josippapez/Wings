@@ -11,6 +11,7 @@ fn chat_badges_claude_panes_and_its_button_moves_the_session_into_a_chat_tab() {
         state: "idle".into(),
         started_at: 1_700_000_000_000,
         launcher: Some("claude-rtk".into()),
+        since: None,
     });
     let mut working = claude.clone();
     working.session.as_mut().unwrap().state = "working".into();

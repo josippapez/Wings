@@ -62,7 +62,7 @@ pub mod ui;
 pub use calls::{SectionIcon, SectionMark, SectionRow, SectionStatus};
 pub(crate) use calls::runs_when_opened;
 pub use env::{
-    Access, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
+    Access, AgentEntry, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
     PanePort, Project, Running, SessionEntry, ToolCall,
 };
 
@@ -131,6 +131,13 @@ struct Panes {
     json: Option<String>,
 }
 
+/// The tab agents the app last published, and their JSON.
+#[derive(Default)]
+struct Agents {
+    list: Vec<AgentEntry>,
+    json: Option<String>,
+}
+
 /// What a badge button's click comes to: the plugin settled it, or the error one of its listeners threw.
 type Done = Box<dyn FnOnce(Result<(), String>) + Send>;
 
@@ -171,6 +178,8 @@ struct Shared {
     /// The open frames in the order they opened.
     frames: Mutex<Vec<Open>>,
     panes: Mutex<Panes>,
+    /// The tab agents the app last published and their JSON, which is what each frame is sent (`onAgents`).
+    agents: Mutex<Agents>,
     actions: Mutex<Actions>,
     tools: Mutex<Tools>,
     provider_calls: Mutex<ProviderCalls>,
@@ -894,6 +903,7 @@ impl PluginHost {
                 next_frame: AtomicU64::new(0),
                 frames: Mutex::default(),
                 panes: Mutex::default(),
+                agents: Mutex::default(),
                 actions: Mutex::default(),
                 tools: Mutex::default(),
                 provider_calls: Mutex::default(),
@@ -965,6 +975,22 @@ impl PluginHost {
             };
         }
         self.shared.tell_all(Message::Panes, &json);
+    }
+
+    /// The agents of the tabs' pages the app has now. Every frame hears the list with `onAgents`, now and as a frame
+    /// starts, and nothing is sent when it is what the frames heard last.
+    pub fn publish_agents(&self, agents: &[AgentEntry]) {
+        let Ok(json) = serde_json::to_string(agents) else {
+            return;
+        };
+        {
+            let mut told = self.shared.agents.lock().unwrap();
+            if told.json.as_deref() == Some(json.as_str()) {
+                return;
+            }
+            *told = Agents { list: agents.to_vec(), json: Some(json.clone()) };
+        }
+        self.shared.tell_all(Message::Agents, &json);
     }
 
     pub fn publish_projects(&self, projects: Vec<Project>) {
@@ -1540,6 +1566,10 @@ fn open_frame(
     let panes = shared.panes.lock().unwrap().json.clone();
     if let Some(json) = panes {
         inbox.send(Message::Panes, 0, json);
+    }
+    let agents = shared.agents.lock().unwrap().json.clone();
+    if let Some(json) = agents {
+        inbox.send(Message::Agents, 0, json);
     }
     inbox.send(
         Message::Projects,

@@ -291,6 +291,9 @@ fn a_tab_whose_page_runs_an_agent_shows_with_the_agents_in_the_sidebar() {
     assert_eq!(agents.len(), 1);
     assert_eq!((agents[0].2.state.as_str(), agents[0].2.name.as_str()), ("working", "Fix the checkout"));
     assert!(window.update(|w, _, cx| w.agent_list(cx).is_some()), "the Agents list shows");
+    // Plugins that see panes hear it as `onAgents` lists it, under the id `send_to_agent` takes.
+    let entries = window.read(|w, _| w.agent_entries());
+    assert_eq!((entries.len(), entries[0].tab.starts_with("tab-"), entries[0].name.as_str(), entries[0].state.as_str(), entries[0].mark.as_str()), (1, true, "Fix the checkout", "working", "claude"));
     // Its row goes with its tab.
     window.update(|w, window, cx| {
         let tab = w.shown.plugin_tabs.iter().position(|tab| tab.plugin == "chatty").unwrap();

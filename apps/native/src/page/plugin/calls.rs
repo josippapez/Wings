@@ -519,7 +519,9 @@ impl Shared {
                 if !wings_plugins::permissions::may_use_panes(&access.plugin) {
                     return reply.err(format!("{} may not {verb} panes", self.config.id));
                 }
-                if let Err(error) = self.require_pane(&pane) {
+                // A chat's agent is a tab, which only focusing reaches.
+                let tab = method == "focusPane" && self.agents.lock().unwrap().list.iter().any(|agent| agent.tab == pane);
+                if let Err(error) = if tab { Ok(()) } else { self.require_pane(&pane) } {
                     return reply.err(error);
                 }
                 // Closing ends what runs there, so only as the answer to your click on that pane's badge, once.

@@ -88,6 +88,7 @@ fn every_frame_hears_the_panes_as_the_desktop_lists_them_when_it_starts_and_when
         state: "working".into(),
         started_at: 1_700_000_000_000,
         launcher: None,
+        since: None,
     });
     rig.host.publish_panes(changed);
     let report = frame.report("the changed list", |r| {
@@ -99,6 +100,38 @@ fn every_frame_hears_the_panes_as_the_desktop_lists_them_when_it_starts_and_when
         report["heard"][1][0]["session"],
         json!({ "sessionId": "3c21b0c5-8113-4f55-9493-fa156c3fa369", "kind": "claude", "name": "fix it", "state": "working", "startedAt": 1_700_000_000_000u64 })
     );
+}
+
+
+// onAgents
+
+#[test]
+fn every_frame_hears_the_agents_of_tabs_when_it_starts_and_only_when_they_change() {
+    let agent = |state: &str| crate::page::plugin::AgentEntry {
+        tab: "tab-4".into(),
+        project: "shop-api".into(),
+        project_id: "/work/shop-api".into(),
+        name: "Fix flaky checkout test".into(),
+        state: state.into(),
+        summary: None,
+        asking: false,
+        mark: "claude".into(),
+        session_id: None,
+        since: Some(1_700_000_000_000),
+    };
+    let rig = Rig::new(json!({}), panes());
+    rig.host.publish_agents(&[agent("working")]);
+    let frame = Frame::start(&rig.host, &hears("agents"));
+    let report = frame.report("the first list", |r| r["heard"].as_array().is_some_and(|h| h.len() == 1));
+    assert_eq!(
+        report["heard"][0],
+        json!([{ "tab": "tab-4", "project": "shop-api", "projectId": "/work/shop-api", "name": "Fix flaky checkout test", "state": "working", "summary": null, "asking": false, "mark": "claude", "sessionId": null, "since": 1700000000000u64 }])
+    );
+    // The same list again is nothing new; a changed state is heard.
+    rig.host.publish_agents(&[agent("working")]);
+    rig.host.publish_agents(&[agent("done")]);
+    let report = frame.report("the changed list", |r| r["heard"].as_array().is_some_and(|h| h.len() == 2));
+    assert_eq!(report["heard"][1][0]["state"], "done");
 }
 
 
@@ -1497,6 +1530,14 @@ fn focus_pane_needs_panes_granted_and_a_pane_that_is_there() {
     assert_eq!(rig.allows("focusPane", json!({ "paneId": "2" })), json!(null));
     assert_eq!(rig.env.seen(), [Seen::FocusPane("2".into())]);
     assert_eq!(rig.refuses("focusPane", json!({ "paneId": "9" })), "no pane 9");
+    // A chat's agent is a tab, which `onAgents` lists.
+    assert_eq!(rig.refuses("focusPane", json!({ "paneId": "tab-4" })), "no pane tab-4");
+    rig.host.publish_agents(&[crate::page::plugin::AgentEntry {
+        tab: "tab-4".into(), project: "p".into(), project_id: "/p".into(), name: "Chat".into(), state: "idle".into(),
+        summary: None, asking: false, mark: "claude".into(), session_id: None, since: None,
+    }]);
+    assert_eq!(rig.allows("focusPane", json!({ "paneId": "tab-4" })), json!(null));
+    assert_eq!(rig.env.seen().last(), Some(&Seen::FocusPane("tab-4".into())));
     let without = Rig::new(json!({}), panes());
     assert_eq!(
         without.refuses("focusPane", json!({ "paneId": "1" })),

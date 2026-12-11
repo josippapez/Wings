@@ -108,6 +108,8 @@ pub enum Message {
     Broadcast,
     /// The JSON list of panes, for `onPanes`.
     Panes,
+    /// The JSON list of the agents tabs' pages run, for `onAgents`.
+    Agents,
     /// The JSON of a transcript entry, for `onTranscript`.
     Transcript,
     /// The JSON `{ sessionId }` of an OpenCode session that did something, for `onAgentActivity`.
@@ -160,6 +162,7 @@ impl Message {
             Message::SessionFrames => "sessionFrames",
             Message::Broadcast => "broadcast",
             Message::Panes => "panes",
+            Message::Agents => "agents",
             Message::Transcript => "transcript",
             Message::AgentActivity => "agentActivity",
             Message::Terminals => "terminals",

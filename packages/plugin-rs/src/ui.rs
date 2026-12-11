@@ -311,7 +311,12 @@ pub(crate) fn handler_named(suffix: &str) -> String {
     HANDLERS.with(|handlers| handlers.borrow().keys().find(|name| name.ends_with(suffix)).cloned().expect("a handler"))
 }
 
-/// Called from an event handler: the page would be built exactly as it was before this event, so it isn't built, and
+/// Whether a listener called `unchanged` since the last time this asked, and forgets it.
+pub(crate) fn take_unchanged() -> bool {
+    UNCHANGED.with(|flag| flag.replace(false))
+}
+
+/// Called from an event handler or a `wings.on...` listener: the page would be built exactly as it was before this event, so it isn't built, and
 /// nothing is compared or sent. The page is built as usual at the next turn that doesn't say so, from the state as it is
 /// then, so a change this event made that the page does show still arrives, a turn later. Say it only when sure: a
 /// handler that changed something drawn and called this leaves the screen behind until something else changes the page.

@@ -192,6 +192,14 @@ impl Workspace {
             UiEvent::Run(task) => task(self, window, cx),
             UiEvent::RunQuietly(task) => return task(self, window, cx),
             UiEvent::FocusPane { pane, reply } => {
+                // A chat's agent is a tab of its own, in whichever project.
+                if let Some(tab) = crate::workspace::agent_terminals::page_of_caller(&pane) {
+                    let Some(project) = self.all_plugin_tabs().find(|(_, found)| found.id == tab).map(|(project, _)| project.to_path_buf()) else {
+                        return reply.err(format!("no tab {pane}"));
+                    };
+                    self.show_agent_tab(project, tab, window, cx);
+                    return reply.ok("null".into());
+                }
                 let Some(id) = self.plugin_pane(&pane) else {
                     return reply.err(format!("no pane {pane}"));
                 };

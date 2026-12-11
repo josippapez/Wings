@@ -241,6 +241,7 @@ fn claude_pane() -> super::PaneEntry {
         state: "idle".into(),
         started_at: now_ms() - 60_000,
         launcher: None,
+        since: None,
     });
     claude
 }

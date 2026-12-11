@@ -9,7 +9,8 @@ use serde_json::{Map, Value, json};
 
 type Answer = Pending<Result<Value, String>>;
 
-/// `wings.focusPane`: brings the pane `pane` to the front. Needs `permissions.panes`.
+/// `wings.focusPane`: brings the pane `pane` to the front, or the tab of a chat's agent `onAgents` lists (`tab-4`). Needs
+/// `permissions.panes`; a tab needs Wings 0.2.212.
 pub fn focus_pane(pane: &str) -> Answer {
     call("focusPane", json!({ "paneId": pane }))
 }

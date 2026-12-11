@@ -307,6 +307,15 @@ pub fn on_panes(listener: impl Fn(&[Value]) + 'static) {
     }
 }
 
+/// `wings.onAgents`: the agents that tabs' pages run (a chat's Claude Code, Antigravity ...), in every project, now and on
+/// every change, each `{ tab, project, projectId, name, state, summary, asking, mark, sessionId }` with `tab` the id
+/// `send_to_agent` takes (`tab-4`) and `state` `working`, `blocked`, `done` or `idle`. The terminals' agents are in `onPanes`.
+/// A listener that finds nothing it shows has changed may call `ui::unchanged()`, which spares the page a build for it.
+/// Needs the `panes` permission and Wings 0.2.212.
+pub fn on_agents(listener: impl Fn(&[Value]) + 'static) {
+    on("agents", move |_, list| listener(list.as_array().map(Vec::as_slice).unwrap_or_default()));
+}
+
 /// The terminal tabs lent to this tab's page, each `{ paneId, title, running, lent: true, tab, agent }`, now and on every
 /// change, for a page whose plugin declares `terminals` in `contributes.ui`: those its agent opened with Wings' `open_pane`
 /// (`agent: true`) and those docked in it (`show_project_tab` from the Chat view). A `Terminal` node with a `pane` from it

@@ -135,8 +135,16 @@ pub unsafe extern "C" fn wings_deliver(kind: *mut u8, kind_len: usize, id: u32, 
     // SAFETY: both are strings the host wrote into `wings_alloc` memory.
     let (kind, text) = unsafe { (taken(kind, kind_len), taken(text, text_len)) };
     let output = kind == "output";
+    ui::take_unchanged();
     host::deliver(&kind, id, text);
-    if output { settle_output() } else { settle() }
+    if output {
+        settle_output()
+    } else if ui::take_unchanged() {
+        // A listener said nothing it shows changed: its tasks run, and the page isn't built.
+        task::run_ready();
+    } else {
+        settle()
+    }
 }
 
 #[unsafe(no_mangle)]

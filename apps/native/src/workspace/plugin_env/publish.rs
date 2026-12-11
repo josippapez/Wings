@@ -6,7 +6,7 @@ use wings_plugins::transcript::{Line, transcript_event};
 use super::UiEvent;
 use crate::{
     agents::AgentKind,
-    page::plugin::{Env, PaneEntry, Project, SessionEntry},
+    page::plugin::{AgentEntry, Env, PaneEntry, Project, SessionEntry},
     workspace::{Active, Workspace},
 };
 
@@ -21,6 +21,7 @@ impl Workspace {
             return;
         }
         self.sync_project_tabs(cx);
+        self.sync_plugin_agents();
         let (signature, entries) = {
             let panes = self.pane_projects();
             let signature = self.plugin_signature(&panes);
@@ -78,6 +79,38 @@ impl Workspace {
             ));
         }
         self.plugin_ui.watched_projects = paths;
+    }
+
+    /// Tells the plugins that may see panes which tabs' pages run an agent and how each does, as `wings.onAgents` lists
+    /// them. A frame that changed none of it hears nothing: the host compares what it would send with what it sent last.
+    fn sync_plugin_agents(&self) {
+        let mut hearing = self.plugins.iter().filter(|installed| wings_plugins::permissions::may_use_panes(&installed.plugin)).peekable();
+        if hearing.peek().is_none() {
+            return;
+        }
+        let entries = self.agent_entries();
+        for installed in hearing {
+            installed.host.publish_agents(&entries);
+        }
+    }
+
+    /// The agents of every project's tabs, by tab id.
+    pub(in crate::workspace) fn agent_entries(&self) -> Vec<AgentEntry> {
+        self.tab_agents()
+            .into_iter()
+            .map(|(project, tab, agent)| AgentEntry {
+                tab: crate::workspace::agent_terminals::page_caller(tab),
+                project: self.tab_agent_project(&project),
+                project_id: project.to_string_lossy().into_owned(),
+                name: agent.name,
+                state: agent.state,
+                summary: agent.summary,
+                asking: agent.asking,
+                mark: agent.mark.unwrap_or_else(|| "claude".to_owned()),
+                session_id: agent.session_id,
+                since: self.tab_agent_since(tab),
+            })
+            .collect()
     }
 
     /// Every pane of every project, shown or not, with its project's folder, by pane id. Not one still waiting for its
@@ -185,6 +218,7 @@ impl Workspace {
                                 .and_then(|state| state.as_str().map(str::to_owned))?,
                             started_at: agent.started_at,
                             launcher: agent.launcher.clone(),
+                            since: agent.state_since,
                         })
                     }),
                     focused: focused == Some(id),
