@@ -3270,7 +3270,7 @@ mod peers {
     use serde_json::{Value, json};
 
     fn peer(id: &str, name: &str, state: State) -> Peer {
-        Peer { id: id.into(), name: name.into(), project: "shop-api".into(), terminal: false, state, since: Some(1_000) }
+        Peer { id: id.into(), name: name.into(), project: "shop-api".into(), terminal: false, mark: "claude".into(), state, since: Some(1_000) }
     }
 
     /// A call of `name` and what it answered, as Claude Code writes them.
@@ -3380,10 +3380,36 @@ mod helper_messages {
     }
 
     #[test]
-    fn a_session_that_is_no_helper_a_refusal_and_an_approval_are_told_apart() {
+    fn a_session_that_is_no_helper_and_a_refusal_are_told_apart() {
         let other = page(message("a94c7ef", "Message queued for delivery to a94c7ef at its next tool round.", false));
         assert!(other.contains("another session") && other.contains("Delivered · it reads this at its next step"), "{other}");
         let refused = page(message("zz99", "No agent or teammate is named zz99.", true));
         assert!(refused.contains("Couldn't message") && refused.contains("No agent or teammate is named zz99."), "{refused}");
+    }
+
+    #[test]
+    fn a_refusal_that_is_no_error_result_is_a_failed_message_with_its_first_line() {
+        let gone = page(message("host", r#"{"success":false,"message":"No agent named 'host' is reachable.\nUse ListAgents to see everyone you can message."}"#, false));
+        assert!(gone.contains("Tried to message") && gone.contains("Couldn't message host · No agent named 'host' is reachable."), "{gone}");
+        assert!(!gone.contains("ListAgents") && !gone.contains("Delivered"), "only the first line, and not delivered: {gone}");
+        let stopped = page(message("a1b2c3d4", r#"{"success":false,"message":"Agent \"a1b2c3d4\" was stopped by the user and was not resumed. Start it again."}"#, false));
+        assert!(stopped.contains("was stopped by the user and was not resumed"), "{stopped}");
+        let refused = page(message("a1b2c3d4", "<tool_use_error>Not allowed in auto mode</tool_use_error>", true));
+        assert!(refused.contains("Tried to message") && refused.contains("Not allowed in auto mode"), "{refused}");
+    }
+
+    #[test]
+    fn a_resumed_agent_a_team_inbox_and_the_varied_queue_texts_are_told_apart_from_failures() {
+        let resumed = page(message("a1b2c3d4", r#"{"success":true,"message":"Resuming agent a1b2c3d4","resumedAgentId":"a1b2c3d4"}"#, false));
+        assert!(resumed.contains("Picked it up"), "{resumed}");
+        let transcript = page(message("a1b2c3d4", r#"{"success":true,"message":"Agent \"a1b2c3d4\" had no active task; resumed from transcript in the background with your message."}"#, false));
+        assert!(transcript.contains("Picked it up"), "{transcript}");
+        let inbox = page(message("notes", r#"{"success":true,"message":"Message sent to notes's inbox","msg_id":"m1","routing":{}}"#, false));
+        assert!(inbox.contains("Delivered") && !inbox.contains("Couldn't"), "{inbox}");
+        for tail in ["If it finishes first, it reads this then.", "Moved 1 running tool call to the background."] {
+            let text = format!(r#"{{"success":true,"message":"Message queued for delivery to a94c7ef at its next tool round. {tail}"}}"#);
+            let page = page(message("a94c7ef", &text, false));
+            assert!(page.contains("Delivered · it reads this at its next step") && !page.contains("Couldn't"), "{page}");
+        }
     }
 }

@@ -22,6 +22,11 @@ use crate::{
 
 pub use crate::peer_call::Call;
 
+/// Lucide's `send`, `bot` and `message-square-plus`, before a card's verb.
+const SEND_ICON: [&str; 2] = ["M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z", "m21.854 2.147-10.94 10.939"];
+const BOT: [&str; 6] = ["M12 8V4H8", "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z", "M2 14h2", "M20 14h2", "M15 13v2", "M9 13v2"];
+const NEW_CHAT: [&str; 3] = ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z", "M12 7v6", "M9 10h6"];
+
 /// The most of a message a card quotes.
 const QUOTED: usize = 280;
 
@@ -42,6 +47,8 @@ pub struct Peer {
     pub name: String,
     pub project: String,
     pub terminal: bool,
+    /// The name of its provider mark (`claude`, `opencode` ...), or empty.
+    pub mark: String,
     pub state: State,
     pub since: Option<u64>,
 }
@@ -68,6 +75,7 @@ pub fn start() {
                 name: agent["name"].as_str().unwrap_or_default().to_owned(),
                 project: agent["project"].as_str().unwrap_or_default().to_owned(),
                 terminal: false,
+                mark: agent["mark"].as_str().unwrap_or_default().to_owned(),
                 state: state_of(agent["state"].as_str().unwrap_or_default()),
                 since: agent["since"].as_u64(),
             })
@@ -82,6 +90,7 @@ pub fn start() {
                 name: session["name"].as_str().or_else(|| pane["command"].as_str()).unwrap_or_default().to_owned(),
                 project: pane["project"].as_str().unwrap_or_default().to_owned(),
                 terminal: true,
+                mark: session["kind"].as_str().unwrap_or_default().to_owned(),
                 state: state_of(session["state"].as_str().unwrap_or_default()),
                 since: session["since"].as_u64(),
             })
@@ -156,13 +165,14 @@ fn replied_after(c: &Chat, at: usize, id: &str) -> bool {
     c.session.rows_in(at + 1..).any(|(_, row)| matches!(row, Row::Message { said, .. } if reply_of(said).is_some_and(|(from, _)| from == id)))
 }
 
-fn name_chip(name: &str) -> Node {
-    row().prop("gap", "xs").prop("align", "center").child(text(name).prop("weight", "strong").prop("truncate", true).prop("title", name))
+/// A name with the agent's provider mark before it (a bot for a helper), when it has one.
+fn name_chip(name: &str, mark: Option<Node>) -> Node {
+    row().prop("gap", "xs").prop("align", "center").maybe(mark).child(text(name).prop("weight", "strong").prop("truncate", true).prop("title", name))
 }
 
 fn open_button(id: String, label: &str) -> Node {
     let to = id.clone();
-    button(label, "outline", false, move || crate::terminals::focus(&to)).prop("size", "sm").prop("label", label).prop("title", "Show that agent").key(format!("peer-open-{id}"))
+    button(label, "ghost", false, move || crate::terminals::focus(&to)).prop("size", "sm").prop("label", label).prop("title", "Show that agent").key(format!("peer-open-{id}"))
 }
 
 /// The line under a card: the agent's mark, how it is doing, and (while it works or waits) the time it has been.
@@ -217,8 +227,10 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
         (_, true) => "Started a chat",
         (_, false) => "Messaged",
     };
-    let mut head = row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(muted(verb).prop("size", "small")).child(name_chip(&name));
-    if !place.is_empty() {
+    let shape: &[&str] = if call.opens && !matches!(sent, Sent::Failed(_)) { &NEW_CHAT } else { &SEND_ICON };
+    let mut head = row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(verb_icon(shape)).child(muted(verb).prop("size", "small")).child(name_chip(&name, mark_of(who.as_ref())));
+    // A chat that has no name of its own is called by its project: said once.
+    if !place.is_empty() && place != name {
         head = head.child(muted(place).prop("size", "small").prop("truncate", true));
     }
     head = head.child(stack().prop("grow", true));
@@ -253,7 +265,7 @@ pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
         .prop("gap", "s")
         .prop("align", "center")
         .child(muted("Reply from").prop("size", "small"))
-        .child(name_chip(&name))
+        .child(name_chip(&name, mark_of(who.as_ref())))
         .child(stack().prop("grow", true))
         .child(open_button(from.to_owned(), "Open"));
     let to = asked.map(|said| muted(format!("To “{}”", truncate(&said, 120))).prop("size", "small").prop("truncate", true));
@@ -311,43 +323,71 @@ fn helper_of<'a>(call: &Call, c: &'a Chat) -> Option<&'a Tool> {
     by_id.or_else(|| c.session.helper_calls().find(|helper| !helper.summary.is_empty() && helper.summary.eq_ignore_ascii_case(&call.target)))
 }
 
+/// How a `SendMessage` ended, from its result: Claude Code answers `{"success":…,"message":…}`, and a refusal mostly with
+/// `success: false`, not as an error.
+#[derive(Debug, PartialEq)]
+enum Told {
+    Failed(String),
+    /// A finished agent was started again with the message.
+    Picked,
+    /// Waits for the agent's next tool round.
+    Queued,
+    Delivered,
+}
+
+fn told(output: &str, is_error: bool) -> Told {
+    let first = |text: &str| text.trim().lines().next().unwrap_or_default().to_owned();
+    let reply: Option<Value> = serde_json::from_str(output.trim()).ok();
+    let message = reply.as_ref().and_then(|reply| reply["message"].as_str()).unwrap_or(output);
+    if is_error || reply.as_ref().is_some_and(|reply| reply["success"] == false) {
+        return Told::Failed(first(message));
+    }
+    if message.contains("Resuming agent") || message.contains("resumed from transcript") { Told::Picked } else if message.contains("queued for delivery") { Told::Queued } else { Told::Delivered }
+}
+
 /// The card for a `SendMessage`: the helper it went to, the message (cut to a line with More) and whether it was picked up.
 fn helper_card(tool: &Tool, call: &Call, c: &Chat) -> Node {
     let helper = helper_of(call, c);
     let name = helper.map(|helper| helper.summary.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| call.target.clone());
-    let output = tool.output.as_ref().map(|(output, _)| output.as_str()).unwrap_or_default();
-    let failed = matches!(tool.output, Some((_, true)));
+    let outcome = tool.output.as_ref().map(|(output, failed)| told(output, *failed));
+    let failed = matches!(outcome, Some(Told::Failed(_)));
     let kind = if helper.is_some() { "helper" } else if failed { "" } else { "another session" };
     let open = helper.filter(|helper| crate::subagent_relay::can_open(c, &helper.id)).map(|helper| {
         let id = helper.id.clone();
-        button("Open", "outline", false, move || crate::tasks_view::open_subagent(&id)).prop("size", "sm").prop("label", "Open").prop("title", "Its conversation, in the sidebar")
+        button("Open", "ghost", false, move || crate::tasks_view::open_subagent(&id)).prop("size", "sm").prop("label", "Open").prop("title", "Its conversation, in the sidebar")
     });
+    let mark = if helper.is_some() { Some(lead(icon(24, 2.0, &BOT).prop("size", 13).prop("tone", "muted"))) } else { None };
     let head = row()
         .prop("gap", "s")
         .prop("align", "center")
-        .child(muted("Messaged").prop("size", "small"))
-        .child(name_chip(&name))
+        .child(verb_icon(&SEND_ICON))
+        .child(muted(if failed { "Tried to message" } else { "Messaged" }).prop("size", "small"))
+        .child(name_chip(&name, mark))
         .maybe((!kind.is_empty()).then(|| muted(kind).prop("size", "small")))
         .child(stack().prop("grow", true))
         .maybe(open);
     let running = helper.is_some_and(|helper| crate::view::subagent_runs(helper, c));
     let done = |words: &str| row().prop("gap", "s").child(lead(icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"))).child(muted(words.to_owned()).prop("size", "small"));
-    let under = if tool.output.is_none() {
-        row().prop("gap", "s").child(lead(spinner())).child(muted("Sending").prop("size", "small"))
-    } else if failed {
-        let why = output.trim().lines().next().unwrap_or_default();
-        row().prop("gap", "s").child(lead(text("✗").prop("tone", "danger"))).child(text(format!("Couldn't message {} · {why}", call.target)).prop("size", "small").prop("tone", "danger").prop("truncate", true))
-    } else if output.to_lowercase().contains("approval") {
-        row().prop("gap", "s").child(lead(Node::new("Dot").prop("tone", "info"))).child(muted("Waiting for approval").prop("size", "small"))
-    } else if running && output.contains("Resuming agent") {
-        row().prop("gap", "s").child(lead(spinner())).child(muted("Picked it up · working again").prop("size", "small"))
-    } else if helper.is_some() && !running {
-        done("Done · its report is below")
-    } else if output.contains("queued for delivery") {
-        done("Delivered · it reads this at its next step")
-    } else {
-        done("Delivered")
+    let under = match outcome {
+        None => row().prop("gap", "s").child(lead(spinner())).child(muted("Sending").prop("size", "small")),
+        Some(Told::Failed(why)) => row().prop("gap", "s").child(lead(text("✗").prop("tone", "danger"))).child(text(format!("Couldn't message {} · {why}", call.target)).prop("size", "small").prop("tone", "danger").prop("truncate", true)),
+        Some(Told::Picked) if running => row().prop("gap", "s").child(lead(spinner())).child(muted("Picked it up · working again").prop("size", "small")),
+        Some(_) if helper.is_some() && !running => done("Done · its report is below"),
+        Some(Told::Picked) => done("Picked it up"),
+        Some(Told::Queued) => done("Delivered · it reads this at its next step"),
+        Some(Told::Delivered) => done("Delivered"),
     };
     let said = (!call.message.is_empty()).then(|| card().prop("variant", "well").child(text(call.message.as_str()).prop("size", "small").prop("truncate", true).prop("expandable", true)));
     card().prop("variant", "raised").key(format!("peer-{}", tool.id)).child(stack().prop("gap", "s").child(head).maybe(said).child(under))
+}
+
+/// The mark Wings draws for a provider: the five it ships, by the name onAgents and onPanes give.
+fn mark_of(who: Option<&Peer>) -> Option<Node> {
+    let mark = who?.mark.as_str();
+    ["claude", "antigravity", "opencode", "cursor", "grok"].contains(&mark).then(|| wings_plugin::ui::icon_named(mark, 13))
+}
+
+/// The verb's icon at the head of a card.
+fn verb_icon(shape: &[&str]) -> Node {
+    lead(icon(24, 2.0, shape).prop("size", 13).prop("tone", "muted"))
 }
