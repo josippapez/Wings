@@ -503,9 +503,10 @@ pub fn gap_above(blocks: &[Block], nodes: Vec<Node>) -> Vec<Node> {
     nodes.into_iter().enumerate().map(|(at, node)| if at > 0 && matches!(blocks[at], Block::Heading(..)) { node.prop("pt", 8) } else { node }).collect()
 }
 
-/// A quote: a bar down its left edge round what it holds, in the muted tone, a quote inside it with a bar of its own.
+/// A quote: a bar down its left edge round what it holds, in the muted tone, a quote inside it with a bar of its own. Its
+/// paragraphs are as far apart as the ones around it.
 pub fn quote_node(blocks: &[Block], draw: impl Fn(&Block) -> Node) -> Node {
-    crate::ui::quote([stack().prop("gap", "xs").children(blocks.iter().map(|block| draw(block).prop("tone", "muted")))])
+    crate::ui::quote([stack().prop("gap", "m").children(blocks.iter().map(|block| draw(block).prop("tone", "muted")))])
 }
 
 /// A list's items, each a row of its mark and its words (`line` draws the words), set in by its depth. A numbered list
@@ -613,6 +614,14 @@ mod tests {
         let json = crate::ui::tree_json(node).to_string();
         assert!(json.contains("\"quote\":true"), "{json}");
         assert!(!json.contains('\u{258e}'), "{json}");
+    }
+
+    /// A quote's paragraphs are set apart as the page's are, not run together.
+    #[test]
+    fn a_quotes_paragraphs_are_as_far_apart_as_the_pages() {
+        let json = crate::ui::tree_json(markdown("> first\n>\n> second")).to_string();
+        assert!(json.contains("\"gap\":\"m\""), "{json}");
+        assert!(!json.contains("\"gap\":\"xs\""), "{json}");
     }
 
     /// A fence of `mermaid` is a diagram Wings draws, with the source for its "Show source"; any other fence stays code.
