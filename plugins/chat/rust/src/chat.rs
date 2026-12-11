@@ -205,8 +205,9 @@ pub struct Chat {
     /// own waits for you (`AgentReport::asking`).
     pub(crate) agent: Option<(String, String, Option<String>, bool)>,
     /// And the session and account it was told with them, by name (`Some(None)` the default one), for the other Claude
-    /// Code sessions that list and message this chat through Wings.
-    told: (Option<String>, Option<Option<String>>),
+    /// Code sessions that list and message this chat through Wings, and the agent's mark, which a switch before the first
+    /// message changes.
+    told: (Option<String>, Option<Option<String>>, Option<&'static str>),
     /// The session of the agent that opened this chat (`open_chat`), which Wings lists it under.
     opener: Option<String>,
     /// What the tab was last named, none for its view's title.
@@ -343,7 +344,7 @@ thread_local! {
         findings_call: None,
         findings_wait: None,
         agent: None,
-        told: (None, None),
+        told: (None, None, None),
         opener: None,
         titled: None,
         seen: false,
@@ -1452,7 +1453,8 @@ pub(crate) fn report_agent() {
             title.clone()
         });
         let agent = (state.to_owned(), title.unwrap_or_else(|| "Chat".into()), summary, asking);
-        let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()));
+        let mark = c.provider.as_deref().and_then(crate::agents::icon_name);
+        let told = (c.session.id.clone(), c.accounts.iter().find(|account| account.current).map(|account| account.name.clone()), mark);
         let agent = (c.agent.as_ref() != Some(&agent) || c.told != told).then(|| {
             c.agent = Some(agent.clone());
             c.told = told.clone();
@@ -1460,9 +1462,9 @@ pub(crate) fn report_agent() {
         });
         (agent, retitled)
     });
-    if let Some(((state, name, summary, asking), (session, account))) = agent {
+    if let Some(((state, name, summary, asking), (session, account, mark))) = agent {
         let account = account.as_ref().map(Option::as_deref);
-        let (mark, opener) = with(|c| (c.provider.as_deref().and_then(crate::agents::icon_name), c.opener.clone()));
+        let opener = with(|c| c.opener.clone());
         let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark, opener: opener.as_deref() };
         drop(host::set_agent_report(Some(report)));
     }

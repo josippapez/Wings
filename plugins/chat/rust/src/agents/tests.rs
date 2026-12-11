@@ -127,6 +127,26 @@ fn switching_the_agent_restarts_the_chat_with_it_and_its_models_title_and_mark()
     assert_eq!(starts(&calls, link::ANTIGRAVITY), 1);
 }
 
+/// The mark the sidebar's Agents was last told for this chat.
+fn reported_mark(calls: &Calls) -> Option<Value> {
+    calls.borrow().iter().rev().find(|(method, params)| method == "setAgent" && !params["agent"].is_null()).map(|(_, params)| params["agent"]["mark"].clone())
+}
+
+#[test]
+fn switching_the_agent_before_the_first_message_changes_its_mark_in_the_agents_list() {
+    let calls = both();
+    open();
+    chat::report_agent();
+    // Claude Code's chat names no mark: Wings draws Claude's.
+    assert_eq!(reported_mark(&calls), Some(Value::Null));
+    pick(link::ANTIGRAVITY);
+    settle();
+    assert_eq!(reported_mark(&calls), Some(json!("antigravity")), "the sidebar wears the agent picked, not the one the chat opened with");
+    pick(link::PROVIDER);
+    settle();
+    assert_eq!(reported_mark(&calls), Some(Value::Null));
+}
+
 #[test]
 fn the_placeholder_names_the_agent_once_there_is_a_conversation() {
     let _calls = both();

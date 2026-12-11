@@ -180,6 +180,8 @@ fn switch(provider: &str) {
         c.agent_type = None;
     });
     chat::launch(None);
+    // The sidebar's Agents wears the new agent's mark now, not once its first message goes.
+    chat::report_agent();
 }
 
 /// Signs in to `provider`, then starts the chat again with it. Claude Code's goes through the chat's own sign-in, which opens
