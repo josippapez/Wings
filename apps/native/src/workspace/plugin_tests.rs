@@ -314,8 +314,8 @@ fn drawn(window: &TestAppWindow<Workspace>) -> (usize, usize, usize) {
 fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_main_column() {
     let data = Data::temp();
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
-    data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views } }), &fake::idle("main"),
-        &[("chat", &agent_page())], "chatty-scope");
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views }, "permissions": { "panes": ["claude --resume"] } }),
+        &fake::idle("main"), &[("chat", &agent_page())], "chatty-scope");
     let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
     window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
     until(&app, &mut window, "the page never said what its agent does", |w| {
@@ -336,6 +336,14 @@ fn a_tabs_agent_or_title_changing_draws_the_sidebar_and_tab_strip_and_not_the_ma
     let state = window.read(|w, _| w.shown.plugin_tabs[0].state.clone());
     let before = drawn(&window);
     state.set_agent(Some(agent("Reading the tests"))).unwrap();
+    // Plugins that see panes hear it with no draw of the window's root, which the app makes only when it is notified: a
+    // chat's card names this tab's agent, and its Open focuses it.
+    let told = window.update(|w, _, cx| {
+        w.tab_agent_changed(cx);
+        w.plugins.iter().find(|installed| installed.id == "chatty").unwrap().host.agents_told()
+    });
+    let tab = window.read(|w, _| format!("tab-{}", w.shown.plugin_tabs[0].id));
+    assert_eq!(told, [(tab, Some("Reading the tests".to_owned()))]);
     app.run_until_parked();
     window.draw();
     let after = drawn(&window);

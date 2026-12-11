@@ -993,6 +993,12 @@ impl PluginHost {
         self.shared.tell_all(Message::Agents, &json);
     }
 
+    /// The tab agents the frames last heard, by tab id and what each does.
+    #[cfg(test)]
+    pub fn agents_told(&self) -> Vec<(String, Option<String>)> {
+        self.shared.agents.lock().unwrap().list.iter().map(|agent| (agent.tab.clone(), agent.summary.clone())).collect()
+    }
+
     pub fn publish_projects(&self, projects: Vec<Project>) {
         let mut old = self.shared.projects.lock().unwrap();
         if *old != projects {

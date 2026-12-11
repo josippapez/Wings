@@ -81,6 +81,16 @@ impl Workspace {
         self.plugin_ui.watched_projects = paths;
     }
 
+    /// A tab's page said what its agent does or named its tab: the sidebar's Agents shows it and the tab strip its title, and
+    /// plugins hear it now, since nothing in the main column draws for it and the main column's draw tells them the rest.
+    pub(in crate::workspace) fn tab_agent_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_sidebar_activity();
+        self.sync_plugin_agents();
+        // A tab opened for this one, shown as a tab of its own, names it and shows what its agent does.
+        self.tell_placed(cx);
+        self.notify_pieces(&[crate::workspace::parts::Piece::Sidebar, crate::workspace::parts::Piece::TitleBar], cx)
+    }
+
     /// Tells the plugins that may see panes which tabs' pages run an agent and how each does, as `wings.onAgents` lists
     /// them. A frame that changed none of it hears nothing: the host compares what it would send with what it sent last.
     fn sync_plugin_agents(&self) {

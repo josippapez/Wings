@@ -30,7 +30,7 @@ use crate::{
     projects::{Projects, with_setup},
 };
 
-use super::{Active, Workspace, parts::Piece};
+use super::{Active, Workspace};
 
 mod events;
 mod publish;
@@ -147,12 +147,7 @@ impl AppEnv {
         )
         // The sidebar's Agents shows what the tab's agent does and the tab strip its title; nothing in the main column does.
         .on_agent(move || {
-            let _ = redraw.try_send(UiEvent::RunQuietly(Box::new(|workspace, _, cx| {
-                workspace.sync_sidebar_activity();
-                // A tab opened for this one, shown as a tab of its own, names it and shows what its agent does.
-                workspace.tell_placed(cx);
-                workspace.notify_pieces(&[Piece::Sidebar, Piece::TitleBar], cx)
-            })));
+            let _ = redraw.try_send(UiEvent::RunQuietly(Box::new(|workspace, _, cx| workspace.tab_agent_changed(cx))));
         })
         .on_close(move |state| {
             let state = state.clone();
