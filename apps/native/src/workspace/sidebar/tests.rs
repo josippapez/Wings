@@ -1394,6 +1394,38 @@ fn the_list_gives_back_scroll_it_no_longer_needs() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A list scrolled to show the project it went to settles there: once shown, a frame with nothing new draws the sidebar
+/// no more. Its shades were chosen at the top and found it scrolled, so it asked for a draw on every frame, 40% of a core.
+#[test]
+fn a_list_scrolled_to_its_project_settles() {
+    let dir = test_dir("sidebar-follow-settles");
+    let names: Vec<String> = (0..30).map(|i| format!("p{i:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (projects, folders) = list(&dir, &names);
+    let (_app, mut window) = crate::workspace::tests::open_sized(Some(gpui::size(px(1000.0), px(420.0))), |config| {
+        config.project = folders[0].clone();
+        config.projects = Some(projects);
+        config.state = Some(dir.join("workspace.json"));
+    });
+    let sidebar_drawn = |window: &TestAppWindow<Workspace>| window.read(|w, cx| w.parts.as_ref().expect("the pieces").sidebar.read(cx).drawn);
+    window.draw();
+    window.update(|w, window, cx| w.go_to_pane(folders[20].clone(), usize::MAX, window, cx));
+    for _ in 0..3 {
+        window.draw();
+    }
+    let scrolled = window.read(|w, _| f32::from(w.side.scroll.offset().y));
+    assert!(scrolled < 0.0, "p20 is below a short list");
+
+    let before = sidebar_drawn(&window);
+    for _ in 0..5 {
+        window.draw();
+    }
+    assert_eq!(sidebar_drawn(&window) - before, 0, "frames with nothing new drew the sidebar");
+    assert_eq!(window.read(|w, _| f32::from(w.side.scroll.offset().y)), scrolled, "and it stays where it went");
+    assert!(crate::ui::spot_at("sidebar-fade-top").is_some(), "scrolled, rows run on above");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A settings file written when the sidebar had a Sessions style still loads: its width and sort are kept and the
 /// choice and its grouping are dropped.
 #[test]
