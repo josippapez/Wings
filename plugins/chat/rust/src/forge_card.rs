@@ -152,7 +152,7 @@ pub fn card_of(tool: &Tool, at: usize, c: &Chat) -> Node {
             }
             if running > 0 {
                 // The tally is as of the run, so the mark stands for "these were still going".
-                tally = tally.child(row().prop("gap", "xs").prop("align", "center").child(spinner()).child(text(format!("{running} running")).prop("size", "small").prop("tone", "warn")));
+                tally = tally.child(row().prop("gap", "s").prop("align", "center").child(spinner()).child(text(format!("{running} running")).prop("size", "small").prop("tone", "warn")));
             }
             let named: Vec<&Check> = checks.iter().filter(|check| check.state == "fail").collect();
             let more = named.len().saturating_sub(NAMED);

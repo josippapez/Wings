@@ -46,7 +46,7 @@ fn an_update_is_a_card_that_says_moved_with_the_status_the_chat_saw_before_struc
     let shown = drawn(&[list, moved.clone()]);
     assert!(shown[0].is_none(), "a list stays a line of a run");
     let moved_card = shown[1].clone().expect("the update is a card");
-    has(&moved_card, &["Moved", "WEB-212", "Retry declined payments once", "In progress", "\"strike\":true", "In review", "Open"]);
+    has(&moved_card, &["Moved", "WEB-212", "Retry declined payments once", "In progress", "In review", "Open"]);
     // Nothing earlier told the chat the old status: only the new one shows.
     let alone = card(moved);
     has(&alone, &["Moved", "In review"]);

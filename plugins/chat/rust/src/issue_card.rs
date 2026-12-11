@@ -144,7 +144,7 @@ pub fn card_of(tool: &Tool, at: usize, c: &Chat) -> Node {
             let line = if moved {
                 let mut line = row().prop("gap", "s").prop("align", "center");
                 if let Some(before) = before {
-                    line = line.child(muted(status_label(&before)).prop("size", "small").prop("strike", true)).child(muted("→").prop("size", "small"));
+                    line = line.child(muted(status_label(&before)).prop("size", "small")).child(muted("→").prop("size", "small"));
                 }
                 Some(line.child(status_chip(&status)))
             } else if call.set.is_empty() {

@@ -111,10 +111,12 @@ pub fn result_of(tool: &Tool, call: &Call) -> Option<Result<Done, String>> {
         Verb::Log => first.strip_prefix("Logged on ").map(|key| Done::Noted { key: key.trim_end_matches('.').to_owned() }),
         Verb::Get | Verb::List => return None,
     };
-    Some(match done.filter(|_| !failed) {
-        Some(done) => Ok(done),
-        None => Err(first.strip_prefix("wings: ").unwrap_or(first).to_owned()),
-    })
+    match done.filter(|_| !failed) {
+        Some(done) => Some(Ok(done)),
+        // A result that is neither this tool's answer nor an error stays a line of a run.
+        None if *failed || first.starts_with("wings: ") => Some(Err(first.strip_prefix("wings: ").unwrap_or(first).to_owned())),
+        None => None,
+    }
 }
 
 fn updated(first: &str) -> Option<Done> {
@@ -215,11 +217,12 @@ pub(crate) mod tests {
         let create = Call::of_tool("mcp__wings__tasks__create", &json!({ "title": "T" })).unwrap();
         let made = |out| result_of(&mcp("create", json!({ "title": "T" }), Some((out, false))), &create);
         assert_eq!(made("Created WEB-13 in web. Log progress with log."), Some(Ok(Done::Created { key: "WEB-13".into() })));
-        // A Bash run that printed gh-style trouble with exit 0 is still not a success.
+        // A Bash run whose CLI said `wings: ...` with exit 0 is still not a success.
         assert_eq!(made("wings: Unknown field: x."), Some(Err("Unknown field: x.".into())));
         let log = Call::of_tool("mcp__wings__tasks__log", &json!({ "key": "WEB-12", "text": "n" })).unwrap();
         assert_eq!(result_of(&mcp("log", json!({}), Some(("Logged on WEB-12.", false))), &log), Some(Ok(Done::Noted { key: "WEB-12".into() })));
         assert_eq!(result_of(&mcp("log", json!({}), None), &log), None);
+        assert_eq!(result_of(&mcp("log", json!({}), Some(("ok", false))), &log), None);
     }
 
     #[test]
