@@ -12,7 +12,7 @@ use crate::{
     profile::{Auth, Profile, SignIn},
 };
 use serde_json::{Value, json};
-use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, VecDeque}, rc::Rc};
 use wings_plugin::{
     host::{self, Process, ProcessInput, on_provider_call, send_frame},
     session_provider::NoticeLevel,
@@ -25,6 +25,8 @@ const RELEASE_GRACE_MS: u32 = 60_000;
 const AUTH_REQUIRED: i64 = -32000;
 /// How long a sign-in that ends when it is done may take, the most Wings lets a program wait.
 const SIGN_IN_WAIT_MS: u32 = 300_000;
+/// How long the chat's call may wait for it: Wings fails a provider call that hasn't answered in 60 s.
+const CALL_WAIT_MS: u32 = 50_000;
 
 type Waiter = task::Sender<Result<Value, String>>;
 type Answer = task::Receiver<Result<Value, String>>;
@@ -322,13 +324,33 @@ async fn list_sessions(params: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// Signs in: `agy acp --login` ends when it is done, so the plugin runs it and waits; the others are interactive, so they
-/// open in a terminal in the chat's folder, which the person sees. When no terminal can open, it says the command to run.
+/// Signs in: `agy acp --login` ends when it is done, so the plugin runs it and waits, for as long as a provider call may
+/// (`CALL_WAIT_MS`), then leaves it running and says so; the others are interactive, so they open in a terminal in the chat's
+/// folder, which the person sees. When no terminal can open, it says the command to run.
 async fn sign_in(params: &Value) -> Result<Value, String> {
     let profile = profile();
     match profile.sign_in {
         SignIn::Exec(args) => {
-            let out = host::exec_timeout(profile.program, args, SIGN_IN_WAIT_MS).await?;
+            // Whichever ends first: the program, or the wait. The program goes on after the wait.
+            let (first, finished) = task::oneshot();
+            let first = Rc::new(RefCell::new(Some(first)));
+            let waited = first.clone();
+            task::spawn(async move {
+                let out = host::exec_timeout(profile.program, args, SIGN_IN_WAIT_MS).await;
+                if let Some(first) = first.borrow_mut().take() {
+                    first.send(Some(out));
+                }
+            });
+            task::spawn(async move {
+                host::sleep(CALL_WAIT_MS).await;
+                if let Some(first) = waited.borrow_mut().take() {
+                    first.send(None);
+                }
+            });
+            let Some(out) = finished.await.flatten() else {
+                return Ok(json!({ "done": false, "notice": format!("Still signing in to {}. Pick {} again once it is done.", profile.name, profile.name) }));
+            };
+            let out = out?;
             if out["code"] == 0 {
                 return Ok(json!({ "done": true }));
             }

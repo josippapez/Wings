@@ -362,3 +362,21 @@ fn the_recorded_session_comes_to_the_frames_the_chat_test_draws() {
     }
     assert_eq!(made, std::fs::read_to_string(path).unwrap_or_default());
 }
+
+/// `agy acp --login` ends when the person is signed in: the call answers `done` then, and the last line it printed when it
+/// didn't.
+#[test]
+fn signing_in_runs_agy_login_and_says_whether_it_ended_signed_in() {
+    let ran = Rc::new(RefCell::new(Vec::new()));
+    let (kept, code) = (ran.clone(), Rc::new(RefCell::new(0)));
+    let answer = code.clone();
+    host_testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(json!({ "code": *answer.borrow(), "stdout": "", "stderr": "Login cancelled\n" }))
+    });
+    assert_eq!(call_now("sign_in", json!({ "folder": FOLDER })), Ok(json!({ "done": true })));
+    let (method, params): (String, Value) = ran.borrow()[0].clone();
+    assert_eq!((method.as_str(), &params["program"], &params["args"]), ("exec", &json!("agy"), &json!(["acp", "--login"])));
+    *code.borrow_mut() = 1;
+    assert_eq!(call_now("sign_in", json!({ "folder": FOLDER })), Err("Login cancelled".into()));
+}
