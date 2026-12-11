@@ -136,6 +136,9 @@ pub struct Tabs {
     pub args_seen: String,
     /// The addresses of the person's own tabs closed lately, the last one last, for Reopen closed tab.
     pub closed: Vec<String>,
+    /// The profile of the Claude account of the chat this page was opened for, which the blank tab it is left with keeps its
+    /// cookies in, as Claude's tabs do: what the person opens from it signs in where Claude works. None for any other page.
+    pub blank_profile: Option<Profile>,
 }
 
 /// How many closed tabs Reopen keeps.
@@ -155,7 +158,7 @@ impl Tabs {
 
     /// `new` with a first tab that keeps its cookies in `profile`.
     pub fn new_with(url: Option<&str>, group: Option<(&str, &str)>, profile: Option<Profile>) -> Self {
-        let mut tabs = Self { list: Vec::new(), active: String::new(), groups: Vec::new(), own_active: None, next: 1, token: 0, args_seen: String::new(), closed: Vec::new() };
+        let mut tabs = Self { list: Vec::new(), active: String::new(), groups: Vec::new(), own_active: None, next: 1, token: 0, args_seen: String::new(), closed: Vec::new(), blank_profile: None };
         let id = tabs.open_with(group, url, profile);
         tabs.active = id;
         tabs
@@ -332,7 +335,7 @@ impl Tabs {
             }
         }
         if self.list.is_empty() {
-            let blank = self.open(None, None);
+            let blank = self.open_with(None, None, self.blank_profile.clone());
             self.active = blank;
             return tokens;
         }
@@ -483,6 +486,20 @@ mod tests {
 
     fn ids(tabs: &Tabs) -> Vec<String> {
         tabs.order()
+    }
+
+    /// Claude closed its last tab in the Browser beside a chat on a named account: the start page the person is left with, and
+    /// a local server opened from it, signed in to their own profile, where Bitwarden had never been signed in.
+    #[test]
+    fn the_blank_tab_a_chats_page_is_left_with_keeps_the_chats_profile() {
+        let work = Profile::of_account(Some("Work"));
+        let mut tabs = Tabs::new_with(Some("https://a.com/"), Some(A), Some(work.clone()));
+        tabs.blank_profile = Some(work.clone());
+        tabs.close("t1");
+        assert_eq!((tabs.active_tab().blank, tabs.active_tab().group.clone(), tabs.active_tab().profile.clone()), (true, None, Some(work)));
+        let mut own = Tabs::new_with(Some("https://a.com/"), Some(A), Some(Profile::of_account(None)));
+        own.close("t1");
+        assert_eq!(own.active_tab().profile, None, "a page opened for no chat is left with the person's own");
     }
 
     #[test]

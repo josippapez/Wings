@@ -166,6 +166,8 @@ struct OpenArgs {
     group: Option<(String, String)>,
     /// The browser profile of the agent's Claude account, which its tabs keep their cookies in.
     profile: Option<Profile>,
+    /// Whether it was opened for a chat (`for`), to show beside it.
+    for_chat: bool,
 }
 
 impl OpenArgs {
@@ -177,6 +179,7 @@ impl OpenArgs {
             url: args["url"].as_str().and_then(|url| resolve(url, engine)),
             group: key.map(|key| (key.to_owned(), args["group"]["name"].as_str().unwrap_or("Agent").to_owned())),
             profile: key.and_then(|_| agent_page::profile_of(&args["group"])),
+            for_chat: args["for"].as_str().is_some_and(|chat| !chat.is_empty()),
         }
     }
 
@@ -1061,6 +1064,7 @@ pub fn start() {
     with(|page| {
         *page = Page::fresh_with(opened.url.as_deref(), group, opened.profile.clone());
         page.tabs.args_seen = opened.signature();
+        page.tabs.blank_profile = opened.profile.clone().filter(|_| opened.for_chat);
     });
     host::on_panes(|list| with(|page| page.panes = list.to_vec()));
     host::on_focus(|focused| {
@@ -1864,7 +1868,7 @@ mod tests {
 
     #[test]
     fn a_restored_page_opens_a_new_address_as_one_more_tab_in_its_group_but_not_the_one_it_opened_with_before() {
-        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())), profile: None };
+        let args = |url: &str, group: Option<(&str, &str)>| OpenArgs { url: Some(url.into()), group: group.map(|(key, name)| (key.to_owned(), name.to_owned())), profile: None, for_chat: false };
         let first = args("https://a.com/", None);
         let mut page = Page::fresh(first.url.as_deref(), None);
         page.tabs.args_seen = first.signature();
@@ -1905,6 +1909,8 @@ mod tests {
         assert_eq!((partition_of(&work).as_deref(), partition_of(&default).as_deref()), (Some("work"), Some("default")));
         // The args a page is opened with carry it to its first tab.
         let args = OpenArgs::from(Some(&json!({ "url": "https://c.example/", "group": { "key": "ses-c", "name": "C", "profile": { "partition": "staging", "account": "staging" } } })));
+        assert!(!args.for_chat, "opened by an agent's call, not for a chat");
+        assert!(OpenArgs::from(Some(&json!({ "url": "https://c.example/", "for": "tab-6", "group": { "key": "ses-c", "name": "C" } }))).for_chat);
         let mut page = Page::fresh_with(args.url.as_deref(), args.group.as_ref().map(|(key, name)| (key.as_str(), name.as_str())), args.profile.clone());
         assert_eq!(page.tabs.active_tab().profile, Some(Profile { partition: "staging".into(), account: Some("staging".into()) }));
         // And it is kept with the saved tabs, so a restart doesn't move an agent's tab into the person's store.
