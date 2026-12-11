@@ -3263,6 +3263,30 @@ fn a_pasted_picture_shows_in_the_message_box_before_it_is_sent() {
     }
 }
 
+/// A picture pasted into the message box shows as a thumbnail of itself, and a click on it opens it large.
+#[test]
+fn a_pasted_picture_shows_as_itself_and_opens_large() {
+    fn image(node: &serde_json::Value) -> Option<serde_json::Value> {
+        if node["type"] == "Image" {
+            return Some(node.clone());
+        }
+        node["children"].as_array()?.iter().find_map(image)
+    }
+    chat::with(|c| {
+        c.state = chat::State::Running;
+        c.images.clear();
+        c.picture = None;
+    });
+    chat::add_image("image/png", "AAAA");
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+    let thumb = image(&tree[0]).expect("the pasted picture shows as itself");
+    let id = crate::images::id("AAAA");
+    assert_eq!(thumb["props"]["src"], serde_json::json!(id));
+    assert!(handlers.call(thumb["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    assert_eq!(chat::with(|c| c.picture.clone()), Some(id));
+    chat::with(|c| (c.images.clear(), c.picture = None));
+}
+
 /// Messages to other agents (`peers.rs`): the cards, the strip over the message box and the reply card.
 mod peers {
     use super::*;

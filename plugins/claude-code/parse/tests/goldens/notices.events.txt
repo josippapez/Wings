@@ -3,7 +3,7 @@ line 2
 line 3
 line 4
 line 5
-  Echo { uuid: "00000000-0000-4000-8000-000000000006", text: Some("<local-command-stdout>Compacted </local-command-stdout>") }
+  Echo { uuid: "00000000-0000-4000-8000-000000000006", content: String("<local-command-stdout>Compacted </local-command-stdout>"), yours: true }
 line 6
 line 7
 line 8

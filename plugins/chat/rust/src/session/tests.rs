@@ -421,7 +421,8 @@ fn a_queued_message_moves_into_the_conversation_when_claude_echoes_it_and_only_o
     session.queue("then say done", Vec::new(), 1, 2);
     let uuid = session.queued[0].uuid.clone();
     // The echo of the first message, sent while Claude was idle, is on the page already.
-    session.hear(&json!({ "type": "user", "isReplay": true, "uuid": "x", "message": { "role": "user", "content": "count to 400" } }));
+    let first = session.prompts[0].uuid.clone();
+    session.hear(&json!({ "type": "user", "isReplay": true, "uuid": first, "message": { "role": "user", "content": "count to 400" } }));
     assert_eq!(session.items, [Item::User("count to 400".into())]);
     let echo = json!({ "type": "user", "isReplay": true, "uuid": uuid, "session_id": "s", "message": { "role": "user", "content": "then say done" } });
     session.hear(&echo);
@@ -2584,4 +2585,41 @@ fn a_reset_keeps_the_artifacts_the_chat_made() {
     session.artifacts.said("https://claude.ai/artifact/AAA", 0);
     session.reset("s2");
     assert_eq!(session.artifacts.newest_first().count(), 1);
+}
+
+#[test]
+fn a_message_sent_from_the_phone_shows_as_yours_once_and_one_the_chat_sent_adds_nothing() {
+    let mut session = Session::default();
+    session.send("from the chat", &[], 1, 1);
+    let sent = session.prompts[0].uuid.clone();
+    let echo = |uuid: &str, content: Value| json!({ "type": "user", "isReplay": true, "uuid": uuid, "session_id": "s", "message": { "role": "user", "content": content } });
+    session.hear(&echo(&sent, json!("from the chat")));
+    assert_eq!(session.items, [Item::User("from the chat".into())]);
+    let phone = echo("phone-1", json!("Does this new approach require FE changes?"));
+    session.hear(&phone);
+    session.hear(&phone);
+    assert_eq!(session.items, [Item::User("from the chat".into()), Item::User("Does this new approach require FE changes?".into())]);
+    assert_eq!(session.prompts.len(), 2);
+    assert_eq!(session.conversation.entries.len(), 2, "the frames show it too");
+}
+
+#[test]
+fn a_picture_sent_from_the_phone_shows_with_its_message() {
+    images::reset();
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "user", "isReplay": true, "uuid": "phone-2", "message": { "role": "user", "content": [
+        { "type": "text", "text": "look" },
+        { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } },
+    ] } }));
+    let Some(Item::UserImages(text, ids)) = session.items.first() else {
+        panic!("{:?}", session.items)
+    };
+    assert_eq!((text.as_str(), ids.len(), session.items.len()), ("look", 1, 1));
+}
+
+#[test]
+fn what_a_task_made_and_echoed_is_not_shown_as_a_message_of_yours() {
+    let mut session = Session::default();
+    session.hear(&json!({ "type": "user", "isReplay": true, "uuid": "t", "origin": { "kind": "task-notification" }, "message": { "role": "user", "content": "x" } }));
+    assert!(session.items.is_empty(), "{:?}", session.items);
 }

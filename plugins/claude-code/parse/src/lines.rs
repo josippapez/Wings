@@ -202,7 +202,7 @@ fn message<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
         }
         "last-prompt" if line["rewound"] == true => line["cutUuid"].as_str().map(|uuid| Event::Rewound { uuid: uuid.to_owned() }).into_iter().collect(),
         // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`.
-        "user" if line["isReplay"] == true => vec![Event::Echo { uuid: line["uuid"].as_str().unwrap_or_default().to_owned(), text: line["message"]["content"].as_str().map(str::to_owned) }],
+        "user" if line["isReplay"] == true => vec![Event::Echo { uuid: line["uuid"].as_str().unwrap_or_default().to_owned(), content: &line["message"]["content"], yours: matches!(line["origin"]["kind"].as_str(), None | Some("human")) }],
         // What Claude Code adds in a turn on its own, like a skill's text once the Skill tool loads it (`isSynthetic` as it
         // prints it, `isMeta` in the transcript), isn't yours to see as a message.
         "user" if (line["isMeta"] != true && line["isSynthetic"] != true) || (line["isMeta"] == true && unmarked(&line["message"]["content"]).is_some()) => {

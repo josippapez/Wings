@@ -2030,22 +2030,9 @@ fn review_chips(c: &Chat) -> Option<Node> {
     Some(row().prop("gap", "s").prop("wrap", true).prop("align", "center").child(muted(crate::review::summary(&c.review)).key("review-summary")).children(chips).child(clear))
 }
 
-/// The pictures pasted into the message, as chips above its text, each with a cross to take it out.
+/// The pictures pasted into the message, as thumbnails above its text, each with a cross to take it out.
 fn pasted(c: &Chat) -> Option<Node> {
-    if c.images.is_empty() {
-        return None;
-    }
-    // Each picture is one chip with its × inside, which takes it back: a × beside a badge read as a button of its own.
-    let chips = (0..c.images.len()).map(|at| {
-        button("", "outline", false, move || chat::remove_image(at))
-            .prop("size", "sm")
-            .prop("label", format!("Remove image {}", at + 1))
-            .prop("title", "Remove")
-            .child(text(format!("Image {}", at + 1)))
-            .child(icon(12, 2.0, &[CLOSE]))
-            .key(at.to_string())
-    });
-    Some(row().prop("gap", "s").prop("wrap", true).children(chips))
+    crate::pictures_view::pasted(&c.images, chat::remove_image)
 }
 
 /// What the collapsed panel says: the folder and branch, and what the working tree changed, as the open panel's first rows do.

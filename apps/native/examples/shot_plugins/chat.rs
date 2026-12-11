@@ -2154,8 +2154,8 @@ esac"##,
         // Folders come in the same menu, ending in a slash; a line range after a picked file is part of its mention and hides the menu.
         ("mention-folder", opened(vec![init.clone()]), None, Some("type:look through @sr"), "src/"),
         ("mention-range", edited.clone(), None, Some("type:why is @src/cart.ts#L10-20 slow"), "Changed 2 files"),
-        // Two pasted pictures wait in the message box as chips, with a message under them.
-        ("paste", opened(vec![init.clone()]), None, Some("paste:;paste:;type:what is in these?"), "Image 2"),
+        // Two pasted pictures wait in the message box as thumbnails, with a message under them.
+        ("paste", opened(vec![init.clone()]), None, Some("paste:;paste:;type:what is in these?;wait:500"), "What should Claude do?"),
         // Each subagent's call has Open, which opens its conversation in Wings' sidebar (the `subagent-sidebar` scene); the
         // sidebar's Pop out makes it a tab (the `subagent-tab` scenes).
         ("subagent", subagent, None, Some("row:2 subagents · 1 running"), "Survey the callers of applyDiscount"),
@@ -3095,9 +3095,13 @@ esac"##,
                     match act.split_once(':') {
                         Some(("type", typed)) => cx.simulate_input(window, typed),
                         Some(("keys", keys)) => cx.simulate_keystrokes(window, keys),
-                        // The clipboard holds a picture, which Cmd-V gives the message box. The bytes needn't decode.
+                        // The clipboard holds a made-up picture, which Cmd-V gives the message box.
                         Some(("paste", _)) => {
-                            let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0x89, b'P', b'N', b'G']);
+                            let mut bytes = Vec::new();
+                            image::RgbaImage::from_fn(240, 150, |x, y| image::Rgba([(x % 256) as u8, (y * 255 / 150) as u8, 160, 255]))
+                                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                                .unwrap();
+                            let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
                             cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture)));
                             cx.simulate_keystrokes(window, "cmd-v");
                         }

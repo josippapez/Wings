@@ -195,7 +195,7 @@ impl Extras {
                 said.push(ext("lifecycle", json!({ "uuid": uuid, "state": state, "scheduled": scheduled })));
                 said
             }
-            Event::Echo { uuid, text } => vec![ext("echo", json!({ "uuid": uuid, "text": text }))],
+            Event::Echo { uuid, content, .. } => vec![ext("echo", json!({ "uuid": uuid, "text": content.as_str() }))],
             Event::Assistant { .. } => self.working(frames),
             // The transcript says what a rewind cut after: the conversation goes back to before that message.
             Event::Rewound { uuid } => self.rewound(frames, uuid),

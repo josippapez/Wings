@@ -1533,7 +1533,7 @@ mod tests {
         let probe: Vec<Value> = include_str!("../../../claude-code/parse/tests/mods_probe.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         chat::with(|c| {
             c.session = crate::session::Session::default();
-            for line in probe.iter().filter(|line| matches!(line["type"].as_str(), Some("user" | "assistant"))) {
+            for line in probe.iter().filter(|line| matches!(line["type"].as_str(), Some("user" | "assistant")) && line["isReplay"] != true) {
                 c.session.hear(line);
             }
             c.session.hear(probe.iter().find(|line| line["subtype"] == "ui_placed").unwrap());

@@ -146,6 +146,7 @@ impl Session {
         }
         self.paired(from);
         for event in events {
+            let event = self.from_elsewhere(event);
             let from = self.items.len();
             // Each part's frames go in with the rows the session makes of it, so the two pair part by part. The session
             // reads it first: what it sends along the way (a queued message read) comes before the part's own rows.
@@ -173,6 +174,27 @@ impl Session {
             }
             self.paired(from);
         }
+    }
+
+    /// What Claude Code read of yours that this chat didn't send (`--replay-user-messages` echoes every message it reads),
+    /// like one from your phone, is your message as a transcript gives it: the same event, so the rows and the frames
+    /// make it the way they make that. An echo of one the chat sent or queued is the one already shown.
+    fn from_elsewhere<'a>(&self, event: Event<'a>) -> Event<'a> {
+        static NO_RESULT: Value = Value::Null;
+        let Event::Echo { uuid, content, yours: true } = &event else {
+            return event;
+        };
+        // What Claude Code echoes that isn't a message (a command's output, a notice) stays as it was: dropped.
+        let texts: Vec<&str> = match content {
+            Value::String(text) => vec![text.as_str()],
+            _ => content.as_array().into_iter().flatten().filter_map(|block| block["text"].as_str().filter(|_| block["type"] == "text")).collect(),
+        };
+        let shell = !texts.iter().all(|text| claude_code_parse::said_or_finished(text).iter().all(|said| matches!(said, claude_code_parse::Said::User(_))));
+        let known = uuid.is_empty() || self.queued.iter().any(|queued| queued.uuid == *uuid) || self.prompts.iter().any(|prompt| prompt.uuid == *uuid);
+        if shell || known {
+            return event;
+        }
+        Event::UserMessage { content: std::borrow::Cow::Borrowed(content), uuid: Some(uuid.clone()), parent: None, result: &NO_RESULT, replayed: false }
     }
 
     /// Pairs the rows of one of the session's own lines from `from` on with the entries its frames made.
@@ -466,9 +488,9 @@ impl Session {
             // Claude Code echoes each message of yours it reads when it runs with `--replay-user-messages`. The ones sent
             // while it was idle are on the page already. What a `!` command printed waits for your next message and shows
             // as one shell row.
-            Event::Echo { uuid, text } => match text {
-                Some(text) if self.shell.heard(&text) => {
-                    self.shell_row(&text);
+            Event::Echo { uuid, content, .. } => match content.as_str() {
+                Some(text) if self.shell.heard(text) => {
+                    self.shell_row(text);
                 }
                 _ => self.echoed(&uuid),
             },

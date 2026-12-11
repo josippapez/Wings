@@ -7,7 +7,7 @@ use std::{cell::RefCell, collections::HashMap};
 
 use wings_plugin::{host, task};
 
-pub use claude_code_parse::images::{flush, is_shown, keep, of_block};
+pub use claude_code_parse::images::{flush, id, is_shown, keep, of_block};
 #[cfg(test)]
 pub use claude_code_parse::images::{PER_RESULT, pending, reset};
 use claude_code_parse::images::fnv;

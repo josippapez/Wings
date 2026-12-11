@@ -24,7 +24,7 @@
                               "children": [
                                 {
                                   "id": 1335336360647351,
-                                  "text": "Chat",
+                                  "text": "Reply with the single word ok",
                                   "type": "#text"
                                 }
                               ],
@@ -61,9 +61,9 @@
                           ],
                           "id": 3258721335698933,
                           "props": {
-                            "label": "Chat",
+                            "label": "Reply with the single word ok",
                             "size": "sm",
-                            "title": "Chat",
+                            "title": "Reply with the single word ok",
                             "variant": "outline"
                           },
                           "type": "Button"
@@ -938,6 +938,45 @@
                                                         {
                                                           "children": [
                                                             {
+                                                              "children": [],
+                                                              "id": 2124153475964253,
+                                                              "props": {
+                                                                "width": 64
+                                                              },
+                                                              "type": "Stack"
+                                                            },
+                                                            {
+                                                              "children": [
+                                                                {
+                                                                  "children": [
+                                                                    {
+                                                                      "id": 699366765163887,
+                                                                      "text": "Reply with the single word ok",
+                                                                      "type": "#text"
+                                                                    }
+                                                                  ],
+                                                                  "id": 138355935060235,
+                                                                  "props": {},
+                                                                  "type": "Text"
+                                                                }
+                                                              ],
+                                                              "id": 2529472033956153,
+                                                              "props": {
+                                                                "variant": "raised"
+                                                              },
+                                                              "type": "Card"
+                                                            }
+                                                          ],
+                                                          "id": 8133476323958201,
+                                                          "props": {
+                                                            "align": "center",
+                                                            "justify": "end"
+                                                          },
+                                                          "type": "Row"
+                                                        },
+                                                        {
+                                                          "children": [
+                                                            {
                                                               "children": [
                                                                 {
                                                                   "children": [
@@ -1292,7 +1331,11 @@
                                                   "props": {
                                                     "follow": "end",
                                                     "onFollow": "2983280497327453:onFollow",
-                                                    "textScale": 1.0
+                                                    "onTrack": "2983280497327453:onTrack",
+                                                    "textScale": 1.0,
+                                                    "track": [
+                                                      2
+                                                    ]
                                                   },
                                                   "type": "Scroll"
                                                 }

@@ -5,9 +5,10 @@ line 3
 line 4
 line 5
 line 6
+  {"item":{"at":0,"delivery":"queue","files":[],"from_elsewhere":false,"id":"85559a10-a0e3-42ee-8636-819264f817a7","kind":"user_message","status":"done","text":"Reply with the single word ok"},"seq":2,"session":"","type":"item.updated"}
 line 7
-  {"cache_until":1795194315186,"seq":2,"session":"","type":"usage"}
-  {"item":{"at":1795190715186,"id":"msg_011ChETw2LGj64SypDhFqpPh/0","kind":"assistant_message","status":"done","text":"ok"},"seq":3,"session":"","type":"item.updated"}
+  {"cache_until":1795194315186,"seq":3,"session":"","type":"usage"}
+  {"item":{"at":1795190715186,"id":"msg_011ChETw2LGj64SypDhFqpPh/0","kind":"assistant_message","status":"done","text":"ok"},"seq":4,"session":"","type":"item.updated"}
 line 8
 line 9
 line 10

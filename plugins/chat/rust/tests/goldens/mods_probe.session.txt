@@ -4,6 +4,9 @@
             Notice(
                 "Mod wings-probe2 · Probe: probe ready",
             ),
+            User(
+                "Reply with the single word ok",
+            ),
             Text(
                 "ok",
             ),
@@ -23,7 +26,13 @@
         None,
     ),
     (
-        [],
+        [
+            Prompt {
+                at: 1,
+                uuid: "85559a10-a0e3-42ee-8636-819264f817a7",
+                parent: None,
+            },
+        ],
         None,
         None,
     ),

@@ -15,6 +15,8 @@ use crate::{
 /// A thumbnail's box, in points, and one in the viewer's strip.
 const THUMB: (u32, u32) = (200, 150);
 const STRIP: (u32, u32) = (96, 64);
+/// A picture pasted into the message box, before it is sent.
+const PASTED: (u32, u32) = (72, 54);
 
 /// The pictures `ids` as a wrapping row of thumbnails, each opening the viewer. `what` is how a screen reader names them.
 pub fn thumbs(ids: &[String], what: &str) -> Option<Node> {
@@ -30,6 +32,25 @@ pub fn thumbs(ids: &[String], what: &str) -> Option<Node> {
         image(id, &name, THUMB.0, THUMB.1).prop("radius", 8).on("onClick", move |_| chat::show_picture(&open)).key(format!("pic-{at}"))
     });
     Some(row().prop("gap", "s").prop("wrap", true).children(shown))
+}
+
+/// The pictures pasted into the message box, before it is sent: a small thumbnail of each that opens it large, with a
+/// button beside it that takes it out (`remove`). One too large for Wings to keep is named by its place instead.
+pub fn pasted(images: &[(String, String)], remove: fn(usize)) -> Option<Node> {
+    if images.is_empty() {
+        return None;
+    }
+    let chips = images.iter().enumerate().map(|(at, (_, data))| {
+        let id = images::id(data);
+        let name = format!("Image {}", at + 1);
+        let shown = match images::is_shown(&id) {
+            true => image(&id, &name, PASTED.0, PASTED.1).prop("fit", "cover").prop("radius", 6).prop("title", "Open").on("onClick", move |_| chat::show_picture(&id)),
+            false => muted(&name).prop("size", "small"),
+        };
+        let take_out = icon_button(&format!("Remove image {}", at + 1), &icons::CLOSE, move || remove(at));
+        row().prop("gap", "xs").prop("align", "start").child(shown).child(take_out).key(format!("pasted-{at}"))
+    });
+    Some(row().prop("gap", "s").prop("wrap", true).children(chips))
 }
 
 /// A picture of the conversation the viewer steps through: its id and where it came from.

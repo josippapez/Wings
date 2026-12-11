@@ -190,8 +190,9 @@ pub enum Event<'a> {
     /// A message of yours or a task's notice that a session read back holds as an attachment of the turn that read it;
     /// `uuid` names the attachment's entry (its item).
     Attached { content: &'a Value, uuid: Option<String> },
-    /// The agent read one of your messages again (`uuid`); `text` when it is what a `!` command printed.
-    Echo { uuid: String, text: Option<String> },
+    /// The agent read one of your messages again (`uuid`), with its `content` (a string, or blocks when it has pictures);
+    /// `yours` unless a scheduled task or a channel made it. What a `!` command printed comes this way too.
+    Echo { uuid: String, content: &'a Value, yours: bool },
     /// Text another session or a channel sent, from `from`; `uuid` names the line that carried it (its item).
     Relayed { from: String, said: String, uuid: Option<String> },
     /// A subagent's report to this chat, once per call.

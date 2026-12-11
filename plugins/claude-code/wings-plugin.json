@@ -1,7 +1,7 @@
 {
   "id": "claude-code",
   "name": "Claude Code",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minWingsVersion": "0.2.202",
   "icon": "icon.svg",
   "description": "Runs Claude Code for the Claude chat: starts its programs, keeps them through a restart and streams what they print.",

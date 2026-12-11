@@ -224,18 +224,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         .child(icon(14, 1.5, &[ATTACH]));
     let controls = row().prop("gap", "s").prop("align", "center").child(attach).child(stack().prop("grow", true).child(hint.prop("size", "small"))).child(send);
     // The pictures pasted or attached, as chips above the text, each with a cross to take it out.
-    let pictures = (!c.images.is_empty()).then(|| {
-        let chips = (0..c.images.len()).map(|at| {
-            button("", "outline", false, move || chat::remove_image(at))
-                .prop("size", "sm")
-                .prop("label", format!("Remove image {}", at + 1))
-                .prop("title", "Remove")
-                .child(text(format!("Image {}", at + 1)))
-                .child(icon(12, 2.0, &[CLOSE]))
-                .key(at.to_string())
-        });
-        row().prop("gap", "s").prop("wrap", true).children(chips).key("pictures")
-    });
+    let pictures = crate::pictures_view::pasted(&c.images, chat::remove_image).map(|pictures| pictures.key("pictures"));
     let message_box = card().prop("variant", "well").maybe(pictures).child(field.key("field")).child(controls);
     let refused = tab.refused.as_deref().map(|why| notice("danger", why));
     Node::new("Bar").prop("edge", "none").child(stack().prop("gap", "s").prop("maxWidth", view::COLUMN).maybe(refused).child(message_box))

@@ -1764,6 +1764,9 @@ pub fn close_picture() {
 /// Adds a picture pasted into the message box.
 pub fn add_image(media_type: &str, data: &str) {
     if !media_type.is_empty() && !data.is_empty() {
+        // Wings keeps it now, so the message box shows it before it is sent.
+        images::keep(data);
+        images::flush();
         with(|c| c.images.push((media_type.to_owned(), data.to_owned())));
     }
 }
@@ -1773,7 +1776,7 @@ pub fn attach() {
     let picked = host::pick_images(true);
     task::spawn(async move {
         match picked.await {
-            Ok(images) => with(|c| c.images.extend(images)),
+            Ok(images) => images.iter().for_each(|(media_type, data)| add_image(media_type, data)),
             Err(error) => with(|c| c.session.say(Item::Error(format!("Couldn't attach pictures: {error}")))),
         }
     });

@@ -276,7 +276,7 @@ pub fn attach() {
     let picked = host::pick_images(true);
     task::spawn(async move {
         match picked.await {
-            Ok(images) => chat::with(|c| c.images.extend(images)),
+            Ok(images) => images.iter().for_each(|(media_type, data)| chat::add_image(media_type, data)),
             Err(error) => change(|tab| tab.refused = Some(format!("Couldn't attach pictures: {error}"))),
         }
     });
