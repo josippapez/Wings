@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, "src", "terminal_commands.rs")
 DOCS = "https://code.claude.com/docs/en/commands.md"
 # Aliases the commands page doesn't name (`claude -p /plugins` answers "isn't available" as `/plugin` does).
-UNLISTED_ALIASES = {"plugin": ["marketplace", "plugins"]}
+UNLISTED_ALIASES = {"plugin": ["marketplace", "plugins"], "release-notes": ["changelog"]}
 
 
 def binary():

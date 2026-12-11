@@ -17,7 +17,7 @@ use crate::{
     usage::Panel,
 };
 
-/// Where `/release-notes` goes: the changelog Claude Code's own `/release-notes` reads.
+/// Where `/changelog` goes: the changelog Claude Code's own `/changelog` reads.
 const CHANGELOG: &str = "https://code.claude.com/docs/en/changelog";
 
 /// The bare slash commands that open one of the chat's own screens (`screens.rs`), as VS Code's do.
@@ -120,7 +120,7 @@ pub const TABLE: &[(&str, &str, &str, Local)] = &[
     ("cd", "Move this chat to another folder, keeping the conversation", "<path>", Local::Cd),
     ("help", "List every command", "[command]", Local::Help),
     ("login", "Sign in to Claude Code", "", Local::Login),
-    ("release-notes", "Open Claude Code's changelog", "", Local::Open(CHANGELOG)),
+    ("changelog", "Open Claude Code's changelog", "", Local::Open(CHANGELOG)),
     ("exit", "Close this chat", "", Local::Exit),
 ];
 
@@ -332,6 +332,8 @@ mod tests {
         assert_eq!(recognize("/copy 3", &[]), Some(Found::Own(Local::Screen(Screen::Copy(3)), "3")));
         assert_eq!(recognize("/help usage", &[]), Some(Found::Own(Local::Help, "usage")));
         assert_eq!(recognize("/add-dir \"/work/my docs\"", &[]), Some(Found::Own(Local::AddDir, "\"/work/my docs\"")));
+        // Claude Code 2.1.345 renamed /release-notes to /changelog and keeps the old name.
+        assert_eq!(recognize("/changelog", &[]), Some(Found::Own(Local::Open(CHANGELOG), "")));
         assert_eq!(recognize("/release-notes", &[]), Some(Found::Own(Local::Open(CHANGELOG), "")));
         assert_eq!(recognize("/diff", &[]), Some(Found::Own(Local::Diff, "")));
         assert_eq!(recognize("/login", &[]), Some(Found::Own(Local::Login, "")));

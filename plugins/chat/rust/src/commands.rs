@@ -400,7 +400,7 @@ mod tests {
     fn the_slash_menu_offers_these_commands_unless_claude_code_lists_them() {
         let listed = |names: &[&str]| names.iter().map(|name| SlashCommand { name: (*name).into(), ..SlashCommand::default() }).collect::<Vec<_>>();
         let own = |names: &[&str]| runnable(&listed(names)).map(|command| command.name).skip(names.len()).collect::<Vec<_>>();
-        let every = ["status", "export", "btw", "plan", "remote-control", "plugins", "mcp", "usage", "context", "hooks", "memory", "permissions", "skills", "model", "effort", "rewind", "resume", "fork", "branch", "tasks", "workflows", "copy", "bookmarks", "diff", "add-dir", "subtask", "cd", "help", "login", "release-notes", "exit"];
+        let every = ["status", "export", "btw", "plan", "remote-control", "plugins", "mcp", "usage", "context", "hooks", "memory", "permissions", "skills", "model", "effort", "rewind", "resume", "fork", "branch", "tasks", "workflows", "copy", "bookmarks", "diff", "add-dir", "subtask", "cd", "help", "login", "changelog", "exit"];
         assert_eq!(own(&["clear"]), every);
         let without: Vec<&str> = every.into_iter().filter(|name| !["plan", "status", "usage", "model"].contains(name)).collect();
         assert_eq!(own(&["plan", "status", "usage", "model"]), without);
