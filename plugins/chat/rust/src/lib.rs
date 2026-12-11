@@ -187,6 +187,9 @@ mod subagent_tab;
 #[cfg(feature = "chat")]
 mod subagent_view;
 mod subagents;
+mod peer_call;
+#[cfg(feature = "chat")]
+mod peers;
 #[cfg(feature = "chat")]
 mod terminals;
 mod terminal_commands;

@@ -374,7 +374,7 @@ pub fn search_scope(command: &str) -> Vec<String> {
 /// A tool call as the chat draws it, or None for a call drawn some other way (helpers, the checklist, skills...).
 pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
     let name = tool.name.as_str();
-    if DRAWN_ELSEWHERE.contains(&name) || matches!(tool.detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_)) {
+    if DRAWN_ELSEWHERE.contains(&name) || matches!(tool.detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)) {
         return None;
     }
     let short = |path: &str| crate::edits::relative(cwd, path).to_owned();

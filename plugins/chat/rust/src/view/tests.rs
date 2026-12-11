@@ -3262,3 +3262,82 @@ fn a_pasted_picture_shows_in_the_message_box_before_it_is_sent() {
         chat::with(|c| (c.images.clear(), c.draft.clear(), c.session.working = false));
     }
 }
+
+/// Messages to other agents (`peers.rs`): the cards, the strip over the message box and the reply card.
+mod peers {
+    use super::*;
+    use crate::peers::{Peer, State};
+    use serde_json::{Value, json};
+
+    fn peer(id: &str, name: &str, state: State) -> Peer {
+        Peer { id: id.into(), name: name.into(), project: "shop-api".into(), terminal: false, state, since: Some(1_000) }
+    }
+
+    /// A call of `name` and what it answered, as Claude Code writes them.
+    fn called(id: &str, name: &str, input: Value, output: &str, failed: bool) -> Vec<Value> {
+        vec![
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": failed }] } }),
+        ]
+    }
+
+    fn sent(id: &str, to: &str, said: &str, output: &str, failed: bool) -> Vec<Value> {
+        called(id, crate::peer_call::SEND, json!({ "pane_id": to, "message": said }), output, failed)
+    }
+
+    fn reply(text: &str) -> Value {
+        json!({ "type": "user", "message": { "role": "user", "content": text } })
+    }
+
+    /// The conversation's rows and the strip, as trees in one string.
+    fn start(lines: Vec<Value>, peers: Vec<Peer>) -> String {
+        crate::peers::hear(peers);
+        chat::with(|c| {
+            c.session = Session::default();
+            for line in &lines {
+                c.session.hear(line);
+            }
+            let rows: Vec<String> = c.session.rows_in(..).filter_map(|(at, row)| item_node(at, row, c, true)).map(|node| wings_plugin::ui::tree_json(node).to_string()).collect();
+            let strip = crate::peers::strip(c).map(|node| wings_plugin::ui::tree_json(node).to_string());
+            rows.into_iter().chain(strip).collect::<Vec<_>>().join("\n")
+        })
+    }
+
+    #[test]
+    fn a_call_that_messaged_an_agent_is_a_card_with_who_and_what_and_how_it_is_doing() {
+        let lines = sent("p1", "tab-4", "Rerun the payment tests", r#"{"sent":true,"submitted":true}"#, false);
+        let page = start(lines, vec![peer("tab-4", "Fix checkout", State::Working)]);
+        assert!(page.contains("Messaged") && page.contains("Fix checkout") && page.contains("Rerun the payment tests"), "{page}");
+        assert!(page.contains("It's working on it") && page.contains("\"since\":1000"), "{page}");
+        assert!(page.contains("Waiting for a reply"), "the strip names who Claude waits on: {page}");
+    }
+
+    #[test]
+    fn a_message_left_in_a_message_box_and_one_that_was_refused_say_so() {
+        let mut lines = sent("p1", "tab-6", "Notes", r#"{"sent":true,"submitted":false}"#, false);
+        lines.extend(sent("p2", "tab-7", "Check it", "Someone typed into this chat's message box", true));
+        let page = start(lines, vec![peer("tab-6", "Docs", State::Working)]);
+        assert!(page.contains("Waiting in its message box"), "{page}");
+        assert!(page.contains("Not sent") && page.contains("Someone typed into this chat"), "{page}");
+        assert!(!page.contains("Waiting for a reply"), "a message nobody reads yet is no reply to wait for: {page}");
+    }
+
+    #[test]
+    fn what_an_agent_sends_back_is_a_reply_card_and_ends_the_wait() {
+        let mut lines = sent("p1", "tab-4", "Rerun the tests", r#"{"sent":true,"submitted":true}"#, false);
+        lines.push(reply("(Message from the agent in Wings tab tab-4, sent through Wings.)\nTwo still fail."));
+        let page = start(lines, vec![peer("tab-4", "Fix checkout", State::Working)]);
+        assert!(page.contains("Reply from") && page.contains("Two still fail.") && page.contains("Rerun the tests"), "{page}");
+        assert!(!page.contains("(Message from the agent"), "the prefix is not shown as your words: {page}");
+        assert!(page.contains("Replied"), "{page}");
+        assert!(!page.contains("Waiting for a reply"), "{page}");
+    }
+
+    #[test]
+    fn a_chat_opened_for_an_agent_is_followed_by_the_tab_its_result_names() {
+        let output = "Opened a chat tab in shop-web. Its tabId is tab-5: send_to_agent with it sends the chat a message.";
+        let lines = called("o1", crate::peer_call::OPEN, json!({ "project": "shop-web", "prompt": "Review the retry work" }), output, false);
+        let page = start(lines, vec![peer("tab-5", "Review retry", State::Needs)]);
+        assert!(page.contains("Started a chat") && page.contains("Review retry") && page.contains("It needs you"), "{page}");
+    }
+}

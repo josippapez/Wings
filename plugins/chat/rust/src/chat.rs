@@ -505,6 +505,7 @@ pub fn start() {
     // The cache clock in the session panel counts down: a tick only has the page drawn again, and only while Wings is in front.
     wings_plugin::poll::while_focused(crate::spend::CACHE_TICK_MS, false, || {});
     crate::terminals::start();
+    crate::peers::start();
     // The project's terminal tabs lent to this chat, Claude's own among them.
     host::on_terminals(|listed| with(|c| crate::dock::heard(c, listed.iter().filter_map(crate::dock::Lent::of).collect())));
     host::on_tabs(crate::browsing::heard);

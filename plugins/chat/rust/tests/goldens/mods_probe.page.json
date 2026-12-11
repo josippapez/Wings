@@ -1322,7 +1322,7 @@
                                                       "children": [
                                                         {
                                                           "children": [],
-                                                          "id": 5862484074258875,
+                                                          "id": 5899930920370329,
                                                           "props": {
                                                             "autoFocus": true,
                                                             "autoHighlight": true,
@@ -1330,9 +1330,9 @@
                                                             "grow": true,
                                                             "historyKeys": true,
                                                             "label": "Message",
-                                                            "onChange": "5862484074258875:onChange",
-                                                            "onKeyDown": "5862484074258875:onKeyDown",
-                                                            "onPasteImage": "5862484074258875:onPasteImage",
+                                                            "onChange": "5899930920370329:onChange",
+                                                            "onKeyDown": "5899930920370329:onKeyDown",
+                                                            "onPasteImage": "5899930920370329:onPasteImage",
                                                             "placeholder": "Reply to Claude…",
                                                             "rows": 2,
                                                             "submitOnEnter": true,
@@ -1344,7 +1344,7 @@
                                                           "type": "Textarea"
                                                         }
                                                       ],
-                                                      "id": 894716006870537,
+                                                      "id": 8359799837428187,
                                                       "props": {
                                                         "gap": "s"
                                                       },
@@ -1355,13 +1355,13 @@
                                                         {
                                                           "children": [
                                                             {
-                                                              "id": 3579198584427097,
+                                                              "id": 8768805922506221,
                                                               "text": "",
                                                               "type": "#text"
                                                             },
                                                             {
                                                               "children": [],
-                                                              "id": 210701826782787,
+                                                              "id": 8014344424102031,
                                                               "props": {
                                                                 "fill": "none",
                                                                 "shapes": [
@@ -1389,11 +1389,11 @@
                                                               "type": "Svg"
                                                             }
                                                           ],
-                                                          "id": 4649682854329247,
+                                                          "id": 1208164505903115,
                                                           "props": {
                                                             "disabled": true,
                                                             "label": "Attach images",
-                                                            "onClick": "4649682854329247:onClick",
+                                                            "onClick": "1208164505903115:onClick",
                                                             "round": true,
                                                             "size": "icon-sm",
                                                             "title": "Attach images",
@@ -1403,7 +1403,7 @@
                                                         },
                                                         {
                                                           "children": [],
-                                                          "id": 2602068848757577,
+                                                          "id": 8580258106695087,
                                                           "props": {
                                                             "grow": true
                                                           },
@@ -1412,13 +1412,13 @@
                                                         {
                                                           "children": [
                                                             {
-                                                              "id": 7955711570340103,
+                                                              "id": 6695789242922353,
                                                               "text": "",
                                                               "type": "#text"
                                                             },
                                                             {
                                                               "children": [],
-                                                              "id": 7915700911270705,
+                                                              "id": 110498678461291,
                                                               "props": {
                                                                 "fill": "none",
                                                                 "shapes": [
@@ -1440,11 +1440,11 @@
                                                               "type": "Svg"
                                                             }
                                                           ],
-                                                          "id": 595489779798443,
+                                                          "id": 5851869473689423,
                                                           "props": {
                                                             "disabled": true,
                                                             "label": "Send",
-                                                            "onClick": "595489779798443:onClick",
+                                                            "onClick": "5851869473689423:onClick",
                                                             "round": true,
                                                             "size": "icon-sm",
                                                             "title": "Send (Enter)",
@@ -1453,7 +1453,7 @@
                                                           "type": "Button"
                                                         }
                                                       ],
-                                                      "id": 8168155761600633,
+                                                      "id": 4983390780328083,
                                                       "props": {
                                                         "align": "center",
                                                         "gap": "xs"
@@ -1461,7 +1461,7 @@
                                                       "type": "Row"
                                                     }
                                                   ],
-                                                  "id": 7608009255948041,
+                                                  "id": 4242970979517763,
                                                   "props": {
                                                     "variant": "well"
                                                   },

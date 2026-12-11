@@ -145,6 +145,8 @@ pub enum Detail {
     /// Claude's browser opened or went to this address (empty for a call that gave none, as a reload): shown as its own line, or as
     /// the card that docks its tab (`browsing.rs`).
     Browsed(String),
+    /// A message to another agent, or a chat opened for one (`peers.rs`), shown as a card.
+    Peer(crate::peer_call::Call),
 }
 
 /// The calls of Browser's tools that load a page, by the name Claude Code gives them.

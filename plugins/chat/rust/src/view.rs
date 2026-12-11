@@ -870,7 +870,7 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// A row that folds into the line of the tool calls around it: a call that isn't drawn as a card of its own.
 pub(crate) fn folds(row: &Row) -> bool {
-    matches!(row, Row::Call(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_)))
+    matches!(row, Row::Call(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
@@ -954,7 +954,7 @@ fn pieces(said: &str, max: usize) -> Vec<&str> {
 
 /// The words of a message of yours. A long one (a pasted changelog) shows its start with Show all, which lays out the whole
 /// of it, in pieces the app doesn't cut.
-fn message_text(at: usize, said: &str, c: &Chat) -> Node {
+pub(crate) fn message_text(at: usize, said: &str, c: &Chat) -> Node {
     let total = said.chars().count();
     if total <= FOLD_CHARS {
         return crate::code_words::words(&format!("said-{at}"), said, c);
@@ -998,6 +998,10 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
     let said_now = |said: &str| reworded.clone().unwrap_or_else(|| said.to_owned());
     let node = match shown {
         Row::Message { pictures: [], .. } if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
+        Row::Message { said, pictures: [] } if crate::peers::reply_of(said).is_some() => {
+            let (from, body) = crate::peers::reply_of(said).unwrap_or_default();
+            crate::peers::reply_card(at, from, body, c)
+        }
         Row::Message { said, pictures: [] } => {
             let (typed, attached) = crate::terminals::typed(said);
             let note = (!attached.is_empty()).then(|| muted(format!("Attached the output of {}", attached.join(", "))).prop("size", "small"));
@@ -1052,6 +1056,7 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             Detail::Findings(found) => crate::findings_view::card_of(tool, at, found, c),
             Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
             Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
+            Detail::Peer(call) => crate::peers::card_of(tool, call, at, c),
             _ => return None,
         },
     };
@@ -1909,6 +1914,7 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::mods_view::above_prompt(c))
             .maybe(queued(c))
             .maybe(crate::helpers_strip::strip(c))
+            .maybe(crate::peers::strip(c))
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)

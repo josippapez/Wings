@@ -1198,6 +1198,42 @@ esac"##,
         ]);
         lines
     };
+    // Claude messages other agents: one working chat, one that needs you, a message left in a message box, one that was not
+    // sent, a terminal's agent, a chat opened for a helper, and a chat's answer typed in as a message.
+    let sent = |id: &str, to: &str, said: &str, result: &str, failed: bool| vec![tool(id, "mcp__wings__send_to_agent", json!({ "pane_id": to, "message": said })), output(id, result, failed)];
+    let peers_cards = {
+        let mut lines = vec![init.clone(), user("Hand the failing payment tests to the checkout chat and keep going on the docs")];
+        lines.extend(sent("pa1", "tab-4", "Rebase on main and rerun the payment tests, then tell me which ones still fail and why.", "{\"sent\":true,\"submitted\":true}", false));
+        lines.extend(sent("pa2", "tab-6", "Add the refund fix to the 2.4 notes once the tests pass.", "{\"sent\":true,\"submitted\":false,\"note\":\"waits in its message box\"}", false));
+        lines.extend(sent("pa3", "tab-7", "Also check the timeout path.", "Someone typed into this chat's message box and hasn't sent it. Wings won't type over it.", true));
+        lines.extend(sent("pa4", "pane-3", "go on, fix it", "{\"sent\":true,\"submitted\":true}", false));
+        lines.push(text("I've handed it over."));
+        lines
+    };
+    let peers_open = {
+        let mut lines = vec![init.clone(), user("Get a second opinion on the retry logic")];
+        lines.push(tool("po1", "mcp__wings__chat__open_chat", json!({ "project": "shop-web", "agent": "Antigravity", "prompt": "Review the retry work in the checkout flow and list what's risky, with the line for each." })));
+        lines.push(output("po1", "Opened a chat tab in shop-web running Antigravity with a new session that starts with your prompt, in the background. Its tabId is tab-5: send_to_agent with it sends the chat a message.", false));
+        lines.push(tool("po2", "mcp__wings__chat__open_chat", json!({ "project": "shop-web", "agent": "OpenCode", "prompt": "Check the tests" })));
+        lines.push(output("po2", "OpenCode isn't signed in. Sign in from the chat's agent picker first.", true));
+        lines.push(text("I asked Antigravity."));
+        lines
+    };
+    let peers_reply = {
+        let mut lines = vec![init.clone(), user("Hand the failing payment tests to the checkout chat")];
+        lines.extend(sent("pr1", "tab-4", "Rebase on main and rerun the payment tests, then tell me which ones still fail and why.", "{\"sent\":true,\"submitted\":true}", false));
+        lines.push(text("Asked. I'll pick it up when it answers."));
+        lines.push(user("(Message from the agent in Wings tab tab-4, sent through Wings.)\nRebased and reran. 2 of 14 payment tests still fail: `refund_partial` and `refund_twice`. Both expect the old rounding. Want me to update them?"));
+        lines.push(text("Yes, update both."));
+        lines
+    };
+    let peers_waiting = {
+        let mut lines = vec![init.clone(), user("Ask both chats and wait")];
+        lines.extend(sent("pw1", "tab-4", "Rebase on main and rerun the payment tests.", "{\"sent\":true,\"submitted\":true}", false));
+        lines.extend(sent("pw2", "tab-5", "Review the retry work.", "{\"sent\":true,\"submitted\":true}", false));
+        lines.push(text("I've asked both chats. I'll pick this up when they answer."));
+        lines
+    };
     // Claude works in its browser while the tab is in a tab of its own: it loaded the orders page and is clicking on it now.
     let browsing_working = {
         let mut click = assistant(json!([{ "type": "tool_use", "id": "bw3", "name": "mcp__wings__browser__click", "input": { "ref": "e14", "description": "Refunded" } }]));
@@ -1891,6 +1927,12 @@ esac"##,
         // The tab was closed: the card is its one-line record and the Browser button is gone.
         ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
         ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
+        // Messages to other agents: the cards by how it went, the chat opened for one, the strip over the message box while they
+        // work, and a reply that came back.
+        ("peers-cards", opened(peers_cards), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-6/Release notes/docs/idle/10;wait:300"), "Messaged"),
+        ("peers-open", opened(peers_open), None, Some("agents:tab-5/Review retry work/shop-web/working/72;wait:300"), "Started a chat"),
+        ("peers-waiting", opened(peers_waiting), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-5/Review retry work/shop-web/blocked/20;wait:300"), "Waiting for 2 replies"),
+        ("peers-reply", opened(peers_reply), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/done/30;wait:300"), "Reply from"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // The popover over the docked Tasks pane: the pane's text must not show through the card.
         ("pane-tasks-usage", live_mid.clone(), None, Some("press:Tasks;press:Account and limits"), "Where it goes"),
@@ -3113,6 +3155,19 @@ esac"##,
                             .unwrap(),
                         Some(("menu", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_menu(label, 0, cx)).unwrap()),
                         Some(("select", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_select(label, cx)).unwrap()),
+                        // `agents:<tab>/<name>/<project>/<state>/<seconds in it>|...`: Wings lists the other tabs' agents anew.
+                        Some(("agents", list)) => {
+                            let now = chrono::Utc::now().timestamp_millis() as u64;
+                            let agents: Vec<serde_json::Value> = list
+                                .split('|')
+                                .filter(|agent| !agent.is_empty())
+                                .map(|agent| {
+                                    let p: Vec<&str> = agent.split('/').collect();
+                                    json!({ "tab": p[0], "name": p[1], "project": p[2], "projectId": format!("/work/{}", p[2]), "state": p[3], "asking": p[3] == "blocked", "mark": "claude", "since": now - p[4].parse::<u64>().unwrap() * 1000 })
+                                })
+                                .collect();
+                            handle.read_with(&cx, |view, _| view.tell_host(wings_native::page::runtime::Message::Agents, serde_json::Value::Array(agents).to_string())).unwrap();
+                        }
                         _ => panic!("{act}"),
                     }
                     // The page hears what was typed before the next key.

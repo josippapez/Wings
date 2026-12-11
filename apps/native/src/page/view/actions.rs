@@ -308,6 +308,14 @@ impl PageView {
         Some((handler?, payload))
     }
 
+    /// Tells the page the agents of other tabs (`agents`) or of terminals (`panes`) as Wings lists them, for the screenshots.
+    #[cfg(feature = "test-support")]
+    pub fn tell_host(&self, message: Message, json: String) {
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(message, 0, json);
+        }
+    }
+
     /// Tells the page what its web view `name` says of itself, as WebKit would, for the screenshots, which have no web
     /// engine. False when the page has no such web view.
     #[cfg(feature = "test-support")]

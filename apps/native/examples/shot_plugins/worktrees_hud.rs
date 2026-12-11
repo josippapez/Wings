@@ -201,7 +201,7 @@ pub(super) fn hud(out: PathBuf) {
         command: "claude".into(),
         project: project.into(),
         project_id: "/work/web".into(),
-        session: Some(SessionEntry { session_id: session.into(), kind: "claude".into(), name: Some(name.into()), state: "idle".into(), started_at, launcher: None }),
+        session: Some(SessionEntry { session_id: session.into(), kind: "claude".into(), name: Some(name.into()), state: "idle".into(), started_at, launcher: None, since: None }),
         focused,
     };
     let both = vec![pane("1", FIRST, "web", "checkout redesign", false), pane("2", SECOND, "api", "invoice export", true)];

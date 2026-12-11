@@ -1,0 +1,303 @@
+//! Messages to other agents, drawn as cards: Claude's `send_to_agent` and `chat__open_chat` calls name who got the
+//! message and keep saying how that agent is doing; a strip over the message box lists the agents Claude waits on; and an
+//! agent's reply, which Wings types into this chat with a first line naming the sender, is a card of its own.
+//!
+//! How an agent is doing comes from Wings: `host::on_agents` for chats, `host::on_panes` for terminals. A chat that
+//! follows none of them tells the app nothing it shows changed (`ui::unchanged`), so another chat's every step doesn't build
+//! this page. The time of a working agent is a text with `since`, its mark a `Spinner`: the app draws both in its layers.
+
+use std::cell::RefCell;
+
+use serde_json::Value;
+use wings_plugin::{
+    format::truncate,
+    ui::{Node, button, card, icon, icons, muted, row, spinner, stack, text},
+};
+
+use crate::{
+    chat::{self, Chat},
+    session::{Detail, Row, Tool},
+    view::lead,
+};
+
+pub use crate::peer_call::Call;
+
+/// The most of a message a card quotes.
+const QUOTED: usize = 280;
+
+/// How another agent is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Working,
+    Needs,
+    Done,
+    Idle,
+}
+
+/// An agent Wings lists: a chat's, or a terminal's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    /// `tab-4` or a pane's id: what `send_to_agent` takes.
+    pub id: String,
+    pub name: String,
+    pub project: String,
+    pub terminal: bool,
+    pub state: State,
+    pub since: Option<u64>,
+}
+
+thread_local! {
+    static PEERS: RefCell<Vec<Peer>> = const { RefCell::new(Vec::new()) };
+}
+
+fn state_of(said: &str) -> State {
+    match said {
+        "working" => State::Working,
+        "blocked" => State::Needs,
+        "done" => State::Done,
+        _ => State::Idle,
+    }
+}
+
+/// Listens for the agents of other tabs and of terminals.
+pub fn start() {
+    wings_plugin::host::on_agents(|list| {
+        let tabs = list.iter().filter_map(|agent| {
+            Some(Peer {
+                id: agent["tab"].as_str()?.to_owned(),
+                name: agent["name"].as_str().unwrap_or_default().to_owned(),
+                project: agent["project"].as_str().unwrap_or_default().to_owned(),
+                terminal: false,
+                state: state_of(agent["state"].as_str().unwrap_or_default()),
+                since: agent["since"].as_u64(),
+            })
+        });
+        heard(tabs.collect(), false);
+    });
+    wings_plugin::host::on_panes(|list| {
+        let panes = list.iter().filter_map(|pane| {
+            let session = &pane["session"];
+            session.is_object().then(|| Peer {
+                id: pane["paneId"].as_str().unwrap_or_default().to_owned(),
+                name: session["name"].as_str().or_else(|| pane["command"].as_str()).unwrap_or_default().to_owned(),
+                project: pane["project"].as_str().unwrap_or_default().to_owned(),
+                terminal: true,
+                state: state_of(session["state"].as_str().unwrap_or_default()),
+                since: session["since"].as_u64(),
+            })
+        });
+        heard(panes.collect(), true);
+    });
+}
+
+/// Keeps the chats' or the terminals' agents, and tells the app nothing changed when this chat follows none that did.
+fn heard(list: Vec<Peer>, terminals: bool) {
+    let followed = chat::with(|c| followed(c));
+    let same = PEERS.with(|peers| {
+        let mut peers = peers.borrow_mut();
+        let of = |peers: &[Peer]| peers.iter().filter(|peer| followed.contains(&peer.id)).cloned().collect::<Vec<_>>();
+        let before = of(&peers);
+        peers.retain(|peer| peer.terminal != terminals);
+        peers.extend(list);
+        of(&peers) == before
+    });
+    if same {
+        wings_plugin::ui::unchanged();
+    }
+}
+
+/// The agents this chat's calls name or opened.
+fn followed(c: &Chat) -> Vec<String> {
+    calls(c).filter_map(|(_, tool, call)| target_of(tool, call)).collect()
+}
+
+/// The peer calls of the conversation, with the place of each.
+fn calls(c: &Chat) -> impl Iterator<Item = (usize, &Tool, &Call)> {
+    c.session.rows_in(..).filter_map(|(at, row)| match row {
+        Row::Call(tool) => match &tool.detail {
+            Detail::Peer(call) => Some((at, tool, call)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Where a call's message went: its `pane_id`, or the tab an `open_chat` opened ("Its tabId is tab-4").
+fn target_of(tool: &Tool, call: &Call) -> Option<String> {
+    if !call.opens {
+        return (!call.target.is_empty()).then(|| call.target.clone());
+    }
+    let (output, false) = tool.output.as_ref()? else { return None };
+    let tab = output.split_once("tabId is ")?.1.split(|ch: char| !(ch.is_alphanumeric() || ch == '-')).next()?;
+    (!tab.is_empty()).then(|| tab.to_owned())
+}
+
+fn peer(id: &str) -> Option<Peer> {
+    PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.id == id).cloned())
+}
+
+/// Sets the agents, as a test hears them.
+#[cfg(test)]
+pub fn hear(list: Vec<Peer>) {
+    PEERS.with(|peers| *peers.borrow_mut() = list);
+}
+
+/// A message from another agent as Wings types it into this chat ("(Message from the agent in Wings tab tab-4, sent through
+/// Wings.)" and the message): who sent it, and what it said.
+pub fn reply_of(said: &str) -> Option<(&str, &str)> {
+    let rest = said.strip_prefix("(Message from the agent in Wings ")?;
+    let (head, body) = rest.split_once(", sent through Wings.)")?;
+    let id = head.strip_prefix("pane ").or_else(|| head.strip_prefix("tab "))?;
+    Some((id.trim(), body.trim_start_matches('\n').trim_end()))
+}
+
+/// Whether the agent `id` has answered since the row at `at`.
+fn replied_after(c: &Chat, at: usize, id: &str) -> bool {
+    c.session.rows_in(at + 1..).any(|(_, row)| matches!(row, Row::Message { said, .. } if reply_of(said).is_some_and(|(from, _)| from == id)))
+}
+
+fn name_chip(name: &str) -> Node {
+    row().prop("gap", "xs").prop("align", "center").child(text(name).prop("weight", "strong").prop("truncate", true).prop("title", name))
+}
+
+fn open_button(id: String, label: &str) -> Node {
+    let to = id.clone();
+    button(label, "outline", false, move || crate::terminals::focus(&to)).prop("size", "sm").prop("label", label).prop("title", "Show that agent").key(format!("peer-open-{id}"))
+}
+
+/// The line under a card: the agent's mark, how it is doing, and (while it works or waits) the time it has been.
+fn status(p: Option<&Peer>, words: &str) -> Node {
+    let (mark, said) = match p.map(|p| p.state) {
+        Some(State::Working) => (spinner(), "It's working on it"),
+        Some(State::Needs) => (Node::new("Dot").prop("tone", "info"), "It needs you"),
+        Some(State::Done) => (icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"), "It's done"),
+        _ => (icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"), "Delivered"),
+    };
+    let since = p.filter(|p| matches!(p.state, State::Working | State::Needs)).and_then(|p| p.since);
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(lead(mark))
+        .child(muted(format!("{words}{said}")).prop("size", "small"))
+        .maybe(since.map(|since| muted("").prop("since", since).prop("size", "small")))
+}
+
+/// What a call's result says: whether it was sent, and whether it went into the agent's prompt or waits in its message box.
+enum Sent {
+    Running,
+    Failed(String),
+    Delivered,
+    InMessageBox,
+}
+
+fn sent_of(tool: &Tool) -> Sent {
+    match &tool.output {
+        None => Sent::Running,
+        Some((error, true)) => Sent::Failed(error.trim().lines().next().unwrap_or_default().to_owned()),
+        Some((output, false)) => match serde_json::from_str::<Value>(output.trim()) {
+            Ok(reply) if reply["submitted"] == false => Sent::InMessageBox,
+            _ => Sent::Delivered,
+        },
+    }
+}
+
+/// The card for a `send_to_agent` or `open_chat` call at `at`.
+pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
+    let target = target_of(tool, call);
+    let who = target.as_deref().and_then(peer);
+    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
+    let place = who.as_ref().map(|p| if p.terminal { format!("{} · terminal", p.project) } else { p.project.clone() }).unwrap_or_else(|| call.project.clone());
+    let sent = sent_of(tool);
+    let verb = match (&sent, call.opens) {
+        (Sent::Failed(_), true) => "Couldn't start a chat",
+        (Sent::Failed(_), false) => "Tried to message",
+        (_, true) => "Started a chat",
+        (_, false) => "Messaged",
+    };
+    let mut head = row().prop("gap", "s").prop("align", "center").prop("wrap", true).child(muted(verb).prop("size", "small")).child(name_chip(&name));
+    if !place.is_empty() {
+        head = head.child(muted(place).prop("size", "small").prop("truncate", true));
+    }
+    head = head.child(stack().prop("grow", true));
+    let replied = target.as_deref().is_some_and(|id| replied_after(c, at, id));
+    if let (Some(id), Sent::Delivered | Sent::InMessageBox) = (&target, &sent) {
+        head = head.child(open_button(id.clone(), "Open"));
+    }
+    let under = match &sent {
+        Sent::Running => row().prop("gap", "s").child(lead(spinner())).child(muted("Sending").prop("size", "small")),
+        Sent::Failed(why) => row().prop("gap", "s").child(lead(text("✗").prop("tone", "danger"))).child(text(format!("{} · {why}", if call.opens { "Not started" } else { "Not sent" })).prop("size", "small").prop("tone", "danger").prop("truncate", true)),
+        Sent::InMessageBox => row().prop("gap", "s").child(lead(Node::new("Dot").prop("tone", "info"))).child(muted("Waiting in its message box · you send it from there").prop("size", "small")),
+        Sent::Delivered if replied => row().prop("gap", "s").child(lead(icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"))).child(muted("Replied · its answer is below").prop("size", "small")),
+        Sent::Delivered => status(who.as_ref(), if call.opens { "Started · " } else { "Sent · " }),
+    };
+    let quote = (!call.message.is_empty()).then(|| card().prop("variant", "well").child(text(truncate(&call.message, QUOTED)).prop("size", "small")));
+    card().prop("variant", "raised").key(format!("peer-{}", tool.id)).child(stack().prop("gap", "s").child(head).maybe(quote).child(under))
+}
+
+/// The card for a message another agent sent this chat.
+pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
+    let who = peer(from);
+    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| from.to_owned());
+    // What Claude asked that agent last before the answer: its message, so the card says what the answer is to.
+    let asked = c.session.rows_in(..at).rev().find_map(|(_, row)| match row {
+        Row::Call(tool) => match &tool.detail {
+            Detail::Peer(call) if target_of(tool, call).as_deref() == Some(from) && !call.message.is_empty() => Some(call.message.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(muted("Reply from").prop("size", "small"))
+        .child(name_chip(&name))
+        .child(stack().prop("grow", true))
+        .child(open_button(from.to_owned(), "Open"));
+    let to = asked.map(|said| muted(format!("To “{}”", truncate(&said, 120))).prop("size", "small").prop("truncate", true));
+    card().prop("variant", "raised").child(stack().prop("gap", "s").child(head).maybe(to).child(crate::view::message_text(at, body, c)))
+}
+
+/// The agents Claude waits on: calls that went in, whose agent works or needs you and hasn't answered.
+fn waiting(c: &Chat) -> Vec<(Peer, String)> {
+    let mut seen: Vec<(Peer, String)> = Vec::new();
+    for (at, tool, call) in calls(c) {
+        let Some(id) = target_of(tool, call) else { continue };
+        if !matches!(sent_of(tool), Sent::Delivered) || replied_after(c, at, &id) || seen.iter().any(|(p, _)| p.id == id) {
+            continue;
+        }
+        if let Some(p) = peer(&id).filter(|p| matches!(p.state, State::Working | State::Needs)) {
+            seen.push((p, id));
+        }
+    }
+    seen
+}
+
+/// The strip over the message box while agents Claude messaged work on an answer.
+pub fn strip(c: &Chat) -> Option<Node> {
+    let list = waiting(c);
+    if list.is_empty() {
+        return None;
+    }
+    let lead_mark = if list.iter().any(|(p, _)| p.state == State::Working) { spinner() } else { Node::new("Dot").prop("tone", "info") };
+    let said = match list.len() {
+        1 => "Waiting for a reply".to_owned(),
+        n => format!("Waiting for {n} replies"),
+    };
+    let head = row().prop("gap", "m").prop("align", "center").child(lead(lead_mark)).child(text(said).prop("weight", "strong").prop("size", "small")).child(muted("Claude goes on when they answer").prop("size", "small").prop("truncate", true));
+    let mut inside = stack().prop("gap", "s").child(head);
+    for (p, id) in list {
+        let state = if p.state == State::Needs { "Needs you" } else { "Working" };
+        let mark = if p.state == State::Working { spinner() } else { Node::new("Dot").prop("tone", "info") };
+        let line = row()
+            .prop("gap", "s")
+            .prop("align", "center")
+            .child(lead(mark))
+            .child(text(p.name.as_str()).prop("weight", "strong").prop("size", "small").prop("truncate", true))
+            .child(muted(p.project.as_str()).prop("size", "small").prop("truncate", true).prop("grow", true))
+            .child(muted(state).prop("size", "small"))
+            .maybe(p.since.map(|since| muted("").prop("since", since).prop("size", "small")))
+            .child(open_button(id.clone(), "Open"));
+        inside = inside.child(line.key(format!("waiting-{id}")));
+    }
+    Some(card().prop("variant", "plain").key("waiting").child(inside))
+}
