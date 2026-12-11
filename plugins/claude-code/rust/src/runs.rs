@@ -98,14 +98,38 @@ impl Run {
 thread_local! {
     static RUNS: RefCell<HashMap<String, Run>> = RefCell::new(HashMap::new());
     static MINTED: Cell<u64> = const { Cell::new(0) };
+    /// While this main takes over the programs the main before it left, the calls waiting for that: a chat that asked for
+    /// its run in that moment heard it wasn't running, started Claude Code again and was refused.
+    static ADOPTING: RefCell<Option<Vec<task::Sender<()>>>> = const { RefCell::new(None) };
 }
 
 pub fn start() {
+    ADOPTING.with(|adopting| *adopting.borrow_mut() = Some(Vec::new()));
     on_provider_call(|method, params| async move { call(&method, &params).await });
-    task::spawn(adopt_left());
+    task::spawn(async {
+        adopt_left().await;
+        adopted();
+    });
+}
+
+/// The programs left are taken over: the calls that waited go on.
+fn adopted() {
+    for waiting in ADOPTING.with(|adopting| adopting.borrow_mut().take()).unwrap_or_default() {
+        waiting.send(());
+    }
 }
 
 async fn call(method: &str, params: &Value) -> Result<Value, String> {
+    let wait = ADOPTING.with(|adopting| {
+        adopting.borrow_mut().as_mut().map(|waiting| {
+            let (sender, receiver) = task::oneshot();
+            waiting.push(sender);
+            receiver
+        })
+    });
+    if let Some(wait) = wait {
+        let _ = wait.await;
+    }
     match method {
         "describe" => Ok(describe()),
         "start" => start_run(params),
@@ -521,6 +545,27 @@ mod tests {
         print(id_of(&calls, "spawn"), &json!({ "type": "system", "subtype": "init", "session_id": "s1" }));
         let again = run("start", json!({ "folder": "/repo", "flags": [], "resume": "s1", "account": {} }));
         assert_eq!(again, Err("Claude Code is already running this session elsewhere in Wings.".into()));
+    }
+
+    /// A chat that asks for its run while this main still takes over what the main before it left waits for that, and
+    /// hears its run is running: answered at once, it heard it wasn't, and started a second Claude Code on its session.
+    #[test]
+    fn a_chat_asking_while_the_runs_left_are_taken_over_hears_its_run() {
+        record(Value::Null);
+        ADOPTING.with(|adopting| *adopting.borrow_mut() = Some(Vec::new()));
+        let answer = Rc::new(RefCell::new(None));
+        let heard = answer.clone();
+        task::spawn(async move { *heard.borrow_mut() = Some(call("ext", &json!({ "session": "claude-5-1", "name": "attach" })).await) });
+        testing::settle();
+        assert!(answer.borrow().is_none(), "it waits for the runs left: {:?}", answer.borrow());
+        let process = host::adopt("left-0", |_| {});
+        let mut run = Run::new(process.input(), "claude".into(), vec!["-p".into()], "/repo".into(), 0);
+        run.claude_session = Some("s1".into());
+        RUNS.with(|runs| runs.borrow_mut().insert("claude-5-1".into(), run));
+        adopted();
+        testing::settle();
+        let answered = answer.borrow().clone().expect("answered once they are taken over").unwrap();
+        assert_eq!((&answered["running"], &answered["claude_session"]), (&json!(true), &json!("s1")));
     }
 
     #[test]
