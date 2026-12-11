@@ -39,7 +39,7 @@ The home's part of a key is a 16-hex FNV-1a hash of its folder, since storage ke
 
 ## The live thread in the pane
 
-A thread's tab lives in its repo's project, so Wings links tabs across projects: a tab whose agent was opened by the front tab's agent (its `opener` is that tab's session) is listed to that tab's page with `linked`, `session` and `project` (`apps/native/src/workspace/opened_tabs.rs`). The coordinator draws it with an `OpenedTab` node, and the thread's page, told it is placed in a pane, leaves out its own header. Closing the pane leaves the thread's tab open and running.
+A thread's tab lives in its repo's project, so Wings links tabs across projects: a tab of the same plugin whose agent was opened by the front tab's agent (its `opener` is that tab's session) is listed to that tab's page with `linked`, `session` and `project` (`apps/native/src/workspace/opened_tabs.rs`). The coordinator draws it with an `OpenedTab` node, and the thread's page, told it is placed in a pane, leaves out its own header. Closing the pane leaves the thread's tab open and running.
 
 ## Not yet
 

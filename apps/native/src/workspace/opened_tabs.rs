@@ -29,12 +29,13 @@ impl Workspace {
 
     /// The tabs linked to `tab` in any project, shown or parked, with their project: those whose agent was opened by the agent of
     /// `tab` (its `opener` is `tab`'s session) and that no tab was opened for. A thread's chat lives in its repo's project, and
-    /// the coordinator in the home's, so tab ids (one counter for the whole window, never reused) are what tie them.
+    /// the coordinator in the home's, so tab ids (one counter for the whole window, never reused) are what tie them. Only tabs
+    /// of `tab`'s own plugin: a page names its agent's session and opener itself, so another plugin could claim either.
     pub(super) fn linked_tabs_of(&self, tab: &super::plugins::PluginTab) -> Vec<(&Path, &super::plugins::PluginTab)> {
         let Some(session) = tab.state.agent().and_then(|agent| agent.session_id) else { return Vec::new() };
         let mut linked: Vec<_> = self
             .all_plugin_tabs()
-            .filter(|(_, other)| other.id != tab.id && other.opener.is_none())
+            .filter(|(_, other)| other.id != tab.id && other.opener.is_none() && other.plugin == tab.plugin)
             .filter(|(_, other)| other.state.agent().and_then(|agent| agent.opener).is_some_and(|opener| opener == session))
             .collect();
         linked.sort_by_key(|(_, other)| other.id);

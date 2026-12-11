@@ -538,6 +538,26 @@ fn a_tab_linked_to_the_coordinator_from_a_parked_project_is_listed_drawn_in_its_
     window.read(|w, _| assert!(w.parked[&web].tabs.plugin_tabs.iter().any(|tab| tab.id == thread)));
 }
 
+/// Any plugin allowed to show an agent can name any session as its opener, so only a tab of the coordinator's own plugin is
+/// linked to it: another plugin's tab never reaches the chat's pane, nor the chat's threads another plugin's page.
+#[test]
+fn a_tab_of_another_plugin_naming_the_coordinator_as_its_opener_is_not_linked() {
+    let (data, app, mut window, _, _, thread) = window_with_thread();
+    let stranger = window.update(|w, _, cx| {
+        let id = w.new_plugin_tab("quiet", "chat", None, cx).unwrap();
+        let tab = w.all_plugin_tabs().find(|(_, tab)| tab.id == id).unwrap().1;
+        let agent = crate::page::plugin::TabAgent { state: "idle".into(), name: "Claude".into(), summary: None, asking: false, session_id: Some("s-stranger".into()), account: None, mark: None, opener: Some("s-coord".into()) };
+        tab.state.set_agent(Some(agent)).unwrap();
+        id
+    });
+    window.update(|w, _, cx| w.sync_page_tabs(cx));
+    let listed = || data.saved("chatty", "chatty-scope", "tabs").map(|heard| heard["list"].clone());
+    until(&app, &mut window, "the coordinator never heard of its thread", |_| listed().is_some_and(|list| list.as_array().is_some_and(|list| !list.is_empty())));
+    settle(&app, &mut window);
+    let tabs: Vec<String> = listed().unwrap().as_array().unwrap().iter().filter_map(|entry| entry["tab"].as_str().map(str::to_owned)).collect();
+    assert_eq!(tabs, [thread.to_string()], "only the chat's own thread is linked, not tab {stranger} of another plugin");
+}
+
 #[test]
 fn a_linked_threads_steps_never_draw_the_coordinators_page() {
     let (data, app, mut window, _, coordinator, thread) = window_with_thread();
