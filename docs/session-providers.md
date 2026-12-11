@@ -62,7 +62,7 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 |---|---|---|
 | `describe` | | `id`, `name`, `icon`, `version`, `capabilities` (below) |
 | `accounts` | | `[{id, label, email?, plan?}]` |
-| `sign_in` | `account?` | starts it in a terminal or the browser |
+| `sign_in` | `account?`, `folder?` | starts it in a terminal or the browser; `{done, notice?}` when the provider can tell whether it ended signed in |
 | `list_sessions` | `folder?`, `search?`, `cursor?`, `limit` | `{sessions: [{id, title, folder, updated, parent?}], cursor?}` |
 | `read_transcript` | `session`, `cursor?` | `{frames: [...], cursor?}`: the same frames as the stream, final values only |
 | `snapshot` | `session` | the session's items, status, tasks and open requests now, and the `seq` they stand at; `closed[]?`: the requests answered, cancelled or expired, oldest first, each `{request, outcome, option?}` as it was asked (a provider may keep only the newest few) |
@@ -98,7 +98,7 @@ Claude Code through `claude-code/claude`, below.
 
 ## Which agent a new chat runs
 
-The chat lists the agents Wings ships a plugin for (Claude Code, Antigravity) and offers the choice in the message box and on the
+The chat lists the agents Wings ships a plugin for (Claude Code, Antigravity, OpenCode, Cursor, Grok) and offers the choice in the message box and on the
 empty screen, until the first message. It needs nothing of a provider beyond the contract above, and asks for nothing before a
 session exists:
 
@@ -108,13 +108,15 @@ session exists:
 - **Models.** A chat starts its session as it opens, before any message, so `models` (without a session) answers by then: the chat
   calls it once `start` or `resume` answers and lists what it says in the model menu, the entry with `default` true as the one
   shown. A provider answers `[]` until it knows them.
-- **Signed in.** `agy` has no status command and a provider has no `accounts` answer yet, so an agent counts as signed in. Claude
-  Code's status is read from its account. A `start` that fails with a message holding "isn't signed in" makes the chat offer Sign in,
-  which runs `agy acp --login` for Antigravity and the chat's own `claude auth login` for Claude Code.
+- **Signed in.** An ACP agent has no status call and a provider has no `accounts` answer yet, so an agent counts as signed in.
+  Claude Code's status is read from its account. A `start` that fails with a message holding "isn't signed in" makes the chat
+  offer Sign in, which is the chat's own `claude auth login` for Claude Code and the provider's `sign_in` call (`{folder}`) for the
+  others. It answers `{done: true}` once the person is signed in (the chat then switches), or `{done: false, notice}` when the
+  sign-in goes on elsewhere (an interactive login the provider opened in a terminal, or the command to run), and the chat shows
+  the notice; picking the agent again tries it. A provider call is cut off after 60 s, so a sign-in that takes longer (agy's
+  browser one) answers the notice at 50 s and keeps running.
 - **Last agent.** The chat keeps the agent it sent a first message to in its own storage (`last-agent`), and a new chat starts
   with it while its plugin runs. A chat opened with a `provider` arg, a session to resume, a prompt or an account keeps what it names.
-
-OpenCode is not offered: there is no plugin for it to install.
 
 ## Claude Code's own (`x.claude.*` and `ext`)
 
@@ -193,9 +195,13 @@ Not framed yet (the chat reads them from the lines): `/goal`'s state, which Clau
 Its main writes to the program without a click (a built-in integration plugin's), so Wings lets only one of its own
 chats call `claude-code/claude` or follow its sessions; a chat from outside reaches providers from outside only.
 
-## Antigravity (`antigravity/agy`)
+## ACP agents (`antigravity/agy`, `opencode/opencode`, `cursor/cursor`, `grok/grok`)
 
-A built-in integration plugin, like Claude Code's: its main runs `agy acp`, Google's Antigravity CLI as an Agent Client
+The four are built-in integration plugins like Claude Code's, one thin crate each over the shared `plugins/acp` crate: a
+`Profile` (names, program and args, how it signs in, what the client advertises) and `acp::start`. What follows holds for all
+of them; the differences come after the tables.
+
+The main runs `agy acp`, Google's Antigravity CLI as an Agent Client
 Protocol server (JSON-RPC 2.0 over stdio, https://agentclientprotocol.com), one program per session, in Wings' terminal
 server (`spawn_for_session`), and turns what it says into the frames above. It offers the client no capabilities (no `fs`,
 no `terminal`), so agy reads, writes and runs with its own tools.
@@ -220,6 +226,23 @@ no `terminal`), so agy reads, writes and runs with its own tools.
 | `session_info_update` | `session.title` |
 | `current_mode_update`, `config_option_update` | `session.started` again with the mode and model |
 | the `session/prompt` answer | `turn.done`: `end_turn` completed, `cancelled` interrupted, `refusal` failed; `usage` as `spend` |
+
+Where the agents differ, the profile says it and the mapper handles the method by name:
+
+| | Antigravity | OpenCode | Cursor | Grok |
+|---|---|---|---|---|
+| program | `agy acp` | `opencode acp` | `cursor-agent acp` | `grok agent stdio --no-auto-update` |
+| authenticates | not at all | not at all | `authenticate` `cursor_login` | the `cached_token` method `initialize` lists, else its `defaultAuthMethodId`, with `_meta.headless` |
+| `sign_in` | `agy acp --login`, waited for | `opencode auth login` in a terminal | `cursor-agent login` in a terminal | `grok login` in a terminal |
+| client advertises | nothing | `elicitation.form` | `_meta.parameterizedModelPicker` | nothing |
+| extra requests | none | `elicitation/create`, a form request | `cursor/ask_question` a question, `cursor/create_plan` a plan, `cursor/update_todos` `tasks`, `cursor/task` a subagent item | none |
+
+All four take effort from the config option of category `thought_level` and modes from `modes.availableModes`, else the option of
+category `mode` (set with `session/set_config_option`); `list_sessions` is `session/list` and `fork` `session/fork` when
+`initialize` says the agent has them; usage comes from the prompt answer's `usage` or `_meta.usage` and the `usage_update`
+cost. OpenCode's `_meta` is read too: `opencode/child-session` (a subagent's session, under its parent), `opencode/retry` and
+`opencode/compaction` (a notice item). Only OpenCode's is recorded from a real run (`plugins/opencode/rust/fixtures/`); Cursor's and
+Grok's follow their documentation and are tested on hand-made lines.
 
 After a restart of Wings or of the plugin the next main takes the program over: Wings replays all it printed (the main
 never acknowledges lines), and the note it keeps (the session, folder, model, mode, the last `seq` sent and what the
