@@ -1773,12 +1773,14 @@ esac"##,
         lines.extend(call("tr6", "Bash", json!({ "command": "pnpm build" }), 14_200, "warning: unused import: `Cents`\n  --> src/cart/format.ts:3\nwarning: `cart` (lib) generated 2 warnings\n    Finished release profile", false));
         lines.extend(call("tr7", "Bash", json!({ "command": "python3 - <<'PY'\nimport json\nprint('42 orders, 3 off by one cent')\nPY" }), 400, "42 orders, 3 off by one cent\nworst: order 1187 (-0.01)\nend of output", false));
         lines.extend(call("tr8", "Bash", json!({ "command": "ls src/cart" }), 30, "discount.ts\ntotals.ts\nformat.ts\nindex.ts\nrules", false));
+        lines.extend(call("tr8w", "Bash", json!({ "command": "cat > notes/rounding.md <<'EOF'\nRound once, after the discount.\nEOF" }), 30, "", false));
         lines.extend(call("tr9", "Bash", json!({ "command": "git commit -m 'Round once, after the discount'" }), 300, "[fix/discount-cents a3f9c21] Round once, after the discount\n 2 files changed, 18 insertions(+), 6 deletions(-)", false));
         lines.extend(call("tr10", "Bash", json!({ "command": "git push origin fix/discount-cents" }), 1_100, "Exit code 1\nTo github.com:acme/shop.git\n ! [rejected]        fix/discount-cents -> fix/discount-cents (fetch first)\nerror: failed to push some refs", true));
         lines.extend(call("tr11", "WebFetch", json!({ "url": "https://docs.example-framework.dev/guide/rounding", "prompt": "How does it round halves?" }), 2_400, "Halves round to the nearest even cent by default. Pass a mode to change it.", false));
         lines.extend(call("tr12", "WebSearch", json!({ "query": "half to even rounding javascript" }), 1_600, web, false));
         lines.extend(call("tr13", "mcp__wings__browser__open", json!({ "url": "https://staging.acme.dev/cart" }), 1_400, "Browser tab t1: https://staging.acme.dev/cart \"Cart\"", false));
         lines.extend(call("tr14", "mcp__wings__browser__click", json!({ "ref": "e14", "description": "Place order" }), 400, "Clicked", false));
+        lines.extend(call("tr14s", "mcp__chrome-devtools__take_screenshot", json!({ "fullPage": false }), 600, "Took a screenshot of the current page's viewport.", false));
         lines.extend(call("tr15", "mcp__wings__tasks__update", json!({ "key": "WIN-412", "status": "in_review" }), 200, "Updated WIN-412: Cart total is off by a cent [in_review].", false));
         lines.extend(call("tr16", "Agent", json!({ "description": "Survey the cart module", "subagent_type": "Explore", "prompt": "Read the cart." }), 72_000, "Three places round a price. Two are fine; totals.ts rounds each line first.", false));
         lines.push(text("Found it: each line's price was rounded before the discount came off. It rounds once now, but two tests still fail, and the push needs a fetch first."));
@@ -1838,14 +1840,12 @@ esac"##,
         ("allowed", allowed, None, Some("press:Allow and retry"), "You allowed this command"),
         ("blocked", refused.clone(), None, None, "Create Public Surface"),
         // The Blocked button pressed: the pane with the call auto mode blocked, and Allow and retry.
-        lines.extend(call("tr8w", "Bash", json!({ "command": "cat > notes/rounding.md <<'EOF'\nRound once, after the discount.\nEOF" }), 30, "", false));
         ("pane-blocked", refused, None, Some("press:Blocked"), "by auto mode"),
         // The pointer on the first of two replies, which shows when it was done: where it is at 1000 points, and at 640.
         ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
         ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
         ("limit-card", limit_hit, None, None, "Continue when it resets"),
         // The 5-hour and weekly limits' pace, in the ring's popover: on track says only when it resets, close and running out say
-        lines.extend(call("tr14s", "mcp__chrome-devtools__take_screenshot", json!({ "fullPage": false }), 600, "Took a screenshot of the current page's viewport.", false));
         // so under the bar (made-up numbers, `used` of a window `elapsed` through).
         ("pace-on-track", pace_scene(30, 2.5, 20, 3.5), None, Some("press:Account and limits"), "Resets at"),
         ("pace-close", pace_scene(46, 2.5, 30, 3.5), None, Some("press:Account and limits"), "Close: at this rate"),
@@ -2007,8 +2007,6 @@ esac"##,
         // Two tabs, one beside the chat and one in its own tab: the Browser button is a menu of them, open.
         ("browser-two", browsing.clone(), None, Some("tabs:13/Cart · Acme/pane|14/Sign in/own;wait:300;menu:Browser;wait:300"), "Sign in · Own tab"),
         // The tab was closed: the card is its one-line record and the Browser button is gone.
-        ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
-        ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         // Messages to other agents: the cards by how it went, the chat opened for one, the strip over the message box while they
         // work, and a reply that came back.
         ("peers-cards", opened(peers_cards), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-6/Release notes/docs/idle/10;wait:300"), "Messaged"),
@@ -3245,8 +3243,6 @@ esac"##,
                                 view.set_tabs(tabs.into_iter().map(|(id, _)| id).collect(), json, cx);
                             })
                             .unwrap(),
-                        Some(("menu", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_menu(label, 0, cx)).unwrap()),
-                        Some(("select", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_select(label, cx)).unwrap()),
                         // `agents:<tab>/<name>/<project>/<state>/<seconds in it>|...`: Wings lists the other tabs' agents anew.
                         Some(("agents", list)) => {
                             let now = chrono::Utc::now().timestamp_millis() as u64;
@@ -3260,6 +3256,8 @@ esac"##,
                                 .collect();
                             handle.read_with(&cx, |view, _| view.tell_host(wings_native::page::runtime::Message::Agents, serde_json::Value::Array(agents).to_string())).unwrap();
                         }
+                        Some(("menu", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_menu(label, 0, cx)).unwrap()),
+                        Some(("select", label)) => assert!(handle.update(&mut cx, |view, _, cx| view.open_select(label, cx)).unwrap()),
                         _ => panic!("{act}"),
                     }
                     // The page hears what was typed before the next key.
