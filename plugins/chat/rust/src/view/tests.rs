@@ -1185,6 +1185,19 @@ fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_r
     }
 }
 
+/// A thread's chat drawn in its coordinator's pane drops its own header: the pane's head names the thread, so a page has one.
+#[test]
+fn a_chat_drawn_in_anothers_pane_has_no_header_of_its_own() {
+    use wings_plugin::ui::tree_json;
+    let drawn = |in_pane: bool| {
+        chat::with(|c| c.in_pane = in_pane);
+        view().into_iter().map(|node| tree_json(node).to_string()).collect::<String>()
+    };
+    assert!(drawn(false).contains("\"text\":\"New chat\""), "the header's menu is there in a page of its own");
+    assert!(!drawn(true).contains("\"text\":\"New chat\""), "and gone in a pane");
+    chat::with(|c| c.in_pane = false);
+}
+
 /// The shortcuts that sat on header buttons keep working with the buttons gone: Wings clicks the first control of the page
 /// whose `shortcut` matches, a row of a menu included, so each key must be on one control whose click does what the button did.
 #[test]

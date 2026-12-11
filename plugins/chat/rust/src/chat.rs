@@ -115,6 +115,14 @@ pub struct Chat {
     pub task: Option<String>,
     /// The folders you added with /add-dir, which Claude Code is let into each time it starts here, and the tab keeps.
     pub dirs: Vec<String>,
+    /// The project's home this chat coordinates (its folder, the id Wings lists it by), whose repos Claude Code is let into
+    /// each time it starts here (`coordinator.rs`). They stay apart from `dirs`, which are the folders you added.
+    pub home: Option<String>,
+    pub home_dirs: Vec<String>,
+    /// The home's repos when they changed, waiting for the turn that runs to end.
+    pub home_next: Option<Vec<String>>,
+    /// The thread this chat is, as (its id, its home): started by a coordinator in one repo's worktree (`thread_mail.rs`).
+    pub thread: Option<(String, String)>,
     /// The agent Claude Code runs as (`--agent`), which the tab keeps and a restart is needed to change.
     pub agent_type: Option<String>,
     /// The message the Fork from here dialog is about, by its uuid.
@@ -169,6 +177,11 @@ pub struct Chat {
     pub live_shut: bool,
     /// The tabs other plugins opened for this chat, as Wings lists them (`browsing::heard`).
     pub opened: Vec<crate::browsing::Opened>,
+    /// The tabs of other projects linked to this chat: its threads' chats, by their Claude session (`browsing::heard`). The Threads
+    /// pane draws one of them, never the dock.
+    pub linked: Vec<crate::browsing::Linked>,
+    /// This page is drawn in another chat's pane (`host::on_placed` "pane"), whose head already names it.
+    pub in_pane: bool,
     /// The things the Live stack holds, in the order they first appeared in this chat's live output.
     pub live_order: Vec<crate::pane::Pane>,
     /// Whether the account and limits popover under the header's ring is open (`ring.rs`).
@@ -209,7 +222,7 @@ pub struct Chat {
     /// message changes.
     told: (Option<String>, Option<Option<String>>, Option<&'static str>),
     /// The session of the agent that opened this chat (`open_chat`), which Wings lists it under.
-    opener: Option<String>,
+    pub(crate) opener: Option<String>,
     /// What the tab was last named, none for its view's title.
     titled: Option<String>,
     /// The chat was in front since its turn last ended, so how the turn ended no longer needs you (`report_agent`).
@@ -304,6 +317,10 @@ thread_local! {
         doing: (String::new(), 0),
         task: None,
         dirs: Vec::new(),
+        home: None,
+        home_dirs: Vec::new(),
+        home_next: None,
+        thread: None,
         agent_type: None,
         fork_from: None,
         fork_ask: false,
@@ -327,6 +344,8 @@ thread_local! {
         live_came: false,
         live_shut: false,
         opened: Vec::new(),
+        linked: Vec::new(),
+        in_pane: false,
         live_order: Vec::new(),
         usage_open: false,
         chat_width: "reading".to_owned(),
@@ -509,8 +528,11 @@ pub fn start() {
     // The project's terminal tabs lent to this chat, Claude's own among them.
     host::on_terminals(|listed| with(|c| crate::dock::heard(c, listed.iter().filter_map(crate::dock::Lent::of).collect())));
     host::on_tabs(crate::browsing::heard);
+    host::on_placed(|placed, _| with(|c| c.in_pane = placed == "pane"));
     host::on_project_tabs(crate::project_tabs::heard);
     host::on_agent_message(take_agent_message);
+    // A click on a thread under the project in the sidebar shows this tab, and the pane opens on that thread.
+    crate::threads_pane::listen();
     follow_focus();
     messages::on(crate::review::EVENT, review_comment);
     messages::on(crate::review::VIEWER_EVENT, viewer_comment);
@@ -579,7 +601,16 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
     let prompt = first_prompt(&saved, &args, &how);
     // The agent: the one the tab saved or was opened with, and for a chat nothing names one for, the one the last chat started with.
     let named = saved["agentProvider"].as_str().or(args["provider"].as_str());
+    // A thread's args name its home too, but it is a chat in one repo's worktree, not the home's coordinator.
+    let thread = saved["thread"].as_str().or(args["thread"].as_str()).zip(saved["threadHome"].as_str().or(args["home"].as_str())).map(|(id, home)| (id.to_owned(), home.to_owned()));
+    let home = saved["home"].as_str().or(args["home"].as_str().filter(|_| thread.is_none())).map(str::to_owned);
+    let home_dirs = match &home {
+        Some(id) => host::projects().await.ok().and_then(|projects| crate::coordinator::repos(projects.as_array().map_or(&[], Vec::as_slice), id)).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    // A project's coordinator is Claude Code, whatever agent was saved or last used.
     let provider = match named {
+        _ if home.is_some() => None,
         Some(named) => Some(named.to_owned()).filter(|provider| provider != crate::link::PROVIDER),
         None if saved.as_object().is_none_or(|saved| saved.is_empty()) && resume.is_none() && !how.fork && args["prompt"].is_null() && args["account"].is_null() => crate::agents::default_provider_listed().await,
         None => None,
@@ -599,12 +630,19 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
         c.cwd = cwd;
         c.program = program;
         c.dirs = dirs;
+        c.home = home;
+        c.thread = thread;
+        c.home_dirs = home_dirs;
         c.agent_type = saved["agent"].as_str().or(args["agent"].as_str()).map(str::to_owned);
         c.picked = picked;
         c.bring = args["bring"] == true;
         c.forked_from = args["forkedFrom"].as_str().filter(|_| how.fork).map(str::to_owned);
         c.provider = provider;
     });
+    if with(|c| c.home.is_some()) {
+        crate::coordinator::watch();
+        crate::threads_pane::refresh();
+    }
     // After an update or restart of the plugin or of Wings, the Claude Code this tab ran is still going: the chat takes
     // it over, and never starts a second one on its session. A fork is a new session, while the chat it came from still
     // runs the one it copies.
@@ -676,8 +714,10 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
 
 /// Starts Claude Code `run` in the tab, going on with `resume` as `how` says, with the folder's trust as `grant` has it.
 pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, grant: crate::trust::Grant) {
-    let (cwd, program, start_mode, dirs, prompt, agent, brought) =
-        with(|c| (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), c.dirs.clone(), c.first_prompt.take(), c.agent_type.clone(), c.bring));
+    let (cwd, program, start_mode, dirs, prompt, agent, brought) = with(|c| {
+        let dirs: Vec<String> = c.home_dirs.iter().chain(c.dirs.iter().filter(|dir| !c.home_dirs.contains(dir))).cloned().collect();
+        (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), dirs, c.first_prompt.take(), c.agent_type.clone(), c.bring)
+    });
     // Each value joined to its flag: Wings passes a program nothing else.
     let mut flags: Vec<String> = fork::flags(resume.as_deref(), &how, &dirs, brought).into_iter().collect();
     // A session that starts again keeps the agent it was started as.
@@ -1042,6 +1082,9 @@ pub(crate) fn save_tab() {
     let (id, dirs, picked, prompted) = with(|c| (c.session.id.clone(), c.dirs.clone(), picked_json(&c.picked), c.prompted));
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
+    state["home"] = with(|c| c.home.clone()).into();
+    state["thread"] = with(|c| c.thread.as_ref().map(|(id, _)| id.clone())).into();
+    state["threadHome"] = with(|c| c.thread.as_ref().map(|(_, home)| home.clone())).into();
     // The agent that opened it, so a chat that comes back after a restart is still listed under it.
     state["openedBy"] = with(|c| c.opener.clone()).into();
     // Which agent runs it: a chat that was switched before its first message opens as the one it was switched to.
@@ -1347,6 +1390,9 @@ pub(crate) fn hear(run: u32, line: &Value) {
     // A subagent's hand-back is a line of the transcript that Claude Code may not print: the end of a turn reads the
     // newest entries for any it left, which show once.
     if ended {
+        crate::coordinator::apply();
+        crate::thread_mail::report();
+        crate::thread_mail::drain();
         read_handbacks(run);
         read_title(run);
     }
@@ -1468,6 +1514,8 @@ pub(crate) fn report_agent() {
         let opener = with(|c| c.opener.clone());
         let report = host::AgentReport { state: &state, name: &name, summary: summary.as_deref(), asking, session: session.as_deref(), account, mark, opener: opener.as_deref() };
         drop(host::set_agent_report(Some(report)));
+        crate::thread_mail::sync();
+        crate::thread_mail::ring_ask();
     }
     if let Some(title) = retitled {
         drop(host::set_tab_title(title.as_deref()));

@@ -81,7 +81,11 @@ fn refresh() {
         for project in projects.as_array().into_iter().flatten() {
             let off = project["hiddenSections"].as_array().is_some_and(|keys| keys.iter().any(|key| key == "chat:chats"));
             let (Some(id), Some(path)) = (project["id"].as_str(), project["path"].as_str()) else { continue };
-            if off {
+            // A home lists its threads instead of chats: its only chat is the coordinator, which the Threads rows show beside.
+            if off || project["home"].is_object() {
+                if project["home"].is_object() {
+                    read.push((id.to_owned(), path.to_owned(), Vec::new()));
+                }
                 continue;
             }
             let sessions = host::past_sessions_in(id, "", SHOWN).await.ok().and_then(|list| list.as_array().cloned()).unwrap_or_default();
@@ -89,6 +93,7 @@ fn refresh() {
         }
         CHATS.with(|chats| *chats.borrow_mut() = read);
         show();
+        crate::threads::publish_now().await;
     });
 }
 
@@ -122,6 +127,19 @@ fn review_data(event: &Value) -> Option<&Value> {
 pub fn start() {
     crate::plan_limit::listen();
     crate::open_chat::register();
+    crate::coordinator::register();
+    crate::threads::register();
+    // A thread's page or the coordinator's changed the registry: the sidebar's Threads are made again.
+    messages::on(crate::threads::CHANGED, |_| crate::threads::publish());
+    // A report that no coordinator page was there to take waits in storage: the person is told once.
+    messages::on(crate::threads::UNHEARD, |report| {
+        let (title, home) = (report["title"].as_str().unwrap_or_default().to_owned(), report["home"].as_str().unwrap_or_default().to_owned());
+        task::spawn(async move {
+            let projects = host::projects().await.unwrap_or_default();
+            let project = projects.as_array().and_then(|list| list.iter().find(|project| project["id"] == home.as_str())).and_then(|project| project["name"].as_str()).unwrap_or("the project").to_owned();
+            drop(host::notify(&format!("{title} reported back"), &format!("in {project}")));
+        });
+    });
     crate::usage_tool::register();
     // A chat page can't hear another plugin's events, so the main passes the comments on; each page keeps its chat's.
     host::on("pluginEvent", |_, event| {

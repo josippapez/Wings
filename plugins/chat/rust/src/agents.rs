@@ -288,7 +288,7 @@ fn caption(standing: Standing, last: bool) -> &'static str {
 /// The first button of the message box's bottom row, before the model: the agent the chat runs, with a menu of every agent
 /// there is. Only until the first message, as the agent is fixed then: its mark, the tab's and the placeholder say which.
 pub fn picker(c: &Chat) -> Option<Node> {
-    if !fresh(c) || !link::installed(current(c)) {
+    if c.home.is_some() || !fresh(c) || !link::installed(current(c)) {
         return None;
     }
     let provider = current(c);

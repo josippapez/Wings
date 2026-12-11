@@ -180,7 +180,8 @@ pub(crate) fn chat_page(c: &Chat) -> Node {
     // sessions, which open over it all as Wings' own sheet, come after.
     let body = Node::new("Slot")
         .prop("name", "body")
-        .child(header(c))
+        // Drawn in another chat's pane, whose head already names this page: one header.
+        .maybe((!c.in_pane).then(|| header(c)))
         .maybe(crate::search::bar(c))
         .children(main)
         .maybe(crate::plugins_view::dialog(c))
@@ -998,6 +999,7 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
     let said_now = |said: &str| reworded.clone().unwrap_or_else(|| said.to_owned());
     let node = match shown {
         Row::Message { pictures: [], .. } if drawn.is_some() => bubble(card().prop("variant", "raised").maybe(drawn), rewind()),
+        Row::Message { said, pictures: [] } if crate::thread_mail::reports_of(said).is_some() => crate::thread_mail::report_card(at, &crate::thread_mail::reports_of(said).unwrap_or_default(), c),
         Row::Message { said, pictures: [] } if crate::peers::reply_of(said).is_some() => {
             let (from, body) = crate::peers::reply_of(said).unwrap_or_default();
             crate::peers::reply_card(at, from, body, c)
@@ -1917,6 +1919,7 @@ fn composer(c: &Chat) -> Node {
             .maybe(queued(c))
             .maybe(crate::helpers_strip::strip(c))
             .maybe(crate::peers::strip(c))
+            .maybe(crate::thread_mail::asks_strip(c))
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)

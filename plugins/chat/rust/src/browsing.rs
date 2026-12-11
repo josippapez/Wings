@@ -42,8 +42,20 @@ pub struct Opened {
     pub asked: u32,
 }
 
+/// A tab of another project whose agent this chat's agent opened: a thread's chat, which the Threads pane draws.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Linked {
+    pub id: u32,
+    /// Its Claude Code session, which the thread's registry entry names too.
+    pub session: String,
+}
+
 impl Opened {
     fn of(listed: &Value) -> Option<Self> {
+        // A linked tab lives in another project and isn't this chat's to dock.
+        if listed["linked"] == true {
+            return None;
+        }
         let text = |key: &str| listed[key].as_str().unwrap_or_default().to_owned();
         Some(Opened {
             id: listed["tab"].as_str()?.parse().ok()?,
@@ -74,6 +86,11 @@ pub fn heard(listed: &[Value]) {
         let was_own: Vec<u32> = c.opened.iter().filter(|tab| tab.own).map(|tab| tab.id).collect();
         let was_asked: Vec<(u32, u32)> = c.opened.iter().map(|tab| (tab.id, tab.asked)).collect();
         c.opened = listed.iter().filter_map(Opened::of).collect();
+        c.linked = listed
+            .iter()
+            .filter(|tab| tab["linked"] == true)
+            .filter_map(|tab| Some(Linked { id: tab["tab"].as_str()?.parse().ok()?, session: tab["session"].as_str()?.to_owned() }))
+            .collect();
         // One a plain `openView` asked for again (an issue clicked in the sidebar) comes to the front of the dock.
         let asked = c.opened.iter().rev().find(|tab| !tab.own && tab.asked > was_asked.iter().find(|(id, _)| *id == tab.id).map_or(0, |(_, asked)| *asked)).map(|tab| tab.id);
         if let Some(id) = asked {

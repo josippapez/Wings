@@ -39,6 +39,11 @@ pub enum Pane {
     Terminal(u32),
     /// What /code-review reported, the call `Chat::findings_call` names, listed by file (`findings_view.rs`).
     Review,
+    /// The threads of a project's coordinator, grouped by what they need, one opened with its report and a field to steer it
+    /// (`threads_pane.rs`).
+    Threads,
+    /// What every thread of the coordinator's project starts from: its instructions, repos, memory and files (`context_pane.rs`).
+    Context,
 }
 
 /// How wide the pane is by default, and widened (a stage for a big diff).
@@ -80,6 +85,7 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
         Pane::Tab(id) => c.opened.iter().any(|tab| tab.id == id),
         Pane::Terminal(tab) => c.lent.iter().any(|lent| lent.tab == tab),
         Pane::Review => crate::findings_view::reviewed(c).is_some(),
+        Pane::Threads | Pane::Context => c.home.is_some(),
     }
 }
 
@@ -91,7 +97,7 @@ pub fn helpers(c: &Chat) -> Vec<&Tool> {
 /// How wide the pane is.
 pub fn width_of(c: &Chat) -> u32 {
     match open(c) {
-        Some(Pane::Tab(_) | Pane::Terminal(_)) => c.tab_width.unwrap_or(FULL),
+        Some(pane) if is_wide(c, pane) => c.tab_width.unwrap_or(FULL),
         _ => c.pane_width.unwrap_or(NARROW),
     }
     .clamp(MIN, widest(c))
@@ -105,7 +111,7 @@ fn widest(c: &Chat) -> u32 {
 /// Where the pane's width is kept: a browser tab and Changes keep their own.
 fn width_slot(c: &mut Chat) -> &mut Option<u32> {
     match open(c) {
-        Some(Pane::Tab(_) | Pane::Terminal(_)) => &mut c.tab_width,
+        Some(pane) if is_wide(c, pane) => &mut c.tab_width,
         _ => &mut c.pane_width,
     }
 }
@@ -113,7 +119,12 @@ fn width_slot(c: &mut Chat) -> &mut Option<u32> {
 /// Whether the open pane gives way to leave the conversation its least instead of taking the page's place: a browser tab,
 /// a lent terminal and Changes, which start wider than most pages have room for.
 pub fn gives_way(c: &Chat) -> bool {
-    matches!(open(c), Some(Pane::Tab(_) | Pane::Terminal(_)))
+    open(c).is_some_and(|pane| is_wide(c, pane))
+}
+
+/// Whether `pane` is one of the wide ones: a browser tab, a lent terminal, and a thread's live chat in the Threads pane.
+fn is_wide(c: &Chat, pane: Pane) -> bool {
+    matches!(pane, Pane::Tab(_) | Pane::Terminal(_)) || (pane == Pane::Threads && crate::threads_pane::live_tab(c).is_some())
 }
 
 /// Whether the pane is the widened one.
@@ -134,6 +145,14 @@ pub fn toggle(pane: Pane) {
         c.pane = if shut { None } else { Some(pane) };
         c.usage_open = false;
     });
+    opened(pane);
+}
+
+/// What a pane reads when it opens: the Context pane's files.
+fn opened(pane: Pane) {
+    if pane == Pane::Context && chat::with(|c| c.pane == Some(pane)) {
+        crate::context_pane::load();
+    }
 }
 
 /// A hand opened or shut a pane: Live no longer goes by itself, and one shut while things run stays shut until they stop.
@@ -151,6 +170,7 @@ pub fn show(pane: Pane) {
         c.pane = Some(pane);
         c.usage_open = false;
     });
+    opened(pane);
 }
 
 /// The "‹ Live" button: back to the stack from a full view, or, with nothing live, the pane hides, keeping a terminal or tab
@@ -307,6 +327,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         let title = format!("Auto mode blocked {}: allow and retry, or dismiss", plural(blocked, "call"));
         buttons.push(pane_button(c, Pane::Blocked, "pane-blocked", "Blocked", &title, face));
     }
+    buttons.extend(crate::threads_pane::chip(c, tight));
     buttons.extend(crate::dock::header_button(c, tight));
     // Claude's browser: a dot works while Claude does. One tab is a button, which goes to it once it is in a tab of its own
     // (an external-link mark says so); more are a menu listing each with where it is.
@@ -350,7 +371,7 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     (!buttons.is_empty()).then(|| row().prop("gap", "xs").prop("align", "center").children(buttons).key("pane-strip"))
 }
 
-fn pane_button(c: &Chat, pane: Pane, key: &str, label: &str, title: &str, face: Vec<Node>) -> Node {
+pub(crate) fn pane_button(c: &Chat, pane: Pane, key: &str, label: &str, title: &str, face: Vec<Node>) -> Node {
     let lit = c.pane == Some(pane);
     let title = format!("{} the {} pane. {title}", if lit { "Close" } else { "Open" }, label.to_lowercase());
     button("", if lit { "secondary" } else { "ghost" }, false, move || toggle(pane))
@@ -372,9 +393,15 @@ pub fn panel(c: &Chat) -> Option<Node> {
         Pane::Tab(id) => tab_body(c, id),
         Pane::Terminal(tab) => crate::dock::body(c, tab),
         Pane::Review => crate::findings_view::pane_body(c),
+        Pane::Threads => {
+            let (subtitle, body) = crate::threads_pane::body(c);
+            ("Threads".to_owned(), subtitle, body, None)
+        }
+        Pane::Context => ("Context".to_owned(), String::new(), crate::context_pane::body(c), None),
     };
+    let coordinator_pane = matches!(pane, Pane::Threads | Pane::Context);
     // Claude's browser and a lent terminal take all the room under the head, which the stacks round it pass on.
-    let fills = matches!(pane, Pane::Tab(_) | Pane::Terminal(_));
+    let fills = matches!(pane, Pane::Tab(_) | Pane::Terminal(_)) || (pane == Pane::Threads && crate::threads_pane::live_tab(c).is_some());
     let widen_button = (!replaces_chat(c)).then(|| {
         let wide = widened(c);
         icon_button(if wide { "Make the pane narrower" } else { "Make the pane wider" }, if wide { &icons::MINIMIZE_2 } else { &MAXIMIZE }, widen)
@@ -385,7 +412,9 @@ pub fn panel(c: &Chat) -> Option<Node> {
     // which takes comments to send Claude, is a button on the Changes pane's path row.
     // The stack's title has a dot that works while Claude does; every other pane goes back to the stack from its head, where the
     // page has room for the pane beside the chat.
-    let lead = if pane == Pane::Live {
+    let lead = if coordinator_pane {
+        None
+    } else if pane == Pane::Live {
         let dot = if c.session.working { Node::new("Dot").prop("state", "working") } else { Node::new("Dot").prop("tone", "info") };
         Some(dot)
     } else {
@@ -396,7 +425,9 @@ pub fn panel(c: &Chat) -> Option<Node> {
     };
     // Claude's browser has a button too many to leave the subtitle a place in the row: it sits under the title. Where the
     // dock holds more than one thing, a tab for each takes the title's place.
-    let heading = if let Some(tabs) = crate::dock::tabs(c) {
+    let heading = if coordinator_pane {
+        vec![crate::threads_pane::switch(c), stack().prop("grow", true)]
+    } else if let Some(tabs) = crate::dock::tabs(c) {
         vec![tabs]
     } else if fills {
         vec![stack().prop("gap", "none").prop("grow", true).child(text(title.clone()).prop("weight", "strong").prop("truncate", true).prop("title", title)).child(muted(subtitle).prop("size", "small").prop("truncate", true))]

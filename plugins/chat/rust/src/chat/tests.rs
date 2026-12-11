@@ -1137,3 +1137,70 @@ fn a_repo_with_nothing_uncommitted_leaves_no_changes() {
     wings_plugin::task::block_on(async {});
     assert!(with(|c| super::changes(c).is_none()), "committed, so nothing to show");
 }
+
+const HOME: &str = "/home/u/Wings Projects/Shop";
+
+fn shop(repos: &[&str]) -> Value {
+    json!([{ "id": HOME, "name": "Shop", "path": HOME, "home": { "repos": repos } }])
+}
+
+/// Wings listing the home `Shop` with `repos`, and a tab that saved `saved`.
+fn wings_with_home(repos: &[&str], saved: Value) -> Rc<RefCell<Vec<(String, Value)>>> {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    let projects = shop(repos);
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
+        Ok(match method {
+            "tabState" => saved.clone(),
+            "projects" => projects.clone(),
+            _ => Value::Null,
+        })
+    });
+    calls
+}
+
+fn flags(calls: &Rc<RefCell<Vec<(String, Value)>>>, start: usize) -> Vec<Value> {
+    spawns(calls)[start]["flags"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_project_coordinator_runs_claude_code_in_its_home_with_one_add_dir_per_repo_and_keeps_its_home() {
+    let repos = ["/work/shop-web", "/work/shop-api"];
+    let saved = json!({ "agentProvider": "antigravity" });
+    let calls = wings_with_home(&repos, saved.clone());
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": HOME, "home": HOME }), saved));
+    assert_eq!(with(|c| (c.cwd.clone(), c.provider.clone(), c.dirs.is_empty())), (HOME.to_owned(), None, true));
+    assert_eq!(flags(&calls, 0), [json!("--add-dir=/work/shop-web"), json!("--add-dir=/work/shop-api")]);
+    assert_eq!(asked(&calls, "setTabState").last().unwrap()["state"]["home"], HOME);
+    // A chat that isn't one has none of them.
+    let calls = wings_with_home(&repos, json!({}));
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": "/work/shop-web" }), json!({})));
+    assert!(flags(&calls, 0).is_empty());
+}
+
+#[test]
+fn a_coordinator_starts_again_with_the_new_repos_once_no_turn_runs_and_keeps_going_when_its_home_goes() {
+    let calls = wings_with_home(&["/work/shop-web"], json!({}));
+    wings_plugin::task::block_on(super::open_with(json!({ "cwd": HOME, "home": HOME }), json!({})));
+    with(|c| {
+        c.state = State::Running;
+        c.session.id = Some("s1".into());
+        c.session.working = true;
+    });
+    let change = |repos: &[&str]| host::testing::deliver("projects", 0, &shop(repos));
+    change(&["/work/shop-web", "/work/shop-api"]);
+    assert_eq!(spawns(&calls).len(), 1, "not mid-turn");
+    with(|c| c.session.working = false);
+    crate::coordinator::apply();
+    wings_plugin::task::block_on(async {});
+    assert_eq!(flags(&calls, 1), [json!("--resume=s1"), json!("--add-dir=/work/shop-web"), json!("--add-dir=/work/shop-api")]);
+    // The same repos again, and a home that is gone, start nothing.
+    with(|c| c.state = State::Running);
+    change(&["/work/shop-web", "/work/shop-api"]);
+    host::testing::deliver("projects", 0, &json!([]));
+    assert_eq!(spawns(&calls).len(), 2);
+}

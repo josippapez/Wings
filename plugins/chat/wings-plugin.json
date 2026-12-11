@@ -1,8 +1,8 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "0.100.3",
-  "minWingsVersion": "0.2.212",
+  "version": "0.101.0",
+  "minWingsVersion": "0.2.216",
   "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
   "main": "dist/native/main.wasm",
@@ -33,6 +33,7 @@
       "claude auth login []",
       "claude workspace-trust [--json]",
       "test [-d -e]",
+    "ls [-1 -p]",
       "cat []",
       "gh pr view [--json]",
       "gh pr merge [--squash --merge --rebase --auto --disable-auto]",
@@ -69,8 +70,8 @@
     ]
   },
   "contributes": {
-    "hooks": ["UserPromptSubmit", "PreToolUse"],
-    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call chat__open_chat (project, agent, account by name or email, resume a session id or \"current\", or prompt), or run `wings chat open_chat account=<name>`.",
+    "hooks": ["SessionStart", "UserPromptSubmit", "PreToolUse"],
+    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call chat__open_chat (project, agent, account by name or email, resume a session id or \"current\", or prompt), or run `wings chat open_chat account=<name>`. In a project's coordinator chat, hand each piece of work in a repo to a thread with chat__start_thread.",
     "mcpTools": [
       {
         "name": "open_chat",
@@ -87,6 +88,39 @@
           },
           "additionalProperties": false
         }
+      },
+      {
+        "name": "start_thread",
+        "description": "For a project's coordinator chat only: starts a thread, a chat in one repo of the project, in a new worktree of its own, that begins with your task. The thread reports back to you by itself at the end of each turn. Use it for each separate piece of work in a repo.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "repo": { "type": "string", "description": "One of the project's repos, by name or folder." },
+            "title": { "type": "string", "maxLength": 120, "description": "A short name for the piece of work. It names the thread and its branch." },
+            "task": { "type": "string", "maxLength": 8000, "description": "The thread's first message: what to do, and what to report back." },
+            "base": { "type": "string", "description": "The branch or commit the worktree starts from. Leave out for the repo's own." }
+          },
+          "required": ["repo", "title", "task"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "message_thread",
+        "description": "For a project's coordinator chat only: sends a message to a thread you started, which it reads at its next step, or when it opens again if it is not running.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": { "type": "string", "description": "The thread's id, from start_thread or list_threads." },
+            "message": { "type": "string", "maxLength": 8000, "description": "What the thread should know or do." }
+          },
+          "required": ["thread", "message"],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "list_threads",
+        "description": "For a project's coordinator chat only: the project's threads with their repo, branch, worktree and state.",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
       },
       {
         "name": "usage",
@@ -121,6 +155,10 @@
         "id": "chats",
         "title": "Chats",
         "new": { "view": "chat", "label": "New chat" }
+      },
+      {
+        "id": "threads",
+        "title": "Threads"
       }
     ],
     "sidebars": [

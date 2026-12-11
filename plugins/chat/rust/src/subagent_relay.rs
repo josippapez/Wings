@@ -50,6 +50,22 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
     if message["kind"] == "pop" {
         return pop(message);
     }
+    // The threads of a project and its coordinator (`thread_mail.rs`): a report is waiting, a thread waits on you, its entry changed,
+    // the answer to an ask, and a message to a thread.
+    match message["kind"].as_str() {
+        Some("mail") => {
+            crate::thread_mail::drain();
+            return crate::threads_pane::refresh();
+        }
+        Some("ask") => {
+            crate::thread_mail::heard_ask(message);
+            return crate::threads_pane::refresh();
+        }
+        Some("thread") => return crate::threads_pane::refresh(),
+        Some("answer") => return crate::thread_mail::answered(message, write),
+        Some("steer") => return message["text"].as_str().map_or((), |text| crate::thread_mail::steer(text, message["from"] == "person")),
+        _ => {}
+    }
     // The artifact's "Ask Claude", for the chat that opened the artifact: its text goes into the message box, unsent.
     if message["kind"] == "draft" {
         if let Some(text) = message["text"].as_str() {
@@ -265,6 +281,21 @@ mod tests {
         let before = calls.borrow().len();
         open_in_sidebar("toolu_unknown");
         assert_eq!(calls.borrow().len(), before);
+    }
+
+    #[test]
+    fn a_thread_ring_reads_the_registry_again() {
+        record();
+        chat::with(|c| c.home = Some("/home/u/Wings Projects/Shop".into()));
+        crate::threads_pane::reset();
+        assert!(crate::threads_pane::the_rows().is_empty());
+        crate::threads::kv::set(&crate::threads::thread_key("/home/u/Wings Projects/Shop", "t1"), &json!({ "title": "Add a cart badge", "state": "working", "created": 1 }));
+        told(&json!({ "kind": "thread" }), None, false);
+        assert_eq!(crate::threads_pane::the_rows().iter().map(|row| (row.title.as_str(), row.state.as_str())).collect::<Vec<_>>(), [("Add a cart badge", "working")]);
+        crate::threads::kv::set(&crate::threads::thread_key("/home/u/Wings Projects/Shop", "t1"), &json!({ "title": "Add a cart badge", "state": "idle", "created": 1 }));
+        told(&json!({ "kind": "mail" }), None, false);
+        assert_eq!(crate::threads_pane::the_rows()[0].state, "idle", "the mail ring reads it too");
+        chat::with(|c| c.home = None);
     }
 
     #[test]
