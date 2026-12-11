@@ -675,10 +675,10 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
 
 /// Starts Claude Code `run` in the tab, going on with `resume` as `how` says, with the folder's trust as `grant` has it.
 pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, grant: crate::trust::Grant) {
-    let (cwd, program, start_mode, dirs, prompt, agent) =
-        with(|c| (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), c.dirs.clone(), c.first_prompt.take(), c.agent_type.clone()));
+    let (cwd, program, start_mode, dirs, prompt, agent, brought) =
+        with(|c| (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), c.dirs.clone(), c.first_prompt.take(), c.agent_type.clone(), c.bring));
     // Each value joined to its flag: Wings passes a program nothing else.
-    let mut flags: Vec<String> = fork::flags(resume.as_deref(), &how, &dirs).into_iter().collect();
+    let mut flags: Vec<String> = fork::flags(resume.as_deref(), &how, &dirs, brought).into_iter().collect();
     // A session that starts again keeps the agent it was started as.
     flags.extend(fork::agent_flag(agent.as_deref()));
     flags.extend(grant.flag());

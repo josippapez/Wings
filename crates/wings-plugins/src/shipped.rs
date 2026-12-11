@@ -416,6 +416,7 @@ fn claude_code_may_start_claude_with_the_base_arguments_and_the_chat_flags() {
         "--prompt-suggestions=true",
         "--resume=s1",
         "--fork-session",
+        "--allow-account-switch",
         "--add-dir=/other",
         "--agent=reviewer",
         "--ignore-persisted-trust",

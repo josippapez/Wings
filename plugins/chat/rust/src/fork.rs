@@ -17,11 +17,14 @@ pub struct Launch {
 }
 
 /// The flags that follow the fixed ones: the session to resume, whether to copy it, and the folders Claude may reach.
-/// Each value is joined to its flag, as Wings passes a program nothing else.
-pub fn flags(resume: Option<&str>, how: &Launch, dirs: &[String]) -> Vec<String> {
+/// `brought`: Wings brought the session from another account, whose session Claude Code 2.1.341 stops before going on
+/// with unless it is told to. Each value is joined to its flag, as Wings passes a program nothing else.
+pub fn flags(resume: Option<&str>, how: &Launch, dirs: &[String], brought: bool) -> Vec<String> {
     let mut flags: Vec<String> = resume.map(|id| format!("--resume={id}")).into_iter().collect();
     if how.fork && resume.is_some() {
         flags.push("--fork-session".into());
+    } else if brought && resume.is_some() {
+        flags.push("--allow-account-switch".into());
     }
     flags.extend(dirs.iter().map(|dir| format!("--add-dir={dir}")));
     flags
@@ -120,13 +123,22 @@ mod tests {
     fn a_fork_resumes_the_session_and_copies_it_with_the_folders_after() {
         let dirs = ["/work/docs".to_owned(), "/work/shared".to_owned()];
         assert_eq!(
-            flags(Some("abc"), &Launch { fork: true, before: None }, &dirs),
+            flags(Some("abc"), &Launch { fork: true, before: None }, &dirs, false),
             ["--resume=abc", "--fork-session", "--add-dir=/work/docs", "--add-dir=/work/shared"]
         );
-        assert_eq!(flags(Some("abc"), &Launch::default(), &dirs[..1]), ["--resume=abc", "--add-dir=/work/docs"]);
-        assert_eq!(flags(None, &Launch::default(), &[]), Vec::<String>::new());
+        assert_eq!(flags(Some("abc"), &Launch::default(), &dirs[..1], false), ["--resume=abc", "--add-dir=/work/docs"]);
+        assert_eq!(flags(None, &Launch::default(), &[], false), Vec::<String>::new());
         // A copy of nothing isn't asked for.
-        assert_eq!(flags(None, &Launch { fork: true, before: None }, &[]), Vec::<String>::new());
+        assert_eq!(flags(None, &Launch { fork: true, before: None }, &[], false), Vec::<String>::new());
+    }
+
+    /// Claude Code 2.1.341 stops before going on with another account's session in `-p`: one Wings brought from another
+    /// account goes on as it is only when told so, and a copy of it needs nothing.
+    #[test]
+    fn a_session_brought_from_another_account_goes_on_as_it_is() {
+        assert_eq!(flags(Some("abc"), &Launch::default(), &[], true), ["--resume=abc", "--allow-account-switch"]);
+        assert_eq!(flags(Some("abc"), &Launch { fork: true, before: None }, &[], true), ["--resume=abc", "--fork-session"]);
+        assert_eq!(flags(None, &Launch::default(), &[], true), Vec::<String>::new());
     }
 
     #[test]

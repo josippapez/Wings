@@ -1,7 +1,7 @@
 {
   "id": "claude-code",
   "name": "Claude Code",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minWingsVersion": "0.2.202",
   "icon": "icon.svg",
   "description": "Runs Claude Code for the Claude chat: starts its programs, keeps them through a restart and streams what they print.",
@@ -10,8 +10,8 @@
   "permissions": {
     "claudeAccounts": true,
     "processes": [
-      "claude [-p --input-format --output-format --verbose --include-partial-messages --permission-prompt-tool --replay-user-messages --prompt-suggestions --resume --fork-session --add-dir --include-hook-events --agent --ignore-persisted-trust]",
-      "claude-rtk [-p --input-format --output-format --verbose --include-partial-messages --permission-prompt-tool --replay-user-messages --prompt-suggestions --resume --fork-session --add-dir --include-hook-events --agent --ignore-persisted-trust]"
+      "claude [-p --input-format --output-format --verbose --include-partial-messages --permission-prompt-tool --replay-user-messages --prompt-suggestions --resume --fork-session --allow-account-switch --add-dir --include-hook-events --agent --ignore-persisted-trust]",
+      "claude-rtk [-p --input-format --output-format --verbose --include-partial-messages --permission-prompt-tool --replay-user-messages --prompt-suggestions --resume --fork-session --allow-account-switch --add-dir --include-hook-events --agent --ignore-persisted-trust]"
     ]
   },
   "contributes": {
