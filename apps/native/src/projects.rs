@@ -15,11 +15,11 @@ use std::{
 
 use wings_spaces::{
     claude_accounts,
-    spaces::{self, Space, SpaceStore, WorktreeSetup},
+    spaces::{self, Home, Space, SpaceStore, WorktreeSetup},
     worktree::Existing,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ProjectEntry {
     pub name: String,
     pub path: PathBuf,
@@ -33,6 +33,23 @@ pub struct ProjectEntry {
     pub color: Option<u8>,
 }
 
+/// A Projects home: a project that works in several repos, kept in a folder of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HomeEntry {
+    pub name: String,
+    /// The home folder, which is also its id.
+    pub path: PathBuf,
+    pub color: Option<u8>,
+    /// The repos it works in, in its order; one whose project was removed is left out.
+    pub repos: Vec<ProjectEntry>,
+}
+
+/// Where the homes of the Projects view live.
+pub fn home_root() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|value| !value.is_empty())?;
+    Some(PathBuf::from(home).join("Wings Projects"))
+}
+
 /// The native app's projects, shared by the sidebar and the plugins' host calls.
 pub struct Projects {
     store: Mutex<SpaceStore>,
@@ -43,6 +60,8 @@ pub struct Projects {
     launch_removed: AtomicBool,
     /// A new worktree's setup line, until the first pane a plugin opens there types it.
     setup: Mutex<HashMap<PathBuf, String>>,
+    /// The folder new homes are made in.
+    home_root: Option<PathBuf>,
 }
 
 impl Projects {
@@ -53,7 +72,14 @@ impl Projects {
             launch,
             launch_removed: AtomicBool::new(false),
             setup: Mutex::default(),
+            home_root: None,
         }
+    }
+
+    /// Makes new homes in `root`; with none, `add_home` fails.
+    pub fn with_home_root(mut self, root: impl Into<Option<PathBuf>>) -> Self {
+        self.home_root = root.into();
+        self
     }
 
     /// Lists the folder, or finds it listed already.
@@ -129,6 +155,69 @@ impl Projects {
             );
         }
         list
+    }
+
+    /// The Projects homes in the list's order, each with the repos it works in.
+    pub fn homes(&self) -> Vec<HomeEntry> {
+        let store = self.store.lock().unwrap();
+        store
+            .spaces
+            .iter()
+            .filter_map(|space| {
+                let Home { repos } = space.home.as_ref()?;
+                Some(HomeEntry {
+                    name: space.name.clone(),
+                    path: PathBuf::from(&space.path),
+                    color: space.color,
+                    repos: repos
+                        .iter()
+                        .filter_map(|id| store.get(id).filter(|repo| repo.home.is_none()))
+                        .map(|repo| entry(repo, repo.parent.is_some()))
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Makes a home named `name` for the repos `repos` (their ids) in a new folder of the home root, with the
+    /// instructions in its `CLAUDE.md` when there are any, and lists it. Returns its id.
+    pub fn add_home(&self, name: &str, repos: Vec<String>, instructions: &str) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A project needs a name".into());
+        }
+        let root = self.home_root.as_ref().ok_or("Wings can't find your home folder")?;
+        std::fs::create_dir_all(root).map_err(|error| format!("Couldn't make {}: {error}", root.display()))?;
+        let slug = folder_slug(name);
+        // `create_dir` fails on a folder that exists, so two homes never share one.
+        let folder = (1..)
+            .map(|n| root.join(if n == 1 { slug.clone() } else { format!("{slug}-{n}") }))
+            .find_map(|folder| match std::fs::create_dir(&folder) {
+                Ok(()) => Some(Ok(folder)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(format!("Couldn't make {}: {error}", folder.display()))),
+            })
+            .expect("an unused folder name")?;
+        if !instructions.trim().is_empty() {
+            std::fs::write(folder.join("CLAUDE.md"), format!("{}\n", instructions.trim()))
+                .map_err(|error| format!("Couldn't write CLAUDE.md: {error}"))?;
+        }
+        let space = self.store.lock().unwrap().add_home(&folder.to_string_lossy(), name, repos);
+        Ok(space.id)
+    }
+
+    /// Changes the repos (their ids) of the home `id`.
+    pub fn set_home_repos(&self, id: &str, repos: Vec<String>) -> Result<(), String> {
+        self.store.lock().unwrap().set_home_repos(id, repos)
+    }
+
+    pub fn rename_home(&self, id: &str, name: &str) -> Result<(), String> {
+        self.store.lock().unwrap().rename_home(id, name.trim())
+    }
+
+    /// Takes the home `id` off the list; its folder stays on disk.
+    pub fn remove_home(&self, id: &str) -> Result<(), String> {
+        self.store.lock().unwrap().remove_home(id)
     }
 
     /// The folders of the projects, which `exec` may run in.
@@ -333,8 +422,18 @@ fn entry(space: &Space, child: bool) -> ProjectEntry {
     }
 }
 
+/// A folder name for a project: its letters and digits, the rest becoming single dashes.
+fn folder_slug(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() { "project".into() } else { words.join("-") }
+}
+
 fn list(spaces: &[Space]) -> Vec<ProjectEntry> {
-    let tops = spaces.iter().filter(|space| {
+    let tops = spaces.iter().filter(|space| space.home.is_none()).filter(|space| {
         space
             .parent
             .as_ref()

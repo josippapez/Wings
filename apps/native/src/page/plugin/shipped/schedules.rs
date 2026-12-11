@@ -11,7 +11,7 @@ fn schedules_rig() -> (Rig, mpsc::Receiver<String>) {
         id: "/work/api".into(),
         path: "/work/api".into(),
         name: "Api".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     }]);
     let (on_event, main_errors) = errors();
     rig.host
@@ -152,7 +152,7 @@ fn schedules_start_rig(agents_start: bool) -> (Rig, mpsc::Receiver<String>) {
     // A pane opens only inside a project, and the app lists the worktrees a start makes by then.
     *rig.env.projects.lock().unwrap() = vec![repo.clone(), dir.join("app-worktrees")];
     let id: String = repo.to_string_lossy().into();
-    rig.host.publish_projects(vec![Project { id: id.clone(), path: id.clone(), name: "Api".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: id.clone(), path: id.clone(), name: "Api".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     let mut entry = json!({
         "id": "w1", "projectId": id, "agent": "claude", "prompt": "Work on {id}: {title}", "minFreeGb": 0, "enabled": false, "primed": true, "seen": ["42"],
         "waiting": [{ "id": "42", "title": "Fix totals", "url": "https://example.test/42", "at": 1 }, { "id": "43", "title": "Add tax rows", "url": "https://example.test/43", "at": 2 }],

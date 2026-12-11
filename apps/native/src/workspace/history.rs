@@ -707,11 +707,14 @@ impl Workspace {
 
     /// The innermost project that holds `folder`.
     fn holder(&self, folder: &Path) -> Option<PathBuf> {
+        let homes = self.homes.iter().map(|home| &home.path);
         self.projects
             .iter()
-            .filter(|project| folder.starts_with(&project.path))
-            .max_by_key(|project| project.path.as_os_str().len())
-            .map(|project| project.path.clone())
+            .map(|project| &project.path)
+            .chain(homes)
+            .filter(|path| folder.starts_with(path))
+            .max_by_key(|path| path.as_os_str().len())
+            .cloned()
     }
 
     /// The views of running plugins that can continue a session of `agent`, as (plugin, view, title).

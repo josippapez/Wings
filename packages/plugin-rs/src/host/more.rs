@@ -90,6 +90,18 @@ pub fn on_section_sort(listener: impl Fn(&str, &str) + 'static) {
     on("sectionSort", move |_, picked| listener(picked["sectionId"].as_str().unwrap_or_default(), picked["sort"].as_str().unwrap_or_default()));
 }
 
+/// Hears the `select` of the project section row that was clicked and opened this page's tab (`SectionRow.select`), once the
+/// tab is shown: the row's JSON, as the plugin set it.
+pub fn on_section_select(listener: impl Fn(&Value) + 'static) {
+    on("sectionSelect", move |_, select| listener(select));
+}
+
+/// `wings.editProject`: opens Wings' Edit project dialog for the home `home` (its id, the folder), where the person changes its
+/// repos. Only Wings' own chat may, and only for a home Wings lists.
+pub fn edit_project(home: &str) -> Answer {
+    call("editProject", json!({ "home": home }))
+}
+
 /// `wings.agentActivity`: what the OpenCode session `session` is doing now. Needs `permissions.agentActivity`.
 pub fn agent_activity(session: &str) -> Answer {
     call("agentActivity", json!({ "sessionId": session }))
@@ -606,12 +618,15 @@ mod tests {
         let seen = note(&heard);
         on_section_sort(move |section, sort| seen(format!("sort {section} {sort}")));
         let seen = note(&heard);
+        on_section_select(move |select| seen(format!("select {select}")));
+        let seen = note(&heard);
         on_agent_activity(move |session| seen(format!("activity {session}")));
         super::super::deliver("project", 0, r#"{"id":"/r"}"#.into());
         super::super::deliver("pluginEvent", 0, r#"{"from":"changes","name":"open-changes","data":{"a":1}}"#.into());
         super::super::deliver("sectionSort", 0, r#"{"sectionId":"issues","sort":"date"}"#.into());
+        super::super::deliver("sectionSelect", 0, r#"{"thread":"t1"}"#.into());
         super::super::deliver("agentActivity", 0, r#"{"sessionId":"ses_1"}"#.into());
         run_ready();
-        assert_eq!(*heard.borrow(), [r#"project {"id":"/r"}"#, r#"event changes open-changes {"a":1}"#, "sort issues date", "activity ses_1"]);
+        assert_eq!(*heard.borrow(), [r#"project {"id":"/r"}"#, r#"event changes open-changes {"a":1}"#, "sort issues date", r#"select {"thread":"t1"}"#, "activity ses_1"]);
     }
 }

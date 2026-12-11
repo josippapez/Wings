@@ -30,6 +30,16 @@ impl PageView {
         cx.notify();
     }
 
+    /// Which of the page's tabs are linked ones: they run in other projects, so the page draws them but never owns them.
+    pub fn set_linked_tabs(&mut self, linked: Vec<usize>) {
+        self.linked = linked;
+    }
+
+    /// The tabs of `set_tabs` that are linked ones, by tab id.
+    pub fn linked_tabs(&self) -> Vec<usize> {
+        self.linked.clone()
+    }
+
     /// The JSON list of the tabs of the page's project (`projectTabs`). Nothing is sent when it is what the page heard last,
     /// and nothing is drawn: the app draws nothing of the page from it, so the page's own answer is what draws.
     pub fn set_project_tabs(&mut self, json: String) {
@@ -40,6 +50,13 @@ impl PageView {
             runtime.inbox().send(Message::ProjectTabs, 0, json.clone());
         }
         self.project_tabs_told = Some(json);
+    }
+
+    /// A section row that opened this page's tab named `select` (`SectionRow.select`): the page hears it as `onSectionSelect`.
+    pub fn hear_section_select(&self, json: String) {
+        if let Some(runtime) = &self.runtime {
+            runtime.inbox().send(Message::SectionSelect, 0, json);
+        }
     }
 
     /// Tells a page opened for another tab where it is drawn: `pane` in its opener's page, `page` as a tab of its own

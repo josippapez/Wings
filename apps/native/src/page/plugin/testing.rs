@@ -74,6 +74,8 @@ pub(super) enum Seen {
     ProjectSection(String, String, String, Option<Vec<super::SectionRow>>),
     /// A plugin's confirmed sort: plugin, section, sort.
     SectionSort(String, String, String),
+    /// The chat asked for the Edit project dialog of this home.
+    EditProject(String),
     /// A named Claude Code account got ready for a terminal.
     PreparedAccount(String),
     /// A named account's share of the default account's setup turned on or off.
@@ -532,6 +534,10 @@ impl Env for FakeEnv {
             rows,
         ));
         Ok(())
+    }
+
+    fn edit_project(&self, home: &str) {
+        self.record(Seen::EditProject(home.into()));
     }
 
     fn set_section_sort(&self, plugin: &str, section: &str, sort: &str) {

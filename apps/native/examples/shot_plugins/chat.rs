@@ -122,8 +122,10 @@ pub(super) fn chat(out: PathBuf) {
     // the real one.
     script(
         bin.join("cat"),
-        r##"case "$1" in /home/me/.claude/CLAUDE.md) printf '# How I work\n\n- Keep answers short, and say what you changed.\n- Run the tests before saying a change is done.\n- Ask before adding a dependency.\n';; *) exec /bin/cat "$@";; esac"##,
+        r##"case "$1" in /home/me/.claude/CLAUDE.md) printf '# How I work\n\n- Keep answers short, and say what you changed.\n- Run the tests before saying a change is done.\n- Ask before adding a dependency.\n';; *"/Wings Projects/Shop/CLAUDE.md") printf 'Branch from main. Run each repo'"'"'s tests before you report. Ask before changing a public API.\n';; *"/Wings Projects/Shop/MEMORY.md") printf -- '- The API sends lastOrderAt as an ISO date, or null.\n- The web app shows "Never" for a customer with no orders.\n';; *) exec /bin/cat "$@";; esac"##,
     );
+    // `ls` lists the project's `context/` folder, which the Context pane shows.
+    script(bin.join("ls"), r##"case "$3" in *"/Wings Projects/Shop/context") printf 'api-contract.md\nbrand-notes.md\nscreens/\n';; *) exec /bin/ls "$@";; esac"##);
     std::fs::write(root.join("available.json"), include_str!("../../../../plugins/claude-code/parse/tests/available.json")).unwrap();
     script(
         bin.join("claude"),
@@ -1227,6 +1229,16 @@ esac"##,
         lines.push(text("Yes, update both."));
         lines
     };
+    // A project's coordinator (`args.home`): what its threads reported back, which arrives as one message from Wings, and threads
+    // that wait on you.
+    let coordinator_report = {
+        let mut lines = vec![init.clone(), user("Split the cart badge between the web app and the api, and tell me when each is done")];
+        lines.push(text("I started a thread in shop-web for the badge and one in shop-api for the count endpoint."));
+        lines.push(user("(Report from the thread \"Add a cart badge\" in Wings, sent through Wings.)\nThe badge shows the item count and updates when an item is added or removed. The tests pass and I left the animation out.\nOpen question: should the count stop at 99?\n\n(Report from the thread \"Count items in the cart API\" in Wings, sent through Wings.)\nAdded `GET /cart/count` with a test. It is ready for the web thread to call."));
+        lines.push(text("Both threads are done. One open question for you: should the badge count stop at 99?"));
+        lines
+    };
+    let coordinator_asks = vec![init.clone(), user("Start the badge and the count endpoint"), text("I started a thread in shop-web and one in shop-api.")];
     let peers_waiting = {
         let mut lines = vec![init.clone(), user("Ask both chats and wait")];
         lines.extend(sent("pw1", "tab-4", "Rebase on main and rerun the payment tests.", "{\"sent\":true,\"submitted\":true}", false));
@@ -2012,6 +2024,14 @@ esac"##,
         ("peers-cards", opened(peers_cards), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-6/Release notes/docs/idle/10;wait:300"), "Messaged"),
         ("peers-open", opened(peers_open), None, Some("agents:tab-5/Review retry work/shop-web/working/72;wait:300"), "Started a chat"),
         ("peers-waiting", opened(peers_waiting), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-5/Review retry work/shop-web/blocked/20;wait:300"), "Waiting for 2 replies"),
+        ("chat-report", opened(coordinator_report), None, Some("wait:300"), "Report from"),
+        // The coordinator's Threads and Context panes: all four groups, a thread opened with its report, an ask and the steer field.
+        ("chat-threads", opened(coordinator_asks.clone()), None, Some("press:Threads;wait:300"), "Needs you"),
+        // The thread's own chat drawn in the pane, as Wings draws a tab linked to the coordinator.
+        ("chat-thread-live", opened(coordinator_asks.clone()), None, Some(r#"press:Threads;row:Web: Last order column;wait:600"#), "Last order column"),
+        ("chat-thread-detail", opened(coordinator_asks.clone()), None, Some(r#"press:Threads;row:Web: empty state;told:{"message":{"kind":"ask","thread":"t2","card":{"request":"r2","tool":"Bash","summary":"git push origin claude/empty-state","question":false}},"from":null,"write":false};wait:300"#), "Last report"),
+        ("chat-context", opened(coordinator_asks.clone()), None, Some("press:Threads;chip:Context;wait:600"), "Instructions"),
+        ("chat-asks", opened(coordinator_asks), None, Some(r#"told:{"message":{"kind":"ask","thread":"t1","card":{"request":"r1","tool":"Bash","summary":"rm -rf dist && build","question":false}},"from":null,"write":false};told:{"message":{"kind":"ask","thread":"t2","card":{"request":"q1","tool":"AskUserQuestion","summary":"Should the count stop at 99?","question":true}},"from":null,"write":false};wait:300"#), "asks"),
         ("peers-reply", opened(peers_reply), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/done/30;wait:300"), "Reply from"),
         ("helper-cards", opened(helper_cards), None, None, "Messaged"),
         ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
@@ -2415,7 +2435,7 @@ esac"##,
                 env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())),
             },
         ));
-        host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
         host
     };
     let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, true);
@@ -2465,6 +2485,30 @@ esac"##,
     let rail_default = host_over("fixture-storage-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
     let wide_host = host_over("fixture-storage-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-chat-full", &[("chat-width", json!("full"))]);
+    // A project's home and two of its threads in the registry (`threads.rs`): a key holds an FNV-1a hash of the home's folder.
+    let coordinator_home = "/home/me/Wings Projects/Shop";
+    let thread_key = |id: &str| format!("thread/{:016x}/{id}", coordinator_home.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)));
+    let coordinator_seed = [
+        (thread_key("t1"), json!({ "id": "t1", "home": coordinator_home, "title": "Add a cart badge", "repo": "/work/shop-web", "worktree": "/work/shop-web.wt/add-a-cart-badge", "session": null, "state": "working", "created": 1 })),
+        (thread_key("t2"), json!({ "id": "t2", "home": coordinator_home, "title": "Count items in the cart API", "repo": "/work/shop-api", "worktree": "/work/shop-api.wt/count-items", "session": null, "state": "working", "created": 2 })),
+    ];
+    // A project with a thread in each group, as the Threads pane lists them. Its folder is under the fixture's, as `exec` runs in it.
+    let threads_home = root.join("Wings Projects/Shop").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&threads_home).unwrap();
+    let thread_key = |id: &str| format!("thread/{:016x}/{id}", threads_home.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)));
+    let coordinator_home_of_threads = threads_home.clone();
+    let threads_seed = [
+        (thread_key("t1"), json!({ "id": "t1", "home": coordinator_home_of_threads, "title": "Web: Last order column", "repo": "/work/shop-web", "branch": "claude/last-order-web", "worktree": "/work/shop-web.wt/last-order-web", "session": "s-web", "state": "working", "created": 1 })),
+        (thread_key("t2"), json!({ "id": "t2", "home": coordinator_home_of_threads, "title": "Web: empty state for no orders", "repo": "/work/shop-web", "branch": "claude/empty-state", "worktree": "/work/shop-web.wt/empty-state", "session": null, "state": "blocked", "created": 2,
+            "report": { "text": "The column and its sort are in. One question before I finish: for a customer with no orders, blank or \"Never\"?", "at": 2 } })),
+        (thread_key("t3"), json!({ "id": "t3", "home": coordinator_home_of_threads, "title": "API: return last order", "repo": "/work/shop-api", "branch": "claude/last-order-api", "worktree": "/work/shop-api.wt/last-order-api", "session": null, "state": "idle", "created": 3 })),
+        (thread_key("t4"), json!({ "id": "t4", "home": coordinator_home_of_threads, "title": "API: tests for last order", "repo": "/work/shop-api", "branch": "claude/last-order-tests", "worktree": "/work/shop-api.wt/last-order-tests", "session": null, "state": "idle", "created": 4, "done": true })),
+        (thread_key("t5"), json!({ "id": "t5", "home": coordinator_home_of_threads, "title": "API: docs for the new field", "repo": "/work/shop-api", "branch": "claude/last-order-docs", "worktree": "/work/shop-api.wt/last-order-docs", "session": null, "state": "working", "created": 5 })),
+    ];
+    let threads_host = host_over("fixture-storage-chat-threads", &threads_seed.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>());
+    let listed = |id: &str, name: &str, home: Option<Vec<String>>| wings_native::page::plugin::Project { home: home.map(|repos| wings_native::page::plugin::ProjectHome { repos }), hidden_sections: Vec::new(), id: id.into(), name: name.into(), parent_id: None, path: id.into() };
+    threads_host.publish_projects(vec![listed(&project, "shop", None), listed("/work/shop-web", "shop-web", None), listed("/work/shop-api", "shop-api", None), listed(&threads_home, "Shop", Some(vec!["/work/shop-web".into(), "/work/shop-api".into()]))]);
+    let coordinator_host = host_over("fixture-storage-chat-coordinator", &coordinator_seed.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>());
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/chat/dist/native/chat.wasm");
     let page = page.canonicalize().expect("sh build-rust.sh chat, in plugins/");
     // Compiled before the first scene waits on it: on a busy Mac a debug build's compile ran past the scene's wait.
@@ -2491,7 +2535,7 @@ esac"##,
             PluginConfig { id: "claude-code".into(), root: code_storage.clone(), scope: "shot".into() },
             Access { plugin: code_plugin.clone(), builtin: true, env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())) },
         ));
-        code.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        code.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
         code.start_main(&format!("{}{}", wings_native::page::runtime::wasm::MARKER, code_main.display()), fail_on_error).unwrap();
         running.add(&code_plugin, true, &code);
         running.add(&chat_plugin, true, host);
@@ -2517,7 +2561,7 @@ esac"##,
             PluginConfig { id: "antigravity".into(), root: agy_storage.clone(), scope: "shot".into() },
             Access { plugin: agy_plugin.clone(), builtin: true, env: std::sync::Arc::new(FixtureEnv(root.canonicalize().unwrap())) },
         ));
-        agy.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        agy.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
         agy.start_main(&format!("{}{}", wings_native::page::runtime::wasm::MARKER, agy_main.display()), fail_on_error).unwrap();
         running.add(&agy_plugin, true, &agy);
         *agy_host.borrow_mut() = Some(agy);
@@ -2611,6 +2655,8 @@ esac"##,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
+            "chat-report" | "chat-asks" => &coordinator_host,
+            "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" => &threads_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -2916,6 +2962,8 @@ esac"##,
                 terminal
             });
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
+            let args = if matches!(name, "chat-report" | "chat-asks") { Some(json!({ "home": coordinator_home })) } else { args };
+            let args = if matches!(name, "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context") { Some(json!({ "home": threads_home })) } else { args };
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
             let args = if name.starts_with("antigravity") { Some(json!({ "resume": AGY_SESSION, "cwd": project, "provider": "antigravity/agy" })) } else { args };
             // A new chat that starts on Antigravity, as one the last chat chose.
@@ -3050,6 +3098,40 @@ esac"##,
                     })
                     .unwrap();
             }
+            if name == "chat-thread-live" {
+                // The chat of the thread "Web: Last order column", which runs in its repo's project: Wings lists it to the coordinator as
+                // a linked tab, and draws its page in the pane. It is a chat of its own, so it starts on its own transcript, once the
+                // coordinator's has started on the one the scene made.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !handle.read_with(&cx, |view, _| view.select_named("Model and effort").is_some()).unwrap() {
+                    assert!(Instant::now() < deadline, "the coordinator never started");
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                let transcript = opened(vec![init.clone(), user("Add a Last order column to the customers table"), text("The column and its sort are in. I'm checking the empty state for a customer with no orders.")]);
+                let thread_fixture = root.join("chat-thread-live-thread.jsonl");
+                std::fs::write(&thread_fixture, transcript.iter().map(|line| format!("{line}\n")).collect::<String>().replace("/work/shop", &project)).unwrap();
+                // SAFETY: the coordinator's claude has started and nothing else reads the variable while the thread's starts.
+                unsafe { std::env::set_var("CHAT_FIXTURE", &thread_fixture) };
+                let args = json!({ "cwd": project });
+                let tab = handle
+                    .update(&mut cx, |view, _, cx| {
+                        let tab = cx.new(|cx| PageView::in_plugin_with_args(&host, &source, Some(&args), cx).in_card());
+                        tab.read(cx).set_visible(true);
+                        tab.read(cx).set_placed("pane", None);
+                        let listed = json!([{ "tab": "9", "plugin": "chat", "view": "chat", "title": "Web: Last order column", "icon": "", "own": false, "asked": 0, "viewTitle": "Chat", "linked": true, "session": "s-web", "project": "/work/shop-web" }]).to_string();
+                        view.set_tabs(vec![9], listed, cx);
+                        view.draw_layers_for_shots(cx);
+                        view.draw_tab_for_shots(9, tab.clone());
+                        tab
+                    })
+                    .unwrap();
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !tab.read_with(&cx, |view, _| view.text().contains("checking the empty state")) {
+                    assert!(Instant::now() < deadline, "the thread's chat did not show: {}", tab.read_with(&cx, |view, _| view.text()));
+                    wait(&mut cx, window, Duration::from_millis(20));
+                }
+                unsafe { std::env::set_var("CHAT_FIXTURE", &fixture) };
+            }
             if name == "issue-beside" {
                 // An issue the sidebar opened for this chat, blank here as the browser's is: its page is the tasks plugin's.
                 handle
@@ -3111,6 +3193,8 @@ esac"##,
                             cx.simulate_keystrokes(window, "cmd-v");
                         }
                         Some(("wait", ms)) => wait(&mut cx, window, Duration::from_millis(ms.parse().unwrap())),
+                        // `told:<json>`: another page of the plugin tells this one (`{ message, from, write }`), as a thread's page rings its coordinator.
+                        Some(("told", told)) => handle.read_with(&cx, |view, _| view.tell_host(wings_native::page::runtime::Message::PageMessage, told.to_owned())).unwrap(),
                         // `dragedge:<x>,<frames>`: the docked pane's edge pressed at x, then 3 points further left each frame and back,
                         // timed: the frame is the pointer's move and the window drawn.
                         Some(("dragedge", at)) => {

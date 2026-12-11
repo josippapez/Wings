@@ -13,7 +13,7 @@ use crate::{
         MoveTabRight, NewTab, NextTab, OpenHistory, OpenProjectInEditor, OpenSettings, PreviousTab,
         ResetFontSize, ShowNotifications, SplitDown, SplitRight,
         ToggleFullScreen, TogglePalette, ToggleQuickTerminal, TogglePerformanceReadout, ToggleSidebar,
-        NewChat, ThemeDark, ThemeLight, ThemeSystem, ToggleView, Zoom, ZoomPane,
+        NewChat, ThemeDark, ThemeLight, ThemeSystem, ToggleView, SwitchToProjects, NewProject, Zoom, ZoomPane,
     },
     layout::{Dir, Toward},
     page::PageView,
@@ -116,6 +116,8 @@ impl Workspace {
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_docked(cx)))
             .on_action(cx.listener(|this, _: &ToggleView, window, cx| this.toggle_view(window, cx)))
+            .on_action(cx.listener(|this, _: &SwitchToProjects, window, cx| this.set_view(super::views::View::Projects, None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| this.open_new_project(None, window, cx)))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
                 if this.view() == super::views::View::Chat {
                     this.new_chat(window, cx);
@@ -207,7 +209,7 @@ impl Workspace {
         // A page docked beside the chat in front is on screen with its own keys: a web view in it takes the keyboard from
         // GPUI's focus, which then still reads as the chat's, so a key it handed Wings is the docked page's before the
         // chat's.
-        let docked = self.shown.plugin_tabs.iter().filter(|tab| tab.id != id && self.tab_docked(tab, cx));
+        let docked = self.all_plugin_tabs().map(|(_, tab)| tab).filter(|tab| tab.id != id && self.tab_docked(tab, cx));
         let front = self.shown.plugin_tabs.iter().filter(|tab| tab.id == id);
         docked.chain(front).any(|tab| {
             let page = tab.page.read(cx);

@@ -38,7 +38,7 @@ use order::{Sort, TOUCH_EVERY_MS};
 /// The desktop's `SIDES.left`: how narrow and how wide the sidebar can be dragged, and where it starts.
 const MIN_WIDTH: f32 = 200.0;
 const MAX_WIDTH: f32 = 420.0;
-const INITIAL_WIDTH: f32 = 248.0;
+const INITIAL_WIDTH: f32 = 272.0;
 
 /// A drag of the sidebar's edge: where the pointer was, and how wide the sidebar was, when it started.
 struct Resize {
@@ -82,7 +82,7 @@ pub(super) struct State {
     peek: peek::Peek,
     slide: Slide,
     /// The project list's scroll, so going to an agent brings its project into view.
-    scroll: ScrollHandle,
+    pub(in crate::workspace) scroll: ScrollHandle,
     /// The project the list last went to, until the list is scrolled by hand: each draw shows it with as little scroll
     /// as that takes, so a list that gets more room gives back the scroll it no longer needs.
     follow: Option<PathBuf>,
@@ -358,6 +358,7 @@ impl Workspace {
     /// Re-reads the projects after they changed, from here or from a plugin.
     pub(super) fn projects_changed(&mut self, cx: &mut Context<Self>) {
         self.projects = self.spaces.entries();
+        self.homes = self.spaces.homes();
         self.side.stamp_missing(&self.projects);
         self.side.forget_removed(&self.projects);
         let projects = &self.projects;
@@ -450,7 +451,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.open_tabs(&project) == 0 {
+        // A home is always asked about: removing it keeps its folder, which the question says.
+        if self.open_tabs(&project) == 0 && !self.homes.iter().any(|home| home.path == project) {
             return self.remove_project(project, window, cx);
         }
         let focus = cx.focus_handle();
@@ -474,6 +476,9 @@ impl Workspace {
     /// Takes the project off the list and closes its tabs. The project on screen gives way to the first other one; with
     /// none left, the window shows the welcome, as the desktop does with no project.
     fn remove_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.homes.iter().any(|home| home.path == project) {
+            return self.remove_home(project, window, cx);
+        }
         self.side.removing = None;
         if project == self.config.project {
             match self.projects.iter().find(|other| other.path != project) {

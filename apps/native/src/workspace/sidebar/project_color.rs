@@ -47,15 +47,16 @@ pub(in crate::workspace) fn tile(name: &str, color: u32, size: f32) -> Div {
 }
 
 impl Workspace {
-    /// The color of the project `path` is in: a worktree has its project's.
+    /// The color of the project `path` is in: a worktree has its project's, a home its own.
     pub(in crate::workspace) fn project_color(&self, path: &Path) -> u32 {
         let root = self.projects.iter().position(|entry| entry.path == path).map(|at| {
             let top = (0..=at).rev().find(|&at| !self.projects[at].child).unwrap_or(at);
             &self.projects[top]
         });
-        match root {
-            Some(entry) => color(entry.color, &entry.path),
-            None => color(None, path),
+        match (root, self.homes.iter().find(|home| home.path == path)) {
+            (Some(entry), _) => color(entry.color, &entry.path),
+            (None, Some(home)) => color(home.color, &home.path),
+            (None, None) => color(None, path),
         }
     }
 }

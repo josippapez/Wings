@@ -728,6 +728,7 @@ mod tests {
             claude_account: account.map(String::from),
             always_load: None,
             color: None,
+            home: None,
         }
     }
 

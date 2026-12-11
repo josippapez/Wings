@@ -154,6 +154,15 @@ pub(super) fn alert_text(count: usize) -> String {
     if count == 1 { "1 needs you".to_owned() } else { format!("{count} need you") }
 }
 
+/// Below this window width the title bar's alert is its dot and count: with the words, the row left a page's head no
+/// room for its title at 640 points.
+const ALERT_SHORT_BELOW: f32 = 800.0;
+
+/// What the title bar's alert reads in a window `width` points wide.
+pub(super) fn alert_shown(count: usize, width: f32) -> String {
+    if width < ALERT_SHORT_BELOW { count.to_string() } else { alert_text(count) }
+}
+
 /// Whether a tone needs the person: it is coloured in the card and the list, and counts in the title bar.
 fn alerts(tone: Option<Tone>) -> bool {
     matches!(tone, Some(Tone::Warning | Tone::Danger))
@@ -412,8 +421,8 @@ impl Workspace {
             .rounded(px(8.0))
             .cursor_pointer()
             // In the Chat view it reads as the nav rows do.
-            .text_size(px(if self.view() == super::views::View::Chat { 13.0 } else { 12.0 }))
-            .when(self.view() == super::views::View::Chat, |toggle| toggle.font_weight(gpui::FontWeight::MEDIUM))
+            .text_size(px(if self.view().paged() { 13.0 } else { 12.0 }))
+            .when(self.view().paged(), |toggle| toggle.font_weight(gpui::FontWeight::MEDIUM))
             .text_color(rgb(theme::muted_foreground()))
             .hover(|style| ui::material::hovered(style).text_color(rgb(theme::foreground())))
             .focus_visible(|style| style.border_1().border_color(rgb(theme::foreground())))
@@ -786,7 +795,7 @@ impl Workspace {
     }
 
     /// "2 need you", by the view switch while the sidebar is hidden. None when nothing needs you.
-    pub(super) fn dock_alert(&self) -> Option<AnyElement> {
+    pub(super) fn dock_alert(&self, window: &Window) -> Option<AnyElement> {
         if !self.dock_on() || self.docked() {
             return None;
         }
@@ -795,12 +804,12 @@ impl Workspace {
             return None;
         }
         let title: SharedString = alerts.iter().map(|(name, detail)| format!("{name}: {detail}")).collect::<Vec<_>>().join("\n").into();
-        let text = alert_text(alerts.len());
+        let text = alert_shown(alerts.len(), window.viewport_size().width.as_f32());
         Some(
             div()
                 .id("dock-alert")
                 .role(Role::Status)
-                .aria_label(text.clone())
+                .aria_label(alert_text(alerts.len()))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -818,11 +827,11 @@ impl Workspace {
     }
 
     /// How much room `dock_alert` takes in the title bar, for the project bar that starts after it.
-    pub(super) fn dock_alert_width(&self) -> f32 {
+    pub(super) fn dock_alert_width(&self, window: &Window) -> f32 {
         if !self.dock_on() || self.docked() {
             return 0.0;
         }
         let count = self.dock_alerts().len();
-        if count == 0 { 0.0 } else { 4.0 + 12.0 + 6.5 * alert_text(count).len() as f32 }
+        if count == 0 { 0.0 } else { 4.0 + 12.0 + 6.5 * alert_shown(count, window.viewport_size().width.as_f32()).len() as f32 }
     }
 }

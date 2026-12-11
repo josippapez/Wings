@@ -9,7 +9,7 @@ fn tasks_rig() -> Rig {
         id: "/work/web".into(),
         path: "/work/web".into(),
         name: "web".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     }]);
     // The project on screen, which the app always says and the pages follow with `onProject`.
     rig.host.publish_project(Some(Path::new("/work/web")));

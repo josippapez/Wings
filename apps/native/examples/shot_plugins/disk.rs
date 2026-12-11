@@ -36,7 +36,7 @@ pub(super) fn disk(out: PathBuf) {
             panic!("{message}");
         }
     };
-    let project = |name: &str, path: String| wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: path.clone(), name: name.into(), parent_id: None, path };
+    let project = |name: &str, path: String| wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: path.clone(), name: name.into(), parent_id: None, path };
     let host = disk_host(&out, "fixture-storage-disk", &folder, vec![project("Fixture", id)]);
     host.start_main(&module("main"), fail).unwrap();
     let mut cx = app();

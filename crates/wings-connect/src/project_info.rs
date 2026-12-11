@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn an_agent_tool_cannot_change_or_remove_a_users_fact() {
         let (st, _d) = store("factowner");
-        let sp = vec![Space { id: "/p".into(), name: "p".into(), path: "/p".into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None }];
+        let sp = vec![Space { id: "/p".into(), name: "p".into(), path: "/p".into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None, home: None }];
         st.apply("/p", Op::SetFact { key: "Dev".into(), value: "mine".into(), by: Who::You, old_key: None }).unwrap();
         let run = |n: &str, a: Value| call_tool(&st, &sp, Some("/p"), n, &a, &|_| {}).unwrap();
         assert!(run("project_info_set_fact", json!({ "key": "Dev", "value": "x" })).is_err());
@@ -169,7 +169,7 @@ mod tests {
     }
 
     fn spaces() -> Vec<Space> {
-        let sp = |p: &str| Space { id: p.into(), name: p.rsplit('/').next().unwrap().into(), path: p.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None };
+        let sp = |p: &str| Space { id: p.into(), name: p.rsplit('/').next().unwrap().into(), path: p.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None, home: None };
         vec![sp("/work/app"), sp("/work/app/packages/ui"), sp("/work/other")]
     }
 

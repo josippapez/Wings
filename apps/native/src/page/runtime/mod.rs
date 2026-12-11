@@ -94,6 +94,8 @@ pub enum Message {
     PluginEvent,
     /// The JSON `{ sectionId, sort }` of a sort picked in a project section's menu, for `onSectionSort`.
     SectionSort,
+    /// The JSON the clicked section row's `select` held, for the page of the tab it opened (`onSectionSelect`).
+    SectionSelect,
     /// The JSON list of the session providers installed, for `onProviders`.
     Providers,
     /// A session provider's call of this plugin: `id` names it for `Link::call("providerDone")`, the text is the JSON of
@@ -156,6 +158,7 @@ impl Message {
             Message::Comment => "comment",
             Message::PluginEvent => "pluginEvent",
             Message::SectionSort => "sectionSort",
+            Message::SectionSelect => "sectionSelect",
             Message::Providers => "providers",
             Message::ProviderCall => "providerCall",
             Message::ProviderFrame => "providerFrame",

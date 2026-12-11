@@ -173,6 +173,8 @@ pub(in crate::workspace) enum UiEvent {
         section: String,
         sort: String,
     },
+    /// The chat's `editProject`: the Edit project dialog of the home with this id.
+    EditProject(String),
 }
 
 impl Workspace {
@@ -365,6 +367,14 @@ impl Workspace {
                 }
                 shown_in = Some(&[Piece::Sidebar]);
             }
+            UiEvent::EditProject(home) => {
+                let home = PathBuf::from(home);
+                // Only a home Wings lists: the dialog edits its repos.
+                if self.homes.iter().any(|known| known.path == home) {
+                    self.open_new_project(Some(home), window, cx);
+                }
+                return;
+            }
             UiEvent::SectionSort {
                 plugin,
                 section,
@@ -420,7 +430,7 @@ impl Workspace {
         } else if plan.place == "tab" {
             // In that project's tabs without showing it: the project on screen and its tab and keys stay.
             if let Some(project) = plan.project.clone() {
-                if !self.projects.iter().any(|open| open.path == project) {
+                if !self.knows_project(&project) {
                     return reply.err("The tab's project is no longer open".into());
                 }
                 let shown = self.config.project.clone();

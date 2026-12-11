@@ -19,7 +19,7 @@ use crate::{
         IncreaseFontSize, MoveTabLeft, MoveTabRight, NewTab, NextTab, OpenHistory,
         OpenProjectInEditor, OpenSettings, PaletteFirst, PaletteLast, PaletteNext, PalettePrevious,
         PreviousTab, ResetFontSize, ShowNotifications, SplitDown, SplitRight, ToggleQuickTerminal,
-        TogglePerformanceReadout, ToggleSidebar, ToggleView, ZoomPane, ZoomIn, ZoomOut, ActualSize,
+        TogglePerformanceReadout, ToggleSidebar, ToggleView, SwitchToProjects, NewProject, ZoomPane, ZoomIn, ZoomOut, ActualSize,
         ThemeDark, ThemeLight, ThemeSystem,
     },
     agents::{self, AgentState},
@@ -399,11 +399,14 @@ impl Workspace {
                 true,
             ),
         ];
-        let label = match self.view() {
-            super::views::View::Chat => "Switch to Terminals view",
-            super::views::View::Terminals => "Switch to Chat view",
+        // From a home the toggle goes back to the repos' view it was last in.
+        let label = match self.view().other_of(self.repo_view) {
+            super::views::View::Chat => "Switch to Chat view",
+            _ => "Switch to Terminals view",
         };
         commands.insert(15, (label, "View", Rc::new(ToggleView), !self.welcome));
+        commands.insert(16, ("Switch to Projects view", "View", Rc::new(SwitchToProjects), !self.welcome));
+        commands.insert(17, ("New project", "View", Rc::new(NewProject), !self.welcome));
         // Only with an editor installed, as on the desktop.
         if self.default_editor().is_some() {
             commands.push((
@@ -466,6 +469,11 @@ impl Workspace {
             );
             item.subtitle = Some(tildify(&project.path.to_string_lossy()));
             item.keywords = Some(project.path.to_string_lossy().into_owned());
+            items.push(item);
+        }
+        for home in &self.homes {
+            let mut item = Item::new(Kind::Home, home.name.clone(), Run::Project(home.path.clone()));
+            item.subtitle = Some(home.repos.iter().map(|repo| repo.name.as_str()).collect::<Vec<_>>().join(" · "));
             items.push(item);
         }
         // The tabs of the project on show, then those of the projects parked behind it.

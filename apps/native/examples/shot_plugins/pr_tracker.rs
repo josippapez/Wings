@@ -76,8 +76,8 @@ pub(super) fn pr_tracker(out: PathBuf) {
     pr_tracker_repo(&empty, "git@github.com:acme/empty.git", "main");
     let empty_path = empty.to_string_lossy().into_owned();
     host.publish_projects(vec![
-        wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "web".into(), parent_id: None, path: project.clone() },
-        wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: empty_path.clone(), name: "empty".into(), parent_id: None, path: empty_path.clone() },
+        wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "web".into(), parent_id: None, path: project.clone() },
+        wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: empty_path.clone(), name: "empty".into(), parent_id: None, path: empty_path.clone() },
     ]);
     // The project on screen, which the app always says and the block and the picker follow.
     host.publish_project(Some(std::path::Path::new(&project)));

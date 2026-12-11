@@ -139,8 +139,8 @@ impl Workspace {
             // The desktop's `nav px-2 pb-2` and its Terminals, the Projects heading, the list, the sections under it,
             // then Settings in `mx-2 mt-1` above the sidebar's `pb-2`.
             .children(self.sidebar_nav(cx))
-            .child(self.projects_header(cx))
-            .child(self.project_list(cx))
+            .child(if self.view() == View::Projects { self.homes_header(cx) } else { self.projects_header(cx) })
+            .child(if self.view() == View::Projects { self.home_list(cx) } else { self.project_list(cx) })
             .children(self.plugin_list(cx))
             .children(self.agent_list(cx))
             .children(self.dock_line(cx))
@@ -156,7 +156,8 @@ impl Workspace {
                             .items_center()
                             .gap(px(4.0))
                             .child(div().flex_1().min_w_0().child(self.settings_row(cx)))
-                            .child(self.theme_button(cx)),
+                            .child(self.theme_button(cx))
+                            .when(self.docked(), |row| row.child(self.sidebar_toggle())),
                     ),
             )
             .children(self.drag_listeners(cx))
@@ -215,7 +216,7 @@ impl Workspace {
         let list = div()
             .id("sidebar")
             .role(Role::Navigation)
-            .aria_label("Projects")
+            .aria_label("Repos")
             .size_full()
             .flex()
             .flex_col()
@@ -351,7 +352,7 @@ impl Workspace {
             .children(ui::spot(|| format!("sort:{}", sort.label())))
             .into_any_element()
         });
-        let chat = self.view() == View::Chat;
+        let chat = self.view().paged();
         // The desktop's `h-8 pr-2 pl-4`, above the list rather than in it, so it stays put while the list scrolls.
         div()
             .group("projects-header")
@@ -365,7 +366,8 @@ impl Workspace {
             .text_size(Scale::of(cx).px(if chat { 11.0 } else { 12.0 }))
             .font_weight(if chat { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(rgb(theme::muted_foreground()))
-            .child("Projects")
+            .child("Repos")
+            .children(ui::spot(|| "list-header:Repos".into()))
             .child(
                 div()
                     .flex()
@@ -374,11 +376,11 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            // The Chat view's header is "Projects" and a plus: the filter and sort come up where the pointer is.
+                            // The Chat view's header is "Repos" and a plus: the filter and sort come up where the pointer is.
                             .when(chat, |tools| tools.opacity(0.0).group_hover("projects-header", |style| style.opacity(1.0)))
                     .child(
                         div().relative()
-                            .child(ui::icon_button("filter-projects", Icon::SlidersHorizontal, "Filter projects", ButtonSize::Xs)
+                            .child(ui::icon_button("filter-projects", Icon::SlidersHorizontal, "Filter repos", ButtonSize::Xs)
                                 .focusable().tab_stop(true)
                                 .aria_expanded(self.side.filter_menu.is_some())
                                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -404,7 +406,7 @@ impl Workspace {
                                     ui::icon_button(
                                         "sort-projects",
                                         Icon::ArrowUpDown,
-                                        "Sort projects",
+                                        "Sort repos",
                                         ButtonSize::Xs,
                                     ),
                                     "sort-projects",
@@ -439,7 +441,7 @@ impl Workspace {
                     )
                     )
                     .child(
-                        ui::icon_button("add-project", Icon::Plus, "Add project", ButtonSize::Xs)
+                        ui::icon_button("add-project", Icon::Plus, "Add repo", ButtonSize::Xs)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.choose_project(window, cx)),
                             ),
@@ -724,14 +726,8 @@ impl Workspace {
     /// Asks before a project with tabs open is removed, which closes them and any agents running in them.
     pub(in crate::workspace) fn remove_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (project, focus) = self.side.removing.as_ref()?;
-        let name = self
-            .projects
-            .iter()
-            .find(|entry| &entry.path == project)
-            .map_or_else(
-                || project.to_string_lossy().into_owned(),
-                |p| p.name.clone(),
-            );
+        let name = self.project_name(project).map_or_else(|| project.to_string_lossy().into_owned(), str::to_owned);
+        let is_home = self.homes.iter().any(|home| &home.path == project);
         let tabs = self.open_tabs(project);
         let (backdrop, panel) = ui::dialog("remove-project", "Remove project", focus, 400.0, 176.0);
         let project = project.clone();
@@ -766,10 +762,15 @@ impl Workspace {
                                         .flex_1()
                                         .text_size(px(13.0))
                                         .text_color(rgb(theme::muted_foreground()))
-                                        .child(format!(
-                                            "Its {tabs} open tab{} will close, running agents included. The folder stays where it is.",
-                                            if tabs == 1 { "" } else { "s" }
-                                        )),
+                                        .child(if is_home {
+                                            "It leaves Wings and its open chats close, running agents included. Its folder and your repos stay where they are."
+                                                .to_owned()
+                                        } else {
+                                            format!(
+                                                "Its {tabs} open tab{} will close, running agents included. The folder stays where it is.",
+                                                if tabs == 1 { "" } else { "s" }
+                                            )
+                                        }),
                                 )
                                 .child(
                                     ui::dialog_footer()

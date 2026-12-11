@@ -27,6 +27,8 @@ pub(super) enum MenuTarget {
     /// A pane, by the "…" of a header too narrow for all its buttons: those it moved here come first in the menu.
     PaneMore(usize, Vec<PaneAction>),
     Project(PathBuf),
+    /// A Projects home, by its row in the Projects view.
+    Home(PathBuf),
     /// An agent in the sidebar, by its pane.
     Agent(usize),
     /// A plugin's sidebar page, by its title bar button or its header in the right sidebar.
@@ -46,7 +48,7 @@ pub(super) struct Menu {
 
 fn target_path(target: &MenuTarget) -> PathBuf {
     match target {
-        MenuTarget::Project(path) => path.clone(),
+        MenuTarget::Project(path) | MenuTarget::Home(path) => path.clone(),
         _ => PathBuf::new(),
     }
 }
@@ -102,6 +104,7 @@ impl Workspace {
             MenuTarget::Pane(pane) => self.pane_items(*pane, &[]),
             MenuTarget::PaneMore(pane, moved) => self.pane_items(*pane, moved),
             MenuTarget::Project(path) => self.project_items(path),
+            MenuTarget::Home(path) => self.home_items(path),
             MenuTarget::Agent(pane) => self.agent_items(*pane),
             MenuTarget::Sidebar(key) => self.sidebar_items(key),
             MenuTarget::RailNew => self.rail_new_items(),
@@ -155,6 +158,7 @@ impl Workspace {
             MenuTarget::Pane(pane) => self.pane_items(*pane, &[]),
             MenuTarget::PaneMore(pane, moved) => self.pane_items(*pane, moved),
             MenuTarget::Project(path) => self.project_items(path),
+            MenuTarget::Home(path) => self.home_items(path),
             MenuTarget::Agent(pane) => self.agent_items(*pane),
             MenuTarget::Sidebar(key) => self.sidebar_items(key),
             MenuTarget::RailNew => self.rail_new_items(),

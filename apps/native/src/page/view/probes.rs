@@ -105,6 +105,12 @@ impl PageView {
         self.arrived.is_some_and(|at| now.saturating_duration_since(at) < crate::ui::motion::RISE)
     }
 
+    /// Whether the workspace last said the page is on screen (`set_visible`), none before it said.
+    #[cfg(feature = "test-support")]
+    pub fn visible(&self) -> Option<bool> {
+        self.shown.get()
+    }
+
     /// How many times the page has rendered.
     #[cfg(feature = "test-support")]
     pub fn renders(&self) -> usize {

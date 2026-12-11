@@ -237,10 +237,7 @@ impl Workspace {
     /// Like `agent_row`, for a tab's agent: its name, project, state and what it does, and a click shows its tab.
     /// The name of the project at `path`, as the tab agents' rows say it.
     pub(super) fn tab_agent_project(&self, path: &std::path::Path) -> String {
-        self.projects
-            .iter()
-            .find(|p| p.path == path)
-            .map_or_else(|| path.to_string_lossy().into_owned(), |p| p.name.clone())
+        self.project_name(path).map_or_else(|| path.to_string_lossy().into_owned(), str::to_owned)
     }
 
     pub(super) fn tab_agent_row(

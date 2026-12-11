@@ -132,6 +132,10 @@ impl Workspace {
 
     /// A project with no tabs open: what Settings, General says projects open with. A page that is gone opens a terminal.
     pub(super) fn first_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A home opens on its coordinator chat, whatever repos open with.
+        if self.home_shown() {
+            return self.show_view_tab(None, window, cx);
+        }
         if self.prefs.project_opens == "project" && self.project_info.is_some() {
             return self.open_project_page(self.config.project.clone(), window, cx);
         }
@@ -140,7 +144,7 @@ impl Workspace {
         {
             return;
         }
-        if self.view() == super::views::View::Chat {
+        if self.view().paged() {
             return self.show_view_tab(None, window, cx);
         }
         self.new_terminal(window, cx);
@@ -179,6 +183,7 @@ impl Workspace {
             .projects
             .iter()
             .map(|project| project.path.clone())
+            .chain(self.homes.iter().map(|home| home.path.clone()))
             .filter(|path| *path != self.config.project && !self.parked.contains_key(path))
             .collect();
         for path in hidden {
@@ -295,11 +300,17 @@ impl Workspace {
             // The removed project left nothing to keep.
             self.welcome = false;
             self.config.project = path;
+            self.follow_kind();
             return self.enter_project(window, cx);
         }
         if path == self.config.project {
             if seen {
                 self.notify_pieces(&[super::parts::Piece::Sidebar], cx);
+            }
+            // The Projects view with no home, over this repo: choosing the repo brings its own view back.
+            if self.view == super::views::View::Projects && !self.home_shown() {
+                self.follow_kind();
+                self.show_view_tab(None, window, cx);
             }
             return;
         }
@@ -316,6 +327,7 @@ impl Workspace {
         self.begin_card_slide(&path, cx);
         self.park_shown();
         self.config.project = path.clone();
+        self.follow_kind();
         match self.parked.remove(&path) {
             Some(parked) => {
                 // The tab on screen when it was parked stays the front one until `show_view_tab` decides.
@@ -496,7 +508,18 @@ impl Workspace {
 
     /// The project's name as the sidebar lists it, else its folder.
     pub(super) fn project_label(&self) -> String {
-        self.projects.iter().find(|p| p.path == self.config.project).map_or_else(|| self.config.project.to_string_lossy().into_owned(), |p| p.name.clone())
+        self.project_name(&self.config.project).map_or_else(|| self.config.project.to_string_lossy().into_owned(), str::to_owned)
+    }
+
+    /// The name of the repo project or home at `path`.
+    pub(super) fn project_name(&self, path: &std::path::Path) -> Option<&str> {
+        let repo = self.projects.iter().find(|p| p.path == path).map(|p| p.name.as_str());
+        repo.or_else(|| self.homes.iter().find(|h| h.path == path).map(|h| h.name.as_str()))
+    }
+
+    /// Whether `path` is a repo project or a home that is still listed.
+    pub(super) fn knows_project(&self, path: &std::path::Path) -> bool {
+        self.project_name(path).is_some()
     }
 
     pub(super) fn project_key(&self) -> String {

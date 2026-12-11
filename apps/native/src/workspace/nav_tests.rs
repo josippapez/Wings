@@ -33,7 +33,7 @@ fn terminal_row(index: usize) -> Point<Pixels> {
 
 /// The row's close button, 4px in from the right end of the 248px sidebar's `px-2` column.
 fn close_button(row: Point<Pixels>) -> Point<Pixels> {
-    point(px(248.0 - 8.0 - 4.0 - 10.0), row.y)
+    point(px(272.0 - 8.0 - 4.0 - 10.0), row.y)
 }
 
 fn click(window: &mut TestAppWindow<Workspace>, at: Point<Pixels>) {

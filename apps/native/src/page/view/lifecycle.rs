@@ -475,6 +475,7 @@ impl PageView {
             holding: Cell::new(false),
             terminals_told: None,
             tabs: Vec::new(),
+            linked: Vec::new(),
             tabs_told: None,
             project_tabs_told: None,
             placed_told: RefCell::new(None),

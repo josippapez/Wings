@@ -21,7 +21,7 @@ fn projects_are_the_published_workspace_list_and_changes_reach_existing_frames()
         id: "/repo".into(),
         path: "/repo".into(),
         name: "Repo".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     };
     rig.host.publish_projects(vec![project.clone()]);
     assert_eq!(
@@ -302,7 +302,7 @@ fn a_tab_opens_in_the_project_its_id_names_and_in_no_other() {
         json!({ "contributes": { "views": [{ "id": "history", "title": "History", "page": "history.html", "opens": ["sidebar", "tab"] }] } }),
         vec![],
     );
-    rig.host.publish_projects(vec![Project { id: "other".into(), path: "/elsewhere".into(), name: "Other".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: "other".into(), path: "/elsewhere".into(), name: "Other".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     let tab = |project: Value| json!({ "id": "history", "as": "tab", "newTab": true, "projectId": project });
     rig.allows("openView", tab(json!("other")));
     let Seen::OpenView(plan) = &rig.env.seen()[0] else {

@@ -13,7 +13,7 @@ fn changes_lists_what_changed_opens_a_files_diff_through_main_and_searches_the_h
         id: root.to_string_lossy().into(),
         path: root.to_string_lossy().into(),
         name: "Fixture".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     }]);
     rig.host.publish_panes(vec![pane("1", &root.to_string_lossy())]);
     let (on_event, main_errors) = errors();
@@ -74,7 +74,7 @@ fn worktrees_sidebar_loads_the_actual_native_bundle_refreshes_on_git_and_opens_a
         id: root.to_string_lossy().into(),
         path: root.to_string_lossy().into(),
         name: "Fixture worktrees".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     }]);
     rig.host
         .publish_panes(vec![pane("1", &root.to_string_lossy())]);
@@ -104,13 +104,13 @@ fn worktrees_sidebar_loads_the_actual_native_bundle_refreshes_on_git_and_opens_a
             id: root.to_string_lossy().into(),
             path: root.to_string_lossy().into(),
             name: "Fixture worktrees".into(),
-            parent_id: None, hidden_sections: Vec::new(),
+            parent_id: None, hidden_sections: Vec::new(), home: None,
         },
         Project {
             id: linked.to_string_lossy().into(),
             path: linked.to_string_lossy().into(),
             name: "Fixture feature".into(),
-            parent_id: None, hidden_sections: Vec::new(),
+            parent_id: None, hidden_sections: Vec::new(), home: None,
         },
     ]);
     rig.host.publish_git(&[root.to_string_lossy().into()]);
@@ -155,7 +155,7 @@ fn worktrees_sidebar_loads_forty_projects_within_its_turns() {
                 id: root.to_string_lossy().into(),
                 path: root.to_string_lossy().into(),
                 name: root.file_name().unwrap().to_string_lossy().into(),
-                parent_id: None, hidden_sections: Vec::new(),
+                parent_id: None, hidden_sections: Vec::new(), home: None,
             })
             .collect(),
     );

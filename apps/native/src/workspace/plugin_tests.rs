@@ -377,6 +377,7 @@ fn a_project_section_changing_draws_the_sidebar_and_not_the_main_column() {
             parent: None,
             view: "board".into(),
             args: None,
+            select: None,
         }];
         let event = super::plugin_env::UiEvent::ProjectSection {
             plugin: "sectioner".into(),
@@ -931,8 +932,8 @@ fn a_diff_docks_beside_the_tab_it_opened_from_and_shows_only_on_that_tab() {
     let full = terminal_right(&window, 0);
     let first = window.read(|w, _| w.active());
     open_diff(&mut window);
-    // In the 1000 window the tab keeps its 320 beside the 248 sidebar, and the dock has what's left, under its 620.
-    let width = 1000.0 - 248.0 - 320.0;
+    // In the 1000 window the tab keeps its 320 beside the 272 sidebar, and the dock has what's left, under its 620.
+    let width = 1000.0 - 272.0 - 320.0;
     let docked = (1000.0 - width + 1.0, 1000.0);
     let at = diff_at();
     assert_eq!((at.left().as_f32(), at.right().as_f32()), docked);
@@ -1000,7 +1001,7 @@ fn a_window_too_narrow_for_the_dock_shows_the_diff_filling_it() {
     window.draw();
     open_diff(&mut window);
     window.draw();
-    // 800 less the 248 sidebar leaves the tab's 320 and only 232 for the dock, under its 360.
+    // 800 less the 272 sidebar leaves the tab's 320 and only 232 for the dock, under its 360.
     assert_eq!(
         diff_at(),
         gpui::Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(640.0)))
@@ -1138,7 +1139,7 @@ fn a_narrow_window_shows_a_sidebar_diff_filling_it() {
     open_side(&app, &mut window);
     open_diff_from(&mut window, "side");
     settle_slide(&app, &mut window);
-    // 600 less the 248 sidebar and the 64 sliver is under the dock's 360.
+    // 600 less the 272 sidebar and the 64 sliver is under the dock's 360.
     let at = diff_at();
     assert_eq!((at.left().as_f32(), at.right().as_f32()), (1.0, 600.0));
 }
@@ -1263,14 +1264,14 @@ fn dragging_the_docked_diffs_edge_resizes_the_terminal_once_when_it_settles() {
     open_diff(&mut window);
     settle(&mut window);
     let (before, start) = (grid(&window), terminal_right(&window, 0));
-    // The dock has the 432 the 1000 window leaves it, so it can only get narrower: the pointer goes right, from the
-    // gap left of the dock.
-    let mut x = 1000.0 - 432.0 - 4.0;
+    // The dock has the 408 the 1000 window leaves it beside the 272 sidebar, so it can only get narrower: the pointer
+    // goes right, from the gap left of the dock.
+    let mut x = 1000.0 - 408.0 - 4.0;
     window.simulate_mouse_down(point(px(x), px(300.0)), MouseButton::Left);
     let (mut grids, mut frames, mut drawn, mut slowest) =
         (vec![before], 0, Duration::ZERO, Duration::ZERO);
-    // 30 frames of 16ms, the pointer 2 points further right each.
-    for _ in 0..30 {
+    // 20 frames of 16ms, the pointer 2 points further right each: the dock stops at its 360.
+    for _ in 0..20 {
         x += 2.0;
         window.simulate_event(gpui::MouseMoveEvent {
             position: point(px(x), px(300.0)),
@@ -1297,7 +1298,7 @@ fn dragging_the_docked_diffs_edge_resizes_the_terminal_once_when_it_settles() {
         drawn.as_secs_f64() * 1000.0 / frames as f64,
         slowest.as_secs_f64() * 1000.0,
     );
-    assert_eq!(gained, 60.0, "the panes follow the pointer");
+    assert_eq!(gained, 40.0, "the panes follow the pointer");
     assert_eq!(
         grids.len(),
         2,
@@ -3259,7 +3260,7 @@ fn dragging_the_right_sidebars_edge_resizes_it_within_its_limits_and_saves_when_
     release(&mut window, 1600.0);
     assert_eq!((width(&window), saved()), (MIN_WIDTH, Some(MIN_WIDTH)));
 
-    // In a 1000 window, the widest it draws is what leaves the panes 320 beside the 248 sidebar, and a drag starts from
+    // In a 1000 window, the widest it draws is what leaves the panes 320 beside the 272 sidebar, and a drag starts from
     // there.
     drag(&mut window, 1600.0, MIN_WIDTH, 0.0);
     release(&mut window, 0.0);
@@ -3268,7 +3269,7 @@ fn dragging_the_right_sidebars_edge_resizes_it_within_its_limits_and_saves_when_
     window.simulate_resize(size(px(1000.0), px(640.0)));
     window.update(|_, window, cx| window.bounds_changed(cx));
     window.draw();
-    let room = 1000.0 - 248.0 - 320.0;
+    let room = 1000.0 - 272.0 - 320.0;
     assert_eq!(right_edge(&window), 1000.0 - room - gap);
     drag(&mut window, 1000.0, room, 1000.0 - room + 4.0 + 10.0);
     release(&mut window, 1000.0 - room + 4.0 + 10.0);
@@ -3321,8 +3322,8 @@ fn dragging_the_right_sidebars_edge_resizes_the_terminal_once_when_it_settles() 
     window.simulate_mouse_down(point(px(x), px(300.0)), MouseButton::Left);
     let (mut grids, mut frames, mut drawn, mut slowest) =
         (vec![before], 0, Duration::ZERO, Duration::ZERO);
-    // 30 frames of 16ms, the pointer 2 points further left each.
-    for _ in 0..30 {
+    // 20 frames of 16ms, the pointer 2 points further left each: the 408 the sidebar leaves the panes holds 360 + 40.
+    for _ in 0..20 {
         x -= 2.0;
         window.simulate_event(gpui::MouseMoveEvent {
             position: point(px(x), px(300.0)),
@@ -3349,7 +3350,7 @@ fn dragging_the_right_sidebars_edge_resizes_the_terminal_once_when_it_settles() 
         drawn.as_secs_f64() * 1000.0 / frames as f64,
         slowest.as_secs_f64() * 1000.0,
     );
-    assert_eq!(moved, 60.0, "the panes follow the pointer");
+    assert_eq!(moved, 40.0, "the panes follow the pointer");
     assert_eq!(
         grids.len(),
         2,
@@ -3692,10 +3693,10 @@ fn the_sidebar_lists_no_plugin_pages() {
         assert!(w.plugin_list(cx).is_none());
     });
     window.draw();
-    // Their icons show only on their buttons in the project bar, right of the 248 sidebar.
+    // Their icons show only on their buttons in the project bar, right of the 272 sidebar.
     for glyph in ["git-compare", "own"] {
         assert!(
-            glyph_at(glyph).is_none_or(|at| at.left() >= px(248.0)),
+            glyph_at(glyph).is_none_or(|at| at.left() >= px(272.0)),
             "{glyph} in the sidebar"
         );
     }

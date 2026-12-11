@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.216 · 2026-12-11
+
+- **Projects**: a third view beside Chat and Terminals for work that spans several repos. New project picks the repos from your sidebar and makes a folder in `~/Wings Projects` for its instructions, memory and files. Its chat reads every repo, splits the work into threads (a chat per repo, each in its own worktree) and gets a report from each thread when its turn ends.
+- **Threads and Context panes**: beside a project's chat, Threads groups its threads by what they need and opens one with its live chat, or its last report, its question and a field to steer it; Context edits the instructions and shows the repos, memory and files. Each project lists its threads under it in the sidebar.
+- **The sidebar's toggle sits in its bottom row** while the sidebar is open, and the view switch moves right on a narrow sidebar instead of sitting across its edge. On a window under 800 points the title bar's "needs you" shows only its count. The sidebar's repo list is now called Repos.
+- **Chat 0.101.0** needs this Wings: the project chat, its threads and the two panes. **wings-plugin 0.3.7** adds `onSectionSelect` and `editProject`.
+
 ## 0.2.215 · 2026-12-11
 
 - **A closed account's Browser lets go of its memory**: once the last Browser tab of a Claude account's profile closes, the profile unloads and its extensions stop, so they no longer hold memory until Wings quits. The next tab of that account loads them again. The profile of the first page Wings opened stays loaded.

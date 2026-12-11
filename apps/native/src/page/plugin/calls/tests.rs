@@ -1423,7 +1423,7 @@ fn a_dock_status_is_cleaned_and_bounded_null_takes_it_away_and_the_project_has_t
         path: "/work".into(),
         name: "Work".into(),
         parent_id: None,
-        hidden_sections: Vec::new(),
+        hidden_sections: Vec::new(), home: None,
     }]);
     let last = |rig: &Rig| match rig.env.seen().pop() {
         Some(Seen::DockStatus(plugin, project, status)) => (plugin, project, status),
@@ -1516,7 +1516,7 @@ fn past_sessions_are_the_projects_and_need_its_prompts_granted() {
     assert_eq!(ids(rig.allows("pastSessions", json!({ "query": "build" }))), ["s1"]);
     assert_eq!(ids(rig.allows("pastSessions", json!({ "limit": 1 }))), ["s1"]);
     // Another project of Wings by its id, not only the one on screen; any other id is refused.
-    let other = Project { id: "other".into(), name: "Other".into(), path: "/elsewhere".into(), parent_id: None, hidden_sections: Vec::new() };
+    let other = Project { id: "other".into(), name: "Other".into(), path: "/elsewhere".into(), parent_id: None, hidden_sections: Vec::new(), home: None };
     rig.host.publish_projects(vec![other]);
     assert_eq!(ids(rig.allows("pastSessions", json!({ "projectId": "other" }))), ["s2"]);
     assert_eq!(rig.refuses("pastSessions", json!({ "projectId": "/etc" })), "no project /etc");

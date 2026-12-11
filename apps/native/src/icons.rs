@@ -83,6 +83,7 @@ icons!(
     Grok = "grok",
     Inbox = "inbox",
     Keyboard = "keyboard",
+    Layers = "layers",
     List = "list",
     ListTree = "list-tree",
     ListTodo = "list-todo",

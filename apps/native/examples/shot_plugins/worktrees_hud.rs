@@ -58,7 +58,7 @@ pub(super) fn worktrees(out: PathBuf) {
             env: std::sync::Arc::new(FixtureEnv(dev.clone())),
         },
     );
-    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(),
+    host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(),
         id: root.to_string_lossy().into(),
         path: root.to_string_lossy().into(),
         name: "acme-web".into(),
@@ -105,7 +105,7 @@ pub(super) fn claude_accounts(out: PathBuf) {
         Access { plugin: wings_plugins::manifest::Plugin { manifest, dir: root.clone(), icon_svg: None }, builtin: false, env: std::sync::Arc::new(FixtureEnv(root.clone())) },
     );
     let project = root.to_string_lossy().into_owned();
-    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: project.clone(), name: "wings".into(), parent_id: None, path: project }]);
+    host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "wings".into(), parent_id: None, path: project }]);
     host.publish_project(Some(&root));
     let mut cx = app();
     // 320 is the width the sidebar panel and the popover really have.

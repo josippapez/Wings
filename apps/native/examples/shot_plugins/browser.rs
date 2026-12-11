@@ -77,7 +77,7 @@ pub(super) fn browser(out: PathBuf) {
         },
     );
     let id = project_dir.display().to_string();
-    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: id.clone(), name: "acme-web".into(), parent_id: None, path: id }]);
+    host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: id.clone(), name: "acme-web".into(), parent_id: None, path: id }]);
     // The terminal the start page's dev servers listen in, which is the project's own.
     host.publish_panes(vec![PaneEntry {
         pane_id: "shot-web".into(),

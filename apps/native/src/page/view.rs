@@ -421,6 +421,8 @@ pub struct PageView {
     terminals_told: Option<String>,
     /// The tabs the page opened for its agent, by tab id: the only ones its `OpenedTab` nodes draw.
     tabs: Vec<usize>,
+    /// Those of `tabs` that belong to other projects (`linked`).
+    linked: Vec<usize>,
     /// The list of them the page was last told, which a page that starts again is told again.
     tabs_told: Option<String>,
     /// The project's tabs the page was last told of (`projectTabs`), which a page that starts again is told again.

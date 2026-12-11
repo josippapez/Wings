@@ -326,6 +326,8 @@ fn with_the_sidebar_hidden_the_title_bar_counts_the_plugins_that_need_you() {
     say(&mut window, "pulls", Some(&here), status("ok", "success"));
     until(&app, &mut window, "pulls never calmed", |w| w.dock_alerts().len() == 1);
     assert_eq!(super::dock::alert_text(1), "1 needs you");
+    // On a narrow window the count stands alone, so the page's head keeps room for its title.
+    assert_eq!((super::dock::alert_shown(1, 1000.0), super::dock::alert_shown(1, 640.0)), ("1 needs you".to_owned(), "1".to_owned()));
     say(&mut window, "issues", Some(&here), status("ok", ""));
     until(&app, &mut window, "the statuses never calmed", |w| w.dock_alerts().is_empty());
     redraw(&mut window);

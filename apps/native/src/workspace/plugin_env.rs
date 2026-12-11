@@ -865,6 +865,10 @@ impl Env for AppEnv {
             .map_err(|_| "The Wings window is closed or busy".into())
     }
 
+    fn edit_project(&self, home: &str) {
+        self.send(UiEvent::EditProject(home.to_owned()));
+    }
+
     fn set_section_sort(&self, plugin: &str, section: &str, sort: &str) {
         self.send(UiEvent::SectionSort {
             plugin: plugin.to_owned(),
@@ -948,7 +952,8 @@ impl Workspace {
         self.tell_placed(cx);
         for parked in self.parked.values() {
             for tab in &parked.tabs.plugin_tabs {
-                tab.page.read(cx).set_visible(false);
+                // Not a tab linked to the front tab, which draws it in its pane from here.
+                tab.page.read(cx).set_visible(self.tab_docked(tab, cx));
             }
         }
         for (key, page) in &self.sidebar_pages {
@@ -1008,7 +1013,7 @@ impl Workspace {
                 // stays where it is, as `showProjectTab` does; anywhere else it is a tab that comes to the front.
                 let chat = beside
                     .and_then(|(plugin, frame)| self.page_tab_of(&plugin, frame))
-                    .filter(|page| self.view() == super::views::View::Chat && self.shows_terminals(*page));
+                    .filter(|page| self.view().paged() && self.shows_terminals(*page));
                 match (chat, tab) {
                     (Some(page), Active::Terminal(id)) => {
                         self.shown.lent.insert(id, page);
@@ -1042,7 +1047,7 @@ impl Workspace {
     ) {
         let shown = self.config.project.clone();
         let project = plan.project.clone();
-        if !self.projects.iter().any(|open| open.path == project) {
+        if !self.knows_project(&project) {
             return reply.err("The pane's project is no longer open".into());
         }
         let placed = self.in_project(project, window, cx, |this, window, cx| this.place_plugin_pane(plan, window, cx));

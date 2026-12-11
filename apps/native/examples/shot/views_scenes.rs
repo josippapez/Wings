@@ -232,7 +232,7 @@ fn crumbs(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str)
 }
 
 /// A page that starts with a slim `Bar` as the chat's header does: a status dot and a long title, then icon buttons. Under it a few lines and a message box.
-fn head_chat_page() -> String {
+pub(super) fn head_chat_page() -> String {
     let text = |id: u64, words: &str| serde_json::json!({ "id": id, "type": "Text", "children": [{ "id": id + 1000, "type": "#text", "text": words }] });
     let button = |id: u64, label: &str, glyph: &str| serde_json::json!({ "id": id, "type": "Button", "props": { "variant": "ghost", "size": "icon-sm", "label": label },
         "children": [{ "id": id + 1000, "type": "Icon", "props": { "name": glyph, "size": 16 } }] });

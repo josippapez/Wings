@@ -77,7 +77,7 @@ fn pr_rig() -> (Rig, PathBuf) {
     git(&repo, &["branch", "-M", "ada/sync-retry"]);
     let path = repo.to_string_lossy().to_string();
     *rig.env.projects.lock().unwrap() = vec![repo.clone()];
-    rig.host.publish_projects(vec![Project { id: path.clone(), path, name: "web".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: path.clone(), path, name: "web".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     // The project on screen, which the app always says and the pages follow.
     rig.host.publish_project(Some(&repo));
     (rig, repo)

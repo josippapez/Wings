@@ -36,6 +36,15 @@ pub struct Project {
     /// The sections the user turned off for this project, as `plugin:section`, so a plugin skips its work for it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden_sections: Vec<String>,
+    /// Set for a Projects home, which only Wings' own chat is told about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<ProjectHome>,
+}
+
+/// What a home has of its repos, by their project ids.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProjectHome {
+    pub repos: Vec<String>,
 }
 
 /// What the window shows of a local file itself, instead of handing it to the file's default app.
@@ -56,7 +65,7 @@ impl From<Space> for Project {
             id: space.path.clone(),
             name: space.name,
             path: space.path,
-            parent_id: None, hidden_sections: Vec::new(),
+            parent_id: None, hidden_sections: Vec::new(), home: None,
         }
     }
 }
@@ -783,6 +792,8 @@ pub trait Env: Send + Sync + 'static {
     /// The plugin said which of its section's sorts its rows are in, for every project. The host has checked the plugin
     /// declares the sort.
     fn set_section_sort(&self, _plugin: &str, _section: &str, _sort: &str) {}
+    /// Wings' own chat asked for the Edit project dialog of the home `home` (its id, the folder). The host has checked it is the chat.
+    fn edit_project(&self, _home: &str) {}
     /// The plugin set, or with `None` took away, the badge of a pane.
     fn set_badge(&self, plugin: &str, pane: &str, badge: Option<Badge>);
     /// The plugin set, or with `None` took away, the status under a pane's terminal.

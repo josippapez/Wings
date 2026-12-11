@@ -478,7 +478,7 @@ fn repo_host(out: &std::path::Path, id: &str, manifest: &str) -> (PluginHost, St
             env: std::sync::Arc::new(FixtureEnv(project)),
         },
     );
-    host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(),
+    host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(),
         id: path.clone(),
         name: "web".into(),
         parent_id: None,

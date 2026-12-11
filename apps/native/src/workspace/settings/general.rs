@@ -61,7 +61,7 @@ impl Workspace {
             ),
             self.select_row(
                 "new-project-opens",
-                "Projects open with",
+                "Repos open with",
                 "The first tab of a project that has no tabs open, like one you just added.",
                 opens,
                 cx,

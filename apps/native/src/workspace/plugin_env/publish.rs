@@ -6,7 +6,8 @@ use wings_plugins::transcript::{Line, transcript_event};
 use super::UiEvent;
 use crate::{
     agents::AgentKind,
-    page::plugin::{AgentEntry, Env, PaneEntry, Project, SessionEntry},
+    page::plugin::{AgentEntry, Env, PaneEntry, Project, ProjectHome, SessionEntry},
+    projects::HomeEntry,
     workspace::{Active, Workspace},
 };
 
@@ -50,9 +51,11 @@ impl Workspace {
         }
         for installed in &self.plugins {
             installed.host.publish_panes(entries.clone());
+            // Only Wings' own chat sees the homes: any other plugin would treat one as a repo.
+            let homes: &[HomeEntry] = if wings_plugins::permissions::is_session_chat(&installed.plugin, installed.builtin) { &self.homes } else { &[] };
             installed
                 .host
-                .publish_projects(published_projects(&self.projects, &self.side));
+                .publish_projects(published_projects(&self.projects, homes, &self.side));
             installed
                 .host
                 .publish_project_in(Some(self.config.project.as_path()), self.page_tab_folder());
@@ -88,6 +91,8 @@ impl Workspace {
         self.sync_plugin_agents();
         // A tab opened for this one, shown as a tab of its own, names it and shows what its agent does.
         self.tell_placed(cx);
+        // A thread's session id is set after its tab opens, and a tab linked to another is the one whose agent says so.
+        self.sync_page_tabs(cx);
         self.notify_pieces(&[crate::workspace::parts::Piece::Sidebar, crate::workspace::parts::Piece::TitleBar], cx)
     }
 
@@ -167,6 +172,7 @@ impl Workspace {
             (&project.path, &project.name).hash(&mut hasher);
             self.side.sections_off(&project.path).hash(&mut hasher);
         }
+        self.homes.hash(&mut hasher);
         let focused = self.focused_pane_of_tab();
         for (id, path) in panes {
             let info = self.pane_info.get(id);
@@ -291,12 +297,26 @@ impl Workspace {
     }
 }
 
-/// The project list as plugins know it. A worktree follows its project in the list, which is its `parentId`.
+/// The project list as plugins know it. A worktree follows its project in the list, which is its `parentId`. The homes
+/// come last, each with the ids of its repos.
 fn published_projects(
     projects: &[crate::projects::ProjectEntry],
+    homes: &[HomeEntry],
     side: &crate::workspace::sidebar::State,
 ) -> Vec<Project> {
     let mut top = None;
+    let homes = homes.iter().map(|home| {
+        let id = home.path.to_string_lossy().into_owned();
+        let repos = home.repos.iter().map(|repo| repo.path.to_string_lossy().into_owned()).collect();
+        Project {
+            id: id.clone(),
+            name: home.name.clone(),
+            hidden_sections: Vec::new(),
+            path: id,
+            parent_id: None,
+            home: Some(ProjectHome { repos }),
+        }
+    });
     projects
         .iter()
         .map(|project| {
@@ -313,7 +333,9 @@ fn published_projects(
                 hidden_sections: side.sections_off(&project.path),
                 path: id,
                 parent_id,
+                home: None,
             }
         })
+        .chain(homes)
         .collect()
 }

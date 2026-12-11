@@ -280,9 +280,14 @@ pub struct Settings {
     /// status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dock_pins: Option<Vec<String>>,
-    /// `chat` or `terminals`: the view the window is in. Absent is terminals.
+    /// `chat`, `terminals` or `projects`: the view the window is in. Absent is terminals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    /// The Projects home and the repo that were last on screen, which Projects and Chat or Terminals come back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_home: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -31,7 +31,6 @@ use super::{
     project_tab_list::ProjectTab,
     tabs_rail::glyph,
     title_bar::TITLE_BAR_HEIGHT,
-    views::View,
     Workspace,
 };
 
@@ -176,7 +175,7 @@ fn head_width(title: usize, name: usize) -> f32 {
 impl Workspace {
     /// The Chat view shows a page the head is Wings': any but a chat, which draws its own.
     pub(super) fn tab_head_applies(&self) -> bool {
-        if self.view() != View::Chat || self.welcome {
+        if !self.view().paged() || self.welcome {
             return false;
         }
         match self.shown.active {
@@ -325,8 +324,8 @@ impl Workspace {
     }
 
     /// Where the head's first content would start with no head before it: after the floating nav cluster, or the inset.
-    fn head_base(&self, window: &Window) -> f32 {
-        if self.docked() { 0.0 } else { self.nav_width(window) }
+    pub(super) fn head_base(&self, window: &Window) -> f32 {
+        if self.docked() { self.nav_overflow(window) } else { self.nav_width(window) }
     }
 
     /// What the head takes at a headed page's start, with the gap after it, and None where the page's own head has no

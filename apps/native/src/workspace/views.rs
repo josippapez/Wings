@@ -1,6 +1,12 @@
-//! The Chat and Terminals views: Terminals is the window's tab strip and panes;
+//! The Chat, Terminals and Projects views: Terminals is the window's tab strip and panes;
 //! Chat has no strip, carries the project bar in the title bar's row, and shows only the pages: a chat, the project page,
-//! Issues or another plugin's page. Each view remembers the tab it last showed in each project.
+//! Issues or another plugin's page. Projects draws its main column the same way, for a Projects home. Each view remembers
+//! the tab it last showed in each project.
+//!
+//! The view follows the kind of project on screen: a home is shown only in Projects, a repo only in Chat or Terminals.
+//! Choosing a view of the other kind switches to the last project of that kind.
+
+use std::path::PathBuf;
 
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgb};
 
@@ -19,6 +25,7 @@ pub(super) enum View {
     Chat,
     #[default]
     Terminals,
+    Projects,
 }
 
 impl View {
@@ -26,18 +33,35 @@ impl View {
         match self {
             View::Chat => "chat",
             View::Terminals => "terminals",
+            View::Projects => "projects",
         }
     }
 
     pub(super) fn from_key(key: Option<&str>) -> Self {
-        if key == Some("chat") { View::Chat } else { View::Terminals }
+        match key {
+            Some("chat") => View::Chat,
+            Some("projects") => View::Projects,
+            _ => View::Terminals,
+        }
     }
 
+    /// The other of the two views of a repo.
     pub(super) fn other(self) -> Self {
         match self {
             View::Chat => View::Terminals,
-            View::Terminals => View::Chat,
+            View::Terminals | View::Projects => View::Chat,
         }
+    }
+
+    /// The view the toggle goes to: the other of Chat and Terminals, and from Projects `repos`, the view of the repos it was
+    /// last in.
+    pub(super) fn other_of(self, repos: View) -> Self {
+        if self == View::Projects { repos } else { self.other() }
+    }
+
+    /// Whether the view draws pages with no tab strip, Chat's way.
+    pub(super) fn paged(self) -> bool {
+        matches!(self, View::Chat | View::Projects)
     }
 }
 
@@ -56,15 +80,25 @@ impl Workspace {
     /// The tabs `view` shows, in strip order.
     pub(super) fn view_tabs(&self, view: View) -> Vec<Active> {
         let mut tabs = self.tabs();
-        if view == View::Chat {
-            tabs.retain(|tab| in_chat(*tab));
+        match view {
+            View::Chat => tabs.retain(|tab| in_chat(*tab)),
+            // A repo on screen has none of its own in Projects: the view shows its blank state.
+            // The Issues tab is a repo's.
+            View::Projects if self.home_shown() => tabs.retain(|tab| in_chat(*tab) && *tab != Active::Issues),
+            View::Projects => tabs.clear(),
+            View::Terminals => {}
         }
         tabs
     }
 
-    /// The Chat view has no tab to show: the window shows what to open first.
+    /// The Chat or Projects view has no tab to show: the window shows what to open first.
     pub(super) fn chat_blank(&self) -> bool {
-        self.view() == View::Chat && !self.view_tabs(View::Chat).contains(&self.shown.active) && self.chat_terminal().is_none()
+        self.view().paged() && !self.view_tabs(self.view()).contains(&self.shown.active) && self.chat_terminal().is_none()
+    }
+
+    /// A Projects home is on screen.
+    pub(super) fn home_shown(&self) -> bool {
+        !self.welcome && self.homes.iter().any(|home| home.path == self.config.project)
     }
 
     /// The terminal tab the Chat view shows alone, which the rail put on screen: it is never one of the view's saved tabs,
@@ -73,12 +107,13 @@ impl Workspace {
         let Active::Terminal(id) = self.shown.active else {
             return None;
         };
-        (self.view() == View::Chat && !self.welcome && self.shown.terminals.iter().any(|tab| tab.id == id)).then_some(id)
+        (self.view().paged() && !self.welcome && self.shown.terminals.iter().any(|tab| tab.id == id)).then_some(id)
     }
 
     fn slot(&self, view: View) -> Option<Active> {
         match view {
-            View::Chat => self.shown.chat_tab,
+            // A home keeps its tab where a repo keeps the Chat view's.
+            View::Chat | View::Projects => self.shown.chat_tab,
             View::Terminals => self.shown.terminals_tab,
         }
     }
@@ -88,7 +123,7 @@ impl Workspace {
         let view = self.view();
         if self.view_tabs(view).contains(&self.shown.active) {
             match view {
-                View::Chat => self.shown.chat_tab = Some(self.shown.active),
+                View::Chat | View::Projects => self.shown.chat_tab = Some(self.shown.active),
                 View::Terminals => self.shown.terminals_tab = Some(self.shown.active),
             }
         }
@@ -102,7 +137,7 @@ impl Workspace {
             .into_iter()
             .chain(preferred)
             .find(|tab| tabs.contains(tab))
-            .or_else(|| (view == View::Chat).then(|| tabs.first().copied()).flatten())
+            .or_else(|| view.paged().then(|| tabs.first().copied()).flatten())
     }
 
     /// Shows the tab the view in front shows (`view_tab`), or what a project with no tab shows.
@@ -113,15 +148,36 @@ impl Workspace {
         match (tab, view) {
             (Some(tab), _) => self.show(tab, window, cx),
             (None, View::Chat) => self.show_blank(window, cx),
+            // A home with no page open starts its coordinator chat.
+            (None, View::Projects) => {
+                if !(self.home_shown() && self.open_coordinator(window, cx)) {
+                    self.show_blank(window, cx);
+                }
+            }
             (None, View::Terminals) if self.shown.issues_open => self.show(Active::Issues, window, cx),
             (None, View::Terminals) => self.new_terminal(window, cx),
         }
     }
 
     /// Switches to `view` and shows its tab, or `show` when a tab is being shown by what switches (a terminal, from Chat).
+    /// A view of the other kind than the project on screen first switches to the last project of its kind.
     pub(super) fn set_view(&mut self, view: View, show: Option<Active>, window: &mut Window, cx: &mut Context<Self>) {
         if view == self.view() && show.is_none() {
             return;
+        }
+        if view == View::Projects {
+            return self.choose_projects(window, cx);
+        }
+        self.repo_view = view;
+        if self.home_shown() {
+            let Some(repo) = self.repo_to_show() else {
+                return;
+            };
+            // Taking the repo in puts the view of its kind in front.
+            self.switch_project(repo, window, cx);
+            if show.is_none() {
+                return;
+            }
         }
         self.remember_tab();
         self.view = view;
@@ -129,15 +185,84 @@ impl Workspace {
         self.clear_tab_slide();
         match show.or_else(|| self.view_tab(view, None)) {
             Some(tab) => self.show(tab, window, cx),
-            None if view == View::Chat => self.show_blank(window, cx),
+            None if view.paged() => self.show_view_tab(None, window, cx),
             None => self.show_view_tab(None, window, cx),
         }
     }
 
+    /// Chat and Terminals swap; from a home, it goes to the last repo, in the view it was last in.
     pub(super) fn toggle_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.welcome {
-            self.set_view(self.view().other(), None, window, cx);
+        if self.welcome {
+            return;
         }
+        let next = self.view().other_of(self.repo_view);
+        self.set_view(next, None, window, cx);
+    }
+
+    /// The repo to show when a home gives way: the last one shown, else the first listed.
+    pub(super) fn repo_to_show(&self) -> Option<PathBuf> {
+        self.last_repo
+            .clone()
+            .filter(|last| self.projects.iter().any(|repo| repo.path == *last))
+            .or_else(|| self.projects.first().map(|repo| repo.path.clone()))
+    }
+
+    /// Choosing Projects: the last home shown, else the first, else a blank view that offers to make one.
+    fn choose_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.home_shown() {
+            return;
+        }
+        let home = self
+            .last_home
+            .clone()
+            .filter(|last| self.homes.iter().any(|home| home.path == *last))
+            .or_else(|| self.homes.first().map(|home| home.path.clone()));
+        match home {
+            Some(home) => self.switch_project(home, window, cx),
+            None => self.show_projects_blank(window, cx),
+        }
+    }
+
+    /// The Projects view with no home to show, over the repo on screen.
+    pub(super) fn show_projects_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_tab();
+        self.view = View::Projects;
+        self.clear_tab_slide();
+        self.show_blank(window, cx);
+    }
+
+    /// The view that goes with the kind of project that just came on screen: Projects for a home, else the repo views.
+    pub(super) fn follow_kind(&mut self) {
+        let path = self.config.project.clone();
+        if self.homes.iter().any(|home| home.path == path) {
+            self.view = View::Projects;
+            self.last_home = Some(path);
+        } else {
+            if self.view == View::Projects {
+                self.view = self.repo_view;
+            }
+            if self.projects.iter().any(|repo| repo.path == path) {
+                self.last_repo = Some(path);
+            }
+        }
+    }
+
+    /// The home's coordinator chat in a tab of the home on screen: the chat plugin's page with the home's folder and id,
+    /// and, for a project just made, its goal as the first message (`first_goal`). Equal args reuse the tab. False without
+    /// the chat plugin.
+    pub(super) fn open_coordinator(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((plugin, view)) = self.chat.page.clone() else {
+            return false;
+        };
+        if !self.home_shown() {
+            return false;
+        }
+        let home = self.config.project.to_string_lossy().into_owned();
+        let mut args = serde_json::json!({ "cwd": home, "home": home, "provider": "claude-code/claude" });
+        if let Some((_, goal)) = self.first_goal.take_if(|(goal_home, _)| *goal_home == self.config.project) {
+            args["prompt"] = goal.into();
+        }
+        self.open_plugin_view(&plugin, &view, Some(args), window, cx)
     }
 
     /// Chat with no page open: no tab is on screen. Issues, not open then, stands for it, as with the welcome.
@@ -204,8 +329,12 @@ impl Workspace {
         true
     }
 
-    /// What Chat shows with no page open: a chat to start, or the project page without the chat plugin.
+    /// What Chat shows with no page open: a chat to start, or the project page without the chat plugin. In Projects, the
+    /// view's own blank state.
     pub(super) fn chat_blank_state(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.view() == View::Projects {
+            return self.projects_blank_state(cx);
+        }
         let (label, glyph) = if self.has_chat() {
             ("New chat", Icon::MessageSquare)
         } else {
@@ -278,7 +407,9 @@ impl Workspace {
                 self.slot(view)
             }
         };
-        (self.tab_ref(shown(View::Chat)), self.tab_ref(shown(View::Terminals)))
+        // A home's tab is kept where a repo keeps the Chat view's.
+        let paged = if self.view() == View::Projects { View::Projects } else { View::Chat };
+        (self.tab_ref(shown(paged)), self.tab_ref(shown(View::Terminals)))
     }
 }
 
@@ -370,6 +501,20 @@ impl Workspace {
                 self.show(Active::Plugin(id), window, cx);
             }
         }
+    }
+
+    /// The Projects view: the last home, or its blank state with none. `narrow` takes the sidebar to its narrowest.
+    pub fn shot_projects(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_view(View::Projects, None, window, cx);
+        if narrow {
+            self.side.width = 200.0;
+        }
+        cx.notify_workspace();
+    }
+
+    /// The menu of the home at `path`, where the pointer would be.
+    pub fn shot_home_menu(&mut self, path: PathBuf, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.open_menu(super::context_menu::MenuTarget::Home(path), at, cx);
     }
 
     /// Chat with every page closed.

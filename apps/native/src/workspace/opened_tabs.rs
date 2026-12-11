@@ -4,6 +4,8 @@
 //! `OpenedTab` node: the tab's own page, in a layer of the window as a page's terminals are, so what happens in it never
 //! draws the opener's page again.
 
+use std::path::Path;
+
 use crate::workspace::NotifyWorkspace;
 use gpui::{AnyElement, Context, Window, prelude::*};
 use gpui::{SharedString, StyleRefinement};
@@ -25,44 +27,84 @@ impl Workspace {
         self.shown.plugin_tabs.iter().filter(|opened| opened.opener == Some(tab)).map(|opened| opened.id).collect()
     }
 
+    /// The tabs linked to `tab` in any project, shown or parked, with their project: those whose agent was opened by the agent of
+    /// `tab` (its `opener` is `tab`'s session) and that no tab was opened for. A thread's chat lives in its repo's project, and
+    /// the coordinator in the home's, so tab ids (one counter for the whole window, never reused) are what tie them.
+    pub(super) fn linked_tabs_of(&self, tab: &super::plugins::PluginTab) -> Vec<(&Path, &super::plugins::PluginTab)> {
+        let Some(session) = tab.state.agent().and_then(|agent| agent.session_id) else { return Vec::new() };
+        let mut linked: Vec<_> = self
+            .all_plugin_tabs()
+            .filter(|(_, other)| other.id != tab.id && other.opener.is_none())
+            .filter(|(_, other)| other.state.agent().and_then(|agent| agent.opener).is_some_and(|opener| opener == session))
+            .collect();
+        linked.sort_by_key(|(_, other)| other.id);
+        linked
+    }
+
     /// Tells the page of each plugin tab that takes tabs which tabs it opened, with their plugin, view, the view's title, title, icon and whether
-    /// each was moved into a tab of its own (`own`), which the page then points at instead of drawing (`tabs`). A page hears the list again only when it changed.
+    /// each was moved into a tab of its own (`own`), which the page then points at instead of drawing (`tabs`). Tabs of other projects
+    /// whose agent its agent opened (`linked_tabs_of`) come after them, with `linked`, their `session` and `project`. A page hears the list
+    /// again only when it changed.
     pub(super) fn sync_page_tabs(&self, cx: &mut Context<Self>) {
         for tab in &self.shown.plugin_tabs {
             if !self.takes_tabs(&tab.plugin) {
                 continue;
             }
-            let opened = self.opened_tabs_of(tab.id);
-            let list: Vec<serde_json::Value> = opened
-                .iter()
-                .filter_map(|id| self.shown.plugin_tabs.iter().find(|tab| tab.id == *id))
-                .map(|tab| {
+            let mut opened = self.opened_tabs_of(tab.id);
+            let mut entries: Vec<(&super::plugins::PluginTab, Option<(&Path, String)>)> =
+                opened.iter().filter_map(|id| self.shown.plugin_tabs.iter().find(|tab| tab.id == *id)).map(|tab| (tab, None)).collect();
+            let linked = self.linked_tabs_of(tab);
+            let linked_ids: Vec<usize> = linked.iter().map(|(_, other)| other.id).collect();
+            for (project, other) in linked {
+                let session = other.state.agent().and_then(|agent| agent.session_id).unwrap_or_default();
+                entries.push((other, Some((project, session))));
+                opened.push(other.id);
+            }
+            let list: Vec<serde_json::Value> = entries
+                .into_iter()
+                .map(|(tab, linked)| {
                     let icon = self
                         .plugins
                         .iter()
                         .find(|installed| installed.id == tab.plugin)
                         .and_then(|installed| installed.plugin.manifest.contributes.views.iter().find(|view| view.id == tab.view))
                         .map_or("", |view| view.icon.as_str());
-                    serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own, "asked": tab.asked, "viewTitle": tab.title })
+                    let mut entry = serde_json::json!({ "tab": tab.id.to_string(), "plugin": tab.plugin, "view": tab.view, "title": tab.label(), "icon": icon, "own": tab.own, "asked": tab.asked, "viewTitle": tab.title });
+                    if let Some((project, session)) = linked {
+                        entry["linked"] = true.into();
+                        entry["session"] = session.into();
+                        entry["project"] = project.to_string_lossy().into_owned().into();
+                    }
+                    entry
                 })
                 .collect();
             let json = serde_json::Value::Array(list).to_string();
-            tab.page.update(cx, |page, cx| page.set_tabs(opened, json, cx));
+            tab.page.update(cx, |page, cx| {
+                page.set_linked_tabs(linked_ids);
+                page.set_tabs(opened, json, cx)
+            });
         }
     }
 
     /// Whether the tab `tab` is drawn in its opener's page now: its opener is in front and draws an `OpenedTab` for it, and it
     /// wasn't moved into a tab of its own. Such a tab is on screen though it isn't the front tab, and is never also drawn as one.
     pub(super) fn tab_docked(&self, tab: &super::plugins::PluginTab, cx: &gpui::App) -> bool {
-        let Some(opener) = tab.opener.filter(|_| !tab.own) else { return false };
-        self.shown.active == Active::Plugin(opener)
-            && !(self.welcome || self.loose_page().is_some())
-            && self
-                .shown
-                .plugin_tabs
-                .iter()
-                .find(|t| t.id == opener)
-                .is_some_and(|opener| opener.page.read(cx).docked_tabs().contains(&tab.id))
+        if tab.own || self.welcome || self.loose_page().is_some() {
+            return false;
+        }
+        let Active::Plugin(front) = self.shown.active else { return false };
+        // A linked tab, of any project, is drawn by the front tab it is linked to; one opened for a tab, by that tab.
+        let draws = |page: &crate::page::PageView| page.docked_tabs().contains(&tab.id);
+        match tab.opener {
+            Some(opener) => opener == front && self.shown.plugin_tabs.iter().find(|t| t.id == opener).is_some_and(|opener| draws(opener.page.read(cx))),
+            None => {
+                tab.id != front
+                    && self.shown.plugin_tabs.iter().find(|t| t.id == front).is_some_and(|front| {
+                        let page = front.page.read(cx);
+                        page.linked_tabs().contains(&tab.id) && draws(page)
+                    })
+            }
+        }
     }
 
     /// Whether the plugin tab `tab` is on screen: the front tab, or drawn in its opener's page.
@@ -80,6 +122,20 @@ impl Workspace {
         let mut layer = Vec::new();
         for tab in self.shown.plugin_tabs.iter().filter(|tab| tab.opener == Some(opener)) {
             // Kept in step with the opener's page, which may draw its `OpenedTab` or stop between two draws.
+            let docked = self.tab_docked(tab, cx);
+            tab.page.read(cx).set_visible(docked);
+            if docked {
+                tab.page.read(cx).set_placed("pane", None);
+                ui::place_view(tab.page.entity_id(), id);
+                layer.push((
+                    crate::page::tab_slot(tab.id),
+                    tab.page.clone().cached(StyleRefinement::default().size_full()).into_any_element(),
+                ));
+            }
+        }
+        // The tabs linked to this one, which run in other projects as often as not.
+        let linked = self.shown.plugin_tabs.iter().find(|tab| tab.id == opener).map(|tab| tab.page.read(cx).linked_tabs()).unwrap_or_default();
+        for tab in self.all_plugin_tabs().map(|(_, tab)| tab).filter(|tab| linked.contains(&tab.id)) {
             let docked = self.tab_docked(tab, cx);
             tab.page.read(cx).set_visible(docked);
             if docked {
@@ -155,7 +211,7 @@ impl Workspace {
         if plan.place != "tab" || plan.after.is_some() || plan.for_caller.is_some() || plan.project.is_some() {
             return None;
         }
-        if self.view() != View::Chat || self.welcome || self.loose_page().is_some() {
+        if !self.view().paged() || self.welcome || self.loose_page().is_some() {
             return None;
         }
         let Active::Plugin(front) = self.shown.active else { return None };

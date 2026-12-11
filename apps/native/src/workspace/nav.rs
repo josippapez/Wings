@@ -90,7 +90,7 @@ impl Workspace {
     /// Whether a place can still be shown: its project and its tab are still open.
     fn place_exists(&self, place: &Place) -> bool {
         // Chat shows no terminals, so Back and Forward skip them there.
-        if !views::in_chat(place.tab) && self.view() == views::View::Chat {
+        if !views::in_chat(place.tab) && self.view().paged() {
             return false;
         }
         if place.project == self.config.project {

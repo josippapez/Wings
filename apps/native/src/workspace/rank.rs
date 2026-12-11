@@ -11,6 +11,7 @@ pub(super) enum Kind {
     Agent,
     Command,
     Project,
+    Home,
     Tab,
     Session,
     Plugin,
@@ -21,7 +22,8 @@ impl Kind {
         match self {
             Kind::Agent => "Agents",
             Kind::Command => "Commands",
-            Kind::Project => "Projects",
+            Kind::Project => "Repos",
+            Kind::Home => "Projects",
             Kind::Tab => "Tabs",
             Kind::Session => "Recent sessions",
             Kind::Plugin => "Plugins",
@@ -153,10 +155,11 @@ pub(super) fn group_of<R>(item: &Item<R>) -> &'static str {
     }
 }
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind::Agent,
     Kind::Command,
     Kind::Project,
+    Kind::Home,
     Kind::Tab,
     Kind::Session,
     Kind::Plugin,
@@ -274,7 +277,7 @@ mod tests {
                 "Needs you",
                 "Agents",
                 "Commands",
-                "Projects",
+                "Repos",
                 "Tabs"
             ]
         );

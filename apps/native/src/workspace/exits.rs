@@ -290,6 +290,12 @@ impl Workspace {
             |this, cx| this.tools_at_start_dialog(window, cx),
             cx,
         );
+        let new_project = self.layer(
+            "new-project",
+            |this| &mut this.new_project,
+            |this, cx| this.new_project_dialog(window, cx),
+            cx,
+        );
         let sheet = self.layer("sheet", |this| &mut this.sheet, Self::sheet_layer, cx);
         let palette = self.layer(
             "palette",
@@ -341,6 +347,7 @@ impl Workspace {
             dialog("first-launch-plugins", first_launch),
             dialog("worktree-setup", worktree_setup),
             dialog("tools-at-start", tools_at_start),
+            dialog("new-project", new_project),
             sheet.map(|(sheet, phase)| motion::sheet_layer(phase, sheet)),
             dialog("palette", palette),
             dialog("remove", remove),

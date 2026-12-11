@@ -656,6 +656,7 @@ impl Shared {
             }
             "webData" | "webExtensions" | "webEngine" | "webFolders" | "webSites" | "browserCookies" => self.web_call(access, method, params, reply),
             "autoContinue" => self.auto_continue_call(&access, &params, reply),
+            "editProject" => reply.done(self.edit_project_call(&access, &params)),
             _ => reply.err(format!("unknown method {method}")),
         }
     }
@@ -1458,6 +1459,7 @@ fn open_url(access: &Access, params: &Value) -> Result<String, String> {
 }
 
 mod auto_continue;
+mod edit_project;
 #[cfg(test)]
 mod claude;
 #[cfg(test)]

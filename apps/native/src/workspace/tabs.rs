@@ -105,7 +105,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.shown.active == closed {
-            let chat = self.view() == View::Chat;
+            let chat = self.view().paged();
             // The terminal the Chat view showed alone gives it back to what it showed before.
             if chat && matches!(closed, Active::Terminal(_)) {
                 return self.show_view_tab(None, window, cx);
@@ -139,7 +139,7 @@ impl Workspace {
         }
         // A terminal isn't in the Chat view, but for the one the rail showed alone (`show_chat_terminal`): showing another
         // is what the Terminals view is for.
-        if matches!(active, Active::Terminal(_)) && self.view() == View::Chat && self.shown.active != active {
+        if matches!(active, Active::Terminal(_)) && self.view().paged() && !self.home_shown() && self.shown.active != active {
             return self.set_view(View::Terminals, Some(active), window, cx);
         }
         self.show_now(active, window, cx);
@@ -150,7 +150,7 @@ impl Workspace {
         let moved = self.shown.active != active;
         if moved {
             // No strip is drawn in Chat, so no tab for a highlight to slide to.
-            if self.view() == View::Chat {
+            if self.view().paged() {
                 self.begin_fade(cx);
             } else {
                 self.begin_tab_motion(cx);

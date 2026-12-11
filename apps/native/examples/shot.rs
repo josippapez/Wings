@@ -20,6 +20,8 @@ mod parity;
 mod plugin_pages;
 #[path = "shot/plugins.rs"]
 mod plugins;
+#[path = "shot/projects_scenes.rs"]
+mod projects_scenes;
 #[path = "shot/views_scenes.rs"]
 mod views_scenes;
 #[path = "shot/zoom_scenes.rs"]
@@ -30,6 +32,7 @@ use launch_scenes::*;
 use parity::*;
 use plugin_pages::*;
 use plugins::*;
+use projects_scenes::*;
 use views_scenes::*;
 use zoom_scenes::*;
 
@@ -548,6 +551,10 @@ fn scenes() {
     // `...-light`) render the Chat and Terminals views with their switch.
     if let Some(scene) = std::env::args().nth(2).filter(|scene| scene.starts_with("views-")) {
         return views(&mut cx, &config, &out, &scene["views-".len()..]);
+    }
+    // `-- <out-dir> projects-view`, `projects-blank`, `new-project` and `edit-project` render the Projects view and its dialog.
+    if let Some(scene) = std::env::args().nth(2).filter(|scene| matches!(scene.as_str(), "projects-view" | "projects-blank" | "new-project" | "edit-project")) {
+        return projects(&mut cx, &config, &out, &scene);
     }
     // `-- <out-dir> sidebar` renders only the sidebar's states.
     if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish")) {

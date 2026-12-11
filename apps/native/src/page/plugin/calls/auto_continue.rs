@@ -46,7 +46,7 @@ impl Shared {
     }
 
     /// Wings' own chat, the built-in plugin that asks for `sessionChat`, which is all that continues by itself.
-    fn is_chat(&self, access: &Access) -> bool {
+    pub(super) fn is_chat(&self, access: &Access) -> bool {
         wings_plugins::permissions::is_session_chat(&access.plugin, access.builtin)
     }
 

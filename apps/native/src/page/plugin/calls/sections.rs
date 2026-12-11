@@ -92,6 +92,9 @@ pub struct SectionRow {
     pub parent: Option<String>,
     pub view: String,
     pub args: Option<Value>,
+    /// What the app hands the opened tab's page once it shows it (`onSectionSelect`), so a row can name a part of the page
+    /// the view holds, as a thread of the project's chat.
+    pub select: Option<Value>,
 }
 
 fn tone(name: Option<&str>) -> Tone {
@@ -157,6 +160,10 @@ pub fn clean_rows(raw: Option<&Value>, tab_views: &[String]) -> Result<Vec<Secti
         if args.is_some_and(|args| units(&args.to_string()) > ROW_ARGS_MAX) {
             return Err(format!("Row args is limited to {} KB", ROW_ARGS_MAX / 1024));
         }
+        let select = row.get("select").filter(|select| select.is_object());
+        if select.is_some_and(|select| units(&select.to_string()) > ROW_ARGS_MAX) {
+            return Err(format!("Row select is limited to {} KB", ROW_ARGS_MAX / 1024));
+        }
         let badge = row.get("badge").and_then(Value::as_object);
         let badge_text = text(badge.and_then(|badge| badge.get("text")), 24);
         seen.insert(id);
@@ -183,6 +190,7 @@ pub fn clean_rows(raw: Option<&Value>, tab_views: &[String]) -> Result<Vec<Secti
             parent: parent.map(str::to_owned),
             view: view.to_owned(),
             args: args.cloned(),
+            select: select.cloned(),
         });
     }
     Ok(clean)
@@ -344,7 +352,7 @@ mod tests {
             id: "/work".into(),
             path: "/work".into(),
             name: "Work".into(),
-            parent_id: None, hidden_sections: Vec::new(),
+            parent_id: None, hidden_sections: Vec::new(), home: None,
         }]);
         rig
     }
@@ -435,6 +443,18 @@ mod tests {
                 .any(|seen| matches!(seen, Seen::ProjectSection(..))),
             "a refused call must reach the app as nothing"
         );
+    }
+
+    #[test]
+    fn a_rows_select_is_kept_when_it_is_an_object_and_refused_when_it_is_too_big() {
+        let views = vec!["board".to_owned()];
+        let row = |select: Value| json!([{ "id": "r1", "label": "L", "open": { "view": "board" }, "select": select }]);
+        let selects = |raw: Value| clean_rows(Some(&raw), &views).map(|rows| rows[0].select.clone());
+        assert_eq!(selects(row(json!({ "thread": "t1" }))), Ok(Some(json!({ "thread": "t1" }))));
+        assert_eq!(selects(row(json!("text"))), Ok(None), "only an object");
+        assert_eq!(selects(row(json!(null))), Ok(None));
+        assert_eq!(selects(json!([{ "id": "r1", "label": "L", "open": { "view": "board" } }])), Ok(None));
+        assert_eq!(selects(row(json!({ "x": "x".repeat(17000) }))), Err("Row select is limited to 16 KB".to_owned()));
     }
 
     #[test]

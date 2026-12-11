@@ -40,6 +40,7 @@ pub(super) fn open_sized(
     let mut config = Config::parse(args, &dir).unwrap().unwrap();
     config.state = None;
     config.projects = None;
+    config.home_root = None;
     config.agents = None;
     config.plugins = None;
     config.project_info = None;
@@ -1278,7 +1279,7 @@ fn open_fixture_page(window: &mut TestAppWindow<Workspace>) {
 }
 /// Where the fixture page's button is in that window: 248px of sidebar and the card's 8px gutter and border, then below
 /// the 40px title bar, the 36px project bar and the card's border, the page's 44px toolbar and 14px of padding.
-const PAGE_BUTTON: (f32, f32) = (248.0 + 9.0 + 22.0, 40.0 + 36.0 + 1.0 + 44.0 + 14.0 + 16.0);
+const PAGE_BUTTON: (f32, f32) = (272.0 + 9.0 + 22.0, 40.0 + 36.0 + 1.0 + 44.0 + 14.0 + 16.0);
 
 /// A workspace whose desktop data folder holds the fixture plugin, turned on and approved, as the plugin `demo`.
 fn open_with_plugin(

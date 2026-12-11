@@ -96,7 +96,7 @@ fn chat_open_chat_opens_a_chat_tab_in_the_named_project_and_refuses_what_it_cann
     let rig = Rig::with(load("chat"), false, vec![]);
     *rig.env.claude.lock().unwrap() = vec![claude.clone()];
     *rig.env.projects.lock().unwrap() = vec![PathBuf::from("/work/api")];
-    rig.host.publish_projects(vec![Project { id: "/work/api".into(), path: "/work/api".into(), name: "Api".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: "/work/api".into(), path: "/work/api".into(), name: "Api".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     let (on_event, main_errors) = errors();
     rig.host.start_main(&module("chat", "main"), on_event).unwrap();
     let caller = super::super::ClaudeCaller { pane_id: Some("p1".into()), project: json!({ "id": "/work/api", "name": "Api", "path": "/work/api" }), session: json!({ "id": SESSION }) };

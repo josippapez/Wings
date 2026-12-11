@@ -34,7 +34,7 @@ fn disk_scans_a_folder_in_its_main_and_its_native_page_draws_the_map_and_fills_t
         id: id.clone(),
         path: id,
         name: "Scanned".into(),
-        parent_id: None, hidden_sections: Vec::new(),
+        parent_id: None, hidden_sections: Vec::new(), home: None,
     }]);
     let (on_event, main_errors) = errors();
     rig.host
@@ -88,7 +88,7 @@ fn disk_page_takes_a_folder_of_five_thousand_files_in_one_turn_and_draws_the_fir
         fs::write(folder.join(format!("file-{n:04}.txt")), "x").unwrap();
     }
     let id: String = folder.to_string_lossy().into();
-    rig.host.publish_projects(vec![Project { id: id.clone(), path: id, name: "Many".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: id.clone(), path: id, name: "Many".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     let (on_event, main_errors) = errors();
     rig.host.start_main(&module("disk", "main"), on_event).unwrap();
 
@@ -112,7 +112,7 @@ fn disk_page_opens_the_smaller_items_of_a_folder_of_twelve_thousand_files() {
         fs::write(folder.join(format!("file-{n:05}.txt")), "x").unwrap();
     }
     let id: String = folder.to_string_lossy().into();
-    rig.host.publish_projects(vec![Project { id: id.clone(), path: id, name: "Most".into(), parent_id: None, hidden_sections: Vec::new() }]);
+    rig.host.publish_projects(vec![Project { id: id.clone(), path: id, name: "Most".into(), parent_id: None, hidden_sections: Vec::new(), home: None }]);
     let (on_event, main_errors) = errors();
     rig.host.start_main(&module("disk", "main"), on_event).unwrap();
 

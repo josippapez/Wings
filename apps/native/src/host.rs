@@ -46,6 +46,8 @@ pub struct Config {
     /// The native app's own project list, shown in the sidebar and changed by plugins. `None` keeps it in memory, with
     /// only `project` in it.
     pub projects: Option<PathBuf>,
+    /// The folder the Projects view makes each new project's folder in. `None` makes none, as in tests.
+    pub home_root: Option<PathBuf>,
     /// Claude Code's folder, where agent detection reads each session's state. `None` turns
     /// detection off, as in tests.
     pub agents: Option<PathBuf>,
@@ -157,6 +159,7 @@ impl Config {
             project,
             state: crate::saved::default_path(),
             projects: crate::projects::default_path(),
+            home_root: crate::projects::home_root(),
             agents: Some(claude_accounts::claude_dir()),
             plugins: PluginPaths::desktop().map(|paths| PluginPaths { dev, ..paths }),
             project_info: crate::projects::desktop_dir(),

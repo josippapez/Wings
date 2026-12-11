@@ -16,8 +16,17 @@ use crate::{
 
 use super::{Active, Workspace, shortcut_label, views::View};
 
-/// The Chat and Terminals switch's width: two 22 point segments, their gap and the track's padding.
-const VIEW_SWITCH: f32 = 2.0 * 22.0 + 2.0 + 6.0;
+/// The view switch's width: three 22 point segments, their two gaps and the track's padding.
+const VIEW_SWITCH: f32 = 3.0 * 22.0 + 2.0 * 2.0 + 6.0;
+
+/// What the docked nav cluster keeps free at its end, so the switch ends where the sidebar's rows do.
+const NAV_END: f32 = 24.0;
+
+/// How near the sidebar's divider the switch may move on a sidebar too narrow for `NAV_END`.
+const NAV_END_MIN: f32 = 4.0;
+
+/// The space after the switch when it sits past the divider, before the project bar or a page's head.
+const NAV_PAST_GAP: f32 = 12.0;
 
 /// The desktop's `h-10`.
 pub(super) const TITLE_BAR_HEIGHT: f32 = 40.0;
@@ -38,8 +47,8 @@ struct NewPage {
 impl Workspace {
     /// The title bar with the tabs, drawn as a piece of its own (`parts`).
     pub(super) fn title_bar_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The Chat view has no strip: the project bar takes its place.
-        if self.view() == View::Chat {
+        // The Chat and Projects views have no strip: the project bar takes its place.
+        if self.view().paged() {
             return self.title_bar(Vec::new(), window, cx);
         }
         let highlight = self.tab_highlight(window, cx);
@@ -89,7 +98,10 @@ impl Workspace {
 
     pub(super) fn title_bar(&self, tabs: Vec<AnyElement>, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, width) = (self.docked(), self.side.width);
-        let chat = self.view() == View::Chat;
+        let over = self.nav_overflow(window);
+        let chat = self.view().paged();
+        // Projects with no home shows no project, so no bar either.
+        let blank_projects = self.view() == View::Projects && !self.home_shown();
         // Over a page's head the bar is the nav cluster alone (`chat_head`).
         let headed = self.chat_head(cx);
         let (offset, max) = (self.tab_scroll.offset(), self.tab_scroll.max_offset());
@@ -112,11 +124,11 @@ impl Workspace {
             .child(self.follow_slide(
                 "title-bar-slide",
                 self.nav_cluster(window, cx),
-                move |left, share, _| left.w_auto().min_w(px((width + 12.0) * share)),
+                move |left, share, _| left.w_auto().min_w(px((width + 12.0 + over) * share)),
             ))
             // In Chat the project bar, where the strip and its buttons are in Terminals.
-            .when(chat && !headed, |bar| {
-                let left = if sidebar { width + 12.0 } else { self.nav_width(window) };
+            .when(chat && !headed && !blank_projects, |bar| {
+                let left = if sidebar { width + 12.0 + over } else { self.nav_width(window) };
                 bar.child(
                     div()
                         .relative()
@@ -132,7 +144,7 @@ impl Workspace {
                                 .absolute()
                                 .bottom_0()
                                 .right_0()
-                                .left(px(-if sidebar { 12.0 } else { left }))
+                                .left(px(-if sidebar { 12.0 + over } else { left }))
                                 .h(px(1.0))
                                 .bg(gpui::rgba(ui::HAIRLINE)),
                         ),
@@ -188,7 +200,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The sidebar toggle, Back and Forward beside the traffic lights, and the Chat and Terminals switch: at the docked sidebar's right edge, or after Forward while it is hidden.
+    /// Back and Forward beside the traffic lights (after the sidebar toggle while the sidebar is hidden), and the view
+    /// switch: at the docked sidebar's right edge, or after Forward while it is hidden.
     fn nav_cluster(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let (sidebar, width) = (self.docked(), self.side.width);
         let (back, forward) = (self.can_navigate(true), self.can_navigate(false));
@@ -202,46 +215,81 @@ impl Workspace {
             .gap(px(4.0))
             .pl(px(ui::zoom::traffic_lights(window)))
             // The switch ends where the sidebar's rows do, 12 points in from its edge.
-            .when(sidebar, |left| left.w(px(width + 12.0)).pr(px(24.0)))
+            .when(sidebar, |left| {
+                let (end, over) = self.nav_fit(window);
+                left.w(px(width + 12.0 + over)).pr(px(end))
+            })
             .when(!sidebar, |left| left.pr(px(4.0)))
-            .child(
-                shortcut_icon_button(
-                    "toggle-sidebar",
-                    Icon::PanelLeft,
-                    if sidebar {
-                        "Hide sidebar"
-                    } else {
-                        "Show sidebar"
-                    },
-                    Some(shortcut_label("B", false).into()),
-                    ButtonSize::Sm,
-                )
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
-            )
+            // Docked, the sidebar's footer has the toggle, so three views fit beside the arrows.
+            .when(!sidebar, |left| left.child(self.sidebar_toggle()))
             .child(nav_button("go-back", Icon::ArrowLeft, "Back", "[", back))
             .child(nav_button("go-forward", Icon::ArrowRight, "Forward", "]", forward))
             .when(sidebar, |left| left.child(div().flex_1()))
             .child(self.view_switch(cx))
-            .children(self.dock_alert())
+            .children(self.dock_alert(window))
+    }
+
+    /// How far `nav_cluster` runs past the docked sidebar's column when the sidebar is dragged narrower than its buttons
+    /// and the switch need: what the project bar and a page's head start after, so they never sit under it.
+    pub(super) fn nav_overflow(&self, window: &Window) -> f32 {
+        self.nav_fit(window).1
+    }
+
+    /// What `nav_cluster` keeps free at its end beside the docked sidebar, and how far it runs past the sidebar's column.
+    /// The switch ends 12 points in from the sidebar's edge; on a narrower sidebar it moves right, up to `NAV_END_MIN`
+    /// from the divider, and narrower still it sits wholly past the divider, at the start of the main column: never
+    /// across it.
+    fn nav_fit(&self, window: &Window) -> (f32, f32) {
+        if !self.docked() {
+            return (NAV_END, 0.0);
+        }
+        let (column, packed) = (self.side.width + 12.0, self.docked_nav_width(window));
+        if packed + NAV_END <= column {
+            (NAV_END, 0.0)
+        } else if packed + 12.0 + NAV_END_MIN <= column {
+            (column - packed, 0.0)
+        } else {
+            (NAV_PAST_GAP, VIEW_SWITCH + NAV_PAST_GAP)
+        }
+    }
+
+    /// The button that hides or shows the sidebar: in the docked sidebar's footer, and beside the traffic lights while
+    /// the sidebar is hidden.
+    pub(in crate::workspace) fn sidebar_toggle(&self) -> AnyElement {
+        let label = if self.docked() { "Hide sidebar" } else { "Show sidebar" };
+        shortcut_icon_button("toggle-sidebar", Icon::PanelLeft, label, Some(shortcut_label("B", false).into()), ButtonSize::Sm)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
+            .children(ui::spot(|| "toggle-sidebar".into()))
+            .into_any_element()
+    }
+
+    /// How wide `nav_cluster` packs beside the docked sidebar: the traffic lights, Back, Forward and the switch.
+    fn docked_nav_width(&self, window: &Window) -> f32 {
+        ui::zoom::traffic_lights(window) + 2.0 * 28.0 + 3.0 * 4.0 + VIEW_SWITCH
     }
 
     /// How wide `nav_cluster` is with the sidebar hidden: the traffic lights, three buttons and the switch.
     pub(super) fn nav_width(&self, window: &Window) -> f32 {
-        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + 3.0 * 4.0 + VIEW_SWITCH + 4.0 + self.dock_alert_width()
+        ui::zoom::traffic_lights(window) + 3.0 * 28.0 + 3.0 * 4.0 + VIEW_SWITCH + 4.0 + self.dock_alert_width(window)
     }
 
-    /// Chat and Terminals, side by side, the one in front lit.
+    /// Chat, Terminals and Projects, side by side, the one in front lit.
     fn view_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = self.view();
         let key: SharedString = shortcut_label("B", true).into();
-        ui::segmented([(View::Chat, Icon::MessageSquare, "Chat"), (View::Terminals, Icon::Terminal, "Terminals")].map(
+        ui::segmented([
+            (View::Chat, Icon::MessageSquare, "Chat"),
+            (View::Terminals, Icon::Terminal, "Terminals"),
+            (View::Projects, Icon::Layers, "Projects"),
+        ]
+        .map(
             |(target, glyph, name)| {
                 let on = view == target;
                 let tint = if on { theme::foreground() } else { theme::muted_foreground() };
                 ui::segment_of(format!("view-{}", target.key()), name, on, icon(glyph, 14.0, tint))
                     .px(px(4.0))
                     .children(ui::spot(move || format!("view-switch:{name}")))
-                    .tooltip(ui::tooltip(name, Some(key.clone())))
+                    .tooltip(ui::tooltip(name, (target != View::Projects).then(|| key.clone())))
                     .on_click(cx.listener(move |this, _, window, cx| this.set_view(target, None, window, cx)))
             },
         ))

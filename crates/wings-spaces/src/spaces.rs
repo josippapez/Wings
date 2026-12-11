@@ -45,6 +45,18 @@ pub struct Space {
     /// Given when it is added, or when the list loads for a project from before; a worktree uses its project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+    /// Set for a Projects home: a project that spans several repos, kept in its own folder. It is listed only in the
+    /// Projects view, never in the sidebar, and has no git status or worktrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Home>,
+}
+
+/// What makes a space a Projects home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Home {
+    /// The ids of the repos (spaces) the project works in, in the order it lists them.
+    pub repos: Vec<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -119,6 +131,42 @@ impl SpaceStore {
         self.spaces.push(space.clone());
         self.save();
         space
+    }
+
+    /// Adds the folder `path`, a new Projects home, which works in the spaces `repos`.
+    pub fn add_home(&mut self, path: &str, name: &str, repos: Vec<String>) -> Space {
+        let space = Space { name: name.to_string(), home: Some(Home { repos }), ..new_space(path) };
+        self.spaces.push(space.clone());
+        self.give_colors();
+        self.save();
+        self.spaces[self.spaces.len() - 1].clone()
+    }
+
+    /// Changes the repos of the home `id`.
+    pub fn set_home_repos(&mut self, id: &str, repos: Vec<String>) -> Result<(), String> {
+        self.home_mut(id)?.repos = repos;
+        self.save();
+        Ok(())
+    }
+
+    pub fn rename_home(&mut self, id: &str, name: &str) -> Result<(), String> {
+        self.home_mut(id)?;
+        if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) {
+            space.name = name.to_string();
+        }
+        self.save();
+        Ok(())
+    }
+
+    /// Takes the home `id` off the list, keeping its folder. A space that isn't a home stays.
+    pub fn remove_home(&mut self, id: &str) -> Result<(), String> {
+        self.home_mut(id)?;
+        self.remove(id);
+        Ok(())
+    }
+
+    fn home_mut(&mut self, id: &str) -> Result<&mut Home, String> {
+        self.spaces.iter_mut().find(|s| s.id == id).and_then(|s| s.home.as_mut()).ok_or_else(|| "No such home in Wings".to_string())
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -300,6 +348,7 @@ pub fn new_space(path: &str) -> Space {
         claude_account: None,
         always_load: None,
         color: None,
+        home: None,
     }
 }
 
@@ -324,7 +373,11 @@ pub fn make_worktree(store: &Mutex<SpaceStore>, space_id: &str, branch: &str, ba
 pub fn make_worktree_with(store: &Mutex<SpaceStore>, space_id: &str, branch: &str, base: Option<&str>, existing: worktree::Existing) -> Result<Made, String> {
     let (path, include, setup) = {
         let store = store.lock().unwrap();
-        let path = store.get(space_id).ok_or("No such project in Wings")?.path.clone();
+        let space = store.get(space_id).ok_or("No such project in Wings")?;
+        if space.home.is_some() {
+            return Err("A Projects home has no worktrees".into());
+        }
+        let path = space.path.clone();
         let owner = store.settings_owner(space_id);
         (path, owner.and_then(|s| s.worktree_include.clone()), owner.and_then(|s| s.worktree_setup.clone()))
     };
@@ -441,6 +494,41 @@ mod tests {
         let loaded = SpaceStore::load(file.clone());
         assert_eq!((loaded.spaces[0].added_at, loaded.spaces[0].pinned), (added.added_at, true));
         let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_home_round_trips_through_the_file_and_files_from_before_load_without_one() {
+        let file = std::env::temp_dir().join(format!("wings-spaces-home-{}.json", std::process::id()));
+        fs::write(&file, r#"[{"id":"/a","name":"a","path":"/a"}]"#).unwrap();
+        let mut store = SpaceStore::load(file.clone());
+        assert_eq!(store.spaces[0].home, None);
+        store.add_home("/h/shop", "Shop", vec!["/a".into()]);
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(saved.contains(r#""home""#) && saved.matches("home").count() == 1);
+        let loaded = SpaceStore::load(file.clone());
+        assert_eq!(loaded.spaces[1].home, Some(Home { repos: vec!["/a".into()] }));
+        assert!(loaded.spaces[1].color.is_some());
+        let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_home_changes_its_repos_and_name_and_is_removed_alone_and_gets_no_worktree() {
+        let store = Mutex::new(SpaceStore::in_memory());
+        {
+            let mut store = store.lock().unwrap();
+            store.add("/x/web");
+            store.add_home("/h/shop", "Shop", vec![]);
+            store.set_home_repos("/h/shop", vec!["/x/web".into()]).unwrap();
+            store.rename_home("/h/shop", "Shop 2").unwrap();
+            assert_eq!(store.get("/h/shop").unwrap().home.as_ref().unwrap().repos, ["/x/web"]);
+            assert_eq!(store.get("/h/shop").unwrap().name, "Shop 2");
+            // Only a home is one: a repo's id is refused.
+            assert!(store.remove_home("/x/web").is_err() && store.get("/x/web").is_some());
+        }
+        assert!(make_worktree(&store, "/h/shop", "fix", None).unwrap_err().contains("no worktrees"));
+        let mut store = store.lock().unwrap();
+        store.remove_home("/h/shop").unwrap();
+        assert!(store.get("/h/shop").is_none());
     }
 
     #[test]

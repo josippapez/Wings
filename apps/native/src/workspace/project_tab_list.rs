@@ -14,7 +14,6 @@ use crate::agents::AgentState;
 
 use super::{
     Active, NotifyWorkspace, Workspace,
-    views::View,
 };
 
 /// A tab as a page hears of it.
@@ -138,7 +137,7 @@ impl Workspace {
             return reply.err(format!("Tab {tab} isn't a tab of this page's project"));
         };
         if let Active::Terminal(terminal) = active
-            && self.view() == View::Chat
+            && self.view().paged()
             && self.shows_terminals(page)
         {
             self.shown.lent.insert(terminal, page);

@@ -17,7 +17,6 @@ use super::{
     agent_list::tab_state,
     context_menu::{Item, MenuTarget},
     project_tab_list::ProjectTab,
-    views::View,
 };
 
 /// How wide the rail is: a status mark, an icon button and as much room after it, so the button sits in the middle.
@@ -31,7 +30,7 @@ impl Workspace {
     /// How wide the rail is in a main column `main_width` wide: none while the setting is off, outside the Chat view or
     /// where the column is too narrow.
     pub(super) fn tabs_rail_width(&self, main_width: f32) -> f32 {
-        if self.prefs.chat_tabs_rail && self.view() == View::Chat && !self.welcome && main_width >= BELOW { WIDTH } else { 0.0 }
+        if self.prefs.chat_tabs_rail && self.view().paged() && !self.welcome && main_width >= BELOW { WIDTH } else { 0.0 }
     }
 
     /// The rail: the project's tabs at the top, the + at the foot.

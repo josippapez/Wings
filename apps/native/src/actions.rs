@@ -34,6 +34,8 @@ actions!(
         Paste,
         ToggleSidebar,
         ToggleView,
+        SwitchToProjects,
+        NewProject,
         NewChat,
         ThemeLight,
         ThemeDark,

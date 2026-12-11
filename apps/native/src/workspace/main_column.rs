@@ -120,7 +120,7 @@ impl Workspace {
                         );
                         // The tab's focus is its button in the strip, which Chat doesn't draw: there the page holds it,
                         // so Cmd-W and the other shortcuts still reach the window with the page on screen.
-                        if self.view() == views::View::Chat {
+                        if self.view().paged() {
                             div().size_full().track_focus(&tab.focus).child(card).into_any_element()
                         } else {
                             card
@@ -129,7 +129,7 @@ impl Workspace {
                     None => div().into_any_element(),
                 },
                 // As a plugin page's, its focus is its button in the strip, which Chat doesn't draw.
-                Active::Project if self.view() == views::View::Chat => div()
+                Active::Project if self.view().paged() => div()
                     .size_full()
                     .track_focus(&self.project_page_focus)
                     .children(self.shown.project_page.clone().map(page_card))

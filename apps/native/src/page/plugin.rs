@@ -63,7 +63,7 @@ pub use calls::{SectionIcon, SectionMark, SectionRow, SectionStatus};
 pub(crate) use calls::runs_when_opened;
 pub use env::{
     Access, AgentEntry, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,
-    PanePort, Project, Running, SessionEntry, ToolCall,
+    PanePort, Project, ProjectHome, Running, SessionEntry, ToolCall,
 };
 
 /// The most JSON a broadcast may hold, in JS string units (the desktop's host allowed 64,000; a page-to-page message has the same 1,000,000 as `MAX_PAGE_MESSAGE_CHARS`).

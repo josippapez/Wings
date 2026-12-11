@@ -118,8 +118,12 @@ mod views;
 #[cfg(all(test, feature = "test-support"))]
 mod views_tests;
 #[cfg(all(test, feature = "test-support"))]
+mod projects_view_tests;
+#[cfg(all(test, feature = "test-support"))]
 mod chat_agents_tests;
 mod welcome;
+mod new_project;
+mod projects_view;
 mod tools_at_start;
 mod worktree_setup;
 
@@ -282,6 +286,14 @@ pub struct Workspace {
     tab_layout: Option<(Pixels, bool, Option<f32>, bool, usize)>,
     /// The Chat or Terminals view the window is in (`views`).
     view: views::View,
+    /// The view of the repos Chat or Terminals the window was last in, which a home gives way to.
+    repo_view: views::View,
+    /// The last home and the last repo that were on screen, which Projects and Chat or Terminals come back to.
+    last_home: Option<PathBuf>,
+    last_repo: Option<PathBuf>,
+    /// The goal of the project being made, which its coordinator chat starts with (`new_project`).
+    first_goal: Option<(PathBuf, String)>,
+    new_project: Option<new_project::NewProjectDialog>,
     config: Config,
     window_bounds: Option<saved::SavedWindowBounds>,
     /// Where the active tab's panes go, measured every frame.
@@ -291,6 +303,8 @@ pub struct Workspace {
     spaces: Arc<Projects>,
     /// The projects as the sidebar shows them, from `spaces`.
     projects: Vec<ProjectEntry>,
+    /// The Projects homes, from `spaces`. Never in `projects`: the sidebar and the plugins' repo lists know repos only.
+    homes: Vec<crate::projects::HomeEntry>,
     /// Other projects' tabs, with their shells still running, while another project is shown.
     parked: HashMap<PathBuf, Parked>,
     sidebar: bool,
@@ -441,10 +455,9 @@ impl Workspace {
         })
         .detach();
         let (plugin_events, requested) = async_channel::unbounded();
-        let spaces = Arc::new(Projects::open(
-            config.projects.clone(),
-            config.project.clone(),
-        ));
+        let spaces = Arc::new(
+            Projects::open(config.projects.clone(), config.project.clone()).with_home_root(config.home_root.clone()),
+        );
         let ai = config
             .ai
             .clone()
@@ -505,11 +518,17 @@ impl Workspace {
             tab_layout: None,
             aside: false,
             view: Default::default(),
+            repo_view: Default::default(),
+            last_home: None,
+            last_repo: None,
+            first_goal: None,
+            new_project: None,
             config,
             window_bounds: None,
             area: None,
             drag: None,
             projects: spaces.entries(),
+            homes: spaces.homes(),
             spaces,
             parked: HashMap::new(),
             sidebar: true,
@@ -715,6 +734,15 @@ impl Workspace {
         this.tools.read = settings.tools_read.clone();
         this.prefs = settings::Prefs::load(&settings);
         this.view = views::View::from_key(settings.view.as_deref());
+        this.repo_view = if this.view == views::View::Projects { views::View::Chat } else { this.view };
+        this.last_home = settings.last_home.clone().map(PathBuf::from);
+        this.last_repo = settings.last_repo.clone().map(PathBuf::from);
+        // The view that goes with the project it opens on. With no home, Projects stays, showing its blank state.
+        if this.homes.iter().any(|home| home.path == this.config.project) {
+            this.follow_kind();
+        } else if this.view == views::View::Projects && !this.homes.is_empty() {
+            this.view = this.repo_view;
+        }
         this.paint_theme(true, cx);
         // macOS changing between light and dark, with "Follow the system" on.
         cx.observe_window_appearance(window, |this, _, cx| {

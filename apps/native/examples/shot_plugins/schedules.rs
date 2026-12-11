@@ -31,7 +31,7 @@ pub(super) fn schedules(out: PathBuf) {
                 env: std::sync::Arc::new(FixtureEnv(project.clone())),
             },
         );
-        host.publish_projects(vec![wings_native::page::plugin::Project { hidden_sections: Vec::new(), id: id.clone(), name: "shop".into(), parent_id: None, path: id.clone() }]);
+        host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: id.clone(), name: "shop".into(), parent_id: None, path: id.clone() }]);
         (host, wings_plugin_storage::Storage::new(storage))
     };
     let (host, store) = host_over("fixture-storage-schedules");

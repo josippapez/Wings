@@ -69,7 +69,7 @@ impl Workspace {
                 .sidebar_column(cx)
                 .id("peek")
                 .role(Role::Complementary)
-                .aria_label("Projects")
+                .aria_label("Sidebar")
                 .occlude()
                 .absolute()
                 // The column is full height: top and bottom set the panel's height instead.

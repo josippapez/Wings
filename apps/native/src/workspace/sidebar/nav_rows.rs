@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    actions::{NewChat, TogglePalette},
+    actions::{NewChat, NewProject, TogglePalette},
     icons::{Icon, icon},
     theme,
     ui::{self, ButtonSize},
@@ -127,6 +127,12 @@ impl Workspace {
             .gap(px(NAV_GAP))
             .px(px(8.0))
             .pb(px(8.0))
+            .children((self.view() == View::Projects).then(|| {
+                nav_row("nav-new-project", Icon::SquarePen, "New project", Look::Plain)
+                    .children(crate::ui::spot(|| "nav-new-project".into()))
+                    .children(shortcut_label(&NewProject, cx).map(|hint| row_hint(hint, Scale::of(cx))))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_project(None, window, cx)))
+            }))
             .children((self.view() == View::Chat && self.has_chat()).then(|| {
                 nav_row("nav-new-chat", Icon::SquarePen, "New chat", Look::Plain)
                     .children(crate::ui::spot(|| "nav-new-chat".into()))
@@ -141,7 +147,7 @@ impl Workspace {
                     .children(shortcut_label(&TogglePalette, cx).map(|hint| row_hint(hint, Scale::of(cx))))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             )
-            .children((!(self.view() == View::Chat && self.has_chat())).then(|| {
+            .children((self.view() == View::Terminals || (self.view() == View::Chat && !self.has_chat())).then(|| {
                 nav_row("nav-terminal", Icon::SquareTerminal, "Terminal", Look::Plain)
                     .child(icon(Icon::Plus, 14.0, theme::muted_foreground()).opacity(0.6))
                     .on_click(cx.listener(|this, _, window, cx| this.open_loose(Place::Full, window, cx)))

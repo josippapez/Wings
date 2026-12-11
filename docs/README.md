@@ -17,6 +17,7 @@ Read [conventions.md](conventions.md) first: it holds the project-wide rules. Th
 | [releasing.md](releasing.md) | You ship the app (build, sign, GitHub release), a preview, or a plugin update. |
 | [signing.md](signing.md) | Keychain or privacy approvals reset on each build; you set up the local signing certificate. |
 | [switch-to-native.md](switch-to-native.md) | You touch the replacement build (`WINGS_SWITCH=1`) or how desktop installs move to the native app. |
+| [projects.md](projects.md) | You change Projects: homes, the coordinator chat, threads, their reports and the Threads and Context panes. |
 | [session-providers.md](session-providers.md) | You change the chat or a provider plugin (Claude Code, OpenCode, Codex, Antigravity): the `wings.session.v1` calls and frames. |
 | [plans/terminal-settings.md](plans/terminal-settings.md) | You add a terminal setting: what exists and what is still missing. |
 | [PLAN.md](PLAN.md) | History only: the first plan (2026-10-08). Its Tauri decisions no longer apply. |

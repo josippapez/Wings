@@ -7,12 +7,12 @@ use gpui::{App, Context, Window};
 
 use crate::page::HeadPlace;
 
-use super::{Active, NotifyWorkspace, Workspace, views::View};
+use super::{Active, NotifyWorkspace, Workspace};
 
 impl Workspace {
     /// The Chat view shows a page with a head, which takes the window's top row.
     pub(super) fn chat_head(&self, cx: &App) -> bool {
-        if self.view() != View::Chat || self.welcome || self.chat_blank() {
+        if !self.view().paged() || self.welcome || self.chat_blank() {
             return false;
         }
         match self.shown.active {
@@ -25,7 +25,7 @@ impl Workspace {
     pub(super) fn sync_chat_head(&mut self, window: &Window, cx: &mut Context<Self>) {
         let place = self.chat_head(cx).then(|| HeadPlace {
             // The rail, where there is one, is under the nav cluster, not the head.
-            left: ((if self.docked() { 0.0 } else { self.nav_width(window) }) - self.tabs_rail_width(self.main_width(window.viewport_size().width))).max(0.0)
+            left: (self.head_base(window) - self.tabs_rail_width(self.main_width(window.viewport_size().width))).max(0.0)
                 + self.head_start_reserve(window),
             right: 0.0,
         });

@@ -334,10 +334,10 @@ impl Workspace {
         !self.is_chats_section(key)
     }
 
-    fn section_groups(&self, project: &Path) -> Vec<Group> {
+    pub(super) fn section_groups(&self, project: &Path) -> Vec<Group> {
         let mut groups = self.plugin_section_groups(project);
         // The Chat view lists the chats first, then the counts.
-        if self.view() == super::views::View::Chat {
+        if self.view().paged() {
             groups.sort_by_key(|group| !self.is_chats_section(&group.key));
         }
         groups
@@ -434,7 +434,7 @@ impl Workspace {
     }
 
     /// The project's sections, or nothing while no plugin has put anything under it.
-    fn project_sections(
+    pub(super) fn project_sections(
         &self,
         project: &Path,
         groups: Vec<Group>,
@@ -611,7 +611,7 @@ impl Workspace {
         let scale = Scale::of(cx);
         let at = (project.to_path_buf(), group.key.clone());
         // In the Chat view the chats are listed, and every other section is a line with its count, opening its page.
-        let chat_view = self.view() == super::views::View::Chat;
+        let chat_view = self.view().paged();
         let summary = chat_view && group.all.is_some();
         let open = self.sections.opened.contains(&at) || (chat_view && !summary);
         let all = self.sections.expanded.contains(&at);
@@ -925,12 +925,7 @@ impl Workspace {
             .as_deref()
             .and_then(|detail| reference(detail).0.map(str::to_owned));
         let reference_text = reference.clone();
-        let (target, plugin, view, args) = (
-            project.to_path_buf(),
-            group.plugin.clone(),
-            row.view.clone(),
-            row.args.clone(),
-        );
+        let (target, plugin, opened) = (project.to_path_buf(), group.plugin.clone(), row.clone());
         let label = name(row);
         let line = SharedString::from(format!("{id}-row-{}", row.id));
         let hover = SharedString::from(format!("{line}-hover"));
@@ -970,15 +965,7 @@ impl Workspace {
                     .focus_visible(|style| crate::ui::material::hovered(style))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let new_tab = event.modifiers().secondary(cx);
-                        this.open_section_view(
-                            target.clone(),
-                            &plugin,
-                            &view,
-                            args.clone(),
-                            new_tab,
-                            window,
-                            cx,
-                        );
+                        this.open_section_row(target.clone(), &plugin, &opened, new_tab, window, cx);
                     }))
                     .child(mark)
                     .child(
@@ -1110,6 +1097,26 @@ impl Workspace {
         cx.notify_workspace();
     }
 
+    /// A click on a row: opens its view as `open_section_view` does, then hands the shown tab's page the row's `select`, so
+    /// a row that names a part of the page (a thread of the project's chat) shows it without leaving the view.
+    pub(super) fn open_section_row(
+        &mut self,
+        project: PathBuf,
+        plugin: &str,
+        row: &SectionRow,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_section_view(project, plugin, &row.view, row.args.clone(), new_tab, window, cx);
+        let Some(select) = &row.select else { return };
+        let Active::Plugin(id) = self.shown.active else { return };
+        if let Some(tab) = self.shown.plugin_tabs.iter().find(|tab| tab.id == id && tab.plugin == plugin) {
+            let select = select.to_string();
+            tab.page.update(cx, |page, _| page.hear_section_select(select));
+        }
+    }
+
     /// The user picked a sort: the section shows it at once, and the plugin sorts its rows and confirms.
     pub(super) fn pick_section_sort(
         &mut self,
@@ -1143,6 +1150,7 @@ mod tests {
             parent: parent.map(Into::into),
             view: "board".into(),
             args: None,
+            select: None,
         }
     }
 

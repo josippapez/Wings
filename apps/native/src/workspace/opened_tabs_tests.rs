@@ -26,7 +26,7 @@ use crate::{
 
 /// A chat page: it saves each list of tabs it is told of under `tabs`, with how many times it heard, and draws an `OpenedTab`
 /// for each, one more for the tab its args say to `show`, and a `Dialog` over them when its args ask for one.
-fn chat_page() -> String {
+pub(super) fn chat_page() -> String {
     fake::script("chat", || {
         let (mut tabs, mut heard) = (Vec::<Value>::new(), 0);
         move |cx: &mut Cx<'_>, hear: Hear<'_>| {
@@ -77,7 +77,7 @@ fn web_page() -> String {
 }
 
 /// `chatty`, which takes tabs, `quiet`, which doesn't, and `browser`, whose pages are web views.
-fn install(data: &Data) {
+pub(super) fn install(data: &Data) {
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script("chatty", json!({ "contributes": { "ui": ["tabs"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "chatty-scope");
     data.install_script("quiet", json!({ "contributes": { "ui": ["agents"], "views": views } }), &idle("main"), &[("chat", &chat_page())], "quiet-scope");

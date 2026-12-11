@@ -394,7 +394,7 @@ fn pinning_a_project_moves_it_to_the_top_and_keeps_it_there_after_a_relaunch() {
     window.draw();
     window.draw();
     // Its buttons are at the row's right end: pin, then remove.
-    window.simulate_click(point(px(198.0), beta.y), MouseButton::Left);
+    window.simulate_click(point(px(222.0), beta.y), MouseButton::Left);
     assert_eq!(names(&window), ["beta", "alpha"]);
     assert_eq!(window.read(|w, _| w.project().to_path_buf()), folders[0]);
 
