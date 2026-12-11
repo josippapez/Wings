@@ -769,21 +769,22 @@ fn downloaded(tab: &str, event: WebDownload, rerouted: bool) {
         if rerouted && !page.downloads.list.iter().any(|known| known.event.id == event.id) {
             return;
         }
-        let (group, imported) = page.tabs.get(tab).map_or((None, false), |tab| (tab.group.clone(), tab.state.imported));
-        if page.downloads.heard(tab, group.as_deref(), imported, event) && (group.is_none() || agent_page::in_pane()) {
+        let (group, imported, profile) = page.tabs.get(tab).map_or((None, false, None), |tab| (tab.group.clone(), tab.state.imported, tab.profile.clone()));
+        if page.downloads.heard(tab, group.as_deref(), imported, profile, event) && (group.is_none() || agent_page::in_pane()) {
             page.downloads.open = true;
         }
     });
 }
 
-/// Shows a download in Finder, opens it or stops it, by a command to its tab's view or, with that tab gone, another's:
-/// Wings acts on it whichever view carries the command.
+/// Shows a download in Finder, opens it or stops it, by a command to its tab's view or, with that tab gone, another's of
+/// the same profile: Wings finds a download only among the downloads of the view's profile.
 fn act_on_download(tab: &str, id: u64, action: &'static str) {
     with(|page| {
-        let has_view = |tab: &Tab| !tab.blank;
-        let via = page.tabs.get(tab).filter(|tab| has_view(tab)).or_else(|| page.tabs.list.iter().find(|tab| has_view(tab))).map(|tab| tab.id.clone());
+        let profile = page.downloads.list.iter().find(|download| download.event.id == id).and_then(|download| download.profile.clone());
+        let carries = |tab: &Tab| !tab.blank && tab.profile == profile;
+        let via = page.tabs.get(tab).filter(|tab| carries(tab)).or_else(|| page.tabs.list.iter().find(|tab| carries(tab))).map(|tab| tab.id.clone());
         let Some(via) = via else {
-            page.problem = Some("Open a page in a tab first: the download is acted on through it.".into());
+            page.problem = Some("Open a page in a tab of the same account first: the download is acted on through it.".into());
             return;
         };
         page.problem = None;
@@ -1626,6 +1627,25 @@ mod tests {
         // The next page it goes to starts with none.
         state("t1", loaded("https://app.example/next", "Next"));
         assert_eq!(with(|page| page.tabs.get("t1").unwrap().blocked.clone()), None);
+    }
+
+    /// With the tab that downloaded a file closed, Show in Finder goes through a tab of the same profile, as Wings finds a
+    /// download only among its view's profile's: through your own tab it said there was no such download.
+    #[test]
+    fn a_download_whose_tab_closed_is_shown_through_a_tab_of_its_profile() {
+        only(Some("https://mine.example/"));
+        let work = Some(Profile { partition: "work".into(), account: Some("work".into()) });
+        let (from, other) = with(|page| {
+            let from = page.tabs.open_with(None, Some("https://app.example/"), work.clone());
+            let other = page.tabs.open_with(None, Some("https://app.example/other"), work.clone());
+            page.downloads.heard(&from, None, false, work.clone(), WebDownload { id: 7, state: "done".into(), name: "roles.html".into(), ..WebDownload::default() });
+            page.tabs.close(&from);
+            (from, other)
+        });
+        act_on_download(&from, 7, "reveal");
+        let (mine, carried) = with(|page| (page.tabs.get("t1").and_then(|tab| tab.commands.last().cloned()), page.tabs.get(&other).and_then(|tab| tab.commands.last().cloned())));
+        assert_eq!(carried.map(|command| command["do"].clone()), Some(json!("reveal")), "a tab of the download's profile carries it");
+        assert!(mine.as_ref().is_none_or(|command| command["action"] != "download"), "your own tab doesn't: {mine:?}");
     }
 
     /// A download shows under the page with how far it is, and the toolbar has a button for the list; it is stopped, shown in
