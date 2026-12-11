@@ -3270,7 +3270,7 @@ mod peers {
     use serde_json::{Value, json};
 
     fn peer(id: &str, name: &str, state: State) -> Peer {
-        Peer { id: id.into(), name: name.into(), project: "shop-api".into(), terminal: false, mark: "claude".into(), state, since: Some(1_000) }
+        Peer { id: id.into(), name: name.into(), project: "shop-api".into(), terminal: false, mark: "claude".into(), state, since: Some(1_000), session: None }
     }
 
     /// A call of `name` and what it answered, as Claude Code writes them.
@@ -3310,6 +3310,28 @@ mod peers {
         assert!(page.contains("Messaged") && page.contains("Fix checkout") && page.contains("Rerun the payment tests"), "{page}");
         assert!(page.contains("It's working on it") && page.contains("\"since\":1000"), "{page}");
         assert!(page.contains("Waiting for a reply"), "the strip names who Claude waits on: {page}");
+    }
+
+    /// Wings restarted and numbered its tabs again: the chat Claude messaged as tab-6 is tab-9 now, and tab-6 another chat.
+    /// The card names the chat its last `list_sessions` listed as tab-6, and Open shows tab-9; with no tab running that
+    /// session it opens the chat again.
+    #[test]
+    fn a_card_follows_the_chat_it_messaged_after_wings_numbers_its_tabs_again() {
+        let listed = json!({ "panes": [], "tabs": [{ "tabId": "tab-6", "project": "shop-web", "projectPath": "/p/shop-web", "plugin": "chat", "agent": { "state": "idle", "sessionId": "s-meds", "name": "Medication lines" } }] });
+        let mut lines = called("l1", "mcp__wings__list_sessions", json!({}), &listed.to_string(), false);
+        lines.extend(sent("p1", "tab-6", "It's the environment", r#"{"sent":true,"submitted":true}"#, false));
+        let moved = Peer { session: Some("s-meds".into()), ..peer("tab-9", "Medication lines", State::Idle) };
+        let other = Peer { session: Some("s-roles".into()), ..peer("tab-6", "Roles step", State::Working) };
+        let page = start(lines.clone(), vec![moved, other.clone()]);
+        assert!(page.contains("Medication lines") && !page.contains("Roles step"), "{page}");
+        assert!(!page.contains("Waiting for a reply"), "the other chat now at tab-6 isn't waited on: {page}");
+        let sent_at = || chat::with(|c| c.session.rows_in(..).filter(|(_, row)| matches!(row, crate::session::Row::Call(_))).last().unwrap().0);
+        let at = sent_at();
+        assert_eq!(chat::with(|c| crate::peers::opens_at(c, at, "tab-6")), crate::peers::Opens::Tab("tab-9".into()), "Open shows the chat where it is now");
+        let page = start(lines, vec![other]);
+        assert!(page.contains("Medication lines") && page.contains("shop-web"), "named from the list while no tab runs it: {page}");
+        let at = sent_at();
+        assert!(matches!(chat::with(|c| crate::peers::opens_at(c, at, "tab-6")), crate::peers::Opens::Again(listed) if listed.session == "s-meds" && listed.project_path == "/p/shop-web"), "with none, Open opens its chat again");
     }
 
     #[test]

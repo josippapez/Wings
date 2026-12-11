@@ -51,6 +51,8 @@ pub struct Peer {
     pub mark: String,
     pub state: State,
     pub since: Option<u64>,
+    /// The Claude Code session it runs, which keeps naming it after Wings restarts and gives its tab another id.
+    pub session: Option<String>,
 }
 
 thread_local! {
@@ -78,6 +80,7 @@ pub fn start() {
                 mark: agent["mark"].as_str().unwrap_or_default().to_owned(),
                 state: state_of(agent["state"].as_str().unwrap_or_default()),
                 since: agent["since"].as_u64(),
+                session: agent["sessionId"].as_str().map(str::to_owned),
             })
         });
         heard(tabs.collect(), false);
@@ -93,6 +96,7 @@ pub fn start() {
                 mark: session["kind"].as_str().unwrap_or_default().to_owned(),
                 state: state_of(session["state"].as_str().unwrap_or_default()),
                 since: session["since"].as_u64(),
+                session: session["id"].as_str().map(str::to_owned),
             })
         });
         heard(panes.collect(), true);
@@ -143,6 +147,96 @@ fn target_of(tool: &Tool, call: &Call) -> Option<String> {
 
 fn peer(id: &str) -> Option<Peer> {
     PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.id == id).cloned())
+}
+
+/// A chat tab as Claude's last `list_sessions` before a message listed it: Wings numbers tabs again as it restarts, so
+/// its session, and not the tab's id, says which chat the message went to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub session: String,
+    name: String,
+    project: String,
+    /// Its project's folder, which is the project's id in Wings, and the folder the session ran in.
+    pub project_path: String,
+    folder: String,
+}
+
+/// The chat tab `id` named in the last `list_sessions` result before the row at `at`.
+fn listed(c: &Chat, at: usize, id: &str) -> Option<Listed> {
+    c.session.rows_in(..at).rev().find_map(|(_, row)| {
+        let Row::Call(tool) = row else { return None };
+        let (output, false) = tool.output.as_ref().filter(|_| tool.name.ends_with("list_sessions"))? else { return None };
+        let listed: Value = serde_json::from_str(output.trim()).ok()?;
+        let tab = listed["tabs"].as_array()?.iter().find(|tab| tab["tabId"] == id)?;
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        Some(Listed {
+            session: tab["agent"]["sessionId"].as_str()?.to_owned(),
+            name: text(&tab["agent"]["name"]),
+            project: text(&tab["project"]),
+            project_path: text(&tab["projectPath"]),
+            folder: tab["cwd"].as_str().or(tab["projectPath"].as_str()).unwrap_or_default().to_owned(),
+        })
+    })
+}
+
+/// Who a message from the row at `at` to `id` went to now: the agent running the session `list_sessions` named for `id`,
+/// whatever its tab is now, else the agent with that id.
+fn who_at(c: &Chat, at: usize, id: &str) -> (Option<Peer>, Option<Listed>) {
+    match listed(c, at, id) {
+        Some(listed) => (PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.session.as_deref() == Some(listed.session.as_str())).cloned()), Some(listed)),
+        None => (peer(id), None),
+    }
+}
+
+/// What Open shows: the agent where it runs now, by its tab's id, else its chat opened again on its session.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opens {
+    Tab(String),
+    Again(Listed),
+}
+
+fn opens(id: &str, who: Option<&Peer>, listed: Option<&Listed>) -> Opens {
+    match (who, listed) {
+        (Some(who), _) => Opens::Tab(who.id.clone()),
+        (None, Some(listed)) => Opens::Again(listed.clone()),
+        (None, None) => Opens::Tab(id.to_owned()),
+    }
+}
+
+/// What the Open of a message from the row at `at` to `id` shows.
+#[cfg(test)]
+pub fn opens_at(c: &Chat, at: usize, id: &str) -> Opens {
+    let (who, listed) = who_at(c, at, id);
+    opens(id, who.as_ref(), listed.as_ref())
+}
+
+fn open_to(id: &str, who: Option<&Peer>, listed: Option<&Listed>) -> Node {
+    let to = opens(id, who, listed);
+    let key = match &to {
+        Opens::Tab(id) => format!("peer-open-{id}"),
+        Opens::Again(listed) => format!("peer-open-{}", listed.session),
+    };
+    let open = button("Open", "ghost", false, move || match &to {
+        Opens::Tab(id) => crate::terminals::focus(id),
+        Opens::Again(listed) => reopen(listed.clone()),
+    });
+    open.prop("size", "sm").prop("label", "Open").prop("title", "Show that agent").key(key)
+}
+
+/// Opens the chat of a session no tab runs now, in its project, going on with it, and shows it once it says what it does.
+fn reopen(listed: Listed) {
+    let args = serde_json::json!({ "cwd": listed.folder, "resume": listed.session, "fork": false });
+    wings_plugin::task::spawn(async move {
+        let Ok(opened) = wings_plugin::host::open_plugin_tab_in("chat", "chat", &listed.project_path, &args).await else { return };
+        let Some(tab) = opened["tabId"].as_str().map(str::to_owned) else { return };
+        // Wings lets a tab be shown once its page says it runs an agent.
+        for _ in 0..50 {
+            if peer(&tab).is_some() {
+                return crate::terminals::focus(&tab);
+            }
+            wings_plugin::host::sleep(100).await;
+        }
+    });
 }
 
 /// Sets the agents, as a test hears them.
@@ -217,9 +311,9 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
         return helper_card(tool, call, c);
     }
     let target = target_of(tool, call);
-    let who = target.as_deref().and_then(peer);
-    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
-    let place = who.as_ref().map(|p| if p.terminal { format!("{} · terminal", p.project) } else { p.project.clone() }).unwrap_or_else(|| call.project.clone());
+    let (who, listed) = target.as_deref().map_or((None, None), |id| who_at(c, at, id));
+    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| listed.as_ref().map(|listed| listed.name.clone()).filter(|name| !name.is_empty())).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
+    let place = who.as_ref().map(|p| if p.terminal { format!("{} · terminal", p.project) } else { p.project.clone() }).or_else(|| listed.as_ref().map(|listed| listed.project.clone())).unwrap_or_else(|| call.project.clone());
     let sent = sent_of(tool);
     let verb = match (&sent, call.opens) {
         (Sent::Failed(_), true) => "Couldn't start a chat",
@@ -236,7 +330,7 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
     head = head.child(stack().prop("grow", true));
     let replied = target.as_deref().is_some_and(|id| replied_after(c, at, id));
     if let (Some(id), Sent::Delivered | Sent::InMessageBox) = (&target, &sent) {
-        head = head.child(open_button(id.clone(), "Open"));
+        head = head.child(open_to(id, who.as_ref(), listed.as_ref()));
     }
     let under = match &sent {
         Sent::Running => row().prop("gap", "s").child(lead(spinner())).child(muted("Sending").prop("size", "small")),
@@ -251,8 +345,8 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
 
 /// The card for a message another agent sent this chat.
 pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
-    let who = peer(from);
-    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| from.to_owned());
+    let (who, listed) = who_at(c, at, from);
+    let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| listed.as_ref().map(|listed| listed.name.clone())).unwrap_or_else(|| from.to_owned());
     // What Claude asked that agent last before the answer: its message, so the card says what the answer is to.
     let asked = c.session.rows_in(..at).rev().find_map(|(_, row)| match row {
         Row::Call(tool) => match &tool.detail {
@@ -267,7 +361,7 @@ pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
         .child(muted("Reply from").prop("size", "small"))
         .child(name_chip(&name, mark_of(who.as_ref())))
         .child(stack().prop("grow", true))
-        .child(open_button(from.to_owned(), "Open"));
+        .child(open_to(from, who.as_ref(), listed.as_ref()));
     let to = asked.map(|said| muted(format!("To “{}”", truncate(&said, 120))).prop("size", "small").prop("truncate", true));
     card().prop("variant", "raised").child(stack().prop("gap", "s").child(head).maybe(to).child(crate::view::message_text(at, body, c)))
 }
@@ -280,7 +374,11 @@ fn waiting(c: &Chat) -> Vec<(Peer, String)> {
         if !matches!(sent_of(tool), Sent::Delivered) || replied_after(c, at, &id) || seen.iter().any(|(p, _)| p.id == id) {
             continue;
         }
-        if let Some(p) = peer(&id).filter(|p| matches!(p.state, State::Working | State::Needs)) {
+        if let (Some(p), _) = who_at(c, at, &id)
+            && matches!(p.state, State::Working | State::Needs)
+            && !seen.iter().any(|(seen, _)| seen.id == p.id)
+        {
+            let id = p.id.clone();
             seen.push((p, id));
         }
     }
