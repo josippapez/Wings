@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.213 · 2026-12-11
+
+- **Open on a card to another chat works**: a chat's card for a message to another chat names that chat and its Open shows it, in any project. The card showed the tab's id and Open did nothing.
+- **Browser 0.13.3**: once Claude closes its last tab in the Browser beside a chat, the blank tab left keeps the chat account's profile, so an extension signed in there, like Bitwarden, stays signed in.
+
 ## 0.2.212 · 2026-12-11
 
 - **OpenCode, Cursor and Grok in the chat**: a new chat's agent picker offers them next to Claude Code and Antigravity. Turn on their plugins in Settings, Plugins. **OpenCode 0.1.0**, **Cursor 0.1.0** and **Grok 0.1.0** come with it.
