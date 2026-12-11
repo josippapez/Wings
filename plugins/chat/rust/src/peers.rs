@@ -203,6 +203,9 @@ fn sent_of(tool: &Tool) -> Sent {
 
 /// The card for a `send_to_agent` or `open_chat` call at `at`.
 pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
+    if call.helper {
+        return helper_card(tool, call, c);
+    }
     let target = target_of(tool, call);
     let who = target.as_deref().and_then(peer);
     let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
@@ -300,4 +303,51 @@ pub fn strip(c: &Chat) -> Option<Node> {
         inside = inside.child(line.key(format!("waiting-{id}")));
     }
     Some(card().prop("variant", "plain").key("waiting").child(inside))
+}
+
+/// The helper a `SendMessage`'s `to` names: by its agent id, else by its description.
+fn helper_of<'a>(call: &Call, c: &'a Chat) -> Option<&'a Tool> {
+    let by_id = c.session.agents.call_of(&call.target).and_then(|id| c.session.call_by_id(id));
+    by_id.or_else(|| c.session.helper_calls().find(|helper| !helper.summary.is_empty() && helper.summary.eq_ignore_ascii_case(&call.target)))
+}
+
+/// The card for a `SendMessage`: the helper it went to, the message (cut to a line with More) and whether it was picked up.
+fn helper_card(tool: &Tool, call: &Call, c: &Chat) -> Node {
+    let helper = helper_of(call, c);
+    let name = helper.map(|helper| helper.summary.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| call.target.clone());
+    let output = tool.output.as_ref().map(|(output, _)| output.as_str()).unwrap_or_default();
+    let failed = matches!(tool.output, Some((_, true)));
+    let kind = if helper.is_some() { "helper" } else if failed { "" } else { "another session" };
+    let open = helper.filter(|helper| crate::subagent_relay::can_open(c, &helper.id)).map(|helper| {
+        let id = helper.id.clone();
+        button("Open", "outline", false, move || crate::tasks_view::open_subagent(&id)).prop("size", "sm").prop("label", "Open").prop("title", "Its conversation, in the sidebar")
+    });
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(muted("Messaged").prop("size", "small"))
+        .child(name_chip(&name))
+        .maybe((!kind.is_empty()).then(|| muted(kind).prop("size", "small")))
+        .child(stack().prop("grow", true))
+        .maybe(open);
+    let running = helper.is_some_and(|helper| crate::view::subagent_runs(helper, c));
+    let done = |words: &str| row().prop("gap", "s").child(lead(icon(24, 2.0, &icons::CHECK).prop("size", 13).prop("tone", "success"))).child(muted(words.to_owned()).prop("size", "small"));
+    let under = if tool.output.is_none() {
+        row().prop("gap", "s").child(lead(spinner())).child(muted("Sending").prop("size", "small"))
+    } else if failed {
+        let why = output.trim().lines().next().unwrap_or_default();
+        row().prop("gap", "s").child(lead(text("✗").prop("tone", "danger"))).child(text(format!("Couldn't message {} · {why}", call.target)).prop("size", "small").prop("tone", "danger").prop("truncate", true))
+    } else if output.to_lowercase().contains("approval") {
+        row().prop("gap", "s").child(lead(Node::new("Dot").prop("tone", "info"))).child(muted("Waiting for approval").prop("size", "small"))
+    } else if running && output.contains("Resuming agent") {
+        row().prop("gap", "s").child(lead(spinner())).child(muted("Picked it up · working again").prop("size", "small"))
+    } else if helper.is_some() && !running {
+        done("Done · its report is below")
+    } else if output.contains("queued for delivery") {
+        done("Delivered · it reads this at its next step")
+    } else {
+        done("Delivered")
+    };
+    let said = (!call.message.is_empty()).then(|| card().prop("variant", "well").child(text(call.message.as_str()).prop("size", "small").prop("truncate", true).prop("expandable", true)));
+    card().prop("variant", "raised").key(format!("peer-{}", tool.id)).child(stack().prop("gap", "s").child(head).maybe(said).child(under))
 }

@@ -3341,3 +3341,49 @@ mod peers {
         assert!(page.contains("Started a chat") && page.contains("Review retry") && page.contains("It needs you"), "{page}");
     }
 }
+
+/// A `SendMessage` to a helper (`peers.rs`).
+mod helper_messages {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn called(id: &str, name: &str, input: Value, output: &str, failed: bool) -> Vec<Value> {
+        vec![
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": output, "is_error": failed }] } }),
+        ]
+    }
+
+    fn page(lines: Vec<Value>) -> String {
+        chat::with(|c| {
+            c.session = Session::default();
+            for line in &lines {
+                c.session.hear(line);
+            }
+            let rows: Vec<String> = c.session.rows_in(..).filter_map(|(at, row)| item_node(at, row, c, true)).map(|node| wings_plugin::ui::tree_json(node).to_string()).collect();
+            rows.join("\n")
+        })
+    }
+
+    fn message(to: &str, result: &str, failed: bool) -> Vec<Value> {
+        called("m1", "SendMessage", json!({ "to": to, "summary": "Follow up", "message": "Also check the tab case." }), result, failed)
+    }
+
+    #[test]
+    fn a_message_to_a_helper_is_a_card_that_names_it_and_says_it_was_delivered() {
+        let mut lines = called("h1", "Task", json!({ "description": "Survey the parser", "prompt": "x" }), "Surveyed.", false);
+        lines.extend(message("Survey the parser", "Message queued for delivery to a1b2c3d4 at its next tool round.", false));
+        let page = page(lines);
+        assert!(page.contains("Messaged") && page.contains("Survey the parser") && page.contains("helper") && page.contains("Also check the tab case."), "{page}");
+        assert!(page.contains("Done · its report is below"), "{page}");
+        assert!(!page.contains("SendMessage"), "no plain tool row: {page}");
+    }
+
+    #[test]
+    fn a_session_that_is_no_helper_a_refusal_and_an_approval_are_told_apart() {
+        let other = page(message("a94c7ef", "Message queued for delivery to a94c7ef at its next tool round.", false));
+        assert!(other.contains("another session") && other.contains("Delivered · it reads this at its next step"), "{other}");
+        let refused = page(message("zz99", "No agent or teammate is named zz99.", true));
+        assert!(refused.contains("Couldn't message") && refused.contains("No agent or teammate is named zz99."), "{refused}");
+    }
+}

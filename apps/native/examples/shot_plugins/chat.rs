@@ -1234,6 +1234,21 @@ esac"##,
         lines.push(text("I've asked both chats. I'll pick this up when they answer."));
         lines
     };
+    // Claude messages its helpers: one still working (the message waits for its next step, then a resume), a finished one, a
+    // refused message and another Claude session.
+    let helper_cards = {
+        let called_message = |id: &str, to: &str, said: &str, result: &str, failed: bool| vec![tool(id, "SendMessage", json!({ "to": to, "summary": "Follow up", "message": said })), output(id, result, failed)];
+        let mut lines = vec![init.clone(), user("Keep the helpers going")];
+        lines.push(tool("hh1", "Task", json!({ "description": "Survey the parser helper", "subagent_type": "Explore", "prompt": "Survey the parser" })));
+        lines.extend(called_message("hm1", "Survey the parser helper", "Also check how the lexer handles a tab inside a string. Then list the places that call it, and say which of them already have a test for a tab, a newline and an escaped quote.", "Message queued for delivery to a1b2c3d4 at its next tool round.", false));
+        lines.push(tool("hh2", "Task", json!({ "description": "Build the cards", "subagent_type": "general-purpose", "prompt": "Build the cards" })));
+        lines.push(output("hh2", "Built them.", false));
+        lines.extend(called_message("hm2", "Build the cards", "Resume the cards now and keep the tests green.", "{\"success\":true,\"message\":\"Resuming agent e5f6a7b8\",\"resumedAgentId\":\"e5f6a7b8\"}", false));
+        lines.extend(called_message("hm3", "zz99", "Are you there?", "No agent or teammate is named zz99.", true));
+        lines.extend(called_message("hm4", "a94c7ef", "Add the refund fix to the 2.4 notes.", "Message queued for delivery to a94c7ef at its next tool round.", false));
+        lines.push(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
+        lines
+    };
     // Claude works in its browser while the tab is in a tab of its own: it loaded the orders page and is clicking on it now.
     let browsing_working = {
         let mut click = assistant(json!([{ "type": "tool_use", "id": "bw3", "name": "mcp__wings__browser__click", "input": { "ref": "e14", "description": "Refunded" } }]));
@@ -1933,6 +1948,9 @@ esac"##,
         ("peers-open", opened(peers_open), None, Some("agents:tab-5/Review retry work/shop-web/working/72;wait:300"), "Started a chat"),
         ("peers-waiting", opened(peers_waiting), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-5/Review retry work/shop-web/blocked/20;wait:300"), "Waiting for 2 replies"),
         ("peers-reply", opened(peers_reply), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/done/30;wait:300"), "Reply from"),
+        ("helper-cards", opened(helper_cards), None, None, "Messaged"),
+        ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
+        ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         ("pane-usage", panes_session.clone(), None, Some("press:Account and limits"), "Where it goes"),
         // The popover over the docked Tasks pane: the pane's text must not show through the card.
         ("pane-tasks-usage", live_mid.clone(), None, Some("press:Tasks;press:Account and limits"), "Where it goes"),
