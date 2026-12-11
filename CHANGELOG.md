@@ -2,6 +2,15 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.212 · 2026-12-11
+
+- **OpenCode, Cursor and Grok in the chat**: a new chat's agent picker offers them next to Claude Code and Antigravity. Turn on their plugins in Settings, Plugins. **OpenCode 0.1.0**, **Cursor 0.1.0** and **Grok 0.1.0** come with it.
+- **Messages between agents are cards**: when Claude messages another agent or opens a chat for one, the chat shows a card with the agent, its state and Open. A strip over the message box lists who Claude is still waiting on, and the answer shows as a reply card instead of looking like your own message. A message to one of the chat's helpers is a card too.
+- **Issues and pull requests as cards**: Wings Issues updates and gh pull request, issue and release commands show as cards with the title and state.
+- **Steps named right**: Chrome DevTools and browse steps show as browser steps, and a shell command that writes a file, like `cat > notes.md` or `sed -i`, shows as a write or edit of that file.
+- **Claude Code 2.1.345**: /changelog works in the chat, a permission request Claude Code doesn't wait on no longer asks you, and a session brought from another account goes on. **Claude Code 0.2.1** comes with it.
+- **Chat 0.100.0** needs this Wings. A new chat's mark in the sidebar now follows the agent you pick.
+
 ## 0.2.211 · 2026-12-10
 
 - **A tidy tab menu**: a tab named for a long command no longer stretches the chat's tab menu across the window. The menu keeps its width and cuts the name short.
