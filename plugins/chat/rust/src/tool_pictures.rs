@@ -240,9 +240,16 @@ fn classify_command(command: &str) -> (Kind, String, String) {
     let has = |names: &[&str]| args.iter().any(|arg| names.contains(arg));
     let package_manager = matches!(program.as_str(), "pnpm" | "npm" | "yarn" | "bun" | "npx" | "pnpx");
     let test_script = |arg: &str| arg == "test" || arg.starts_with("test:") || matches!(arg, "vitest" | "jest" | "playwright" | "mocha");
+    // `cat > file <<EOF` writes the file (`>>` adds to it): before this it read as a Read of nothing.
+    if program == "cat"
+        && let Some((path, append)) = written_by_cat(command)
+    {
+        return (if append { Kind::Edit } else { Kind::Write }, path, String::new());
+    }
     let kind_and_target = match program.as_str() {
         "rg" | "grep" | "egrep" | "fgrep" | "ag" | "ack" => (Kind::Search, search_pattern(&args)),
         "find" | "fd" => (Kind::Find, args.iter().find(|arg| !arg.starts_with('-')).map_or_else(|| ".".to_owned(), |arg| (*arg).to_owned())),
+        "sed" if args.iter().any(|arg| arg.starts_with("-i") || *arg == "--in-place") => (Kind::Edit, args.last().map(|arg| (*arg).to_owned()).unwrap_or_default()),
         "sed" if has(&["-n"]) => (Kind::Read, args.last().map(|arg| (*arg).to_owned()).unwrap_or_default()),
         "cat" | "bat" => (Kind::Read, args.last().map(|arg| (*arg).to_owned()).unwrap_or_default()),
         "head" | "tail" if !args.is_empty() => (Kind::Read, args.last().map(|arg| (*arg).to_owned()).unwrap_or_default()),
@@ -281,6 +288,25 @@ fn classify_command(command: &str) -> (Kind, String, String) {
         _ => (Kind::Command, bare.clone()),
     };
     (kind_and_target.0, kind_and_target.1, String::new())
+}
+
+/// The file `cat`'s output is sent to on the command's first line, and whether it is added to (`>>`), up to a pipe or
+/// the next command.
+fn written_by_cat(command: &str) -> Option<(String, bool)> {
+    let parts = words(command.lines().next().unwrap_or_default());
+    let start = parts.iter().position(|word| word == "cat")?;
+    let mut rest = parts[start + 1..].iter().take_while(|word| !matches!(word.as_str(), "|" | "||" | "&&" | ";"));
+    while let Some(word) = rest.next() {
+        let (append, path) = match word.as_str() {
+            ">" => (false, rest.next()?.clone()),
+            ">>" => (true, rest.next()?.clone()),
+            _ if word.starts_with(">>") => (true, word[2..].to_owned()),
+            _ if word.starts_with('>') && !word.starts_with(">&") => (false, word[1..].to_owned()),
+            _ => continue,
+        };
+        return Some((path, append));
+    }
+    None
 }
 
 /// The pattern a `rg` or `grep` command searches for: its first argument that is not a flag or a flag's value.
@@ -406,9 +432,15 @@ fn mcp_parts(name: &str) -> (String, String, String) {
     (shown.to_owned(), action.to_owned(), server.to_owned())
 }
 
-/// Claude's browser and computer use tools.
+/// Claude's browser and computer use tools: Wings' browser, a browse or Chrome DevTools server (a plugin's too), and computer use.
 fn is_browser(name: &str) -> bool {
-    name.contains("__browser__") || name.contains("__browse__") || name.contains("computer-use") || name.contains("__computer__")
+    let (_, _, server) = mcp_parts(name);
+    name.contains("__browser__")
+        || name.contains("__browse__")
+        || server.ends_with("_browse")
+        || server.ends_with("chrome-devtools")
+        || name.contains("computer-use")
+        || name.contains("__computer__")
 }
 
 /// The card's title and the row's verb for a kind.
@@ -441,17 +473,17 @@ fn words_for(kind: Kind, sub: &str, name: &str) -> (String, String) {
         Kind::Browser => {
             let (_, action, _) = mcp_parts(name);
             match action.as_str() {
-                "open" | "navigate" => two("Navigate", "Opened"),
+                "open" | "navigate" | "navigate_page" | "new_page" => two("Navigate", "Opened"),
                 "click" => two("Click", "Clicked"),
                 "fill" | "type" => two("Type", "Typed in"),
-                "press" => two("Press", "Pressed"),
-                "snapshot" => two("Snapshot", "Read the page"),
-                "screenshot" => two("Screenshot", "Took a screenshot"),
+                "press" | "press_key" => two("Press", "Pressed"),
+                "snapshot" | "take_snapshot" => two("Snapshot", "Read the page"),
+                "screenshot" | "take_screenshot" => two("Screenshot", "Took a screenshot"),
                 "scroll" => two("Scroll", "Scrolled"),
                 "hover" => two("Hover", "Hovered"),
                 "select" => two("Select", "Chose"),
                 "wait_for" => two("Wait", "Waited for"),
-                "eval" => two("Run script", "Ran a script in the page"),
+                "eval" | "evaluate_script" => two("Run script", "Ran a script in the page"),
                 _ => (capital(&action.replace('_', " ")), format!("Used {}", action.replace('_', " "))),
             }
         }
@@ -1305,6 +1337,22 @@ mod tests {
         assert_eq!(classify_command("git -C /x commit -m hi").1, "commit");
     }
 
+    #[test]
+    fn a_shell_command_that_writes_a_file_is_a_write_or_an_edit_of_that_file() {
+        let class = |command: &str| {
+            let (kind, target, _) = classify_command(command);
+            (kind, target)
+        };
+        assert_eq!(class("cat > notes/plan.md <<'EOF'\n# Plan\nEOF"), (Kind::Write, "notes/plan.md".to_owned()));
+        assert_eq!(class("cd /repo && cat <<'EOF' > /tmp/check.py\nprint(1)\nEOF"), (Kind::Write, "/tmp/check.py".to_owned()));
+        assert_eq!(class("cat >>log.txt <<EOF\nmore\nEOF"), (Kind::Edit, "log.txt".to_owned()));
+        assert_eq!(class("sed -i '' -e 's/old/new/' src/cart.rs"), (Kind::Edit, "src/cart.rs".to_owned()));
+        assert_eq!(class("sed -i.bak 's/a/b/g' a.txt"), (Kind::Edit, "a.txt".to_owned()));
+        // A redirect past a pipe belongs to the command after it.
+        assert_eq!(class("cat a.txt | sort > sorted.txt").0, Kind::Read);
+        assert_eq!(class("cat src/lib.rs"), (Kind::Read, "src/lib.rs".to_owned()));
+    }
+
     /// A badge alone in the card's column stretched its whole width: each sits in a row, as wide as its label.
     #[test]
     fn an_exit_badge_sits_in_a_row_never_alone_in_the_column() {
@@ -1482,6 +1530,24 @@ mod tests {
         assert_eq!((tasks.kind, tasks.past.as_str(), tasks.target.as_str(), said(&tasks).0.as_str()), (Kind::Mcp, "tasks", "update WIN-412", "done"));
         let failed = look(&tool("mcp__x__go", "a", Detail::Plain, Some(("Element not found", true))), "/r").unwrap();
         assert_eq!(said(&failed), ("Element not found".to_owned(), "danger"));
+    }
+
+    #[test]
+    fn chrome_devtools_and_browse_plugin_calls_are_browser_steps() {
+        let step = |name: &str| {
+            let look = look(&tool(name, "", Detail::Plain, Some(("ok", false))), "/r").unwrap();
+            (look.kind, look.name)
+        };
+        assert_eq!(step("mcp__chrome-devtools__click"), (Kind::Browser, "Click".to_owned()));
+        assert_eq!(step("mcp__plugin_dev-core_chrome-devtools__navigate_page"), (Kind::Browser, "Navigate".to_owned()));
+        assert_eq!(step("mcp__chrome-devtools__new_page"), (Kind::Browser, "Navigate".to_owned()));
+        assert_eq!(step("mcp__chrome-devtools__take_snapshot"), (Kind::Browser, "Snapshot".to_owned()));
+        assert_eq!(step("mcp__chrome-devtools__take_screenshot"), (Kind::Browser, "Screenshot".to_owned()));
+        assert_eq!(step("mcp__chrome-devtools__evaluate_script"), (Kind::Browser, "Run script".to_owned()));
+        assert_eq!(step("mcp__chrome-devtools__press_key"), (Kind::Browser, "Press".to_owned()));
+        assert_eq!(step("mcp__plugin_dev-core_browse__snapshot"), (Kind::Browser, "Snapshot".to_owned()));
+        assert_eq!(step("mcp__browse__click"), (Kind::Browser, "Click".to_owned()));
+        assert_eq!(step("mcp__wings__tasks__update").0, Kind::Mcp);
     }
 
     #[test]
