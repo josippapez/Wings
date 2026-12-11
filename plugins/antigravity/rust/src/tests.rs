@@ -5,14 +5,16 @@
 //! writes the same JSON-RPC, and hand it the `in` lines.
 
 use super::*;
-use std::rc::Rc;
-use wings_plugin::{host::testing, task::block_on};
+use acp::testing::{self, adopt_left, first_key, forget_runs, not_running, stop_if_released};
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc};
+use wings_plugin::{host::testing as host_testing, task::{self, block_on}};
 
-type Ends = RefCell<HashMap<String, task::Sender<Result<Value, String>>>>;
 type Calls = Rc<RefCell<Vec<(String, Value)>>>;
 
-thread_local! {
-    pub(super) static ENDS: Ends = RefCell::new(HashMap::new());
+async fn call(method: &str, params: &Value) -> Result<Value, String> {
+    testing::use_profile(&PROFILE);
+    testing::call(method, params).await
 }
 
 const SESSION: &str = "70f9b67f-849a-4e09-aacb-447e9473a545";
@@ -33,7 +35,7 @@ fn live() -> Vec<(bool, Value)> {
 fn record(left: Value) -> Calls {
     let calls = Calls::default();
     let kept = calls.clone();
-    testing::answer(move |method, params| {
+    host_testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
         Ok(if method == "processes" { left.clone() } else { Value::Null })
     });
@@ -68,12 +70,7 @@ fn id_of(calls: &Calls, method: &str) -> u32 {
 
 /// Wings hands the frame a line the program printed, as it does a real one.
 fn print(id: u32, line: &Value) {
-    wings_plugin::host::testing::deliver("output", id, line);
-    block_on(async {});
-}
-
-fn end(key: &str, result: Result<Value, String>) {
-    ENDS.with(|ends| ends.borrow_mut().remove(key)).unwrap().send(result);
+    host_testing::deliver("output", id, line);
     block_on(async {});
 }
 
@@ -148,9 +145,9 @@ fn a_start_runs_agy_acp_in_the_folder_and_answers_the_acp_session() {
     let opening: Vec<Value> = spawn["input"].as_str().unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(opening, vec![script[0].1.clone(), script[2].1.clone()]);
     assert!(frames(&calls).is_empty(), "the chat follows the session only once start answers");
-    assert_eq!(modes().as_array().unwrap().iter().map(|mode| mode["id"].clone()).collect::<Vec<_>>(), [json!("default"), json!("accept-edits"), json!("auto"), json!("plan")]);
-    assert_eq!(models()[0]["id"], "gemini-4-hydrogen");
-    assert_eq!(models()[0]["efforts"], json!(["low", "medium", "high", "xhigh"]));
+    assert_eq!(call_now("modes", json!({})).unwrap().as_array().unwrap().iter().map(|mode| mode["id"].clone()).collect::<Vec<_>>(), [json!("default"), json!("accept-edits"), json!("auto"), json!("plan")]);
+    assert_eq!(call_now("models", json!({})).unwrap()[0]["id"], "gemini-4-hydrogen");
+    assert_eq!(call_now("models", json!({})).unwrap()[0]["efforts"], json!(["low", "medium", "high", "xhigh"]));
 }
 
 #[test]
@@ -278,8 +275,8 @@ fn a_program_that_ends_midway_fails_its_turn_and_takes_no_more_messages() {
     let script = live();
     started(&calls, &script);
     call_now("send", json!({ "session": SESSION, "text": "hi", "files": [], "delivery": "queue" })).unwrap();
-    let key = RUNS.with(|runs| runs.borrow()[0].key.clone());
-    end(&key, Ok(json!({ "code": 1, "stderr": "panic: lost the connection\n" })));
+    let key = first_key();
+    testing::end(&key, Ok(json!({ "code": 1, "stderr": "panic: lost the connection\n" })));
     let done = frames(&calls).last().unwrap().clone();
     assert_eq!((&done["type"], &done["status"], &done["error"]), (&json!("turn.done"), &json!("failed"), &json!("Antigravity stopped: panic: lost the connection")));
     assert_eq!(call_now("send", json!({ "session": SESSION, "text": "again", "files": [] })), Err(not_running(SESSION)));
@@ -310,9 +307,7 @@ fn a_program_left_by_the_main_before_is_taken_over_without_sending_the_chat_its_
     let note = calls.borrow().iter().rev().find(|(method, _)| method == "processNote").unwrap().1["note"].clone();
     let printed: Vec<Value> = script[..second + 3].iter().filter(|(out, _)| !out).map(|(_, msg)| msg.clone()).collect();
     // That main is gone, and with it what watched its program.
-    let key = note["key"].as_str().unwrap().to_owned();
-    std::mem::forget(ENDS.with(|ends| ends.borrow_mut().remove(&key)));
-    RUNS.with(|runs| runs.borrow_mut().clear());
+    forget_runs();
 
     let left = json!([{ "id": "left-0", "program": "agy", "args": ["acp"], "cwd": FOLDER, "kept": printed.len(), "session": SESSION, "note": note }]);
     let calls = record(left);

@@ -1,13 +1,14 @@
 {
   "id": "antigravity",
   "name": "Antigravity",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minWingsVersion": "0.2.203",
   "icon": "icon.svg",
   "description": "Runs Google's Antigravity CLI for the chat: starts agy acp, keeps it through a restart and streams its sessions in the shared message format.",
   "api": 1,
   "main": "dist/native/main.wasm",
   "permissions": {
+    "exec": ["agy acp [--login]"],
     "processes": ["agy acp []"]
   },
   "contributes": {

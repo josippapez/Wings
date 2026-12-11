@@ -1,0 +1,16 @@
+[package]
+name = "acp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# What the plugins that run an Agent Client Protocol agent (Antigravity, OpenCode, Cursor, Grok) share: the runner that
+# starts the program, takes it over after a restart and answers the chat's calls, and the mapper that turns what the
+# agent says into `wings.session.v1` frames. Each plugin is a `Profile` and a call to `start`.
+[dependencies]
+wings-plugin = { path = "../../packages/plugin-rs" }
+serde_json = "1"
+
+[features]
+# Lets a plugin's tests end a program the fake host starts (`testing`).
+test-support = []
