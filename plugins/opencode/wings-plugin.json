@@ -1,0 +1,19 @@
+{
+  "id": "opencode",
+  "name": "OpenCode",
+  "version": "0.1.0",
+  "minWingsVersion": "0.2.203",
+  "icon": "opencode",
+  "description": "Runs the OpenCode CLI for the chat: starts opencode acp, keeps it through a restart and streams its sessions in the shared message format.",
+  "api": 1,
+  "main": "dist/native/main.wasm",
+  "permissions": {
+    "processes": ["opencode acp []"],
+    "panes": ["opencode auth login"]
+  },
+  "contributes": {
+    "sessionProviders": [
+      { "id": "opencode", "name": "OpenCode", "icon": "opencode" }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "grok"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wings-plugin = { path = "../../../packages/plugin-rs" }
+acp = { path = "../../acp" }
+serde_json = "1"
+
+[dev-dependencies]
+acp = { path = "../../acp", features = ["test-support"] }
+
+[features]
+# The frame this module is. `build-rust.sh` builds each one the manifest names.
+main = []

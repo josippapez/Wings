@@ -440,6 +440,28 @@ fn antigravity_may_start_agy_acp_only() {
     }
 }
 
+/// The plugins of the ACP agents start their agent's ACP server and nothing else of it, and open a terminal only for its sign-in.
+#[test]
+fn acp_agent_plugins_may_start_their_acp_server_and_open_their_sign_in_only() {
+    let args = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    let cases: [(&str, &str, &[&str], &[&str], &str); 3] = [
+        ("opencode", "opencode", &["acp"], &["--auto"], "opencode auth login"),
+        ("cursor", "cursor-agent", &["acp"], &["--force"], "cursor-agent login"),
+        ("grok", "grok", &["agent", "stdio", "--no-auto-update"], &["agent", "stdio", "--always-approve"], "grok login"),
+    ];
+    for (plugin, program, allowed, refused, sign_in) in cases {
+        let p = own_plugin(plugin);
+        assert_eq!(crate::process::check(&p, program, &args(allowed), Path::new("/tmp")), Ok(()), "{plugin} may start {program} {allowed:?}");
+        assert!(crate::process::check(&p, program, &args(refused), Path::new("/tmp")).is_err(), "{program} {refused:?} allowed");
+        assert!(crate::process::check(&p, program, &args(&["-p", "hi"]), Path::new("/tmp")).is_err(), "{program} -p allowed");
+        assert!(crate::process::check(&p, "claude", &args(&["-p"]), Path::new("/tmp")).is_err());
+        // The sign-in opens in a terminal; nothing else of the agent does.
+        assert!(crate::panes::pane_input(&p, Some(sign_in), &[]).is_ok(), "{plugin} may open {sign_in}");
+        assert!(crate::panes::pane_input(&p, Some(program), &[]).is_err(), "{plugin} may open a bare {program}");
+        assert!(crate::panes::pane_input(&p, Some("sh"), &[]).is_err());
+    }
+}
+
 #[test]
 fn schedules_calls_pass_its_own_manifest() {
     let p = own_plugin("schedules");

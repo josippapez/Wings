@@ -1,7 +1,7 @@
 # The plugins written in Rust: one crate each, in `<plugin>/rust/`, built to WebAssembly by `sh build-rust.sh`.
 [workspace]
 resolver = "3"
-members = ["changes/rust", "claude-accounts/rust", "chat/rust", "dev-servers/rust", "disk/rust", "hud/rust", "pr-tracker/rust", "schedules/rust", "share/rust", "tasks/rust", "worktrees/rust", "browser/rust", "claude-code/rust", "claude-code/parse", "antigravity/rust", "acp"]
+members = ["changes/rust", "claude-accounts/rust", "chat/rust", "dev-servers/rust", "disk/rust", "hud/rust", "pr-tracker/rust", "schedules/rust", "share/rust", "tasks/rust", "worktrees/rust", "browser/rust", "claude-code/rust", "claude-code/parse", "antigravity/rust", "acp", "opencode/rust", "cursor/rust", "grok/rust"]
 
 [profile.release]
 opt-level = "s"
