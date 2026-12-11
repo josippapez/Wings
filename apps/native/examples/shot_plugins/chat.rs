@@ -1773,12 +1773,14 @@ esac"##,
         ("allowed", allowed, None, Some("press:Allow and retry"), "You allowed this command"),
         ("blocked", refused.clone(), None, None, "Create Public Surface"),
         // The Blocked button pressed: the pane with the call auto mode blocked, and Allow and retry.
+        lines.extend(call("tr8w", "Bash", json!({ "command": "cat > notes/rounding.md <<'EOF'\nRound once, after the discount.\nEOF" }), 30, "", false));
         ("pane-blocked", refused, None, Some("press:Blocked"), "by auto mode"),
         // The pointer on the first of two replies, which shows when it was done: where it is at 1000 points, and at 640.
         ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
         ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
         ("limit-card", limit_hit, None, None, "Continue when it resets"),
         // The 5-hour and weekly limits' pace, in the ring's popover: on track says only when it resets, close and running out say
+        lines.extend(call("tr14s", "mcp__chrome-devtools__take_screenshot", json!({ "fullPage": false }), 600, "Took a screenshot of the current page's viewport.", false));
         // so under the bar (made-up numbers, `used` of a window `elapsed` through).
         ("pace-on-track", pace_scene(30, 2.5, 20, 3.5), None, Some("press:Account and limits"), "Resets at"),
         ("pace-close", pace_scene(46, 2.5, 30, 3.5), None, Some("press:Account and limits"), "Close: at this rate"),
@@ -1900,9 +1902,9 @@ esac"##,
         ("dock-narrow", panes_session.clone(), None, Some("wait:1500"), "pnpm dev"),
         ("tabs-title-narrow", panes_session.clone(), None, None, "Review"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
-        ("tool-rows", tool_rows.clone(), None, Some("row:Ran 7 commands;row:Used 2 tools"), "Found it"),
+        ("tool-rows", tool_rows.clone(), None, Some("row:Ran 8 commands;row:Used 3 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
-        ("tool-rows-top", tool_rows, None, Some("row:Ran 7 commands;row:Used 2 tools;scroll:up"), "Searched"),
+        ("tool-rows-top", tool_rows, None, Some("row:Ran 8 commands;row:Used 3 tools;scroll:up"), "Searched"),
         // The Live pane with a running test run, a running search and a read that ended; the running helper waits in the Helpers strip.
         ("live-tools", live_tools, None, Some("ensure:Live"), "cargo test cart"),
         // A running command with a long line: the line is cut short and the spinner and the minutes stay in the card.
