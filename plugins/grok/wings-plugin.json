@@ -3,7 +3,7 @@
   "name": "Grok",
   "version": "0.1.0",
   "minWingsVersion": "0.2.203",
-  "icon": "grok",
+  "icon": "icon.svg",
   "description": "Runs xAI's Grok Build CLI for the chat: starts grok agent stdio, keeps it through a restart and streams its sessions in the shared message format.",
   "api": 1,
   "main": "dist/native/main.wasm",
