@@ -1010,6 +1010,7 @@ mod color_tests {
         page::plugin::PluginConfig,
     };
     use gpui::TestApp;
+    use std::{cell::Cell, rc::Rc};
 
     fn view(patch: &str) -> View {
         View {
@@ -1050,27 +1051,22 @@ mod color_tests {
         );
         let (view, host) = (view(&patch), host());
         let mut app = TestApp::new();
-        let (window, at_open) = app.update(|cx| {
-            let window = cx
-                .open_window(Default::default(), |_, cx| {
-                    cx.new(|cx| Viewer::new(view, host, cx))
-                })
-                .unwrap();
-            (
-                window,
-                window.read_with(cx, |v, _| !v.colors.is_empty()).unwrap(),
-            )
+        let at_open = Rc::new(Cell::new(false));
+        let window = app.open_window({
+            let at_open = at_open.clone();
+            move |_, cx| {
+                let viewer = Viewer::new(view, host, cx);
+                at_open.set(!viewer.colors.is_empty());
+                viewer
+            }
         });
+        let at_open = at_open.get();
         assert!(
             !at_open,
             "the colours were worked out before the diff opened"
         );
         // The work ran once the window's thread was free, and the lines take the desktop's colours.
-        let spans = app.read(|cx| {
-            window
-                .read_with(cx, |v, _| v.spans(0, 9_999, false).to_vec())
-                .unwrap()
-        });
+        let spans = window.read(|v, _| v.spans(0, 9_999, false).to_vec());
         let text = "let value_9999 = compute(9999); // note";
         assert_eq!(
             color_at(&spans, text.find("9999)").unwrap()),

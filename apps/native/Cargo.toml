@@ -101,8 +101,8 @@ two-face = { version = "0.5.2", default-features = false, features = ["syntect-o
 merman = { version = "=0.11.0", default-features = false, features = ["svg", "layout-cytoscape", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie"], optional = true }
 # The frames of the images terminals draw, the version GPUI's own `RenderImage` is made of.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
-gpui = { package = "gpui-pre", version = "=0.3.15", default-features = false, optional = true }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"], optional = true }
+gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, optional = true }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"], optional = true }
 
 # Notification sounds play through AppKit's NSSound, and the window's vibrancy is AppKit's NSVisualEffectView.
 # gpui-pre-macos already builds these exact versions with these features.
@@ -169,7 +169,7 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 # The app's text system for tests that measure text as it is set (the test app's own gives every letter one width). The
 # version and features gpui-pre-macos already builds.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { package = "gpui-pre-apple", version = "=0.3.15", default-features = false, features = ["font-kit"] }
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.16", default-features = false, features = ["font-kit"] }
 
 # Debug builds (tests, screenshot runs, `cargo run`) compile plugin modules with an optimised Cranelift: unoptimised, it
 # took 26 s for Claude chat's modules on every screenshot run.

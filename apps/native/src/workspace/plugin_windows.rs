@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui::{
     Bounds, Context, Entity, FocusHandle, Focusable, Subscription, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+    WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 
 pub(super) struct PluginViewWindow {
@@ -247,7 +247,8 @@ impl Workspace {
                 Bounds::centered(None, size(px(w), px(h)), cx)
             }
         };
-        let handle = cx
+        // GPUI opens the window once the app's thread is free, and it is kept from then.
+        let opened = cx
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -331,8 +332,19 @@ impl Workspace {
                         }
                     })
                 },
-            )
-            .map_err(|error| error.to_string())?;
+            );
+        cx.spawn(async move |this, cx| match opened.await {
+            Ok(handle) => {
+                let _ = this.update(cx, |this, cx| this.keep_plugin_window(key, handle, cx));
+            }
+            Err(error) => eprintln!("Couldn't open {}'s {} window: {error}", key.0, key.1),
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// Keeps the window opened for `key`, closed with the workspace and forgotten once closed.
+    fn keep_plugin_window(&mut self, key: (String, String), handle: WindowHandle<PluginViewWindow>, cx: &mut Context<Self>) {
         self.plugin_ui.windows.insert(key, handle);
         if self.plugin_ui.windows_release.is_none() {
             self.plugin_ui.windows_release = Some(cx.on_release(|this, cx| {
@@ -354,7 +366,6 @@ impl Workspace {
                 });
             }));
         }
-        Ok(())
     }
 }
 

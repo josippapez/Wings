@@ -126,7 +126,7 @@ fn run() -> Result<(), String> {
 
             wings_native::ui::launch::play_in_next_window(cx);
             let restored = wings_native::window_state::restore(config.state.as_deref(), cx);
-            let window = cx.open_window(
+            let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(restored.bounds),
                     display_id: restored.display_id,
@@ -147,40 +147,50 @@ fn run() -> Result<(), String> {
                     window_min_size: Some(wings_native::ui::zoom::laid_out_min()),
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| Workspace::new(config, window, cx)),
-            )
-            .expect("Could not open the Wings native window");
-            #[cfg(target_os = "macos")]
-            let _ = window.update(cx, |_, window, _| {
-                under_window_vibrancy(window);
-                // A tab's animated background steps in a layer between the vibrancy and GPUI's view, never drawing the
-                // window.
-                wings_native::ui::draw_backdrops_under(window);
-                // The spinners turn in Core Animation over GPUI's drawing, never drawing the window.
-                wings_native::ui::turn_spinners_natively(window);
-                // The plugins' web pages are WebKit's views over GPUI's, or Chromium's windows over them.
-                wings_native::web::host_natively(window);
-            });
-            // A debug build checked by a script on a locked Mac, where the window is hidden and never draws, so no web page
-            // is ever placed: asked, it draws every half second without showing what it drew.
-            #[cfg(debug_assertions)]
-            if std::env::var_os("WINGS_DRAW_WHILE_HIDDEN").is_some() {
-                cx.spawn(async move |cx| {
-                    loop {
-                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                        if cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).is_err() {
-                            break;
-                        }
+                |window, cx| {
+                    let workspace = cx.new(|cx| Workspace::new(config, window, cx));
+                    #[cfg(target_os = "macos")]
+                    {
+                        under_window_vibrancy(window);
+                        // A tab's animated background steps in a layer between the vibrancy and GPUI's view, never
+                        // drawing the window.
+                        wings_native::ui::draw_backdrops_under(window);
+                        // The spinners turn in Core Animation over GPUI's drawing, never drawing the window.
+                        wings_native::ui::turn_spinners_natively(window);
+                        // The plugins' web pages are WebKit's views over GPUI's, or Chromium's windows over them.
+                        wings_native::web::host_natively(window);
                     }
-                })
-                .detach();
-            }
-            if let Some(path) = &restart_ack
-                && let Err(error) = wings_native::updater::acknowledge_startup(path)
-            {
-                eprintln!("Could not confirm update startup: {error}");
-            }
-            cx.activate(true);
+                    workspace
+                },
+            );
+            // GPUI opens the window once the app's thread is free.
+            cx.spawn(async move |cx| {
+                #[cfg_attr(not(debug_assertions), allow(unused_variables))]
+                let window = opened.await.expect("Could not open the Wings native window");
+                cx.update(|cx| {
+                    // A debug build checked by a script on a locked Mac, where the window is hidden and never draws, so no
+                    // web page is ever placed: asked, it draws every half second without showing what it drew.
+                    #[cfg(debug_assertions)]
+                    if std::env::var_os("WINGS_DRAW_WHILE_HIDDEN").is_some() {
+                        cx.spawn(async move |cx| {
+                            loop {
+                                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                                if cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).is_err() {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+                    if let Some(path) = &restart_ack
+                        && let Err(error) = wings_native::updater::acknowledge_startup(path)
+                    {
+                        eprintln!("Could not confirm update startup: {error}");
+                    }
+                    cx.activate(true);
+                });
+            })
+            .detach();
         });
     Ok(())
 }
