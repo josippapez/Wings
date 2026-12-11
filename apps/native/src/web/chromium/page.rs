@@ -253,6 +253,12 @@ pub fn pages_of(profile: &Profile) -> Vec<Rc<Shared>> {
     })
 }
 
+/// Whether a page of `profile` that closed was its last open one keeping its data, which lets its profile go
+/// (`runtime::release`). One that keeps nothing never does.
+fn last_kept_of(profile: &Profile, keep_data: bool) -> bool {
+    keep_data && !pages_of(profile).iter().any(|page| page.keep_data)
+}
+
 /// Tells each page of `profile` where it is again: whether agents may use a site changed.
 pub fn tell_all(profile: &Profile) {
     for page in pages_of(profile) {
@@ -748,6 +754,9 @@ impl Shared {
             window.close();
         }
         super::extensions::page_closed(self);
+        if last_kept_of(&self.profile, self.keep_data) {
+            runtime::release(&self.profile);
+        }
     }
 
     /// Whether `go` may act on the page there now (`web::gate`): the document committed, while no other is on its way. A
@@ -1803,6 +1812,28 @@ wrap_download_handler! {
 
 #[cfg(test)]
 mod tests {
+    /// Only the last open page of a profile that keeps its data lets the profile go as it closes: a page of it still open,
+    /// kept, holds it, one that keeps nothing doesn't, and another profile's page has nothing to do with it. Wings held
+    /// every profile it opened until it quit, and its extensions' processes ran on with none of its pages open.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_last_kept_page_of_a_profile_lets_it_go() {
+        use crate::web;
+        let dir = tempfile::tempdir().unwrap();
+        let storage = dir.path().join("plugin-storage");
+        let (work, other) = (web::Profile::of("demo", "c", &storage).with_partition("work"), web::Profile::of("demo", "c", &storage).with_partition("other"));
+        let page = |profile: &web::Profile, keep_data| super::Shared::new(web::testing::tell().0, profile, keep_data, true, None, None);
+        let (first, second, in_memory, elsewhere) = (page(&work, true), page(&work, true), page(&work, false), page(&other, true));
+        first.close();
+        assert!(!super::last_kept_of(&work, true), "another page of it is open");
+        in_memory.close();
+        assert!(!super::last_kept_of(&work, false), "a page that keeps nothing never lets it go");
+        second.close();
+        assert!(super::last_kept_of(&work, true), "its last kept page closed");
+        assert!(!super::last_kept_of(&other, true), "another profile's page is open");
+        drop(elsewhere);
+    }
+
     /// Answering a dialog that isn't there said the page was signed in with imported cookies, as a dialog of a site that
     /// isn't known does.
     #[cfg(feature = "test-support")]

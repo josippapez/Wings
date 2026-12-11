@@ -369,6 +369,19 @@ pub fn context_ready(profile: &Profile) {
     });
 }
 
+/// Wings let the kept context of `profile` go (`runtime::release`), so Chromium unloads that profile and what loaded in
+/// it: nothing of its extensions is noted any more, and as Chromium forgets an extension loaded this way when it loads
+/// the profile again (`ExtensionPrefs::CleanUpCdpInstalledExtensions`), they load anew as its next context is ready
+/// (`context_ready`). Their copies stay, shared with the profiles they loaded in, and so does what they stored.
+pub fn released(profile: &Profile) {
+    LOADED.with_borrow_mut(|loaded| loaded.retain(|loaded| loaded.into != *profile));
+    BORROWING.with_borrow_mut(|borrowing| borrowing.retain(|into| into != profile));
+    // The profile loaded again is a browser context of its own.
+    if let Some(context) = CONTEXTS.with_borrow_mut(|contexts| contexts.remove(profile)) {
+        BADGES.with_borrow_mut(|badges| badges.retain(|(of, _), _| *of != context));
+    }
+}
+
 /// Loads `extension`, `owner`'s, into the profile `into`, unless it is there: the protocol loads it in Chromium's last
 /// used profile, which is made `into` first, one call at a time (`pinned`), and learns `into`'s browser context, which
 /// its worker's badges are told by.

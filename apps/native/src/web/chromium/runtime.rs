@@ -69,6 +69,58 @@ impl<K: Eq + std::hash::Hash + Clone> Readiness<K> {
         self.waiting = later;
         now.into_iter().map(|(_, then)| then).collect()
     }
+
+    /// `key` is no longer ready, and nothing waits for it: its context went (`Made::release`).
+    fn forget(&mut self, key: &K) {
+        self.ready.remove(key);
+        self.waiting.retain(|(of, _)| of != key);
+    }
+}
+
+/// The request contexts made for pages (`context`), by key, each with the number it was made with, and which of them CEF
+/// initialized. A context let go (`release`) is made anew, with a new number, by the next page that asks: what CEF says
+/// of the one let go (`initialized`) then counts for nothing.
+struct Made<K, C> {
+    contexts: HashMap<K, (u64, C)>,
+    next: u64,
+    initialized: Readiness<K>,
+}
+
+impl<K: Eq + std::hash::Hash + Clone, C: Clone> Made<K, C> {
+    fn new() -> Self {
+        Self { contexts: HashMap::new(), next: 0, initialized: Readiness::new() }
+    }
+
+    /// The context of `key`, made by `make` with its number when there is none.
+    fn get_or_make(&mut self, key: &K, make: impl FnOnce(u64) -> C) -> C {
+        if let Some((_, context)) = self.contexts.get(key) {
+            return context.clone();
+        }
+        self.next += 1;
+        let context = make(self.next);
+        self.contexts.insert(key.clone(), (self.next, context.clone()));
+        context
+    }
+
+    /// Whether the context of `key` made with `number` is the one kept now.
+    fn is_current(&self, key: &K, number: u64) -> bool {
+        self.contexts.get(key).is_some_and(|(kept, _)| *kept == number)
+    }
+
+    /// CEF initialized the context of `key` made with `number`: what waited for it, or nothing for one let go since.
+    fn initialized(&mut self, key: K, number: u64) -> Vec<Box<dyn FnOnce()>> {
+        match self.is_current(&key, number) {
+            true => self.initialized.ready(key),
+            false => Vec::new(),
+        }
+    }
+
+    /// Lets the context of `key` go, for the caller to drop outside any borrow: the next page of `key` waits for a new
+    /// one to be initialized.
+    fn release(&mut self, key: &K) -> Option<C> {
+        self.initialized.forget(key);
+        self.contexts.remove(key).map(|(_, context)| context)
+    }
 }
 
 struct Runtime {
@@ -76,10 +128,10 @@ struct Runtime {
     waiting: Vec<Then>,
     /// The profile CEF's global context keeps, the first page's: extensions load into it (`extensions`).
     global: Option<Profile>,
-    /// The other profiles' contexts, by profile and whether they keep their data.
-    contexts: HashMap<(Profile, bool), RequestContext>,
-    /// Which of those contexts CEF initialized (`Quiet`), and the pages waiting for one (`context_ready`).
-    initialized: Readiness<(Profile, bool)>,
+    /// The other profiles' contexts, by profile and whether they keep their data, which of them CEF initialized
+    /// (`Quiet`), and the pages waiting for one (`context_ready`). A kept one goes with its profile's last page
+    /// (`release`).
+    made: Made<(Profile, bool), RequestContext>,
     /// Every browser alive, the ones Chrome opens itself included: all close before `cef::shutdown`.
     browsers: Vec<Browser>,
     /// Pages and popups open now.
@@ -102,8 +154,7 @@ thread_local! {
         phase: Phase::Off,
         waiting: Vec::new(),
         global: None,
-        contexts: HashMap::new(),
-        initialized: Readiness::new(),
+        made: Made::new(),
         browsers: Vec::new(),
         open: 0,
         wind_down: 0,
@@ -380,19 +431,32 @@ pub fn context(profile: &Profile, keep_data: bool) -> Option<RequestContext> {
     }
     RUNTIME.with_borrow_mut(|runtime| {
         let root = profiles_root()?;
-        runtime
-            .contexts
-            .entry((profile.clone(), keep_data))
-            .or_insert_with(|| {
-                let cache_path = if keep_data { root.join(dir_name(profile)).to_string_lossy().into_owned() } else { String::new() };
-                let settings = RequestContextSettings { cache_path: CefString::from(cache_path.as_str()), ..Default::default() };
-                // A kept context is a profile of its own, which extensions can load into once it is ready.
-                let ready = keep_data.then(|| profile.clone());
-                request_context_create_context(Some(&settings), Some(&mut Quiet::new(ready, Some((profile.clone(), keep_data))))).expect("CEF makes a request context")
-            })
-            .clone()
-            .into()
+        let key = (profile.clone(), keep_data);
+        Some(runtime.made.get_or_make(&key, |number| {
+            let cache_path = if keep_data { root.join(dir_name(profile)).to_string_lossy().into_owned() } else { String::new() };
+            let settings = RequestContextSettings { cache_path: CefString::from(cache_path.as_str()), ..Default::default() };
+            // A kept context is a profile of its own, which extensions can load into once it is ready.
+            let ready = keep_data.then(|| profile.clone());
+            request_context_create_context(Some(&settings), Some(&mut Quiet::new(ready, Some((key.clone(), number))))).expect("CEF makes a request context")
+        }))
     })
+}
+
+/// The last page of `profile` that keeps its data closed: Wings lets that profile's context go, so Chromium unloads the
+/// profile once its browsers closed, and its extensions' processes end with it. CEF holds a profile it loaded for a
+/// context (`kProfileCreationFlow`) until no `CefRequestContext` of it is left, and Chromium 158 on macOS then destroys a
+/// profile with no browser left (`DestroyProfileOnBrowserClose`); Wings kept every context it made until it quit, so an
+/// account's profile and its extensions ran on with none of its pages open. The next page makes the context again, and
+/// its extensions load as it is ready (`extensions::context_ready`). The global context's profile stays, as CEF keeps it,
+/// and so do the in-memory contexts, which would lose what they hold. Nothing goes while Wings quits (`shutdown`).
+pub fn release(profile: &Profile) {
+    let key = (profile.clone(), true);
+    let released = RUNTIME.with_borrow_mut(|runtime| (!runtime.quitting).then(|| runtime.made.release(&key)).flatten());
+    if released.is_some() {
+        super::extensions::released(profile);
+    }
+    // Dropped here, outside the borrow: the last reference to it ends it in CEF.
+    drop(released);
 }
 
 /// Runs `then` once the request context of `profile`'s pages (`context`) is initialized: at once for the global one and
@@ -402,17 +466,22 @@ pub fn context_ready(profile: &Profile, keep_data: bool, then: impl FnOnce() + '
         return then();
     }
     let key = (profile.clone(), keep_data);
-    let now = RUNTIME.with_borrow_mut(|runtime| runtime.initialized.when(key, Box::new(then)));
+    let now = RUNTIME.with_borrow_mut(|runtime| runtime.made.initialized.when(key, Box::new(then)));
     if let Some(then) = now {
         then();
     }
 }
 
-/// CEF initialized the context of `key`: the pages waiting for it open, on the next turn, as CEF may say it from inside
-/// the call that made the context.
-fn initialized(key: (Profile, bool)) {
+/// Whether the context of `key` made with `number` is the one kept now, not one let go since (`release`).
+fn is_current(key: &(Profile, bool), number: u64) -> bool {
+    RUNTIME.with_borrow(|runtime| runtime.made.is_current(key, number))
+}
+
+/// CEF initialized the context of `key` made with `number`: the pages waiting for it open, on the next turn, as CEF may
+/// say it from inside the call that made the context.
+fn initialized(key: (Profile, bool), number: u64) {
     super::next_turn(move || {
-        let waiting = RUNTIME.with_borrow_mut(|runtime| runtime.initialized.ready(key));
+        let waiting = RUNTIME.with_borrow_mut(|runtime| runtime.made.initialized(key, number));
         for then in waiting {
             then();
         }
@@ -424,7 +493,7 @@ fn initialized(key: (Profile, bool)) {
 pub fn live(profile: &Profile) -> Vec<(bool, RequestContext)> {
     RUNTIME.with_borrow(|runtime| {
         let global = (matches!(runtime.phase, Phase::Ready) && runtime.global.as_ref() == Some(profile)).then(request_context_get_global_context).flatten();
-        let made = runtime.contexts.iter().filter(|((of, _), _)| of == profile).map(|((_, keep_data), context)| (*keep_data, context.clone()));
+        let made = runtime.made.contexts.iter().filter(|((of, _), _)| of == profile).map(|((_, keep_data), (_, context))| (*keep_data, context.clone()));
         global.map(|global| (true, global)).into_iter().chain(made).collect()
     })
 }
@@ -507,8 +576,7 @@ fn shutdown() {
     }
     let left = RUNTIME.with_borrow(|runtime| runtime.browsers.len());
     RUNTIME.with_borrow_mut(|runtime| {
-        runtime.contexts.clear();
-        runtime.initialized = Readiness::new();
+        runtime.made = Made::new();
         runtime.quieted = None;
         runtime.last_used = None;
     });
@@ -715,11 +783,12 @@ wrap_browser_process_handler! {
 }
 
 // `ready`: the profile of a kept context, which hears it is ready (`extensions::context_ready`). `made`: the context
-// `context` made, whose pages wait for it (`context_ready`).
+// `context` made, and its number, whose pages wait for it (`context_ready`). CEF says it of a context let go before it
+// was initialized too (`release`), which then loads nothing and opens nothing.
 wrap_request_context_handler! {
     struct Quiet {
         ready: Option<Profile>,
-        made: Option<(Profile, bool)>,
+        made: Option<((Profile, bool), u64)>,
     }
 
     impl RequestContextHandler {
@@ -727,11 +796,16 @@ wrap_request_context_handler! {
             if let Some(context) = request_context {
                 quiet(context);
             }
+            if let Some((key, number)) = &self.made
+                && !is_current(key, *number)
+            {
+                return;
+            }
             if let Some(profile) = &self.ready {
                 super::extensions::context_ready(profile);
             }
-            if let Some(key) = &self.made {
-                initialized(key.clone());
+            if let Some((key, number)) = &self.made {
+                initialized(key.clone(), *number);
             }
         }
     }
@@ -889,6 +963,36 @@ mod tests {
             then();
         }
         assert_eq!(*opened.borrow(), ["first", "second", "other"]);
+    }
+
+    /// A context let go with its profile's last page is made anew by the next page, which waits for CEF to initialize the
+    /// new one: the one let go is no longer held (so Chromium can unload its profile and end its extensions' processes),
+    /// and what CEF then says of it opens nothing. Wings kept every context it made until it quit.
+    #[test]
+    fn a_context_let_go_is_made_again_and_waited_for() {
+        use std::{cell::RefCell, rc::Rc};
+        let mut made: super::Made<&'static str, Rc<&'static str>> = super::Made::new();
+        let first = made.get_or_make(&"work", |_| Rc::new("first"));
+        assert_eq!(made.get_or_make(&"work", |_| Rc::new("again")), first, "kept while its pages are open");
+        assert!(made.initialized("work", 1).is_empty());
+        assert!(made.initialized.when("work", Box::new(|| {})).is_some(), "an initialized one opens a page at once");
+        let released = made.release(&"work");
+        assert_eq!(released.as_ref(), Some(&first), "its last page closed: it is let go");
+        drop(released);
+        assert_eq!(Rc::strong_count(&first), 1, "Wings holds it no more");
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let into = opened.clone();
+        assert!(made.initialized.when("work", Box::new(move || into.borrow_mut().push("next"))).is_none(), "the next page waits");
+        assert_eq!(*made.get_or_make(&"work", |_| Rc::new("second")), "second", "and gets a new context");
+        for then in made.initialized("work", 1) {
+            then();
+        }
+        assert!(opened.borrow().is_empty(), "CEF telling of the one let go opens nothing");
+        for then in made.initialized("work", 2) {
+            then();
+        }
+        assert_eq!(*opened.borrow(), ["next"]);
+        assert!(made.release(&"other").is_none());
     }
 
     /// Chromium's cookie key stays out of the Keychain, its GPU crashes never end Wings, and the pipe is on only when
