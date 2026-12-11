@@ -4,8 +4,9 @@
 //!
 //! The agents are the ones Wings ships a plugin for (`KNOWN`). One whose plugin runs is listed by Wings (`link::installed`);
 //! one that doesn't, because it isn't installed or is off, shows as "Get <agent>", which opens Settings, Plugins at it.
-//! Claude Code's sign-in is read from its account (`Chat::accounts`) and Antigravity's can't be: `agy` has no status command,
-//! so it counts as signed in until a session of it fails for want of it (`note_failed`).
+//! Claude Code's sign-in is read from its account (`Chat::accounts`) and the others' can't be: a provider has no status call yet,
+//! so they count as signed in until a session of one fails for want of it (`note_failed`). Their sign-in is the provider's own
+//! `sign_in` call.
 
 use std::cell::RefCell;
 
@@ -24,16 +25,13 @@ use crate::{
 
 pub use crate::agent_list::{KNOWN, Known};
 
-/// How long the browser sign-in of Antigravity may take, the most Wings lets a program wait.
-const WAIT_MS: u32 = 300_000;
-
-/// What a session of an agent says when nobody is signed in to it (`plugins/antigravity`'s `said`).
+/// What a session of an agent says when nobody is signed in to it (`plugins/acp`'s `said`).
 const NOT_SIGNED_IN: &str = "isn't signed in";
 
 thread_local! {
     /// The providers a session failed to start for want of a sign-in, until a sign-in works.
     static SIGNED_OUT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    /// A sign-in of Antigravity that runs.
+    /// A sign-in that runs.
     static SIGNING_IN: RefCell<bool> = const { RefCell::new(false) };
     /// Why the last pick couldn't go on, said under the empty screen's choice until the next pick. A line of the conversation
     /// would end the choice, as the agent is fixed once there is one.
@@ -185,7 +183,9 @@ fn switch(provider: &str) {
 }
 
 /// Signs in to `provider`, then starts the chat again with it. Claude Code's goes through the chat's own sign-in, which opens
-/// the browser; Antigravity's runs `agy acp --login`, which signs in with Google and ends.
+/// the browser; the others' is the provider's `sign_in` call, which answers `done` once the person is signed in (Antigravity's
+/// `agy acp --login`, which ends when it has), or a notice that says where to finish it (a terminal the provider opened, or the
+/// command to run), after which picking the agent again tries it.
 pub fn sign_in(provider: &str) {
     if provider == link::PROVIDER {
         return signin::start();
@@ -194,17 +194,19 @@ pub fn sign_in(provider: &str) {
         return;
     }
     let provider = provider.to_owned();
+    let folder = chat::with(|c| c.cwd.clone());
     wings_plugin::task::spawn(async move {
-        let result = host::exec_timeout("agy", &["acp", "--login"], WAIT_MS).await;
+        let result = host::call_provider(&provider, "sign_in", &json!({ "folder": folder })).await;
         SIGNING_IN.with(|busy| busy.replace(false));
         match result {
-            Ok(out) if out["code"] == 0 => {
+            Ok(out) => {
                 SIGNED_OUT.with(|out| out.borrow_mut().retain(|signed_out| *signed_out != provider));
-                if chat::with(|c| fresh(c)) {
-                    switch(&provider);
+                match (out["done"] == true, out["notice"].as_str()) {
+                    (true, _) if chat::with(|c| fresh(c)) => switch(&provider),
+                    (true, _) => {}
+                    (false, notice) => say(notice.map_or_else(|| format!("Finish signing in to {}, then pick it again.", name_of(&provider)), str::to_owned)),
                 }
             }
-            Ok(out) => say(last_line(&out).unwrap_or_else(|| "Antigravity didn't finish signing in".into())),
             Err(error) => say(error),
         }
     });
@@ -212,11 +214,6 @@ pub fn sign_in(provider: &str) {
 
 fn say(note: String) {
     NOTE.with(|said| *said.borrow_mut() = Some(note));
-}
-
-/// A line of the end of what a sign-in printed.
-fn last_line(out: &Value) -> Option<String> {
-    ["stderr", "stdout"].iter().find_map(|key| out[key].as_str()?.lines().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_owned()))
 }
 
 /// The models a provider's `models` call answers (`[{id, label, efforts[], default_effort?, default}]`) as the chat's model
@@ -257,12 +254,15 @@ pub fn load_models(run: u32, provider: String) {
     });
 }
 
-/// The name Wings draws the mark of the plugin that runs `provider` (`<plugin>/<id>`) by: the Claude spark and Antigravity's
-/// arch, in their colours, from the app's one table of provider marks. None for an agent Wings ships no mark for.
+/// The name Wings draws the mark of the plugin that runs `provider` (`<plugin>/<id>`) by: the Claude spark, Antigravity's arch and the
+/// others' marks, in their colours, from the app's one table of provider marks. None for an agent Wings ships no mark for.
 pub fn icon_name(provider: &str) -> Option<&'static str> {
     match provider.split('/').next()? {
         "claude-code" => Some("claude"),
         "antigravity" => Some("antigravity"),
+        "opencode" => Some("opencode"),
+        "cursor" => Some("cursor"),
+        "grok" => Some("grok"),
         _ => None,
     }
 }

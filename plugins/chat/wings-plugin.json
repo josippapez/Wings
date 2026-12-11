@@ -31,7 +31,6 @@
       "claude --version [--version]",
       "claude upgrade []",
       "claude auth login []",
-      "agy acp [--login]",
       "claude workspace-trust [--json]",
       "test [-d -e]",
       "cat []",

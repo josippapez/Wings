@@ -11,31 +11,32 @@ type Calls = Rc<RefCell<Vec<(String, Value)>>>;
 const ANTIGRAVITY_SESSION: &str = "70f9b67f-849a-4e09-aacb-447e9473a545";
 
 /// Wings with `installed` agents listed (by provider), Antigravity answering its `start` and its `models`, and Claude Code's plugin
-/// as the chat's tests have it. `exec_code` is what `agy acp --login` ends with. Every call is kept.
+/// as the chat's tests have it. `exec_code` is what Antigravity's `sign_in` call ends with: 0 is signed in. Every call is kept.
 fn wings(installed: &[&str], exec_code: i64) -> Calls {
     let calls = Calls::default();
     let (kept, installed) = (calls.clone(), installed.iter().map(|provider| provider.to_string()).collect::<Vec<_>>());
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
         if method == "providers" {
-            let listed: Vec<Value> = installed.iter().map(|provider| json!({ "provider": provider, "plugin": provider.split('/').next(), "id": provider.split('/').nth(1), "name": if provider == link::PROVIDER { "Claude Code" } else { "Antigravity" }, "icon": if provider == link::PROVIDER { "terminal" } else { "sparkles" } })).collect();
+            let listed: Vec<Value> = installed.iter().map(|provider| json!({ "provider": provider, "plugin": provider.split('/').next(), "id": provider.split('/').nth(1), "name": crate::agent_list::KNOWN.iter().find(|known| known.provider == provider).map_or("", |known| known.name), "icon": if provider == link::PROVIDER { "terminal" } else { "sparkles" } })).collect();
             return Ok(Value::Array(listed));
         }
-        if params["provider"] == link::ANTIGRAVITY {
-            return Ok(match params["method"].as_str() {
-                Some("start") => json!({ "session": ANTIGRAVITY_SESSION }),
-                Some("models") => json!([
+        if params["provider"].as_str().is_some_and(|provider| provider != link::PROVIDER && crate::agent_list::KNOWN.iter().any(|known| known.provider == provider)) {
+            return match params["method"].as_str() {
+                Some("sign_in") if exec_code == 0 => Ok(json!({ "done": true })),
+                Some("sign_in") => Err("Antigravity didn't finish signing in".into()),
+                Some("start") => Ok(json!({ "session": ANTIGRAVITY_SESSION })),
+                Some("models") => Ok(json!([
                     { "id": "gemini-3-pro", "label": "Gemini 3 Pro", "efforts": ["low", "high"], "default_effort": "high", "default": true },
                     { "id": "gemini-3-flash", "label": "Gemini 3 Flash", "efforts": [], "default": false }
-                ]),
-                _ => Value::Null,
-            });
+                ])),
+                _ => Ok(Value::Null),
+            };
         }
         if let Some(answer) = link::testing::answer(method, params) {
             return Ok(answer);
         }
         Ok(match method {
-            "exec" => json!({ "code": exec_code, "stdout": "", "stderr": "" }),
             _ => Value::Null,
         })
     });
@@ -59,6 +60,10 @@ fn open() {
 
 fn starts(calls: &Calls, provider: &str) -> usize {
     calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["method"] == "start" && params["provider"] == provider).count()
+}
+
+fn sign_ins(calls: &Calls) -> usize {
+    calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["method"] == "sign_in" && params["provider"] == link::ANTIGRAVITY).count()
 }
 
 fn page() -> String {
@@ -198,9 +203,8 @@ fn an_agent_nobody_is_signed_in_to_signs_in_first_and_the_chat_switches_once_it_
     assert!(page().contains("Not signed in. Click to sign in"));
     pick(link::ANTIGRAVITY);
     settle();
-    let login: Vec<Value> = calls.borrow().iter().filter(|(method, params)| method == "exec" && params["program"] == "agy").map(|(_, params)| params.clone()).collect();
-    assert_eq!(login.len(), 1);
-    assert_eq!(login[0]["args"], json!(["acp", "--login"]));
+    assert_eq!(sign_ins(&calls), 1, "the provider signs in, the chat runs nothing itself");
+    assert!(!calls.borrow().iter().any(|(method, params)| method == "exec" && params["program"] == "agy"));
     assert_eq!(with(|c| standing(c, link::ANTIGRAVITY)), Standing::Ready);
     assert_eq!(with(|c| c.provider.clone()).as_deref(), Some(link::ANTIGRAVITY), "switched after the sign-in");
 }
@@ -212,7 +216,7 @@ fn a_sign_in_that_fails_leaves_the_chat_on_its_agent_and_says_why() {
     note_failed(link::ANTIGRAVITY, "Antigravity isn't signed in.");
     pick(link::ANTIGRAVITY);
     settle();
-    assert!(calls.borrow().iter().any(|(method, params)| method == "exec" && params["program"] == "agy"));
+    assert_eq!(sign_ins(&calls), 1);
     assert_eq!(with(|c| c.provider.clone()), None);
     assert_eq!(with(|c| standing(c, link::ANTIGRAVITY)), Standing::SignedOut);
     assert!(with(|c| agents_note_shown(c)), "the empty screen says why, and still offers the choice");
@@ -234,8 +238,23 @@ fn an_agent_that_is_not_installed_shows_a_get_row_that_opens_settings_at_its_plu
     settle();
     assert!(calls.borrow().iter().any(|(method, params)| method == "openPlugin" && params["plugin"] == "antigravity"));
     assert_eq!(with(|c| c.provider.clone()), None, "nothing switched");
-    // OpenCode has no plugin to install, so it isn't offered.
-    assert!(!shown.contains("OpenCode"));
+    for name in ["OpenCode", "Cursor", "Grok"] {
+        assert!(shown.contains(&format!("Get {name}")), "{name}: {shown}");
+    }
+}
+
+#[test]
+fn each_acp_agent_can_be_picked_and_wears_its_own_mark() {
+    for (provider, name, mark) in [(crate::agent_list::OPENCODE, "OpenCode", "opencode"), (crate::agent_list::CURSOR, "Cursor", "cursor"), (crate::agent_list::GROK, "Grok", "grok")] {
+        let calls = wings(&[link::PROVIDER, provider], 0);
+        open();
+        assert_eq!(with(|c| standing(c, provider)), Standing::Ready, "{name}");
+        pick(provider);
+        settle();
+        assert_eq!((with(|c| c.provider.clone()).as_deref(), starts(&calls, provider)), (Some(provider), 1), "{name}");
+        assert!(page().contains(&format!("What should {name} do?")), "{name}");
+        assert_eq!(icon_name(provider), Some(mark));
+    }
 }
 
 #[test]
