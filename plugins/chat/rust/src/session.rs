@@ -147,6 +147,8 @@ pub enum Detail {
     Browsed(String),
     /// A message to another agent, or a chat opened for one (`peers.rs`), shown as a card.
     Peer(crate::peer_call::Call),
+    /// A create, update, log, get or list of Wings Issues, called as its MCP tool (`issue_card.rs`).
+    Tracker(crate::issue_call::Call),
 }
 
 /// The calls of Browser's tools that load a page, by the name Claude Code gives them.

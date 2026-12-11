@@ -190,6 +190,13 @@ mod subagents;
 mod peer_call;
 #[cfg(feature = "chat")]
 mod peers;
+mod shell_cmd;
+mod issue_call;
+mod forge_call;
+#[cfg(feature = "chat")]
+mod issue_card;
+#[cfg(feature = "chat")]
+mod forge_card;
 #[cfg(feature = "chat")]
 mod terminals;
 mod terminal_commands;

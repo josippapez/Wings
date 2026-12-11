@@ -85,6 +85,7 @@ fn matches(row: &Row, needle: &str) -> bool {
                     Detail::Shared(shared) => has(&shared.caption) || shared.files.iter().any(|file| has(file)),
                     Detail::Browsed(url) => has(url),
                     Detail::Peer(call) => has(&call.message),
+                    Detail::Tracker(call) => has(&call.key) || has(&call.title) || has(&call.text),
                     Detail::Plain | Detail::Read(_) | Detail::Search => false,
                 }
         }

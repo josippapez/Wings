@@ -148,6 +148,7 @@ pub(super) fn detail(tool: &str, input: &Value) -> Detail {
         "Grep" | "Glob" => Detail::Search,
         name if BROWSE_TOOLS.contains(&name) => Detail::Browsed(input["url"].as_str().unwrap_or_default().to_owned()),
         crate::peer_call::SEND | crate::peer_call::OPEN => Detail::Peer(crate::peer_call::Call::parse(tool, input)),
+        name if name.starts_with(crate::issue_call::TOOL_PREFIX) => crate::issue_call::Call::of_tool(name, input).map_or(Detail::Plain, Detail::Tracker),
         crate::findings::TOOL => Detail::Findings(crate::findings::Findings::parse(input)),
         crate::shared_files::TOOL => {
             let shared = crate::shared_files::Shared::parse(input);

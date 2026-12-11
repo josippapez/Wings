@@ -414,6 +414,11 @@ pub fn look(tool: &Tool, cwd: &str) -> Option<Look> {
     };
     let mut look = Look { kind, name: title, past, target, sub, outcome: Outcome::Pending };
     look.outcome = outcome(&look, tool);
+    // Reading an issue or listing them says what it read.
+    if let Some((past, target)) = crate::issue_call::quiet_words(tool) {
+        look.past = past.to_owned();
+        look.target = target;
+    }
     // A git commit's row names the commit itself once it has a result.
     if let Outcome::Commit { hash, message, .. } = &look.outcome {
         look.target = format!("{hash} {message}");

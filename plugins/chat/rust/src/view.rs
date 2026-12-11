@@ -870,7 +870,7 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// A row that folds into the line of the tool calls around it: a call that isn't drawn as a card of its own.
 pub(crate) fn folds(row: &Row) -> bool {
-    matches!(row, Row::Call(Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)))
+    matches!(row, Row::Call(tool @ Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)) && !crate::issue_card::is_card(tool) && !crate::forge_call::is_card(tool))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
@@ -1057,6 +1057,8 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
             Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
             Detail::Peer(call) => crate::peers::card_of(tool, call, at, c),
+            _ if crate::issue_card::is_card(tool) => crate::issue_card::card_of(tool, at, c),
+            _ if crate::forge_call::is_card(tool) => crate::forge_card::card_of(tool, at, c),
             _ => return None,
         },
     };
@@ -2865,6 +2867,9 @@ mod composer_place_tests {
 
 #[cfg(test)]
 mod tool_tests;
+
+#[cfg(test)]
+mod card_tests;
 
 #[cfg(test)]
 mod long_message_tests {
