@@ -64,6 +64,8 @@ pub struct Permission {
     pub rules: Vec<Value>,
     pub reason: Option<String>,
     pub caution: bool,
+    /// Claude Code waits for the answer. Not for a call auto mode blocked in a turn that has ended (`non_blocking`).
+    pub waits: bool,
 }
 
 /// What a block of a message is as it starts to arrive.

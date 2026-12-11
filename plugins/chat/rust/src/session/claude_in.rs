@@ -239,9 +239,9 @@ impl Session {
                 self.withdraw_refusal(&request);
                 self.withdraw_dialog(&request);
             }
-            Event::Permission(Permission { request, call, agent, tool, input, rules, reason, caution }) => {
+            Event::Permission(Permission { request, call, agent, tool, input, rules, reason, caution, waits }) => {
                 let helper = self.helper_of(agent.as_deref(), call.as_deref());
-                if !std::mem::replace(&mut self.asked_you, true) {
+                if waits && !std::mem::replace(&mut self.asked_you, true) {
                     self.alerts.push((format!("Claude needs you: {tool}"), summary(&tool, &input)));
                 }
                 let detail = ask_detail(&tool, &input);
@@ -266,6 +266,7 @@ impl Session {
                     asked: self.now,
                     answer: None,
                     helper,
+                    waits,
                 }));
             }
             Event::Elicitation(asked) => {

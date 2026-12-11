@@ -525,6 +525,17 @@ fn you_are_told_once_a_turn_when_claude_needs_you_and_not_when_it_finishes() {
     assert_eq!(alerts(&mut session, &[ask("r3")]).len(), 1);
 }
 
+/// Claude Code 2.1.345 marks a request it doesn't wait on, as for a call auto mode blocked after its turn ended: its card
+/// shows, and nobody is told Claude needs them.
+#[test]
+fn a_request_claude_does_not_wait_on_tells_nobody() {
+    let mut session = Session::default();
+    session.send("clean up", &[], 1, 1);
+    let line = json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "rm x" }, "non_blocking": true } });
+    assert!(session.hear(&line).alerts.is_empty());
+    assert!(matches!(session.items.last(), Some(Item::Ask(ask)) if ask.request == "r1" && !ask.waits));
+}
+
 fn asked(extra: Value) -> Session {
     let mut request = json!({ "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "npm test" } });
     request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());

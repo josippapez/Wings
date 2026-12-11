@@ -97,6 +97,7 @@ impl Session {
             asked: request.at.unwrap_or(self.now),
             answer: None,
             helper: None,
+            waits: true,
         }));
     }
 }

@@ -196,6 +196,8 @@ pub struct Ask {
     /// The id of the call that started the helper whose call this asks to allow: its card is in the Helpers strip, under
     /// "Needs you", not at the foot of the conversation. None for this chat's own.
     pub helper: Option<String>,
+    /// Claude waits for the answer: the chat needs you. Not for a call auto mode blocked after its turn ended.
+    pub waits: bool,
 }
 
 /// A message of yours Claude Code holds until it has finished what it is doing.

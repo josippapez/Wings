@@ -310,9 +310,19 @@ fn a_chat_that_needs_you_is_asking_only_while_a_card_waits() {
             asked: 0,
             answer: None,
             helper: None,
+            waits: true,
         }));
     });
     assert_eq!(reported(), (json!("blocked"), json!("Asks to use Bash"), json!(true)));
+    // A card Claude doesn't wait on (auto mode blocked it after the turn ended) doesn't make the chat need you.
+    with(|c| {
+        c.session.working = false;
+        c.session.naming.summary = None;
+        if let Some(Item::Ask(ask)) = c.session.items.last_mut() {
+            ask.waits = false;
+        }
+    });
+    assert_ne!(reported().0, json!("blocked"));
     with(|c| c.session.items.clear());
 }
 

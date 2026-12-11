@@ -1415,7 +1415,7 @@ fn follow_focus() {
 /// its subagents how they stand.
 pub(crate) fn report_agent() {
     let (agent, retitled) = with(|c| {
-        let asking = c.session.cards(0, c.session.walk().end).next().map(|(_, ask)| ask.tool.clone());
+        let asking = c.session.cards(0, c.session.walk().end).find(|(_, ask)| ask.waits).map(|(_, ask)| ask.tool.clone());
         let card = match asking {
             Some(tool) => Some(format!("Asks to use {tool}")),
             None => crate::trust::asks(c).then(|| "Asks to trust this folder".to_owned()),

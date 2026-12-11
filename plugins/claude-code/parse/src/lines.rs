@@ -104,6 +104,7 @@ pub fn events<'a>(line: &'a Value, blocks: &mut Blocks) -> Vec<Event<'a>> {
                 rules: if request["suppress_always_allow_rule"] == true { Vec::new() } else { request["permission_suggestions"].as_array().cloned().unwrap_or_default() },
                 reason: reason(request),
                 caution: caution(request),
+                waits: request["non_blocking"] != true,
             })]
         }
         // An MCP server asks you for details or to open a link, and Claude Code waits for the answer.
