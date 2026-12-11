@@ -5179,6 +5179,33 @@ fn a_table_lines_its_cells_up_in_columns_under_a_header() {
     assert!(short.left() == long.left());
 }
 
+/// A table of short names and codes is as wide as what it holds, so its second column sits beside the first instead of
+/// at the far edge of the page.
+#[test]
+fn a_table_of_short_cells_keeps_its_columns_together() {
+    fn cell(id: usize, words: &str) -> Value {
+        json!({ "id": id, "type": "Text", "props": {}, "children": [text_node(id + 1, words)] })
+    }
+    fn row(id: usize, cells: [&str; 2]) -> Value {
+        json!({ "id": id, "type": "Row", "props": {}, "children": [cell(id + 10, cells[0]), cell(id + 20, cells[1])] })
+    }
+    let page = fake::page("page", move |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Table", "props": {}, "children": [
+                row(100, ["Role", "Code"]),
+                row(200, ["Paediatric Patient Access", "PAED_ACS"]),
+                row(300, ["NHS Connect Portal User", "NHSCONNUSR"])] }] })
+    });
+    let (app, mut window) = open(page);
+    settle(&app, &mut window, shows("Paediatric Patient Access"));
+    draws(&app, &mut window);
+    let at = |window: &mut View, words: &str| window.read(|view, _| view.line_bounds(words)).unwrap_or_else(|| panic!("{words}"));
+    let (role, code, name) = (at(&mut window, "Role"), at(&mut window, "Code"), at(&mut window, "Paediatric Patient Access"));
+    assert!(code.left() > name.right(), "the codes sit right of the names");
+    assert!(code.left() - name.right() < px(60.0), "and close to them: {:?}", code.left() - name.right());
+    assert!(code.left() > role.left());
+}
+
 /// A dialog's `Actions` (Cancel and Save) over a clickable `ListRow`, on a page that fills its frame: what each click
 /// reached.
 fn kit() -> String {

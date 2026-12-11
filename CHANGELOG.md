@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.214 · 2026-12-11
+
+- **Tables fit what they hold**: a table in a chat or a page is as wide as its cells, so a short column no longer sits at the far edge, and its columns grow with the chat's Text size, so a code in Large text isn't cut off.
+
 ## 0.2.213 · 2026-12-11
 
 - **Open on a card to another chat works**: a chat's card for a message to another chat names that chat and its Open shows it, in any project. The card showed the tab's id and Open did nothing.
