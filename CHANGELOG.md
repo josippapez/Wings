@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.218 · 2026-12-12
+
+- **An empty Projects list has no scroll shade**: with no projects, the list showed the shade that says more rows are below.
+
 ## 0.2.217 · 2026-12-11
 
 - **Wings no longer keeps a core busy at rest**: with the current repo below the fold of the sidebar's Repos list, the list drew itself again on every frame, about 40% of a core while nothing happened. It draws once now, and shows its top shade while scrolled.
