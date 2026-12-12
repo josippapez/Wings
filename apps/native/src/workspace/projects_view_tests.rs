@@ -258,6 +258,24 @@ fn projects_with_no_home_shows_what_to_start_with() {
     assert_eq!(view_of(&mut window).0, View::Chat);
 }
 
+/// An empty list of projects has nothing below to shade.
+#[test]
+fn an_empty_project_list_is_not_shaded() {
+    let (_data, _app, mut window, [_, _, home], _) = window_with_shop();
+    window.update(|w, _, cx| {
+        w.spaces.remove_home(&home.to_string_lossy()).unwrap();
+        w.projects_changed(cx);
+    });
+    choose(&mut window, View::Projects);
+    window.draw();
+    crate::ui::forget_spots();
+    window.update(|_, _, cx| super::NotifyWorkspace::notify_workspace(cx));
+    window.draw();
+    window.read(|w, _| assert!(w.homes.is_empty()));
+    assert!(crate::ui::spot_at("sidebar-fade-bottom").is_none(), "an empty list shows rows running on");
+    assert!(crate::ui::spot_at("sidebar-fade-top").is_none());
+}
+
 #[test]
 fn the_repo_list_is_headed_repos_and_the_home_list_projects() {
     let (_data, _app, mut window, [_, _, home], _) = window_with_shop();

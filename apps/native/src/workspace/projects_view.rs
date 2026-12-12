@@ -75,6 +75,7 @@ impl Workspace {
                 }
             })
             .collect();
+        let empty = rows.is_empty();
         let list = div()
             .id("sidebar")
             .role(Role::Navigation)
@@ -88,8 +89,9 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.side.scroll)
             .children(rows);
-        ui::scroll_fade(list, &self.side.scroll, theme::glass(), "sidebar")
-            .flex_1()
+        // GPUI measures a list with no rows as running on by its padding, so an empty one isn't shaded.
+        let list = if empty { div().relative().child(list) } else { ui::scroll_fade(list, &self.side.scroll, theme::glass(), "sidebar") };
+        list.flex_1()
             .flex_basis(Scale::of(cx).px(43.0) * self.homes.len().min(4) as f32 + px(8.0))
             .min_h_0()
             .into_any_element()
