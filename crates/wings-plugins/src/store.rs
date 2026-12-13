@@ -826,22 +826,24 @@ pub struct Available {
 /// Every plugin in the official repo's `plugins/` folder that runs on this Wings, from the default branch.
 pub fn available() -> Result<Vec<Available>, String> {
     let token = access();
-    available_with(|url, accept| {
-        let mut response = get(url, accept, token.as_deref()).map_err(|e| github_error(OFFICIAL_REPO, e))?;
-        response.body_mut().with_config().limit(1024 * 1024).read_to_string().map_err(|e| e.to_string())
+    available_with(|url, accept| match get(url, accept, token.as_deref()) {
+        Ok(mut response) => response.body_mut().with_config().limit(1024 * 1024).read_to_string().map(Some).map_err(|e| e.to_string()),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
+        Err(e) => Err(github_error(OFFICIAL_REPO, e)),
     })
 }
 
-/// `available`, reading each address's text with `fetch`. The manifests are asked for all at once, so the list takes
-/// two round trips to GitHub rather than one per plugin.
-fn available_with(fetch: impl Fn(&str, &str) -> Result<String, String> + Sync) -> Result<Vec<Available>, String> {
+/// `available`, reading each address's text with `fetch` (`None`: GitHub has nothing there). The manifests are asked
+/// for all at once, so the list takes two round trips to GitHub rather than one per plugin.
+fn available_with(fetch: impl Fn(&str, &str) -> Result<Option<String>, String> + Sync) -> Result<Vec<Available>, String> {
     #[derive(Deserialize)]
     struct Item {
         name: String,
         #[serde(rename = "type")]
         kind: String,
     }
-    let items: Vec<Item> = serde_json::from_str(&fetch(&format!("{API}repos/{OFFICIAL_REPO}/contents/plugins"), JSON)?).map_err(|e| e.to_string())?;
+    let listing = fetch(&format!("{API}repos/{OFFICIAL_REPO}/contents/plugins"), JSON)?.ok_or_else(|| github_error(OFFICIAL_REPO, ureq::Error::StatusCode(404)))?;
+    let items: Vec<Item> = serde_json::from_str(&listing).map_err(|e| e.to_string())?;
     let folders: Vec<String> = items.into_iter().filter(|i| i.kind == "dir").map(|item| format!("plugins/{}", item.name)).collect();
     let manifests = std::thread::scope(|scope| {
         let fetch = &fetch;
@@ -851,7 +853,11 @@ fn available_with(fetch: impl Fn(&str, &str) -> Result<String, String> + Sync) -
     });
     let mut list = Vec::new();
     for (folder, text) in folders.iter().zip(manifests) {
-        list.extend(available_from(folder, &text?));
+        // A folder with no manifest isn't a plugin, like a library some plugins share. Any other failure fails the list,
+        // so it's never shown with plugins silently missing.
+        if let Some(text) = text? {
+            list.extend(available_from(folder, &text));
+        }
     }
     Ok(list)
 }
@@ -895,7 +901,7 @@ mod tests {
         let arrived = std::sync::Condvar::new();
         let list = available_with(|url, _| {
             if url.ends_with("/contents/plugins") {
-                return Ok(r#"[{"name":"a","type":"dir"},{"name":"b","type":"dir"},{"name":"README.md","type":"file"},{"name":"c","type":"dir"}]"#.into());
+                return Ok(Some(r#"[{"name":"a","type":"dir"},{"name":"b","type":"dir"},{"name":"README.md","type":"file"},{"name":"c","type":"dir"}]"#.into()));
             }
             let mut count = waiting.lock().unwrap();
             *count += 1;
@@ -906,10 +912,30 @@ mod tests {
                 return Err(format!("{url} was asked for alone"));
             }
             let id = url.trim_end_matches("/wings-plugin.json").rsplit('/').next().unwrap();
-            Ok(serde_json::json!({ "id": id, "name": id, "version": "1.0.0" }).to_string())
+            Ok(Some(serde_json::json!({ "id": id, "name": id, "version": "1.0.0" }).to_string()))
         })
         .unwrap();
         assert_eq!(list.iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    }
+
+    /// `shared` has no manifest, as a library the plugins share. A manifest GitHub won't give fails the whole list.
+    #[test]
+    fn a_folder_without_a_manifest_is_left_out_of_the_catalogue() {
+        let catalogue = |refused: &'static str| {
+            available_with(move |url, _| {
+                if url.ends_with("/contents/plugins") {
+                    return Ok(Some(r#"[{"name":"a","type":"dir"},{"name":"shared","type":"dir"},{"name":"b","type":"dir"}]"#.into()));
+                }
+                let id = url.trim_end_matches("/wings-plugin.json").rsplit('/').next().unwrap();
+                match id {
+                    "shared" => Ok(None),
+                    _ if id == refused => Err("GitHub's rate limit was hit.".into()),
+                    _ => Ok(Some(serde_json::json!({ "id": id, "name": id, "version": "1.0.0" }).to_string())),
+                }
+            })
+        };
+        assert_eq!(catalogue("").unwrap().iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(catalogue("b"), Err("GitHub's rate limit was hit.".into()));
     }
 
     #[test]

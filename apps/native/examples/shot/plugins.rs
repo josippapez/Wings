@@ -97,6 +97,18 @@ pub(super) fn plugins_install(cx: &mut VisualTestAppContext, base: &Config, out:
         save(cx, window, &name("plugins-add-menu"));
         list(cx, "browse", "", None);
         save(cx, window, &name("plugins-browse"));
+        handle
+            .update(cx, |w, window, cx| {
+                w.close_dialogs(cx);
+                w.show_plugins_list("browse", "", None, Vec::new(), &[], window, cx);
+                w.show_catalogue_error(Some("GitHub's rate limit was hit. Try again in a few minutes."), cx);
+            })
+            .unwrap();
+        wait(cx, window, Duration::from_millis(400));
+        save(cx, window, &name("plugins-browse-failed"));
+        handle
+            .update(cx, |w, _, cx| w.show_catalogue_error(None, cx))
+            .unwrap();
         list(cx, "updates", "", None);
         save(cx, window, &name("plugins-updates-tab"));
         show(cx, "tracker");

@@ -707,12 +707,13 @@ impl Workspace {
         };
         let body = if rows.is_empty() {
             let searching = !query.trim().is_empty();
-            let words = match (tab, searching) {
-                (_, true) => "No plugin matches that search.",
-                (PluginsTab::Installed, _) => "No plugins yet. Browse the official ones, or use Add plugin for a GitHub link or a file.",
-                (PluginsTab::Browse, _) if manage.checking => "Checking the official list…",
-                (PluginsTab::Browse, _) => "Nothing to install from the official list right now. Check for updates to load it again.",
-                (PluginsTab::Updates, _) => "Every plugin is up to date.",
+            let words: SharedString = match (tab, searching, &manage.available_error) {
+                (_, true, _) => "No plugin matches that search.".into(),
+                (PluginsTab::Installed, ..) => "No plugins yet. Browse the official ones, or use Add plugin for a GitHub link or a file.".into(),
+                (PluginsTab::Browse, ..) if manage.checking => "Checking the official list…".into(),
+                (PluginsTab::Browse, _, Some(error)) => format!("Couldn't load the official list. {error}").into(),
+                (PluginsTab::Browse, ..) => "Nothing to install from the official list right now. Check for updates to load it again.".into(),
+                (PluginsTab::Updates, ..) => "Every plugin is up to date.".into(),
             };
             ui::card([muted(words).px(px(16.0)).py(px(16.0)).into_any_element()])
         } else {

@@ -52,6 +52,8 @@ pub(super) struct Manage {
     pub(super) updates: HashMap<String, String>,
     /// The official catalogue from the most recent successful check.
     pub(super) available: Vec<Available>,
+    /// Why the most recent check couldn't load the catalogue.
+    pub(super) available_error: Option<String>,
     pub(super) checking: bool,
     /// A periodic check elapsed while the window was inactive.
     pub(super) check_due: bool,
@@ -1192,6 +1194,7 @@ impl Workspace {
                         }
                     }
                 }
+                this.manage.available_error = offered.as_ref().err().cloned();
                 if let Ok(available) = offered {
                     let unseen: Vec<_> = available
                         .iter()
@@ -1333,6 +1336,12 @@ impl Workspace {
         for (id, version) in updates {
             self.manage.updates.insert((*id).to_owned(), (*version).to_owned());
         }
+        cx.notify_workspace();
+    }
+
+    /// Settings, Plugins after a check that couldn't load the official list for `error`, or one that loaded it.
+    pub fn show_catalogue_error(&mut self, error: Option<&str>, cx: &mut Context<Self>) {
+        self.manage.available_error = error.map(str::to_owned);
         cx.notify_workspace();
     }
 

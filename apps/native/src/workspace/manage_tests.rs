@@ -221,6 +221,27 @@ fn plugin_update_lookups_and_the_catalogue_are_asked_for_at_once() {
     });
 }
 
+/// Browse says why the official list didn't load, rather than that there's nothing to install.
+#[test]
+fn a_catalogue_that_fails_to_load_keeps_its_error_until_a_check_loads_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let data = Data::temp();
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    let source = Arc::new(Updates::default());
+    window.update(|w, _, _| w.manage.update_source = Some(source.clone()));
+    for (failed, error) in [(true, Some("offline")), (false, None)] {
+        source.failed.store(failed, SeqCst);
+        window.update(|w, _, cx| w.check_plugin_updates(true, cx));
+        until(&app, &mut window, "check never completed", |w| {
+            !w.manage.checking
+        });
+        assert_eq!(
+            window.read(|w, _| w.manage.available_error.clone()).as_deref(),
+            error
+        );
+    }
+}
+
 #[test]
 fn plugin_updates_manual_results_catalog_persistence_and_no_automatic_install() {
     let data = Data::temp();
