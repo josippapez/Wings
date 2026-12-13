@@ -1,8 +1,9 @@
-//! A project's threads: the work a coordinator (`coordinator.rs`) hands to a chat in a repo's own worktree. The registry is
-//! chat plugin storage with one writer per key: `thread/<home>/<id>` is made by `start_thread` and after that kept by the
-//! thread's own page (`thread_mail.rs`), `coordinator/<session>` by the coordinator's page, `mail/...` by the thread and
-//! drained by the coordinator, `steer/<thread>/<stamp>` by `message_thread` and drained by the thread's page. The three tools
-//! are for a coordinator's session only: one that has no `coordinator/<session>` entry is refused.
+//! A project's threads: the work a coordinator (`coordinator.rs`) hands to a chat in a repo's own worktree. A home can have
+//! several coordinators, its project chats, and each owns the threads it started. The registry is chat plugin storage with
+//! one writer per key: `thread/<home>/<id>` is made by `start_thread` and after that kept by the thread's own page
+//! (`thread_mail.rs`), `coordinator/<session>` and `project-chat/<home>/<chat>` by the coordinator's page, `mail/...` by the
+//! thread and drained by the coordinator, `steer/<thread>/<stamp>` by `message_thread` and drained by the thread's page. The
+//! three tools are for a coordinator's session only: one that has no `coordinator/<session>` entry is refused.
 
 use serde_json::{Value, json};
 use wings_plugin::{host, pages, task, tools};
@@ -89,6 +90,34 @@ pub fn coordinator_key(session: &str) -> String {
     format!("coordinator/{session}")
 }
 
+/// The project chat Wings opens with the home, whose args name no `chat`. A thread whose entry names no project chat, started
+/// before a home had several, is its.
+pub const FIRST: &str = "first";
+
+/// The entry of the project chat `chat` of `home`: its title and the session it runs now, which its page keeps.
+pub fn chat_key(home: &str, chat: &str) -> String {
+    format!("project-chat/{}/{chat}", home_part(home))
+}
+
+/// The project chat a thread's entry says started it.
+pub fn owner(entry: &Value) -> &str {
+    entry["chat"].as_str().filter(|chat| !chat.is_empty()).unwrap_or(FIRST)
+}
+
+/// The args a project chat's tab opens with, which a sidebar row opens it by: the app shows the tab open with equal args.
+pub fn chat_args(home: &str, chat: &str) -> Value {
+    let mut args = json!({ "cwd": home, "home": home, "provider": crate::agent_list::PROVIDER });
+    if chat != FIRST {
+        args["chat"] = json!(chat);
+    }
+    args
+}
+
+/// A new project chat's id: the time in base 36.
+pub fn new_chat_id(now: u64) -> String {
+    format!("c{}", base36(now))
+}
+
 /// The registry changed: the main makes the sidebar's Threads again.
 pub fn changed() {
     wings_plugin::messages::tell(CHANGED, &Value::Null);
@@ -102,35 +131,70 @@ pub fn steer_prefix(thread: &str) -> String {
     format!("steer/{thread}/")
 }
 
-/// The threads of the home `home`: their ids and registry entries, oldest first.
-pub fn threads_of(home: &str) -> Vec<(String, Value)> {
-    let prefix = thread_key(home, "");
-    let mut threads: Vec<(String, Value)> = kv::entries(&prefix).into_iter().filter_map(|(key, value)| key.strip_prefix(&prefix).filter(|id| !id.contains('/')).map(|id| (id.to_owned(), value))).collect();
-    threads.sort_by(|a, b| a.1["created"].as_u64().cmp(&b.1["created"].as_u64()).then_with(|| a.0.cmp(&b.0)));
-    threads
+/// The entries under `prefix` whose key ends there in an id, oldest first.
+fn listed(prefix: &str) -> Vec<(String, Value)> {
+    let mut listed: Vec<(String, Value)> = kv::entries(prefix).into_iter().filter_map(|(key, value)| key.strip_prefix(prefix).filter(|id| !id.contains('/')).map(|id| (id.to_owned(), value))).collect();
+    listed.sort_by(|a, b| a.1["created"].as_u64().cmp(&b.1["created"].as_u64()).then_with(|| a.0.cmp(&b.0)));
+    listed
 }
 
-/// What the sidebar's Threads section under the home `home` lists: its threads, newest first. A click on a row shows the
-/// coordinator's own tab, which the app reuses for these args, and hands it `select`, which opens the thread in the pane.
-pub fn section_rows(home: &str, threads: &[(String, Value)]) -> Value {
-    let args = json!({ "cwd": home, "home": home, "provider": crate::agent_list::PROVIDER });
-    let rows: Vec<Value> = threads
-        .iter()
-        .rev()
-        .map(|(id, entry)| {
-            let mut row = json!({ "id": id, "label": entry["title"].as_str().unwrap_or("Thread"), "open": { "view": "chat", "args": args }, "select": { "thread": id } });
-            if entry["done"] == true {
-                row["icon"] = json!("done");
-            } else {
-                match entry["state"].as_str() {
-                    Some("blocked") => row["status"] = json!("waiting"),
-                    Some("working" | "starting") => row["status"] = json!("working"),
-                    _ => {}
-                }
-            }
-            row
-        })
-        .collect();
+/// The threads of the home `home`: their ids and registry entries, oldest first.
+pub fn threads_of(home: &str) -> Vec<(String, Value)> {
+    listed(&thread_key(home, ""))
+}
+
+/// The threads of `home` that its project chat `chat` started, oldest first.
+pub fn threads_of_chat(home: &str, chat: &str) -> Vec<(String, Value)> {
+    threads_of(home).into_iter().filter(|(_, entry)| owner(entry) == chat).collect()
+}
+
+/// The project chats of `home` that have run, oldest first.
+pub fn chats_of(home: &str) -> Vec<(String, Value)> {
+    listed(&chat_key(home, ""))
+}
+
+/// A thread's row: a click shows its project chat's tab, which the app reuses for its args, and hands it `select`, which opens
+/// the thread in the pane.
+fn thread_row(home: &str, id: &str, entry: &Value, parent: Option<String>) -> Value {
+    let mut row = json!({ "id": id, "label": entry["title"].as_str().unwrap_or("Thread"), "open": { "view": "chat", "args": chat_args(home, owner(entry)) }, "select": { "thread": id } });
+    if let Some(parent) = parent {
+        row["parent"] = json!(parent);
+    }
+    if entry["done"] == true {
+        row["icon"] = json!("done");
+    } else {
+        match entry["state"].as_str() {
+            Some("blocked") => row["status"] = json!("waiting"),
+            Some("working" | "starting") => row["status"] = json!("working"),
+            _ => {}
+        }
+    }
+    row
+}
+
+/// What the sidebar's Threads section under the home `home` lists. With one project chat, its threads, newest first. With
+/// several, each project chat, newest first, with its threads under it.
+pub fn section_rows(home: &str, chats: &[(String, Value)], threads: &[(String, Value)]) -> Value {
+    // The project chats that ran, and the owner of a thread none of them is: the first, for threads from before.
+    let mut owners: Vec<(String, Value)> = chats.to_vec();
+    for (_, entry) in threads {
+        if !owners.iter().any(|(chat, _)| chat == owner(entry)) {
+            owners.push((owner(entry).to_owned(), Value::Null));
+        }
+    }
+    let rows: Vec<Value> = if owners.len() < 2 {
+        threads.iter().rev().map(|(id, entry)| thread_row(home, id, entry, None)).collect()
+    } else {
+        owners.sort_by(|a, b| b.1["created"].as_u64().cmp(&a.1["created"].as_u64()).then_with(|| b.0.cmp(&a.0)));
+        let mut rows = Vec::new();
+        for (chat, entry) in &owners {
+            let row = format!("chat-{chat}");
+            let title = entry["title"].as_str().filter(|title| !title.trim().is_empty()).unwrap_or("Project chat");
+            rows.push(json!({ "id": row, "label": title, "mark": "claude", "open": { "view": "chat", "args": chat_args(home, chat) } }));
+            rows.extend(threads.iter().rev().filter(|(_, entry)| owner(entry) == chat).map(|(id, entry)| thread_row(home, id, entry, Some(row.clone()))));
+        }
+        rows
+    };
     if rows.is_empty() { Value::Null } else { Value::Array(rows) }
 }
 
@@ -139,7 +203,7 @@ pub async fn publish_now() {
     let Ok(projects) = host::projects().await else { return };
     for home in projects.as_array().into_iter().flatten().filter(|project| project["home"].is_object()) {
         if let Some(id) = home["id"].as_str() {
-            drop(host::set_project_section(id, "threads", &section_rows(id, &threads_of(id))).await);
+            drop(host::set_project_section(id, "threads", &section_rows(id, &chats_of(id), &threads_of(id))).await);
         }
     }
 }
@@ -161,11 +225,13 @@ pub fn thread_at(cwd: &str) -> Option<(String, String, Value)> {
     })
 }
 
-/// The home of the coordinator session that makes a call, or why the call is refused.
-fn home_of(context: &Value) -> Result<(String, String), String> {
+/// The coordinator session that makes a call, its home and its project chat, or why the call is refused.
+fn home_of(context: &Value) -> Result<(String, String, String), String> {
     let session = context["session"]["id"].as_str().filter(|id| !id.is_empty()).ok_or("This tool is for a project's coordinator chat in Wings. The call doesn't come from a Claude Code session.")?;
-    let home = kv::get(&coordinator_key(session))["home"].as_str().map(str::to_owned).ok_or("This tool is for a project's coordinator chat in Wings, and this session isn't one.")?;
-    Ok((session.to_owned(), home))
+    let entry = kv::get(&coordinator_key(session));
+    let home = entry["home"].as_str().map(str::to_owned).ok_or("This tool is for a project's coordinator chat in Wings, and this session isn't one.")?;
+    let chat = entry["chat"].as_str().filter(|chat| !chat.is_empty()).unwrap_or(FIRST).to_owned();
+    Ok((session.to_owned(), home, chat))
 }
 
 /// The input schema of the tool `name` from the manifest.
@@ -214,8 +280,7 @@ fn repo_of(projects: &[Value], repos: &[String], wanted: &str) -> Result<String,
     }
 }
 
-/// A thread's id: the time in base 36, so no two threads of one project share one.
-fn new_id(now: u64) -> String {
+fn base36(now: u64) -> String {
     let mut digits = Vec::new();
     let mut rest = now;
     while rest > 0 {
@@ -223,11 +288,16 @@ fn new_id(now: u64) -> String {
         rest /= 36;
     }
     digits.reverse();
-    format!("t{}", String::from_utf8_lossy(&digits))
+    String::from_utf8_lossy(&digits).into_owned()
+}
+
+/// A thread's id: the time in base 36, so no two threads of one project share one.
+fn new_id(now: u64) -> String {
+    format!("t{}", base36(now))
 }
 
 async fn start_thread(input: Value, context: Value) -> Result<Value, String> {
-    let (session, home) = home_of(&context)?;
+    let (session, home, chat) = home_of(&context)?;
     let (Some(repo), Some(title), Some(task)) = (text(&input, "repo"), text(&input, "title"), text(&input, "task")) else {
         return Err("Give repo, title and task.".into());
     };
@@ -253,7 +323,7 @@ async fn start_thread(input: Value, context: Value) -> Result<Value, String> {
     }
     kv::set(
         &thread_key(&home, &id),
-        &json!({ "id": id, "home": home, "title": title, "repo": repo, "worktree": worktree, "branch": branch, "session": null, "coordinator": session, "created": now, "state": "starting", "pr": null, "done": false }),
+        &json!({ "id": id, "home": home, "title": title, "repo": repo, "worktree": worktree, "branch": branch, "session": null, "coordinator": session, "chat": chat, "created": now, "state": "starting", "pr": null, "done": false }),
     );
     publish_now().await;
     let args = json!({ "thread": id, "home": home, "cwd": worktree, "provider": crate::agent_list::PROVIDER, "prompt": task, "relayed": true, "openedBy": session });
@@ -301,10 +371,15 @@ pub async fn steer_thread(home: &str, thread: &str, message: &str, person: bool)
 }
 
 async fn message_thread(input: Value, context: Value) -> Result<Value, String> {
-    let (_, home) = home_of(&context)?;
+    let (_, home, chat) = home_of(&context)?;
     let (Some(thread), Some(message)) = (text(&input, "thread"), text(&input, "message")) else {
         return Err("Give thread and message.".into());
     };
+    // Another project chat's thread is its own to steer.
+    let entry = kv::get(&thread_key(&home, &thread));
+    if !entry.is_null() && owner(&entry) != chat {
+        return Err(format!("No thread \"{thread}\" in this project chat. list_threads names them."));
+    }
     Ok(match steer_thread(&home, &thread, &message, false).await? {
         true => json!({ "delivered": true }),
         false => json!({ "delivered": false, "queued": true }),
@@ -312,8 +387,8 @@ async fn message_thread(input: Value, context: Value) -> Result<Value, String> {
 }
 
 async fn list_threads(_: Value, context: Value) -> Result<Value, String> {
-    let (_, home) = home_of(&context)?;
-    let list: Vec<Value> = threads_of(&home)
+    let (_, home, chat) = home_of(&context)?;
+    let list: Vec<Value> = threads_of_chat(&home, &chat)
         .into_iter()
         .map(|(id, entry)| json!({ "thread": id, "title": entry["title"], "repo": entry["repo"], "branch": entry["branch"], "worktree": entry["worktree"], "state": entry["state"], "pr": entry["pr"], "done": entry["done"] }))
         .collect();
@@ -445,7 +520,7 @@ mod tests {
             ("t3".to_owned(), done),
             ("t4".to_owned(), json!({ "title": "API: docs", "state": "idle", "created": 4 })),
         ];
-        let rows = section_rows(HOME, &list);
+        let rows = section_rows(HOME, &[], &list);
         let rows = rows.as_array().unwrap();
         // Newest first; working and waiting are statuses, a done thread has the done mark and no status.
         assert_eq!(rows.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), ["t4", "t3", "t2", "t1"]);
@@ -455,7 +530,70 @@ mod tests {
             assert_eq!(row["open"], json!({ "view": "chat", "args": { "cwd": HOME, "home": HOME, "provider": "claude-code/claude" } }));
             assert_eq!(row["select"], json!({ "thread": row["id"] }));
         }
-        assert_eq!(section_rows(HOME, &[]), Value::Null, "no threads, no section");
+        assert_eq!(section_rows(HOME, &[], &[]), Value::Null, "no threads, no section");
+        // One project chat that ran, with these threads, is today's look.
+        let one = [(FIRST.to_owned(), json!({ "title": "Shop", "created": 1 }))];
+        assert_eq!(section_rows(HOME, &one, &list), section_rows(HOME, &[], &list));
+    }
+
+    /// The coordinator of the project chat `chat`, in the session `session`.
+    fn coordinator_of(session: &str, chat: &str) -> Value {
+        kv::set(&coordinator_key(session), &json!({ "home": HOME, "chat": chat }));
+        json!({ "session": { "id": session } })
+    }
+
+    #[test]
+    fn two_project_chats_of_one_home_each_start_list_and_message_only_their_own_threads() {
+        let calls = wings();
+        let (first, second) = (coordinator_of("s-first", FIRST), coordinator_of("s-second", "c2"));
+        let mine = start(json!({ "repo": "shop-web", "title": "Add a cart badge", "task": "Show the count." }), second.clone()).unwrap();
+        let mine = mine["thread"].as_str().unwrap().to_owned();
+        assert_eq!(kv::get(&thread_key(HOME, &mine))["chat"], "c2");
+        // One from before a home had several project chats, whose entry names none: the first's.
+        kv::set(&thread_key(HOME, "t-old"), &json!({ "title": "Old work", "session": "s-old", "created": 1 }));
+        let listed = |context: &Value| block_on(list_threads(json!({}), context.clone())).unwrap()["threads"].as_array().unwrap().iter().map(|thread| thread["thread"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(listed(&first), ["t-old"]);
+        assert_eq!(listed(&second), [mine.clone()]);
+        let message = |thread: &str, context: &Value| block_on(message_thread(json!({ "thread": thread, "message": "Rebase." }), context.clone()));
+        assert!(message(&mine, &first).unwrap_err().contains("No thread"), "another project chat's thread");
+        assert!(message("t-old", &second).unwrap_err().contains("No thread"));
+        assert_eq!(message("t-old", &first).unwrap()["queued"], true);
+        assert!(called(&calls, "tellPage").iter().all(|told| told["name"] == "chat:s-old") && kv::entries(&steer_prefix(&mine)).is_empty(), "a refused message goes nowhere");
+    }
+
+    #[test]
+    fn with_several_project_chats_the_sidebar_folds_each_ones_threads_under_it() {
+        let chats = [(FIRST.to_owned(), json!({ "title": "Saved carts", "created": 1 })), ("c2".to_owned(), json!({ "title": "Order history", "created": 5 })), ("c3".to_owned(), json!({ "created": 9 }))];
+        let threads = vec![
+            ("t1".to_owned(), json!({ "title": "API: save the cart", "state": "working", "created": 2 })),
+            ("t2".to_owned(), json!({ "title": "Web: last order column", "state": "blocked", "chat": "c2", "created": 6 })),
+            ("t3".to_owned(), json!({ "title": "Web: saved cart badge", "state": "idle", "chat": FIRST, "created": 7 })),
+        ];
+        let rows = section_rows(HOME, &chats, &threads);
+        let rows = rows.as_array().unwrap();
+        let shape: Vec<(&str, &str, Option<&str>)> = rows.iter().map(|row| (row["id"].as_str().unwrap(), row["label"].as_str().unwrap(), row["parent"].as_str())).collect();
+        // Newest project chat first, each one's threads newest first under it; one with no title yet reads as a project chat.
+        assert_eq!(
+            shape,
+            [
+                ("chat-c3", "Project chat", None),
+                ("chat-c2", "Order history", None),
+                ("t2", "Web: last order column", Some("chat-c2")),
+                ("chat-first", "Saved carts", None),
+                ("t3", "Web: saved cart badge", Some("chat-first")),
+                ("t1", "API: save the cart", Some("chat-first")),
+            ]
+        );
+        // A project chat's row shows its own tab, and a thread's row that tab with the thread selected.
+        assert_eq!(rows[1]["open"]["args"], json!({ "cwd": HOME, "home": HOME, "provider": "claude-code/claude", "chat": "c2" }));
+        assert_eq!(rows[1]["select"], Value::Null);
+        assert_eq!((&rows[2]["open"]["args"]["chat"], &rows[2]["select"]), (&json!("c2"), &json!({ "thread": "t2" })));
+        assert_eq!(rows[3]["open"]["args"], json!({ "cwd": HOME, "home": HOME, "provider": "claude-code/claude" }), "the first opens as Wings opens it with the home");
+        assert_eq!(rows[5]["open"], rows[3]["open"]);
+        // Threads from before, with a second project chat that ran: the first is listed for them, untitled.
+        let rows = section_rows(HOME, &chats[1..2], &threads[..1]);
+        let ids: Vec<&str> = rows.as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["chat-c2", "chat-first", "t1"]);
     }
 
     #[test]

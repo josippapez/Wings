@@ -71,11 +71,14 @@ fn plus() -> Node {
 
 /// What a new tab can be, as rows under the group each has: a chat for each agent and a terminal beside the chat. `label`
 /// writes an agent's row from its name and `terminal` is the terminal's, and the rows carry `view`'s name and `key`'s prefix.
-fn actions(view: &str, key: &str, label: impl Fn(&str) -> String, terminal: &str) -> Vec<(&'static str, Node)> {
+/// A project's chat offers one more project chat in place of the agents: a project chat runs Claude Code.
+fn actions(view: &str, key: &str, label: impl Fn(&str) -> String, terminal: &str, project: bool) -> Vec<(&'static str, Node)> {
     let mark = |provider: &str| crate::agents::mark(provider, 16);
     let mut rows = Vec::new();
-    let installed = agents();
-    if installed.is_empty() {
+    let installed = if project { Vec::new() } else { agents() };
+    if project {
+        rows.push(("Chat", menu_pick("New project chat", false, |_| chat::new_chat()).key(format!("{key}-chat")).prop("view", view).child(plus())));
+    } else if installed.is_empty() {
         rows.push(("Chat", menu_pick("New chat", false, |_| chat::new_chat()).key(format!("{key}-chat")).prop("view", view).child(plus())));
     }
     for known in installed {
@@ -101,7 +104,7 @@ fn search_everything(view: &str, key: &str) -> Node {
 /// a line "New…", which opens the second view. The second: a chat for each agent under "Chat", then a terminal under "Beside
 /// the chat", and "Search everything". While something is typed in the first, the new tabs that match show under "New", and
 /// "Search everything" last, so a tab opens without going into the second.
-fn items(tabs: &[ProjectTab]) -> Vec<Node> {
+fn items(tabs: &[ProjectTab], project: bool) -> Vec<Node> {
     let mut items = Vec::new();
     let open: Vec<Node> = [Kind::Chat, Kind::Terminal, Kind::Page].into_iter().flat_map(|kind| tabs.iter().filter(move |tab| tab.kind == kind)).map(row).collect();
     if !open.is_empty() {
@@ -111,10 +114,10 @@ fn items(tabs: &[ProjectTab]) -> Vec<Node> {
     }
     items.push(menu_pick("New…", false, |_| {}).key("title-new").prop("opens", NEW).child(plus()));
     items.push(menu_heading("New").key("title-heading-found").prop("view", FOUND));
-    items.extend(actions(FOUND, "title-found", |name| format!("New {name} chat"), "New terminal").into_iter().map(|(_, node)| node));
+    items.extend(actions(FOUND, "title-found", |name| format!("New {name} chat"), "New terminal", project).into_iter().map(|(_, node)| node));
     items.push(search_everything(FOUND, "title-found-search-everything"));
     let mut group = "";
-    for (heading, node) in actions(NEW, "title-new", str::to_owned, "Terminal") {
+    for (heading, node) in actions(NEW, "title-new", str::to_owned, "Terminal", project) {
         if heading != group {
             group = heading;
             items.push(menu_heading(heading).key(format!("title-new-heading-{heading}")).prop("view", NEW));
@@ -143,7 +146,7 @@ pub(crate) fn title(c: &Chat, name: &str, hover: &str) -> Node {
         .child(text(name).prop("weight", "strong").prop("truncate", true))
         .maybe(busy.map(busy_dot))
         .child(icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted"));
-    search_menu_views(trigger, items(&c.project_tabs), false, "Search tabs, or type to open one", &[(NEW, "New…")]).prop("shrink", true).prop("trigger", "chip").key("title-menu")
+    search_menu_views(trigger, items(&c.project_tabs, c.home.is_some()), false, "Search tabs, or type to open one", &[(NEW, "New…")]).prop("shrink", true).prop("trigger", "chip").key("title-menu")
 }
 
 #[cfg(test)]

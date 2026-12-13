@@ -118,6 +118,9 @@ pub struct Chat {
     /// The project's home this chat coordinates (its folder, the id Wings lists it by), whose repos Claude Code is let into
     /// each time it starts here (`coordinator.rs`). They stay apart from `dirs`, which are the folders you added.
     pub home: Option<String>,
+    /// Which of the home's project chats this is (`threads::FIRST` for the one Wings opens with the home): the threads it
+    /// starts are its own.
+    pub project_chat: String,
     pub home_dirs: Vec<String>,
     /// The home's repos when they changed, waiting for the turn that runs to end.
     pub home_next: Option<Vec<String>>,
@@ -321,6 +324,7 @@ thread_local! {
         task: None,
         dirs: Vec::new(),
         home: None,
+        project_chat: crate::threads::FIRST.to_owned(),
         home_dirs: Vec::new(),
         home_next: None,
         thread: None,
@@ -608,6 +612,7 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
     // A thread's args name its home too, but it is a chat in one repo's worktree, not the home's coordinator.
     let thread = saved["thread"].as_str().or(args["thread"].as_str()).zip(saved["threadHome"].as_str().or(args["home"].as_str())).map(|(id, home)| (id.to_owned(), home.to_owned()));
     let home = saved["home"].as_str().or(args["home"].as_str().filter(|_| thread.is_none())).map(str::to_owned);
+    let project_chat = saved["projectChat"].as_str().or(args["chat"].as_str()).filter(|chat| !chat.is_empty()).unwrap_or(crate::threads::FIRST).to_owned();
     let home_dirs = match &home {
         Some(id) => host::projects().await.ok().and_then(|projects| crate::coordinator::repos(projects.as_array().map_or(&[], Vec::as_slice), id)).unwrap_or_default(),
         None => Vec::new(),
@@ -635,6 +640,7 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
         c.program = program;
         c.dirs = dirs;
         c.home = home;
+        c.project_chat = project_chat;
         c.thread = thread;
         c.home_dirs = home_dirs;
         c.agent_type = saved["agent"].as_str().or(args["agent"].as_str()).map(str::to_owned);
@@ -1087,6 +1093,7 @@ pub(crate) fn save_tab() {
     let mut state = json!({ "sessionId": id, "dirs": dirs, "account": picked, "prompted": prompted });
     state["agent"] = with(|c| c.agent_type.clone()).into();
     state["home"] = with(|c| c.home.clone()).into();
+    state["projectChat"] = with(|c| c.home.as_ref().map(|_| c.project_chat.clone())).into();
     state["thread"] = with(|c| c.thread.as_ref().map(|(id, _)| id.clone())).into();
     state["threadHome"] = with(|c| c.thread.as_ref().map(|(_, home)| home.clone())).into();
     // The agent that opened it, so a chat that comes back after a restart is still listed under it.
@@ -2288,8 +2295,16 @@ pub fn new_chat() {
 }
 
 /// A new chat that runs `provider` (`<plugin>/<id>`), or the default agent when none is named, in this chat's place, or in a new
-/// tab beside it while it is in use.
+/// tab beside it while it is in use. A project's chat makes another project chat of its home instead, in a tab of its own.
 pub fn new_chat_with(provider: Option<&str>) {
+    if let Some(home) = with(|c| c.home.clone()) {
+        return open_beside(&crate::threads::chat_args(&home, &crate::threads::new_chat_id(host::now() as u64)));
+    }
+    start_chat(provider);
+}
+
+/// `new_chat_with` for a chat of any kind: a project's chat starts a new session in its own place too.
+fn start_chat(provider: Option<&str>) {
     let target = provider.map(str::to_owned).or_else(crate::agents::default_provider);
     let beside = with(|c| {
         if in_use(c) {
@@ -2354,7 +2369,7 @@ pub fn pick_account(value: &str) {
         return open_beside(&args);
     }
     with(|c| c.picked = Some(name));
-    new_chat();
+    start_chat(None);
 }
 
 /// Goes on with a past session here, or, while this chat is in use, in a new tab beside it.

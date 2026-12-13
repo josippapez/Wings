@@ -479,9 +479,13 @@ pub(crate) fn version_glyph() -> Node {
 /// header is the only place for them, reaches them here. Remote Control is a row while it is off.
 fn more_menu(c: &Chat) -> Node {
     let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More").prop("title", "More: past sessions, view, rename, fork and settings").child(icon(24, 2.0, &ELLIPSIS).prop("size", 16));
-    let new_chat_title = if chat::in_use(c) { "New chat in a new tab, this one keeps running" } else { "New chat" };
+    let (new_chat, new_chat_title) = match (c.home.is_some(), chat::in_use(c)) {
+        (true, _) => ("New project chat", "Another chat of this project, in a new tab, with threads of its own"),
+        (false, true) => ("New chat", "New chat in a new tab, this one keeps running"),
+        (false, false) => ("New chat", "New chat"),
+    };
     let items: Vec<Node> = [
-        Some(menu_item("New chat", chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
+        Some(menu_item(new_chat, chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
         Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
         Some(crate::search::menu_item(c)),
         remote_item(c),

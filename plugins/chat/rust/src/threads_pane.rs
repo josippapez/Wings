@@ -1,4 +1,4 @@
-//! The Threads pane of a project's coordinator (`pane.rs`): the threads of its home grouped by what they need, one opened in
+//! The Threads pane of a project's coordinator (`pane.rs`): the threads its project chat started, grouped by what they need, one opened in
 //! the pane with its last report, the ask it waits on, a field to steer it, and buttons to open it as a tab and mark it done.
 //! The rows are what the registry held when this page last read it (`refresh`), which it does on the rings of the threads'
 //! pages and never on a timer; a drawing only reads them. Moving parts are a `Spinner` and `Dot`s, which the app draws in its
@@ -96,10 +96,11 @@ fn rows() -> Vec<Row> {
     ROWS.with(|rows| rows.borrow().clone())
 }
 
-/// Reads the registry again: when a thread's page rang that its entry changed, or a report or a question came.
+/// Reads the registry again: when a thread's page rang that its entry changed, or a report or a question came. Only this
+/// project chat's threads: another of the home's lists its own.
 pub fn refresh() {
-    let Some(home) = chat::with(|c| c.home.clone()) else { return };
-    let read: Vec<Row> = threads::threads_of(&home)
+    let Some((home, chat)) = chat::with(|c| Some((c.home.clone()?, c.project_chat.clone()))) else { return };
+    let read: Vec<Row> = threads::threads_of_chat(&home, &chat)
         .into_iter()
         .map(|(id, entry)| {
             let field = |name: &str| entry[name].as_str().unwrap_or_default().to_owned();
@@ -452,6 +453,7 @@ mod tests {
         chat::with(|c| {
             (c.thread, c.opener) = (None, None);
             c.home = Some(HOME.into());
+            c.project_chat = threads::FIRST.into();
             c.pane = None;
             c.session = Session::default();
             c.session.id = Some("coord-1".into());
@@ -505,6 +507,23 @@ mod tests {
         assert!(!tree.contains("API: tests"), "{tree}");
         unfold_done();
         assert!(shown(Node::new("Stack").children(list_body())).contains("API: tests"));
+    }
+
+    #[test]
+    fn each_project_chat_of_the_home_lists_only_the_threads_it_started() {
+        project();
+        let mut second = entry("Orders: history page", "shop-web", "working", Some("s-orders"), 6);
+        second["chat"] = json!("c2");
+        threads::kv::set(&threads::thread_key(HOME, "t6"), &second);
+        refresh();
+        let ids = || the_rows().into_iter().map(|row| row.id).collect::<Vec<_>>();
+        // The threads from before, whose entries name no project chat, are the first's.
+        assert_eq!(ids(), ["t1", "t2", "t3", "t4", "t5"]);
+        chat::with(|c| c.project_chat = "c2".into());
+        refresh();
+        assert_eq!(ids(), ["t6"]);
+        let face = chat::with(|c| shown(chip(c, false).expect("the chip")));
+        assert!(face.contains("Threads 1") && !face.contains("needs you"), "{face}");
     }
 
     #[test]

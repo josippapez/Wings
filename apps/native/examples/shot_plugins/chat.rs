@@ -2069,6 +2069,8 @@ esac"##,
         ("chat-report", opened(coordinator_report), None, Some("wait:300"), "Report from"),
         // The coordinator's Threads and Context panes: all four groups, a thread opened with its report, an ask and the steer field.
         ("chat-threads", opened(coordinator_asks.clone()), None, Some("press:Threads;wait:300"), "Needs you"),
+        // A second project chat of the same home: its Threads pane lists only the threads it started.
+        ("chat-threads-second", opened(coordinator_asks.clone()), None, Some("press:Threads;wait:300"), "Web: saved carts page"),
         // The thread's own chat drawn in the pane, as Wings draws a tab linked to the coordinator.
         ("chat-thread-live", opened(coordinator_asks.clone()), None, Some(r#"press:Threads;row:Web: Last order column;wait:600"#), "Last order column"),
         ("chat-thread-detail", opened(coordinator_asks.clone()), None, Some(r#"press:Threads;row:Web: empty state;told:{"message":{"kind":"ask","thread":"t2","card":{"request":"r2","tool":"Bash","summary":"git push origin claude/empty-state","question":false}},"from":null,"write":false};wait:300"#), "Last report"),
@@ -2546,6 +2548,10 @@ esac"##,
         (thread_key("t3"), json!({ "id": "t3", "home": coordinator_home_of_threads, "title": "API: return last order", "repo": "/work/shop-api", "branch": "claude/last-order-api", "worktree": "/work/shop-api.wt/last-order-api", "session": null, "state": "idle", "created": 3 })),
         (thread_key("t4"), json!({ "id": "t4", "home": coordinator_home_of_threads, "title": "API: tests for last order", "repo": "/work/shop-api", "branch": "claude/last-order-tests", "worktree": "/work/shop-api.wt/last-order-tests", "session": null, "state": "idle", "created": 4, "done": true })),
         (thread_key("t5"), json!({ "id": "t5", "home": coordinator_home_of_threads, "title": "API: docs for the new field", "repo": "/work/shop-api", "branch": "claude/last-order-docs", "worktree": "/work/shop-api.wt/last-order-docs", "session": null, "state": "working", "created": 5 })),
+        // Two threads of a second project chat of the home, which only its own Threads pane lists.
+        (thread_key("t6"), json!({ "id": "t6", "home": coordinator_home_of_threads, "chat": "c2", "title": "Web: saved carts page", "repo": "/work/shop-web", "branch": "claude/saved-carts", "worktree": "/work/shop-web.wt/saved-carts", "session": null, "state": "working", "created": 6 })),
+        (thread_key("t7"), json!({ "id": "t7", "home": coordinator_home_of_threads, "chat": "c2", "title": "API: keep a cart for 30 days", "repo": "/work/shop-api", "branch": "claude/keep-carts", "worktree": "/work/shop-api.wt/keep-carts", "session": null, "state": "idle", "created": 7,
+            "report": { "text": "Carts older than 30 days are dropped by a nightly job. Tests pass.", "at": 7 } })),
     ];
     let threads_host = host_over("fixture-storage-chat-threads", &threads_seed.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>());
     let listed = |id: &str, name: &str, home: Option<Vec<String>>| wings_native::page::plugin::Project { home: home.map(|repos| wings_native::page::plugin::ProjectHome { repos }), hidden_sections: Vec::new(), id: id.into(), name: name.into(), parent_id: None, path: id.into() };
@@ -2698,7 +2704,7 @@ esac"##,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             "chat-report" | "chat-asks" => &coordinator_host,
-            "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
+            "chat-threads" | "chat-threads-second" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -3009,6 +3015,7 @@ esac"##,
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if matches!(name, "chat-report" | "chat-asks") { Some(json!({ "home": coordinator_home })) } else { args };
             let args = if matches!(name, "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked") { Some(json!({ "home": threads_home })) } else { args };
+            let args = if name == "chat-threads-second" { Some(json!({ "home": threads_home, "chat": "c2" })) } else { args };
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
             let args = if name.starts_with("antigravity") { Some(json!({ "resume": AGY_SESSION, "cwd": project, "provider": "antigravity/agy" })) } else { args };
             // A new chat that starts on Antigravity, as one the last chat chose.

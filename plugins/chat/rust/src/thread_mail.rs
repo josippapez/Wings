@@ -4,7 +4,8 @@
 //! Wings.)", drawn as a card (`report_card`). A thread that waits on you rings the coordinator too, which draws a strip with
 //! its question (`asks_strip`); its Allow and Deny are answered in the thread's own page.
 //!
-//! Mail is only taken from a thread of the coordinator's own home. Its text is what the thread's Claude wrote, which may
+//! A thread reports to the project chat that started it, as its entry says, at the session that chat runs now. Mail is only
+//! taken from a thread of the coordinator's own project chat. Its text is what the thread's Claude wrote, which may
 //! carry what it read in a repo, so it reaches the coordinator's Claude framed as a report from Wings and not as the person's words.
 
 use std::cell::{Cell, RefCell};
@@ -101,11 +102,19 @@ fn last_said(c: &Chat) -> String {
     truncate(said.unwrap_or("The turn ended without a message."), REPORT_CHARS)
 }
 
+/// The session of the coordinator the thread `id` of `home` reports to: the one its project chat runs now, as that chat's
+/// entry says, else the one that opened this thread's tab (`opener`).
+fn coordinator_of(home: &str, id: &str, opener: Option<String>) -> Option<String> {
+    let entry = kv::get(&threads::thread_key(home, id));
+    let chat = kv::get(&threads::chat_key(home, threads::owner(&entry)));
+    chat["session"].as_str().filter(|session| !session.is_empty()).map(str::to_owned).or(opener)
+}
+
 /// A thread's page: the turn ended, so its coordinator is told. The report waits in storage until the coordinator's page takes it.
 pub fn report() {
     let sent = chat::with(|c| {
         let (id, home) = c.thread.clone()?;
-        let coordinator = c.opener.clone()?;
+        let coordinator = coordinator_of(&home, &id, c.opener.clone())?;
         let title = kv::get(&threads::thread_key(&home, &id))["title"].as_str().map(str::to_owned).or_else(|| chat::name(c)).unwrap_or_else(|| "Thread".to_owned());
         let asking = c.session.cards(0, c.session.walk().end).any(|(_, ask)| ask.waits);
         Some((id, home, coordinator, json!({ "title": title, "text": last_said(c), "state": if asking { "asking" } else { "done" } })))
@@ -124,7 +133,7 @@ pub fn report() {
 /// A thread's page: the registry entry changed (its state, its pr, its report), so its coordinator's page reads it again and the
 /// sidebar's Threads are made again.
 fn ring_thread() {
-    let Some(coordinator) = chat::with(|c| c.thread.as_ref().and(c.opener.clone())) else { return };
+    let Some(coordinator) = chat::with(|c| c.thread.as_ref().and_then(|(id, home)| coordinator_of(home, id, c.opener.clone()))) else { return };
     let page = chat_page(&coordinator);
     task::spawn(async move { drop(pages::tell(&page, &json!({ "kind": "thread" }), false).await) });
     threads::changed();
@@ -143,13 +152,14 @@ fn mail_to(id: &str, home: &str, coordinator: &str, mail: &Value) {
 }
 
 /// A coordinator's page: sends the reports waiting for it, all in one message, once its Claude is idle. Mail from a thread
-/// that isn't one of its home's is dropped. A report that comes while a turn runs stays in storage, and the turn's end comes back here.
+/// that isn't one of its project chat's is dropped. A report that comes while a turn runs stays in storage, and the turn's end
+/// comes back here.
 pub fn drain() {
-    let ready = chat::with(|c| Some((c.session.id.clone()?, c.home.clone()?, c.input.is_some() && !c.session.working)));
-    let Some((session, home, true)) = ready else { return };
+    let ready = chat::with(|c| Some((c.session.id.clone()?, c.home.clone()?, c.project_chat.clone(), c.input.is_some() && !c.session.working)));
+    let Some((session, home, chat, true)) = ready else { return };
     let mut waiting = kv::entries(&threads::mail_prefix(&session));
     waiting.sort_by_key(|(key, _)| key.rsplit('/').next().and_then(|stamp| stamp.parse::<u64>().ok()));
-    let registry = threads::threads_of(&home);
+    let registry = threads::threads_of_chat(&home, &chat);
     let mut reports = Vec::new();
     for (key, mail) in waiting {
         kv::delete(&key);
@@ -165,33 +175,57 @@ pub fn drain() {
 }
 
 /// What the page tells the registry and its neighbours of itself, each time the chat reports how it stands: a coordinator
-/// writes its session as one, a thread its session and state, and takes the steering that waited for it.
+/// writes its session as one and its project chat's title and session, a thread its session and state, and takes the steering
+/// that waited for it.
 pub fn sync() {
     let (home, thread, session, state, input) = chat::with(|c| (c.home.clone(), c.thread.clone(), c.session.id.clone(), c.agent.as_ref().map(|agent| agent.0.clone()), c.input.is_some()));
     let Some(session) = session else { return };
-    let entry = match (&home, &thread) {
-        (Some(home), _) => Some((threads::coordinator_key(&session), json!({ "home": home }))),
+    let entries = match (&home, &thread) {
+        (Some(home), _) => {
+            let (chat, title) = chat::with(|c| (c.project_chat.clone(), chat::name(c)));
+            let key = threads::chat_key(home, &chat);
+            let mut entry = kv::get(&key);
+            if entry.is_null() {
+                entry = json!({ "id": chat, "home": home, "created": host::now() as u64 });
+            }
+            entry["session"] = json!(session);
+            if let Some(title) = title {
+                entry["title"] = json!(title);
+            }
+            vec![(threads::coordinator_key(&session), json!({ "home": home, "chat": chat })), (key, entry)]
+        }
         (None, Some((id, home))) => {
             let mut entry = kv::get(&threads::thread_key(home, id));
             // Its entry is the coordinator's to make: one that was deleted isn't made again here.
-            (!entry.is_null()).then(|| {
+            if entry.is_null() {
+                Vec::new()
+            } else {
                 entry["session"] = json!(session);
                 entry["state"] = json!(state);
-                (threads::thread_key(home, id), entry)
-            })
-        }
-        _ => None,
-    };
-    if let Some((key, value)) = entry {
-        let snapshot = json!([key, value]);
-        if WRITTEN.with(|written| written.borrow().as_ref() != Some(&snapshot)) {
-            kv::set(&key, &value);
-            WRITTEN.with(|written| *written.borrow_mut() = Some(snapshot));
-            if home.is_some() {
-                drain();
-            } else {
-                ring_thread();
+                vec![(threads::thread_key(home, id), entry)]
             }
+        }
+        _ => Vec::new(),
+    };
+    // A project chat's entry keeps the time it was made: the rest says whether anything changed.
+    let snapshot = json!(entries.iter().map(|(key, value)| {
+        let mut value = value.clone();
+        if let Some(value) = value.as_object_mut() {
+            value.remove("created");
+        }
+        json!([key, value])
+    }).collect::<Vec<_>>());
+    if !entries.is_empty() && WRITTEN.with(|written| written.borrow().as_ref() != Some(&snapshot)) {
+        for (key, value) in &entries {
+            kv::set(key, value);
+        }
+        WRITTEN.with(|written| *written.borrow_mut() = Some(snapshot));
+        if home.is_some() {
+            drain();
+            // Its title or session changed: the sidebar's rows are made again.
+            threads::changed();
+        } else {
+            ring_thread();
         }
     }
     if thread.is_some() && input && !STEERED.get() {
@@ -236,7 +270,7 @@ fn waiting_ask(c: &Chat) -> Option<(String, String, String, String)> {
 pub fn ring_ask() {
     let sent = chat::with(|c| {
         let (id, home) = c.thread.clone()?;
-        let coordinator = c.opener.clone()?;
+        let coordinator = coordinator_of(&home, &id, c.opener.clone())?;
         Some((id, home, coordinator, waiting_ask(c)))
     });
     let Some((id, home, coordinator, ask)) = sent else { return };
@@ -253,11 +287,11 @@ pub fn ring_ask() {
     }
 }
 
-/// A coordinator's page: a thread of its home rang that it waits on you (`card`), or that it doesn't any more (null).
+/// A coordinator's page: a thread of its project chat rang that it waits on you (`card`), or that it doesn't any more (null).
 pub fn heard_ask(message: &Value) {
-    let Some(home) = chat::with(|c| c.home.clone()) else { return };
+    let Some((home, chat)) = chat::with(|c| Some((c.home.clone()?, c.project_chat.clone()))) else { return };
     let Some(thread) = message["thread"].as_str() else { return };
-    let Some(entry) = Some(kv::get(&threads::thread_key(&home, thread))).filter(|entry| !entry.is_null()) else { return };
+    let Some(entry) = Some(kv::get(&threads::thread_key(&home, thread))).filter(|entry| !entry.is_null() && threads::owner(entry) == chat) else { return };
     ASKS.with(|asks| {
         let mut asks = asks.borrow_mut();
         asks.retain(|ask| ask.thread != thread);
@@ -296,9 +330,9 @@ pub(crate) fn open(thread: &str) {
     });
 }
 
-/// The thread of the coordinator's home that a report names by its title: the newest one called that.
+/// The thread of the coordinator's project chat that a report names by its title: the newest one called that.
 fn thread_titled(c: &Chat, title: &str) -> Option<String> {
-    threads::threads_of(c.home.as_deref()?).into_iter().rev().find(|(_, entry)| one_line(entry["title"].as_str().unwrap_or_default()) == title).map(|(id, _)| id)
+    threads::threads_of_chat(c.home.as_deref()?, &c.project_chat).into_iter().rev().find(|(_, entry)| one_line(entry["title"].as_str().unwrap_or_default()) == title).map(|(id, _)| id)
 }
 
 fn name_chip(title: &str) -> Node {
@@ -430,6 +464,7 @@ mod tests {
         chat::with(|c| {
             (c.thread, c.opener) = (None, None);
             c.home = Some(HOME.into());
+            c.project_chat = threads::FIRST.into();
             c.session = Session::default();
             c.session.id = Some(COORDINATOR.into());
             c.session.working = working;
@@ -477,6 +512,91 @@ mod tests {
         drain();
         let sent = writes(&calls);
         assert!(sent.len() == 1 && sent[0].contains("Add a cart badge") && !sent[0].contains("Something else"), "{sent:?}");
+    }
+
+    /// A second project chat of the home, "c2", running the session `coord-2`, with the thread t3 it started.
+    fn second_chat() {
+        kv::set(&threads::chat_key(HOME, "c2"), &json!({ "id": "c2", "home": HOME, "session": "coord-2", "created": 5 }));
+        kv::set(&threads::thread_key(HOME, "t3"), &json!({ "title": "Order history", "session": "s-t3", "chat": "c2", "created": 6 }));
+    }
+
+    #[test]
+    fn a_threads_report_reaches_the_project_chat_that_started_it_and_only_that_one_takes_it() {
+        let calls = wings();
+        coordinator(false);
+        second_chat();
+        // The first project chat's entry, as its page keeps it: it runs a session other than the one that opened t1.
+        kv::set(&threads::chat_key(HOME, threads::FIRST), &json!({ "id": threads::FIRST, "home": HOME, "session": COORDINATOR, "created": 1 }));
+        // t3's tab was opened by the first project chat's session; its entry says the second started it.
+        chat::with(|c| {
+            c.home = None;
+            c.thread = Some(("t3".into(), HOME.into()));
+            c.opener = Some(COORDINATOR.into());
+            c.session.items = vec![Item::User("Order history".into()), Item::Text("The list is in.".into())];
+        });
+        report();
+        assert!(kv::entries(&format!("mail/{COORDINATOR}/")).is_empty(), "not the first's mailbox");
+        assert_eq!(kv::entries("mail/coord-2/t3/").len(), 1);
+        wings_plugin::task::block_on(async {});
+        let rung: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "tellPage").map(|(_, params)| params["name"].clone()).collect();
+        assert_eq!(rung, [json!("chat:coord-2")]);
+        // A thread from before, whose entry names no project chat, reports to the first, at the session it runs now.
+        chat::with(|c| {
+            c.thread = Some(("t1".into(), HOME.into()));
+            c.opener = Some("an-old-session".into());
+            c.session.items = vec![Item::User("Add a cart badge".into()), Item::Text("Old work done.".into())];
+        });
+        report();
+        assert_eq!(kv::entries(&format!("mail/{COORDINATOR}/t1/")).len(), 1);
+        // The first project chat's page drops mail from the second's thread, should any reach its mailbox.
+        mail("t3", 30, "Order history", "Done.");
+        coordinator(false);
+        drain();
+        let sent = writes(&calls);
+        assert!(sent.len() == 1 && sent[0].contains("Old work done.") && !sent[0].contains("Order history"), "{sent:?}");
+        // The second's page takes its own.
+        chat::with(|c| {
+            c.project_chat = "c2".into();
+            c.session.id = Some("coord-2".into());
+            c.session.working = false;
+        });
+        drain();
+        let sent = writes(&calls);
+        assert!(sent.len() == 2 && sent[1].contains("Order history") && sent[1].contains("The list is in."), "{sent:?}");
+    }
+
+    #[test]
+    fn a_coordinator_hears_only_its_own_project_chats_threads_ask() {
+        wings();
+        coordinator(false);
+        second_chat();
+        heard_ask(&json!({ "thread": "t3", "card": { "request": "r3", "tool": "Bash", "summary": "git push" } }));
+        assert!(!asking("t3"), "the second project chat's thread");
+        heard_ask(&json!({ "thread": "t1", "card": { "request": "r1", "tool": "Bash", "summary": "pnpm test" } }));
+        assert!(asking("t1"), "a thread from before is the first's");
+        chat::with(|c| c.project_chat = "c2".into());
+        heard_ask(&json!({ "thread": "t3", "card": { "request": "r3", "tool": "Bash", "summary": "git push" } }));
+        assert!(asking("t3"));
+    }
+
+    #[test]
+    fn a_coordinator_keeps_its_project_chats_entry_with_its_title_and_session() {
+        wings();
+        coordinator(false);
+        chat::with(|c| {
+            c.project_chat = "c2".into();
+            c.session.items = vec![Item::User("Order history for the shop".into())];
+        });
+        sync();
+        assert_eq!(kv::get(&threads::coordinator_key(COORDINATOR)), json!({ "home": HOME, "chat": "c2" }));
+        let entry = kv::get(&threads::chat_key(HOME, "c2"));
+        assert_eq!((entry["title"].as_str(), entry["session"].as_str()), (Some("Order history for the shop"), Some(COORDINATOR)));
+        // The registry changed: the main makes the sidebar's rows again.
+        assert!(host::testing::take_broadcasts().iter().any(|message| message["name"] == threads::CHANGED));
+        let created = entry["created"].clone();
+        sync();
+        assert_eq!(kv::get(&threads::chat_key(HOME, "c2"))["created"], created, "made once");
+        assert!(host::testing::take_broadcasts().is_empty(), "nothing changed, nothing told");
     }
 
     #[test]
@@ -606,7 +726,7 @@ mod tests {
         coordinator(false);
         mail("t1", 10, "Add a cart badge", "Done.");
         sync();
-        assert_eq!(kv::get(&threads::coordinator_key(COORDINATOR)), json!({ "home": HOME }));
+        assert_eq!(kv::get(&threads::coordinator_key(COORDINATOR)), json!({ "home": HOME, "chat": threads::FIRST }));
         // Its session is known now: the mail that waited is sent.
         assert_eq!(writes(&calls).len(), 1);
         chat::with(|c| {
