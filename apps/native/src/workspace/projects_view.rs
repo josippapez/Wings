@@ -236,11 +236,13 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A home's menu: Edit and Remove.
+    /// A home's menu: New project chat, Edit and Remove.
     pub(super) fn home_items(&self, home: &PathBuf) -> Vec<Vec<super::context_menu::Item>> {
         use super::context_menu::{Item, run};
-        let (edit, remove) = (home.clone(), home.clone());
+        let (chat, edit, remove) = (home.clone(), home.clone(), home.clone());
+        let chat = self.has_chat().then(|| run(move |this, window, cx| drop(this.open_project_chat(chat.clone(), window, cx)))).flatten();
         vec![
+            vec![Item(Icon::SquarePen, "New project chat".into(), false, chat)],
             vec![Item(
                 Icon::Pencil,
                 "Edit project…".into(),

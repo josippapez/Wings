@@ -7,8 +7,8 @@ const REPOS: [&str; 5] = ["shop-web", "shop-api", "docs-web", "app-ios", "app-an
 const HOMES: [(&str, &[&str]); 3] = [("Shop", &["shop-web", "shop-api"]), ("Docs site", &["docs-web"]), ("Mobile app", &["app-ios", "app-android", "shop-api"])];
 
 /// `-- <out-dir> projects-view` (a home on screen: its chat page, the Chat view's "Repos" header, a home's menu, and the
-/// sidebar at its narrowest), `projects-blank` (no home yet), `new-project` and `edit-project` (the dialog over a home), at
-/// 1000 and 640 points.
+/// sidebar at its narrowest), `projects-chats` (a home with two project chats, each with its threads under it),
+/// `projects-blank` (no home yet), `new-project` and `edit-project` (the dialog over a home), at 1000 and 640 points.
 pub(super) fn projects(cx: &mut VisualTestAppContext, base: &Config, out: &Path, scene: &str) {
     let dir = std::env::temp_dir().join(format!("wings-shot-projects-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -29,11 +29,25 @@ pub(super) fn projects(cx: &mut VisualTestAppContext, base: &Config, out: &Path,
     }
     std::fs::write(dir.join("spaces.json"), serde_json::Value::Array(spaces).to_string()).expect("write the fake list");
     // The chat plugin, which lists a home's threads under it, as it will.
-    let threads = serde_json::json!([
-        { "id": "t1", "label": "Saved cart in the API", "status": "working", "open": { "view": "chat" }, "select": { "thread": "t1" } },
-        { "id": "t2", "label": "Saved cart in the web app", "status": "waiting", "open": { "view": "chat" }, "select": { "thread": "t2" } },
-        { "id": "t3", "label": "Empty state for no orders", "icon": "done", "open": { "view": "chat" }, "select": { "thread": "t3" } },
-    ]);
+    let threads = if scene == "projects-chats" {
+        // As the chat's main lists a home with several project chats (`threads::section_rows`): the newest first, each with its
+        // threads under it.
+        let second = serde_json::json!({ "view": "chat", "args": { "chat": "c2" } });
+        serde_json::json!([
+            { "id": "chat-c2", "label": "Order history", "mark": "claude", "open": second },
+            { "id": "t5", "label": "Web: last order column", "status": "working", "parent": "chat-c2", "open": second, "select": { "thread": "t5" } },
+            { "id": "t4", "label": "API: return last order", "icon": "done", "parent": "chat-c2", "open": second, "select": { "thread": "t4" } },
+            { "id": "chat-first", "label": "Saved carts", "mark": "claude", "open": { "view": "chat" } },
+            { "id": "t2", "label": "Saved cart in the web app", "status": "waiting", "parent": "chat-first", "open": { "view": "chat" }, "select": { "thread": "t2" } },
+            { "id": "t1", "label": "Saved cart in the API", "status": "working", "parent": "chat-first", "open": { "view": "chat" }, "select": { "thread": "t1" } },
+        ])
+    } else {
+        serde_json::json!([
+            { "id": "t1", "label": "Saved cart in the API", "status": "working", "open": { "view": "chat" }, "select": { "thread": "t1" } },
+            { "id": "t2", "label": "Saved cart in the web app", "status": "waiting", "open": { "view": "chat" }, "select": { "thread": "t2" } },
+            { "id": "t3", "label": "Empty state for no orders", "icon": "done", "open": { "view": "chat" }, "select": { "thread": "t3" } },
+        ])
+    };
     let main = fake::script("main", move || {
         let threads = threads.clone();
         move |cx: &mut Cx<'_>, hear: Hear<'_>| {
@@ -85,6 +99,18 @@ pub(super) fn projects(cx: &mut VisualTestAppContext, base: &Config, out: &Path,
                 // A home's menu, where its row is.
                 let at = spot("home:Docs site");
                 handle.update(cx, |w, _, cx| w.shot_home_menu(home("Docs site"), at, cx)).unwrap();
+                settle(cx, window, Duration::from_millis(400));
+                save(cx, window, &name("-menu"));
+                cx.simulate_keystrokes(window, "escape");
+                handle.update(cx, |w, window, cx| w.shot_projects(true, window, cx)).unwrap();
+                settle(cx, window, Duration::from_millis(600));
+                save(cx, window, &name("-narrow"));
+            }
+            "projects-chats" => {
+                save(cx, window, &name(""));
+                // The home's menu, which starts another project chat.
+                let at = spot("home:Shop");
+                handle.update(cx, |w, _, cx| w.shot_home_menu(home("Shop"), at, cx)).unwrap();
                 settle(cx, window, Duration::from_millis(400));
                 save(cx, window, &name("-menu"));
                 cx.simulate_keystrokes(window, "escape");

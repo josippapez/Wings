@@ -65,6 +65,18 @@ impl View {
     }
 }
 
+/// A new project chat's id: `c` and the time in base 36, as the chat plugin makes one.
+fn project_chat_id() -> String {
+    let mut rest = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
+    let mut digits = Vec::new();
+    while rest > 0 {
+        digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(rest % 36) as usize]);
+        rest /= 36;
+    }
+    digits.reverse();
+    format!("c{}", String::from_utf8_lossy(&digits))
+}
+
 /// Whether the Chat view has the tab among its pages: every kind but a terminal. A terminal is only ever shown there alone,
 /// by the rail (`Workspace::chat_terminal`).
 pub(super) fn in_chat(tab: Active) -> bool {
@@ -263,6 +275,27 @@ impl Workspace {
             args["prompt"] = goal.into();
         }
         self.open_plugin_view(&plugin, &view, Some(args), window, cx)
+    }
+
+    /// Another project chat of the home `home`, in a tab of its own there: the chat plugin's page with the home's folder and
+    /// a new `chat` id, which the threads it starts are kept under. False without the chat plugin.
+    pub(super) fn open_project_chat(&mut self, home: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((plugin, view)) = self.chat.page.clone() else {
+            return false;
+        };
+        if !self.homes.iter().any(|listed| listed.path == home) {
+            return false;
+        }
+        if self.welcome || self.config.project != home {
+            self.switch_project(home.clone(), window, cx);
+        }
+        let folder = home.to_string_lossy().into_owned();
+        let args = serde_json::json!({ "cwd": folder, "home": folder, "provider": "claude-code/claude", "chat": project_chat_id() });
+        let Some(tab) = self.new_plugin_tab(&plugin, &view, Some(args), cx) else {
+            return false;
+        };
+        self.show(Active::Plugin(tab), window, cx);
+        true
     }
 
     /// Chat with no page open: no tab is on screen. Issues, not open then, stands for it, as with the welcome.

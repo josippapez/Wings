@@ -552,8 +552,9 @@ fn scenes() {
     if let Some(scene) = std::env::args().nth(2).filter(|scene| scene.starts_with("views-")) {
         return views(&mut cx, &config, &out, &scene["views-".len()..]);
     }
-    // `-- <out-dir> projects-view`, `projects-blank`, `new-project` and `edit-project` render the Projects view and its dialog.
-    if let Some(scene) = std::env::args().nth(2).filter(|scene| matches!(scene.as_str(), "projects-view" | "projects-blank" | "new-project" | "edit-project")) {
+    // `-- <out-dir> projects-view`, `projects-chats`, `projects-blank`, `new-project` and `edit-project` render the Projects
+    // view and its dialog.
+    if let Some(scene) = std::env::args().nth(2).filter(|scene| matches!(scene.as_str(), "projects-view" | "projects-chats" | "projects-blank" | "new-project" | "edit-project")) {
         return projects(&mut cx, &config, &out, &scene);
     }
     // `-- <out-dir> sidebar` renders only the sidebar's states.

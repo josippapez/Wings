@@ -487,6 +487,37 @@ fn a_threads_agents_row_clicked_in_projects_opens_it_in_the_coordinator_and_stay
 }
 
 #[test]
+fn new_project_chat_opens_another_chat_of_the_home_that_its_rows_show_again() {
+    let (_data, _app, mut window, [web, _, home], _) = window_with_shop();
+    switch(&mut window, &home);
+    let first = json!({ "cwd": home, "home": home, "provider": "claude-code/claude" });
+    assert_eq!(chat_tabs(&mut window, &home), [Some(first.clone())]);
+    // From a repo, as the home's menu in the sidebar can be.
+    switch(&mut window, &web);
+    let item = window.read(|w, _| w.home_items(&home).into_iter().flatten().position(|item| item.1 == "New project chat"));
+    assert_eq!(item, Some(0), "the menu's first item");
+    window.update(|w, window, cx| assert!(w.open_project_chat(home.clone(), window, cx)));
+    assert_eq!(view_of(&mut window), (View::Projects, home.clone()));
+    let tabs = chat_tabs(&mut window, &home);
+    assert_eq!(tabs.len(), 2);
+    let second = tabs[1].clone().unwrap();
+    let id = second["chat"].as_str().expect("an id of its own").to_owned();
+    assert_eq!(second, json!({ "cwd": home, "home": home, "provider": "claude-code/claude", "chat": id }));
+    // A row of the second project chat shows its tab, and the first's row the first's.
+    let mut row = thread_row(&home, "t1");
+    row.args = Some(second.clone());
+    window.update(|w, window, cx| w.open_section_row(home.clone(), "chat", &row, false, window, cx));
+    let shown = |window: &mut TestAppWindow<Workspace>| window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| super::Active::Plugin(tab.id) == w.shown.active).and_then(|tab| tab.args.clone()));
+    assert_eq!(shown(&mut window), Some(second));
+    row.args = Some(first.clone());
+    window.update(|w, window, cx| w.open_section_row(home.clone(), "chat", &row, false, window, cx));
+    assert_eq!(shown(&mut window), Some(first));
+    assert_eq!(chat_tabs(&mut window, &home).len(), 2, "no tab opened twice");
+    // A repo isn't a home: nothing opens.
+    window.update(|w, window, cx| assert!(!w.open_project_chat(web.clone(), window, cx)));
+}
+
+#[test]
 fn the_chats_edit_project_call_opens_the_dialog_for_a_home_wings_lists_and_for_no_other() {
     use super::plugin_env::UiEvent;
     let (_data, _app, mut window, [web, _, home], _) = window_with_shop();
