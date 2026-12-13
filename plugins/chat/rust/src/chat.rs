@@ -184,6 +184,9 @@ pub struct Chat {
     pub in_pane: bool,
     /// The things the Live stack holds, in the order they first appeared in this chat's live output.
     pub live_order: Vec<crate::pane::Pane>,
+    /// The call of the blocked one the foot's prompt shows, when you stepped to an older one: None, or one that no longer
+    /// waits, shows the newest (`blocked::foot`).
+    pub blocked_shown: Option<String>,
     /// Whether the account and limits popover under the header's ring is open (`ring.rs`).
     pub usage_open: bool,
     /// Your choice for every chat of how wide the conversation's column is (`prefs::chat_width`): `view::Width`.
@@ -347,6 +350,7 @@ thread_local! {
         linked: Vec::new(),
         in_pane: false,
         live_order: Vec::new(),
+        blocked_shown: None,
         usage_open: false,
         chat_width: "reading".to_owned(),
         usage_in_ring: false,
@@ -1458,7 +1462,7 @@ fn follow_focus() {
 }
 
 /// Tells the sidebar's Agents what Claude does in this chat, when that changed: it needs you while a question of
-/// Claude's waits, works while a turn runs, and is done once one ended while you were looking elsewhere. And the tabs of
+/// Claude's or a call auto mode blocked waits, works while a turn runs, and is done once one ended while you were looking elsewhere. And the tabs of
 /// its subagents how they stand.
 pub(crate) fn report_agent() {
     let (agent, retitled) = with(|c| {
@@ -1469,6 +1473,8 @@ pub(crate) fn report_agent() {
         };
         // A turn that ended with a question needs you too, but has no card, so other agents may still message it.
         let asking = card.is_some();
+        // A call auto mode blocked needs you as a card does, but Claude doesn't wait on it, so other agents may still message it.
+        let card = card.or_else(|| crate::blocked::needs(&c.session));
         // Once you have looked at the chat, how its turn ended is seen: done turns idle and a question asked in words
         // stops needing you, until the next turn.
         if c.session.working {

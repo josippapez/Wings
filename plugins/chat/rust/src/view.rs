@@ -618,6 +618,8 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     nodes.extend(crate::elicitation_view::cards(c));
     nodes.extend(crate::refusal_view::cards(c));
     nodes.extend(crate::dialogs_view::cards(c));
+    // A call auto mode blocked asks you here too, newest first.
+    nodes.extend(crate::blocked::foot(c));
     // And what another session sent that Claude Code holds back.
     nodes.extend(crate::held_view::cards(c));
     // A hit usage limit, once the turn that hit it is over.

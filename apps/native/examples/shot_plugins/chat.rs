@@ -1532,6 +1532,42 @@ esac"##,
         text("Auto mode blocked the push. Allow it to go on."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }),
     ]);
+    // A push auto mode couldn't judge: it asks at the foot, where a permission card does. Run again by Claude on its own, it
+    // asks nothing more and its note says it was retried.
+    let classifier = |retried: bool| {
+        let mut lines = vec![
+            init.clone(),
+            user("Push the fix"),
+            tool("toolu_cu", "Bash", json!({ "command": "git push origin main", "description": "Push main" })),
+            output("toolu_cu", "The server-side auto mode classifier gave no verdict for Bash: Classifier unavailable. This is not a judgment that the action is unsafe.", true),
+            json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "toolu_cu", "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable" }),
+        ];
+        if retried {
+            lines.push(tool("toolu_cu2", "Bash", json!({ "command": "git push origin main", "description": "Push main again" })));
+            lines.push(output("toolu_cu2", "main -> main", false));
+            lines.push(text("Pushed."));
+        } else {
+            lines.push(text("Auto mode couldn't check the push. Allow it to go on."));
+        }
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }));
+        opened(lines)
+    };
+    // Three of this chat's own calls blocked: one prompt at the foot, the newest (an MCP tool, with Always allow), "1 of 3".
+    let blocked_three = {
+        let mut lines = vec![init.clone(), user("Ship the release")];
+        for (id, name, input, why) in [
+            ("bt1", "Bash", json!({ "command": "git push origin main", "description": "Push main" }), "Create Public Surface"),
+            ("bt2", "Bash", json!({ "command": "rm -rf build", "description": "Clean" }), "Irreversible Local Destruction"),
+            ("bt3", "mcp__wings__open_pane", json!({ "command": "pnpm release", "run": true }), "Unrequested Process"),
+        ] {
+            lines.push(tool(id, name, input));
+            lines.push(output(id, "Permission for this action was denied by the Claude Code auto mode classifier.", true));
+            lines.push(json!({ "type": "system", "subtype": "permission_denied", "tool_name": name, "tool_use_id": id, "decision_reason_type": "classifier", "decision_reason": why }));
+        }
+        lines.push(text("Auto mode blocked three steps of the release."));
+        lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01 }));
+        opened(lines)
+    };
     // A subagent's command and this chat's own push, both refused: the subagent's row in the side panel says it hit one
     // (hover shows it), and both are in Recently blocked, the subagent's with its name.
     let refused_lines = vec![
@@ -1853,6 +1889,11 @@ esac"##,
         ("blocked", refused.clone(), None, None, "Create Public Surface"),
         // The Blocked button pressed: the pane with the call auto mode blocked, and Allow and retry.
         ("pane-blocked", refused, None, Some("press:Blocked"), "by auto mode"),
+        ("blocked-foot", classifier(false), None, None, "Auto mode blocked a command"),
+        ("blocked-foot-three", blocked_three, None, None, "1 of 3"),
+        ("blocked-retried", classifier(true), None, None, "Retried"),
+        // The coordinator's chat with its Threads pane open: the prompt is at the conversation's foot beside it.
+        ("chat-threads-blocked", classifier(false), None, Some("press:Threads;wait:300"), "Auto mode blocked a command"),
         // The pointer on the first of two replies, which shows when it was done: where it is at 1000 points, and at 640.
         ("reply-time", timed.clone(), None, Some("hover:300,135"), "It is fixed"),
         ("reply-time-narrow", timed, None, Some("hover:300,393"), "It is fixed"),
@@ -2656,7 +2697,7 @@ esac"##,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             "chat-report" | "chat-asks" => &coordinator_host,
-            "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" => &threads_host,
+            "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
@@ -2934,6 +2975,9 @@ esac"##,
         } else if name == "workflow" {
             // A workflow shows in the Live pane, which comes in by itself only where it fits beside the chat.
             &[1280.0, 1000.0]
+        } else if name == "chat-threads-blocked" {
+            // At 640 the Threads pane takes the page's place, the conversation's foot with it.
+            &[1280.0, 1000.0]
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
             &[1000.0]
@@ -2963,7 +3007,7 @@ esac"##,
             });
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if matches!(name, "chat-report" | "chat-asks") { Some(json!({ "home": coordinator_home })) } else { args };
-            let args = if matches!(name, "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context") { Some(json!({ "home": threads_home })) } else { args };
+            let args = if matches!(name, "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked") { Some(json!({ "home": threads_home })) } else { args };
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };
             let args = if name.starts_with("antigravity") { Some(json!({ "resume": AGY_SESSION, "cwd": project, "provider": "antigravity/agy" })) } else { args };
             // A new chat that starts on Antigravity, as one the last chat chose.

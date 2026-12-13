@@ -2044,6 +2044,8 @@ mod panes {
                 helper: None,
                 rule: None,
                 refused: None,
+                call: "Bash\ngit push origin main".into(),
+                retried: false,
             })
         });
         let face = chat::with(|c| tree_json(pane::strip(c, false).expect("the strip")).to_string());

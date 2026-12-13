@@ -45,7 +45,16 @@ impl Session {
                 if sub.started == 0 {
                     sub.started = now;
                 }
+                let first = sub.items.len();
                 sub.hear_own(line);
+                // A call of its own that auto mode blocked, run again, was retried without you.
+                if self.blocked.iter().any(|blocked| blocked.waits() && blocked.helper.as_deref() == Some(parent)) {
+                    for item in sub.items.get(first..).unwrap_or_default() {
+                        if let Item::Tool(tool) = item {
+                            crate::blocked::retried(&mut self.blocked, Some(parent), tool);
+                        }
+                    }
+                }
                 let extra = sub.items.len().saturating_sub(SUBAGENT_KEPT);
                 sub.items.drain(..extra);
             }
@@ -65,8 +74,17 @@ impl Session {
             self.tell(frames);
         }
         (self.hearing, self.low) = (true, None);
+        let first = self.items.len();
         self.hear_events(line, events);
         self.hearing = false;
+        // A call auto mode blocked, run again (an agent retries one the classifier couldn't judge), was retried without you.
+        if self.blocked.iter().any(crate::blocked::Blocked::waits) {
+            for item in self.items.get(first..).unwrap_or_default() {
+                if let Item::Tool(tool) = item {
+                    crate::blocked::retried(&mut self.blocked, None, tool);
+                }
+            }
+        }
         // A call's line said again is in the frame of its output, which the same line brings after it.
         self.retitled.clear();
         // The rows a mod places follow a message by its uuid.
