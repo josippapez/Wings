@@ -197,7 +197,7 @@ chats call `claude-code/claude` or follow its sessions; a chat from outside reac
 
 ## ACP agents (`antigravity/agy`, `opencode/opencode`, `cursor/cursor`, `grok/grok`)
 
-The four are built-in integration plugins like Claude Code's, one thin crate each over the shared `plugins/acp` crate: a
+The four are built-in integration plugins like Claude Code's, one thin crate each over the shared `packages/acp` crate: a
 `Profile` (names, program and args, how it signs in, what the client advertises) and `acp::start`. What follows holds for all
 of them; the differences come after the tables.
 

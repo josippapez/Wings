@@ -25,7 +25,7 @@ use crate::{
 
 pub use crate::agent_list::{KNOWN, Known};
 
-/// What a session of an agent says when nobody is signed in to it (`plugins/acp`'s `said`).
+/// What a session of an agent says when nobody is signed in to it (`packages/acp`'s `said`).
 const NOT_SIGNED_IN: &str = "isn't signed in";
 
 thread_local! {
