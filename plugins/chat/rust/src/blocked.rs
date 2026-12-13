@@ -200,10 +200,21 @@ pub fn waiting_on<'a>(session: &'a Session, call: &str) -> Option<(usize, &'a Bl
 }
 
 /// What the sidebar says the chat needs you for while a block waits, this chat's own or a helper's: the newest one's
-/// "Auto mode blocked Bash". None when none waits.
+/// "Auto mode blocked a command". None when none waits.
 pub fn needs(session: &Session) -> Option<String> {
-    let blocked = session.blocked.iter().rev().find(|blocked| blocked.waits())?;
-    Some(blocked.notice.split_once(": ").map_or(blocked.notice.as_str(), |(head, _)| head).to_owned())
+    session.blocked.iter().rev().find(|blocked| blocked.waits()).map(title)
+}
+
+/// What auto mode blocked, in words: "a command", an MCP tool's own name and its server ("open_pane (wings)"), else the tool's
+/// name. A tool's id cut short ("mcp__wings__op…") said nothing.
+pub fn title(blocked: &Blocked) -> String {
+    let tool = blocked.call.split('\n').next().unwrap_or_default();
+    let what = match tool.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+        Some((server, name)) => format!("{name} ({server})"),
+        None if blocked.approval.starts_with("Auto mode blocked this command") => "a command".to_owned(),
+        None => tool.to_owned(),
+    };
+    format!("Auto mode blocked {what}")
 }
 
 /// Keeps `blocked`, unless the same call was blocked already, and tells you the first time: the call waits for your
@@ -363,40 +374,36 @@ fn refusal(blocked: &Blocked) -> Option<Node> {
 }
 
 #[cfg(feature = "chat")]
-/// Whether the notice item `at` is a block that still waits for your Allow.
+/// Whether the notice item `at` is a block that still waits for you.
 pub fn pending(at: usize, said: &str, c: &Chat) -> bool {
     let call = at.checked_sub(1).and_then(|before| match c.session.row_at(before) {
         Some(crate::session::Row::Call(tool)) => Some(tool.id.as_str()),
         _ => None,
     });
-    call.and_then(|call| c.session.blocked.iter().find(|blocked| blocked.tool_id == call && blocked.notice == said)).is_some_and(|blocked| blocked.allowed.is_none() && !blocked.retried)
+    call.and_then(|call| c.session.blocked.iter().find(|blocked| blocked.tool_id == call && blocked.notice == said)).is_some_and(Blocked::waits)
 }
 
 #[cfg(feature = "chat")]
-/// The notice item `at` in the conversation: with its button when it sits under a call the chat kept a block of. Found
-/// by that call, not the notice's words, which two calls blocked for one reason share.
+/// The notice item `at` in the conversation, and what became of the block of the call above it: its buttons are in the
+/// prompt at the conversation's foot (`foot`), and a second set under the call showed them twice. Found by that call, not the
+/// notice's words, which two calls blocked for one reason share.
 pub fn notice(at: usize, said: &str, c: &Chat) -> Node {
-    let line = muted(said).prop("size", "small");
     let call = at.checked_sub(1).and_then(|before| match c.session.row_at(before) {
         Some(crate::session::Row::Call(tool)) => Some(tool.id.as_str()),
         _ => None,
     });
-    let Some(at) = call.and_then(|call| c.session.blocked.iter().position(|blocked| blocked.tool_id == call && blocked.notice == said)) else {
-        return line;
+    let blocked = call.and_then(|call| c.session.blocked.iter().find(|blocked| blocked.tool_id == call && blocked.notice == said));
+    // What became of it goes after a separator, as the lines around it join their parts.
+    let became = match blocked {
+        Some(blocked) if blocked.allowed.is_some() => " · Allowed",
+        Some(blocked) if blocked.retried => " · Retried",
+        Some(blocked) if blocked.dismissed => " · Dismissed",
+        _ => "",
     };
-    // Allowed, or run again by the agent without you, the line says so after a separator, as the lines around it join their parts.
-    if c.session.blocked[at].allowed.is_some() {
-        return muted(format!("{said} · Allowed")).prop("size", "small");
-    }
-    if c.session.blocked[at].retried {
-        return muted(format!("{said} · Retried")).prop("size", "small").prop("title", "The same call ran again after this, so it needs nothing from you");
-    }
-    let blocked = &c.session.blocked[at];
-    // Under the words, which take the column's width and wrap there: beside them a long notice ran past the edge.
-    let line = stack().prop("gap", "xs").child(line).maybe(rule_line(blocked)).child(row().prop("gap", "s").prop("align", "center").child(action(at, blocked)));
-    match refusal(blocked) {
-        Some(why) => stack().prop("gap", "xs").child(line).child(why),
-        None => line,
+    let line = muted(format!("{said}{became}")).prop("size", "small");
+    match blocked {
+        Some(blocked) if blocked.retried => line.prop("title", "The same call ran again after this, so it needs nothing from you"),
+        _ => line,
     }
 }
 
@@ -425,13 +432,6 @@ pub fn waiting(c: &Chat) -> usize {
 }
 
 #[cfg(feature = "chat")]
-/// The Live stack's card for the blocks that wait: the call in a box, why auto mode blocked it, and Dismiss, Always allow
-/// (an MCP tool's only) and Allow and retry. A block already allowed or dismissed is not drawn: its card is only its header.
-pub fn live_rows(c: &Chat) -> Vec<Node> {
-    listed(&c.session, host::now() as u64).into_iter().rev().filter(|(_, blocked)| blocked.allowed.is_none()).map(|(at, blocked)| card_of(at, blocked, "live-blocked")).collect()
-}
-
-#[cfg(feature = "chat")]
 /// What block `at`'s card is made of: the call, the lines under it and the buttons that dismiss it, save a rule for it or
 /// allow it and retry.
 fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
@@ -446,14 +446,6 @@ fn card_parts(at: usize, blocked: &Blocked) -> (Node, Vec<Node>, Node) {
     let retry = button("Allow and retry", "default", false, move || allow(at)).prop("size", "sm").prop("title", blocked.approval.clone());
     let acts = row().prop("gap", "s").prop("align", "center").prop("grow", true).child(dismiss(at)).child(stack().prop("grow", true)).maybe(always).child(retry);
     (call, lines, acts)
-}
-
-#[cfg(feature = "chat")]
-/// The card of block `at`, as the Live stack draws it: what was blocked, why, and the buttons that dismiss it, save a rule
-/// for it or allow it and retry.
-pub fn card_of(at: usize, blocked: &Blocked, key: &str) -> Node {
-    let (call, lines, acts) = card_parts(at, blocked);
-    stack().prop("gap", "s").child(crate::view::inset(call)).children(lines).child(acts).key(format!("{key}-{at}"))
 }
 
 #[cfg(feature = "chat")]
@@ -489,15 +481,13 @@ pub fn foot(c: &Chat) -> Option<Node> {
     let step = c.blocked_shown.as_deref().and_then(|id| waiting.iter().position(|at| c.session.blocked[*at].tool_id == id)).unwrap_or(0);
     let at = *waiting.get(step)?;
     let blocked = &c.session.blocked[at];
-    let (what, said) = allowed(&blocked.approval).unwrap_or_default();
-    let title = match what.strip_prefix("this command") {
-        Some(rest) => format!("Auto mode blocked a command{rest}"),
-        None => format!("Auto mode blocked {what}"),
-    };
+    let title = title(blocked);
+    let (_, said) = allowed(&blocked.approval).unwrap_or_default();
     let said = if said.is_empty() { blocked.summary.clone() } else { wings_plugin::format::truncate(&said, FOOT_CALL) };
     let call = crate::view::inset(text(said).prop("mono", true).prop("size", "small").prop("grow", true).prop("title", blocked.summary.clone()));
     let why = blocked.notice.split_once(": ").map(|(_, why)| muted(why.to_owned()).prop("size", "small"));
-    let body = std::iter::once(call).chain(why).chain(rule_line(blocked)).chain(refusal(blocked));
+    let by = blocked.subagent.as_ref().map(|agent| muted(format!("Subagent: {agent}")).prop("size", "small").prop("truncate", true).prop("title", agent.clone()));
+    let body = std::iter::once(call).chain(why).chain(by).chain(rule_line(blocked)).chain(refusal(blocked));
     let step_to = |to: usize| {
         let id = waiting.get(to).map(|at| c.session.blocked[*at].tool_id.clone());
         move || chat::with(|c| c.blocked_shown = id.clone())
@@ -654,7 +644,7 @@ mod tests {
         }
 
         fn drawn() -> (Value, ui::Handlers) {
-            chat::with(|c| ui::export(vec![notice(1, SAID, c)]))
+            chat::with(|c| ui::export(vec![foot(c).expect("the prompt at the foot")]))
         }
 
         fn press(label: &str) {
@@ -829,7 +819,10 @@ mod tests {
             assert!(!prompt.contains("Always allow") && !prompt.contains("1 of"), "{prompt}");
             let page = chat::with(|c| ui::tree_json(crate::view::chat_page(c)).to_string());
             assert!(page.contains("\"text\":\"Auto mode blocked a command\""), "the page draws it");
-            assert_eq!(reported(&calls), (json!("blocked"), json!("Auto mode blocked Bash")));
+            assert_eq!(reported(&calls), (json!("blocked"), json!("Auto mode blocked a command")));
+            // Its buttons are there alone: the line under the call has only its words.
+            let line = chat::with(|c| ui::tree_json(notice(1, SAID, c)).to_string());
+            assert!(line.contains(SAID) && !line.contains("Allow and retry"), "{line}");
             press("Allow and retry");
             assert!(chat::with(|c| c.session.blocked[0].allowed.is_some()));
             assert!(crate::link::testing::writes(&calls.borrow()).iter().any(|line| line.contains("I meant it and approve it")));
@@ -845,6 +838,18 @@ mod tests {
             assert_eq!(shown(), None);
             assert_ne!(reported(&calls).0, json!("blocked"));
             assert!(!crate::link::testing::writes(&calls.borrow()).iter().any(|line| line.contains("I meant it")));
+            let line = chat::with(|c| ui::tree_json(notice(1, SAID, c)).to_string());
+            assert!(line.contains("Classifier unavailable · Dismissed"), "{line}");
+        }
+
+        /// A tool's id in the title was cut off ("Auto mode blocked this mcp__wings__op…"): it says the tool in words.
+        #[test]
+        fn the_title_names_the_tool_in_words() {
+            let named = |tool: Tool| title(&of(SAID, &tool, 1));
+            assert_eq!(named(bash("t", "git push")), "Auto mode blocked a command");
+            assert_eq!(named(super::tool("mcp__wings__open_pane", "pnpm dev", Detail::Plain)), "Auto mode blocked open_pane (wings)");
+            assert_eq!(named(super::tool("mcp__claude_ai_Linear__save_issue", "", Detail::Plain)), "Auto mode blocked save_issue (claude_ai_Linear)");
+            assert_eq!(named(super::tool("WebFetch", "https://example.com", Detail::Plain)), "Auto mode blocked WebFetch");
         }
 
         /// Several waiting were several cards: one shows, the newest, and the arrows step through the rest.
@@ -890,7 +895,7 @@ mod tests {
         };
         own(&mut session, "t1", "git push origin main");
         session.hear(&serde_json::json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "t1", "decision_reason_type": "classifier", "decision_reason": "Classifier unavailable" }));
-        assert_eq!(needs(&session).as_deref(), Some("Auto mode blocked Bash"));
+        assert_eq!(needs(&session).as_deref(), Some("Auto mode blocked a command"));
         own(&mut session, "t2", "git push origin main --dry-run");
         agent_call(&mut session, "s1", "git push origin main", "ok");
         assert!(session.blocked[0].waits(), "another command, and a helper's");

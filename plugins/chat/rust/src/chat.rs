@@ -1260,7 +1260,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         c.session.now = host::now() as u64;
         let edited = c.session.edits.files().len();
         let stacked = crate::live_stack::things(c);
-        let ran = crate::live_stack::busy(c);
+        let ran = crate::live_stack::background(c);
         let mut heard = c.session.hear(line);
         crate::live_stack::arrive(c, &stacked, ran);
         crate::findings_view::arrive(c, line);

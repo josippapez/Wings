@@ -2033,9 +2033,10 @@ esac"##,
         // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
         // and widened as a narrow page's pane (640 points) is.
         ("pane-live", live_mid.clone(), None, Some("press:Tasks;press:Live"), "needs you"),
-        // The top row's Live button: lit with the pane open, and unlit once the pane has gone and only its button is left.
-        ("live-button-open", live_mid.clone(), None, None, "Worked for"),
-        ("live-button-idle", live_mid.clone(), None, Some("press:Close"), "Worked for"),
+        // The top row's Live button: lit with the pane open, and unlit once the pane has gone and only its button is left. A
+        // blocked call that waits doesn't bring Live in (it asks at the conversation's foot), so it is opened here.
+        ("live-button-open", live_mid.clone(), None, Some("press:Tasks;press:Live"), "Worked for"),
+        ("live-button-idle", live_mid.clone(), None, Some("press:Tasks;press:Live;press:Close"), "Worked for"),
         ("pane-live-wide", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:500;press:Make the pane wider"), "needs you"),
         ("pane-live-done", live_done, None, Some("press:Tasks;press:Live;press:Allow and retry"), "allowed"),
         // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
@@ -2917,8 +2918,8 @@ esac"##,
             &[1600.0, 1280.0, 1000.0, 640.0]
         } else if name == "header-crowded" {
             &[1100.0, 1000.0, 900.0, 640.0]
-        } else if name == "live-button-idle" {
-            // Put away with the close button, which a narrow page has none of: 640 is the render of live-button-open.
+        } else if ["live-button-open", "live-button-idle"].contains(&name) {
+            // Opened by hand, Live takes a narrow page's place, and a narrow page has no close button to put it away with.
             &[1000.0]
         } else if name == "pane-shut" {
             // Tasks opened and put away with the close button.

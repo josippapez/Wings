@@ -1,8 +1,9 @@
-//! The Live pane's body: a stack of cards, one per thing Claude is doing (a blocked call, the checklist, the changes). Each
-//! card's header is a button that opens that thing's full pane; a blocked call that waits comes first, then the checklist,
-//! then the rest newest first; blocked calls already handled go last and fold to their header. The helpers aren't here: they
-//! have their strip over the message box (`helpers_strip`), and Live is for the quick work. The pane comes in by itself when
-//! something starts and goes when nothing runs (`arrive`).
+//! The Live pane's body: a stack of cards, one per thing Claude is doing (blocked calls, the checklist, the changes). Each
+//! card's header is a button that opens that thing's full pane; blocked calls that wait come first, then the checklist,
+//! then the rest newest first; blocked calls already handled go last. Blocked calls are only that header: they ask at the
+//! conversation's foot (`blocked::foot`), and their buttons here showed them twice. The helpers aren't here: they have their
+//! strip over the message box (`helpers_strip`), and Live is for the quick work. The pane comes in by itself when something
+//! starts and goes when nothing runs (`arrive`).
 //!
 //! Nothing here moves on a timer: a running call's time is a text with `since` and its mark a `Spinner`, which the app draws
 //! in its layers.
@@ -48,7 +49,7 @@ pub fn count(c: &Chat) -> usize {
 
 /// The background tasks running now that aren't a helper Claude called (those are the Helpers strip): a workflow and its
 /// agents, a command in the background. With the side panel gone, Live is where they show while they run.
-fn background(c: &Chat) -> usize {
+pub(crate) fn background(c: &Chat) -> usize {
     let helpers = pane::helpers(c);
     c.session.tasks.iter().filter(|task| task.ended.is_none() && !task.ambient && !helpers.iter().any(|tool| tool.id == task.call)).count()
 }
@@ -102,7 +103,10 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
         return browser_card(c, id);
     }
     let (key, title, icon_paths, summary, tone): (&str, &str, &[&str], String, Option<&str>) = match pane {
-        Pane::Blocked => ("blocked", "Blocked by auto mode", &pane::SHIELD, if crate::blocked::waiting(c) > 0 { "just now" } else { "allowed" }.to_owned(), Some("warn")),
+        Pane::Blocked => ("blocked", "Blocked by auto mode", &pane::SHIELD, match crate::blocked::waiting(c) {
+            0 => "allowed".to_owned(),
+            waiting => format!("{waiting} waiting"),
+        }, Some("warn")),
         Pane::Tasks => {
             let todos = &c.session.conversation.tasks;
             let done = todos.iter().filter(|todo| todo.status == TaskStatus::Done).count();
@@ -118,7 +122,7 @@ fn card_of(c: &Chat, pane: Pane) -> Node {
         // In the header row's own inset, so its icon and chevron sit over the rows' marks and right edges.
         inside = inside.child(view::inset(stack().prop("gap", "s").prop("grow", true).children(rows)).key(format!("live-rows-{key}")));
     }
-    card().prop("variant", if pane == Pane::Blocked && !folded(c, pane) { "raised" } else { "plain" }).key(format!("live-{key}")).child(inside)
+    card().prop("variant", "plain").key(format!("live-{key}")).child(inside)
 }
 
 /// A card's header, as the tool cards' is: its icon in a sunk tile, its name, and its summary and a chevron at the end. The whole
@@ -164,7 +168,6 @@ fn browser_card(c: &Chat, id: u32) -> Node {
 
 fn rows_of(c: &Chat, pane: Pane) -> Vec<Node> {
     match pane {
-        Pane::Blocked => crate::blocked::live_rows(c),
         Pane::Tasks => {
             let todos = &c.session.conversation.tasks;
             let shown: Vec<_> = if todos.len() > TODOS_LISTED { todos.iter().filter(|todo| todo.status != TaskStatus::Done).collect() } else { todos.iter().collect() };
@@ -192,8 +195,10 @@ pub fn running(c: &Chat) -> bool {
 /// comes only into a page with room for the pane beside the conversation, with nothing else open, and not after it was closed by
 /// hand while things ran: that holds until the next idle moment.
 ///
-/// `before` is what the stack held, and `ran` how many helpers ran and blocked calls waited (`busy`), before the line Claude Code
-/// just printed. Only this chat's live lines come here
+/// A blocked call doesn't bring it in: it asks at the conversation's foot.
+///
+/// `before` is what the stack held, and `ran` how many background tasks ran (`background`), before the line Claude Code just
+/// printed. Only this chat's live lines come here
 /// (`chat::hear`), never the transcript read back for a resumed session or the lines a restarted page rebuilds from, and
 /// only what the line itself added counts.
 pub fn arrive(c: &mut Chat, before: &[Pane], ran: usize) {
@@ -204,9 +209,9 @@ pub fn arrive(c: &mut Chat, before: &[Pane], ran: usize) {
             c.live_order.push(*pane);
         }
     }
-    let waiting = busy(c);
+    let waiting = background(c);
     let started = waiting > ran;
-    let trigger = started || fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Blocked | Pane::Tab(_)));
+    let trigger = started || fresh.iter().any(|pane| matches!(pane, Pane::Tasks | Pane::Tab(_)));
     if c.live_came && c.pane != Some(Pane::Live) {
         c.live_came = false;
     }

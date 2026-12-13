@@ -554,7 +554,7 @@ mod tests {
             assert!(folded.contains(label), "{label}: {folded}");
         }
         chat::with(|c| {
-            assert!(!crate::blocked::any(c) && crate::blocked::waiting(c) == 0 && crate::blocked::live_rows(c).is_empty());
+            assert!(!crate::blocked::any(c) && crate::blocked::waiting(c) == 0);
             assert!(!crate::live_stack::things(c).contains(&crate::pane::Pane::Blocked), "Live has nothing left to show");
             assert!(crate::live_stack::body(c).is_empty());
             // Allowed or dismissed, it is no longer in the strip's Needs you.

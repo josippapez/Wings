@@ -2219,6 +2219,12 @@ mod panes {
             heard(json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": id, "decision_reason_type": "classifier", "decision_reason": "It deletes files Claude didn't make" }));
         }
 
+        /// Claude Code's list of the commands running in the background: `ids`.
+        fn in_background(ids: &[&str]) {
+            let tasks: Vec<Value> = ids.iter().map(|id| json!({ "task_id": id, "task_type": "local_bash", "description": "Build" })).collect();
+            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks }));
+        }
+
         fn fresh(narrow: Option<bool>) {
             reset();
             wings_plugin::host::testing::set_now(1_000_000.0);
@@ -2272,11 +2278,13 @@ mod panes {
             assert!(live_button().is_none(), "and has nothing to show for one");
         }
 
+        /// A blocked call asks at the conversation's foot: Live coming in with the same buttons showed them twice.
         #[test]
-        fn it_comes_in_on_the_first_blocked_call() {
+        fn a_blocked_call_does_not_bring_it_in() {
             fresh(Some(false));
             blocked("b1");
-            assert_eq!(pane_now(), Some(Pane::Live));
+            assert_eq!(pane_now(), None);
+            assert_eq!(stack(), [Pane::Blocked], "it is listed there, for when you open it");
         }
 
         #[test]
@@ -2310,8 +2318,8 @@ mod panes {
             heard(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
             heard(plan(&[("Find it", "completed")]));
             assert_eq!(pane_now(), None, "a plan that was already there is not a first plan");
-            // A kind the history didn't have is the first of its kind.
-            blocked("b1");
+            // Work that starts now brings it in.
+            in_background(&["b1"]);
             assert_eq!(pane_now(), Some(Pane::Live));
         }
 
@@ -2329,17 +2337,17 @@ mod panes {
         }
 
         #[test]
-        fn it_comes_in_again_when_a_call_is_blocked_in_a_later_turn() {
+        fn it_comes_in_again_when_a_command_starts_in_a_later_turn() {
             fresh(Some(false));
             turn_starts();
-            blocked("b1");
+            in_background(&["b1"]);
             assert_eq!(pane_now(), Some(Pane::Live));
-            chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
+            in_background(&[]);
             turn_ends();
             assert_eq!(pane_now(), None, "it went when the turn ended");
             turn_starts();
-            blocked("b2");
-            assert_eq!(pane_now(), Some(Pane::Live), "a second turn's block brings it in again");
+            in_background(&["b2"]);
+            assert_eq!(pane_now(), Some(Pane::Live), "a second turn's command brings it in again");
         }
 
         #[test]
@@ -2426,14 +2434,14 @@ mod panes {
             assert_eq!(pane_now(), Some(Pane::Live));
             click("Close");
             heard(started("a1", "Survey the cart"));
-            blocked("b1");
+            in_background(&["b1"]);
             assert_eq!(pane_now(), None, "not undone while the turn runs");
-            chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
+            in_background(&[]);
             heard(finished("a1"));
             turn_ends();
             assert_eq!(pane_now(), None);
             turn_starts();
-            blocked("b2");
+            in_background(&["b2"]);
             assert_eq!(pane_now(), Some(Pane::Live), "the next turn brings it back");
         }
 
@@ -2478,6 +2486,8 @@ mod panes {
             assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 thing");
             blocked("b1");
             assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "2 things · 1 needs you");
+            // The block asks at the conversation's foot and doesn't bring Live in: opened, its head says so.
+            pane::show(Pane::Live);
             let page = chat::with(|c| page_text(c));
             assert!(page.contains("Live") && page.contains("2 things · 1 needs you"), "{page}");
         }
@@ -2502,8 +2512,9 @@ mod panes {
             blocked("b1");
             heard(plan(&[("Find it", "pending")]));
             assert_eq!(stack(), [Pane::Blocked, Pane::Tasks]);
-            let page = chat::with(|c| page_text(c));
-            assert!(page.contains("rm -rf node_modules/.vite") && page.contains("Allow and retry"), "{page}");
+            // Its buttons are at the conversation's foot: here it is its header, which opens the pane that lists it.
+            let live = chat::with(|c| crate::live_stack::body(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
+            assert!(live.contains("Blocked by auto mode") && live.contains("1 waiting") && !live.contains("Allow and retry"), "{live}");
             chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
             heard(finished("a1"));
             // Nothing runs now, so the pane went by itself: open it again to look at the folded cards.
