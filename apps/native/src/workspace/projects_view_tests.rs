@@ -457,6 +457,35 @@ fn a_thread_row_shows_the_coordinators_tab_and_hands_its_page_the_thread_without
     assert_eq!(chat_tabs(&mut window, &home).len(), 1);
 }
 
+/// A thread's tab is in its repo, so its Agents row showed that tab and the window left Projects for the repo views. In
+/// Projects it opens as the home's Threads row does.
+#[test]
+fn a_threads_agents_row_clicked_in_projects_opens_it_in_the_coordinator_and_stays_in_projects() {
+    let (data, app, mut window, [web, _, home], _) = window_with_shop_page(&keeps_selection());
+    let thread = window.update(|w, _, cx| {
+        let id = w.new_plugin_tab("chat", "chat", Some(json!({ "thread": "t1", "home": home, "cwd": web })), cx).unwrap();
+        let agent = crate::page::plugin::TabAgent { state: "working".into(), name: "Add a cart badge".into(), summary: None, asking: false, session_id: Some("s-thread".into()), account: None, mark: None, opener: None };
+        w.shown.plugin_tabs.last().unwrap().state.set_agent(Some(agent)).unwrap();
+        id
+    });
+    switch(&mut window, &home);
+    window.update(|w, _, cx| {
+        w.sections.set(&home, "chat:threads", Some(vec![thread_row(&home, "t1")]));
+        w.tab_agent_changed(cx);
+    });
+    app.run_until_parked();
+    window.draw();
+    let row = crate::ui::spot_at(&format!("tab-agent-row:{thread}")).unwrap_or_else(|| panic!("the thread's Agents row isn't drawn: {:?}", crate::ui::spot_names()));
+    window.simulate_click(row.center(), gpui::MouseButton::Left);
+    assert_eq!(view_of(&mut window), (View::Projects, home.clone()), "the row keeps the Projects view and doesn't jump to the thread's repo");
+    let coordinator = json!({ "cwd": home, "home": home, "provider": "claude-code/claude" });
+    window.read(|w, _| {
+        let front = w.shown.plugin_tabs.iter().find(|tab| super::Active::Plugin(tab.id) == w.shown.active);
+        assert_eq!(front.and_then(|tab| tab.args.clone()), Some(coordinator), "the coordinator's tab is in front");
+    });
+    until(&app, &mut window, "the coordinator never heard the thread picked", |_| data.saved("chat", "chat-scope", "select") == Some(json!({ "thread": "t1" })));
+}
+
 #[test]
 fn the_chats_edit_project_call_opens_the_dialog_for_a_home_wings_lists_and_for_no_other() {
     use super::plugin_env::UiEvent;

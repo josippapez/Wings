@@ -1097,6 +1097,20 @@ impl Workspace {
         cx.notify_workspace();
     }
 
+    /// The row under a home that names the plugin tab `tab`, with the home and the row's plugin: a row of the tab's plugin whose
+    /// `select` the tab's args all carry, as a home's Threads row `{ thread }` names the thread's tab.
+    pub(super) fn home_row_naming(&self, tab: usize) -> Option<(PathBuf, String, SectionRow)> {
+        let (_, tab) = self.all_plugin_tabs().find(|(_, found)| found.id == tab)?;
+        let args = tab.args.as_ref()?;
+        let prefix = section_key(&tab.plugin, "");
+        self.sections.rows.iter().filter(|((project, key), _)| key.starts_with(&prefix) && self.homes.iter().any(|home| home.path == *project)).find_map(|((home, _), rows)| {
+            let row = rows.iter().find(|row| {
+                row.select.as_ref().and_then(|select| select.as_object()).is_some_and(|select| !select.is_empty() && select.iter().all(|(key, value)| args.get(key) == Some(value)))
+            })?;
+            Some((home.clone(), tab.plugin.clone(), row.clone()))
+        })
+    }
+
     /// A click on a row: opens its view as `open_section_view` does, then hands the shown tab's page the row's `select`, so
     /// a row that names a part of the page (a thread of the project's chat) shows it without leaving the view.
     pub(super) fn open_section_row(

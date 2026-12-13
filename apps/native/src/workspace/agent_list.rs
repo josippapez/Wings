@@ -264,8 +264,21 @@ impl Workspace {
         let row = line_frame(("tab-agent", tab), label, scale.px(LINE), here, blocked)
             .relative()
             .children(crate::ui::spot(move || format!("tab-agent-row:{tab}")))
-            .on_click(cx.listener(move |this, _, window, cx| this.show_agent_tab(path.clone(), tab, window, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| this.open_tab_agent(path.clone(), tab, window, cx)));
         line_content(row, crate::ui::status_dot_slot(state, format!("tab-agent-{tab}")), (glyph, color), name_text.into_any_element(), agent_metadata(scale, format!("tab-agent-age-{tab}"), None, self.tab_agent_since(tab))).into_any_element()
+    }
+
+    /// A click on a tab agent's row. In Projects, a tab a home's row names (a thread, by its home's Threads row) opens as that
+    /// row does, in the coordinator with the thread picked: the thread's own tab is in its repo, and showing it would leave
+    /// Projects for the repo views.
+    fn open_tab_agent(&mut self, path: PathBuf, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view() == super::views::View::Projects
+            && let Some((home, plugin, row)) = self.home_row_naming(tab)
+        {
+            self.see_agent(AgentKey::Tab(tab));
+            return self.open_section_row(home, &plugin, &row, false, window, cx);
+        }
+        self.show_agent_tab(path, tab, window, cx);
     }
 
     /// Shows a tab agent's tab, in its project.
