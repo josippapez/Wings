@@ -3,7 +3,7 @@
 //! +, the menus and the shortcut start a chat with `chat::new_chat`.
 //!
 //! The agents are the ones Wings ships a plugin for (`KNOWN`). One whose plugin runs is listed by Wings (`link::installed`);
-//! one that doesn't, because it isn't installed or is off, shows as "Get <agent>", which opens Settings, Plugins at it.
+//! one that doesn't, because it isn't installed or is off, shows as "Add <agent> plugin", which opens Settings, Plugins at it.
 //! Claude Code's sign-in is read from its account (`Chat::accounts`) and the others' can't be: a provider has no status call yet,
 //! so they count as signed in until a session of one fails for want of it (`note_failed`). Their sign-in is the provider's own
 //! `sign_in` call.
@@ -304,7 +304,7 @@ pub fn picker(c: &Chat) -> Option<Node> {
     let items = KNOWN.iter().map(|known| {
         let standing = standing(c, known.provider);
         let picked = known.provider;
-        let label = if standing == Standing::Missing { format!("Get {}", known.name) } else { known.name.to_owned() };
+        let label = if standing == Standing::Missing { format!("Add {} plugin", known.name) } else { known.name.to_owned() };
         let item = Node::new("Button")
             .key(format!("{AGENT}:{}", known.provider))
             .prop("pressed", known.provider == provider)
@@ -328,7 +328,7 @@ pub fn choice(c: &Chat) -> Option<Node> {
         let standing = standing(c, known.provider);
         let picked = known.provider;
         let label = match standing {
-            Standing::Missing => format!("Get {}", known.name),
+            Standing::Missing => format!("Add {} plugin", known.name),
             Standing::SignedOut => format!("{} · Sign in", known.name),
             Standing::Ready => known.name.to_owned(),
         };

@@ -103,8 +103,8 @@ empty screen, until the first message. It needs nothing of a provider beyond the
 session exists:
 
 - **Which agents are there.** `providers` lists the plugins that run. One that is installed but off, or not installed, isn't in it:
-  the chat shows it as "Get <agent>", and `host::open_plugin(<plugin id>)` opens Settings, Plugins at it. The title bar's New tab
-  menu reads `sessionProviders` of the running plugins' manifests itself.
+  the chat shows it as "Add <agent> plugin", and `host::open_plugin(<plugin id>)` opens Settings, Plugins at it. The title bar's
+  New tab menu reads `sessionProviders` of the running plugins' manifests itself.
 - **Models.** A chat starts its session as it opens, before any message, so `models` (without a session) answers by then: the chat
   calls it once `start` or `resume` answers and lists what it says in the model menu, the entry with `default` true as the one
   shown. A provider answers `[]` until it knows them.

@@ -228,18 +228,18 @@ fn agents_note_shown(c: &Chat) -> bool {
 }
 
 #[test]
-fn an_agent_that_is_not_installed_shows_a_get_row_that_opens_settings_at_its_plugin() {
+fn an_agent_that_is_not_installed_shows_an_add_plugin_row_that_opens_settings_at_its_plugin() {
     let calls = wings(&[link::PROVIDER], 0);
     open();
     assert_eq!(with(|c| standing(c, link::ANTIGRAVITY)), Standing::Missing);
     let shown = page();
-    assert!(shown.contains("Get Antigravity") && shown.contains("Not installed. Opens Plugins"), "{shown}");
+    assert!(shown.contains("Add Antigravity plugin") && shown.contains("Not installed. Opens Plugins"), "{shown}");
     pick(link::ANTIGRAVITY);
     settle();
     assert!(calls.borrow().iter().any(|(method, params)| method == "openPlugin" && params["plugin"] == "antigravity"));
     assert_eq!(with(|c| c.provider.clone()), None, "nothing switched");
     for name in ["OpenCode", "Cursor", "Grok"] {
-        assert!(shown.contains(&format!("Get {name}")), "{name}: {shown}");
+        assert!(shown.contains(&format!("Add {name} plugin")), "{name}: {shown}");
     }
 }
 
