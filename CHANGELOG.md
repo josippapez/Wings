@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.220 · 2026-12-14
+
+- **Cmd-C copies a double-clicked word in a chat**: while the message box had the keyboard, a word you double-clicked in the messages showed as selected, but Cmd-C copied nothing and left the old clipboard in place. Only right-click Copy worked.
+
 ## 0.2.219 · 2026-12-14
 
 - **Big pictures paste and attach**: a screenshot over 3.75 MB was dropped without a word, both on paste and from the attach button. It's now scaled down to the size Claude looks at, and a file that can't be sent says why in the message box.
