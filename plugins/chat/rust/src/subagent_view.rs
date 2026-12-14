@@ -197,7 +197,7 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
         .prop("value", c.draft.as_str())
         .prop("disabled", !open)
         .on("onChange", |event| chat::with(|c| c.draft = event["value"].as_str().unwrap_or_default().to_owned()))
-        .on("onPasteImage", |event| subagent_tab::paste_image(event["mediaType"].as_str().unwrap_or_default(), event["data"].as_str().unwrap_or_default()))
+        .on("onPasteImage", chat::paste_image)
         .on("onKeyDown", |event| {
             if event["key"] == "Enter" {
                 subagent_tab::send();
@@ -225,7 +225,8 @@ fn composer(c: &Chat, tab: &Tab) -> Node {
     let controls = row().prop("gap", "s").prop("align", "center").child(attach).child(stack().prop("grow", true).child(hint.prop("size", "small"))).child(send);
     // The pictures pasted or attached, as chips above the text, each with a cross to take it out.
     let pictures = crate::pictures_view::pasted(&c.images, chat::remove_image).map(|pictures| pictures.key("pictures"));
-    let message_box = card().prop("variant", "well").maybe(pictures).child(field.key("field")).child(controls);
+    let note = c.image_note.as_deref().map(|why| notice("warn", why).key("picture-note"));
+    let message_box = card().prop("variant", "well").maybe(note).maybe(pictures).child(field.key("field")).child(controls);
     let refused = tab.refused.as_deref().map(|why| notice("danger", why));
     Node::new("Bar").prop("edge", "none").child(stack().prop("gap", "s").prop("maxWidth", view::COLUMN).maybe(refused).child(message_box))
 }
@@ -291,6 +292,16 @@ mod tests {
             assert_eq!(model_of(c, &Tab::default()).as_deref(), Some("Haiku 5.5"));
             let told = Tab { state: serde_json::json!({ "model": "claude-opus-5-5" }), ..Tab::default() };
             assert_eq!(model_of(c, &told).as_deref(), Some("Opus 5.5"), "what the chat says comes first");
+        });
+    }
+
+    #[test]
+    fn a_picture_that_cant_be_sent_says_why_in_its_message_box() {
+        crate::chat::with(|c| {
+            c.image_note = Some("The pasted picture couldn't be read".into());
+            let tree = wings_plugin::ui::tree_json(page(c, &Tab { session: "s".into(), ..Tab::default() })).to_string();
+            c.image_note = None;
+            assert!(tree.contains("The pasted picture couldn't be read"), "{tree}");
         });
     }
 

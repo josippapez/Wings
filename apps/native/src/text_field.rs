@@ -8,7 +8,7 @@ use std::{borrow::Cow, cell::RefCell, collections::HashMap, ops::Range};
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, DispatchPhase, Element,
     ElementId, ElementInputHandler, Entity, EntityId, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, ImageFormat, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers,
+    Focusable, GlobalElementId, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent, SharedString,
     Style, TextAlign, TextRun, TextStyle, UTF16Selection, UnderlineStyle, WeakEntity, Window, WindowId, WrappedLine,
     canvas, div, fill, point, prelude::*, px, relative, rgb, size,
@@ -34,11 +34,11 @@ pub enum FieldEvent {
     Cancel,
 }
 
-/// A paste of an image into a field with `pastes_images`: its media type and its bytes as base64. An event of its own,
-/// so the fields that take only text needn't hear of it.
+/// A paste of an image into a field with `pastes_images`: its media type and its bytes as base64, fitted to what Claude
+/// takes (`fit_image`), or a line that says why it can't be sent. An event of its own, so the fields that take only text
+/// needn't hear of it.
 pub struct PastedImage {
-    pub media_type: &'static str,
-    pub data: String,
+    pub picture: Result<(&'static str, String), String>,
 }
 
 /// Tab pressed in a field with `takes_tab`, or Shift-Tab (`back`) in one with `takes_shift_tab`. An event of its own, so
@@ -52,11 +52,6 @@ pub struct TabPressed {
 pub struct HistoryKey {
     pub up: bool,
 }
-
-/// The most image bytes a paste hands the page. The Claude API takes an image of up to 5 MB as base64 on its
-/// strictest platform (10 MB on its own API), and base64 is a third bigger than the bytes, so this is the bytes that
-/// still fit in 5 MB. A bigger image is dropped: the page would only get a request the API refuses.
-const MAX_PASTED_IMAGE_BYTES: usize = crate::page::plugin::MAX_IMAGE_BYTES;
 
 pub struct TextField {
     focus: FocusHandle,
@@ -409,20 +404,10 @@ impl TextField {
         }
     }
 
-    /// The first image of the clipboard that Claude takes (png, jpeg, gif or webp), as its media type and base64.
-    /// None for one it doesn't take, or one over `MAX_PASTED_IMAGE_BYTES`.
-    fn pasted_image(item: &ClipboardItem) -> Option<(&'static str, String)> {
-        use base64::{Engine, engine::general_purpose::STANDARD};
+    /// The bytes of the clipboard's first image, of any format.
+    fn pasted_image(item: &ClipboardItem) -> Option<Vec<u8>> {
         item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::Image(image)
-                if matches!(
-                    image.format,
-                    ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp
-                ) && !image.bytes.is_empty()
-                    && image.bytes.len() <= MAX_PASTED_IMAGE_BYTES =>
-            {
-                Some((image.format.mime_type(), STANDARD.encode(&image.bytes)))
-            }
+            ClipboardEntry::Image(image) if !image.bytes.is_empty() => Some(image.bytes.clone()),
             _ => None,
         })
     }
@@ -430,11 +415,19 @@ impl TextField {
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A copied picture has no text, but a copied file or a web page's picture can have both: the picture wins.
         if self.pastes_images {
-            if let Some((media_type, data)) = cx
-                .read_from_clipboard()
-                .and_then(|item| Self::pasted_image(&item))
-            {
-                cx.emit(PastedImage { media_type, data });
+            if let Some(bytes) = cx.read_from_clipboard().and_then(|item| Self::pasted_image(&item)) {
+                // Scaling a big screenshot down takes a few hundred ms, so it's done off the window's thread.
+                let fitted = cx.background_executor().spawn(async move {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    crate::page::plugin::fit_image(bytes)
+                        .map(|(media_type, bytes)| (media_type, STANDARD.encode(&bytes)))
+                        .map_err(|why| format!("The pasted picture {why}"))
+                });
+                cx.spawn(async move |this, cx| {
+                    let picture = fitted.await;
+                    let _ = this.update(cx, |_, cx| cx.emit(PastedImage { picture }));
+                })
+                .detach();
                 return;
             }
         }

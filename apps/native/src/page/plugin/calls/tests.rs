@@ -792,6 +792,7 @@ fn only_a_page_copies_and_only_right_after_a_click_or_key_and_never_more_than_16
 
 // pickFiles
 
+#[cfg(feature = "ui")]
 #[test]
 fn only_a_page_opens_the_file_picker_and_only_right_after_a_click_and_gets_the_pictures() {
     const REFUSED: &str = "A page can open the file picker only right after you click or type in it";
@@ -799,7 +800,11 @@ fn only_a_page_opens_the_file_picker_and_only_right_after_a_click_and_gets_the_p
     let folder = tmp().join(format!("wings-native-calls-pick-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     let png = folder.join("shot.png");
-    fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+    image::RgbImage::new(2, 2).save_with_format(&png, image::ImageFormat::Png).unwrap();
+    let data = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(fs::read(&png).unwrap())
+    };
     let notes = folder.join("notes.txt");
     fs::write(&notes, "not a picture").unwrap();
     *rig.env.picks.lock().unwrap() = vec![png, notes];
@@ -817,7 +822,7 @@ fn only_a_page_opens_the_file_picker_and_only_right_after_a_click_and_gets_the_p
     );
     assert_eq!(
         page.call_after_click("pickFiles", images.clone()),
-        Ok(json!([{ "mediaType": "image/png", "data": "iVBORw0KGgpyZXN0" }]))
+        Ok(json!([{ "mediaType": "image/png", "data": data }, { "error": "notes.txt isn't a png, jpeg, gif or webp" }]))
     );
     assert_eq!(page.call("pickFiles", images), Err(REFUSED.into()));
     assert_eq!(rig.env.seen(), [Seen::PickFiles(true)]);

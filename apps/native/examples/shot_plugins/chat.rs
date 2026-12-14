@@ -2224,6 +2224,8 @@ esac"##,
         ("mention-range", edited.clone(), None, Some("type:why is @src/cart.ts#L10-20 slow"), "Changed 2 files"),
         // Two pasted pictures wait in the message box as thumbnails, with a message under them.
         ("paste", opened(vec![init.clone()]), None, Some("paste:;paste:;type:what is in these?;wait:500"), "What should Claude do?"),
+        // A Retina screenshot over 3.75 MB comes in scaled down to what Claude looks at, and a picture that can't be read says so.
+        ("paste-big", opened(vec![init.clone()]), None, Some("paste:big;wait:1500;paste:broken;type:what is in this?;wait:500"), "couldn't be read"),
         // Each subagent's call has Open, which opens its conversation in Wings' sidebar (the `subagent-sidebar` scene); the
         // sidebar's Pop out makes it a tab (the `subagent-tab` scenes).
         ("subagent", subagent, None, Some("row:2 subagents · 1 running"), "Survey the callers of applyDiscount"),
@@ -3241,12 +3243,25 @@ esac"##,
                     match act.split_once(':') {
                         Some(("type", typed)) => cx.simulate_input(window, typed),
                         Some(("keys", keys)) => cx.simulate_keystrokes(window, keys),
-                        // The clipboard holds a made-up picture, which Cmd-V gives the message box.
-                        Some(("paste", _)) => {
+                        // The clipboard holds a made-up picture, which Cmd-V gives the message box: `paste:big` a Retina
+                        // screenshot over 3.75 MB, which the box gets scaled down, `paste:broken` one that can't be read.
+                        Some(("paste", kind)) => {
+                            let (width, height) = if kind == "big" { (2958, 2266) } else { (240, 150) };
+                            let mut seed = 0x2545_f491_u32;
                             let mut bytes = Vec::new();
-                            image::RgbaImage::from_fn(240, 150, |x, y| image::Rgba([(x % 256) as u8, (y * 255 / 150) as u8, 160, 255]))
-                                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
-                                .unwrap();
+                            image::RgbImage::from_fn(width, height, |x, y| {
+                                seed ^= seed << 13;
+                                seed ^= seed >> 17;
+                                seed ^= seed << 5;
+                                // Grain over the big one's top quarter, which no png squeezes.
+                                let grain = if kind == "big" && y < 600 { (seed % 64) as u8 } else { 0 };
+                                image::Rgb([(x * 255 / width) as u8 ^ grain, (y * 255 / height) as u8 ^ grain, 160 ^ grain])
+                            })
+                            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                            .unwrap();
+                            if kind == "broken" {
+                                bytes.truncate(40);
+                            }
                             let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
                             cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture)));
                             cx.simulate_keystrokes(window, "cmd-v");

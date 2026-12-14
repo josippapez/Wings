@@ -223,6 +223,7 @@ pub fn send() {
     chat::with(|c| {
         c.draft.clear();
         c.images.clear();
+        c.image_note = None;
     });
     change(|tab| tab.refused = None);
     // The subagent opens a picture from a file, so each one is saved first (`host::save_image`) and its path goes along. That
@@ -266,17 +267,12 @@ fn put_back(said: String, images: Vec<(String, String)>, error: String) {
     change(|tab| tab.refused = Some(error));
 }
 
-/// Adds a picture pasted into the message box.
-pub fn paste_image(media_type: &str, data: &str) {
-    chat::add_image(media_type, data);
-}
-
 /// Adds the pictures you pick in the system's file picker. Wings opens it only on your click.
 pub fn attach() {
     let picked = host::pick_images(true);
     task::spawn(async move {
         match picked.await {
-            Ok(images) => images.iter().for_each(|(media_type, data)| chat::add_image(media_type, data)),
+            Ok(picked) => chat::add_picked(picked),
             Err(error) => change(|tab| tab.refused = Some(format!("Couldn't attach pictures: {error}"))),
         }
     });
@@ -420,7 +416,7 @@ mod tests {
             tab.chat_open = Some(true);
             tab.state = json!({ "kind": "state", "ready": true });
         });
-        paste_image("image/png", "AAAA");
+        chat::add_image("image/png", "AAAA");
         chat::with(|c| c.draft = "see this".into());
         send();
         wings_plugin::task::block_on(async {});
@@ -448,7 +444,7 @@ mod tests {
             tab.chat_open = Some(true);
             tab.state = json!({ "kind": "state", "ready": true });
         });
-        paste_image("image/png", "AAAA");
+        chat::add_image("image/png", "AAAA");
         chat::with(|c| c.draft = "see this".into());
         send();
         wings_plugin::task::block_on(async {});

@@ -62,6 +62,9 @@ pub struct Chat {
     menu_reload: crate::menu_reload::MenuReload,
     /// The pictures pasted into the message, as (media type, base64), sent with it.
     pub images: Vec<(String, String)>,
+    /// Why the last picture pasted or picked couldn't be added, shown in the message box until a picture is added or the
+    /// message sent.
+    pub image_note: Option<String>,
     /// How many items are shown, back from where they end.
     pub shown: usize,
     /// Where the items shown end while you read an older part of a session too long to show whole, none at the newest.
@@ -300,6 +303,7 @@ thread_local! {
         slash_all: false,
         menu_reload: Default::default(),
         images: Vec::new(),
+        image_note: None,
         shown: PAGE,
         until: None,
         scrolled_up: false,
@@ -1804,6 +1808,7 @@ fn send_to_claude() {
             crate::view::show_latest(c);
         }
         let images = std::mem::take(&mut c.images);
+        c.image_note = None;
         let relayed = std::mem::take(&mut c.relaying);
         // The comments left in the diff viewer go with this message, once.
         let text = crate::review::message(&text, &std::mem::take(&mut c.review));
@@ -1868,7 +1873,37 @@ pub fn add_image(media_type: &str, data: &str) {
         // Wings keeps it now, so the message box shows it before it is sent.
         images::keep(data);
         images::flush();
-        with(|c| c.images.push((media_type.to_owned(), data.to_owned())));
+        with(|c| {
+            c.images.push((media_type.to_owned(), data.to_owned()));
+            c.image_note = None;
+        });
+    }
+}
+
+/// A paste of a picture, as the message box's `onPasteImage` hands it: `{ mediaType, data }`, or `{ error }` for one
+/// Wings can't send, which the box then says.
+pub fn paste_image(event: &Value) {
+    match event["error"].as_str() {
+        Some(why) => with(|c| c.image_note = Some(why.to_owned())),
+        None => add_image(event["mediaType"].as_str().unwrap_or_default(), event["data"].as_str().unwrap_or_default()),
+    }
+}
+
+/// Adds the pictures you picked, and says in the message box which files couldn't be.
+pub fn add_picked(picked: Vec<Result<(String, String), String>>) {
+    let mut refused = Vec::new();
+    for file in picked {
+        match file {
+            Ok((media_type, data)) => add_image(&media_type, &data),
+            Err(why) => refused.push(why),
+        }
+    }
+    if let Some(first) = refused.first() {
+        let note = match refused.len() {
+            1 => first.clone(),
+            n => format!("{first} (and {} more)", n - 1),
+        };
+        with(|c| c.image_note = Some(note));
     }
 }
 
@@ -1877,7 +1912,7 @@ pub fn attach() {
     let picked = host::pick_images(true);
     task::spawn(async move {
         match picked.await {
-            Ok(images) => images.iter().for_each(|(media_type, data)| add_image(media_type, data)),
+            Ok(picked) => add_picked(picked),
             Err(error) => with(|c| c.session.say(Item::Error(format!("Couldn't attach pictures: {error}")))),
         }
     });

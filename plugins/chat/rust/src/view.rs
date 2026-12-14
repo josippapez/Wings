@@ -1854,7 +1854,7 @@ fn composer(c: &Chat) -> Node {
                 wings_plugin::ui::unchanged();
             }
         })
-        .on("onPasteImage", |event| chat::add_image(event["mediaType"].as_str().unwrap_or_default(), event["data"].as_str().unwrap_or_default()))
+        .on("onPasteImage", chat::paste_image)
         .on("onKeyDown", |event| {
             let shift = event["shiftKey"] == true;
             match event["key"].as_str() {
@@ -2010,7 +2010,7 @@ fn latest(c: &Chat) -> Option<Node> {
 
 /// What went wrong with keeping what the tab holds: a comment that didn't fit, and a save Wings refused.
 fn keep_notes(c: &Chat) -> Option<Node> {
-    let notes: Vec<Node> = [(&c.review_note, "keep-review"), (&c.save_error, "keep-save")]
+    let notes: Vec<Node> = [(&c.review_note, "keep-review"), (&c.save_error, "keep-save"), (&c.image_note, "keep-picture")]
         .into_iter()
         .filter_map(|(note, key)| {
             let said = match key {

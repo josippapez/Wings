@@ -47,10 +47,14 @@ mod disk;
 mod env;
 mod follow;
 mod pages;
+#[cfg(feature = "ui")]
 mod pick;
 mod process;
 mod state;
-pub use pick::{MAX_IMAGE_BYTES, picked_images};
+#[cfg(feature = "ui")]
+pub use pick::{MAX_IMAGE_BYTES, fit_image, picked_images};
+#[cfg(all(test, feature = "ui"))]
+pub use pick::noisy_png;
 pub use process::Handover;
 pub use state::{FrameState, StatePlace, TabAgent};
 

@@ -1779,8 +1779,9 @@ pub struct Input {
     pub on_change: Option<String>,
     pub on_key_down: Option<String>,
     pub on_blur: Option<String>,
-    /// `onPasteImage`: a paste of an image (png, jpeg, gif or webp, up to 3.75 MB) is sent here as
-    /// `{ mediaType, data }`, with `data` in base64. Without it a pasted image does nothing.
+    /// `onPasteImage`: a paste of an image is sent here as `{ mediaType, data }`, with `data` in base64, a png, jpeg,
+    /// gif or webp scaled down to what Claude looks at and within 3.75 MB, or as `{ error }`, a line that says why it
+    /// can't be sent. Without it a pasted image does nothing.
     pub on_paste_image: Option<String>,
     pub auto_focus: bool,
     pub select_on_focus: bool,

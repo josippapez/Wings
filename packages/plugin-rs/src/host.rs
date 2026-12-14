@@ -1162,11 +1162,11 @@ pub fn open_link(text: &str) -> Pending<Result<Value, String>> {
     call("openLink", json!({ "text": text }))
 }
 
-/// `wings.pickFiles` for pictures: the system's file picker, `multiple` or one, and each png, jpeg, gif or webp picked as
-/// its media type and base64, as a pasted one comes. Wings opens it only right after your click in the page. A file that
-/// isn't one, or is over 3.75 MB, is left out, and so is what would take the pick past 7.5 MB. Cancelled, it gives none.
-/// The call goes out now.
-pub fn pick_images(multiple: bool) -> impl Future<Output = Result<Vec<(String, String)>, String>> {
+/// `wings.pickFiles` for pictures: the system's file picker, `multiple` or one, and each file picked, in order, as a
+/// pasted picture comes: its media type and base64, a png, jpeg, gif or webp scaled down to what Claude looks at and within
+/// 3.75 MB, or Err with a line that says why it can't be sent (it isn't a picture, can't be read, or would take the pick
+/// past 7.5 MB). Wings opens it only right after your click in the page. Cancelled, it gives none. The call goes out now.
+pub fn pick_images(multiple: bool) -> impl Future<Output = Result<Vec<Result<(String, String), String>>, String>> {
     let answer = call("pickFiles", json!({ "kinds": ["image"], "multiple": multiple }));
     async move {
         let Value::Array(files) = answer.await? else {
@@ -1176,8 +1176,9 @@ pub fn pick_images(multiple: bool) -> impl Future<Output = Result<Vec<(String, S
         Ok(files
             .into_iter()
             .filter_map(|file| match file {
-                Value::Object(mut file) => match (file.remove("mediaType"), file.remove("data")) {
-                    (Some(Value::String(media_type)), Some(Value::String(data))) => Some((media_type, data)),
+                Value::Object(mut file) => match (file.remove("mediaType"), file.remove("data"), file.remove("error")) {
+                    (Some(Value::String(media_type)), Some(Value::String(data)), _) => Some(Ok((media_type, data))),
+                    (_, _, Some(Value::String(error))) => Some(Err(error)),
                     _ => None,
                 },
                 _ => None,
@@ -1641,13 +1642,16 @@ mod tests {
     }
 
     #[test]
-    fn picked_pictures_come_as_their_media_type_and_base64() {
+    fn picked_pictures_come_as_their_media_type_and_base64_and_the_rest_say_why() {
         testing::answer(|method, params| {
             assert_eq!((method, params), ("pickFiles", &json!({ "kinds": ["image"], "multiple": true })));
-            Ok(json!([{ "mediaType": "image/png", "data": "AAAA" }, { "mediaType": "image/gif", "data": "BBBB" }]))
+            Ok(json!([{ "mediaType": "image/png", "data": "AAAA" }, { "error": "a.txt isn't a png, jpeg, gif or webp" }, { "mediaType": "image/gif", "data": "BBBB" }]))
         });
         let picked = block_on(pick_images(true)).unwrap();
-        assert_eq!(picked, [("image/png".to_owned(), "AAAA".to_owned()), ("image/gif".to_owned(), "BBBB".to_owned())]);
+        assert_eq!(
+            picked,
+            [Ok(("image/png".to_owned(), "AAAA".to_owned())), Err("a.txt isn't a png, jpeg, gif or webp".to_owned()), Ok(("image/gif".to_owned(), "BBBB".to_owned()))]
+        );
     }
 
     #[test]

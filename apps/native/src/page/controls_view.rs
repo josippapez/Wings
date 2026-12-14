@@ -424,7 +424,10 @@ impl PageView {
             cx.subscribe(&entity, move |view, _, pasted: &crate::text_field::PastedImage, _| {
                 let handler = view.inputs.borrow().get(&id).and_then(|state| state.paste_image_handler.clone());
                 if let Some(handler) = handler {
-                    let payload = serde_json::json!({ "mediaType": pasted.media_type, "data": pasted.data });
+                    let payload = match &pasted.picture {
+                        Ok((media_type, data)) => serde_json::json!({ "mediaType": media_type, "data": data }),
+                        Err(why) => serde_json::json!({ "error": why }),
+                    };
                     // A paste is a key gesture, as Enter is.
                     view.act(&handler, Some(&payload));
                 }

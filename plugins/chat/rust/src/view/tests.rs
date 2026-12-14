@@ -3289,6 +3289,33 @@ fn a_pasted_picture_shows_in_the_message_box_before_it_is_sent() {
     }
 }
 
+/// A picture Wings can't send, pasted or picked, says why in the message box until a picture is added.
+#[test]
+fn a_picture_that_cant_be_sent_says_why_in_the_message_box() {
+    fn find(node: &serde_json::Value) -> Option<String> {
+        node["props"]["onPasteImage"].as_str().map(str::to_owned).or_else(|| node["children"].as_array()?.iter().find_map(find))
+    }
+    chat::with(|c| (c.state = chat::State::Running, c.images.clear(), c.image_note = None));
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+    let paste = find(&tree[0]).expect("the message box takes pasted pictures");
+    assert!(handlers.call(&paste, &serde_json::json!({ "error": "The pasted picture couldn't be read" })));
+    let page = chat::with(|c| page_text(c));
+    assert!(page.contains("The pasted picture couldn't be read"), "{page}");
+    assert_eq!(chat::with(|c| c.images.len()), 0);
+    chat::add_image("image/png", "AAAA");
+    assert!(!chat::with(|c| page_text(c)).contains("couldn't be read"), "a picture added clears it");
+    // Of a pick, the pictures are added and the files that aren't pictures said in one line.
+    chat::add_picked(vec![
+        Err("a.heic isn't a png, jpeg, gif or webp".into()),
+        Ok(("image/png".into(), "BBBB".into())),
+        Err("b.txt isn't a png, jpeg, gif or webp".into()),
+    ]);
+    assert_eq!(chat::with(|c| c.images.len()), 2);
+    let page = chat::with(|c| page_text(c));
+    assert!(page.contains("a.heic isn't a png, jpeg, gif or webp (and 1 more)"), "{page}");
+    chat::with(|c| (c.images.clear(), c.image_note = None));
+}
+
 /// A picture pasted into the message box shows as a thumbnail of itself, and a click on it opens it large.
 #[test]
 fn a_pasted_picture_shows_as_itself_and_opens_large() {

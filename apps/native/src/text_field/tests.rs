@@ -62,16 +62,16 @@ fn selected(window: &TestAppWindow<Host>, field: &Entity<TextField>) -> Range<us
     window.read(|_, cx| field.read(cx).selection())
 }
 
-/// What a field with `pastes_images` told its owner of image pastes, as (media type, base64 length).
+/// What a field with `pastes_images` told its owner of image pastes.
 fn watch_image_pastes(
     window: &mut TestAppWindow<Host>,
     field: &Entity<TextField>,
-) -> std::rc::Rc<std::cell::RefCell<Vec<(&'static str, usize)>>> {
-    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(&'static str, usize)>::new()));
+) -> std::rc::Rc<std::cell::RefCell<Vec<Result<(&'static str, String), String>>>> {
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = heard.clone();
     window.update(|_, _, cx| {
         cx.subscribe(field, move |_, _, pasted: &PastedImage, _| {
-            log.borrow_mut().push((pasted.media_type, pasted.data.len()));
+            log.borrow_mut().push(pasted.picture.clone());
         })
         .detach();
         field.update(cx, |field, _| field.pastes_images = true);
@@ -79,29 +79,51 @@ fn watch_image_pastes(
     heard
 }
 
+/// Pastes a picture of `format` and waits for it to be fitted.
+fn paste_image(app: &TestApp, window: &mut TestAppWindow<Host>, format: gpui::ImageFormat, bytes: Vec<u8>) {
+    window.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_image(&gpui::Image::from_bytes(format, bytes))));
+    press(window, "cmd-v");
+    app.run_until_parked();
+}
+
 #[test]
 fn an_image_paste_reaches_the_page_and_a_text_paste_stays_text() {
-    let (_app, mut window, field) = open("");
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (app, mut window, field) = open("");
     let heard = watch_image_pastes(&mut window, &field);
-    let image = |format, len| {
-        ClipboardItem::new_image(&gpui::Image::from_bytes(format, vec![7; len]))
-    };
-    window.update(|_, _, cx| cx.write_to_clipboard(image(ImageFormat::Png, 3)));
-    press(&mut window, "cmd-v");
-    assert_eq!(*heard.borrow(), vec![("image/png", 4)], "3 bytes are 4 base64 characters");
+    let small = crate::page::plugin::noisy_png(4, 3, 3, false);
+    paste_image(&app, &mut window, gpui::ImageFormat::Png, small.clone());
+    assert_eq!(*heard.borrow(), vec![Ok(("image/png", STANDARD.encode(&small)))], "as it was, byte for byte");
     assert_eq!(text(&window, &field), "");
-    // Not an image Claude takes, and one past the cap, reach nobody.
-    window.update(|_, _, cx| cx.write_to_clipboard(image(ImageFormat::Tiff, 3)));
-    press(&mut window, "cmd-v");
-    window.update(|_, _, cx| {
-        cx.write_to_clipboard(image(ImageFormat::Png, MAX_PASTED_IMAGE_BYTES + 1))
-    });
-    press(&mut window, "cmd-v");
-    assert_eq!(heard.borrow().len(), 1);
+    // Not an image Claude takes, and one that can't be read, say so.
+    paste_image(&app, &mut window, gpui::ImageFormat::Tiff, b"II*\0rest".to_vec());
+    paste_image(&app, &mut window, gpui::ImageFormat::Png, b"\x89PNG\r\n\x1a\nrest".to_vec());
+    assert_eq!(
+        heard.borrow()[1..],
+        [Err("The pasted picture isn't a png, jpeg, gif or webp".into()), Err("The pasted picture couldn't be read".into())]
+    );
     window.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string("hello".into())));
     press(&mut window, "cmd-v");
-    assert_eq!(heard.borrow().len(), 1);
+    assert_eq!(heard.borrow().len(), 3);
     assert_eq!(text(&window, &field), "hello");
+}
+
+#[test]
+fn a_big_screenshot_pasted_reaches_the_page_scaled_to_what_claude_sees() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (app, mut window, field) = open("");
+    let heard = watch_image_pastes(&mut window, &field);
+    // A Retina screenshot over the 3.75 MB a picture may be, which a paste used to drop without a word.
+    let shot = crate::page::plugin::noisy_png(2958, 2266, 600, false);
+    assert!(shot.len() > crate::page::plugin::MAX_IMAGE_BYTES, "{} bytes", shot.len());
+    paste_image(&app, &mut window, gpui::ImageFormat::Png, shot);
+    let heard = heard.borrow();
+    let [Ok((media_type, data))] = &heard[..] else { panic!("{heard:?}") };
+    assert_eq!(*media_type, "image/png");
+    let fitted = STANDARD.decode(data).unwrap();
+    assert!(fitted.len() <= crate::page::plugin::MAX_IMAGE_BYTES, "{} bytes", fitted.len());
+    let picture = image::load_from_memory(&fitted).unwrap();
+    assert_eq!((picture.width(), picture.height()), (2193, 1680));
 }
 
 #[test]

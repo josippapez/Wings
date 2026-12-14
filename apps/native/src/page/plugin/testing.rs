@@ -483,6 +483,7 @@ impl Env for FakeEnv {
         Ok(())
     }
 
+    #[cfg(feature = "ui")]
     fn pick_files(&self, multiple: bool, reply: crate::page::runtime::Reply) {
         self.record(Seen::PickFiles(multiple));
         reply.ok(super::picked_images(&self.picks.lock().unwrap()));
