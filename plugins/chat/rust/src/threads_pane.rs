@@ -42,6 +42,8 @@ pub struct Row {
     pub report: Option<String>,
     /// The thread's Claude Code session, once its chat has started: what ties it to its live tab.
     pub session: Option<String>,
+    /// The model its chat runs on, with its effort: "Opus 5.5 · Medium".
+    pub model: Option<String>,
 }
 
 /// What a thread waits for, which the pane groups by.
@@ -112,6 +114,10 @@ pub fn refresh() {
                 done: entry["done"] == true,
                 report: entry["report"]["text"].as_str().map(str::to_owned),
                 session: entry["session"].as_str().filter(|session| !session.is_empty()).map(str::to_owned),
+                model: entry["model"].as_str().map(|model| match entry["effort"].as_str() {
+                    Some(effort) => format!("{model} · {}", crate::view::effort_name(effort)),
+                    None => model.to_owned(),
+                }),
                 id,
             }
         })
@@ -279,8 +285,9 @@ fn mark(group: Group) -> Node {
     }
 }
 
+/// Where a thread works and what runs it: its repo, its model and effort, then its branch, which is cut first.
 fn place(thread: &Row) -> String {
-    [thread.repo.as_str(), thread.branch.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    [thread.repo.as_str(), thread.model.as_deref().unwrap_or_default(), thread.branch.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 fn thread_row(thread: &Row, group: Group) -> Node {

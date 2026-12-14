@@ -128,6 +128,8 @@ pub struct Chat {
     pub thread: Option<(String, String)>,
     /// This thread's project chat stopped its Claude Code (`thread_mail::stop`): a message starts it again on its session.
     pub thread_stopped: bool,
+    /// The model and effort the project starts this new thread or project chat on (`threads::models_key`), over its account's.
+    pub project_choice: std::collections::BTreeMap<String, String>,
     /// The agent Claude Code runs as (`--agent`), which the tab keeps and a restart is needed to change.
     pub agent_type: Option<String>,
     /// The message the Fork from here dialog is about, by its uuid.
@@ -331,6 +333,7 @@ thread_local! {
         home_next: None,
         thread: None,
         thread_stopped: false,
+        project_choice: Default::default(),
         agent_type: None,
         fork_from: None,
         fork_ask: false,
@@ -616,6 +619,12 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
     let thread = saved["thread"].as_str().or(args["thread"].as_str()).zip(saved["threadHome"].as_str().or(args["home"].as_str())).map(|(id, home)| (id.to_owned(), home.to_owned()));
     let home = saved["home"].as_str().or(args["home"].as_str().filter(|_| thread.is_none())).map(str::to_owned);
     let project_chat = saved["projectChat"].as_str().or(args["chat"].as_str()).filter(|chat| !chat.is_empty()).unwrap_or(crate::threads::FIRST).to_owned();
+    // A new thread starts on the model and effort `start_thread` read from the project's, a new project chat on the project's.
+    let project_choice: std::collections::BTreeMap<String, String> = match (&thread, &home, &resume) {
+        (Some(_), _, None) => [("model", &args["model"]), ("effort", &args["effort"])].into_iter().filter_map(|(key, value)| Some((key.to_owned(), value.as_str()?.to_owned()))).collect(),
+        (None, Some(home), None) => crate::threads::kv::get(&crate::threads::models_key(home))["chat"].as_str().map(|model| ("model".to_owned(), model.to_owned())).into_iter().collect(),
+        _ => Default::default(),
+    };
     let home_dirs = match &home {
         Some(id) => host::projects().await.ok().and_then(|projects| crate::coordinator::repos(projects.as_array().map_or(&[], Vec::as_slice), id)).unwrap_or_default(),
         None => Vec::new(),
@@ -628,6 +637,7 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
         None => None,
     };
     with(|c| {
+        c.project_choice = project_choice;
         c.prompted = c.prompted || saved["prompted"] == true || prompt.is_some();
         c.limit_resume = saved["limitArmed"].as_f64();
         c.review = crate::review::from_json(&saved["reviewComments"]);
@@ -1221,12 +1231,19 @@ fn restore_from(c: &mut Chat, n: u32, choices: &prefs::Choices, sessions: &prefs
             if !std::mem::replace(&mut c.choice_due, false) {
                 return None;
             }
-            sessions.get(&id)?
+            sessions.get(&id)?.clone()
+        }
+        // A new thread or project chat: the project's choice, over its account's.
+        None if c.choice_due && !c.project_choice.is_empty() => {
+            c.choice_due = false;
+            let mut kept = current_account(c).and_then(|account| choices.get(account.as_deref().unwrap_or_default()).cloned()).unwrap_or_default();
+            kept.extend(c.project_choice.clone());
+            kept
         }
         None => {
             let account = current_account(c).filter(|_| c.choice_due)?;
             c.choice_due = false;
-            choices.get(account.as_deref().unwrap_or_default())?
+            choices.get(account.as_deref().unwrap_or_default())?.clone()
         }
     };
     lines(c.session.provider().restore_choice(kept.get("model").map(String::as_str), kept.get("effort").map(String::as_str), n))
@@ -2012,6 +2029,15 @@ pub fn dismiss_background_hint() {
 /// Switches to a model, from the Model group of the menu in the message box, keeping the effort where it takes it.
 pub fn pick_model(model: &str) {
     act(Action::SetModel(model));
+}
+
+/// Switches this chat's session to `model`, kept for the session alone: a project's model for its project chats leaves the
+/// account's pick for its other chats as it is.
+pub(crate) fn switch_model(model: &str) {
+    write_commands(|c, n| c.session.provider().pick_model(model, n));
+    if let Some(id) = with(|c| c.session.id.clone()) {
+        prefs::keep_session_choice(&id, "model", model);
+    }
 }
 
 /// Sets how hard Claude thinks, from the Effort group of the model menu.

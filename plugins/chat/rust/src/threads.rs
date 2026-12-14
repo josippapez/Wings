@@ -118,6 +118,12 @@ pub fn new_chat_id(now: u64) -> String {
     format!("c{}", base36(now))
 }
 
+/// The models the home's chats start on, which the Context pane sets: `chat` for its project chats, `threads` and `effort` for
+/// its threads. One left out is Claude Code's default.
+pub fn models_key(home: &str) -> String {
+    format!("project-models/{}", home_part(home))
+}
+
 /// The registry changed: the main makes the sidebar's Threads again.
 pub fn changed() {
     wings_plugin::messages::tell(CHANGED, &Value::Null);
@@ -327,7 +333,14 @@ async fn start_thread(input: Value, context: Value) -> Result<Value, String> {
         &json!({ "id": id, "home": home, "title": title, "repo": repo, "worktree": worktree, "branch": branch, "session": null, "coordinator": session, "chat": chat, "created": now, "state": "starting", "pr": null, "done": false }),
     );
     publish_now().await;
-    let args = json!({ "thread": id, "home": home, "cwd": worktree, "provider": crate::agent_list::PROVIDER, "prompt": task, "relayed": true, "openedBy": session });
+    let mut args = json!({ "thread": id, "home": home, "cwd": worktree, "provider": crate::agent_list::PROVIDER, "prompt": task, "relayed": true, "openedBy": session });
+    // The thread starts on the project's model and effort for threads.
+    let models = kv::get(&models_key(&home));
+    for (set, arg) in [("threads", "model"), ("effort", "effort")] {
+        if let Some(value) = models[set].as_str().filter(|value| !value.is_empty()) {
+            args[arg] = json!(value);
+        }
+    }
     if let Err(why) = host::open_plugin_tab_in("chat", "chat", &repo, &args).await {
         kv::delete(&thread_key(&home, &id));
         publish_now().await;
@@ -391,7 +404,7 @@ async fn list_threads(_: Value, context: Value) -> Result<Value, String> {
     let (_, home, chat) = home_of(&context)?;
     let list: Vec<Value> = threads_of_chat(&home, &chat)
         .into_iter()
-        .map(|(id, entry)| json!({ "thread": id, "title": entry["title"], "repo": entry["repo"], "branch": entry["branch"], "worktree": entry["worktree"], "state": entry["state"], "pr": entry["pr"], "done": entry["done"], "report": entry["report"]["text"] }))
+        .map(|(id, entry)| json!({ "thread": id, "title": entry["title"], "repo": entry["repo"], "branch": entry["branch"], "worktree": entry["worktree"], "state": entry["state"], "pr": entry["pr"], "done": entry["done"], "model": entry["model"], "effort": entry["effort"], "report": entry["report"]["text"] }))
         .collect();
     Ok(json!({ "threads": list }))
 }
@@ -665,6 +678,28 @@ mod tests {
         assert!(stop("t4", &context).unwrap_err().contains("No thread"));
         assert!(stop("nope", &context).unwrap_err().contains("No thread"));
         assert_eq!(called(&calls, "tellPage").len(), 2, "t1 and t2 are tried, t3 has no page to try and a refused one none");
+    }
+
+    #[test]
+    fn a_thread_starts_on_the_projects_thread_model_and_list_threads_says_what_each_runs_on() {
+        let calls = wings();
+        let context = coordinator();
+        kv::set(&models_key(HOME), &json!({ "chat": "opus", "threads": "sonnet", "effort": "medium" }));
+        let said = start(json!({ "repo": "shop-web", "title": "Add a cart badge", "task": "Show the count." }), context.clone()).unwrap();
+        let args = &called(&calls, "openView")[0]["args"];
+        assert_eq!((&args["model"], &args["effort"]), (&json!("sonnet"), &json!("medium")));
+        // Its page keeps what it runs on in its entry.
+        let id = said["thread"].as_str().unwrap();
+        let mut entry = kv::get(&thread_key(HOME, id));
+        (entry["model"], entry["effort"]) = (json!("Sonnet 5.5"), json!("medium"));
+        kv::set(&thread_key(HOME, id), &entry);
+        let listed = block_on(list_threads(json!({}), context.clone())).unwrap();
+        assert_eq!((&listed["threads"][0]["model"], &listed["threads"][0]["effort"]), (&json!("Sonnet 5.5"), &json!("medium")));
+        // With none set, a thread starts on Claude Code's default: no model in its args.
+        kv::delete(&models_key(HOME));
+        start(json!({ "repo": "shop-api", "title": "Count items", "task": "Add the endpoint." }), context).unwrap();
+        let args = &called(&calls, "openView")[1]["args"];
+        assert!(args.get("model").is_none() && args.get("effort").is_none(), "{args}");
     }
 
     #[test]

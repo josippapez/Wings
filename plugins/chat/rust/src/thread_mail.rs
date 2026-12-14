@@ -180,6 +180,11 @@ pub fn drain() {
 pub fn sync() {
     let (home, thread, session, state, input) = chat::with(|c| (c.home.clone(), c.thread.clone(), c.session.id.clone(), c.agent.as_ref().map(|agent| agent.0.clone()), c.input.is_some()));
     let (stopped, run) = chat::with(|c| (c.thread_stopped, crate::link::key(&c.input).map(str::to_owned)));
+    // The model it runs on by its name, and its effort for a model that takes one, as its model menu shows them.
+    let (model, effort) = chat::with(|c| match c.session.current_model() {
+        Some(model) => (Some(model.name.clone()), c.session.shown_effort().filter(|_| !model.efforts.is_empty())),
+        None => (c.session.model.clone(), None),
+    });
     let Some(session) = session else { return };
     let entries = match (&home, &thread) {
         (Some(home), _) => {
@@ -205,6 +210,8 @@ pub fn sync() {
                 entry["state"] = if stopped { json!("stopped") } else { json!(state) };
                 // The Claude Code plugin's key for its program, which `stop_thread` stops it by while this page isn't running.
                 entry["run"] = json!(run);
+                entry["model"] = json!(model);
+                entry["effort"] = json!(effort);
                 vec![(threads::thread_key(home, id), entry)]
             }
         }
@@ -773,6 +780,29 @@ mod tests {
         steer("One more thing.", false);
         assert_eq!(crate::link::testing::spawned(&calls.borrow()).len(), 1);
         assert!(writes(&calls).iter().any(|line| line.contains("One more thing.")));
+    }
+
+    #[test]
+    fn a_thread_keeps_the_model_and_effort_it_runs_on_in_its_entry() {
+        wings();
+        thread_page("idle");
+        chat::with(|c| {
+            let model = |value: &str, name: &str, efforts: &[&str]| crate::session::Model { value: value.into(), name: name.into(), efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(), resolved: format!("claude-{value}"), fast: false, description: String::new(), overflow: false };
+            c.session.models = vec![model("sonnet", "Sonnet 5.5", &["low", "medium", "high"]), model("haiku", "Haiku 5.5", &[])];
+            c.session.model = Some("sonnet".into());
+            c.session.effort = Some("medium".into());
+        });
+        sync();
+        let entry = kv::get(&threads::thread_key(HOME, "t1"));
+        assert_eq!((&entry["model"], &entry["effort"]), (&json!("Sonnet 5.5"), &json!("medium")));
+        // A model that takes no effort has none.
+        chat::with(|c| {
+            c.session.model = Some("haiku".into());
+            c.agent = Some(("working".into(), String::new(), None, false));
+        });
+        sync();
+        let entry = kv::get(&threads::thread_key(HOME, "t1"));
+        assert_eq!((&entry["model"], &entry["effort"]), (&json!("Haiku 5.5"), &Value::Null));
     }
 
     #[test]

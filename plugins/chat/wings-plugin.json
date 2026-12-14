@@ -91,7 +91,7 @@
       },
       {
         "name": "start_thread",
-        "description": "For a project's coordinator chat only: starts a thread, a Claude Code chat in one repo of the project, in a new worktree of its own, that begins with your task. Use one for each separate piece of work. The thread hasn't seen your conversation, so the task must stand alone. Don't give two threads the same files at once, such as a plugin's version and built modules. The thread reports back to you by itself at the end of each turn: don't check on it meanwhile.",
+        "description": "For a project's coordinator chat only: starts a thread, a Claude Code chat in one repo of the project, in a new worktree of its own, that begins with your task. Use one for each separate piece of work. The thread hasn't seen your conversation, so the task must stand alone. Don't give two threads the same files at once, such as a plugin's version and built modules. It starts on the project's model and effort for threads, which the person sets. The thread reports back to you by itself at the end of each turn: don't check on it meanwhile.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -119,7 +119,7 @@
       },
       {
         "name": "list_threads",
-        "description": "For a project's coordinator chat only: the threads you started, with their repo, branch, worktree, state (starting, working, blocked while it waits on the person, idle or done once its turn ended, stopped) and last report. Read it first when the person asks how the work stands.",
+        "description": "For a project's coordinator chat only: the threads you started, with their repo, branch, worktree, model and effort, state (starting, working, blocked while it waits on the person, idle or done once its turn ended, stopped) and last report. Read it first when the person asks how the work stands.",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
       },
       {

@@ -17,8 +17,9 @@ All in the chat plugin's storage. Each key has one writer, except `done` on a th
 
 | Key | Written by | Holds |
 |---|---|---|
-| `thread/<fnv(home)>/<id>` | the coordinator makes it, the thread keeps `session`, `state`, `run` and `report` | title, repo, worktree, branch, session, state, `run` (the Claude Code plugin's key for its program), last report, `done`, `chat` (the project chat that started it) |
+| `thread/<fnv(home)>/<id>` | the coordinator makes it, the thread keeps `session`, `state`, `run`, `model`, `effort` and `report` | title, repo, worktree, branch, session, state, `run` (the Claude Code plugin's key for its program), the model and effort it runs on, last report, `done`, `chat` (the project chat that started it) |
 | `coordinator/<session>` | the coordinator | its home and project chat, which gate the thread tools |
+| `project-models/<fnv(home)>` | the Context pane | the model its project chats start on (`chat`) and the model and effort for its threads (`threads`, `effort`); one left out is Claude Code's default |
 | `project-chat/<fnv(home)>/<chat>` | the coordinator | its title, the session it runs now and when it was made: the sidebar's rows, and where its threads report |
 | `mail/<coordinator session>/<thread>/<time>` | the thread | a report waiting for the coordinator |
 | `steer/<thread>/<time>` | the coordinator or the Threads pane | a message for a thread whose page isn't running |
@@ -35,8 +36,8 @@ The home's part of a key is a 16-hex FNV-1a hash of its folder, since storage ke
 
 ## What the person sees
 
-- **Threads pane** beside the coordinator (`threads_pane.rs`): the threads grouped as Needs you, Working, Ready for review and Done. A thread opens with its head (back, Open as tab, Mark done) and, while its tab is open, its live chat; otherwise its last report, its ask and the Steer field.
-- **Context pane** (`context_pane.rs`): the instructions (saved to `CLAUDE.md`), the repos with "Edit repos…", the memory and the files in `context/`.
+- **Threads pane** beside the coordinator (`threads_pane.rs`): the threads grouped as Needs you, Working, Ready for review and Done, each with its repo, model and effort, and branch. A thread opens with its head (back, Open as tab, Mark done) and, while its tab is open, its live chat; otherwise its last report, its ask and the Steer field.
+- **Context pane** (`context_pane.rs`): the instructions (saved to `CLAUDE.md`), the models, the repos with "Edit repos…", the memory and the files in `context/`. Models picks the project chats' model, which switches the open project chat at once, and the threads' model and effort, which `start_thread` starts each new thread on. Each defaults to Claude Code's own default.
 - **The header's Threads button**: "Threads 4 · 1 needs you", or one count on a narrow window.
 - **The sidebar** lists each project's threads under it. A click shows the coordinator with that thread open (`SectionRow.select`, `wings.onSectionSelect`). With several project chats, each is a row with its threads under it (`SectionRow.parent`), and a click shows its own tab.
 - **Done** is the person's call: Mark done and Reopen. Nothing marks a thread done by itself.

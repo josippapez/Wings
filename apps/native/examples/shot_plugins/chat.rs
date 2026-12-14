@@ -2545,7 +2545,7 @@ esac"##,
     std::fs::create_dir_all(&threads_home).unwrap();
     let thread_key = |id: &str| format!("thread/{:016x}/{id}", threads_home.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)));
     let coordinator_home_of_threads = threads_home.clone();
-    let threads_seed = [
+    let mut threads_seed = vec![
         (thread_key("t1"), json!({ "id": "t1", "home": coordinator_home_of_threads, "title": "Web: Last order column", "repo": "/work/shop-web", "branch": "claude/last-order-web", "worktree": "/work/shop-web.wt/last-order-web", "session": "s-web", "state": "working", "created": 1 })),
         (thread_key("t2"), json!({ "id": "t2", "home": coordinator_home_of_threads, "title": "Web: empty state for no orders", "repo": "/work/shop-web", "branch": "claude/empty-state", "worktree": "/work/shop-web.wt/empty-state", "session": null, "state": "blocked", "created": 2,
             "report": { "text": "The column and its sort are in. One question before I finish: for a customer with no orders, blank or \"Never\"?", "at": 2 } })),
@@ -2557,6 +2557,13 @@ esac"##,
         (thread_key("t7"), json!({ "id": "t7", "home": coordinator_home_of_threads, "chat": "c2", "title": "API: keep a cart for 30 days", "repo": "/work/shop-api", "branch": "claude/keep-carts", "worktree": "/work/shop-api.wt/keep-carts", "session": null, "state": "idle", "created": 7,
             "report": { "text": "Carts older than 30 days are dropped by a nightly job. Tests pass.", "at": 7 } })),
     ];
+    // What each thread runs on, as its page keeps it, and the models the project starts its threads on (the Context pane's).
+    for (key, entry) in &mut threads_seed {
+        let (model, effort) = if key.ends_with("/t1") { ("Opus 5.5", "high") } else { ("Sonnet 5.5", "medium") };
+        (entry["model"], entry["effort"]) = (json!(model), json!(effort));
+    }
+    let models_key = thread_key("").replacen("thread/", "project-models/", 1);
+    threads_seed.push((models_key.trim_end_matches('/').to_owned(), json!({ "threads": "sonnet", "effort": "medium" })));
     let threads_host = host_over("fixture-storage-chat-threads", &threads_seed.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>());
     let listed = |id: &str, name: &str, home: Option<Vec<String>>| wings_native::page::plugin::Project { home: home.map(|repos| wings_native::page::plugin::ProjectHome { repos }), hidden_sections: Vec::new(), id: id.into(), name: name.into(), parent_id: None, path: id.into() };
     threads_host.publish_projects(vec![listed(&project, "shop", None), listed("/work/shop-web", "shop-web", None), listed("/work/shop-api", "shop-api", None), listed(&threads_home, "Shop", Some(vec!["/work/shop-web".into(), "/work/shop-api".into()]))]);

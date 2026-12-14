@@ -692,6 +692,26 @@ fn the_model_and_effort_kept_for_the_account_go_before_the_first_prompt() {
 }
 
 #[test]
+fn a_new_thread_starts_on_the_projects_thread_model_and_effort_and_a_project_chat_on_the_projects_chat_model() {
+    let home = "/home/u/Wings Projects/Shop";
+    // The requests a chat opened with `args` starts Claude Code with.
+    let requests = |args: Value| {
+        let calls = wings_with_tab(json!({}));
+        wings_plugin::task::block_on(super::open_with(args, json!({})));
+        started_with(&calls)[0].lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|line| line["type"] == "control_request").map(|line| line["request"].clone()).collect::<Vec<Value>>()
+    };
+    let thread = requests(json!({ "cwd": "/work/shop-web.wt/badge", "thread": "t1", "home": home, "prompt": "Add a cart badge", "model": "sonnet", "effort": "low" }));
+    assert!(thread.iter().any(|request| request["subtype"] == "set_model" && request["model"] == "sonnet"), "{thread:?}");
+    assert!(thread.iter().any(|request| request["subtype"] == "apply_flag_settings" && request.to_string().contains("\"low\"")), "{thread:?}");
+    crate::threads::kv::set(&crate::threads::models_key(home), &json!({ "chat": "haiku", "threads": "sonnet" }));
+    let coordinator = requests(json!({ "cwd": home, "home": home }));
+    assert!(coordinator.iter().any(|request| request["subtype"] == "set_model" && request["model"] == "haiku"), "{coordinator:?}");
+    // A plain chat starts as before: on its account's pick, none here.
+    let plain = requests(json!({ "cwd": "/work/shop" }));
+    assert!(!plain.iter().any(|request| request["subtype"] == "set_model"), "{plain:?}");
+}
+
+#[test]
 fn a_session_brought_to_the_picked_account_asks_wings_to_copy_its_transcript_and_a_plain_resume_does_not() {
     let id = "3c21b0c5-8113-4f55-9493-fa156c3fa369";
     let account = |args: Value| {

@@ -1,21 +1,23 @@
 //! The Context pane of a project's coordinator (`pane.rs`): what every thread and this chat start from. The home's `CLAUDE.md`
 //! as instructions to edit and save, the repos it works in (changed in Wings' Edit project dialog), `MEMORY.md` as it is, and the
-//! files in `context/`. It is read when the pane opens and after a save, never on a timer.
+//! files in `context/`. It is read when the pane opens and after a save, never on a timer. Its Models section picks the model the
+//! project chats start on and the model and effort for threads (`threads::models_key`).
 
 use std::cell::RefCell;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wings_plugin::{
     format::plural,
     host, task,
-    ui::{Node, button, card, muted, row, rows_card, stack, text, textarea},
+    ui::{Node, button, card, muted, row, rows_card, select, stack, text, textarea},
 };
 
 use crate::{
     chat::{self, Chat},
     instructions,
+    threads::{self, kv},
     threads_pane,
-    view::message_text,
+    view::{effort_name, message_text},
 };
 
 /// Where the memory's text keys start, past the conversation's rows and the thread report's.
@@ -216,6 +218,62 @@ fn files_section(c: &Chat) -> Node {
     rows_card(lines).key("context-files")
 }
 
+/// A pick in the Models section, kept for the home: `chat` for its project chats, which also switches this one's session now, as
+/// its own model menu does, `threads` and `effort` for the threads it starts next. An empty `value` is Claude Code's default.
+fn pick(key: &'static str, value: &str) {
+    let Some(home) = chat::with(|c| c.home.clone()) else { return };
+    let mut models = kv::get(&threads::models_key(&home));
+    if !models.is_object() {
+        models = json!({});
+    }
+    match value {
+        "" => drop(models.as_object_mut().and_then(|models| models.remove(key))),
+        value => models[key] = json!(value),
+    }
+    // A threads model that takes another set of levels drops the effort picked for the one before.
+    if key == "threads" && models["effort"].as_str().is_some_and(|effort| !chat::with(|c| efforts(c, value).iter().any(|level| level == effort))) {
+        models.as_object_mut().map(|models| models.remove("effort"));
+    }
+    kv::set(&threads::models_key(&home), &models);
+    if key == "chat" {
+        chat::switch_model(if value.is_empty() { "default" } else { value });
+    }
+    chat::with(|_| ());
+}
+
+/// The effort levels `model` takes, as this chat's Claude Code lists them: Claude Code's default model's for "".
+fn efforts(c: &Chat, model: &str) -> Vec<String> {
+    let model = if model.is_empty() { "default" } else { model };
+    c.session.models.iter().find(|listed| listed.value == model).map(|listed| listed.efforts.clone()).unwrap_or_default()
+}
+
+fn models_section(c: &Chat) -> Node {
+    let models = c.home.as_deref().map(|home| kv::get(&threads::models_key(home))).unwrap_or_default();
+    let set = |key: &str| models[key].as_str().unwrap_or_default().to_owned();
+    let (chat_model, thread_model, effort) = (set("chat"), set("threads"), set("effort"));
+    // Claude Code's default, then the models its menu lists, and one kept that it doesn't list any more by its value.
+    let listed = |value: &str| {
+        let mut options = vec![(String::new(), "Claude Code's default".to_owned())];
+        options.extend(c.session.models.iter().filter(|model| model.value != "default").map(|model| (model.value.clone(), model.name.clone())));
+        if !options.iter().any(|(known, _)| known == value) {
+            options.push((value.to_owned(), value.to_owned()));
+        }
+        options
+    };
+    let line = |label: &str, control: Node| row().prop("gap", "s").prop("align", "center").child(text(label).prop("grow", true).prop("truncate", true)).child(control);
+    let mut lines = vec![
+        line("Project chat", select("Project chat model", &listed(&chat_model), &chat_model, |picked| pick("chat", picked)).prop("variant", "ghost")).key("context-model-chat"),
+        line("Threads", select("Threads model", &listed(&thread_model), &thread_model, |picked| pick("threads", picked)).prop("variant", "ghost")).key("context-model-threads"),
+    ];
+    let levels = efforts(c, &thread_model);
+    if !levels.is_empty() || !effort.is_empty() {
+        let mut options = vec![(String::new(), "The model's default".to_owned())];
+        options.extend(levels.iter().map(|level| (level.clone(), effort_name(level))));
+        lines.push(line("Thread effort", select("Thread effort", &options, &effort, |picked| pick("effort", picked)).prop("variant", "ghost")).key("context-model-effort"));
+    }
+    rows_card(lines).key("context-models")
+}
+
 /// The pane's body, which `load` filled.
 pub fn body(c: &Chat) -> Vec<Node> {
     vec![
@@ -223,6 +281,7 @@ pub fn body(c: &Chat) -> Vec<Node> {
             .prop("gap", "m")
             .key("context")
             .child(stack().prop("gap", "xs").child(heading("Instructions")).child(instructions_card()))
+            .child(stack().prop("gap", "xs").child(heading("Models")).child(models_section(c)))
             .child(stack().prop("gap", "xs").child(heading("Repos")).child(repos_section()))
             .child(stack().prop("gap", "xs").child(heading("Memory")).child(memory_section(c)))
             .child(stack().prop("gap", "xs").child(heading("Files")).child(files_section(c))),
@@ -325,6 +384,35 @@ mod tests {
         save_instructions();
         block_on(async {});
         assert_eq!(calls.borrow().iter().filter(|(method, _)| method == "writeTextFile").count(), 1);
+    }
+
+    #[test]
+    fn the_models_picked_are_kept_for_the_home_and_the_project_chats_switches_its_running_session() {
+        let calls = project(Some("x"));
+        chat::with(|c| {
+            let model = |value: &str, name: &str, efforts: &[&str]| crate::session::Model { value: value.into(), name: name.into(), efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(), resolved: format!("claude-{value}"), fast: false, description: String::new(), overflow: false };
+            c.session.models = vec![model("default", "Default (recommended)", &["low", "medium", "high"]), model("opus", "Opus 5.5", &["low", "medium", "high", "xhigh"]), model("haiku", "Haiku 5.5", &[])];
+            c.session.model = Some("default".into());
+            c.session.id = Some("coord-1".into());
+            c.input = Some(crate::link::testing::input());
+        });
+        let page = shown();
+        for words in ["Models", "Project chat", "Threads", "Claude Code's default", "Opus 5.5", "Thread effort", "The model's default"] {
+            assert!(page.contains(words), "{words}: {page}");
+        }
+        pick("chat", "opus");
+        pick("threads", "opus");
+        pick("effort", "xhigh");
+        assert_eq!(kv::get(&threads::models_key(HOME)), json!({ "chat": "opus", "threads": "opus", "effort": "xhigh" }));
+        assert!(shown().contains("Extra high"));
+        block_on(async {});
+        let written = crate::link::testing::writes(&calls.borrow());
+        assert!(written.len() == 1 && written[0].contains("set_model") && written[0].contains("opus"), "the project chat switches now: {written:?}");
+        // A threads model with no effort levels drops the effort, and Claude Code's default clears the pick.
+        pick("threads", "haiku");
+        pick("chat", "");
+        assert_eq!(kv::get(&threads::models_key(HOME)), json!({ "threads": "haiku" }));
+        assert!(!shown().contains("Thread effort"));
     }
 
     #[test]
