@@ -2,6 +2,14 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.219 · 2026-12-14
+
+- **Big pictures paste and attach**: a screenshot over 3.75 MB was dropped without a word, both on paste and from the attach button. It's now scaled down to the size Claude looks at, and a file that can't be sent says why in the message box.
+- **Past sessions folds a project's threads** under the project chat that started them, named by their titles, and counts them in the project.
+- **Projects**: New project chat in a project's menu opens another project chat with threads of its own. Clicking a thread in Agents opens it in its project chat and keeps the sidebar in Projects.
+- **Browse lists the official plugins** even when a folder in the repo has no manifest, and says when the list couldn't load instead of "Nothing to install".
+- **Plugins since 0.2.218**: Chat 0.105.0 asks at the foot of the chat for a call auto mode blocked, allows several project chats per project, gives the project chat and its threads Claude desktop's rules with a stop tool and per-project models, names threads by their titles (on claude.ai as "project · title"), and no longer shows another project's chat in "Waiting for a reply" after a restart. **wings-plugin 0.4.1** adds `setSessionParents`, and `pick_images` says why a file can't be sent.
+
 ## 0.2.218 · 2026-12-12
 
 - **An empty Projects list has no scroll shade**: with no projects, the list showed the shade that says more rows are below.
