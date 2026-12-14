@@ -248,7 +248,7 @@ impl PageView {
     }
 
     /// The card of mark `at`, drawn over the page with its top-left at `top_left` (in the window): the raised card's
-    /// look, a bold first line over the start of Claude's reply. Its left edge is a transparent strip, so the pointer
+    /// look, a bold first line over the start of Claude's reply and when it was answered. Its left edge is a transparent strip, so the pointer
     /// can cross from the tick to the card without the card going away.
     fn prompt_rail_card(
         &self,
@@ -299,6 +299,15 @@ impl PageView {
                         .text_size(px(12.0))
                         .text_color(rgb(theme::palette().muted_foreground))
                         .child(mark.preview.clone()),
+                )
+            })
+            .when(!mark.time.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt(px(2.0))
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme::palette().muted_foreground))
+                        .child(mark.time.clone()),
                 )
             });
         let strip = div()

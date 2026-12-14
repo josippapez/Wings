@@ -11,6 +11,7 @@ pub const MAX_MARKS: usize = 2_000;
 /// The longest title and preview kept, in characters.
 pub const TITLE_CHARS: usize = 200;
 pub const PREVIEW_CHARS: usize = 400;
+pub const TIME_CHARS: usize = 40;
 
 /// How far apart ticks are when there is room, and the closest they get before the rail scrolls.
 pub const PITCH_MAX: f32 = 20.0;
@@ -31,6 +32,8 @@ pub struct Mark {
     pub title: String,
     /// The start of Claude's reply to it.
     pub preview: String,
+    /// When it was answered, as the page words it ("16:42").
+    pub time: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,7 @@ pub(super) fn parse(id: u64, props: &Map<String, Value>) -> PromptRail {
                     Mark {
                         title: words("title", TITLE_CHARS),
                         preview: words("preview", PREVIEW_CHARS),
+                        time: words("time", TIME_CHARS),
                     }
                 })
                 .collect()
@@ -170,9 +174,10 @@ mod tests {
         let rail = parse(3, &props(json!({ "marks": many, "current": 5, "onSelect": "3:onSelect" })));
         assert_eq!((rail.marks.len(), rail.current), (MAX_MARKS, 5));
         assert_eq!(rail.on_select.as_deref(), Some("3:onSelect"));
-        let long = parse(3, &props(json!({ "marks": [{ "title": "t".repeat(900), "preview": "p".repeat(900) }, 7], "current": 99 })));
-        assert_eq!((long.marks[0].title.len(), long.marks[0].preview.len()), (TITLE_CHARS, PREVIEW_CHARS));
-        assert_eq!(long.marks[1], Mark { title: String::new(), preview: String::new() });
+        let long = parse(3, &props(json!({ "marks": [{ "title": "t".repeat(900), "preview": "p".repeat(900), "time": "9".repeat(900) }, 7], "current": 99 })));
+        let first = &long.marks[0];
+        assert_eq!((first.title.len(), first.preview.len(), first.time.len()), (TITLE_CHARS, PREVIEW_CHARS, TIME_CHARS));
+        assert_eq!(long.marks[1], Mark { title: String::new(), preview: String::new(), time: String::new() });
         assert_eq!(long.current, 1, "a current past the last is the last");
         assert_eq!(parse(3, &props(json!({ "onSelect": "bad handler" }))).on_select, None);
         assert_eq!(parse(3, &props(json!({ "beside": 760 }))).beside, Some(760.0));
