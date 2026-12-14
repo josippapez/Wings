@@ -532,16 +532,47 @@ fn a_chat_page_left_in_chat_comes_back_in_its_view_after_a_restart() {
 }
 
 fn chat_plugin() -> Data {
+    chat_plugin_with(&fake::idle("page"))
+}
+
+/// The chat plugin with `page` as its chat view.
+fn chat_plugin_with(page: &str) -> Data {
     let data = Data::temp();
     let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
     data.install_script(
         "chat",
         json!({ "permissions": { "sessionChat": true }, "contributes": { "views": views } }),
         &fake::idle("main"),
-        &[("chat", &fake::idle("page"))],
+        &[("chat", page)],
         "chat-scope",
     );
     data
+}
+
+/// A word double-clicked in a chat tab while its message box has the keyboard copies with Cmd-C: the tab took the keyboard
+/// from the selection on the second press, so the key never reached the page and only right-click Copy worked.
+#[test]
+fn cmd_c_in_a_chat_tab_copies_the_words_selected_in_it() {
+    let data = chat_plugin_with(&fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Text", "children": [{ "id": 2, "type": "#text", "text": "4217 items" }] },
+            { "id": 3, "type": "Textarea", "props": { "label": "Message", "autoFocus": true, "onChange": "3:change" } }] })
+    }));
+    let (app, mut window) = open_with_demo(&data, None);
+    set_view(&mut window, View::Chat);
+    window.update(|w, window, cx| assert!(w.new_chat(window, cx)));
+    until_shows(&app, &mut window, "4217");
+    let page = window.read(|w, _| w.shown.plugin_tabs[0].page.clone());
+    let message = window.read(|_, cx| page.read(cx).input_focus("Message", cx).expect("the message box"));
+    assert!(window.update(|_, window, _| message.is_focused(window)), "the message box has no keyboard");
+    let line = window.read(|_, cx| page.read(cx).line_bounds("4217")).expect("the line");
+    let at = gpui::point(line.left() + px(4.0), line.center().y);
+    window.simulate_click(at, MouseButton::Left);
+    window.simulate_event(gpui::MouseDownEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 2, first_mouse: false });
+    window.simulate_mouse_up(at, MouseButton::Left);
+    window.simulate_keystrokes("cmd-c");
+    let copied = app.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("4217"));
 }
 
 /// Chat with every page closed.

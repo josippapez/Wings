@@ -582,6 +582,8 @@ impl PageView {
                         Some(Selection { anchor: Spot { id, at: anchor }, head: Spot { id, at: head }, text: text.clone() });
                     if anchor != head {
                         window.focus(&view.selection_focus, cx);
+                        // Or the tab around the page takes the keyboard on this press, and Cmd-C never reaches the page.
+                        window.prevent_default();
                         cx.notify();
                     }
                 }),

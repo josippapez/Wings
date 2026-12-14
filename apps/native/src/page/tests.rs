@@ -5037,6 +5037,29 @@ fn cmd_c_copies_the_selected_words() {
     assert_eq!(copied.as_deref(), Some("alpha beta gamma delta"));
 }
 
+/// Words dragged over in a page while its message box has the keyboard, as in a chat, copy with Cmd-C: the selection takes
+/// the keyboard from the box, which would take the key and copy nothing.
+#[test]
+fn cmd_c_copies_words_selected_while_the_message_box_has_the_keyboard() {
+    let (app, mut window) = open(fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            text(1, 2, "alpha beta gamma delta".into()),
+            { "id": 3, "type": "TextInput", "props": { "label": "Message", "onChange": "3:change" } }] })
+    }));
+    settle(&app, &mut window, shows("alpha beta"));
+    let message = window.update(|view, window, cx| {
+        let message = view.input_focus("Message", cx).expect("the message box is drawn");
+        window.focus(&message, cx);
+        message
+    });
+    window.draw();
+    let line = window.read(|view, _| view.line_bounds("alpha beta gamma delta")).expect("the line");
+    drag(&mut window, point(line.left() + px(0.5), line.center().y), point(line.right() - px(1.0), line.center().y));
+    key(&mut window, "cmd-c");
+    let copied = app.read(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("alpha beta gamma delta"));
+}
+
 /// Ids as the plugin SDK makes them: a hash kept under 2^53, so nearly every one has bits over the 40th.
 const SDK_IDS: usize = 0x1f_2e3d_4c5b_0000;
 
