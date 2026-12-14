@@ -204,14 +204,31 @@ pub fn section_rows(home: &str, chats: &[(String, Value)], threads: &[(String, V
     if rows.is_empty() { Value::Null } else { Value::Array(rows) }
 }
 
-/// Makes the Threads section under every home again.
-pub async fn publish_now() {
-    let Ok(projects) = host::projects().await else { return };
-    for home in projects.as_array().into_iter().flatten().filter(|project| project["home"].is_object()) {
-        if let Some(id) = home["id"].as_str() {
-            drop(host::set_project_section(id, "threads", &section_rows(id, &chats_of(id), &threads_of(id))).await);
+/// The past sessions of the threads of `homes`, each under the project chat session that started it and named by the
+/// thread's title, which Past sessions lists that way. A thread whose project is gone isn't among them.
+pub fn session_parents(homes: &[&str]) -> Value {
+    let mut parents = Vec::new();
+    for home in homes {
+        let chats = chats_of(home);
+        for (_, entry) in threads_of(home) {
+            let chat = || chats.iter().find(|(chat, _)| chat == owner(&entry)).and_then(|(_, chat)| chat["session"].as_str());
+            let parent = entry["coordinator"].as_str().filter(|parent| !parent.is_empty()).or_else(chat);
+            if let (Some(session), Some(parent)) = (entry["session"].as_str().filter(|session| !session.is_empty()), parent) {
+                parents.push(json!({ "session": session, "parent": parent, "title": entry["title"] }));
+            }
         }
     }
+    Value::Array(parents)
+}
+
+/// Makes the Threads section under every home again, and tells Past sessions which sessions are their threads.
+pub async fn publish_now() {
+    let Ok(projects) = host::projects().await else { return };
+    let homes: Vec<&str> = projects.as_array().into_iter().flatten().filter(|project| project["home"].is_object()).filter_map(|home| home["id"].as_str()).collect();
+    for id in &homes {
+        drop(host::set_project_section(id, "threads", &section_rows(id, &chats_of(id), &threads_of(id))).await);
+    }
+    drop(host::set_session_parents(&session_parents(&homes)).await);
 }
 
 pub fn publish() {
@@ -552,6 +569,25 @@ mod tests {
         assert!(block_on(message_thread(json!({ "thread": "nope", "message": "hi" }), context.clone())).unwrap_err().contains("No thread"));
         let listed = block_on(list_threads(json!({}), context)).unwrap();
         assert_eq!(listed["threads"].as_array().unwrap().iter().map(|thread| thread["thread"].as_str().unwrap()).collect::<Vec<_>>(), ["t1", "t2", "t3"]);
+    }
+
+    #[test]
+    fn past_sessions_learns_each_threads_session_under_the_project_chat_session_that_started_it() {
+        let calls = wings();
+        kv::set(&chat_key(HOME, "c2"), &json!({ "id": "c2", "home": HOME, "session": "coord-2", "created": 2 }));
+        kv::set(&thread_key(HOME, "t1"), &json!({ "title": "Add a cart badge", "session": "s-1", "coordinator": "coord-1", "created": 1 }));
+        kv::set(&thread_key(HOME, "t2"), &json!({ "title": "Saved carts", "session": "s-2", "chat": "c2", "created": 3 }));
+        kv::set(&thread_key(HOME, "t3"), &json!({ "title": "Not started", "session": null, "coordinator": "coord-1", "created": 4 }));
+        // A thread of a project that was deleted, which `projects` no longer lists.
+        kv::set(&thread_key("/home/u/Wings Projects/Gone", "t9"), &json!({ "title": "Old", "session": "s-9", "coordinator": "coord-9", "created": 1 }));
+        block_on(publish_now());
+        assert_eq!(
+            called(&calls, "setSessionParents"),
+            [json!({ "sessions": [
+                { "session": "s-1", "parent": "coord-1", "title": "Add a cart badge" },
+                { "session": "s-2", "parent": "coord-2", "title": "Saved carts" },
+            ] })]
+        );
     }
 
     #[test]

@@ -133,6 +133,9 @@ pub struct Chat {
     pub thread_stopped: bool,
     /// The model and effort the project starts this new thread or project chat on (`threads::models_key`), over its account's.
     pub project_choice: std::collections::BTreeMap<String, String>,
+    /// The name a project's chat or thread has on claude.ai and in the Claude app, under the project's name, which Remote
+    /// Control turns on with (`project_names`).
+    pub remote_name: Option<String>,
     /// The agent Claude Code runs as (`--agent`), which the tab keeps and a restart is needed to change.
     pub agent_type: Option<String>,
     /// The message the Fork from here dialog is about, by its uuid.
@@ -338,6 +341,7 @@ thread_local! {
         thread: None,
         thread_stopped: false,
         project_choice: Default::default(),
+        remote_name: None,
         agent_type: None,
         fork_from: None,
         fork_ask: false,
@@ -780,7 +784,11 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
         false => host::projects().await.unwrap_or_default(),
     };
     let tools = prefs::tool_search(&prefs::tools().get(), &own, projects.as_array().map_or(&[], Vec::as_slice), &cwd);
-    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get()) + &with(|c| fork::opening(&how, &c.session.prompts)) + &with(remote_on_start);
+    let thread_title = project_names().await;
+    let opening = Session::opening(start_mode.as_deref(), grant.trusted(&cwd), tools, prefs::checklist().get())
+        + &with(|c| fork::opening(&how, &c.session.prompts))
+        + &with(|c| name_thread(c, thread_title.as_deref()))
+        + &with(remote_on_start);
     // A chat opened with a prompt sends it with its start, as your first message: the start's input is what Claude Code reads
     // first. The model and effort you last picked go with the start too, before it.
     let accounts = match resume {
@@ -2413,9 +2421,38 @@ fn start_chat(provider: Option<&str>) {
     }
 }
 
+/// What a project's chat is called as it starts. Its Remote Control name (`remote_name`): the project's name, then the
+/// thread's title or the project chat's own, once it has one. And for a thread, its title, which its session takes.
+async fn project_names() -> Option<String> {
+    let (home, thread) = with(|c| match (&c.home, &c.thread) {
+        (Some(home), _) => Some((home.clone(), None)),
+        (None, Some((id, home))) => Some((home.clone(), Some(crate::threads::kv::get(&crate::threads::thread_key(home, id))["title"].as_str()?.to_owned()))),
+        _ => None,
+    })?;
+    let projects = host::projects().await.unwrap_or_default();
+    let project = projects.as_array().into_iter().flatten().find(|project| project["id"] == home.as_str()).and_then(|project| project["name"].as_str()).unwrap_or_else(|| basename(&home)).to_owned();
+    with(|c| {
+        let title = thread.clone().or_else(|| name(c));
+        c.remote_name = Some(crate::remote::project_name(&project, title.as_deref()));
+    });
+    thread
+}
+
+/// The line that names a thread's session after the thread as it starts, as a rename of yours would, so its tab, its row in
+/// Agents and the session's own name are the thread's title. Nothing for a session that has a name of its own.
+fn name_thread(c: &mut Chat, title: Option<&str>) -> String {
+    match title {
+        Some(title) if !c.session.titled => {
+            c.requests += 1;
+            c.session.naming.name_as(c.requests, title)
+        }
+        _ => String::new(),
+    }
+}
+
 /// The line that turns Remote Control on as the chat starts, with your setting on; nothing with it off.
 fn remote_on_start(c: &mut Chat) -> String {
-    if prefs::remote_on_start().get() { crate::remote::connect(&mut c.session.remote, None) } else { String::new() }
+    if prefs::remote_on_start().get() { crate::remote::connect(&mut c.session.remote, c.remote_name.as_deref()) } else { String::new() }
 }
 
 /// The line that turns Remote Control on, under `name` when given, or off when it is on.
@@ -2430,7 +2467,10 @@ fn remote_line(c: &mut Chat, name: Option<&str>) -> String {
 pub fn toggle_remote() {
     write(|c, _| match c.session.remote {
         crate::remote::Remote::Connecting | crate::remote::Remote::Disconnecting(_) => None,
-        _ => Some(remote_line(c, None)),
+        _ => {
+            let name = c.remote_name.clone();
+            Some(remote_line(c, name.as_deref()))
+        }
     });
 }
 

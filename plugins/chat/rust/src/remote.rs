@@ -20,6 +20,15 @@ pub enum Remote {
     Disconnecting(String),
 }
 
+/// The name a project's chat or thread has on claude.ai and in the Claude app, where nothing groups them: the project's name,
+/// then its own `title` when it has one.
+pub fn project_name(project: &str, title: Option<&str>) -> String {
+    match title.map(str::trim).filter(|title| !title.is_empty()) {
+        Some(title) => format!("{project} · {title}"),
+        None => project.to_owned(),
+    }
+}
+
 /// The line that turns it on, under `name` when given, else the chat's own title on claude.ai.
 pub fn connect(remote: &mut Remote, name: Option<&str>) -> String {
     *remote = Remote::Connecting;

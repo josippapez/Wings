@@ -719,6 +719,62 @@ mod page {
             assert!(spawned[0]["input"].as_str().unwrap().contains(r#""enabled":true,"subtype":"remote_control""#), "{}", spawned[0]["input"]);
             assert_eq!(chat::with(|c| c.session.remote.clone()), crate::remote::Remote::Connecting);
         }
+
+        const HOME: &str = "/home/u/Wings Projects/Shop";
+
+        /// Starts this chat's Claude Code as Wings, with the home `HOME` called Shop, going on with `resume` whose transcript
+        /// is `transcript`, and gives the control requests it opens with, in order.
+        fn opening_requests(resume: Option<&str>, transcript: Value) -> Vec<Value> {
+            let calls = Calls::default();
+            let kept = calls.clone();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                match method {
+                    "projects" => Ok(json!([{ "id": HOME, "name": "Shop", "path": HOME, "home": { "repos": ["/work/shop-web"] } }])),
+                    "transcript" => Ok(transcript.clone()),
+                    _ => Ok(crate::link::testing::answer_attaching(method, params, json!({ "running": true, "heard": 0, "lines": [], "args": [] })).unwrap_or(Value::Null)),
+                }
+            });
+            chat::launch_with(resume.map(str::to_owned), crate::fork::Launch::default());
+            task::block_on(async {});
+            let spawned = crate::link::testing::spawned(&calls.borrow());
+            let input = spawned[0]["input"].as_str().unwrap().to_owned();
+            input.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|line| line["type"] == "control_request").map(|line| line["request"].clone()).collect()
+        }
+
+        #[test]
+        fn a_thread_starts_named_after_its_title_and_on_claude_ai_under_the_projects_name() {
+            crate::threads::kv::set(&crate::threads::thread_key(HOME, "t1"), &json!({ "title": "Add a cart badge", "home": HOME }));
+            chat::with(|c| c.thread = Some(("t1".into(), HOME.into())));
+            let asked = opening_requests(None, Value::Null);
+            let renamed = asked.iter().position(|request| request["subtype"] == "rename_session").expect("the session is named");
+            assert_eq!(asked[renamed], json!({ "subtype": "rename_session", "title": "Add a cart badge", "source": "host" }));
+            let remote = asked.iter().position(|request| request["subtype"] == "remote_control").unwrap();
+            assert_eq!(asked[remote], json!({ "subtype": "remote_control", "enabled": true, "name": "Shop · Add a cart badge" }));
+            assert!(renamed < remote, "named before Remote Control takes a name");
+            // Once Claude Code takes the name, the tab and the Agents row are the thread's title, not its task.
+            let answer = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "rename-session-1" } });
+            chat::with(|c| drop(c.session.hear(&answer)));
+            assert_eq!(chat::with(|c| chat::name(c)).as_deref(), Some("Add a cart badge"));
+        }
+
+        #[test]
+        fn a_thread_whose_session_has_a_name_of_its_own_keeps_it() {
+            crate::threads::kv::set(&crate::threads::thread_key(HOME, "t1"), &json!({ "title": "Add a cart badge", "home": HOME }));
+            chat::with(|c| c.thread = Some(("t1".into(), HOME.into())));
+            let asked = opening_requests(Some(SESSION), json!([{ "type": "custom-title", "customTitle": "Cart badge, take two" }]));
+            assert!(!asked.iter().any(|request| request["subtype"] == "rename_session"));
+            assert_eq!(asked.iter().find(|request| request["subtype"] == "remote_control").unwrap()["name"], "Shop · Add a cart badge");
+        }
+
+        #[test]
+        fn a_project_chat_is_on_claude_ai_under_the_projects_name() {
+            chat::with(|c| c.home = Some(HOME.into()));
+            let asked = opening_requests(None, Value::Null);
+            assert!(!asked.iter().any(|request| request["subtype"] == "rename_session"), "only a thread is named");
+            assert_eq!(asked.iter().find(|request| request["subtype"] == "remote_control").unwrap()["name"], "Shop", "no title of its own yet");
+            assert_eq!(crate::remote::project_name("Shop", Some("Saved carts")), "Shop · Saved carts");
+        }
     }
 }
 

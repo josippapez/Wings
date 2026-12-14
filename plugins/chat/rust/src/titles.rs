@@ -106,6 +106,13 @@ impl Naming {
         Some(ask(&format!("{RENAME}{n}"), asked))
     }
 
+    /// The request `n` that names the session `title`, with no dialog: a project's thread takes its title as it starts. The
+    /// name shows once Claude Code takes it, as a rename's.
+    pub fn name_as(&mut self, n: u32, title: &str) -> String {
+        self.renaming = Some((n, title.to_owned()));
+        ask(&format!("{RENAME}{n}"), Request::Rename { title: title.to_owned(), session: None })
+    }
+
     /// The request that asks Claude Code for a name from the start of the conversation, without naming the session: the
     /// dialog's box gets it. None when there is nothing said yet to name it from.
     pub fn suggest(&mut self, about: &str) -> Option<String> {
