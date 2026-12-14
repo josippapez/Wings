@@ -317,7 +317,8 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
         return helper_card(tool, call, c);
     }
     let target = target_of(tool, call);
-    let (who, listed) = target.as_deref().map_or((None, None), |id| who_at(c, at, id, current(c, tool)));
+    let current = current(c, tool);
+    let (who, listed) = target.as_deref().map_or((None, None), |id| who_at(c, at, id, current));
     let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| listed.as_ref().map(|listed| listed.name.clone()).filter(|name| !name.is_empty())).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
     let place = who.as_ref().map(|p| if p.terminal { format!("{} · terminal", p.project) } else { p.project.clone() }).or_else(|| listed.as_ref().map(|listed| listed.project.clone())).unwrap_or_else(|| call.project.clone());
     let sent = sent_of(tool);
@@ -335,7 +336,10 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
     }
     head = head.child(stack().prop("grow", true));
     let replied = target.as_deref().is_some_and(|id| replied_after(c, at, id));
-    if let (Some(id), Sent::Delivered | Sent::InMessageBox) = (&target, &sent) {
+    // An old message's tab may hold another chat now: with no session naming the chat it went to, there is none to show.
+    if let (Some(id), Sent::Delivered | Sent::InMessageBox) = (&target, &sent)
+        && (current || listed.is_some())
+    {
         head = head.child(open_to(id, who.as_ref(), listed.as_ref()));
     }
     let under = match &sent {
@@ -539,6 +543,28 @@ mod tests {
         });
         let strip = shown().expect("a message sent since waits on the chat it went to");
         assert!(strip.contains("Rerun the tests") && !strip.contains("Fix the login page"), "{strip}");
+        chat::with(|c| c.session = Session::default());
+        hear(Vec::new());
+    }
+
+    /// The card of that message had an Open that showed the chat on tab-46 now, which never got it. Nothing names the chat
+    /// it went to, so the card has no Open; the one sent since does.
+    #[test]
+    fn the_card_of_a_message_from_before_the_page_opened_opens_no_chat_that_has_its_tab_now() {
+        let earlier = sent("p1", "tab-46", "Check the import");
+        chat::with(|c| {
+            c.session = Session::default();
+            c.session.read_back(&earlier);
+            earlier.iter().for_each(|entry| c.session.take_in(entry));
+            for line in sent("p2", "tab-4", "Rerun the tests please") {
+                c.session.hear(&line);
+            }
+        });
+        hear(vec![working("tab-46", "Fix the login page", "s-other"), working("tab-4", "Rerun the tests", "s-new")]);
+        let cards: Vec<String> = chat::with(|c| calls(c).map(|(at, tool, call)| wings_plugin::ui::tree_json(card_of(tool, call, at, c)).to_string()).collect());
+        assert_eq!(cards.len(), 2);
+        assert!(!cards[0].contains("Show that agent") && !cards[0].contains("Fix the login page"), "{}", cards[0]);
+        assert!(cards[1].contains("Show that agent"), "{}", cards[1]);
         chat::with(|c| c.session = Session::default());
         hear(Vec::new());
     }
