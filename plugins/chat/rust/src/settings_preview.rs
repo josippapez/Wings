@@ -5,11 +5,11 @@ use wings_plugin::ui::{Node, card, disclosure, gauge, icon, muted, row, stack, t
 
 use crate::{folds::Kind, view_mode::Mode};
 
-/// What a view mode shows of the mock turn: `thought` is None when it is left out, else whether it shows open. Every
-/// other field is whether that kind of fold shows open.
+/// What a view mode shows of the mock turn: each field is whether that kind of fold shows open. The thought is a row of
+/// the run, and an open one opens the run, as in the chat.
 #[derive(Debug, PartialEq, Eq, Default)]
 pub struct Shows {
-    pub thought: Option<bool>,
+    pub thought: bool,
     pub steps: bool,
     pub command: bool,
     pub read: bool,
@@ -22,17 +22,17 @@ pub struct Shows {
     pub note: bool,
 }
 
-/// What `mode` opens, given which kinds of fold Verbose is set to open (`prefs::opens`). Normal shuts every fold and leaves
-/// the thoughts out, Thinking adds them open, and Verbose opens what is ticked: a call's output only inside an open run.
+/// What `mode` opens, given which kinds of fold Verbose is set to open (`prefs::opens`). Normal shuts every fold, Thinking
+/// opens the thoughts, and Verbose opens what is ticked: a call's output only inside an open run.
 pub fn shows(mode: Mode, opens: impl Fn(Kind) -> bool) -> Shows {
     match mode {
         Mode::Normal => Shows::default(),
-        Mode::Thinking => Shows { thought: Some(true), ..Shows::default() },
+        Mode::Thinking => Shows { thought: true, ..Shows::default() },
         Mode::Verbose => {
             let steps = opens(Kind::Steps);
             let call = |kind| steps && opens(kind);
             Shows {
-                thought: Some(opens(Kind::Thought)),
+                thought: opens(Kind::Thought),
                 steps,
                 command: call(Kind::Command),
                 read: call(Kind::Read),
@@ -67,10 +67,25 @@ fn call(name: &str, what: &str) -> Node {
         .child(text(what).prop("mono", true).prop("size", "small").prop("tone", "muted"))
 }
 
+/// What the mock turn's Claude thought: its row shows the first line while shut.
+const THOUGHT: &str = "The test expects the trailing newline.\nThe parser trims it, so the last line comes out short.";
+
+/// The thought's row among the calls, as the chat draws it: "Thought", its first line while shut, and how long it took.
+fn thought_line(open: bool) -> Node {
+    row()
+        .prop("gap", "s")
+        .prop("align", "baseline")
+        .child(text("Thought").prop("weight", "medium"))
+        .maybe((!open).then(|| text(THOUGHT.lines().next().unwrap_or_default()).prop("size", "small").prop("tone", "muted").prop("truncate", true)))
+        .child(text("4s").prop("size", "small").prop("tone", "muted"))
+}
+
 fn steps_body(shows: &Shows) -> Node {
     let diff = stack().prop("gap", "none").child(line("-    input.trim()", Some("danger"))).child(line("+    input.trim_end()", Some("success")));
     stack()
         .prop("gap", "s")
+        .child(thought_line(shows.thought))
+        .maybe(shows.thought.then(|| small(THOUGHT)))
         .child(call("Bash", "cargo test parser"))
         .maybe(shows.command.then(|| line("test result: FAILED. 3 passed; 1 failed", None)))
         .child(call("Read", "src/parser.rs"))
@@ -92,15 +107,12 @@ fn steps_body(shows: &Shows) -> Node {
 /// every mode): every kind of fold Settings ticks.
 pub fn turn(mode: Mode, opens: impl Fn(Kind) -> bool, report: bool) -> Node {
     let shows = shows(mode, opens);
-    let thought = shows.thought.map(|open| {
-        disclosure("Thought for 4s", muted("The test expects the trailing newline, and the parser trims it.")).prop("open", open).key(format!("thought-{open}"))
-    });
-    let steps = disclosure("Ran 1 command · Read 1 file · Edited 1 file · 4 more", steps_body(&shows)).prop("open", shows.steps).key(format!("steps-{}", shows.steps));
+    let open = shows.steps || shows.thought;
+    let steps = disclosure("Thought · Ran 1 command · Read 1 file · Edited 1 file · 4 more", steps_body(&shows)).prop("open", open).key(format!("steps-{open}"));
     stack()
         .prop("gap", "s")
         .key(format!("turn-{}", mode.name()))
         .child(row().prop("gap", "s").child(muted("You")).child(text("Fix the failing parser test")))
-        .maybe(thought)
         .child(steps)
         .child(text("The parser now keeps the trailing newline, and the test passes."))
         .child(kind(Kind::Summary, shows.summary))
@@ -136,7 +148,7 @@ pub fn kind(kind: Kind, open: bool) -> Node {
         Kind::Web => under(call("WebFetch", "docs.example.com/parser"), "Output", small("The parser guide: trailing newlines are kept unless trimmed.")),
         Kind::Subagent => under(call("Agent", "Audit the discount code"), "Output", small("Two checks skip the expiry date. Both are fixed.")),
         Kind::Other => under(call("Skill", "review"), "Output", small("Reviewed 3 files, no findings.")),
-        Kind::Thought => fold("Thought for 7s", small("The test expects the trailing newline, and the parser trims it."), open),
+        Kind::Thought => stack().prop("gap", "xs").child(thought_line(open)).maybe(open.then(|| small(THOUGHT))),
         Kind::Summary => stack()
             .prop("gap", "xs")
             .child(row().prop("gap", "s").child(text("✓").prop("tone", "success")).child(text("Agent \"Audit the discount code\" finished · 12s").prop("size", "small").prop("tone", "muted")))
@@ -243,10 +255,14 @@ mod tests {
     fn each_view_mode_opens_a_little_more_and_verbose_follows_what_is_ticked() {
         let all = |_| true;
         assert_eq!(shows(Mode::Normal, all), Shows::default());
-        assert_eq!(shows(Mode::Thinking, all).thought, Some(true));
+        assert!(shows(Mode::Thinking, all).thought);
         assert!(!shows(Mode::Thinking, all).steps);
         let verbose = shows(Mode::Verbose, all);
-        assert!(verbose.steps && verbose.command && verbose.read && verbose.edit && verbose.thought == Some(true));
+        assert!(verbose.steps && verbose.command && verbose.read && verbose.edit && verbose.thought);
+        // The thought is a row of the run in every mode: shut with it in Normal, open with it in Thinking.
+        let json = |mode| wings_plugin::ui::tree_json(turn(mode, all, false)).to_string();
+        assert!(json(Mode::Normal).contains("\"open\":false") && json(Mode::Normal).contains("Thought ·"));
+        assert!(json(Mode::Thinking).contains("\"open\":true") && json(Mode::Thinking).contains("The parser trims it"));
         // Clearing the run's own fold keeps its calls' outputs shut, as in the chat; a cleared kind stays shut.
         let no_steps = shows(Mode::Verbose, |kind| kind != Kind::Steps);
         assert!(!no_steps.steps && !no_steps.command && !no_steps.edit);

@@ -54,6 +54,33 @@ pub fn message_actions(at: usize, c: &Chat) -> Option<Node> {
     }
 }
 
+/// Fork from here and Rewind to here under Claude's answer at `at`: they go back to before your next message, as its own
+/// buttons do. Under the newest answer, Fork from here copies the session as it is, and nothing after it is to rewind.
+pub fn answer_actions(at: usize, c: &Chat) -> Option<Node> {
+    let next = c.session.rows_in(at + 1..).find_map(|(n, row)| matches!(row, Row::Message { .. }).then_some(n));
+    let ready = c.session.id.is_some() && c.state == State::Running;
+    let fork = |title: &str, on_click: Box<dyn Fn()>| {
+        ui::button("", "ghost", false, move || on_click())
+            .prop("size", "icon-sm")
+            .prop("label", "Fork from here")
+            .prop("title", title)
+            .prop("disabled", c.session.working)
+            .child(icon(24, 2.0, &FORK).prop("size", 14))
+    };
+    let forking = match next {
+        None => ready.then(|| fork("Fork from here: a copy of this session as it is", Box::new(ask_fork))),
+        Some(next) => c.session.prompts.iter().find(|prompt| prompt.at == next).filter(|_| ready).map(|prompt| {
+            let uuid = prompt.uuid.clone();
+            fork("Fork from here: a copy of this session up to this answer", Box::new(move || ask_fork_from(&uuid)))
+        }),
+    };
+    let rewind = next.and_then(|next| rewind_view::button(next, c)).map(|button| button.prop("label", "Rewind to here").prop("title", "Rewind to here: go back to before your next message"));
+    match (forking, rewind) {
+        (None, None) => None,
+        (forking, rewind) => Some(row().prop("gap", "xs").prop("align", "center").maybe(forking).maybe(rewind)),
+    }
+}
+
 /// Cancel and Fork, under what a dialog says.
 fn buttons(c: &Chat, cancel: fn(), fork: fn()) -> Node {
     row()

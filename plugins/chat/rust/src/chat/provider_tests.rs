@@ -102,9 +102,10 @@ fn a_turn_told_only_in_shared_frames_shows_in_the_chat_and_its_answers_go_back_a
         frame(14, "turn.done", json!({ "status": "completed", "duration_ms": 4_200 })),
     ]);
     let shown = page();
-    for said in ["Fix the failing test", "Looking at the test.", "Fixed: the test passes now.", "The checklist: 1 of 2 done", "This chat 25%", "Worked for 4s"] {
+    for said in ["Fix the failing test", "Fixed: the test passes now.", "The checklist: 1 of 2 done", "This chat 25%", "Worked for 4s"] {
         assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
     }
+    assert!(!shown.contains("Looking at the test."), "the finished turn folds to its answer: {shown}");
     assert!(!shown.contains("The agent wants to run a command"), "the card went once it was answered: {shown}");
     assert!(with(|c| !c.session.working && c.session.context == Some((50_000, 200_000))));
     assert_eq!(with(|c| c.session.id.clone()).as_deref(), Some("s1"));

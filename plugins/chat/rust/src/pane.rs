@@ -441,6 +441,7 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .maybe(lead)
         .children(heading)
         .maybe(tools)
+        .maybe((!coordinator_pane).then(|| add_menu(c, pane)))
         .maybe(widen_button)
         .children(crate::dock::head_buttons(c, pane))
         // A dock item's one close button closes it for good; the header's buttons hide the dock.
@@ -456,6 +457,25 @@ pub fn panel(c: &Chat) -> Option<Node> {
     let inside = stack().prop("gap", "m").prop("fill", fills).child(head).child(body);
     let card = if fills { card().prop("variant", "raised").prop("fill", true) } else { card().prop("variant", "raised").prop("scroll", true) }.child(inside);
     Some(Node::new("Bar").prop("edge", "none").prop("fill", true).key("pane").child(card))
+}
+
+/// The pane head's + menu: a new terminal at the chat's folder, which comes in as a tab of the pane, the changes in the diff
+/// viewer, and each other pane that has something to show.
+fn add_menu(c: &Chat, front: Pane) -> Node {
+    let terminal = view::menu_item("New terminal", crate::tab_face::new_terminal).prop("title", "A terminal at the chat's folder, as a tab of this pane");
+    let changes = chat::changes(c).map(|_| view::menu_item("Changes", chat::review_changes).prop("title", "The uncommitted changes, in the diff viewer"));
+    let panes = [(Pane::Live, "Live"), (Pane::Tasks, "Tasks"), (Pane::Session, "Session"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
+        .into_iter()
+        .filter(|(pane, _)| *pane != front && has(c, *pane))
+        .map(|(pane, label)| view::menu_item(label, move || show(pane)));
+    let trigger = Node::new("Button")
+        .prop("variant", "ghost")
+        .prop("size", "icon-sm")
+        .prop("label", "Add to the pane")
+        .prop("title", "Add to the pane: a terminal, the changes or another pane")
+        .child(icon(24, 2.0, &icons::PLUS).prop("size", 16));
+    let items: Vec<Node> = [terminal].into_iter().chain(changes).chain(panes).collect();
+    wings_plugin::ui::menu(trigger, items, true).key("pane-add")
 }
 
 /// What each pane holds: its title, its muted subtitle, its body and what more its head has.

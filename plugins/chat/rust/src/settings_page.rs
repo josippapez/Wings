@@ -146,7 +146,7 @@ fn kind_text(kind: Kind, label: &'static str) -> (&'static str, &'static str) {
         Kind::Web => (label, "The page a fetch got, or what a web search found, under its call. Verbose only."),
         Kind::Subagent => (label, "A subagent call's result, under its call. Verbose only."),
         Kind::Other => (label, "What any other tool printed, like an MCP tool or a skill, under its call. Verbose only."),
-        Kind::Thought => (label, "Claude's thinking, under \"Thought for 7s\". Verbose only: the Thinking view mode opens it whatever this says."),
+        Kind::Thought => (label, "Claude's thinking, as a \"Thought\" row among the tool calls. Verbose only: the Thinking view mode opens it whatever this says."),
         Kind::Summary => ("Summaries of finished agents and commands", "The short summary under an \"… finished\" line. Verbose only."),
         Kind::Note => ("Notes from Claude Code", "What Claude Code wrote in your name, like hook output or a saved memory, as a \"⚙\" line. Verbose only."),
     }
@@ -575,7 +575,7 @@ mod tests {
             (Kind::Web, "The parser guide"),
             (Kind::Subagent, "Two checks skip"),
             (Kind::Other, "Reviewed 3 files"),
-            (Kind::Thought, "expects the trailing newline"),
+            (Kind::Thought, "The parser trims it"),
             (Kind::Summary, "two cases skipped"),
             (Kind::Note, "formatted 2 files"),
         ];

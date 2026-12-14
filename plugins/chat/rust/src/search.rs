@@ -15,7 +15,6 @@ use wings_plugin::ui::{Node, badge, button, icon, icon_button, icons, muted, row
 
 use crate::{
     chat::{self, Chat},
-    folds::Kind,
     session::{Detail, Row},
 };
 
@@ -130,6 +129,13 @@ fn reveal(c: &mut Chat) {
     let Some(item) = c.search.current() else {
         return;
     };
+    // A hit in a finished turn's shut work opens the work.
+    if let Some(work) = crate::view::work_of(c, &c.session.walk(), item).filter(|work| !crate::view::work_open(c, work)) {
+        let key = crate::view::work_key(c, &work);
+        if !c.open_steps.remove(&key) {
+            c.open_steps.insert(key);
+        }
+    }
     if crate::view::joins(c, item) {
         let walk = c.session.walk();
         let mut first = item;
@@ -137,7 +143,7 @@ fn reveal(c: &mut Chat) {
             first = before;
         }
         // A click on a run flips what its mode shows, so a shut run is opened by flipping it.
-        if !crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first))) && !c.open_steps.remove(&c.step_key(first)) {
+        if !crate::view::run_open(c, first, crate::view::run_thinks(c, &walk, first)) && !c.open_steps.remove(&c.step_key(first)) {
             c.open_steps.insert(c.step_key(first));
         }
     }

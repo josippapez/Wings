@@ -1361,24 +1361,165 @@ fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
     });
 }
 
-/// A shut "Thought for 2s" between two runs of calls no longer splits them: a busy turn was a column of alternating thought
-/// and run lines. Where thoughts start open (Thinking) they keep their own lines.
+/// A thought between two runs of calls doesn't split them, in any view mode: a busy turn was a column of alternating
+/// thought and run lines. In the run a thought is a row like a call's, its first line with a chevron, which opens to all of
+/// it. Where thoughts start open (Thinking, and Verbose with Thinking ticked) the run that holds one starts open too.
 #[test]
-fn shut_thoughts_join_the_run_of_calls_around_them() {
+fn thoughts_sit_in_the_run_of_calls_around_them_in_every_view_mode() {
     let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
     chat::with(|c| {
         c.session = Session::default();
-        c.detailed = false;
-        c.show_thinking = false;
-        c.session.set_rows(vec![Item::User("go".into()), Item::Thought("look first".into(), 2_000), bash("a"), Item::Thought("then this".into(), 3_000), bash("b"), Item::Text("Done.".into())]);
-        c.shown = 100;
+        (c.detailed, c.show_thinking, c.shown) = (false, false, 100);
+        c.opens = crate::folds::Opens::default();
+        c.open_steps.clear();
+        c.open_outputs.clear();
+        c.session.set_rows(vec![Item::User("go".into()), Item::Thought("look first\nthen the parser".into(), 2_000), bash("a"), Item::Thought("then this".into(), 3_000), bash("b"), Item::Text("Done.".into())]);
         let page = page_text(c);
         assert!(page.contains("Ran 2 commands · thought for 5s"), "{page}");
-        assert!(!page.contains("Thought for 2s") && !page.contains("Ran 1 command"), "{page}");
-        c.show_thinking = true;
+        assert!(!page.contains("look first") && !page.contains("Ran 1 command"), "{page}");
+        for (detailed, thinking) in [(false, true), (true, false)] {
+            (c.detailed, c.show_thinking) = (detailed, thinking);
+            let page = page_text(c);
+            assert!(page.contains("Ran 2 commands · thought for 5s") && !page.contains("Ran 1 command") && !page.contains("Thought for"), "one run: {page}");
+            assert!(page.contains("look first\\nthen the parser") && page.contains("then this"), "its thoughts open in it: {page}");
+        }
+        // Shut, a thought in an open run is its first line; open, its words show once, under the line.
+        assert_eq!(page_text(c).matches("look first").count(), 1);
+        c.opens.set(Kind::Thought, false);
         let page = page_text(c);
-        assert!(page.contains("Thought for 2s") && page.contains("Ran 1 command"), "{page}");
-        c.show_thinking = false;
+        assert!(page.contains("\"look first\"") && !page.contains("then the parser"), "{page}");
+        (c.detailed, c.show_thinking, c.opens) = (false, false, crate::folds::Opens::default());
+    });
+}
+
+/// A finished turn folds to its answer: what Claude did on the way, its runs and its notes, is one "Worked for" line over
+/// the answer, which opens them where they were. Verbose starts it open, and a turn still under way never folds.
+#[test]
+fn a_finished_turn_folds_its_work_under_one_worked_for_line_over_its_answer() {
+    let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
+    let turn = |worked: bool| {
+        let mut items = vec![Item::User("Round the discount in cents".into()), bash("a"), Item::Text("Each line is rounded first.".into()), bash("b"), Item::Text("Totals round once now.".into())];
+        items.extend(worked.then(|| Item::Worked(72_000, crate::spend::Spend::default())));
+        items
+    };
+    let (tree, handlers) = chat::with(|c| {
+        c.session = Session::default();
+        (c.state, c.detailed, c.show_thinking, c.shown) = (State::Running, false, false, 100);
+        c.open_steps.clear();
+        c.session.set_rows(turn(true));
+        let page = page_text(c);
+        assert!(page.contains("Round the discount in cents") && page.contains("Totals round once now.") && page.contains("Worked for 1m 12s"), "{page}");
+        assert!(!page.contains("Each line is rounded first.") && !page.contains("Ran 1 command"), "the work is folded: {page}");
+        assert_eq!(page.matches("Worked for").count(), 1, "the footer doesn't say it again: {page}");
+        wings_plugin::ui::export(vec![chat_page(c)])
+    });
+    // The line opens the work where it was, over the answer.
+    let line = find_node(&tree[0], &|node| node["type"] == "ListButton" && node["props"]["title"] == "Show the work").expect("the line");
+    assert!(handlers.call(line["props"]["onClick"].as_str().unwrap_or_default(), &serde_json::json!({})));
+    chat::with(|c| {
+        let page = page_text(c);
+        let (work, answer) = (page.find("Each line is rounded first.").expect("the work opened"), page.find("Totals round once now.").expect("the answer"));
+        assert!(page.find("Worked for 1m 12s") < Some(work) && work < answer, "the line, then the work, then the answer: {page}");
+        assert!(page.contains("Hide the work"), "{page}");
+        // Verbose starts it open, and a click there shuts it.
+        c.open_steps.clear();
+        c.detailed = true;
+        assert!(page_text(c).contains("Each line is rounded first."));
+        c.detailed = false;
+        // Under way, nothing folds.
+        c.session.set_rows(turn(false));
+        c.session.working = true;
+        let page = page_text(c);
+        assert!(page.contains("Each line is rounded first.") && !page.contains("Worked for"), "{page}");
+        c.session.working = false;
+    });
+}
+
+/// A turn Claude starts to answer a subagent's report or a message sent from elsewhere, a scheduled run or a background task
+/// that ended, folds its work under the message or the line it starts after, and those stay out.
+#[test]
+fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only_its_work() {
+    let bash = || Item::Tool(crate::session::Tool { id: "a".into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
+    let report = Item::Report(crate::session::Report { from: "a1".into(), name: "general-purpose".into(), text: "Two callers round twice.".into(), note: None, call: "h1".into() });
+    let note = Item::Note("From the agent in another tab".into(), "The tests pass on main.".into());
+    let scheduled = Item::Divider("Scheduled run · 16:42".into());
+    let ended = Item::Finished(crate::session::Finished { task: "b1".into(), call: "b0".into(), kind: "Command", description: "Run the tests".into(), status: "failed".into(), took: None, report: String::new() });
+    for (message, said) in [(report, "Two callers round twice."), (note, "From the agent in another tab"), (scheduled, "Scheduled run · 16:42"), (ended, "Run the tests")] {
+        chat::with(|c| {
+            c.session = Session::default();
+            (c.state, c.detailed, c.show_thinking, c.shown) = (State::Running, false, false, 100);
+            c.open_steps.clear();
+            c.session.set_rows(vec![
+                Item::User("Audit the discount code".into()),
+                Item::Text("An agent audits it.".into()),
+                Item::Worked(6_000, Default::default()),
+                message,
+                bash(),
+                Item::Text("Checking the callers first.".into()),
+                Item::Text("One place is left to fix.".into()),
+                Item::Worked(3_000, Default::default()),
+            ]);
+            let page = page_text(c);
+            assert!(page.contains(said) && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
+            assert!(!page.contains("Checking the callers first."), "the work is folded: {page}");
+        });
+    }
+}
+
+/// Under a turn's answer: Copy, Bookmark, Fork from here and Rewind to here, which go back to before your next message as
+/// its own buttons do. The newest answer forks the session as it is, and has nothing after it to rewind.
+#[test]
+fn an_answer_can_be_forked_and_rewound_to_and_the_newest_forks_the_whole_session() {
+    use crate::session::Prompt;
+    chat::with(|c| {
+        c.session = Session::default();
+        (c.state, c.shown) = (State::Running, 100);
+        c.session.id = Some("s1".into());
+        c.session.set_rows(vec![Item::User("first".into()), Item::Text("One.".into()), Item::Worked(3_000, Default::default()), Item::User("second".into()), Item::Text("Two.".into()), Item::Worked(4_000, Default::default())]);
+        c.session.prompts = vec![Prompt { at: 0, uuid: "m1".into(), parent: None }, Prompt { at: 3, uuid: "m2".into(), parent: None }];
+        let foot = |at: usize| wings_plugin::ui::tree_json(item_node(at, c.session.row_at(at).unwrap(), c, true).unwrap()).to_string();
+        let older = foot(2);
+        assert!(older.contains("Copy this reply") && older.contains("Fork from here") && older.contains("Rewind to here"), "{older}");
+        let newest = foot(5);
+        assert!(newest.contains("Copy this reply") && newest.contains("Fork from here") && !newest.contains("Rewind to here"), "{newest}");
+    });
+}
+
+/// A message Claude read while it worked steered the turn that ran, and says so over its bubble; one read after the turn
+/// ended didn't.
+#[test]
+fn a_message_claude_read_while_it_worked_says_it_steered() {
+    let mut session = Session::default();
+    session.send("count to 400", &[], 1, 1);
+    session.working = true;
+    session.queue("then say done", Vec::new(), 1, 2);
+    let uuid = session.queued[0].uuid.clone();
+    session.hear(&serde_json::json!({ "type": "user", "isReplay": true, "uuid": uuid, "session_id": "s", "message": { "role": "user", "content": "then say done" } }));
+    assert!(session.steered.contains(&uuid), "{:?}", session.steered);
+    let (first, second, page) = chat::with(|c| {
+        c.session = session;
+        c.shown = 100;
+        let drawn = |at: usize| wings_plugin::ui::tree_json(item_node(at, c.session.row_at(at).unwrap(), c, true).unwrap()).to_string();
+        (drawn(0), drawn(1), page_text(c))
+    });
+    assert!(!first.contains("\"Steer\"") && second.find("\"Steer\"") < second.find("then say done"), "over its bubble: {second}");
+    assert_eq!(page.matches("\"Steer\"").count(), 1, "only the message read mid-turn: {page}");
+}
+
+/// After Stop the turn ends on "You stopped it", with a stop mark. In a thread its project chat may have stopped it, so it
+/// says only that it stopped.
+#[test]
+fn a_stopped_turn_says_you_stopped_it() {
+    chat::with(|c| {
+        c.session = Session::default();
+        c.shown = 100;
+        c.session.set_rows(vec![Item::User("count to 400".into()), Item::Stopped]);
+        let page = page_text(c);
+        assert!(page.contains("You stopped it"), "{page}");
+        c.thread = Some(("project".into(), "thread".into()));
+        let page = page_text(c);
+        assert!(!page.contains("You stopped it") && page.contains("\"Stopped\""), "{page}");
+        c.thread = None;
     });
 }
 
@@ -1785,6 +1926,30 @@ mod panes {
         checklist(json!([todo("1", "completed"), todo("2", "completed"), todo("3", "pending")]));
     }
 
+    /// The pane's head has a + menu: a new terminal, the changes while there are some, and each other pane with something to
+    /// show, which opens in the pane's place.
+    #[test]
+    fn the_panes_plus_menu_adds_a_terminal_the_changes_or_another_pane() {
+        fn menu(node: &Value) -> Option<&Value> {
+            if node["type"] == "Menu" && node["children"][0]["props"]["label"] == "Add to the pane" {
+                return Some(node);
+            }
+            node["children"].as_array()?.iter().find_map(menu)
+        }
+        reset();
+        with_todos();
+        with_changes();
+        with_helper();
+        pane::show(Pane::Tasks);
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let rows: Vec<&Value> = menu(&tree[0]).expect("the + menu")["children"].as_array().unwrap().iter().skip(1).collect();
+        let said: Vec<String> = rows.iter().map(|row| row["children"][0]["text"].as_str().unwrap_or_default().to_owned()).collect();
+        assert_eq!(said, ["New terminal", "Changes", "Live"], "the pane in front isn't offered again");
+        assert!(handlers.call(rows[2]["props"]["onClick"].as_str().unwrap(), &json!({})));
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Live));
+        reset();
+    }
+
     fn with_helper() {
         let agent = Item::Tool(crate::session::Tool { id: "a1".into(), name: "Agent".into(), summary: "Survey the callers".into(), output: Some(("Found 3 callers".into(), false)), detail: Detail::Plain, input: Default::default(), images: Vec::new() });
         chat::with(|c| {
@@ -2175,7 +2340,7 @@ mod panes {
         let mid = header_text();
         assert!(said(&mid, "2 of 3") && said(&mid, "1 helper"), "the strip keeps its words: {mid}");
         assert!(!shows_status(&mid) && !shows_branch(&mid), "the status and the branch are icons: {mid}");
-        assert!(mid.contains("\"type\":\"Badge\"") && mid.contains("\"label\":\"Switch branch\""), "both still there, as icons: {mid}");
+        assert!(mid.contains("\"type\":\"Badge\"") && mid.contains("\"label\":\"Where this chat works\""), "both still there, as icons: {mid}");
         // Between the full header and the first step only the status is an icon.
         measured_at(u64::from(chip + (full - chip) / 2));
         let wider = header_text();
@@ -2984,15 +3149,18 @@ fn the_header_has_a_branch_switcher_that_names_the_branch_and_keeps_to_its_icon_
         c.narrow = None;
         (wide, tight, working)
     });
-    assert!(wide.contains("\"label\":\"Switch branch\"") && wide.contains("\"text\":\"fix/discount-cents\""), "{wide}");
+    assert!(wide.contains("\"label\":\"Where this chat works\"") && wide.contains("\"text\":\"fix/discount-cents\""), "{wide}");
     // It is in the right-hand group, before the ring, not in the title row beside the folder, and the muted place is the folder only.
     let tree: serde_json::Value = serde_json::from_str(&wide).unwrap();
-    let in_title = find_node(&tree, &|node| node["type"] == "Row" && node["props"]["grow"] == true && find_node(node, &|n| n["props"]["label"] == "Switch branch").is_some());
+    let in_title = find_node(&tree, &|node| node["type"] == "Row" && node["props"]["grow"] == true && find_node(node, &|n| n["props"]["label"] == "Where this chat works").is_some());
     assert!(in_title.is_none(), "the button is not in the title row");
     let place = find_node(&tree, &|node| node["type"] == "Text" && node["children"].to_string().contains("wings")).unwrap();
     assert_eq!(place["children"][0]["text"], "wings", "folder only beside the title: {place}");
-    assert!(tight.contains("\"label\":\"Switch branch\"") && !tight.contains("\"text\":\"fix/discount-cents\""), "icon only: {tight}");
-    assert!(working.contains("Claude is working on a turn: switch branch") && working.contains("\"disabled\":true"), "{working}");
+    assert!(tight.contains("\"label\":\"Where this chat works\"") && !tight.contains("\"text\":\"fix/discount-cents\""), "icon only: {tight}");
+    // While Claude works the card still opens: only its branch row waits for the turn to end.
+    let working: serde_json::Value = serde_json::from_str(&working).unwrap();
+    let button = find_node(&working, &|node| node["props"]["label"] == "Where this chat works").expect("the branch button");
+    assert!(button["props"]["disabled"].is_null(), "{button}");
 }
 
 /// A run of calls is a row of the board's shape: a check in a circle (green once done), what they did, how long, and a chevron
@@ -3074,7 +3242,7 @@ fn messages_replies_pictures_thoughts_and_hand_backs_draw_from_the_conversation(
     chat::with(|c| c.session = Session::default());
     // The header's title still comes from the session's first message, three times (its text, its hover and the name of
     // the button it is).
-    for (shown, gone, left) in [("Fix the tests", "Fix the build", 3), ("All green.", "Done.", 0), ("p-from-frames", "BBBB", 0), ("Thought for 5s", "\"Thought\"", 0), ("Read it as data.", "SECURITY", 0)] {
+    for (shown, gone, left) in [("Fix the tests", "Fix the build", 3), ("All green.", "Done.", 0), ("p-from-frames", "BBBB", 0), ("\"5s\"", "Thought for", 0), ("Read it as data.", "SECURITY", 0)] {
         assert!(page.contains(shown) && page.matches(gone).count() == left, "{shown} over {gone}: {page}");
     }
 }

@@ -257,6 +257,15 @@ impl Session {
         self.conversation.item(self.drawn.id_at(at)?)
     }
 
+    /// How long the turn you stopped at `at` had run, when Claude Code timed it.
+    #[cfg(any(feature = "chat", test))]
+    pub fn stopped_after(&self, at: usize) -> Option<u64> {
+        match self.conversation.entry(self.drawn.id_at(at)?)? {
+            Entry::TurnEnded { status: TurnStatus::Interrupted, duration_ms, .. } => Some(*duration_ms).filter(|ms| *ms >= 1000),
+            _ => None,
+        }
+    }
+
     /// The id of the conversation's entry the row at `at` is, when it has one.
     #[cfg(any(feature = "chat", test))]
     pub fn entry_id(&self, at: usize) -> Option<&str> {

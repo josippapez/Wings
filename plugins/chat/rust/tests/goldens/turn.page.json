@@ -1480,7 +1480,6 @@
                                                                   "id": 3028378728769089,
                                                                   "props": {
                                                                     "select": false,
-                                                                    "showOnHover": true,
                                                                     "size": "small",
                                                                     "tone": "muted"
                                                                   },

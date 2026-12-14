@@ -1,6 +1,6 @@
 //! The rail at the left of the conversation: one tick for each message you sent (queued ones aren't in the conversation
-//! yet, so they have none), the tick of the prompt you are reading long, a card on hover with the prompt's first line and
-//! the start of Claude's reply, and a click that scrolls the conversation so that prompt is at its top.
+//! yet, so they have none), the tick of the prompt you are reading long, a card on hover with the prompt's first line,
+//! the start of Claude's reply and when it answered, and a click that scrolls the conversation so that prompt is at its top.
 //!
 //! The page sends one `PromptRail` node (Wings 0.2.44) with each prompt's words. Wings draws the ticks, the fisheye and
 //! the hover card itself, so hovering never reaches the page, and a long session costs one node, not one for each prompt.
@@ -213,7 +213,7 @@ pub fn marks(c: &Chat, rail: &Rail) -> Vec<Node> {
     let items: Vec<usize> = rail.prompts[skip..].iter().map(|prompt| prompt.item).collect();
     let node = Node::new("PromptRail")
         .prop("beside", crate::view::column_of(c))
-        .prop("marks", Value::Array(mark_values(&c.session.items, &items)))
+        .prop("marks", Value::Array(mark_values(&c.session.items, &items, |at| c.session.done_at(at))))
         .prop("current", rail.current.saturating_sub(skip))
         .on("onSelect", move |payload| {
             if let Some(item) = payload["index"].as_u64().and_then(|at| items.get(at as usize)) {
@@ -223,9 +223,23 @@ pub fn marks(c: &Chat, rail: &Rail) -> Vec<Node> {
     vec![node]
 }
 
-/// What the node is sent for each prompt in `prompts` (their items' indexes): its first line and the start of the reply.
-fn mark_values(items: &[Item], prompts: &[usize]) -> Vec<Value> {
-    prompts.iter().map(|item| json!({ "title": first_line(&items[*item]), "preview": reply(items, *item) })).collect()
+/// What the node is sent for each prompt in `prompts` (their items' indexes): its first line, the start of the reply, and
+/// when Claude last answered it, as the time under that answer says (`done` gives an item's time).
+fn mark_values(items: &[Item], prompts: &[usize], done: impl Fn(usize) -> Option<u64>) -> Vec<Value> {
+    let now = wings_plugin::host::now() as i64;
+    prompts
+        .iter()
+        .map(|item| {
+            let time = last_reply(items, *item).and_then(&done).map(|at| crate::status_view::done_words(at as i64, now)).unwrap_or_default();
+            json!({ "title": first_line(&items[*item]), "preview": reply(items, *item), "time": time })
+        })
+        .collect()
+}
+
+/// The last thing Claude wrote in answer to the message at `prompt`, as its item's index.
+fn last_reply(items: &[Item], prompt: usize) -> Option<usize> {
+    let end = items[prompt + 1..].iter().position(|item| matches!(item, Item::User(_) | Item::UserImages(..))).map_or(items.len(), |at| prompt + 1 + at);
+    (prompt + 1..end).rev().find(|at| matches!(&items[*at], Item::Text(text) if !text.trim().is_empty()))
 }
 
 #[cfg(test)]
@@ -325,9 +339,12 @@ mod tests {
         assert_eq!(reply(&items, 0), "I found the bug in `build.rs`.");
         assert_eq!(reply(&items, 4), "", "a prompt Claude hasn't answered has no reply, not the next prompt's");
         assert!(reply(&items, 6).chars().count() <= REPLY + 1);
-        let values = mark_values(&items, &[0, 4]);
-        assert_eq!(values[0], json!({ "title": "Fix it", "preview": "I found the bug in `build.rs`." }));
-        assert_eq!(values[1], json!({ "title": "And now?", "preview": "" }));
+        // The card says when the prompt's last reply was done, and nothing for one with no reply or no time.
+        let done = |at: usize| (at == 3).then_some(1_000_000);
+        let values = mark_values(&items, &[0, 4, 6], done);
+        assert_eq!(values[0], json!({ "title": "Fix it", "preview": "I found the bug in `build.rs`.", "time": "00:16" }));
+        assert_eq!(values[1], json!({ "title": "And now?", "preview": "", "time": "" }));
+        assert_eq!(values[2]["time"], "");
     }
 
     #[test]

@@ -381,6 +381,8 @@ pub struct Session {
     lifecycle: Vec<String>,
     /// Messages sent while Claude works, in the order Claude Code reads them, until it echoes each as read.
     pub queued: Vec<Queued>,
+    /// Your messages Claude read while it worked, by uuid: each steered the turn that ran, and says so.
+    pub steered: HashSet<String>,
     /// What to tell you, as (title, body), for the chat to show when you aren't looking. At most one of each kind a turn.
     pub alerts: Vec<(String, String)>,
     /// Claude Code prints `session_state_changed`, so `working` follows it. It prints them only when asked to by an
@@ -563,6 +565,7 @@ impl Session {
         self.title = None;
         self.titled = false;
         self.stopping = false;
+        self.steered.clear();
         self.cmds = Commands::default();
         self.id = Some(id.to_owned());
         self.cleared = true;
@@ -570,6 +573,9 @@ impl Session {
 
     /// A queued message, read: into the conversation, under its uuid.
     fn read_queued(&mut self, queued: Queued) {
+        if self.working {
+            self.steered.insert(queued.uuid.clone());
+        }
         self.prompts.push(Prompt { at: self.items.len(), uuid: queued.uuid.clone(), parent: None });
         let ids = self.keep_pictures(&queued.images);
         self.push_sent(&queued.uuid, sent_item(queued.text, ids), false);

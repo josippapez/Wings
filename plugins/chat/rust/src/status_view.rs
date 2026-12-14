@@ -8,7 +8,7 @@ use wings_plugin::{
     host,
     local_time::local,
     markdown::{code_block, markdown},
-    ui::{Node, button, dialog as panel, heading, icon, icons, loading, muted, notice, row, stack, text, text_input},
+    ui::{Node, button, dialog as panel, heading, icon, icons, joined, loading, muted, notice, row, stack, text, text_input},
 };
 
 use crate::{
@@ -264,12 +264,15 @@ pub fn reply(at: usize, said: &str, c: &Chat) -> Node {
     if blocks.is_empty() {
         nodes.push(crate::edits_view::prose(said, c));
     }
-    let done = c.session.done_at(at).map(|done| muted(done_words(done as i64, host::now() as i64)).prop("size", "small").prop("select", false).prop("showOnHover", true));
-    // Copy and bookmark sit under the turn's answer only: under every progress note they made the notes look as finished
-    // as the answer.
-    let buttons = (answers_turn(at, c) && !worked_after(at, c)).then(|| {
-        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{}", c.row_key(at)), "Copy this reply", c, move || copy_reply(at))).maybe(crate::bookmarks::toggle_button(at, c))
-    });
+    // Copy, bookmark, fork and rewind sit under the turn's answer only, with when it was done: under every progress note
+    // they made the notes look as finished as the answer. A progress note says its time on a hover.
+    let (answers, worked) = (answers_turn(at, c), worked_after(at, c));
+    let buttons = (answers && !worked).then(|| answer_buttons(at, c));
+    let done = match (answers, worked) {
+        (true, true) => None,
+        (true, false) => done_time(at, c),
+        (false, _) => done_time(at, c).map(|time| time.prop("showOnHover", true)),
+    };
     let foot = row().prop("gap", "s").prop("align", "center").maybe(buttons).maybe(done);
     stack().prop("gap", "xs").prop("hoverGroup", true).child(stack().prop("gap", "m").children(nodes)).child(foot)
 }
@@ -289,12 +292,31 @@ fn worked_after(at: usize, c: &Chat) -> bool {
 
 /// The footer row that ends a turn, under its changes card when it has one: Copy and Bookmark for the turn's answer, then
 /// `worked` ("Worked for 1m 12s"). `at` is where the "Worked for" item is.
-pub fn turn_footer(at: usize, worked: Node, c: &Chat) -> Node {
-    let reply = c.session.rows_in(..at).rev().take_while(|(_, row)| !matches!(row, Row::Message { .. })).find_map(|(n, row)| matches!(row, Row::Reply(_)).then_some(n));
-    let buttons = reply.map(|reply| {
-        row().prop("gap", "xs").prop("align", "center").child(copy_button(&format!("reply-{}", c.row_key(reply)), "Copy this reply", c, move || copy_reply(reply))).maybe(crate::bookmarks::toggle_button(reply, c))
-    });
-    row().prop("gap", "s").prop("align", "center").maybe(buttons).child(worked)
+pub fn turn_footer(at: usize, worked: Option<Node>, c: &Chat) -> Node {
+    let reply = answer_before(at, c);
+    let buttons = reply.map(|reply| answer_buttons(reply, c));
+    let facts: Vec<Node> = worked.into_iter().chain(reply.and_then(|reply| done_time(reply, c))).collect();
+    row().prop("gap", "s").prop("align", "center").maybe(buttons).maybe((!facts.is_empty()).then(|| joined(facts)))
+}
+
+/// The buttons under the answer at `at`: Copy, Bookmark, then Fork from here and Rewind to here.
+fn answer_buttons(at: usize, c: &Chat) -> Node {
+    row()
+        .prop("gap", "xs")
+        .prop("align", "center")
+        .child(copy_button(&format!("reply-{}", c.row_key(at)), "Copy this reply", c, move || copy_reply(at)))
+        .maybe(crate::bookmarks::toggle_button(at, c))
+        .maybe(crate::fork_view::answer_actions(at, c))
+}
+
+/// When the reply at `at` was done, as a small muted time, when that is known.
+fn done_time(at: usize, c: &Chat) -> Option<Node> {
+    c.session.done_at(at).map(|done| muted(done_words(done as i64, host::now() as i64)).prop("size", "small").prop("select", false))
+}
+
+/// The answer of the turn whose "Worked for" row is at `at`: its last reply after your message.
+pub fn answer_before(at: usize, c: &Chat) -> Option<usize> {
+    c.session.rows_in(..at).rev().take_while(|(_, row)| !matches!(row, Row::Message { .. })).find_map(|(n, row)| matches!(row, Row::Reply(_)).then_some(n))
 }
 
 /// Whether Claude's reply at `at` is its turn's answer: no other reply of Claude's follows it before your next message, and
@@ -311,7 +333,7 @@ fn answers_turn(at: usize, c: &Chat) -> bool {
 }
 
 /// When a reply was done (`at`, ms since the epoch), as pointing at it says: the time today, with the date on another day.
-fn done_words(at: i64, now: i64) -> String {
+pub(crate) fn done_words(at: i64, now: i64) -> String {
     let (at, now) = (local(at), local(now));
     let clock = format!("{:02}:{:02}", at.hour, at.minute);
     let date = format!("{} {}", at.day, MONTHS[(at.month - 1) as usize]);
@@ -381,9 +403,10 @@ fn copy_code(at: usize, n: usize) {
 mod tests {
     use super::*;
 
-    /// Pointing at a reply says when it was done. One with no time known (a session from before) says none.
+    /// The answer says when it was done beside its buttons; a progress note says it only while it is pointed at. One with
+    /// no time known (a session from before) says none.
     #[test]
-    fn a_reply_says_when_it_was_done_only_while_it_is_pointed_at() {
+    fn a_reply_says_when_it_was_done_and_a_note_only_while_it_is_pointed_at() {
         use serde_json::json;
         wings_plugin::local_time::testing::zone(|_| 60);
         let found = || {
@@ -395,13 +418,17 @@ mod tests {
                 tree["children"].as_array().into_iter().flatten().for_each(|child| texts(child, grouped, found));
             }
             let mut found = Vec::new();
-            texts(&serde_json::to_value(chat::with(|c| wings_plugin::ui::tree_json(reply(0, "Done.", c)))).unwrap(), false, &mut found);
+            texts(&serde_json::to_value(chat::with(|c| wings_plugin::ui::tree_json(reply(0, "Checking.", c)))).unwrap(), false, &mut found);
             found
         };
         chat::with(|c| c.session = Default::default());
         assert!(found().is_empty());
-        chat::with(|c| c.session.hear(&json!({ "type": "assistant", "timestamp": "1970-01-01T18:42:10.000Z", "message": { "content": [{ "type": "text", "text": "Done." }] } })));
-        assert_eq!(found(), [(true, "19:42".to_owned())]);
+        chat::with(|c| c.session.hear(&json!({ "type": "assistant", "timestamp": "1970-01-01T18:41:10.000Z", "message": { "id": "m1", "content": [{ "type": "text", "text": "Checking." }] } })));
+        // The newest reply is the answer: its time shows.
+        let answer = chat::with(|c| wings_plugin::ui::tree_json(reply(0, "Checking.", c)).to_string());
+        assert!(answer.contains("\"19:41\"") && !answer.contains("showOnHover"), "{answer}");
+        chat::with(|c| c.session.hear(&json!({ "type": "assistant", "timestamp": "1970-01-01T18:42:10.000Z", "message": { "id": "m2", "content": [{ "type": "text", "text": "Done." }] } })));
+        assert_eq!(found(), [(true, "19:41".to_owned())]);
         chat::with(|c| c.session = Default::default());
     }
 

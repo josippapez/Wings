@@ -2788,6 +2788,15 @@ pub fn set_panel_open(key: &str, open: bool) {
     drop(prefs::panel_closed().set(closed));
 }
 
+/// Opens or shuts a finished turn's work, by its key (`view::work_key`).
+pub fn toggle_work(key: &str) {
+    with(|c| {
+        if !c.open_steps.remove(key) {
+            c.open_steps.insert(key.to_owned());
+        }
+    });
+}
+
 pub fn toggle_steps(first: usize) {
     with(|c| {
         let key = c.step_key(first);

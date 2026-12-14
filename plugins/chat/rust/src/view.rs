@@ -759,6 +759,119 @@ pub(crate) fn joined(c: &Chat, walk: &Walk, start: usize, end: usize, rewind: bo
     }
 }
 
+/// A finished turn's work: its rows from after your message (`start`) to before its answer (`answer`), the last reply of the
+/// turn, and the "Worked for" row that ends it (`worked`). Shut, they are one line over the answer that says how long Claude
+/// worked, and the conversation reads as your messages and Claude's answers.
+pub(crate) struct Work {
+    pub start: usize,
+    pub answer: usize,
+    pub worked: usize,
+}
+
+/// A message Claude answers: yours, a subagent's report, one sent from elsewhere or added in your name, or an action you
+/// allowed. It starts a turn and stays out of the turn's work.
+fn said_to_claude(row: &Row) -> bool {
+    matches!(row, Row::Message { .. } | Row::Report { .. } | Row::Note(..) | Row::Allowed(..))
+}
+
+/// A row a turn starts after: a message Claude answers, how the turn before it ended, or a line across the conversation (a
+/// scheduled run, a compaction).
+fn turn_edge(row: &Row) -> bool {
+    said_to_claude(row) || matches!(row, Row::Worked(..) | Row::Stopped | Row::Divider(_))
+}
+
+/// Whether a turn's work starts after the row at `at`: a turn's edge, or a background task that ended between turns, which
+/// is what Claude starts a turn of its own for, with no message. One that ends while Claude works is part of the work.
+fn starts_after(c: &Chat, walk: &Walk, at: usize) -> bool {
+    match c.session.row_at(at) {
+        Some(Row::Job(_)) => walk.before(at).is_some_and(|before| starts_after(c, walk, before)),
+        Some(row) => turn_edge(&row),
+        None => false,
+    }
+}
+
+/// The work of the finished turn whose answer is the reply at `answer`. None when it isn't the last reply of a turn that ended
+/// with a "Worked for" row, or nothing came before it in its turn.
+pub(crate) fn work_before(c: &Chat, walk: &Walk, answer: usize) -> Option<Work> {
+    if !matches!(c.session.row_at(answer), Some(Row::Reply(_))) {
+        return None;
+    }
+    let worked = c.session.rows_in(answer + 1..).find_map(|(at, row)| match row {
+        Row::Worked(..) => Some(Some(at)),
+        Row::Reply(_) => Some(None),
+        row if turn_edge(&row) => Some(None),
+        _ => None,
+    })??;
+    let edge = c.session.rows_in(..answer).rev().find_map(|(at, _)| starts_after(c, walk, at).then_some(at))?;
+    let start = walk.after(edge);
+    (start < answer).then_some(Work { start, answer, worked })
+}
+
+/// The work of the finished turn whose rows start at `start`, as `work_before` finds it from its answer.
+pub(crate) fn work_from(c: &Chat, walk: &Walk, start: usize) -> Option<Work> {
+    if !walk.before(start).is_some_and(|edge| starts_after(c, walk, edge)) || starts_after(c, walk, start) {
+        return None;
+    }
+    let mut answer = None;
+    for (at, row) in c.session.rows_in(start..) {
+        match row {
+            Row::Reply(_) => answer = Some(at),
+            Row::Worked(..) => return answer.filter(|answer| *answer > start).map(|answer| Work { start, answer, worked: at }),
+            row if turn_edge(&row) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The work of the finished turn that holds the row at `at` before its answer, if one does.
+pub(crate) fn work_of(c: &Chat, walk: &Walk, at: usize) -> Option<Work> {
+    let edge = c.session.rows_in(..at).rev().find_map(|(at, _)| starts_after(c, walk, at).then_some(at))?;
+    work_from(c, walk, walk.after(edge)).filter(|work| at < work.answer)
+}
+
+/// What a turn's work is kept open by, among the open runs: its "Worked for" row's entry.
+pub(crate) fn work_key(c: &Chat, work: &Work) -> String {
+    format!("work-{}", c.row_key(work.worked))
+}
+
+/// Whether a finished turn's work shows. It starts as runs do: shut, and open in Verbose when runs start open. The Thinking
+/// mode, which shows what Claude thought, starts it open too.
+pub(crate) fn work_open(c: &Chat, work: &Work) -> bool {
+    let shown = (c.detailed && c.opens.get(Kind::Steps)) || (!c.detailed && c.show_thinking);
+    prefs::is_open(shown, c.open_steps.contains(&work_key(c, work)))
+}
+
+/// The line a finished turn's work folds under, over its answer: "Worked for 1m 12s", with what the turn spent as the
+/// footer said it before. A click opens the work where it was, and shuts it again.
+fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
+    let (said, hover) = match c.session.row_at(work.worked) {
+        Some(Row::Worked(ms, spend)) => crate::spend::worked(&took(ms), &spend, c.session.meter.per_token),
+        _ => ("Worked".to_owned(), None),
+    };
+    let words = text(said).prop("tone", "muted").prop("truncate", true);
+    let words = match hover {
+        Some(hover) => words.prop("title", hover),
+        None => words,
+    };
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .prop("grow", true)
+        .child(words)
+        .child(icon(24, 2.0, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 14).prop("tone", "muted"));
+    let key = work_key(c, work);
+    list_button([head], { let key = key.clone(); move || chat::toggle_work(&key) }).prop("title", if open { "Hide the work" } else { "Show the work" }).key(key)
+}
+
+/// The block of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`. None when no turn's
+/// work ends there, or it shows open.
+fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<Block> {
+    let work = work_before(c, walk, at).filter(|work| !work_open(c, work))?;
+    let start = work.start.max(from);
+    Some(Block { start, end: at, node: placed(c, start, at, work_line(&work, false, c)), edited: None })
+}
+
 /// The blocks the page shows of what ends before `end`, newest first: from there back to `from` until the page's budget is
 /// spent, so a long session's other items stay out of it. Says whether the budget cut them short of `from`.
 pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Block>, bool) {
@@ -766,9 +879,14 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
     let budget = budget(c);
     while at > from {
         let mut made = cards_ending(c, at, from);
-        let (start, block) = block_before(c, walk, at, from);
+        let (start, block) = match shut_work(c, walk, at, from) {
+            Some(block) => (block.start, Some(block)),
+            None => block_before(c, walk, at, from),
+        };
         at = start;
         made.extend(block);
+        // Over an open turn's work, once its first block is in: the line that shuts it.
+        made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, c), edited: None }));
         for block in made {
             let size = block.size();
             if spent + size > budget {
@@ -795,6 +913,12 @@ pub(crate) fn end_of(c: &Chat) -> usize {
 fn forward(c: &Chat, walk: &Walk, start: usize, size: usize) -> usize {
     let (mut at, mut spent) = (walk.from(start), 0);
     while at < walk.end && spent < size {
+        // A finished turn's shut work is one line, up to its answer.
+        if let Some(work) = work_from(c, walk, at).filter(|work| !work_open(c, work)) {
+            spent += 1;
+            at = work.answer;
+            continue;
+        }
         let mut last = at;
         loop {
             let next = walk.after(last);
@@ -881,14 +1005,33 @@ pub(crate) fn folds(row: &Row) -> bool {
     matches!(row, Row::Call(tool @ Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)) && !crate::issue_card::is_card(tool) && !crate::forge_call::is_card(tool))
 }
 
-/// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought where the
-/// view mode starts thoughts shut. A "Thought for 2s" line between two runs split them into two lines, so a busy turn was
-/// a column of alternating thought and run lines. Your click on one thought doesn't move it out of its run.
+/// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought, which is a
+/// row among the calls in every view mode. A "Thought for 2s" line between two runs split them into two lines, so a busy
+/// turn was a column of alternating thought and run lines.
 pub(crate) fn joins(c: &Chat, at: usize) -> bool {
     match c.session.row_at(at) {
-        Some(Row::Thought(..)) => !crate::folds::is_open(c, Kind::Thought, false),
+        Some(Row::Thought(..)) => true,
         row => row.as_ref().is_some_and(folds),
     }
+}
+
+/// Whether the run of calls that starts at `first` shows open: as runs start in the view mode, or, when it holds a thought
+/// (`thinks`), as thoughts start, so Thinking still shows what Claude thought. A click flips it.
+pub(crate) fn run_open(c: &Chat, first: usize, thinks: bool) -> bool {
+    let shown = (c.detailed && c.opens.get(Kind::Steps)) || (thinks && crate::folds::is_open(c, Kind::Thought, false));
+    prefs::is_open(shown, c.open_steps.contains(&c.step_key(first)))
+}
+
+/// Whether the run of calls that starts at `first` holds a thought.
+pub(crate) fn run_thinks(c: &Chat, walk: &Walk, first: usize) -> bool {
+    let mut at = first;
+    while at < walk.end && joins(c, at) {
+        if matches!(c.session.row_at(at), Some(Row::Thought(..))) {
+            return true;
+        }
+        at = walk.after(at);
+    }
+    false
 }
 
 /// Whether the item at `at` is a notice that folds into the line of the ones around it: a background task that ended
@@ -1000,6 +1143,7 @@ fn bubble(card: Node, action: Option<Node>) -> Node {
 
 /// A row of the conversation, at `at`, or with `own` false, of a subagent's, whose messages can't be rewound.
 pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<Node> {
+    let steered = own && matches!(shown, Row::Message { .. }) && c.session.steered.contains(&c.row_key(at));
     let rewind = || own.then(|| crate::bookmarks::with_button(at, c, crate::fork_view::message_actions(at, c))).flatten();
     // What a mod made of a message of yours or Claude's: its own tree in its place, or its words reworded.
     let (drawn, reworded) = if own { crate::mods_view::message(c, at, &shown) } else { (None, None) };
@@ -1029,7 +1173,7 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
         Row::Thought(said, ms) => {
             let id = format!("thought-{}", c.row_key(at));
             let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&id));
-            thought(id, said, ms, opened)
+            thought_step(id, said, ms, opened)
         }
         Row::Report { from, name, text, note } => report_node(at, from, name, text, note, c),
         Row::Divider(said) => row().prop("justify", "center").child(muted(format!("── {said} ──")).prop("size", "small")),
@@ -1043,7 +1187,7 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             }
         }
         Row::Shell(tool) => step(tool, c.open_outputs.contains(&tool.id), c),
-        Row::Stopped => muted("Stopped"),
+        Row::Stopped => stopped_line(at, c),
         Row::Worked(ms, spend) => {
             // The cost shows when an API key pays per token; on a subscription it is only in the hover.
             let (said, hover) = crate::spend::worked(&took(ms), &spend, c.session.meter.per_token);
@@ -1052,8 +1196,15 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
                 Some(hover) => line.prop("title", hover),
                 None => line,
             };
-            // Copy, Bookmark and the time are one footer row at the foot of the turn.
-            if own { crate::status_view::turn_footer(at, line, c) } else { line }
+            // Copy, Bookmark and the time are one footer row at the foot of the turn. A turn whose work folds says how long
+            // it worked on that line, over its answer.
+            if own {
+                let walk = c.session.walk();
+                let folds = crate::status_view::answer_before(at, c).is_some_and(|answer| work_before(c, &walk, answer).is_some());
+                crate::status_view::turn_footer(at, (!folds).then_some(line), c)
+            } else {
+                line
+            }
         }
         Row::Note(title, body) => {
             let id = format!("note-{}", c.row_key(at));
@@ -1071,7 +1222,33 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             _ => return None,
         },
     };
+    let node = if steered { steer_label(node) } else { node };
     Some(node.key(c.row_key(at)))
+}
+
+/// Lucide's `square`, the mark of a turn you stopped.
+const STOP_MARK: [&str; 1] = ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"];
+
+/// Where you stopped a turn: a stop mark, "You stopped it" and, when Claude Code timed it, how long it had run. A thread's
+/// turn may have been stopped by its project chat, so there it says only that it stopped.
+fn stopped_line(at: usize, c: &Chat) -> Node {
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(lead(icon(24, 2.0, &STOP_MARK).prop("size", 12).prop("tone", "muted")))
+        .child(muted(if c.thread.is_some() { "Stopped" } else { "You stopped it" }))
+        .maybe(c.session.stopped_after(at).map(|ms| muted(format!("· after {}", took(ms))).prop("size", "small")))
+}
+
+/// Over a message of yours read while the turn ran: "Steer", as it steered that turn rather than waiting for the next.
+fn steer_label(node: Node) -> Node {
+    let label = row()
+        .prop("gap", "xs")
+        .prop("align", "center")
+        .prop("title", "Sent while the turn ran: read at its next step")
+        .child(icon(24, 2.0, &icons::CORNER_DOWN_RIGHT).prop("size", 12).prop("tone", "muted"))
+        .child(muted("Steer").prop("size", "small"));
+    stack().prop("gap", "xs").child(row().prop("justify", "end").child(label)).child(node)
 }
 
 /// A run of tool calls as one line that says what they did, open only when you open it (or, in Detailed, until you shut
@@ -1094,7 +1271,7 @@ pub(crate) enum RunPart<'a> {
 fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
     let tools: Vec<&Tool> = parts.iter().filter_map(|part| if let RunPart::Call(tool) = part { Some(*tool) } else { None }).collect();
     let tools = tools.as_slice();
-    let open = crate::folds::is_open(c, Kind::Steps, c.open_steps.contains(&c.step_key(first)));
+    let open = run_open(c, first, parts.iter().any(|part| matches!(part, RunPart::Thought(..))));
     let failed = tools.iter().filter(|tool| matches!(tool.output, Some((_, true)))).count();
     let mut said = describe(tools, &c.session);
     if failed > 0 {
@@ -1118,7 +1295,7 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
             RunPart::Thought(at, said, ms) => {
                 let id = format!("thought-{}", c.row_key(*at));
                 let opened = crate::folds::is_open(c, Kind::Thought, c.open_outputs.contains(&id));
-                thought(id.clone(), said, *ms, opened).key(id)
+                thought_step(id, said, *ms, opened)
             }
         }))
     };
@@ -1410,6 +1587,8 @@ fn body(tool: &Tool, output: Option<(&str, bool)>, ran: Option<u64>, look: crate
             // A file read is the file: its language comes from its name. What a command or a search printed stays plain.
             match (&tool.detail, failed) {
                 (Detail::Read(_), false) => body.child(code_view::block(&key, &code_view::unnumbered(output), language)),
+                // What a command printed ends with how it went: it folds to its last lines.
+                _ if matches!(tool.name.as_str(), "Bash" | "Shell") => body.child(code_view::tail_block(&key, output, "")),
                 _ => body.child(code_view::block(&key, output, "")),
             }
         }
@@ -1464,13 +1643,23 @@ fn running_words(todo: &wire::Task) -> &str {
     todo.active.as_deref().unwrap_or(&todo.text)
 }
 
-/// What Claude thought before it answered, folded under "Thought for 12s" until you open it.
-/// `id` names it among the open outputs, and as a node.
-fn thought(id: String, said: &str, ms: u64, opened: bool) -> Node {
-    // Under a second, or unknown as in a transcript, a time says nothing.
-    let title = if ms >= 1000 { format!("Thought for {}", took(ms)) } else { "Thought".to_owned() };
-    let body = if opened { text(said).prop("tone", "muted").prop("size", "small") } else { stack() };
-    row().child(disclosure(title, body).prop("open", opened).on("onOpenChange", move |_| chat::toggle_output(&id)))
+/// What Claude thought, as a call's row among the calls around it: a bulb, "Thought", its first line, how long it took and a
+/// chevron. The row opens it, and all of it shows under the line, where a call's output does, with the line's own words
+/// gone from it then. `id` names it among the open outputs, and as a node.
+fn thought_step(id: String, said: &str, ms: u64, opened: bool) -> Node {
+    let first = if opened { "" } else { said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default() };
+    let head = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .prop("grow", true)
+        .child(lead(icon(24, 2.0, &LIGHTBULB).prop("size", 14).prop("tone", "muted")))
+        .child(text("Thought").prop("weight", "medium"))
+        .child(text(first).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true))
+        .maybe((ms >= 1000).then(|| muted(took(ms)).prop("size", "small")))
+        .child(icon(24, 2.0, if opened { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 12).prop("tone", "muted"));
+    let whole = opened.then(|| under(CALL_MARK, text(said).prop("tone", "muted").prop("size", "small")));
+    let key = id.clone();
+    stack().prop("gap", "xs").child(list_button([head], move || chat::toggle_output(&key)).prop("title", if opened { "Hide the thought" } else { "Show the thought" })).maybe(whole).key(id)
 }
 
 /// What Claude Code wrote in your name, as a quiet line on the left you can open, apart from your own messages.

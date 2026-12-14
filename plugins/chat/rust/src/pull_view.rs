@@ -104,7 +104,7 @@ pub fn section(c: &Chat) -> Option<Node> {
 }
 
 /// Lucide's `git-pull-request-arrow`, in a 24-point box.
-const PR_ICON: [&str; 4] = ["M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v12", "M18 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M13 6h3a2 2 0 0 1 2 2v7"];
+pub(crate) const PR_ICON: [&str; 4] = ["M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v12", "M18 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M13 6h3a2 2 0 0 1 2 2v7"];
 
 /// The message box's Create PR, beside the branch button, while the branch has none and isn't the default one.
 pub fn create_button(c: &Chat) -> Option<Node> {

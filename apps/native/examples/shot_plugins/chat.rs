@@ -114,6 +114,8 @@ pub(super) fn chat(out: PathBuf) {
     // `claude edit-...` is what a change in the /hooks, /memory and /permissions dialogs runs: it reads the edit to the end
     // of its input, and refuses it with the text of `$CHAT_ANSWERS/<subcommand>` when the scene has one, as Claude Code does.
     // `$CHAT_DRIP`, when set, is printed again every 20 ms, as Claude Code streams a reply.
+    // With a file `echo` in `$CHAT_ANSWERS`, each message the chat sends comes back as read, as Claude Code echoes one with
+    // `--replay-user-messages` when it reads it mid-turn.
     // A request the chat writes whose subtype names a file in `$CHAT_ANSWERS` gets that file as its answer, as Claude Code
     // answers a request made after it started, and the same request made again `<file>.again`, where there is one. One that
     // draws a mod's `instance_id` gets `instance-<id>`'s, or `component-<Component>-<id>`'s, for one of the component. Each is
@@ -139,7 +141,8 @@ reply() { id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p
 asked=' '
 while IFS= read -r line; do for answer in "$CHAT_ANSWERS"/*; do name=${answer##*/}; [ -f "$answer" ] && case "$line" in *"\"subtype\":\"$name\""*) case "$asked" in *" $name "*) [ -f "$answer.again" ] && answer=$answer.again;; esac; asked="$asked$name "; reply "$answer";; esac; done
 for answer in "$CHAT_ANSWERS"/instance-*; do [ -f "$answer" ] && case "$line" in *"\"instance_id\":\"${answer##*/instance-}\""*) reply "$answer";; esac; done
-for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer##*/component-} && case "$line" in *"\"component\":\"${name%%-*}\",\"instance_id\":\"${name#*-}\""*) reply "$answer";; esac; done; done"##,
+for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer##*/component-} && case "$line" in *"\"component\":\"${name%%-*}\",\"instance_id\":\"${name#*-}\""*) reply "$answer";; esac; done
+[ -f "$CHAT_ANSWERS/echo" ] && case "$line" in *'"type":"user"'*) printf '%s\n' "$line" | sed 's/}$/,"isReplay":true}/';; esac; done"##,
     );
     // `agy acp`, as the Antigravity plugin runs it for the `antigravity` scenes: it prints what the real one answered to the
     // plugin's `initialize` and `session/load` (`$AGY_FIXTURE`), and stays up until the plugin stops it.
@@ -859,6 +862,17 @@ esac"##,
         output("tr3", "", false),
         text("The discount is applied in floating point, so CI's total lands a cent off the fixture."),
     ]);
+    // A test run that prints more than a block shows: opened, its output folds to its end, where the count is.
+    let long_output = {
+        let printed: Vec<String> = (1..=34).map(|n| format!(" ✓ src/cart/case{n:02}.test.ts (4 tests) {}ms", 3 + n % 7)).chain(["".into(), " Test Files  34 passed (34)".into(), "      Tests  136 passed (136)".into(), "   Duration  1.84s".into()]).collect();
+        opened(vec![
+            init.clone(),
+            user("Run the cart tests."),
+            tool("lo1", "Bash", json!({ "command": "pnpm test src/cart" })),
+            output("lo1", &printed.join("\n"), false),
+            text("All 136 cart tests pass."),
+        ])
+    };
     let copyable = opened(vec![
         init.clone(),
         user("Show me the rounding fix."),
@@ -1890,7 +1904,9 @@ esac"##,
         ("allowed", allowed, None, Some("press:Allow and retry"), "You allowed this command"),
         ("blocked", refused.clone(), None, None, "Create Public Surface"),
         // The Blocked button pressed: the pane with the call auto mode blocked, and Allow and retry.
-        ("pane-blocked", refused, None, Some("press:Blocked"), "by auto mode"),
+        ("pane-blocked", refused.clone(), None, Some("press:Blocked"), "by auto mode"),
+        // The pane head's + menu: a new terminal, the changes and the other panes with something to show.
+        ("pane-add", refused, None, Some("press:Blocked;menu:Add to the pane"), "New terminal"),
         ("blocked-foot", classifier(false), None, None, "Auto mode blocked a command"),
         ("blocked-foot-three", blocked_three, None, None, "1 of 3"),
         ("blocked-retried", classifier(true), None, None, "Retried"),
@@ -1962,7 +1978,7 @@ esac"##,
         ("mentioned", mentioned.clone(), None, Some("press:Session details;wait:800"), "Mentioned"),
         ("mentioned-long-label", mentioned_long_label, None, Some("press:Session details;wait:800"), "Mentioned"),
         // More helpers than the Helpers pane has room for: the pane scrolls inside its card.
-        ("long-lists", long_lists, None, Some("press:Helpers"), "Survey module 25"),
+        ("long-lists", long_lists, None, Some("press:Helpers;row:Finished · 25"), "Survey module 25"),
         // Chat width Wide and Full, and Mentions and subagents left of the chat (with Wide too): drawn at 1,500, 1,000 and 640.
         ("chat-wide", layout_session.clone(), None, None, "rounds_half_up"),
         ("chat-full", layout_session, None, None, "rounds_half_up"),
@@ -1994,7 +2010,7 @@ esac"##,
         ("pane-changes-split", panes_session.clone(), None, Some("press:Changes"), "changed"),
         ("pane-changes-many", edited_many, None, Some("press:Changes"), "changed"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
-        ("pane-helpers", panes_session.clone(), None, Some("press:Helpers"), "Check the rounding in the cart"),
+        ("pane-helpers", panes_session.clone(), None, Some("press:Helpers;row:Finished · 1"), "Check the rounding in the cart"),
         // The title as the menu of the project's tabs: open, filtered by what is typed, typed past every tab (only Search
         // everything is left); the title's dot for another tab that runs something; and a narrow tab, where the title is cut short.
         ("tabs-menu-open", panes_session.clone(), None, Some("click:100,15;wait:300"), "Review"),
@@ -2022,9 +2038,9 @@ esac"##,
         ("dock-narrow", panes_session.clone(), None, Some("wait:1500"), "pnpm dev"),
         ("tabs-title-narrow", panes_session.clone(), None, None, "Review"),
         // One finished call of each kind as the board's rows: its icon, verb, target, a small picture, what it said and its time.
-        ("tool-rows", tool_rows.clone(), None, Some("row:Ran 8 commands;row:Used 2 tools"), "Found it"),
+        ("tool-rows", tool_rows.clone(), None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
-        ("tool-rows-top", tool_rows, None, Some("row:Ran 8 commands;row:Used 2 tools;scroll:up"), "Searched"),
+        ("tool-rows-top", tool_rows, None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools;scroll:up"), "Searched"),
         // The Live pane with a running test run, a running search and a read that ended; the running helper waits in the Helpers strip.
         ("live-tools", live_tools, None, Some("ensure:Live"), "cargo test cart"),
         // A running command with a long line: the line is cut short and the spinner and the minutes stay in the card.
@@ -2044,20 +2060,20 @@ esac"##,
         // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
         // tab in the pane, the top row's Browser button, widened (1,280), and the Live stack's card. The web page itself is
         // blank offscreen, so these check the chrome around it.
-        ("browser-card", browsing.clone(), None, None, "Looked at Cart"),
-        ("browser-pane", browsing.clone(), None, Some("press:Show"), "Showing"),
+        ("browser-card", browsing.clone(), None, Some("row:Worked for"), "Looked at Cart"),
+        ("browser-pane", browsing.clone(), None, Some("row:Worked for;press:Show"), "Showing"),
         // The same, with the Browser plugin's own page drawn in the pane's place, as the workspace draws it (a web view is blank offscreen).
-        ("browser-docked", browsing.clone(), None, Some("press:Show"), "Showing"),
+        ("browser-docked", browsing.clone(), None, Some("row:Worked for;press:Show"), "Showing"),
         // Full screen from the pane's head: the Browser plugin's page in the conversation's place, under the breadcrumb of the
         // chat's title and the page's, with Beside the chat and Close, as a terminal full screen has. At 640 there is no room
         // beside the chat, so Show puts it full screen straight away.
-        ("browser-full", browsing.clone(), None, Some("press:Show;wait:300;press:Full screen;wait:500"), "Beside the chat"),
-        ("browser-full-narrow", browsing.clone(), None, Some("press:Show;wait:500"), "Browser"),
+        ("browser-full", browsing.clone(), None, Some("row:Worked for;press:Show;wait:300;press:Full screen;wait:500"), "Beside the chat"),
+        ("browser-full-narrow", browsing.clone(), None, Some("row:Worked for;press:Show;wait:500"), "Browser"),
         ("browser-button", browsing.clone(), None, Some("press:Browser;wait:800"), "Browser"),
         ("browser-narrow", browsing.clone(), None, Some("press:Browser;wait:500;press:Make the pane narrower"), "Browser"),
         // Moved into a tab of its own (Wings lists it `own`): the pane points at it with Go to tab and Bring it back here, the
         // card's Show is Go to tab and the top row's button carries an external-link mark.
-        ("browser-pointer", browsing.clone(), None, Some("press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "Claude's browser is in its own tab"),
+        ("browser-pointer", browsing.clone(), None, Some("row:Worked for;press:Show;wait:300;tabs:13/Cart · Acme/own;wait:300"), "Claude's browser is in its own tab"),
         // Claude works in the page in its own tab: the newest card says what it does there, with Watch.
         ("browser-working", browsing_working, None, None, "Claude is clicking"),
         // Two tabs, one beside the chat and one in its own tab: the Browser button is a menu of them, open.
@@ -2082,7 +2098,7 @@ esac"##,
         ("chat-asks", opened(coordinator_asks), None, Some(r#"told:{"message":{"kind":"ask","thread":"t1","card":{"request":"r1","tool":"Bash","summary":"rm -rf dist && build","question":false}},"from":null,"write":false};told:{"message":{"kind":"ask","thread":"t2","card":{"request":"q1","tool":"AskUserQuestion","summary":"Should the count stop at 99?","question":true}},"from":null,"write":false};wait:300"#), "asks"),
         ("peers-reply", opened(peers_reply), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/done/30;wait:300"), "Reply from"),
         ("helper-cards", opened(helper_cards), None, None, "Messaged"),
-        ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300"), "Looked at Cart"),
+        ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300;row:Worked for"), "Looked at Cart"),
         ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         // Wings Issues calls as cards: a status moved with the one it had, a note, a new issue, a note on an issue the chat hasn't read, a failure.
         ("issue-update", opened(issue_updates), None, None, "Moved"),
@@ -2172,7 +2188,9 @@ esac"##,
         ("code-wrapped", quoted_code, None, None, "Paste this"),
         // Two bookmarks the session kept (`bookmarks_host`): the panel's section lists them, and their buttons are lit.
         ("bookmarks", worked.clone(), None, Some("press:Session details;wait:800"), "Bookmarks · 2"),
-        ("work", worked, None, None, "Worked for 1m 23s"),
+        ("work", worked.clone(), None, None, "Worked for 1m 23s"),
+        // A finished turn folds to its answer; its line opens the work where it was.
+        ("work-unfolded", worked, None, Some("row:Worked for 1m 23s"), "Ran 1 command"),
         ("work-open", work.clone(), None, Some("row:Ran 1 command"), "pnpm test discount"),
         // A click on a call's own row opens the whole call: its input whole, then its output.
         ("work-call-open", work.clone(), None, Some("row:Ran 1 command;row:pnpm test discount"), "pnpm test discount"),
@@ -2184,6 +2202,9 @@ esac"##,
         // that it updated), then the pill offers to restart the chat on the version now installed.
         ("claude-update", work.clone(), None, None, "Update"),
         ("claude-updated", work.clone(), None, Some("press:Update Claude Code"), "Restart"),
+        // A message sent while the turn runs that Claude reads at its next step says so, and a turn you stop says you stopped it.
+        ("steered", working.clone(), None, Some("type:keep the old export in checkout.ts too;keys:enter"), "Steer"),
+        ("stopped", working.clone(), None, Some("press:Stop"), "You stopped it"),
         ("queue", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter"), "Claude reads them"),
         // The same two, each opened to its whole message by its More button, which reads Less once it is open.
         ("queue-open", working.clone(), None, Some("type:also bump the version in apps/native/Cargo.toml, the plugin's manifest and the changelog, then run the whole suite again and tell me what failed;keys:enter;type:and add a changelog line, mention the new queue buttons in it, and check that the screenshots of the chat still match the design;keys:enter;more:"), "Claude reads them"),
@@ -2236,7 +2257,7 @@ esac"##,
         // A finished turn with its tokens and cost (an API key pays per token) under it, and the next turn's counter.
         ("spend", spend, None, None, "Worked for 14s · 12.3k tokens"),
         // The prompt rail: a mark for each message, the one in view lit, and a tooltip on the one the pointer is over.
-        ("prompt-rail", railed, None, Some("hover:45,87"), "Add a test for the rounding"),
+        ("prompt-rail", railed, None, Some("hover:75,128"), "Add a test for the rounding"),
         // The Session pane, from the More menu, lists the background tasks that run, each with how long it has and Stop.
         ("tasks", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
         ("goal", goal, None, None, "every test in src/cart passes"),
@@ -2244,7 +2265,7 @@ esac"##,
         // A click on one opens the end of what it printed in a dialog.
         ("task-output", tasks, None, Some("press:Session details;wait:800;row:Watch the test suite"), "Waiting for file changes"),
         // The branch button in the header opens a searchable list under it of the folder's branches, local ones and those only on a remote.
-        ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Switch branch;type:feature"), "checkout-discounts"),
+        ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;row:Switch;type:feature"), "checkout-discounts"),
         // Before the first message, the Worktree button sits beside the branch's: a click lights it, and the message then starts
         // the chat in a new git worktree.
         ("worktree-on", opened(vec![init.clone()]), None, Some("wait:600;press:Worktree"), "What should Claude do?"),
@@ -2290,8 +2311,8 @@ esac"##,
         // 35 pictures, opened on the 33rd: the strip under it is one line, scrolled to it, with the arrows at its ends.
         ("picture-many", many_pictures, None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
         // A 2000 x 1520 screenshot opened last of 19, then another picture from its strip: each shows in the viewer, not an empty box.
-        ("picture-large", large_pictures.clone(), None, Some("row:Read 1 file;image:Picture from the tool"), "its counter starts again"),
-        ("picture-large-step", large_pictures, None, Some("row:Read 1 file;image:Picture from the tool;wait:3000;image:Picture 1 of 3;wait:3000"), "its counter starts again"),
+        ("picture-large", large_pictures.clone(), None, Some("wait:3000;row:Read 1 file;wait:1000;image:Picture from the tool"), "its counter starts again"),
+        ("picture-large-step", large_pictures, None, Some("wait:3000;row:Read 1 file;wait:1000;image:Picture from the tool;wait:3000;image:Picture 1 of 3;wait:3000"), "its counter starts again"),
         // Zoomed to 200% in the viewer: the map in its corner shows what of it is in view.
         ("picture-zoomed", pictures, None, Some("row:Read 1 file;image:Picture from the tool;zoom:2"), "its counter starts again"),
         // A compaction leaves a divider with the tokens before and after, and a request Claude Code retries is the status line.
@@ -2299,12 +2320,13 @@ esac"##,
         // /clear starts a new session: what was said is gone.
         ("cleared", cleared, None, None, "What should Claude do?"),
         // Claude's thinking is folded under its turn, and opens on a click.
-        ("thought", thought.clone(), None, None, "Thought"),
+        ("thought", thought.clone(), None, None, "Worked for 4s"),
         ("thought-runs", thought_runs.clone(), None, None, "floating point"),
+        ("long-output", long_output, None, Some("row:Ran 1 command;row:pnpm test src/cart"), "Show 18 earlier lines"),
         ("thought-runs-verbose", thought_runs, None, None, "floating point"),
         // The Thinking view mode (`show-thinking` on) shows the thought open without a click.
         ("view-thinking", thought.clone(), None, None, "so the ball costs 0.05"),
-        ("thought-open", thought, None, Some("disclose:Thought"), "so the ball costs 0.05"),
+        ("thought-open", thought, None, Some("row:Worked for 4s;row:Thought"), "so the ball costs 0.05"),
         // /status, /btw and /export open a dialog over the chat that the conversation never gets.
         ("status", opened(vec![init.clone()]), None, Some("type:/status;keys:enter"), "Setting sources"),
         ("btw", work.clone(), None, Some("type:/btw what does the rounding fix change?;keys:enter"), "It rounds once, at the end"),
@@ -2363,8 +2385,8 @@ esac"##,
         // A long message that wraps keeps Rewind and Fork from here clear of it, under it at the right.
         ("long-message", wrapped, None, None, "which of the two places"),
         // A turn that changed files ends with a card of them, and the files its reply names are links.
-        ("edits", edited.clone(), None, None, "Edited 2 files"),
-        ("edits-long", edited_long, None, None, "Edited 3 files"),
+        ("edits", edited.clone(), None, None, "Changed 2 files"),
+        ("edits-long", edited_long, None, None, "Changed 3 files"),
         // Undo asks first, and says what goes back.
         ("edits-undo", edited_undo, None, Some("press:Undo"), "Undo the changes to 2 files from this turn?"),
         // /mcp offers Reconnect on the server that failed, Sign in on the one that wants it and Sign out on a signed-in one.
@@ -2420,6 +2442,9 @@ esac"##,
         // /cd to a folder Wings won't run Claude Code in says so; /subtask hands the task to a forked background agent.
         ("cd-refused", opened(vec![init.clone()]), None, Some("type:/cd /nowhere/else;keys:enter;wait:600"), "Couldn't move to /nowhere/else"),
         ("subtask", opened(vec![init.clone()]), None, Some("type:/subtask fix the flaky login test;keys:enter;wait:600"), "fix the flaky login test"),
+        // The header's branch button opens the card of where the chat works: the folder, the editor, the branch, its pull
+        // request with Merge, and the changes.
+        ("pull-request-card", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:800"), "Merge"),
         ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
@@ -2742,6 +2767,18 @@ esac"##,
                 { "name": "anthropic-skills:docx", "display_name": "anthropic-skills:docx", "description": "Create and edit Word documents", "source": "claude.ai sync", "tokens": 120, "state": "name-only", "advertised": true, "handles": {} },
             ] }));
             std::fs::write(answers.join("get_skills_dialog"), format!("{rows}\n")).unwrap();
+        }
+        // Claude Code stopping a turn: the interrupt answered, the line it writes in your name, then the turn's end as an error.
+        if name == "stopped" {
+            let stopped = [
+                answer("REQUEST_ID", json!({})),
+                json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "[Request interrupted by user]" }] } }),
+                json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "duration_ms": 12_300, "errors": ["[ede_diagnostic] result_type=user"] }),
+            ];
+            std::fs::write(answers.join("interrupt"), stopped.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+        }
+        if name == "steered" {
+            std::fs::write(answers.join("echo"), "").unwrap();
         }
         if name == "rewind" {
             let check = answer(&format!("rewind-check-{FIRST}"), json!({ "canRewind": true, "filesChanged": [format!("{project}/src/checkout.ts")], "insertions": 2, "deletions": 1 }));

@@ -46,6 +46,11 @@ pub fn menu_items(c: &Chat) -> Vec<Node> {
     })
 }
 
+/// The editor chosen in Wings' Settings, which Wings lists first.
+pub(crate) fn chosen() -> Option<Editor> {
+    EDITORS.with(|editors| editors.borrow().first().cloned())
+}
+
 #[cfg(test)]
 pub(crate) fn set_editors(editors: &[(&str, &str)]) {
     EDITORS.with(|kept| *kept.borrow_mut() = editors.iter().map(|(id, name)| Editor { id: (*id).into(), name: (*name).into() }).collect());

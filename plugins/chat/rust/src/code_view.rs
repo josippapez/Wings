@@ -105,6 +105,33 @@ pub fn block(key: &str, code: &str, language: &str) -> Node {
     block_in(key, code, language, false)
 }
 
+/// `block` for what a command printed, whose end says how it went (a test run's count, the error it stopped on): folded, it
+/// shows its last `FOLD_LINES` lines, with a row over them that opens the lines before.
+pub fn tail_block(key: &str, code: &str, language: &str) -> Node {
+    let (tail, hidden) = last_lines(code, FOLD_LINES);
+    if hidden == 0 {
+        return highlighted_code(code, language).prop("scroll", false);
+    }
+    let open = is_open(key);
+    let label = match (open, hidden) {
+        (true, _) => "Show less".to_owned(),
+        (false, 1) => "Show 1 earlier line".to_owned(),
+        (false, hidden) => format!("Show {hidden} earlier lines"),
+    };
+    stack().prop("gap", "xs").child(toggle_row(key, label)).child(highlighted_code(if open { code } else { tail }, language).prop("scroll", false)).key(key)
+}
+
+/// The last `n` lines of `code`, and how many lines come before them.
+fn last_lines(code: &str, n: usize) -> (&str, usize) {
+    let total = code.lines().count();
+    if total <= n {
+        return (code, 0);
+    }
+    let before = total - n;
+    let start = code.split_inclusive('\n').take(before).map(str::len).sum();
+    (&code[start..], before)
+}
+
 /// `block` for a reply's code, whose long lines stay whole and scroll sideways, or with `wrap` go on under their start.
 pub fn reply_block(key: &str, code: &str, language: &str, wrap: bool) -> Node {
     block_in(key, code, language, !wrap)
@@ -180,6 +207,23 @@ mod tests {
         assert_eq!(plan(&many, false).shown.lines().count(), FOLD_LINES);
         // A block that fits has no row, so it is the one node.
         assert_eq!(block("short", &lines(5), "rust").count(), 1);
+    }
+
+    /// A command's output folds to its end, where a test run's count or the error it stopped on is, and opens its start.
+    #[test]
+    fn a_long_output_shows_its_last_lines_under_a_row_that_opens_the_earlier_ones() {
+        let shown = |node: Node| wings_plugin::ui::tree_json(node).to_string();
+        let folded = shown(tail_block("out-t1", &format!("{}\n", lines(50)), ""));
+        assert!(folded.contains("Show 30 earlier lines") && folded.contains("line 50") && folded.contains("line 31\\n"), "{folded}");
+        assert!(!folded.contains("line 30\\n"), "{folded}");
+        assert!(folded.find("Show 30 earlier lines") < folded.find("line 31"), "the row is over the lines: {folded}");
+        toggle("out-t1");
+        let open = shown(tail_block("out-t1", &lines(50), ""));
+        assert!(open.contains("Show less") && open.contains("line 1\\n"), "{open}");
+        toggle("out-t1");
+        assert!(shown(tail_block("out-t2", &lines(21), "")).contains("Show 1 earlier line"));
+        // One that fits is the one node.
+        assert_eq!(tail_block("out-t3", &lines(20), "").count(), 1);
     }
 
     #[test]
