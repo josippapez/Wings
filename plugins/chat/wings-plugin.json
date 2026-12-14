@@ -1,7 +1,7 @@
 {
   "id": "chat",
   "name": "Chat",
-  "version": "0.102.0",
+  "version": "0.103.0",
   "minWingsVersion": "0.2.216",
   "description": "Experimental. Runs a coding agent (Claude Code, Antigravity) as a chat in a tab instead of a terminal: messages, tool calls and permission prompts as cards, with Enter to send. Open a new chat from the + menu, or move a Claude terminal into one with its Chat badge.",
   "api": 1,
@@ -71,7 +71,7 @@
   },
   "contributes": {
     "hooks": ["SessionStart", "UserPromptSubmit", "PreToolUse"],
-    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call chat__open_chat (project, agent, account by name or email, resume a session id or \"current\", or prompt), or run `wings chat open_chat account=<name>`. In a project's coordinator chat, hand each piece of work in a repo to a thread with chat__start_thread.",
+    "mcpInstructions": "Handing over: to open Claude in another tab or on another account, or give it a session or a task, call chat__open_chat (project, agent, account by name or email, resume a session id or \"current\", or prompt), or run `wings chat open_chat account=<name>`. In a project's coordinator chat, hand each piece of work in a repo to a thread with chat__start_thread, steer it with chat__message_thread and stop it with chat__stop_thread.",
     "mcpTools": [
       {
         "name": "open_chat",
@@ -91,13 +91,13 @@
       },
       {
         "name": "start_thread",
-        "description": "For a project's coordinator chat only: starts a thread, a chat in one repo of the project, in a new worktree of its own, that begins with your task. The thread reports back to you by itself at the end of each turn. Use it for each separate piece of work in a repo.",
+        "description": "For a project's coordinator chat only: starts a thread, a Claude Code chat in one repo of the project, in a new worktree of its own, that begins with your task. Use one for each separate piece of work. The thread hasn't seen your conversation, so the task must stand alone. Don't give two threads the same files at once, such as a plugin's version and built modules. The thread reports back to you by itself at the end of each turn: don't check on it meanwhile.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "repo": { "type": "string", "description": "One of the project's repos, by name or folder." },
             "title": { "type": "string", "maxLength": 120, "description": "A short name for the piece of work. It names the thread and its branch." },
-            "task": { "type": "string", "maxLength": 8000, "description": "The thread's first message: what to do, and what to report back." },
+            "task": { "type": "string", "maxLength": 8000, "description": "The thread's first message, which stands alone: what to do, what you know that it needs, and what to report back." },
             "base": { "type": "string", "description": "The branch or commit the worktree starts from. Leave out for the repo's own." }
           },
           "required": ["repo", "title", "task"],
@@ -106,7 +106,7 @@
       },
       {
         "name": "message_thread",
-        "description": "For a project's coordinator chat only: sends a message to a thread you started, which it reads at its next step, or when it opens again if it is not running.",
+        "description": "For a project's coordinator chat only: sends a message to a thread you started, to steer it or to change what it made, instead of starting another thread. A running thread reads it at its next step, a stopped one starts again with it, and one whose chat isn't open reads it when it opens. The thread is told it is yours: it is never the person's approval.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -119,8 +119,20 @@
       },
       {
         "name": "list_threads",
-        "description": "For a project's coordinator chat only: the project's threads with their repo, branch, worktree and state.",
+        "description": "For a project's coordinator chat only: the threads you started, with their repo, branch, worktree, state (starting, working, blocked while it waits on the person, idle or done once its turn ended, stopped) and last report. Read it first when the person asks how the work stands.",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+      },
+      {
+        "name": "stop_thread",
+        "description": "For a project's coordinator chat only: stops a thread you started. It ends the thread's turn and its Claude Code, which frees one of the 8 Claude Code chats Wings runs at once. Its worktree, branch and conversation stay, and message_thread starts it again on the same conversation.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": { "type": "string", "description": "The thread's id, from start_thread or list_threads." }
+          },
+          "required": ["thread"],
+          "additionalProperties": false
+        }
       },
       {
         "name": "usage",

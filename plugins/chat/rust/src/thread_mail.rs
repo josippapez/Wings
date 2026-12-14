@@ -179,6 +179,7 @@ pub fn drain() {
 /// that waited for it.
 pub fn sync() {
     let (home, thread, session, state, input) = chat::with(|c| (c.home.clone(), c.thread.clone(), c.session.id.clone(), c.agent.as_ref().map(|agent| agent.0.clone()), c.input.is_some()));
+    let (stopped, run) = chat::with(|c| (c.thread_stopped, crate::link::key(&c.input).map(str::to_owned)));
     let Some(session) = session else { return };
     let entries = match (&home, &thread) {
         (Some(home), _) => {
@@ -201,7 +202,9 @@ pub fn sync() {
                 Vec::new()
             } else {
                 entry["session"] = json!(session);
-                entry["state"] = json!(state);
+                entry["state"] = if stopped { json!("stopped") } else { json!(state) };
+                // The Claude Code plugin's key for its program, which `stop_thread` stops it by while this page isn't running.
+                entry["run"] = json!(run);
                 vec![(threads::thread_key(home, id), entry)]
             }
         }
@@ -251,13 +254,33 @@ fn steer_waiting() {
     }
 }
 
-/// A message from the coordinator: sent as the thread's own, or queued while its Claude works.
+/// A message from the coordinator: sent as the thread's own, or queued while its Claude works. A thread that was stopped
+/// starts again on its session with it.
 pub fn steer(message: &str, person: bool) {
-    if chat::with(|c| c.thread.is_none()) {
+    let Some(stopped) = chat::with(|c| c.thread.as_ref().map(|_| c.thread_stopped && c.input.is_none())) else {
         return;
-    }
+    };
     let text = if person { threads::person_text(message) } else { threads::steer_text(message) };
+    if stopped {
+        return chat::go_on_with(text, true);
+    }
     chat::write(move |c, n| chat::say(c, Outgoing { text, images: Vec::new(), relayed: true }, n));
+}
+
+/// A thread's page: its project chat stopped it (`stop_thread`). Its turn and its Claude Code end, which frees the program Wings
+/// ran for it, and its entry says it is stopped until a message starts it again.
+pub fn stop() {
+    let Some(input) = chat::with(|c| {
+        c.thread.as_ref()?;
+        c.thread_stopped = true;
+        Some(c.input.clone())
+    }) else {
+        return;
+    };
+    if let Some(input) = input {
+        input.stop();
+    }
+    sync();
 }
 
 /// The first ask of the chat that waits for an answer, and whether it is a question to answer in words.
@@ -718,6 +741,38 @@ mod tests {
         let strip = chat::with(|c| wings_plugin::ui::tree_json(asks_strip(c).unwrap()).to_string());
         assert!(strip.contains("Retry the orders call asks") && strip.contains("Which size?") && !strip.contains("Allow"), "{strip}");
         assert!(!strip.contains("AskUserQuestion"), "the question shows its tool's name: {strip}");
+    }
+
+    #[test]
+    fn a_stopped_thread_ends_its_claude_code_marks_its_entry_and_a_message_starts_it_again_on_its_session() {
+        let calls = wings();
+        thread_page("idle");
+        chat::with(|c| c.input = Some(crate::link::testing::input()));
+        sync();
+        assert_eq!(kv::get(&threads::thread_key(HOME, "t1"))["run"], "k1", "the key stop_thread stops it by without its page");
+        stop();
+        wings_plugin::task::block_on(async {});
+        let stopped: Vec<Value> = calls.borrow().iter().filter(|(method, params)| method == "callProvider" && params["params"]["name"] == "stop").map(|(_, params)| params["params"].clone()).collect();
+        assert_eq!(stopped, [json!({ "session": "k1", "name": "stop" })]);
+        assert_eq!(kv::get(&threads::thread_key(HOME, "t1"))["state"], "stopped");
+        // Its Claude Code ended, as Wings kills one that doesn't finish: a message from the coordinator starts it again with it.
+        chat::with(|c| {
+            c.input = None;
+            c.state = chat::State::Ended;
+        });
+        steer("Rebase on main.", false);
+        wings_plugin::task::block_on(async {});
+        let started = crate::link::testing::spawned(&calls.borrow());
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert_eq!(started[0]["resume"], "s-t1");
+        let input = started[0]["input"].as_str().unwrap();
+        assert!(input.contains("Rebase on main.") && input.contains("Message from the project's coordinator"), "{input}");
+        assert!(chat::with(|c| !c.thread_stopped));
+        // A thread that runs takes the message as it always did, and starts nothing.
+        chat::with(|c| c.input = Some(crate::link::testing::input()));
+        steer("One more thing.", false);
+        assert_eq!(crate::link::testing::spawned(&calls.borrow()).len(), 1);
+        assert!(writes(&calls).iter().any(|line| line.contains("One more thing.")));
     }
 
     #[test]

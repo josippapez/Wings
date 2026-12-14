@@ -126,6 +126,8 @@ pub struct Chat {
     pub home_next: Option<Vec<String>>,
     /// The thread this chat is, as (its id, its home): started by a coordinator in one repo's worktree (`thread_mail.rs`).
     pub thread: Option<(String, String)>,
+    /// This thread's project chat stopped its Claude Code (`thread_mail::stop`): a message starts it again on its session.
+    pub thread_stopped: bool,
     /// The agent Claude Code runs as (`--agent`), which the tab keeps and a restart is needed to change.
     pub agent_type: Option<String>,
     /// The message the Fork from here dialog is about, by its uuid.
@@ -328,6 +330,7 @@ thread_local! {
         home_dirs: Vec::new(),
         home_next: None,
         thread: None,
+        thread_stopped: false,
         agent_type: None,
         fork_from: None,
         fork_ask: false,
@@ -675,6 +678,19 @@ pub(crate) async fn open_with(args: Value, saved: Value) {
 async fn session_folder(id: &str) -> Option<String> {
     let entries = host::transcript_cut(id, &["user", "assistant"], HISTORY_ALL, HISTORY_CUT).await.ok()?;
     entries.as_array()?.iter().find_map(|entry| entry["cwd"].as_str().filter(|cwd| !cwd.is_empty()).map(str::to_owned))
+}
+
+/// Starts Claude Code again on the chat's session with `text` as its first message, `relayed` when it isn't yours: a thread
+/// its project chat stopped goes on.
+pub(crate) fn go_on_with(text: String, relayed: bool) {
+    let Some(session) = with(|c| {
+        let session = c.session.id.clone()?;
+        (c.first_prompt, c.first_relayed, c.thread_stopped) = (Some(text), relayed, false);
+        Some(session)
+    }) else {
+        return;
+    };
+    launch(Some(session));
 }
 
 /// Starts Claude Code anew in the tab, going on with `resume` or in a new session, in place of the one running.
@@ -1079,7 +1095,8 @@ pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Fu
         }
         c.session.stopped_running();
         c.input = None;
-        c.state = ended;
+        // A thread stopped on purpose ended, whatever its exit: Wings kills one that doesn't finish.
+        c.state = if c.thread_stopped { State::Ended } else { ended };
         true
     });
     if current {
@@ -1692,6 +1709,12 @@ pub fn send() {
             return write(|_, _| Some(session::ask(RELOAD_SKILLS, session::Request::ReloadSkills)));
         }
         _ => {}
+    }
+    // A thread its project chat stopped goes on with what you send.
+    let stopped = with(|c| (c.thread_stopped && c.input.is_none() && c.images.is_empty() && !c.draft.trim().is_empty()).then(|| std::mem::take(&mut c.draft).trim().to_owned()));
+    if let Some(text) = stopped {
+        composer::forget();
+        return go_on_with(text, false);
     }
     // With Worktree on, the first message makes the worktree and starts Claude Code there, which then sends it.
     if crate::worktree::intercept() {

@@ -658,6 +658,7 @@ fn newest_end(c: &Chat, nodes: &mut Vec<Node>) {
     }
     match &c.state {
         State::Failed(why) => nodes.push(crate::signin::failed_line(why, c).key("ended")),
+        State::Ended if c.thread_stopped => nodes.push(muted("Its project chat stopped this thread. Send a message to go on.").key("ended")),
         State::Ended => nodes.push(muted(format!("{} ended. Start a new chat, or pick a past session, to go on.", c.provider.as_deref().map_or_else(|| "Claude Code".to_owned(), |provider| crate::link::agent_name(Some(provider))))).key("ended")),
         _ => {}
     }
@@ -1825,7 +1826,9 @@ fn plan_node(request: &wire::Request, draft: &Draft, c: &Chat) -> Node {
 
 /// The message box, floating at the foot: what you type, then a paperclip to attach images, the pickers, and Send or Stop.
 fn composer(c: &Chat) -> Node {
-    let open = c.state == State::Running;
+    let running = c.state == State::Running;
+    // A stopped thread takes a message, which starts it again.
+    let open = running || (c.thread_stopped && c.state == State::Ended);
     // Claude Code's suggested next message shows as grey text in the empty box, and Tab fills the box with it.
     let suggested = chat::suggested(c);
     let agent = crate::link::agent_name(c.provider.as_deref());
@@ -1897,7 +1900,7 @@ fn composer(c: &Chat) -> Node {
         .prop("round", true)
         .prop("label", "Attach images")
         .prop("title", "Attach images")
-        .prop("disabled", !open)
+        .prop("disabled", !running)
         .child(icon(24, 2.0, &icons::PLUS).prop("size", 16));
     let controls = row()
         .prop("gap", "xs")

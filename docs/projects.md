@@ -8,7 +8,8 @@ A project is one piece of work across several repos, run from one chat. Its chat
 - **A home** is the project's Space: `Space.home = Some(Home { repos })` in `crates/wings-spaces/src/spaces.rs`. Its folder is `~/Wings Projects/<name>/` and holds `CLAUDE.md` (the instructions), `MEMORY.md` and `context/` (files for the project). Wings lists homes to its own chat only, in `projects()` with `home: { repos }`.
 - **The coordinator** is a chat tab in the home's folder (`args.home`). It runs Claude Code only, with one `--add-dir` per repo. The chat's `SessionStart` hook tells it its role and the project's files (`plugins/chat/rust/src/coordinator.rs`).
 - **Project chats**: a home can have several coordinators, one per piece of work. Wings opens the first with the home (`args` without `chat`); New project chat (the home's menu, or New chat in a coordinator) opens another with `args.chat`, a new id. Each owns the threads it started: its Threads pane, `list_threads`, `message_thread` and reports cover only those. A thread whose entry names no project chat, from before, is the first's.
-- **A thread** is a chat tab in one repo's project, in a worktree on a `claude/<title>` branch, opened by the coordinator's `start_thread` tool (`threads.rs`). Its `SessionStart` hook tells it it is a thread and to end each turn with a short report.
+- **A thread** is a chat tab in one repo's project, in a worktree on a `claude/<title>` branch, opened by the coordinator's `start_thread` tool (`threads.rs`). Its `SessionStart` hook tells it it is a thread, that only the person's own message approves a step that can't be undone (a push to a shared branch, a deploy, a release), and to end each turn with a short report.
+- **The roles** follow Claude desktop's projects: the coordinator answers short questions itself and hands work to threads with briefs that stand alone, ends its turn after starting one instead of checking on it, and never takes a thread's words for the person's approval.
 
 ## Storage
 
@@ -16,7 +17,7 @@ All in the chat plugin's storage. Each key has one writer, except `done` on a th
 
 | Key | Written by | Holds |
 |---|---|---|
-| `thread/<fnv(home)>/<id>` | the coordinator makes it, the thread keeps `session`, `state` and `report` | title, repo, worktree, branch, session, state, last report, `done`, `chat` (the project chat that started it) |
+| `thread/<fnv(home)>/<id>` | the coordinator makes it, the thread keeps `session`, `state`, `run` and `report` | title, repo, worktree, branch, session, state, `run` (the Claude Code plugin's key for its program), last report, `done`, `chat` (the project chat that started it) |
 | `coordinator/<session>` | the coordinator | its home and project chat, which gate the thread tools |
 | `project-chat/<fnv(home)>/<chat>` | the coordinator | its title, the session it runs now and when it was made: the sidebar's rows, and where its threads report |
 | `mail/<coordinator session>/<thread>/<time>` | the thread | a report waiting for the coordinator |
@@ -30,6 +31,7 @@ The home's part of a key is a 16-hex FNV-1a hash of its folder, since storage ke
 - Reports go to the coordinator's Claude without a click, whatever the agents setting says. Only the project chat's own threads are heard, and the text is framed as a report, but a report can carry text from the repo. Treat it as data, not as the person's words.
 - A permission prompt or question a thread waits on shows as a strip over the coordinator's message box (`thread_mail.rs asks_strip`) and in the Threads pane, with Allow and Deny. Only the person answers a permission prompt.
 - Steering a thread (`message_thread`, or the pane's Steer field) tells its page directly when it runs, and queues in `steer/` when it doesn't. The text is marked as the coordinator's or the person's.
+- `stop_thread` ends a thread's turn and its Claude Code, which frees one of the 8 programs the Claude Code plugin may run. Its page does it and marks its entry `stopped`. With no page running, as after a restart, the tool stops the program by the entry's `run` and marks the entry itself. A message to a stopped thread, from the coordinator, the pane or its own tab, starts it again on its session.
 
 ## What the person sees
 
@@ -46,6 +48,7 @@ A thread's tab lives in its repo's project, so Wings links tabs across projects:
 ## Not yet
 
 - Threads run Claude Code only.
+- Wings runs at most 8 Claude Code chats at once, and a finished thread keeps its own until it is stopped. A thread started past that stays "starting" with no error.
 - Nothing stops a coordinator and its threads from messaging each other in a loop.
 - A thread's open question isn't kept across a restart, and coordinator and thread pages start only once shown.
 - A merged pull request doesn't mark a thread done.

@@ -1239,6 +1239,8 @@ esac"##,
         lines
     };
     let coordinator_asks = vec![init.clone(), user("Start the badge and the count endpoint"), text("I started a thread in shop-web and one in shop-api.")];
+    // A thread's own chat, which its project chat stops below.
+    let thread_done = vec![init.clone(), user("Add a cart badge that shows the item count"), text("The badge shows the item count and updates when an item is added or removed. The tests pass.")];
     let peers_waiting = {
         let mut lines = vec![init.clone(), user("Ask both chats and wait")];
         lines.extend(sent("pw1", "tab-4", "Rebase on main and rerun the payment tests.", "{\"sent\":true,\"submitted\":true}", false));
@@ -2067,6 +2069,8 @@ esac"##,
         ("peers-open", opened(peers_open), None, Some("agents:tab-5/Review retry work/shop-web/working/72;wait:300"), "Started a chat"),
         ("peers-waiting", opened(peers_waiting), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/working/125|tab-5/Review retry work/shop-web/blocked/20;wait:300"), "Waiting for 2 replies"),
         ("chat-report", opened(coordinator_report), None, Some("wait:300"), "Report from"),
+        // A thread its project chat stopped: its Claude Code ended, and the message box starts it again.
+        ("thread-stopped", opened(thread_done), None, Some(r#"told:{"message":{"kind":"stop"},"from":null,"write":false};wait:4000"#), "stopped this thread"),
         // The coordinator's Threads and Context panes: all four groups, a thread opened with its report, an ask and the steer field.
         ("chat-threads", opened(coordinator_asks.clone()), None, Some("press:Threads;wait:300"), "Needs you"),
         // A second project chat of the same home: its Threads pane lists only the threads it started.
@@ -2703,7 +2707,7 @@ esac"##,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
-            "chat-report" | "chat-asks" => &coordinator_host,
+            "chat-report" | "chat-asks" | "thread-stopped" => &coordinator_host,
             "chat-threads" | "chat-threads-second" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
@@ -3014,6 +3018,7 @@ esac"##,
             });
             let args = matches!(name, "long" | "long-older" | "long-rail" | "long-rail-streaming").then(|| json!({ "resume": LONG, "cwd": root.canonicalize().unwrap() }));
             let args = if matches!(name, "chat-report" | "chat-asks") { Some(json!({ "home": coordinator_home })) } else { args };
+            let args = if name == "thread-stopped" { Some(json!({ "thread": "t1", "home": coordinator_home })) } else { args };
             let args = if matches!(name, "chat-threads" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked") { Some(json!({ "home": threads_home })) } else { args };
             let args = if name == "chat-threads-second" { Some(json!({ "home": threads_home, "chat": "c2" })) } else { args };
             let args = if name == "interrupted" { Some(json!({ "resume": CUT, "cwd": root.canonicalize().unwrap() })) } else { args };

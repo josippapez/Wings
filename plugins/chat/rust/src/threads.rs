@@ -3,7 +3,7 @@
 //! one writer per key: `thread/<home>/<id>` is made by `start_thread` and after that kept by the thread's own page
 //! (`thread_mail.rs`), `coordinator/<session>` and `project-chat/<home>/<chat>` by the coordinator's page, `mail/...` by the
 //! thread and drained by the coordinator, `steer/<thread>/<stamp>` by `message_thread` and drained by the thread's page. The
-//! three tools are for a coordinator's session only: one that has no `coordinator/<session>` entry is refused.
+//! tools are for a coordinator's session only: one that has no `coordinator/<session>` entry is refused.
 
 use serde_json::{Value, json};
 use wings_plugin::{host, pages, task, tools};
@@ -244,6 +244,7 @@ pub fn register() {
     tools::register("start_thread", schema("start_thread"), start_thread);
     tools::register("message_thread", schema("message_thread"), message_thread);
     tools::register("list_threads", schema("list_threads"), list_threads);
+    tools::register("stop_thread", schema("stop_thread"), stop_thread);
 }
 
 fn text(input: &Value, name: &str) -> Option<String> {
@@ -390,9 +391,39 @@ async fn list_threads(_: Value, context: Value) -> Result<Value, String> {
     let (_, home, chat) = home_of(&context)?;
     let list: Vec<Value> = threads_of_chat(&home, &chat)
         .into_iter()
-        .map(|(id, entry)| json!({ "thread": id, "title": entry["title"], "repo": entry["repo"], "branch": entry["branch"], "worktree": entry["worktree"], "state": entry["state"], "pr": entry["pr"], "done": entry["done"] }))
+        .map(|(id, entry)| json!({ "thread": id, "title": entry["title"], "repo": entry["repo"], "branch": entry["branch"], "worktree": entry["worktree"], "state": entry["state"], "pr": entry["pr"], "done": entry["done"], "report": entry["report"]["text"] }))
         .collect();
     Ok(json!({ "threads": list }))
+}
+
+/// Ends a thread's turn and its Claude Code, which frees one of the programs Wings runs at once. Its page does it and marks its
+/// entry, and a message starts it again on its session (`thread_mail::stop`). With no page running, as after Wings restarted
+/// until its tab is shown, the Claude Code plugin still runs it, and it is stopped by the key its page kept.
+async fn stop_thread(input: Value, context: Value) -> Result<Value, String> {
+    let (_, home, chat) = home_of(&context)?;
+    let Some(thread) = text(&input, "thread") else {
+        return Err("Give thread.".into());
+    };
+    let key = thread_key(&home, &thread);
+    let mut entry = kv::get(&key);
+    if entry.is_null() || owner(&entry) != chat {
+        return Err(format!("No thread \"{thread}\" in this project chat. list_threads names them."));
+    }
+    if let Some(session) = entry["session"].as_str().filter(|session| !session.is_empty())
+        && pages::tell(&crate::subagents::chat_page(session), &json!({ "kind": "stop" }), false).await.is_ok()
+    {
+        return Ok(json!({ "stopped": true }));
+    }
+    let Some(run) = entry["run"].as_str().filter(|run| !run.is_empty()) else {
+        return Err(format!("The thread \"{thread}\" has no running chat Wings can reach. If its tab is open, the person can stop it there."));
+    };
+    // One that already ended has no run to stop: it is stopped all the same.
+    drop(host::call_provider(crate::agent_list::PROVIDER, "ext", &json!({ "session": run, "name": "stop" })).await);
+    entry["state"] = json!("stopped");
+    entry["run"] = Value::Null;
+    kv::set(&key, &entry);
+    publish_now().await;
+    Ok(json!({ "stopped": true }))
 }
 
 #[cfg(test)]
@@ -609,8 +640,36 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_declares_the_three_tools() {
-        for (name, inputs) in [("start_thread", 4), ("message_thread", 2), ("list_threads", 0)] {
+    fn stop_thread_has_the_threads_page_stop_it_or_stops_its_claude_code_by_the_key_the_page_kept() {
+        let calls = wings();
+        let context = coordinator();
+        let stop = |thread: &str, context: &Value| block_on(stop_thread(json!({ "thread": thread }), context.clone()));
+        // Its page runs: the page stops its Claude Code and keeps the entry.
+        kv::set(&thread_key(HOME, "t1"), &json!({ "title": "Web", "session": "s-web", "run": "k-web", "state": "idle", "created": 1 }));
+        assert_eq!(stop("t1", &context).unwrap(), json!({ "stopped": true }));
+        assert_eq!(called(&calls, "tellPage"), [json!({ "name": "chat:s-web", "message": { "kind": "stop" }, "write": false })]);
+        assert!(called(&calls, "callProvider").is_empty());
+        assert_eq!(kv::get(&thread_key(HOME, "t1"))["state"], "idle", "the page's to mark");
+        // No page runs, as after Wings restarted: the Claude Code plugin stops the program by its key, and the entry says so.
+        kv::set(&thread_key(HOME, "t2"), &json!({ "title": "Api", "session": "s-api", "run": "k-api", "state": "idle", "created": 2 }));
+        assert_eq!(stop("t2", &context).unwrap(), json!({ "stopped": true }));
+        assert_eq!(called(&calls, "callProvider"), [json!({ "provider": "claude-code/claude", "method": "ext", "params": { "session": "k-api", "name": "stop" } })]);
+        let entry = kv::get(&thread_key(HOME, "t2"));
+        assert_eq!((&entry["state"], &entry["run"]), (&json!("stopped"), &Value::Null));
+        let listed = block_on(list_threads(json!({}), context.clone())).unwrap();
+        assert_eq!(listed["threads"][1]["state"], "stopped");
+        // Nothing to reach it by, another project chat's thread, or none: refused.
+        kv::set(&thread_key(HOME, "t3"), &json!({ "title": "New", "session": null, "state": "starting", "created": 3 }));
+        assert!(stop("t3", &context).unwrap_err().contains("no running chat"));
+        kv::set(&thread_key(HOME, "t4"), &json!({ "title": "Other", "session": "s-web", "chat": "c2", "created": 4 }));
+        assert!(stop("t4", &context).unwrap_err().contains("No thread"));
+        assert!(stop("nope", &context).unwrap_err().contains("No thread"));
+        assert_eq!(called(&calls, "tellPage").len(), 2, "t1 and t2 are tried, t3 has no page to try and a refused one none");
+    }
+
+    #[test]
+    fn the_manifest_declares_the_thread_tools() {
+        for (name, inputs) in [("start_thread", 4), ("message_thread", 2), ("list_threads", 0), ("stop_thread", 1)] {
             let schema = schema(name);
             assert_eq!(schema["properties"].as_object().unwrap().len(), inputs, "{name}");
             assert_eq!(schema["additionalProperties"], false);

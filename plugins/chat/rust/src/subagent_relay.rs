@@ -51,7 +51,7 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
         return pop(message);
     }
     // The threads of a project and its coordinator (`thread_mail.rs`): a report is waiting, a thread waits on you, its entry changed,
-    // the answer to an ask, and a message to a thread.
+    // the answer to an ask, a message to a thread, and its stop.
     match message["kind"].as_str() {
         Some("mail") => {
             crate::thread_mail::drain();
@@ -64,6 +64,7 @@ fn told(message: &Value, _from: Option<&str>, write: bool) {
         Some("thread") => return crate::threads_pane::refresh(),
         Some("answer") => return crate::thread_mail::answered(message, write),
         Some("steer") => return message["text"].as_str().map_or((), |text| crate::thread_mail::steer(text, message["from"] == "person")),
+        Some("stop") => return crate::thread_mail::stop(),
         _ => {}
     }
     // The artifact's "Ask Claude", for the chat that opened the artifact: its text goes into the message box, unsent.
