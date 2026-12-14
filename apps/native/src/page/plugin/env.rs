@@ -789,6 +789,8 @@ pub trait Env: Send + Sync + 'static {
     ) -> Result<(), String> {
         Err("Project sections aren't available in this host".into())
     }
+    /// The plugin said which past sessions belong under another (`setSessionParents`), in place of what it said before.
+    fn set_session_parents(&self, _plugin: &str, _parents: Vec<super::SessionParent>) {}
     /// The plugin said which of its section's sorts its rows are in, for every project. The host has checked the plugin
     /// declares the sort.
     fn set_section_sort(&self, _plugin: &str, _section: &str, _sort: &str) {}

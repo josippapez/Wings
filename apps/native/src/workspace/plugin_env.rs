@@ -848,6 +848,10 @@ impl Env for AppEnv {
         self.send(UiEvent::Run(Box::new(|workspace, _, cx| workspace.refresh_links(cx))));
     }
 
+    fn set_session_parents(&self, plugin: &str, parents: Vec<crate::page::plugin::SessionParent>) {
+        self.sessions.set_parents(plugin, parents);
+    }
+
     fn set_project_section(
         &self,
         plugin: &str,

@@ -63,7 +63,7 @@ pub use state::{FrameState, StatePlace, TabAgent};
 mod focus_tests;
 pub mod ui;
 
-pub use calls::{SectionIcon, SectionMark, SectionRow, SectionStatus};
+pub use calls::{SectionIcon, SectionMark, SectionRow, SectionStatus, SessionParent};
 pub(crate) use calls::runs_when_opened;
 pub use env::{
     Access, AgentEntry, ClaudeCaller, Env, LeftJob, LocalFileView, Notification, NotifyButton, OpenPane, OpenView, PaneEntry,

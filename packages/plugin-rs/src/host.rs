@@ -1061,6 +1061,14 @@ pub fn set_project_section(project: &str, section: &str, rows: &Value) -> Pendin
     call("setProjectSection", json!({ "projectId": project, "sectionId": section, "rows": rows }))
 }
 
+/// `wings.setSessionParents`: which past sessions belong under another, as a project's threads under the project chat that
+/// started them, which Past sessions lists that way. `sessions` is a list of `{ session, parent, title }`, `title` the
+/// name to list the session by or null, and takes the place of what the plugin said before. Needs `"user"` in
+/// `permissions.transcript`, and Wings 0.2.219: an older Wings rejects it.
+pub fn set_session_parents(sessions: &Value) -> Pending<Result<Value, String>> {
+    call("setSessionParents", json!({ "sessions": sessions }))
+}
+
 /// `wings.blockState`: what the block saved with `set_block_state`, or null.
 pub fn block_state() -> Pending<Result<Value, String>> {
     call("blockState", json!({}))

@@ -175,6 +175,27 @@ fn sessions_a_program_ran_through_the_agent_sdk_are_left_out() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A project's thread runs in a worktree beside the repo, outside the project's folder: it's in the project because the
+/// chat that started it is.
+#[test]
+fn a_session_under_one_in_the_project_is_in_the_project_wherever_it_ran() {
+    let dir = temp_claude_dir("parents");
+    transcript(&dir, "/w/home", "chat", &[user("/w/home", "", "plan the cart work")]);
+    transcript(&dir, "/w/shop-worktrees/badge", "badge", &[user("/w/shop-worktrees/badge", "badge", "add a cart badge")]);
+    transcript(&dir, "/w/other-worktrees/x", "stray", &[user("/w/other-worktrees/x", "x", "add a cart badge")]);
+    transcript(&dir, "/w/other", "other", &[user("/w/other", "main", "plan the trip")]);
+    let history = History::default();
+    let parents: HashMap<String, String> =
+        [("badge", "chat"), ("stray", "other")].into_iter().map(|(a, b)| (a.to_owned(), b.to_owned())).collect();
+    let home = |parents: HashMap<String, String>| Filter { project: Some("/w/home".into()), parents, ..Filter::default() };
+    let search = |q: &str, filter: Filter| sorted_ids(&history.search(std::slice::from_ref(&dir), q, &filter, 10));
+    assert_eq!(search("", home(HashMap::new())), ["chat"]);
+    assert_eq!(search("", home(parents.clone())), ["badge", "chat"]);
+    assert_eq!(search("badge", home(parents.clone())), ["badge"], "the words still narrow it");
+    assert_eq!(search("", Filter { project: Some("/w/other".into()), ..home(parents) }), ["other", "stray"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn search_matches_every_term_and_filters() {
     let dir = temp_claude_dir("search");

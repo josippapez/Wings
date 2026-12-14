@@ -72,6 +72,7 @@ pub(super) enum Seen {
     OpenPlugin(String),
     /// A plugin's section under a project: plugin, project, section, rows.
     ProjectSection(String, String, String, Option<Vec<super::SectionRow>>),
+    SessionParents(String, Vec<super::SessionParent>),
     /// A plugin's confirmed sort: plugin, section, sort.
     SectionSort(String, String, String),
     /// The chat asked for the Edit project dialog of this home.
@@ -535,6 +536,10 @@ impl Env for FakeEnv {
             rows,
         ));
         Ok(())
+    }
+
+    fn set_session_parents(&self, plugin: &str, parents: Vec<super::SessionParent>) {
+        self.record(Seen::SessionParents(plugin.into(), parents));
     }
 
     fn edit_project(&self, home: &str) {

@@ -786,6 +786,10 @@ pub struct Filter {
     pub branch: Option<String>,
     /// Last active at or after this time, in ms since the epoch.
     pub since_ms: Option<u64>,
+    /// The session each session belongs under, by id, as a project's thread under the project chat that started it. One
+    /// whose parent is in `project` matches too: a thread runs in a worktree, outside the project's folder.
+    #[serde(skip)]
+    pub parents: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -863,11 +867,22 @@ impl History {
         let opencode = self.opencode.lock().unwrap();
         let project = filter.project.as_deref().map(|p| p.trim_end_matches('/')).filter(|p| !p.is_empty());
         // Each session with the time it was last active, and its transcript if it has one.
-        let mut scope: Vec<(u64, Option<&PathBuf>, &Session)> = index
+        let listed: Vec<(u64, Option<&PathBuf>, &Session)> = index
             .iter()
             .map(|(path, t)| (t.modified, Some(path), &t.session))
             .chain(opencode.sessions.values().map(|c| (c.updated, None, &c.session)))
-            .filter(|(_, _, s)| !s.messages.is_empty() && s.by_program != Some(true) && project.is_none_or(|p| s.in_project(p)))
+            .filter(|(_, _, s)| !s.messages.is_empty() && s.by_program != Some(true))
+            .collect();
+        // A session that belongs under one in the project is in it too, wherever it ran.
+        let in_project: HashSet<&str> = match project {
+            Some(p) if !filter.parents.is_empty() => listed.iter().filter(|(_, _, s)| s.in_project(p)).map(|(_, _, s)| s.id.as_str()).collect(),
+            _ => HashSet::new(),
+        };
+        let mut scope: Vec<(u64, Option<&PathBuf>, &Session)> = listed
+            .into_iter()
+            .filter(|(_, _, s)| {
+                project.is_none_or(|p| s.in_project(p) || filter.parents.get(&s.id).is_some_and(|parent| in_project.contains(parent.as_str())))
+            })
             .collect();
         scope.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.id.cmp(&b.2.id)));
         // Resuming a session in another account copies its transcript there, so one session can have two: list the one

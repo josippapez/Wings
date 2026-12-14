@@ -5,9 +5,10 @@
 
 use crate::workspace::NotifyWorkspace;
 use std::{
+    collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -41,6 +42,7 @@ use crate::{
 };
 
 use super::Workspace;
+use crate::page::plugin::SessionParent;
 
 /// Sessions listed at first, and added by each "Show more".
 const PAGE: usize = 100;
@@ -89,6 +91,9 @@ pub(super) fn hit_title(hit: &Hit) -> String {
     )
 }
 
+/// Sessions that belong under another, by id: the one each belongs under, and the name to list it by when it has one.
+pub(super) type Parents = HashMap<String, (String, Option<String>)>;
+
 /// The history behind the sheet and the palette, kept between searches so each one reads only what was added.
 #[derive(Clone)]
 pub(super) struct Sessions {
@@ -96,6 +101,8 @@ pub(super) struct Sessions {
     source: Option<SessionSource>,
     /// Names untitled sessions, when Settings chose a model.
     ai: Option<Arc<Ai>>,
+    /// What each plugin said belongs under another (`setSessionParents`), by plugin.
+    parents: Arc<Mutex<HashMap<String, Vec<SessionParent>>>>,
 }
 
 impl Sessions {
@@ -104,7 +111,23 @@ impl Sessions {
             history: Arc::default(),
             source,
             ai,
+            parents: Arc::default(),
         }
+    }
+
+    /// What `plugin` says belongs under another, in place of what it said before.
+    pub fn set_parents(&self, plugin: &str, parents: Vec<SessionParent>) {
+        self.parents.lock().unwrap().insert(plugin.to_owned(), parents);
+    }
+
+    /// What every plugin says belongs under another.
+    pub(super) fn parents(&self) -> Parents {
+        let plugins = self.parents.lock().unwrap();
+        plugins
+            .values()
+            .flatten()
+            .map(|p| (p.session.clone(), (p.parent.clone(), p.title.clone())))
+            .collect()
     }
 
     /// Makes the next name or summary `ai` has queued, from these sessions. Blocks while the queue is empty and while the
@@ -188,6 +211,43 @@ impl Sessions {
         let account = account_of(hit.transcript.as_deref()?)?;
         claude_accounts::label(account, &self.default_account()?).map(SharedString::new)
     }
+}
+
+/// The sessions with each one that belongs under another right after it, named as `parents` says, and which ones are
+/// under another. One stays in its own place when the one it belongs under isn't listed, or is under a third itself.
+pub(super) fn nest(hits: Vec<Hit>, parents: &Parents) -> (Vec<Hit>, Vec<bool>) {
+    let listed: HashSet<String> = hits.iter().map(|hit| hit.id.clone()).collect();
+    let under = |id: &str| parents.get(id).map(|(parent, _)| parent).filter(|parent| listed.contains(*parent));
+    let nested: HashSet<String> = hits
+        .iter()
+        .filter(|hit| under(&hit.id).is_some_and(|parent| under(parent).is_none()))
+        .map(|hit| hit.id.clone())
+        .collect();
+    let mut children: HashMap<String, Vec<Hit>> = HashMap::new();
+    let mut top = Vec::new();
+    for mut hit in hits {
+        if let Some((parent, title)) = parents.get(&hit.id) {
+            if let Some(title) = title {
+                hit.title = Some(title.clone());
+            }
+            if nested.contains(&hit.id) {
+                children.entry(parent.clone()).or_default().push(hit);
+                continue;
+            }
+        }
+        top.push(hit);
+    }
+    let mut list = (Vec::new(), Vec::new());
+    for hit in top {
+        let under = children.remove(&hit.id).unwrap_or_default();
+        list.0.push(hit);
+        list.1.push(false);
+        for child in under {
+            list.0.push(child);
+            list.1.push(true);
+        }
+    }
+    list
 }
 
 /// How a manifest's `resumes` names the agent.
@@ -452,6 +512,8 @@ pub(super) struct Sheet {
     pub(super) results: Option<Results>,
     /// The account each of `results.sessions` ran under, by name, when it isn't the default one.
     pub(super) accounts: Vec<Option<SharedString>>,
+    /// Which of `results.sessions` sit under the one before them, as a project's threads under its chat.
+    pub(super) nested: Vec<bool>,
     searching: bool,
     menu: Option<Menu>,
     /// The session whose resume command was copied a moment ago.
@@ -513,6 +575,7 @@ impl Workspace {
             limit: PAGE,
             results: None,
             accounts: Vec::new(),
+            nested: Vec::new(),
             searching: false,
             menu: None,
             copied: None,
@@ -592,10 +655,12 @@ impl Workspace {
             return;
         };
         let query = sheet.field.read(cx).text.clone();
+        let parents = self.sessions.parents();
         let filter = Filter {
             project: (!sheet.all).then(|| self.config.project.to_string_lossy().into_owned()),
             branch: sheet.branch.clone(),
             since_ms: sheet.since.ms(),
+            parents: parents.iter().map(|(id, (parent, _))| (id.clone(), parent.clone())).collect(),
         };
         let limit = sheet.limit;
         let sessions = self.sessions.clone();
@@ -604,16 +669,18 @@ impl Workspace {
             if !query.trim().is_empty() {
                 cx.background_executor().timer(TYPING).await;
             }
-            let (found, accounts) = cx
+            let (found, accounts, nested) = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = sessions.search(&query, &filter, limit);
+                    let mut found = sessions.search(&query, &filter, limit);
+                    let nested;
+                    (found.sessions, nested) = nest(std::mem::take(&mut found.sessions), &parents);
                     let accounts = found
                         .sessions
                         .iter()
                         .map(|hit| sessions.account_label(hit))
                         .collect();
-                    (found, accounts)
+                    (found, accounts, nested)
                 })
                 .await;
             // Still loading OpenCode's sessions, or the semantic index's helper: the sheet asks again.
@@ -622,6 +689,7 @@ impl Workspace {
                 if let Some(sheet) = &mut this.sheet {
                     sheet.results = Some(found);
                     sheet.accounts = accounts;
+                    sheet.nested = nested;
                     sheet.searching = false;
                     cx.notify_workspace();
                 }
@@ -1236,11 +1304,14 @@ impl Workspace {
         let menu_open = sheet.menu == Some(Menu::Session(hit.id.clone()));
         let copied = sheet.copied.as_ref() == Some(&hit.id);
         let group = SharedString::from(format!("session-{at}"));
+        // A project's thread, under the chat that started it: its mark lines up with that chat's title.
+        let nested = sheet.nested.get(at).copied().unwrap_or(false);
         div()
             .id(("history-session", at))
             .children(ui::spot(|| format!("history-row-{at}")))
             .group(group.clone())
             .relative()
+            .when(nested, |row| row.ml(AGENT_MARK_INDENT))
             .flex()
             .items_start()
             .gap(px(8.0))

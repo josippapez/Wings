@@ -328,6 +328,76 @@ fn a_click_on_the_branch_filter_while_its_menu_is_open_closes_it() {
     }
 }
 
+/// A project's threads run in worktrees beside the repo, outside the project's folder, and were listed only over every
+/// project, each as a session of its own named by its task. They sit under the project chat that started them, by the
+/// names the chat gave them, in the project and over every project, and a session the chat named no parent for stays
+/// where it was.
+#[test]
+fn a_projects_threads_are_listed_under_the_chat_that_started_them_by_their_titles() {
+    const CHAT: &str = "2d0a9e3c-5f4b-4c7d-9e8f-9a0b1c2d3e4f";
+    const BADGE: &str = "3e1b0f4d-6a5c-4d8e-8f9a-0b1c2d3e4f5a";
+    const SAVED: &str = "4f2c1a5e-7b6d-4e9f-9a0b-1c2d3e4f5a6b";
+    let home = folder("home");
+    let worktrees = folder("shop-worktrees");
+    let claude = made_up_claude(
+        &folder("home-claude"),
+        &[
+            (CHAT, &home, "", "Plan the cart work", "Two threads started"),
+            (BADGE, &worktrees.join("cart-badge"), "cart-badge", "You are a thread of Shop. Add a cart badge", "Done"),
+            (SAVED, &worktrees.join("saved-carts"), "saved-carts", "You are a thread of Shop. Save carts", "Done"),
+            (LOGIN, &folder("elsewhere"), "main", "Fix the login redirect", "Fixed"),
+        ],
+    );
+    let (app, mut window) = open_over(&home, &claude);
+    window.update(|w, _, _| {
+        w.sessions.set_parents(
+            "chat",
+            vec![
+                crate::page::plugin::SessionParent { session: BADGE.into(), parent: CHAT.into(), title: Some("Add a cart badge".into()) },
+                crate::page::plugin::SessionParent { session: SAVED.into(), parent: CHAT.into(), title: None },
+            ],
+        )
+    });
+    let rows = |window: &TestAppWindow<Workspace>| -> Vec<(String, bool, String)> {
+        window.read(|w, _| {
+            let sheet = w.sheet.as_ref().unwrap();
+            let sessions = sheet.results.as_ref().map_or(&[][..], |r| &r.sessions[..]);
+            sessions
+                .iter()
+                .zip(&sheet.nested)
+                .map(|(hit, nested)| (hit.id.clone(), *nested, crate::workspace::history::hit_title(hit)))
+                .collect()
+        })
+    };
+    let under_chat = |rows: &[(String, bool, String)]| -> Vec<(String, bool, String)> {
+        let at = rows.iter().position(|(id, ..)| id == CHAT).expect("the chat is listed");
+        let mut threads = rows[at + 1..].iter().take_while(|(_, nested, _)| *nested).cloned().collect::<Vec<_>>();
+        threads.sort();
+        threads
+    };
+    let threads = vec![
+        (BADGE.to_owned(), true, "Add a cart badge".to_owned()),
+        (SAVED.to_owned(), true, "You are a thread of Shop. Save carts".to_owned()),
+    ];
+
+    window.update(|w, window, cx| w.open_history(window, cx));
+    wait_for(&app, &window, |w| w.sheet.as_ref().is_some_and(|s| s.results.is_some()), "no results");
+    let listed = rows(&window);
+    assert_eq!(listed.len(), 3, "the project's chat and its threads only: {listed:?}");
+    assert_eq!(under_chat(&listed), threads);
+
+    window.update(|w, _, cx| w.refine_history(|sheet| sheet.all = true, cx));
+    wait_for(
+        &app,
+        &window,
+        |w| w.sheet.as_ref().unwrap().results.as_ref().is_some_and(|r| r.total == 4),
+        "every project's sessions never came",
+    );
+    let listed = rows(&window);
+    assert_eq!(under_chat(&listed), threads);
+    assert!(listed.iter().any(|(id, nested, _)| id == LOGIN && !nested), "{listed:?}");
+}
+
 #[test]
 fn the_history_sheet_lists_this_projects_sessions_then_everyones_and_narrows_by_words_and_branch() {
     let project = folder("sheet");

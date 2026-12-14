@@ -588,6 +588,7 @@ impl Shared {
             | "openSettings" | "emit" => self.forge_call(method, params, reply, access),
             "setProjectSection" => reply.done(self.set_project_section(&access, &params)),
             "setSectionSort" => reply.done(self.set_section_sort(&access, &params)),
+            "setSessionParents" => reply.done(self.set_session_parents(&access, &params)),
             "setBadge" => reply.done(self.set_badge(&access, &params)),
             "setPaneStatus" => reply.done(self.set_pane_status(&access, &params)),
             "actionDone" => {
@@ -1473,6 +1474,8 @@ mod pictures;
 mod pr_tracker;
 mod sections;
 pub use sections::{SectionIcon, SectionMark, SectionRow, SectionStatus};
+mod session_parents;
+pub use session_parents::SessionParent;
 #[cfg(test)]
 mod disk_usage;
 #[cfg(all(test, unix))]
