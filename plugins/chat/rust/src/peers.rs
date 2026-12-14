@@ -180,12 +180,18 @@ fn listed(c: &Chat, at: usize, id: &str) -> Option<Listed> {
 }
 
 /// Who a message from the row at `at` to `id` went to now: the agent running the session `list_sessions` named for `id`,
-/// whatever its tab is now, else the agent with that id.
-fn who_at(c: &Chat, at: usize, id: &str) -> (Option<Peer>, Option<Listed>) {
+/// whatever its tab is now, else, when `bare`, the agent with that id.
+fn who_at(c: &Chat, at: usize, id: &str, bare: bool) -> (Option<Peer>, Option<Listed>) {
     match listed(c, at, id) {
         Some(listed) => (PEERS.with(|peers| peers.borrow().iter().find(|peer| peer.session.as_deref() == Some(listed.session.as_str())).cloned()), Some(listed)),
-        None => (peer(id), None),
+        None => (peer(id).filter(|_| bare), None),
     }
+}
+
+/// Whether the tab `tool` names is still the one its message went to: a call read back as the page opened may be from
+/// before Wings last started, and the chat that has that tab now, in any project, never got it.
+fn current(c: &Chat, tool: &Tool) -> bool {
+    !c.session.read_calls.contains(&tool.id)
 }
 
 /// What Open shows: the agent where it runs now, by its tab's id, else its chat opened again on its session.
@@ -206,7 +212,7 @@ fn opens(id: &str, who: Option<&Peer>, listed: Option<&Listed>) -> Opens {
 /// What the Open of a message from the row at `at` to `id` shows.
 #[cfg(test)]
 pub fn opens_at(c: &Chat, at: usize, id: &str) -> Opens {
-    let (who, listed) = who_at(c, at, id);
+    let (who, listed) = who_at(c, at, id, true);
     opens(id, who.as_ref(), listed.as_ref())
 }
 
@@ -311,7 +317,7 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
         return helper_card(tool, call, c);
     }
     let target = target_of(tool, call);
-    let (who, listed) = target.as_deref().map_or((None, None), |id| who_at(c, at, id));
+    let (who, listed) = target.as_deref().map_or((None, None), |id| who_at(c, at, id, current(c, tool)));
     let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| listed.as_ref().map(|listed| listed.name.clone()).filter(|name| !name.is_empty())).or_else(|| (!call.opens).then(|| call.target.clone())).unwrap_or_else(|| if call.project.is_empty() { "a new chat".to_owned() } else { call.project.clone() });
     let place = who.as_ref().map(|p| if p.terminal { format!("{} · terminal", p.project) } else { p.project.clone() }).or_else(|| listed.as_ref().map(|listed| listed.project.clone())).unwrap_or_else(|| call.project.clone());
     let sent = sent_of(tool);
@@ -345,7 +351,7 @@ pub fn card_of(tool: &Tool, call: &Call, at: usize, c: &Chat) -> Node {
 
 /// The card for a message another agent sent this chat.
 pub fn reply_card(at: usize, from: &str, body: &str, c: &Chat) -> Node {
-    let (who, listed) = who_at(c, at, from);
+    let (who, listed) = who_at(c, at, from, true);
     let name = who.as_ref().map(|p| p.name.clone()).filter(|name| !name.is_empty()).or_else(|| listed.as_ref().map(|listed| listed.name.clone())).unwrap_or_else(|| from.to_owned());
     // What Claude asked that agent last before the answer: its message, so the card says what the answer is to.
     let asked = c.session.rows_in(..at).rev().find_map(|(_, row)| match row {
@@ -374,7 +380,7 @@ fn waiting(c: &Chat) -> Vec<(Peer, String)> {
         if !matches!(sent_of(tool), Sent::Delivered) || replied_after(c, at, &id) || seen.iter().any(|(p, _)| p.id == id) {
             continue;
         }
-        if let (Some(p), _) = who_at(c, at, &id)
+        if let (Some(p), _) = who_at(c, at, &id, current(c, tool))
             && matches!(p.state, State::Working | State::Needs)
             && !seen.iter().any(|(seen, _)| seen.id == p.id)
         {
@@ -488,4 +494,52 @@ fn mark_of(who: Option<&Peer>) -> Option<Node> {
 /// The verb's icon at the head of a card.
 fn verb_icon(shape: &[&str]) -> Node {
     lead(icon(24, 2.0, shape).prop("size", 13).prop("tone", "muted"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::session::Session;
+
+    /// A `send_to_agent` to `to` that went in, as Claude Code writes it and its transcript keeps it.
+    fn sent(id: &str, to: &str, said: &str) -> Vec<Value> {
+        vec![
+            json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": crate::peer_call::SEND, "input": { "pane_id": to, "message": said } }] } }),
+            json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": r#"{"sent":true,"submitted":true}"#, "is_error": false }] } }),
+        ]
+    }
+
+    fn working(tab: &str, name: &str, session: &str) -> Peer {
+        Peer { id: tab.into(), name: name.into(), project: "Other project".into(), terminal: false, mark: "claude".into(), state: State::Working, since: Some(1_000), session: Some(session.into()) }
+    }
+
+    fn shown() -> Option<String> {
+        chat::with(|c| strip(c).map(|node| wings_plugin::ui::tree_json(node).to_string()))
+    }
+
+    /// Wings numbers its tabs from zero each time it starts. A message this chat sent to tab-46 days ago, read back from
+    /// its transcript as the page opens, went to no chat that has tab-46 now: the strip listed that one, from another
+    /// project, as working on the reply. A message sent since the page opened went to the chat on its tab.
+    #[test]
+    fn a_message_from_before_the_page_opened_waits_on_no_chat_that_has_its_tab_now() {
+        let earlier = sent("p1", "tab-46", "Check the import");
+        chat::with(|c| {
+            c.session = Session::default();
+            c.session.read_back(&earlier);
+            earlier.iter().for_each(|entry| c.session.take_in(entry));
+        });
+        hear(vec![working("tab-46", "Fix the login page", "s-other"), working("tab-4", "Rerun the tests", "s-new")]);
+        assert_eq!(shown(), None, "the chat on tab-46 now never got that message");
+        chat::with(|c| {
+            for line in sent("p2", "tab-4", "Rerun the tests please") {
+                c.session.hear(&line);
+            }
+        });
+        let strip = shown().expect("a message sent since waits on the chat it went to");
+        assert!(strip.contains("Rerun the tests") && !strip.contains("Fix the login page"), "{strip}");
+        chat::with(|c| c.session = Session::default());
+        hear(Vec::new());
+    }
 }

@@ -448,6 +448,9 @@ pub struct Session {
     pub restored: Option<String>,
     /// The background tasks heard of, running or ended, in the order they started.
     pub tasks: Vec<Task>,
+    /// The ids of the calls in the transcript read back as the page opened: made before it, maybe before Wings last
+    /// started and numbered its tabs from zero again, so a tab one of them names may hold another chat now (`peers.rs`).
+    pub read_calls: HashSet<String>,
     /// The goal `/goal` set, while Claude Code works to meet it (`goal.rs`).
     pub goal: Option<crate::goal::Goal>,
     /// The scheduled tasks and the wakeup this chat's Claude set (`scheduled.rs`).
@@ -596,11 +599,14 @@ impl Session {
     }
 
     /// Says so at the top when a transcript read back came to the most entries the host gives (`HISTORY_ALL`): a
-    /// session longer than that has its earlier messages unread, which a conversation starting mid-way would hide.
+    /// session longer than that has its earlier messages unread, which a conversation starting mid-way would hide. Keeps
+    /// the ids of the calls in it (`read_calls`).
     pub fn read_back(&mut self, entries: &[Value]) {
         if entries.len() >= HISTORY_ALL as usize {
             self.say(Item::Divider(EARLIER_NOT_LOADED.to_owned()));
         }
+        let blocks = entries.iter().flat_map(|entry| entry["message"]["content"].as_array().into_iter().flatten());
+        self.read_calls.extend(blocks.filter(|block| block["type"] == "tool_use").filter_map(|block| block["id"].as_str().map(str::to_owned)));
     }
 
     /// Drops your message at `at` and everything after it.
