@@ -40,6 +40,9 @@ The home's part of a key is a 16-hex FNV-1a hash of its folder, since storage ke
 - **Context pane** (`context_pane.rs`): the instructions (saved to `CLAUDE.md`), the models, the repos with "Edit repos…", the memory and the files in `context/`. Models picks the project chats' model, which switches the open project chat at once, and the threads' model and effort, which `start_thread` starts each new thread on. Each defaults to Claude Code's own default.
 - **The header's Threads button**: "Threads 4 · 1 needs you", or one count on a narrow window.
 - **The sidebar** lists each project's threads under it. A click shows the coordinator with that thread open (`SectionRow.select`, `wings.onSectionSelect`). With several project chats, each is a row with its threads under it (`SectionRow.parent`), and a click shows its own tab.
+- **Names**: a thread's Claude Code session starts named after its title, as a `/rename` would, so its tab, its row and its session show that title. A session that already has a name of its own keeps it.
+- **claude.ai and the Claude app**: Remote Control names a thread's session "<project> · <thread title>" and a project chat's "<project> · <its title>", or just the project's name when it has none.
+- **Past sessions** lists each thread right under the project chat session that started it, indented and named by its title, in the project's list and over every project. The chat plugin says which sessions those are (`wings.setSessionParents`) for the homes that still exist, so a thread of a deleted project is listed as a session of its own. A thread whose project chat session isn't listed, as when a search finds only the thread, stays in its own place.
 - **Done** is the person's call: Mark done and Reopen. Nothing marks a thread done by itself.
 
 ## The live thread in the pane
@@ -53,4 +56,5 @@ A thread's tab lives in its repo's project, so Wings links tabs across projects:
 - Nothing stops a coordinator and its threads from messaging each other in a loop.
 - A thread's open question isn't kept across a restart, and coordinator and thread pages start only once shown.
 - A merged pull request doesn't mark a thread done.
+- A repo's Chats list in the sidebar shows neither a project's chats nor its threads: they run outside the repo's folder.
 - A project chat stays listed in the sidebar after its tab closes, and its row then starts it on a new session. There is no way to remove one. The Threads header counts the project chats' rows with the threads.
