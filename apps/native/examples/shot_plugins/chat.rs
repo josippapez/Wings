@@ -1357,28 +1357,7 @@ esac"##,
     };
     let live_mid = live_run(2, true);
     let live_done = live_run(4, false);
-    // Seven changed files, for the Changes pane that stacks every diff: the first two open, the rest folded.
-    let edited_many = {
-        let mut lines = edited.clone();
-        let end = lines.len() - 2;
-        for (n, name) in ["checkout.ts", "orders.ts", "tax.ts", "shipping.ts", "stock.ts"].iter().enumerate() {
-            let path = format!("/work/shop/src/{name}");
-            let content = format!("export function {}() {{\n  return {n};\n}}\n\nexport const rate = 0.{n};", name.trim_end_matches(".ts"));
-            let id = format!("m{n}");
-            lines.insert(end + n * 2, tool(&id, "Write", json!({ "file_path": path, "content": "" })));
-            lines.insert(end + n * 2 + 1, edit_done(&id, json!({ "type": "create", "filePath": path, "content": content, "structuredPatch": [], "originalFile": null, "userModified": false })));
-        }
-        lines
-    };
     let edited_undo = edited.clone();
-    // A note outside the project too, which the side panel counts apart from the project's changes.
-    let edited_elsewhere = {
-        let mut lines = edited.clone();
-        let end = lines.len() - 2;
-        lines.insert(end, tool("e4", "Write", json!({ "file_path": "/notes/discounts.md", "content": "" })));
-        lines.insert(end + 1, edit_done("e4", json!({ "type": "create", "filePath": "/notes/discounts.md", "content": "Discounts are 10%.", "structuredPatch": [], "originalFile": null, "userModified": false })));
-        lines
-    };
     // A file deep in long folders with a long name: the name stays on one line and the folders are cut.
     let edited_long = {
         let long = "/work/shop/src/BoundedContext/CareProvision/Domain/Shop.Digital.Core.CareProvision.Domain/MedicationRequestHospitalStatus.cs";
@@ -1952,8 +1931,6 @@ esac"##,
         ("helpers-finished-open", helpers_finished.clone(), None, Some("press:Helpers"), "Finished · 10 · 1 failed"),
         ("helpers-finished-unfolded", helpers_finished, None, Some("press:Helpers;row:Finished · "), "Survey the cart module"),
         ("helpers-ask", helpers_ask, None, None, "make deploy-preview"),
-        // The Changes pane counts and shows only what Claude changed in this session's folder, not the note it wrote elsewhere.
-        ("session-changes", edited_elsewhere, None, Some("press:Changes"), "changed"),
         ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("row:Ran 1 command"), "Odgovor"),
@@ -2003,12 +1980,10 @@ esac"##,
         ("pane-session", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Tasks;press:Close"), "Review"),
-        ("pane-changes", panes_session.clone(), None, Some("press:Changes"), "changed"),
-        ("pane-drag", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower;wait:800;dragedge:1176,160"), "changed"),
+        ("pane-drag", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider;wait:800;dragedge:1176,160"), "Writing the test"),
         ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
-        ("pane-changes-narrow", panes_session.clone(), None, Some("press:Changes;wait:500;press:Make the pane narrower"), "changed"),
-        ("pane-changes-split", panes_session.clone(), None, Some("press:Changes"), "changed"),
-        ("pane-changes-many", edited_many, None, Some("press:Changes"), "changed"),
+        ("pane-wide", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider"), "Writing the test"),
+        ("pane-split", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-helpers", panes_session.clone(), None, Some("press:Helpers;row:Finished · 1"), "Check the rounding in the cart"),
         // The title as the menu of the project's tabs: open, filtered by what is typed, typed past every tab (only Search
@@ -2746,7 +2721,7 @@ esac"##,
             // At 640 the trust card shows as a first run there does, beside the panel's rail.
             "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
-            "ask-edit-split" | "edits-split" | "pane-changes-split" => &split,
+            "ask-edit-split" | "edits-split" | "pane-split" => &split,
             _ => &host,
         };
         let fixture = root.join(format!("{name}.jsonl"));
@@ -2980,7 +2955,7 @@ esac"##,
         } else if name == "pane-shut" {
             // Tasks opened and put away with the close button.
             &[1280.0]
-        } else if ["pane-closed", "pane-tasks", "pane-changes"].contains(&name) {
+        } else if ["pane-closed", "pane-tasks"].contains(&name) {
             // The chat stays where it was as the pane opens, down to 1,150; the widths in between show it narrowing.
             &[1600.0, 1440.0, 1280.0, 1150.0, 1000.0, 640.0]
         } else if ["chat-wide", "chat-full"].contains(&name) {
@@ -3006,11 +2981,11 @@ esac"##,
             &[1280.0]
         } else if ["pane-live", "pane-live-done"].contains(&name) {
             &[1280.0, 1000.0]
-        } else if name == "pane-changes-split" {
+        } else if name == "pane-split" {
             &[1280.0, 1000.0, 640.0]
-        } else if name == "pane-changes-narrow" {
-            // Changes opens as wide as the page allows; its button narrows it. It is there only where the pane and the
-            // conversation both fit, so 640 has none to press.
+        } else if name == "pane-wide" {
+            // The pane's button widens it. It is there only where the pane and the conversation both fit, so 640 has none
+            // to press.
             &[1280.0, 1000.0]
         } else if name == "tabs-title-narrow" {
             &[640.0, 540.0]
