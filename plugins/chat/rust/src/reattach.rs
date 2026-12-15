@@ -706,6 +706,66 @@ mod page {
             assert!(chat::with(|c| matches!(&c.state, chat::State::Failed(why) if why == chat::NO_PROVIDER)));
         }
 
+        /// A double click launched twice before the first start: two Claude Codes ran the session, and the tab followed one.
+        #[test]
+        fn a_chat_launched_twice_at_once_starts_one_claude_code_with_the_first_message() {
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "heard": 0, "lines": [], "args": [] }));
+            chat::with(|c| c.first_prompt = Some("carry on".into()));
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            task::block_on(async {});
+            let spawned = crate::link::testing::spawned(&calls.borrow());
+            assert_eq!(spawned.len(), 1);
+            assert!(spawned[0]["input"].as_str().unwrap().contains("carry on"), "{}", spawned[0]["input"]);
+        }
+
+        /// Wings where the Claude Code plugin answers every start with the key `k0`: the first `new` ones as started, the
+        /// rest as running the session already with no chat following it. `launched` runs as the first start is on its way.
+        fn wings_handing_back(new: usize, launched: impl Fn() + 'static) -> Calls {
+            let calls = Calls::default();
+            let kept = calls.clone();
+            host::testing::answer(move |method, params| {
+                kept.borrow_mut().push((method.to_owned(), params.clone()));
+                if params["method"] == "start" {
+                    let starts = crate::link::testing::spawned(&kept.borrow()).len();
+                    if starts == 1 {
+                        launched();
+                    }
+                    return Ok(json!({ "session": "k0", "running": starts > new }));
+                }
+                let attached = json!({ "running": true, "claude_session": SESSION, "heard": 0, "lines": [], "args": [] });
+                Ok(crate::link::testing::answer_attaching(method, params, attached).unwrap_or(Value::Null))
+            });
+            calls
+        }
+
+        fn stops(calls: &Calls) -> Vec<Value> {
+            provider_calls(calls, "ext").into_iter().filter(|call| call["params"]["name"] == "stop").collect()
+        }
+
+        /// A tab started its session again while the Claude Code it started before its page was replaced still ran:
+        /// two ran the session, and the tab followed neither. It follows that one, and sends its message to it.
+        #[test]
+        fn a_chat_handed_the_claude_code_that_runs_its_session_follows_it_and_sends_the_first_message() {
+            let calls = wings_handing_back(0, || {});
+            chat::with(|c| c.first_prompt = Some("carry on".into()));
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            task::block_on(async {});
+            assert!(chat::with(|c| matches!(&c.input, Some(crate::link::Input::Provider(key)) if key == "k0")));
+            assert!(crate::link::testing::writes(&calls.borrow()).iter().any(|text| text.contains("carry on")));
+        }
+
+        /// A second click landed while the first start was on its way: the first stopped the Claude Code it started, which
+        /// the second was following.
+        #[test]
+        fn a_chat_launched_again_as_it_started_follows_the_claude_code_it_started() {
+            let calls = wings_handing_back(1, || chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default()));
+            chat::launch_with(Some(SESSION.into()), crate::fork::Launch::default());
+            task::block_on(async {});
+            assert!(stops(&calls).is_empty(), "{:?}", stops(&calls));
+            assert!(chat::with(|c| matches!(&c.input, Some(crate::link::Input::Provider(key)) if key == "k0")));
+        }
+
         #[test]
         fn a_chat_resuming_a_session_has_the_claude_code_plugin_start_it_with_remote_control_on() {
             let calls = wings_with_provider(json!([]), json!({ "running": true, "heard": 0, "lines": [], "args": [] }));

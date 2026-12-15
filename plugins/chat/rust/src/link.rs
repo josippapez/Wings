@@ -297,11 +297,13 @@ pub fn go(run: u32, key: &str, from: u64, taken_over: bool) -> impl Future<Outpu
 }
 
 /// Starts Claude Code `program` with `flags` beside the chat's own, in `cwd`, reading `opening` first, going on with
-/// `resume`, under the account `account` says (`account_params`): the session key the Claude Code plugin runs it as.
-pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, resume: Option<&str>, account: Value) -> Result<String, String> {
+/// `resume`, under the account `account` says (`account_params`): the session key the Claude Code plugin runs it as, and
+/// whether it ran already with no chat following it, which read nothing of `opening`.
+pub async fn start(program: &str, flags: &[String], cwd: &str, opening: &str, resume: Option<&str>, account: Value) -> Result<(String, bool), String> {
     let params = json!({ "folder": cwd, "program": program, "flags": flags, "input": opening, "resume": resume, "account": account });
     let answer = host::call_provider(PROVIDER, "start", &params).await?;
-    answer["session"].as_str().map(str::to_owned).ok_or_else(|| "The Claude Code plugin started no session".into())
+    let key = answer["session"].as_str().map(str::to_owned).ok_or("The Claude Code plugin started no session")?;
+    Ok((key, answer["running"] == true))
 }
 
 /// Starts a session of `provider`, one that answers the contract's calls itself, in `folder`, or goes on with `resume`,

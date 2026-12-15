@@ -758,9 +758,9 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
 
 /// Starts Claude Code `run` in the tab, going on with `resume` as `how` says, with the folder's trust as `grant` has it.
 pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, grant: crate::trust::Grant) {
-    let (cwd, program, start_mode, dirs, prompt, agent, brought) = with(|c| {
+    let (cwd, program, start_mode, dirs, agent, brought) = with(|c| {
         let dirs: Vec<String> = c.home_dirs.iter().chain(c.dirs.iter().filter(|dir| !c.home_dirs.contains(dir))).cloned().collect();
-        (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), dirs, c.first_prompt.take(), c.agent_type.clone(), c.bring)
+        (c.cwd.clone(), c.program.clone(), c.session.start_mode.clone(), dirs, c.agent_type.clone(), c.bring)
     });
     // Each value joined to its flag: Wings passes a program nothing else.
     let mut flags: Vec<String> = fork::flags(resume.as_deref(), &how, &dirs, brought).into_iter().collect();
@@ -796,16 +796,35 @@ pub(crate) async fn start_claude(run: u32, resume: Option<String>, how: Launch, 
         Some(_) => Vec::new(),
     };
     let choice = with(|c| opening_choice(c, accounts, &prefs::model_choice().get(), &prefs::session_choice().get()));
-    let opening = opening + &choice + &prompt.map(|text| with(|c| first_message(c, &text))).unwrap_or_default();
     // The Claude Code plugin runs it in its main, in Wings' terminal server, so the turn goes on while Wings or either
     // plugin restarts or updates, and this tab follows it again after.
     if !crate::link::provider_on().await {
         return with(|c| if c.run == run { c.state = State::Failed(NO_PROVIDER.into()) });
     }
-    let key = match crate::link::start(&program, &flags, &cwd, &opening, resume.as_deref(), account_params).await {
-        Ok(key) => key,
+    // A start that a later one replaced while it got ready, as a double click does, starts nothing: the later one goes on,
+    // with the first message. Its `begin` couldn't stop this one, which had no input yet.
+    let Some((prompt, relayed)) = with(|c| (c.run == run).then(|| (c.first_prompt.take(), c.first_relayed))) else {
+        return;
+    };
+    let opening = opening + &choice + &prompt.as_deref().map(|text| with(|c| first_message(c, text))).unwrap_or_default();
+    let (key, running) = match crate::link::start(&program, &flags, &cwd, &opening, resume.as_deref(), account_params).await {
+        Ok(started) => started,
         Err(error) => return with(|c| if c.run == run { c.state = State::Failed(error) }),
     };
+    // Replaced while it started: the later start is handed this Claude Code if it goes on with the same session, and one
+    // no chat follows stops by itself.
+    if with(|c| c.run != run) {
+        return;
+    }
+    // The session's Claude Code ran already with no chat following it, as one a page started just before it was replaced
+    // does: the chat follows it as a page that opens in place of another does, and sends the first message once it does.
+    if running {
+        with(|c| (c.first_prompt, c.first_relayed) = (prompt, relayed));
+        if !crate::reattach::follow_again(&key, resume).await {
+            with(|c| if c.run == run { c.state = State::Failed("Claude Code stopped as it started".into()) });
+        }
+        return;
+    }
     let Some(attached) = crate::link::attach(&key).await else {
         return with(|c| if c.run == run { c.state = State::Failed("Claude Code stopped as it started".into()) });
     };
@@ -1103,6 +1122,13 @@ pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Fu
         return input.stop();
     }
     write(restore_choice);
+    // A start handed a Claude Code that ran already wrote it no first message.
+    if let Some(text) = with(|c| c.first_prompt.take()) {
+        write(move |c, n| {
+            let relayed = std::mem::take(&mut c.first_relayed);
+            say(c, Outgoing { text, relayed, ..Outgoing::default() }, n)
+        });
+    }
     // A chat moved into a worktree sends its first message once Claude Code runs there.
     crate::worktree::started(run);
     crate::auto_continue::started();
