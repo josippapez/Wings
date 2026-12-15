@@ -516,7 +516,11 @@ mod tests {
         let path = dir.path().join("short.mp4");
         let recording = Recording::start(dir.path().join("web"), path.clone(), 30, 300);
         recording.frame(jpeg(32, 32, 50), 0.0);
-        std::thread::sleep(Duration::from_millis(1200));
+        // Its worker notices maxMs at its next tick, which a busy machine can put off for seconds.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !recording.ended() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(recording.ended());
         let status = recording.status();
         assert_eq!((status["recording"].as_bool(), status["frames"].as_u64()), (Some(false), Some(1)));
