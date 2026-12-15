@@ -583,10 +583,11 @@ fn graph_default_open_view_uses_an_owned_native_window_with_local_focus_and_clea
         "hidden primary sidebar still focused",
         |_| data.saved("graph-window", "graph-scope", "sidebar") == Some(json!(false)),
     );
-    assert_eq!(
-        data.saved("graph-window", "graph-scope", "main"),
-        Some(json!(true))
-    );
+    // Going from one Wings window to another can tell main "unfocused" and then "focused", and main hears them on its own
+    // thread.
+    until(&app, &mut window, "main lost focus to Wings' own window", |_| {
+        data.saved("graph-window", "graph-scope", "main") == Some(json!(true))
+    });
     assert_eq!(app.windows().len(), 2);
     host.send_action("0", "graph", |_| {});
     until(
