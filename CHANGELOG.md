@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.221 · 2026-12-15
+
+- **The prompt rail's card says when Claude answered**: hovering a prompt's tick on the rail shows the time Claude finished answering it.
+- **Plugins since 0.2.220**: Chat 0.106.0 folds a finished turn's work under a "Worked for" line over its answer, keeps Claude's thoughts in the step list, shows the last lines of a command's output, puts Fork and Rewind under an answer with the time it finished, marks a message sent while Claude works as Steer and a stopped turn as "You stopped it", opens a card of the chat's folder, editor, branch, pull request and changes from the branch button, and gives the side pane a + menu.
+
 ## 0.2.220 · 2026-12-14
 
 - **Cmd-C copies a double-clicked word in a chat**: while the message box had the keyboard, a word you double-clicked in the messages showed as selected, but Cmd-C copied nothing and left the old clipboard in place. Only right-click Copy worked.
