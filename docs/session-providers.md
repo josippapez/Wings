@@ -131,7 +131,7 @@ session <key>" for a key it doesn't run (`attach` answers `{ running: false }` i
 
 | call | in | out |
 |---|---|---|
-| `start` | `folder`, `program?` (`claude` or `claude-rtk`), `flags[]` (each `--x` or `--x=y`), `input` (the opening lines, may be empty), `resume?` (refused when a run here already goes on with that session), `account` `{ session?, name?, pick, bring }` | `{ session }`: the key every frame and `ext` of this program uses. The program's arguments are `-p --input-format=stream-json --output-format=stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool=stdio --replay-user-messages --prompt-suggestions=true`, then `flags` |
+| `start` | `folder`, `program?` (`claude` or `claude-rtk`), `flags[]` (each `--x` or `--x=y`), `input` (the opening lines, may be empty), `resume?` (a run here that goes on with that session, from its start, and that no chat follows is answered instead, with `running` true and `input` unread; one a chat follows is refused; a fork starts its own), `account` `{ session?, name?, pick, bring }` | `{ session, running? }`: the key every frame and `ext` of this program uses. The program's arguments are `-p --input-format=stream-json --output-format=stream-json --verbose --include-partial-messages --include-hook-events --permission-prompt-tool=stdio --replay-user-messages --prompt-suggestions=true`, then `flags` |
 | `ext` `write` | `text` (as it is, with its trailing `\n`) | |
 | `ext` `stop` | | closes the program's input |
 | `ext` `note` | `note` (kept with the program), `heard?` (once a turn has ended: the lines the chat has heard since its last start or attach, which the plugin and Wings may then let go of), `claude_session?` | |
@@ -247,7 +247,8 @@ Grok's follow their documentation and are tested on hand-made lines.
 After a restart of Wings or of the plugin the next main takes the program over: Wings replays all it printed (the main
 never acknowledges lines), and the note it keeps (the session, folder, model, mode, the last `seq` sent and what the
 person did: messages sent, cards answered, Stop) lets the new main come to the same frames, sending only those past that
-`seq`. Wings calls `release` when the last chat page closes; the program stops 60 s later unless one follows it again.
+`seq`. Wings calls `release` when the last chat page closes; the program stops 60 s later unless one follows it again. A
+program that starts, or that a new main takes over, counts as released until a chat attaches.
 
 ## Where a provider adds its own
 

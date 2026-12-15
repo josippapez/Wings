@@ -66,6 +66,8 @@ struct Run {
     /// program: it stops once `RELEASE_GRACE_MS` has passed since that release, if none has come since. None once a chat
     /// attaches.
     release_generation: Option<u64>,
+    /// The chat stopped it (`ext stop`): it no longer holds its session, which a chat may start again while Wings ends it.
+    stopped: bool,
     program: String,
     args: Vec<String>,
     cwd: String,
@@ -88,6 +90,7 @@ impl Run {
             neutral: Neutral::new(&cwd),
             sent: VecDeque::new(),
             release_generation: None,
+            stopped: false,
             program,
             args,
             cwd,
@@ -170,8 +173,18 @@ fn start_run(params: &Value) -> Result<Value, String> {
         }
     }
     let wanted = params["resume"].as_str();
-    if wanted.is_some() && RUNS.with(|runs| runs.borrow().values().any(|run| run.claude_session.as_deref() == wanted)) {
-        return Err("Claude Code is already running this session elsewhere in Wings.".into());
+    let forks = flags.contains(&"--fork-session");
+    let running = RUNS.with(|runs| {
+        let runs = runs.borrow();
+        let (key, run) = runs.iter().find(|(_, run)| wanted.is_some() && !run.stopped && run.claude_session.as_deref() == wanted)?;
+        Some((key.clone(), run.release_generation.is_some()))
+    });
+    match running {
+        // No chat follows it, as one a page started before it was replaced, or whose tab closed: the chat follows that
+        // one instead of starting a second. Its opening was said already.
+        Some((key, true)) if !forks => return Ok(json!({ "session": key, "running": true })),
+        Some(_) => return Err("Claude Code is already running this session elsewhere in Wings.".into()),
+        None => {}
     }
     let account = &params["account"];
     let (session, name) = (account["session"].as_str(), account["name"].as_str());
@@ -185,9 +198,17 @@ fn start_run(params: &Value) -> Result<Value, String> {
     let heard_key = key.clone();
     let process = host::spawn_for_session(Some(&account), &key, program, &args, folder, params["input"].as_str().unwrap_or(""), move |line| heard(&heard_key, line));
     let mut run = Run::new(process.input(), program.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), folder.to_owned(), 0);
+    // It holds the session from its start, not once its init line names it: a second start in that second ran it too. A
+    // fork goes on in a session of its own.
+    if !forks {
+        run.claude_session = wanted.map(str::to_owned);
+    }
     // What it starts with is the first message, which no write says.
     let opening = run.neutral.written(params["input"].as_str().unwrap_or(""), host::now() as u64);
     RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
+    // Until a chat attaches, as one does as soon as it started it: one a page started just before it was replaced ran on
+    // with nothing to stop it.
+    release(&key);
     emit_neutral(&key, opening);
     watch(key.clone(), process);
     Ok(json!({ "session": key }))
@@ -208,6 +229,8 @@ async fn adopt_left() {
         run.claude_session = left.session;
         run.note = left.note["note"].clone();
         RUNS.with(|runs| runs.borrow_mut().insert(key.clone(), run));
+        // Until the tab that opens again follows it: one no tab follows any more ran on after Wings restarted.
+        release(&key);
         watch(key, process);
     }
 }
@@ -324,6 +347,11 @@ async fn ext(params: &Value) -> Result<Value, String> {
         }
         "stop" => {
             input.stop();
+            RUNS.with(|runs| {
+                if let Some(run) = runs.borrow_mut().get_mut(key) {
+                    run.stopped = true;
+                }
+            });
             Ok(Value::Null)
         }
         "note" => {
@@ -541,10 +569,43 @@ mod tests {
     #[test]
     fn a_session_a_run_already_goes_on_with_is_not_started_again() {
         let calls = record(Value::Null);
-        started("");
+        let key = started("");
         print(id_of(&calls, "spawn"), &json!({ "type": "system", "subtype": "init", "session_id": "s1" }));
+        ext_ok(&key, "attach", json!({}));
         let again = run("start", json!({ "folder": "/repo", "flags": [], "resume": "s1", "account": {} }));
         assert_eq!(again, Err("Claude Code is already running this session elsewhere in Wings.".into()));
+    }
+
+    /// A second start before Claude Code's init line named the session started a second program on it, which no chat
+    /// followed. Now the start gets the one no chat follows, and is refused one a chat follows.
+    #[test]
+    fn a_start_on_a_running_session_gets_the_program_no_chat_follows() {
+        record(Value::Null);
+        let resume = |flags: Value| run("start", json!({ "folder": "/repo", "flags": flags, "resume": "s1", "account": {} }));
+        let fork = resume(json!(["--resume=s1", "--fork-session"])).unwrap()["session"].clone();
+        let first = resume(json!(["--resume=s1"])).unwrap()["session"].clone();
+        assert_ne!(first, fork, "a fork goes on in a session of its own");
+        assert_eq!(resume(json!(["--resume=s1"])), Ok(json!({ "session": first, "running": true })));
+        let key = first.as_str().unwrap();
+        ext_ok(key, "attach", json!({}));
+        assert_eq!(resume(json!(["--resume=s1"])), Err("Claude Code is already running this session elsewhere in Wings.".into()));
+        ext_ok(key, "stop", json!({}));
+        assert_ne!(resume(json!(["--resume=s1"])).unwrap()["session"], first, "a stopped one lets go of it as it ends");
+    }
+
+    /// One a page started just before it was replaced, or one Wings kept through a restart that no tab followed again,
+    /// ran on with nothing to stop it.
+    #[test]
+    fn a_program_no_chat_attaches_to_stops_after_the_grace() {
+        let calls = record(json!([{ "id": "left-0", "program": "claude", "args": ["-p"], "cwd": "/repo", "note": { "key": "claude-5-1" } }]));
+        block_on(adopt_left());
+        started("");
+        let followed = started("");
+        ext_ok(&followed, "attach", json!({}));
+        testing::fire_timers();
+        testing::settle();
+        let stops = calls.borrow().iter().filter(|(method, _)| method == "processStop").count();
+        assert_eq!(stops, 2, "the one left and the one started, not the one a chat follows");
     }
 
     /// A chat that asks for its run while this main still takes over what the main before it left waits for that, and
