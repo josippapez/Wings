@@ -759,6 +759,61 @@ fn a_prompt_is_ignored_when_the_chat_resumes_a_session_or_forks_one() {
     assert!(with(|c| !c.prompted && c.first_prompt.is_none()));
 }
 
+/// Wings' `processWrite` refuses a line over 8 MB, so a picture that would take the message past it isn't added, and a send
+/// that is still too big writes nothing and keeps the draft and pictures.
+#[test]
+fn a_message_too_big_for_claude_code_is_refused_in_the_box_and_not_written() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    running(false);
+    let big = "A".repeat(5 * 1024 * 1024);
+    with(|c| {
+        c.input = Some(crate::link::testing::input());
+        (c.draft = "look at these".into(), c.images.clear(), c.image_note = None);
+    });
+    super::paste_image(&json!({ "mediaType": "image/png", "data": big }));
+    assert_eq!(with(|c| c.images.len()), 1);
+    super::paste_image(&json!({ "mediaType": "image/png", "data": big }));
+    assert_eq!(with(|c| c.images.len()), 1, "the second would pass 8 MB");
+    assert!(with(|c| c.image_note.clone()).unwrap().contains("bigger than the 8 MB"));
+    // One that got in some other way (a restored draft) is stopped at the send.
+    with(|c| c.images.push(("image/png".into(), big.clone())));
+    super::send();
+    wings_plugin::task::block_on(async {});
+    assert!(crate::link::testing::writes(&calls.borrow()).is_empty());
+    assert_eq!(with(|c| (c.draft.clone(), c.images.len())), ("look at these".to_owned(), 2));
+    assert!(with(|c| c.image_note.clone()).unwrap().contains("bigger than the 8 MB"));
+    with(|c| (c.draft.clear(), c.images.clear(), c.image_note = None));
+}
+
+/// Another agent's provider writes the message to its program as one line too, so a draft past 8 MB stays in the box and
+/// says why instead of failing on the provider's side.
+#[test]
+fn a_message_too_big_for_another_agent_stays_in_the_box() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    running(false);
+    let big = "word ".repeat(2 * 1024 * 1024);
+    with(|c| {
+        c.input = Some(crate::link::Input::Session("agent/agent".into(), "s1".into()));
+        (c.draft = big.clone(), c.image_note = None);
+    });
+    super::send();
+    wings_plugin::task::block_on(async {});
+    assert!(!calls.borrow().iter().any(|(method, params)| method == "callProvider" && params["method"] == "send"), "nothing sent");
+    assert_eq!(with(|c| c.draft.len()), big.len(), "the draft stays");
+    assert!(with(|c| c.image_note.clone()).unwrap().contains("bigger than the 8 MB"));
+    with(|c| (c.draft.clear(), c.image_note = None, c.input = None));
+}
+
 /// A bare /model, /tasks, /copy and the rest open the chat's own screen and send nothing to Claude Code; with words after the
 /// name they are sent as before.
 #[test]

@@ -34,6 +34,8 @@ const FOLD_PADDING: u32 = 6;
 const TOOLS_SHOWN: usize = 40;
 /// Said once under a group whose servers need a sign-in this dialog can't start.
 const SIGN_IN_ELSEWHERE: &str = "Sign in to these with /mcp in Claude Code in a terminal.";
+/// Where a claude.ai connector is connected: Claude Code only loads what is connected there.
+const CONNECTORS: &str = "https://claude.ai/customize/connectors";
 
 pub fn dialog(c: &Chat) -> Option<Node> {
     let open = c.plugins.as_ref()?;
@@ -62,6 +64,7 @@ pub fn dialog(c: &Chat) -> Option<Node> {
     let stale = (plugins.stale && !plugins.watching && !discovering).then(|| small("Refresh to see how the servers you turned on connected."));
     let error = plugins.error.as_deref().map(|why| notice("danger", why));
     let auth = plugins.auth.as_ref().map(auth_row);
+    let connecting = plugins.connecting.as_deref().map(connect_row);
     let body = if discovering {
         Some(discover(open))
     } else {
@@ -72,7 +75,7 @@ pub fn dialog(c: &Chat) -> Option<Node> {
         }
     };
     let footer = small("To add marketplaces, use /plugin in Claude Code in a terminal.");
-    Some(panel(title, WIDTH, close).child(tabs).child(bar).child(hint).maybe(stale).maybe(error).maybe(auth).maybe(body).child(footer))
+    Some(panel(title, WIDTH, close).child(tabs).child(bar).child(hint).maybe(stale).maybe(error).maybe(auth).maybe(connecting).maybe(body).child(footer))
 }
 
 /// The plugins your marketplaces offer that match the search, the first `LISTED` of them, most installed first.
@@ -257,7 +260,7 @@ fn scope_rows(budget: &mut Budget, unfolded: &BTreeSet<String>, scope: &str, ran
 
 /// The one line under a group that has servers needing a sign-in this dialog can't start, in place of the same line under each.
 fn sign_in_note(servers: &[&Server]) -> Option<Node> {
-    servers.iter().any(|server| server.status == "needs-auth" && !server.signs_in()).then(|| muted(SIGN_IN_ELSEWHERE).prop("size", "small"))
+    servers.iter().any(|server| server.status == "needs-auth" && !server.signs_in() && !server.on_claude_ai()).then(|| muted(SIGN_IN_ELSEWHERE).prop("size", "small"))
 }
 
 /// A plugin: its checkbox and name, its marketplace and how many skills it brings, and whether this chat turned it on or
@@ -359,6 +362,7 @@ fn server_action(server: &Server) -> Option<Node> {
     let name = server.name.clone();
     match (server.status.as_str(), server.signs_in()) {
         ("failed", _) => Some(button("Reconnect", "outline", false, move || reconnect(&name)).prop("size", "sm").prop("title", "Connect to it again")),
+        ("needs-auth", _) if server.on_claude_ai() => Some(button("Sign in", "outline", false, move || connect(&name)).prop("size", "sm").prop("title", "Opens claude.ai's Connectors page, where you connect it")),
         ("needs-auth", true) => Some(button("Sign in", "outline", false, move || sign_in(&name)).prop("size", "sm").prop("title", "Claude Code starts the sign-in, and you finish it in your browser")),
         ("connected", true) => Some(button("Sign out", "outline", false, move || sign_out(&name)).prop("size", "sm").prop("title", "Forgets this server's sign-in")),
         _ => None,
@@ -375,6 +379,17 @@ fn auth_row(auth: &Auth) -> Node {
         .child(text(format!("Sign in to {} at {site}", auth.server)).prop("weight", "medium"))
         .child(muted("Finish in your browser, then Refresh to see it connect.").prop("size", "small"));
     card().child(row().prop("gap", "s").prop("align", "center").child(said).child(button("Open sign-in page", "default", false, move || host::open_url(&url))))
+}
+
+/// After Sign in on a claude.ai connector opened claude.ai: connect it there, then reload the plugins, which loads it here.
+fn connect_row(name: &str) -> Node {
+    let service = name.strip_prefix("claude.ai ").unwrap_or(name);
+    let said = stack()
+        .prop("grow", true)
+        .prop("gap", "xs")
+        .child(text(format!("Connect {service} on claude.ai")).prop("weight", "medium"))
+        .child(muted("Use the Claude account this chat runs on, then reload the plugins to load it here.").prop("size", "small"));
+    card().child(row().prop("gap", "s").prop("align", "center").child(said).child(button("Reload plugins", "default", false, reload_connectors)))
 }
 
 /// A server's status as the dialog says it, and its tone.
@@ -447,6 +462,19 @@ fn watch_servers() {
 fn sign_in(name: &str) {
     let name = name.to_owned();
     chat::write(move |c, n| c.session.plugins.authenticate(&name, n));
+}
+
+/// Opens claude.ai's Connectors page for the claude.ai connector `name`, which Claude Code can't sign in to itself.
+fn connect(name: &str) {
+    host::open_url(CONNECTORS);
+    let name = name.to_owned();
+    chat::with(|c| c.session.plugins.connecting = Some(name));
+}
+
+/// Reloads the plugins, which loads the claude.ai connectors connected since, and follows them while they connect.
+fn reload_connectors() {
+    reload();
+    watch_servers();
 }
 
 fn sign_out(name: &str) {
@@ -639,13 +667,38 @@ mod tests {
     /// Servers that need a sign-in this dialog can't start say how once under their group, not under each.
     #[test]
     fn the_sign_in_hint_is_said_once_for_a_group() {
-        let waiting: Vec<Server> = (0..3).map(|n| Server { transport: "claudeai-proxy".into(), ..server(&format!("claude.ai {n}"), "needs-auth", "claudeai") }).collect();
+        let waiting: Vec<Server> = (0..3).map(|n| Server { transport: "ws".into(), ..server(&format!("socket {n}"), "needs-auth", "user") }).collect();
         let ranked: Vec<&Server> = waiting.iter().collect();
-        let rows = scope_rows(&mut Budget::default(), &BTreeSet::new(), "claudeai", &ranked, true);
+        let rows = scope_rows(&mut Budget::default(), &BTreeSet::new(), "user", &ranked, true);
         let drawn: String = rows.into_iter().map(|row| wings_plugin::ui::tree_json(row).to_string()).collect();
         assert!(!drawn.contains("/mcp"), "{drawn}");
         assert!(sign_in_note(&ranked).is_some());
         assert!(sign_in_note(&[&with_tools(0)]).is_none());
+    }
+
+    /// A claude.ai connector that needs a sign-in had no button and a hint to use /mcp, which can't sign in to one. Its
+    /// Sign in opens claude.ai's Connectors page, and the dialog then offers the reload that loads it.
+    #[test]
+    fn a_claude_ai_connector_signs_in_on_claude_ai_and_the_dialog_offers_the_reload() {
+        use serde_json::Value;
+        use wings_plugin::host;
+        let figma = Server { transport: "claudeai-proxy".into(), ..server("claude.ai Figma", "needs-auth", "claudeai") };
+        assert!(sign_in_note(&[&figma]).is_none(), "no /mcp hint");
+        let line = wings_plugin::ui::tree_json(server_row(&figma, false, &BTreeSet::new()))["children"][0].clone();
+        assert!(line["children"][1].to_string().contains("Sign in"), "{line}");
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        host::testing::answer(move |method, params| {
+            if method == "openUrl" {
+                seen.borrow_mut().push(params["url"].as_str().unwrap_or_default().to_owned());
+            }
+            Ok(Value::Null)
+        });
+        chat::with(|c| c.plugins = Some(Dialog::new(Show::Mcp)));
+        connect("claude.ai Figma");
+        assert_eq!(*opened.borrow(), [CONNECTORS]);
+        let drawn = chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string());
+        assert!(drawn.contains("Connect Figma on claude.ai") && drawn.contains("Reload plugins"), "{drawn}");
     }
 
     #[test]

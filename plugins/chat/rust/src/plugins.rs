@@ -264,6 +264,11 @@ impl Server {
         matches!(self.transport.as_str(), "http" | "sse")
     }
 
+    /// A claude.ai connector: you connect it on claude.ai, not through Claude Code.
+    pub fn on_claude_ai(&self) -> bool {
+        self.transport == "claudeai-proxy"
+    }
+
     /// The plugin it comes with, and its own name, for a plugin's.
     pub fn of_plugin(&self) -> Option<(&str, &str)> {
         self.name.strip_prefix("plugin:")?.split_once(':')
@@ -323,12 +328,14 @@ pub struct Plugins {
     pending: Vec<(String, Undo)>,
     /// The sign-in page of the server you asked to sign in to, until you read the servers again.
     pub auth: Option<Auth>,
+    /// The claude.ai connector you went to connect on claude.ai, until the servers are read again or the plugins reloaded.
+    pub connecting: Option<String>,
 }
 
 impl Plugins {
     /// The requests that fill the dialog: your settings, for the plugins, and the servers' status. Both only read.
     pub fn ask(&mut self) -> String {
-        (self.error, self.auth) = (None, None);
+        (self.error, self.auth, self.connecting) = (None, None, None);
         [ask(SETTINGS, Request::Settings), ask(SERVERS, Request::McpStatus)].concat()
     }
 
@@ -470,7 +477,7 @@ impl Plugins {
             }
             _ => {
                 self.servers = Some(servers_of(&answer["mcpServers"]));
-                (self.unapplied, self.stale) = (false, false);
+                (self.unapplied, self.stale, self.connecting) = (false, false, None);
             }
         }
         true

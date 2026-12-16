@@ -40,6 +40,13 @@ impl Session {
         ]
     }
 
+    /// How many bytes the write of a message of `text` and `images` is: what `send_commands` writes, made the same way, so
+    /// it is what `processWrite` counts against its limit.
+    pub(crate) fn write_size(text: &str, images: &[(String, String)]) -> usize {
+        let send = Command::Send { uuid: uuid(0, 0), text: text.to_owned(), images: images.to_vec(), shell: String::new(), relayed: false, delivery: Delivery::Turn };
+        encode_all([send, Command::Ask(Ask::Usage), Command::Ask(Ask::Context)]).len()
+    }
+
     /// The line that sends `text` while Claude works, and the message queued until Claude reads it. It goes in at
     /// Claude's next step, as a terminal's does: sent to wait for the turn's end, a message sat there for minutes while
     /// Claude ran command after command. `stamp` (the time in milliseconds) and `n` (this write's number) make its uuid:

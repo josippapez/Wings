@@ -1782,13 +1782,22 @@ pub fn send() {
     act(Action::Send);
 }
 
-/// Sends the draft to the session of a provider that answers the contract's calls itself.
+/// Sends the draft to the session of a provider that answers the contract's calls itself. Its provider writes it to its
+/// program as one line too, under the same `WRITE_MAX`, so a draft past it stays in the box and says why.
 fn send_to_session(input: &crate::link::Input) {
+    let agent = crate::link::agent_name(input.session().map(|(provider, _)| provider));
     let text = with(|c| {
-        let text = crate::review::message(c.draft.trim(), &std::mem::take(&mut c.review));
+        let text = crate::review::message(c.draft.trim(), &c.review);
+        // The text escaped in JSON, and room for the request around it.
+        if serde_json::to_string(&text).map_or(0, |escaped| escaped.len()) + 1024 > WRITE_MAX {
+            c.image_note = Some(format!("The message is bigger than the 8 MB {agent} takes. Take something out and send it again."));
+            return None;
+        }
+        c.review.clear();
         c.draft.clear();
-        text
+        Some(text)
     });
+    let Some(text) = text else { return };
     composer::forget();
     if !text.trim().is_empty() {
         let delivery = if with(|c| c.session.working) { "steer" } else { "queue" };
@@ -1834,6 +1843,10 @@ fn send_to_claude() {
                 c.doing = (c.session.activity(), host::now() as u64);
                 return Some(line);
             }
+        }
+        if write_size(c, &c.images) > WRITE_MAX {
+            c.image_note = Some(format!("The message is {TOO_BIG}. Take something out and send it again."));
+            return None;
         }
         c.draft.clear();
         composer::forget();
@@ -1901,9 +1914,27 @@ pub fn close_picture() {
     with(|c| c.picture = None);
 }
 
-/// Adds a picture pasted into the message box.
+/// The most one write to Claude Code takes: Wings' `processWrite` refuses more than 8 MB
+/// (`LINE_LIMIT` in `crates/wings-plugins/src/process.rs`). A message is written as one line, its text escaped in JSON and
+/// each picture in base64, so this counts that line, not what was pasted.
+pub const WRITE_MAX: usize = 8 * 1024 * 1024;
+
+/// What the message box says when a paste or a send would pass `WRITE_MAX`.
+const TOO_BIG: &str = "bigger than the 8 MB Claude Code takes";
+
+/// How many bytes the message box's draft writes with `images`: its text, any review comments that go with it, and the pictures.
+pub(crate) fn write_size(c: &Chat, images: &[(String, String)]) -> usize {
+    session::Session::write_size(&crate::review::message(c.draft.trim(), &c.review), images)
+}
+
+/// Adds a picture pasted into the message box, unless the message would be too big to send with it.
 pub fn add_image(media_type: &str, data: &str) {
     if !media_type.is_empty() && !data.is_empty() {
+        let mut with_it = with(|c| c.images.clone());
+        with_it.push((media_type.to_owned(), data.to_owned()));
+        if with(|c| write_size(c, &with_it)) > WRITE_MAX {
+            return with(|c| c.image_note = Some(format!("This picture would make the message {TOO_BIG}. Send what's here first.")));
+        }
         // Wings keeps it now, so the message box shows it before it is sent.
         images::keep(data);
         images::flush();

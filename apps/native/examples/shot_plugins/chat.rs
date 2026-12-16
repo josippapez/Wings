@@ -2129,6 +2129,8 @@ esac"##,
         // /plugins and /mcp open the plugins dialog over the chat, each leading with its own list.
         ("plugins", plugins.clone(), None, Some("type:/plugins;keys:enter"), "toolbox"),
         ("mcp", plugins.clone(), None, Some("type:/mcp;keys:enter"), "Needs sign-in"),
+        // Sign in on a claude.ai connector opens claude.ai, and the dialog then offers the reload that loads it.
+        ("mcp-connect", plugins.clone(), None, Some("type:/mcp;keys:enter;press:Sign in"), "Connect Calendar on claude.ai"),
         // A connected server opens to list its tools, each with the start of its description.
         ("mcp-tools", plugins.clone(), None, Some("type:/mcp;keys:enter;disclose:2 tools"), "Read one ticket by its key"),
         // Eleven that need a sign-in fold under one line, which a click opens.
