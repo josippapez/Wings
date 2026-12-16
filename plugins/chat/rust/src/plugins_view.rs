@@ -74,8 +74,9 @@ pub fn dialog(c: &Chat) -> Option<Node> {
             _ => Some(loading()),
         }
     };
+    let restart = (!discovering).then(|| restart_row(c));
     let footer = small("To add marketplaces, use /plugin in Claude Code in a terminal.");
-    Some(panel(title, WIDTH, close).child(tabs).child(bar).child(hint).maybe(stale).maybe(error).maybe(auth).maybe(connecting).maybe(body).child(footer))
+    Some(panel(title, WIDTH, close).child(tabs).child(bar).child(hint).maybe(restart).maybe(stale).maybe(error).maybe(auth).maybe(connecting).maybe(body).child(footer))
 }
 
 /// The plugins your marketplaces offer that match the search, the first `LISTED` of them, most installed first.
@@ -408,6 +409,24 @@ fn close() {
     chat::with(|c| c.plugins = None);
 }
 
+/// Claude Code reads the MCP servers in its settings only as it starts, and a reload doesn't add them: one added since needs
+/// Claude Code started again on this conversation.
+fn restart_row(c: &Chat) -> Node {
+    let working = c.session.working;
+    let title = if working { "Claude is working: restart when its turn has ended" } else { "Starts Claude Code again on this conversation" };
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(muted("Added a server to your settings? Claude Code loads it when it starts again.").prop("size", "small").prop("grow", true))
+        .child(button("Restart Claude Code", "outline", false, restart).prop("size", "sm").prop("disabled", working).prop("title", title))
+        .key("restart")
+}
+
+fn restart() {
+    close();
+    crate::fork_view::restart();
+}
+
 /// Unfolds or folds what `key` names in the dialog.
 fn toggle(key: &str) {
     chat::with(|c| {
@@ -699,6 +718,24 @@ mod tests {
         assert_eq!(*opened.borrow(), [CONNECTORS]);
         let drawn = chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string());
         assert!(drawn.contains("Connect Figma on claude.ai") && drawn.contains("Reload plugins"), "{drawn}");
+    }
+
+    /// A server added to Claude Code's settings loads only when it starts again, and the dialog had no way to do that.
+    #[test]
+    fn the_server_list_offers_a_restart_that_waits_while_claude_works() {
+        chat::with(|c| {
+            c.plugins = Some(Dialog::new(Show::Mcp));
+            c.session.working = false;
+        });
+        let drawn = chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string());
+        assert!(drawn.contains("Restart Claude Code") && drawn.contains("loads it when it starts again"), "{drawn}");
+        chat::with(|c| c.session.working = true);
+        let row = chat::with(|c| wings_plugin::ui::tree_json(restart_row(c)).to_string());
+        assert!(row.contains("\"disabled\":true"), "{row}");
+        chat::with(|c| c.plugins.as_mut().unwrap().tab = Tab::Discover);
+        let discover = chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string());
+        assert!(!discover.contains("Restart Claude Code"), "the Discover view lists what to install");
+        chat::with(|c| c.plugins = None);
     }
 
     #[test]

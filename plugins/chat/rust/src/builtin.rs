@@ -65,6 +65,8 @@ pub enum Local {
     Subtask,
     /// The chat's own sign-in.
     Login,
+    /// Claude Code started again on the same session, which reads the MCP servers in its settings only as it starts.
+    Restart,
     /// Closes the tab, and the Claude Code it runs.
     Exit,
     /// Every command, in a dialog, found by what follows.
@@ -120,6 +122,7 @@ pub const TABLE: &[(&str, &str, &str, Local)] = &[
     ("cd", "Move this chat to another folder, keeping the conversation", "<path>", Local::Cd),
     ("help", "List every command", "[command]", Local::Help),
     ("login", "Sign in to Claude Code", "", Local::Login),
+    ("restart", "Restart Claude Code on this conversation, to load MCP servers added to its settings", "", Local::Restart),
     ("changelog", "Open Claude Code's changelog", "", Local::Open(CHANGELOG)),
     ("exit", "Close this chat", "", Local::Exit),
 ];

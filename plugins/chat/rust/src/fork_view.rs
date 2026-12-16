@@ -307,6 +307,22 @@ pub fn remove_dir(dir: &str) {
     restart_with(|c| c.dirs.retain(|kept| kept != dir));
 }
 
+/// Starts Claude Code again on the same session, from /restart or the MCP dialog: it reads the MCP servers in its settings only
+/// as it starts, and its reload applies plugins only. Also when it isn't running, which a restart is the cure for.
+pub fn restart() {
+    let resume = chat::with(|c| {
+        if c.session.working {
+            c.session.say(Item::Error("Claude is working. Restart when its turn has ended.".into()));
+            return None;
+        }
+        c.draft.clear();
+        Some(c.session.id.clone())
+    });
+    if let Some(resume) = resume {
+        chat::launch_with(resume, Launch::default());
+    }
+}
+
 /// Changes the folders and starts Claude Code again on the same session, unless a turn began since the check.
 fn restart_with(change: impl FnOnce(&mut Chat)) {
     let resume = chat::with(|c| {
@@ -420,6 +436,33 @@ mod tests {
         chat::send();
         task::block_on(async {});
         assert!(spawned(&calls).is_empty() && errors().last().unwrap().starts_with("Claude is working"));
+    }
+
+    /// Claude Code reads the MCP servers in its settings only as it starts, and a chat closed and opened again within a minute
+    /// follows the same Claude Code, so a server added since never loaded. /restart starts it again on the same session.
+    #[test]
+    fn restart_starts_claude_code_again_on_the_same_session() {
+        let calls = wings(&[], "/work");
+        running();
+        chat::with(|c| c.draft = "/restart".into());
+        chat::send();
+        task::block_on(async {});
+        let started = spawned(&calls);
+        assert_eq!(started.len(), 1, "{:?}", calls.borrow());
+        assert_eq!(started[0]["folder"], "/work/shop");
+        assert!(started[0]["flags"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", started[0]["flags"]);
+        assert_eq!(chat::with(|c| c.draft.clone()), "");
+        assert!(errors().is_empty(), "{:?}", errors());
+        // While Claude works the turn would be lost, so it waits.
+        let calls = wings(&[], "/work");
+        running();
+        chat::with(|c| {
+            c.session.working = true;
+            c.draft = "/restart".into();
+        });
+        chat::send();
+        task::block_on(async {});
+        assert!(spawned(&calls).is_empty() && errors().last().unwrap().starts_with("Claude is working"), "{:?}", errors());
     }
 
     #[test]

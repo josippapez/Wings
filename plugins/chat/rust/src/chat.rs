@@ -1723,6 +1723,11 @@ pub fn send() {
             drop(host::close_tab());
             return;
         }
+        // /restart starts Claude Code again on this conversation: `claude -p` has no /restart of its own.
+        Some((None, Some((Local::Restart, _)))) => {
+            composer::forget();
+            return fork_view::restart();
+        }
         // /login can't run in Claude Code here (it isn't available in stream-json mode): the chat signs in itself.
         Some((None, Some((Local::Login, _)))) => {
             with(|c| c.draft.clear());
