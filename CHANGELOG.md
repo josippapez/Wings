@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.222 · 2026-12-16
+
+- **A paste too big to send is refused**: a chat sends at most 8 MB to its agent, and a text paste past that went into the message box and then failed at the send. The box now leaves it out and says the message would be too big.
+- **Plugins since 0.2.221**: Chat 0.107.1 gives a claude.ai connector that needs a sign-in a Sign in button that opens claude.ai's Connectors page, then offers the reload that loads it. A picture that would make the message too big isn't added, and a send that is too big, to Claude or another agent, stays in the box and says why. Chat 0.106.2 follows the Claude Code that already runs a session instead of starting a second, and Claude Code 0.2.4 stops one no chat attaches to after a minute.
+
 ## 0.2.221 · 2026-12-15
 
 - **The prompt rail's card says when Claude answered**: hovering a prompt's tick on the rail shows the time Claude finished answering it.
