@@ -619,11 +619,14 @@ impl Mapper {
     }
 
     /// You sent `text`: a turn starts, if none runs. The message's item id.
-    pub fn sent(&mut self, text: &str) -> String {
+    /// Your message, with the ids of the pictures sent with it.
+    pub fn sent(&mut self, text: &str, pictures: &[String]) -> String {
         self.close();
         self.turn_started();
         let id = self.mint("you");
-        self.emit(Event::ItemUpdated(item(&id, ItemStatus::Done, body(Kind::User, text))));
+        let mut sent = item(&id, ItemStatus::Done, body(Kind::User, text));
+        sent.pictures = pictures.to_vec();
+        self.emit(Event::ItemUpdated(sent));
         id
     }
 

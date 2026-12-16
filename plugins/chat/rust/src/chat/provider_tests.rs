@@ -114,7 +114,7 @@ fn a_turn_told_only_in_shared_frames_shows_in_the_chat_and_its_answers_go_back_a
     with(|c| c.draft = "Now the docs".into());
     super::send();
     wings_plugin::task::block_on(async {});
-    assert_eq!(called(&calls).last(), Some(&("send".to_owned(), json!({ "session": "s1", "text": "Now the docs", "files": [], "delivery": "queue" }))));
+    assert_eq!(called(&calls).last(), Some(&("send".to_owned(), json!({ "session": "s1", "text": "Now the docs", "files": [], "pictures": [], "delivery": "queue" }))));
     super::stop();
     wings_plugin::task::block_on(async {});
     assert_eq!(called(&calls).last(), Some(&("interrupt".to_owned(), json!({ "session": "s1" }))));

@@ -272,6 +272,37 @@ fn signing_in_opens_opencodes_login_in_a_terminal_in_the_chats_folder_or_says_th
     assert!(said["notice"].as_str().unwrap().contains("`opencode auth login`"), "{said}");
 }
 
+/// A picture pasted in the chat went nowhere: the chat sent only the words. It goes to OpenCode, which takes pictures, as an
+/// image block, and your message's item holds its id so the chat shows it.
+#[test]
+fn a_picture_goes_with_the_message_as_an_image() {
+    let calls = record(Value::Null);
+    started(&calls, &live());
+    let picture = json!({ "id": "p1", "media_type": "image/png", "data": "iVBORw0KGgo=" });
+    call_now("send", json!({ "session": SESSION, "text": "what is this?", "files": [], "pictures": [picture], "delivery": "queue" })).unwrap();
+    let prompt = written(&calls).into_iter().rev().find(|line| line["method"] == "session/prompt").unwrap();
+    assert_eq!(prompt["params"]["prompt"], json!([{ "type": "text", "text": "what is this?" }, { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" }]));
+    let sent = frames(&calls).into_iter().rev().find(|frame| frame["item"]["kind"] == "user_message").unwrap();
+    assert_eq!(sent["item"]["pictures"], json!(["p1"]));
+}
+
+/// An agent whose `initialize` doesn't say it takes pictures is never sent one: the send is refused and says so.
+#[test]
+fn an_agent_that_takes_no_pictures_refuses_a_message_with_one() {
+    let calls = record(Value::Null);
+    let mut script = live();
+    for (_, msg) in &mut script {
+        if let Some(capabilities) = msg["result"]["agentCapabilities"]["promptCapabilities"].as_object_mut() {
+            capabilities.remove("image");
+        }
+    }
+    started(&calls, &script);
+    let picture = json!({ "id": "p1", "media_type": "image/png", "data": "iVBORw0KGgo=" });
+    let refused = call_now("send", json!({ "session": SESSION, "text": "what is this?", "files": [], "pictures": [picture], "delivery": "queue" }));
+    assert_eq!(refused, Err("OpenCode doesn't take pictures".to_owned()));
+    assert!(!written(&calls).iter().any(|line| line["method"] == "session/prompt"));
+}
+
 #[test]
 fn a_program_that_ends_midway_fails_its_turn_and_takes_no_more_messages() {
     let calls = record(Value::Null);

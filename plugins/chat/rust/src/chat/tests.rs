@@ -803,6 +803,30 @@ fn a_text_paste_too_big_to_send_is_refused_with_a_note() {
     with(|c| (c.images.clear(), c.image_note = None));
 }
 
+/// Pictures pasted in another agent's chat stayed in the box and the agent got only the words. They go with the message, by
+/// the id Wings shows them by, and the box empties.
+#[test]
+fn pictures_go_to_another_agent_with_the_message() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(Value::Null)
+    });
+    running(false);
+    with(|c| {
+        c.input = Some(crate::link::Input::Session("agent/agent".into(), "s1".into()));
+        (c.draft = "what is this?".into(), c.images = vec![("image/png".into(), "iVBORw0KGgo=".into())], c.image_note = None);
+    });
+    super::send();
+    wings_plugin::task::block_on(async {});
+    let sent = calls.borrow().iter().find(|(method, params)| method == "callProvider" && params["method"] == "send").map(|(_, params)| params["params"].clone()).expect("sent");
+    let picture = json!({ "id": crate::images::id("iVBORw0KGgo="), "media_type": "image/png", "data": "iVBORw0KGgo=" });
+    assert_eq!((&sent["text"], &sent["pictures"]), (&json!("what is this?"), &json!([picture])));
+    assert!(with(|c| c.draft.is_empty() && c.images.is_empty()));
+    with(|c| c.input = None);
+}
+
 /// Another agent's provider writes the message to its program as one line too, so a draft past 8 MB stays in the box and
 /// says why instead of failing on the provider's side.
 #[test]

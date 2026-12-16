@@ -380,13 +380,21 @@ async fn write(session: &str, text: String) -> Result<(), String> {
 async fn send(session: &str, params: &Value) -> Result<Value, String> {
     let text = params["text"].as_str().ok_or("send needs text")?.to_owned();
     let files: Vec<String> = params["files"].as_array().into_iter().flatten().filter_map(|file| file.as_str().map(str::to_owned)).collect();
+    let pictures: Vec<&Value> = params["pictures"].as_array().into_iter().flatten().collect();
+    // An agent may be sent an image block only when its `initialize` said it takes them.
+    let takes_pictures = AGENT.with(|agent| agent.borrow()["agentCapabilities"]["promptCapabilities"]["image"] == true);
+    if !pictures.is_empty() && !takes_pictures {
+        return Err(format!("{} doesn't take pictures", profile().name));
+    }
+    let ids: Vec<String> = pictures.iter().filter_map(|picture| picture["id"].as_str().map(str::to_owned)).collect();
     let (item, line) = with_run(session, |run| {
         run.map.start();
         // Minted before the note `act` keeps, so the next main goes on from past it.
         let id = run.mint("prompt");
-        let item = run.map.sent(&text);
-        run.act(json!({ "do": "sent", "text": text }));
-        let mut prompt = vec![json!({ "type": "text", "text": text })];
+        let item = run.map.sent(&text, &ids);
+        run.act(json!({ "do": "sent", "text": text, "pictures": ids }));
+        let mut prompt: Vec<Value> = (!text.is_empty() || pictures.is_empty()).then(|| json!({ "type": "text", "text": text })).into_iter().collect();
+        prompt.extend(pictures.iter().map(|picture| json!({ "type": "image", "mimeType": picture["media_type"], "data": picture["data"] })));
         prompt.extend(files.iter().map(|path| json!({ "type": "resource_link", "uri": format!("file://{path}"), "name": path.rsplit('/').next().unwrap_or(path) })));
         let line = rpc(&id, "session/prompt", json!({ "sessionId": session, "prompt": prompt }));
         let now = match run.prompting {
@@ -524,7 +532,10 @@ impl Run {
     fn apply(&mut self, action: &Value) {
         let text = |key: &str| action[key].as_str().unwrap_or_default().to_owned();
         match action["do"].as_str() {
-            Some("sent") => drop(self.map.sent(&text("text"))),
+            Some("sent") => {
+                let pictures: Vec<String> = action["pictures"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+                drop(self.map.sent(&text("text"), &pictures));
+            }
             Some("answered") => drop(self.map.answer(&text("request"), &text("option"), action["feedback"].as_str(), action.get("values").filter(|values| !values.is_null()))),
             Some("cancelled") => drop(self.map.cancel()),
             _ => {}

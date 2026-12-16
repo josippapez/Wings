@@ -1782,26 +1782,30 @@ pub fn send() {
     act(Action::Send);
 }
 
-/// Sends the draft to the session of a provider that answers the contract's calls itself. Its provider writes it to its
-/// program as one line too, under the same `WRITE_MAX`, so a draft past it stays in the box and says why.
+/// Sends the draft and its pictures to the session of a provider that answers the contract's calls itself. Its provider
+/// writes them to its program as one line too, under the same `WRITE_MAX`, so a draft past it stays in the box and says why.
 fn send_to_session(input: &crate::link::Input) {
     let agent = crate::link::agent_name(input.session().map(|(provider, _)| provider));
-    let text = with(|c| {
+    let sent = with(|c| {
         let text = crate::review::message(c.draft.trim(), &c.review);
-        // The text escaped in JSON, and room for the request around it.
-        if serde_json::to_string(&text).map_or(0, |escaped| escaped.len()) + 1024 > WRITE_MAX {
+        // The text escaped in JSON, the pictures' base64, and room for the request around them.
+        let pictures: usize = c.images.iter().map(|(media_type, data)| media_type.len() + data.len() + 64).sum();
+        if serde_json::to_string(&text).map_or(0, |escaped| escaped.len()) + pictures + 1024 > WRITE_MAX {
             c.image_note = Some(format!("The message is bigger than the 8 MB {agent} takes. Take something out and send it again."));
             return None;
         }
         c.review.clear();
         c.draft.clear();
-        Some(text)
+        c.image_note = None;
+        // Wings keeps each picture under its id since it was pasted, so the message's item shows it by that id.
+        let pictures: Vec<Value> = std::mem::take(&mut c.images).into_iter().map(|(media_type, data)| json!({ "id": crate::images::id(&data), "media_type": media_type, "data": data })).collect();
+        Some((text, pictures))
     });
-    let Some(text) = text else { return };
+    let Some((text, pictures)) = sent else { return };
     composer::forget();
-    if !text.trim().is_empty() {
+    if !text.trim().is_empty() || !pictures.is_empty() {
         let delivery = if with(|c| c.session.working) { "steer" } else { "queue" };
-        call_session(input, "send", json!({ "text": text, "files": [], "delivery": delivery }));
+        call_session(input, "send", json!({ "text": text, "files": [], "pictures": pictures, "delivery": delivery }));
     }
     report_agent();
 }

@@ -1,7 +1,7 @@
 {
   "id": "cursor",
   "name": "Cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minWingsVersion": "0.2.203",
   "icon": "icon.svg",
   "description": "Runs Cursor's CLI agent for the chat: starts cursor-agent acp, keeps it through a restart and streams its sessions in the shared message format.",

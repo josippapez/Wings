@@ -69,7 +69,7 @@ The chat calls these through Wings. Each answers JSON or fails with a message th
 | `start` | `folder`, `model?`, `effort?`, `mode?`, `account?`, `text?`, `files?` | `{session}` |
 | `resume` | `session`, `folder?` (the chat's folder, for a provider that loads a session there) | `{session}` |
 | `fork` | `session`, `before?` (an item id) | `{session}` |
-| `send` | `session`, `text`, `files[]` (paths), `delivery` | `{item}` (the user message's item id), once the message is accepted, not when the turn ends |
+| `send` | `session`, `text`, `files[]` (paths), `pictures[]?` (`id`, the picture's id in Wings, `media_type` and `data` in base64), `delivery` | `{item}` (the user message's item id, which holds the pictures' ids), once the message is accepted, not when the turn ends. An agent that takes no pictures refuses a send with some, saying so |
 | `interrupt` | `session` | |
 | `answer` | `session`, `request`, `option`, `feedback?`, `values?` (a question's or form's answers) | |
 | `models` | `account?` | `[{id, label, efforts[], default_effort?, default}]` |
