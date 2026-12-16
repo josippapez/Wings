@@ -166,9 +166,10 @@ impl Workspace {
 
     /// At launch, the other projects the terminal server still runs panes of, restored behind the shown one with those
     /// panes attached, so their agents show in the sidebar before you open them, as the desktop restores every
-    /// project's tabs at launch. So are those with a saved agent session, which the sidebar lists until it resumes, as
-    /// after a restart. Their other panes start, and their pages open, when each is first shown (`start_waiting`); a
-    /// project with neither is restored then, as before.
+    /// project's tabs at launch. So are those with a saved agent session or a page that showed an agent, like an idle
+    /// chat, which the sidebar lists until it resumes or the page opens, as after a restart. Their other panes start,
+    /// and their pages open, when each is first shown (`start_waiting`); a project with none of these is restored then,
+    /// as before.
     #[cfg(unix)]
     pub(super) fn restore_hidden(&mut self, cx: &mut Context<Self>) {
         let servers = self.config.terminal_server.clone();
@@ -224,7 +225,9 @@ impl Workspace {
             } else {
                 (Vec::new(), None)
             };
-            if !attached && adopted.is_none() && !agents && pages.is_none() {
+            // A page's agent the Agents list shows from what was saved, until the project is shown and the page opens.
+            let tab_agents = project.plugin_tabs.iter().any(|tab| tab.agent.is_some());
+            if !attached && adopted.is_none() && !agents && pages.is_none() && !tab_agents {
                 continue;
             }
             self.parked.insert(
@@ -545,7 +548,7 @@ mod keeps_a_job_tests {
     use super::*;
 
     fn tab(key: &str, state: serde_json::Value) -> saved::SavedPluginTab {
-        saved::SavedPluginTab { plugin: "chat".into(), view: "chat".into(), args: None, state: Some(state), key: Some(key.into()) }
+        saved::SavedPluginTab { plugin: "chat".into(), view: "chat".into(), args: None, state: Some(state), key: Some(key.into()), agent: None }
     }
 
     #[test]

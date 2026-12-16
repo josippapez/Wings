@@ -280,6 +280,7 @@ impl Workspace {
                 args: tab.args.clone(),
                 state: tab.state.clone(),
                 key: None,
+                agent: None,
             });
         }
         for (space, project) in &mut projects {

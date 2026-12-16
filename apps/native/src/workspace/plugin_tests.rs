@@ -302,6 +302,59 @@ fn a_tab_whose_page_runs_an_agent_shows_with_the_agents_in_the_sidebar() {
     assert!(window.read(|w, _| w.tab_agents().is_empty()));
 }
 
+#[test]
+fn a_tab_saves_the_agent_its_page_shows() {
+    let data = Data::temp();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views }, "permissions": { "panes": ["claude --resume"] } }),
+        &fake::idle("main"), &[("chat", &agent_page())], "chatty-saved");
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    window.update(|w, window, cx| assert!(w.open_plugin_view("chatty", "chat", None, window, cx)));
+    until(&app, &mut window, "the page never said what its agent does", |w| {
+        w.shown.plugin_tabs.iter().any(|tab| tab.state.agent().is_some())
+    });
+    let (saved, shown) = window.read(|w, _| (w.shown.plugin_tabs[0].saved().agent, w.shown.plugin_tabs[0].state.agent().unwrap()));
+    let want = crate::saved::SavedTabAgent { name: shown.name, mark: shown.mark, session_id: shown.session_id, opener: shown.opener };
+    assert_eq!(saved, Some(want), "the Agents list shows it from this after a restart, before the page opens");
+}
+
+#[test]
+fn a_saved_chats_row_opens_its_project_and_then_its_tab() {
+    let data = Data::temp();
+    let (project, other) = (data.root.join("project"), data.root.join("other"));
+    let spaces: Vec<_> = [&project, &other]
+        .iter()
+        .map(|folder| {
+            fs::create_dir_all(folder).unwrap();
+            json!({ "id": folder, "name": folder.file_name().unwrap().to_string_lossy(), "path": folder })
+        })
+        .collect();
+    fs::write(data.root.join("spaces.json"), serde_json::to_vec(&spaces).unwrap()).unwrap();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"] }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views }, "permissions": { "panes": ["claude --resume"] } }),
+        &fake::idle("main"), &[("chat", &agent_page())], "chatty-row");
+    let agent = crate::saved::SavedTabAgent { name: "Fix the login".into(), mark: None, session_id: None, opener: None };
+    let chat = crate::saved::SavedPluginTab { plugin: "chatty".into(), view: "chat".into(), args: None, state: None, key: Some("0123456789abcdef".into()), agent: Some(agent) };
+    let saved = crate::saved::SavedProject { plugin_tabs: vec![chat], ..Default::default() };
+    crate::saved::save(&data.root.join("workspace.json"), &other.to_string_lossy(), saved, crate::saved::Settings::default()).unwrap();
+    let (shown, data_root) = (project.clone(), data.root.clone());
+    let (app, mut window) = open_plugins(&data, &Arc::default(), move |config| {
+        config.project = shown;
+        config.projects = Some(data_root.join("spaces.json"));
+        config.state = Some(data_root.join("workspace.json"));
+    });
+    assert_eq!(window.read(|w, _| w.saved_tab_agents().len()), 1);
+    window.update(|w, window, cx| w.open_saved_tab(other.clone(), "0123456789abcdef", window, cx));
+    window.read(|w, _| {
+        assert_eq!(w.project(), other);
+        let tab = w.shown.plugin_tabs.iter().find(|tab| tab.state.key() == "0123456789abcdef").expect("the chat's page opened");
+        assert_eq!(w.shown.active, crate::workspace::Active::Plugin(tab.id));
+        assert!(w.saved_tab_agents().is_empty());
+    });
+    // The page runs and lists its agent itself.
+    until(&app, &mut window, "the opened page never showed its agent", |w| !w.tab_agents().is_empty());
+}
+
 /// How many times the main column, the title bar and the sidebar drew.
 fn drawn(window: &TestAppWindow<Workspace>) -> (usize, usize, usize) {
     window.read(|w, cx| {

@@ -42,11 +42,12 @@ impl Workspace {
         let scale = Scale::of(cx);
         let pending = self.pending_agents(cx.background_executor().now());
         let tabs = self.tab_agents();
-        if self.agents.is_empty() && self.loose_agents.is_empty() && pending.is_empty() && tabs.is_empty() {
+        let saved_tabs = self.saved_tab_agents();
+        if self.agents.is_empty() && self.loose_agents.is_empty() && pending.is_empty() && tabs.is_empty() && saved_tabs.is_empty() {
             self.side.arrivals.agents.forget();
             return None;
         }
-        let count = self.agents.len() + self.loose_agents.len() + pending.len() + tabs.len();
+        let count = self.agents.len() + self.loose_agents.len() + pending.len() + tabs.len() + saved_tabs.len();
         let focused = self.focused_pane();
         // Rows keep their place: a click, a state change or a project switch never moves one. A blocked agent shows
         // in its row's colour instead. Each is placed under its project (`tree::arrange`), after.
@@ -81,6 +82,10 @@ impl Workspace {
         for row in pending {
             entries.push(tree::Entry { project: Some(row.project.clone()), session: None, opener: None });
             places.push(Some(self.pending_row(row, focused, cx)));
+        }
+        for row in saved_tabs {
+            entries.push(tree::Entry { project: Some(row.project.clone()), session: row.agent.session_id.clone(), opener: row.agent.opener.clone() });
+            places.push(Some(self.saved_tab_row(row, cx)));
         }
         let groups = tree::arrange(&entries);
         let mut sections: Vec<AnyElement> = Vec::new();
@@ -382,6 +387,50 @@ impl Workspace {
         rows
     }
 
+    /// The pages of projects restored at launch and not shown since that showed an agent when they were saved, like an
+    /// idle chat: their pages open once the project is shown, so until then the list shows what was saved.
+    pub(super) fn saved_tab_agents(&self) -> Vec<SavedTabRow> {
+        let mut rows: Vec<SavedTabRow> = self
+            .parked
+            .iter()
+            .filter_map(|(project, parked)| Some((project, parked.waiting.as_ref().filter(|waiting| waiting.pages.is_none())?)))
+            .flat_map(|(project, waiting)| {
+                waiting.project.plugin_tabs.iter().filter_map(move |tab| {
+                    Some(SavedTabRow { project: project.clone(), key: tab.key.clone()?, agent: tab.agent.clone()? })
+                })
+            })
+            .collect();
+        // The parked projects come in a map's order, which would move rows between frames.
+        rows.sort_by(|a, b| (&a.project, &a.key).cmp(&(&b.project, &b.key)));
+        rows
+    }
+
+    /// Like `tab_agent_row`, idle, for a page that hasn't opened yet (`saved_tab_agents`). A click shows its project,
+    /// which opens its pages, and then its tab.
+    fn saved_tab_row(&self, row: SavedTabRow, cx: &mut Context<Self>) -> AnyElement {
+        let scale = Scale::of(cx);
+        let SavedTabRow { project: path, key, agent } = row;
+        let project = self.tab_agent_project(&path);
+        let status = agents::state_label(AgentState::Idle).to_lowercase();
+        let label = format!("{}, {project}, {status}", agent.name);
+        let (id, age) = (format!("saved-tab-agent-{key}"), format!("saved-tab-agent-age-{key}"));
+        let frame = line_frame(SharedString::from(id.clone()), label, scale.px(LINE), None, false)
+            .on_click(cx.listener(move |this, _, window, cx| this.open_saved_tab(path.clone(), &key, window, cx)));
+        let name = row_name(scale, agent.name, false, String::new());
+        line_content(frame, crate::ui::status_dot_slot(AgentState::Idle, id), tab_glyph(agent.mark.as_deref()), name.into_any_element(), agent_metadata(scale, age, None, None))
+            .into_any_element()
+    }
+
+    /// A click on a saved page's row: shows its project, which opens its pages, then the page's tab, found by its key.
+    pub(super) fn open_saved_tab(&mut self, path: PathBuf, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_project(path.clone(), window, cx);
+        self.reveal_project(&path);
+        match self.shown.plugin_tabs.iter().find(|tab| tab.state.key() == key).map(|tab| tab.id) {
+            Some(tab) => self.show_agent_tab(path, tab, window, cx),
+            None => cx.notify_workspace(),
+        }
+    }
+
     /// Like `agent_row`, quieter, saying what the session waits for. A click goes to its pane, which starts it.
     fn pending_row(
         &self,
@@ -423,6 +472,14 @@ impl Workspace {
             .child(div().flex_none().text_size(scale.px(11.0)).text_color(rgb(theme::muted_foreground())).child(short))
             .into_any_element()
     }
+}
+
+/// An Agents row for a page that showed an agent and hasn't opened since launch (`saved_tab_agents`).
+pub(super) struct SavedTabRow {
+    pub(super) project: PathBuf,
+    /// The page's tab key, which it keeps when it opens.
+    pub(super) key: String,
+    pub(super) agent: crate::saved::SavedTabAgent,
 }
 
 /// An Agents row for a session with no live agent (`pending_agents`).

@@ -53,6 +53,12 @@ impl PluginTab {
             args: self.args.clone(),
             state: Some(self.state.value()).filter(|value| !value.is_null()),
             key: Some(self.state.key()),
+            agent: self.state.agent().map(|agent| crate::saved::SavedTabAgent {
+                name: agent.name,
+                mark: agent.mark,
+                session_id: agent.session_id,
+                opener: agent.opener,
+            }),
         }
     }
 }

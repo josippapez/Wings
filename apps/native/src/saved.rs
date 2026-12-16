@@ -104,6 +104,21 @@ pub struct SavedPluginTab {
     /// The tab's key (`FrameState::key`), which the programs the terminal server keeps for it through a restart name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The agent its page last showed (`TabAgent`), which the Agents list shows until the page opens again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<SavedTabAgent>,
+}
+
+/// What the Agents list needs of a page's agent to show it before the page runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedTabAgent {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -730,6 +745,7 @@ mod tests {
                     args: None,
                     state: Some(serde_json::json!({ "view": "list" })),
                     key: Some("0123456789abcdef".into()),
+                    agent: None,
                 },
                 SavedPluginTab {
                     plugin: "notes".into(),
@@ -737,6 +753,7 @@ mod tests {
                     args: Some(serde_json::json!({ "filter": "mine" })),
                     state: None,
                     key: None,
+                    agent: None,
                 },
             ],
             active_plugin: None,

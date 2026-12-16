@@ -592,6 +592,35 @@ fn after_a_relaunch_an_agent_in_a_project_not_shown_is_in_the_agents_list() {
     projects.end();
 }
 
+/// After a quit that ended every program, as a force quit does, a chat of a project not shown is listed from what was
+/// saved, without opening its page, and its row goes once the project is shown and the page opens.
+#[test]
+fn after_a_relaunch_an_idle_chat_in_a_project_not_shown_is_in_the_agents_list() {
+    let projects = TwoProjects::new("wsc");
+    let agent = crate::saved::SavedTabAgent { name: "Fix the login".into(), mark: None, session_id: Some("s1".into()), opener: None };
+    let chat = crate::saved::SavedPluginTab {
+        plugin: "chat".into(),
+        view: "chat".into(),
+        args: None,
+        state: Some(serde_json::json!({ "sessionId": "s1" })),
+        key: Some("0123456789abcdef".into()),
+        agent: Some(agent.clone()),
+    };
+    let beta = crate::saved::SavedProject { plugin_tabs: vec![chat], ..Default::default() };
+    crate::saved::save(&projects.dir.join("workspace.json"), &projects.beta.to_string_lossy(), beta, crate::saved::Settings::default()).unwrap();
+    let (app, mut window) = projects.launch();
+    window.read(|w, _| {
+        assert_eq!(w.project(), projects.alpha);
+        let rows = w.saved_tab_agents();
+        assert_eq!(rows.len(), 1, "beta's chat isn't listed");
+        assert_eq!((&rows[0].project, rows[0].key.as_str(), &rows[0].agent), (&projects.beta, "0123456789abcdef", &agent));
+    });
+    window.update(|w, window, cx| w.switch_project(projects.beta.clone(), window, cx));
+    assert!(window.read(|w, _| w.saved_tab_agents().is_empty()), "the page opened, and lists itself");
+    drop((window, app));
+    projects.end();
+}
+
 #[test]
 fn a_project_restored_behind_the_shown_one_shows_its_tabs_once_and_starts_only_its_ended_panes() {
     use crate::workspace::Active;
