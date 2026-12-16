@@ -139,10 +139,18 @@ impl Workspace {
             // The desktop's `nav px-2 pb-2` and its Terminals, the Projects heading, the list, the sections under it,
             // then Settings in `mx-2 mt-1` above the sidebar's `pb-2`.
             .children(self.sidebar_nav(cx))
-            .child(if self.view() == View::Projects { self.homes_header(cx) } else { self.projects_header(cx) })
-            .child(if self.view() == View::Projects { self.home_list(cx) } else { self.project_list(cx) })
+            .child(match (self.view() == View::Projects, self.sessions_view()) {
+                (true, _) => self.homes_header(cx),
+                (_, true) => self.sessions_header(cx),
+                _ => self.projects_header(cx),
+            })
+            .child(match (self.view() == View::Projects, self.sessions_view()) {
+                (true, _) => self.home_list(cx),
+                (_, true) => self.sessions_column(cx),
+                _ => self.project_list(cx),
+            })
             .children(self.plugin_list(cx))
-            .children(self.agent_list(cx))
+            .children((!self.sessions_view()).then(|| self.agent_list(cx)).flatten())
             .children(self.dock_line(cx))
             .child(
                 div()
@@ -361,12 +369,9 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_between()
-            .pl(px(16.0))
+            .pl(px(8.0))
             .pr(px(8.0))
-            .text_size(Scale::of(cx).px(if chat { 11.0 } else { 12.0 }))
-            .font_weight(if chat { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .text_color(rgb(theme::muted_foreground()))
-            .child("Repos")
+            .child(self.sidebar_mode(cx))
             .children(ui::spot(|| "list-header:Repos".into()))
             .child(
                 div()

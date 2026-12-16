@@ -145,3 +145,31 @@ fn an_agent_started_in_a_terminal_a_chat_opened_nests_under_that_chat() {
     let (parent, child) = (bounds(&format!("tab-agent-row:{chat_tab}")), bounds(&format!("agent-row:{pane}")));
     assert!(child.origin.y > parent.origin.y && f32::from(child.origin.x - parent.origin.x) == 16.0, "{child:?} under {parent:?}");
 }
+
+/// In the Sessions view a chat's card shows its tab, as the chat's Agents row does.
+#[test]
+fn a_chat_sessions_card_opens_its_tab() {
+    let data = Data::temp();
+    data.install_script("chatty", json!({
+        "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }] }
+    }), &fake::idle("main"), &[("chat", &fake::page("page", |_| json!({ "id": 0, "type": "#root", "children": [] })))], WINGS_VERSION);
+    let (app, mut window) = open_config(|config| config.plugins = Some(data.paths()));
+    let (first, second) = window.update(|w, window, cx| {
+        let mut ids = Vec::new();
+        for n in 0..2 {
+            assert!(w.open_plugin_view("chatty", "chat", Some(json!({ "n": n })), window, cx));
+            ids.push(w.shown.plugin_tabs.last().unwrap().id);
+        }
+        let mut working = chat("Working chat", "s-first", None);
+        working.state = "working".into();
+        w.shown.plugin_tabs.iter().find(|tab| tab.id == ids[0]).unwrap().state.set_agent(Some(working)).unwrap();
+        w.side.sessions = true;
+        cx.notify_workspace();
+        (ids[0], ids[1])
+    });
+    app.run_until_parked();
+    window.draw();
+    window.read(|w, _| assert_eq!(w.shown.active, crate::workspace::Active::Plugin(second)));
+    window.simulate_click(bounds(&format!("session-card:tab-{first}")).center(), MouseButton::Left);
+    window.read(|w, _| assert_eq!(w.shown.active, crate::workspace::Active::Plugin(first), "the card didn't show its tab"));
+}

@@ -356,6 +356,9 @@ pub struct Settings {
     /// Whether the sidebar's "Older" group is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_open: Option<bool>,
+    /// Whether the sidebar lists sessions rather than repos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_sessions: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_show_idle: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

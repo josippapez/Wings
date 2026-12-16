@@ -441,6 +441,29 @@ pub(super) fn sidebar(cx: &mut VisualTestAppContext, base: &Config, out: &Path) 
         let window: AnyWindowHandle = handle.into();
         let name = |state: &str| out.join(format!("sidebar-{state}-{width}.png"));
         settle(cx, window, Duration::from_secs(3));
+        if std::env::args().nth(2).as_deref() == Some("sidebar-sessions") {
+            handle.update(cx, |workspace, window, cx| workspace.sample_sessions(window, cx)).unwrap();
+            settle(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("sessions"));
+            click(cx, window, spot("settled"));
+            wait(cx, window, Duration::from_millis(400));
+            save(cx, window, &name("sessions-settled"));
+            click(cx, window, spot("settled-more"));
+            wait(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("sessions-settled-all"));
+            click(cx, window, spot("sidebar-mode:repos"));
+            wait(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("sessions-back-to-repos"));
+            // The narrowest sidebar, in Repos and in Sessions.
+            handle.update(cx, |workspace, _, cx| workspace.narrow_sidebar(cx)).unwrap();
+            wait(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("sessions-narrow-repos"));
+            click(cx, window, spot("sidebar-mode:sessions"));
+            wait(cx, window, Duration::from_millis(300));
+            save(cx, window, &name("sessions-narrow-sessions"));
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+            continue;
+        }
         if std::env::args().nth(2).as_deref() == Some("sidebar-polish") {
             handle.update(cx, |workspace, window, cx| workspace.sample_sidebar_polish(window, cx)).unwrap();
             settle(cx, window, Duration::from_millis(300));

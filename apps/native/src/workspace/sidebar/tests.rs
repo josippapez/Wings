@@ -1626,3 +1626,71 @@ mod motion {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// The Sessions view: the toggle swaps the repo list and the Agents section for a card for each session that needs a
+/// look and a folded "Settled" group for the rest, and the choice is kept.
+#[test]
+fn the_sessions_view_shows_a_working_session_as_a_card_and_folds_a_seen_one_under_settled() {
+    use crate::agents::{AgentState, Scan};
+    let dir = test_dir("sidebar-sessions-view");
+    let (app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+    // A real pane in alpha working, and a seen idle one that has no pane to go to.
+    let pane = window.update(|w, _, _| w.focused_pane().unwrap());
+    window.update(|w, _, cx| {
+        let agents = vec![sidebar_agent(pane, &folders[0], AgentState::Working), sidebar_agent(900, &folders[1], AgentState::Idle)];
+        w.apply(Scan { agents, panes: Default::default() }, cx);
+    });
+    window.draw();
+    assert!(crate::ui::spot_at("project:alpha").is_some() && crate::ui::spot_at(&format!("agent-row:{pane}")).is_some(), "Repos is the default");
+    assert!(crate::ui::spot_at("sessions-live").is_none());
+
+    let switch = crate::ui::spot_at("sidebar-mode:sessions").expect("no switch").center();
+    window.simulate_click(switch, MouseButton::Left);
+    // What the click drew on its way is forgotten, so what is left is what the chosen view draws.
+    crate::ui::forget_spots();
+    window.update(|_, _, cx| cx.notify_workspace());
+    window.draw();
+    app.run_until_parked();
+    window.draw();
+    assert!(crate::ui::spot_at("project:alpha").is_none() && crate::ui::spot_at(&format!("agent-row:{pane}")).is_none(), "Repos' lists are still drawn");
+    assert!(crate::ui::spot_at(&format!("session-card:pane-{pane}")).is_some(), "the working session has no card");
+    assert!(crate::ui::spot_at("session-card:pane-900").is_none() && crate::ui::spot_at("session-row:pane-900").is_none(), "the idle one is not folded");
+    // Settled is folded until pressed.
+    window.simulate_click(crate::ui::spot_at("settled").expect("no Settled row").center(), MouseButton::Left);
+    window.draw();
+    app.run_until_parked();
+    window.draw();
+    assert!(crate::ui::spot_at("session-row:pane-900").is_some(), "Settled didn't open");
+
+    // The choice is kept over a relaunch.
+    assert_eq!(saved::load_settings(&dir.join("workspace.json")).sidebar_sessions, Some(true));
+    drop((window, app));
+    let (_app, mut window, _) = open(&dir, &["alpha", "beta"]);
+    window.draw();
+    assert!(window.read(|w, _| w.side.sessions && !w.side.settled_open), "Sessions comes back, Settled folded");
+    assert!(crate::ui::spot_at("sessions-live").is_some());
+}
+
+#[test]
+fn a_session_card_opens_its_session() {
+    use crate::agents::{AgentState, Scan};
+    let dir = test_dir("sidebar-sessions-open");
+    let (_app, mut window, folders) = open(&dir, &["alpha", "beta"]);
+    let pane = window.update(|w, window, cx| {
+        w.switch_project(folders[1].clone(), window, cx);
+        let pane = w.focused_pane().unwrap();
+        w.switch_project(folders[0].clone(), window, cx);
+        pane
+    });
+    window.update(|w, _, cx| {
+        w.side.sessions = true;
+        w.apply(Scan { agents: vec![sidebar_agent(pane, &folders[1], AgentState::Blocked)], panes: Default::default() }, cx);
+    });
+    window.draw();
+    assert_eq!(window.read(|w, _| w.project().to_path_buf()), folders[0]);
+    window.simulate_click(crate::ui::spot_at(&format!("session-card:pane-{pane}")).expect("no card").center(), MouseButton::Left);
+    window.read(|w, _| {
+        assert_eq!(w.project(), folders[1], "the card didn't go to its project");
+        assert_eq!(w.focused_pane(), Some(pane));
+    });
+}

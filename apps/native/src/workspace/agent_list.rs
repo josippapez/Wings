@@ -1,6 +1,7 @@
 //! The sidebar's Agents section, like the desktop's: every agent in every project, with what it's
 //! doing, and a click goes to its pane.
 
+mod sessions;
 mod tree;
 #[cfg(all(test, feature = "test-support"))]
 mod layout_tests;
@@ -160,6 +161,19 @@ impl Workspace {
         }
     }
 
+    /// The Claude Code account a terminal's agent runs under, when it names one.
+    fn agent_account(&self, at: At, agent: &Agent) -> Option<SharedString> {
+        match at {
+            At::Pane(pane) => self.agent_accounts.get(&pane).cloned(),
+            At::Loose(_) => agent
+                .claude_dir
+                .as_deref()
+                .zip(self.config.agents.as_deref())
+                .and_then(|(dir, default)| wings_spaces::claude_accounts::label(dir, default))
+                .map(SharedString::new),
+        }
+    }
+
     /// An agent as a row of the Agents section.
     pub(super) fn agent_row(
         &self,
@@ -179,15 +193,7 @@ impl Workspace {
         let unread = self.agent_unread(key, agent.state);
         let path = PathBuf::from(&agent.space_id);
         let tint = matches!(at, At::Pane(_)).then(|| self.project_color(&path));
-        let account = match at {
-            At::Pane(pane) => self.agent_accounts.get(&pane).cloned(),
-            At::Loose(_) => agent
-                .claude_dir
-                .as_deref()
-                .zip(self.config.agents.as_deref())
-                .and_then(|(dir, default)| wings_spaces::claude_accounts::label(dir, default))
-                .map(SharedString::new),
-        };
+        let account = self.agent_account(at, agent);
         // A one-off terminal's row counts down from the top of the ids, clear of the panes' numbers.
         let (id, slot) = match at {
             At::Pane(pane) => (pane, format!("agent-{pane}")),
@@ -397,13 +403,7 @@ impl Workspace {
             .map_or_else(|| path.to_string_lossy().into_owned(), |p| p.name.clone());
         let status = phase.label();
         let short = phase.short();
-        let (glyph, color) = match phase {
-            Phase::Resuming => (Icon::RotateCcwClock, theme::working()),
-            Phase::Failed => (Icon::CircleX, theme::blocked()),
-            Phase::Restored | Phase::Sleeping | Phase::Mounting(_) => {
-                (Icon::CircleDotDashed, theme::muted_foreground())
-            }
-        };
+        let (glyph, color) = phase.glyph();
         let resuming = phase == Phase::Resuming;
         let here = (focused == Some(pane)).then(|| self.project_color(&path));
         let label = format!("{name}, {project}, {status}");
@@ -456,6 +456,15 @@ impl Phase {
             Phase::Resuming => "resuming",
             Phase::Failed => "failed",
             Phase::Mounting(_) => "drive",
+        }
+    }
+
+    /// The icon and color of its row.
+    fn glyph(&self) -> (Icon, u32) {
+        match self {
+            Phase::Resuming => (Icon::RotateCcwClock, theme::working()),
+            Phase::Failed => (Icon::CircleX, theme::blocked()),
+            Phase::Restored | Phase::Sleeping | Phase::Mounting(_) => (Icon::CircleDotDashed, theme::muted_foreground()),
         }
     }
 

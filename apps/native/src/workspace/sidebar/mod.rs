@@ -50,6 +50,13 @@ pub(super) struct State {
     pub(super) width: f32,
     sort: Sort,
     older_open: bool,
+    /// The sidebar lists sessions (`agent_list::sessions`) instead of repos.
+    pub(in crate::workspace) sessions: bool,
+    /// The Sessions view's "Settled" group is open, and shows all its rows rather than the first few. For this run only.
+    pub(in crate::workspace) settled_open: bool,
+    pub(in crate::workspace) settled_all: bool,
+    /// The Sessions view's cards' scroll, for the shade at their edges.
+    pub(in crate::workspace) cards_scroll: ScrollHandle,
     /// The footer's theme button: its open menu, and where the button is.
     theme_menu: Option<theme_menu::Menu>,
     theme_trigger: theme_menu::Trigger,
@@ -119,6 +126,10 @@ impl Default for State {
             width: INITIAL_WIDTH,
             sort: Sort::default(),
             older_open: false,
+            sessions: false,
+            settled_open: false,
+            settled_all: false,
+            cards_scroll: ScrollHandle::new(),
             theme_menu: None,
             theme_trigger: theme_menu::Trigger::default(),
             sections_off: BTreeMap::new(),
@@ -163,6 +174,7 @@ impl State {
             },
             sort: Sort::parse(settings.project_sort.as_deref()),
             older_open: settings.older_open.unwrap_or(false),
+            sessions: settings.sidebar_sessions.unwrap_or(false),
             filters: filters::Filters {
                 idle: settings.sidebar_show_idle.unwrap_or(true),
                 worktrees: settings.sidebar_show_worktrees.unwrap_or(true),
@@ -183,6 +195,7 @@ impl State {
             sidebar_width: Some(self.width),
             project_sort: Some(self.sort.key().to_owned()),
             older_open: Some(self.older_open),
+            sidebar_sessions: Some(self.sessions),
             sidebar_show_idle: Some(self.filters.idle),
             sidebar_show_worktrees: Some(self.filters.worktrees),
             sections_off: self.sections_off.clone(),

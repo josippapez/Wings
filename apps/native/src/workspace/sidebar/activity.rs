@@ -38,6 +38,51 @@ impl Workspace {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl Workspace {
+    /// The sidebar dragged to its narrowest, for the offscreen scenes.
+    pub fn narrow_sidebar(&mut self, cx: &mut gpui::Context<Self>) {
+        use crate::workspace::NotifyWorkspace;
+        self.side.width = super::MIN_WIDTH;
+        cx.notify_workspace();
+    }
+
+    /// Made-up sessions in every state for the offscreen Sessions scene, and the sidebar switched to them.
+    pub fn sample_sessions(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+        use crate::workspace::NotifyWorkspace;
+        let path = |name: &str| self.projects.iter().find(|entry| entry.name == name).map(|entry| entry.path.clone());
+        let (Some(web), Some(api), Some(docs)) = (path("acme-web"), path("acme-api"), path("docs")) else { return };
+        self.switch_project(web.clone(), window, cx);
+        let ago = |minutes: u64| super::now_ms() - minutes * 60_000;
+        let live = [
+            (910, &web, AgentState::Working, "Refactor the API client", 4),
+            (911, &api, AgentState::Blocked, "Fix the login redirect", 12),
+            (912, &api, AgentState::Done, "Fix checkout redirect", 2),
+        ];
+        let settled = [
+            ("Update the changelog", &docs, 35), ("Rename the settings keys", &web, 90), ("Trim the build output", &api, 180),
+            ("Write the install notes", &docs, 240), ("Fix the flaky date test", &web, 600), ("Move the cache folder", &api, 1500),
+            ("Review the retry policy", &api, 2000), ("Tidy the issue labels", &docs, 3000), ("Plan the next release", &web, 4000),
+            ("Sketch the empty state", &web, 5000), ("Check the font fallback", &docs, 6000),
+        ];
+        let rows = live.iter().map(|(pane, path, state, name, minutes)| (*pane, (*path).clone(), *state, *name, *minutes))
+            .chain(settled.iter().enumerate().map(|(at, (name, path, minutes))| (920 + at, (*path).clone(), AgentState::Idle, *name, *minutes)));
+        for (pane, path, state, name, minutes) in rows {
+            self.agents.insert(pane, crate::agents::Agent {
+                pane_id: pane.to_string(), space_id: path.to_string_lossy().into_owned(),
+                pid: 1, kind: crate::agents::AgentKind::Claude, session_id: None,
+                name: Some(name.into()), state, waiting_for: None, args: Vec::new(),
+                launcher: None, started_at: ago(minutes), state_since: Some(ago(minutes)),
+                direct: true, summary: None, weak_name: false, claude_dir: None,
+            });
+        }
+        self.agent_accounts.insert(911, "work".into());
+        self.side.sessions = true;
+        self.sync_sidebar_activity();
+        cx.notify_workspace();
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Activity {
     seen_agents: HashSet<AgentKey>,

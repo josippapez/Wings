@@ -557,8 +557,8 @@ fn scenes() {
     if let Some(scene) = std::env::args().nth(2).filter(|scene| matches!(scene.as_str(), "projects-view" | "projects-chats" | "projects-blank" | "new-project" | "edit-project")) {
         return projects(&mut cx, &config, &out, &scene);
     }
-    // `-- <out-dir> sidebar` renders only the sidebar's states.
-    if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish")) {
+    // `-- <out-dir> sidebar` renders only the sidebar's states; `sidebar-sessions`, its Sessions view.
+    if matches!(std::env::args().nth(2).as_deref(), Some("sidebar" | "sidebar-polish" | "sidebar-sessions")) {
         return sidebar(&mut cx, &config, &out);
     }
     if std::env::args().nth(2).as_deref() == Some("sections") {
