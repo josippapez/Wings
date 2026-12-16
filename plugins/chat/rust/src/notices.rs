@@ -70,13 +70,22 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
             note(session, said);
         }
         // The model ended the stream with a refusal: the turn runs again on another model, or it does not run again.
-        "model_refusal_fallback" => note(
-            session,
-            Some(match (text("original_model"), text("fallback_model")) {
-                (Some(from), Some(to)) => format!("{from} declined this request, so Claude retried it on {to}"),
-                _ => "The model declined this request, so Claude retried it on another model".to_owned(),
-            }),
-        ),
+        "model_refusal_fallback" => {
+            // `scope` "session", or none from an older Claude Code, keeps the session on the fallback model, which the model
+            // menu then shows. "local" was only a subagent's or a side question's answer.
+            if line["scope"] != "local"
+                && let Some(to) = text("fallback_model")
+            {
+                session.model = Some(to.to_owned());
+            }
+            note(
+                session,
+                Some(match (text("original_model"), text("fallback_model")) {
+                    (Some(from), Some(to)) => format!("{from} declined this request, so Claude retried it on {to}"),
+                    _ => "The model declined this request, so Claude retried it on another model".to_owned(),
+                }),
+            );
+        }
         "model_refusal_no_fallback" => note(
             session,
             Some(match text("original_model") {
@@ -355,6 +364,19 @@ mod tests {
         assert_eq!(session.items, [Item::Notice("claude-opus-5-5 declined this request, so Claude retried it on claude-sonnet-5-5".into())]);
         let session = heard(r#"{"type":"system","subtype":"model_refusal_no_fallback","original_model":"claude-opus-5-5"}"#);
         assert_eq!(session.items, [Item::Notice("claude-opus-5-5 declined this request and no other model was tried".into())]);
+    }
+
+    /// A fallback for the session moves it to the fallback model, which the model menu shows; one for a subagent or a side
+    /// question leaves the session's model as it was.
+    #[test]
+    fn a_refusal_fallback_for_the_session_moves_its_model() {
+        let fallback = |scope: &str| format!(r#"{{"type":"system","subtype":"model_refusal_fallback","scope":"{scope}","original_model":"claude-opus-5-5","fallback_model":"claude-opus-4-8"}}"#);
+        for (scope, model) in [("session", "claude-opus-4-8"), ("local", "default")] {
+            let mut session = Session::default();
+            session.model = Some("default".into());
+            session.hear(&serde_json::from_str(&fallback(scope)).unwrap());
+            assert_eq!(session.model.as_deref(), Some(model), "{scope}");
+        }
     }
 
     #[test]
