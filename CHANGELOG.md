@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.223 · 2026-12-16
+
+- **A Sessions view in the sidebar**: the sidebar's header switches between Repos and Sessions. Sessions shows a card under "Live" for each agent that needs you, is working or has a new reply, and folds the rest under "Settled" at the foot. Clicking one opens it.
+- **Plugins since 0.2.222**: Chat 0.109.0 rebuilds the branch button's card: it adds project scripts that run in a terminal beside the chat, and compares the changes with the branch the pull request targets. The Live pane is gone, and running background tasks show as a small "N tasks" button in the header. Chat 0.108.1 adds /restart and a Restart Claude Code button in the MCP dialog, which load servers added to Claude Code's settings. Chat 0.108.0 sends a picture pasted in an OpenCode, Cursor, Grok or Antigravity chat to that agent. Changes 0.18.2 never shows another project's repo in the sidebar.
+
 ## 0.2.222 · 2026-12-16
 
 - **A paste too big to send is refused**: a chat sends at most 8 MB to its agent, and a text paste past that went into the message box and then failed at the send. The box now leaves it out and says the message would be too big.
