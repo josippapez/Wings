@@ -1783,6 +1783,10 @@ pub struct Input {
     /// gif or webp scaled down to what Claude looks at and within 3.75 MB, or as `{ error }`, a line that says why it
     /// can't be sent. Without it a pasted image does nothing.
     pub on_paste_image: Option<String>,
+    /// `pasteLimit`: the most bytes of text a paste may leave a `Textarea` holding. A paste past it isn't put in, and is
+    /// sent to `onPasteRefused` as `{ bytes }`, what the text would have been. Typing isn't held to it.
+    pub paste_limit: Option<usize>,
+    pub on_paste_refused: Option<String>,
     pub auto_focus: bool,
     pub select_on_focus: bool,
     /// A combobox's field shows its options when it takes the keyboard, unless the page sends `openOnFocus: false`.
@@ -2881,6 +2885,10 @@ impl Walk {
                 on_key_down: handler("onKeyDown"),
                 on_blur: handler("onBlur"),
                 on_paste_image: handler("onPasteImage"),
+                paste_limit: number(&props, "pasteLimit")
+                    .filter(|limit| *limit >= 0.0)
+                    .map(|limit| limit as usize),
+                on_paste_refused: handler("onPasteRefused"),
                 auto_focus: on("autoFocus"),
                 select_on_focus: on("selectOnFocus"),
                 open_on_focus: props.get("openOnFocus") != Some(&Value::Bool(false)),

@@ -2307,6 +2307,33 @@ fn a_message_box_sends_escape_shift_tab_and_the_history_keys_to_the_page_as_your
     settle(&app, &mut window, shows("heard=Escape,ArrowUp,ArrowDown,shift-Tab."));
 }
 
+/// A message box with `pasteLimit` sends a paste past it to `onPasteRefused` with what the text would have been, and keeps
+/// its text, so a chat can say the message would be too big to send.
+#[test]
+fn a_paste_past_a_message_boxs_limit_reaches_the_page_as_refused() {
+    let (mut typed, mut refused) = (String::from("ab"), 0);
+    let page = fake::page("page", move |event| {
+        match event {
+            Some(("3:onChange", change)) => typed = change["value"].as_str().unwrap_or_default().to_owned(),
+            Some(("3:onPasteRefused", paste)) => refused = paste["bytes"].as_u64().unwrap_or_default(),
+            _ => {}
+        }
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 3, "type": "Textarea", "props": { "label": "Message", "rows": 2, "value": typed, "pasteLimit": 6,
+                "onChange": "3:onChange", "onPasteRefused": "3:onPasteRefused" } },
+            text(9, 10, format!("text={typed}, refused={refused}.")) ] })
+    });
+    let (app, mut window) = open(page);
+    settle(&app, &mut window, shows("text=ab, refused=0."));
+    window.update(|_, window, cx| {
+        window.focus_next(cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("12345".into()));
+    });
+    window.draw();
+    key(&mut window, "cmd-v");
+    settle(&app, &mut window, shows("text=ab, refused=7."));
+}
+
 /// A chat's message box with its slash commands under it as wings-plugin-ui/native's `Combobox` renders them: a Textarea
 /// that sends on Enter, then the commands that match as chips. What it heard: the text, the pick, and the keys.
 fn slash_box() -> String {

@@ -41,6 +41,11 @@ pub struct PastedImage {
     pub picture: Result<(&'static str, String), String>,
 }
 
+/// A text paste a field with `paste_limit` didn't put in, as it would have left the field holding `bytes`, past the limit.
+pub struct PasteRefused {
+    pub bytes: usize,
+}
+
 /// Tab pressed in a field with `takes_tab`, or Shift-Tab (`back`) in one with `takes_shift_tab`. An event of its own, so
 /// the fields that leave Tab to focus needn't hear of it.
 pub struct TabPressed {
@@ -84,6 +89,9 @@ pub struct TextField {
     pub disabled: bool,
     /// The most characters it holds: what is typed or pasted past that is dropped.
     pub max_chars: Option<usize>,
+    /// The most bytes of text a paste may leave it holding: a paste past that isn't put in, and the owner hears a
+    /// `PasteRefused`. Typing isn't held to it.
+    pub paste_limit: Option<usize>,
     /// A password: each character shows as a dot, and copy and cut take nothing, as in a browser's
     /// `<input type="password">`.
     pub secret: bool,
@@ -126,6 +134,7 @@ pub struct TextField {
 
 impl EventEmitter<FieldEvent> for TextField {}
 impl EventEmitter<PastedImage> for TextField {}
+impl EventEmitter<PasteRefused> for TextField {}
 impl EventEmitter<TabPressed> for TextField {}
 impl EventEmitter<HistoryKey> for TextField {}
 
@@ -161,6 +170,7 @@ impl TextField {
             bare: false,
             disabled: false,
             max_chars: None,
+            paste_limit: None,
             secret: false,
             time: false,
             select_on_focus: false,
@@ -439,6 +449,12 @@ impl TextField {
         } else {
             pasted
         };
+        if let Some(limit) = self.paste_limit {
+            let bytes = self.text.len() - self.selection().len() + pasted.len();
+            if bytes > limit {
+                return cx.emit(PasteRefused { bytes });
+            }
+        }
         self.replace(self.selection(), &pasted, window, cx);
     }
 

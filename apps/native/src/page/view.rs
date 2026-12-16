@@ -100,6 +100,7 @@ struct InputState {
     handler: Option<String>,
     key_handler: Option<String>,
     paste_image_handler: Option<String>,
+    paste_refused_handler: Option<String>,
     blur_handler: Option<String>,
     initialized: bool,
     auto_focus: bool,

@@ -86,6 +86,25 @@ fn paste_image(app: &TestApp, window: &mut TestAppWindow<Host>, format: gpui::Im
     app.run_until_parked();
 }
 
+/// A paste that would leave the field holding more than `paste_limit` bytes isn't put in, and the owner hears how much it
+/// would have been, as a chat's message box can only send 8 MB.
+#[test]
+fn a_paste_past_the_limit_is_refused_and_heard() {
+    let (_app, mut window, field) = open("ab");
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = heard.clone();
+    window.update(|_, _, cx| {
+        cx.subscribe(&field, move |_, _, refused: &PasteRefused, _| log.borrow_mut().push(refused.bytes)).detach();
+        field.update(cx, |field, _| field.paste_limit = Some(6));
+        cx.write_to_clipboard(ClipboardItem::new_string("12345".into()));
+    });
+    press(&mut window, "cmd-v");
+    assert_eq!((text(&window, &field), heard.borrow().clone()), ("ab".to_owned(), vec![7]));
+    // What it replaces doesn't count: with both letters selected it fits.
+    press(&mut window, "cmd-a cmd-v");
+    assert_eq!((text(&window, &field), heard.borrow().len()), ("12345".to_owned(), 1));
+}
+
 #[test]
 fn an_image_paste_reaches_the_page_and_a_text_paste_stays_text() {
     use base64::{Engine, engine::general_purpose::STANDARD};

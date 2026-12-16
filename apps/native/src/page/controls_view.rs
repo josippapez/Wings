@@ -433,6 +433,13 @@ impl PageView {
                 }
             })
             .detach();
+            cx.subscribe(&entity, move |view, _, refused: &crate::text_field::PasteRefused, _| {
+                let handler = view.inputs.borrow().get(&id).and_then(|state| state.paste_refused_handler.clone());
+                if let Some(handler) = handler {
+                    view.act(&handler, Some(&serde_json::json!({ "bytes": refused.bytes })));
+                }
+            })
+            .detach();
             cx.subscribe(&entity, move |view, _, tab: &crate::text_field::TabPressed, _| {
                 let handler = view.inputs.borrow().get(&id).and_then(|state| state.key_handler.clone());
                 if let Some(handler) = handler {
@@ -497,6 +504,7 @@ impl PageView {
                 handler: None,
                 key_handler: None,
                 paste_image_handler: None,
+                paste_refused_handler: None,
                 blur_handler: None,
                 initialized: false,
                 auto_focus: input.auto_focus,
@@ -510,6 +518,7 @@ impl PageView {
         state.handler = input.on_change.clone();
         state.key_handler = input.on_key_down.clone();
         state.paste_image_handler = input.on_paste_image.clone();
+        state.paste_refused_handler = input.on_paste_refused.clone();
         state.blur_handler = input.on_blur.clone();
         state.open_on_focus = input.open_on_focus;
         let (disabled, max_chars) = (input.disabled, input.max_length);
@@ -540,6 +549,7 @@ impl PageView {
             }
             // Without a handler a pasted image is left alone, so the field's text paste is all it does.
             field.pastes_images = input.on_paste_image.is_some();
+            field.paste_limit = input.paste_limit;
         });
         state.given = input.value.clone();
         state.field.clone().into_any_element()
