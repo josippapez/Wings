@@ -8,7 +8,7 @@ use crate::{
     approvals,
     assigned::{Project, Watch, WatchDraft},
     dock::{dock_status, dock_view, mark_running, running},
-    schedule::{Draft, Run, RunIn, Schedule, When, claim, clean_draft, clean_prompt, describe_when, due_at, on_start, refuse_past},
+    schedule::{Draft, Run, RunIn, Schedule, When, claim, clean_draft, clean_prompt, describe_when, due_at, finished, on_start, refuse_past},
     store::{read_schedules, read_watches, save_schedules, save_watches},
     tools,
     watches::{CHECK_MS, add_watch, check_all, check_one, check_watch, dismiss, install, remove_watch, save_watch, sign_in, sign_in_code, start_ticket, targets_of, toggle_watch},
@@ -173,12 +173,13 @@ async fn start_agent(s: &Schedule) -> Run {
     }
 }
 
+/// Keeps `run` on its schedule, or removes a once schedule it finished (`finished`).
 fn record(id: &str, run: Run) {
     let Ok(list) = read_schedules() else {
         return;
     };
     if list.iter().any(|s| s.id == id) {
-        drop(write_schedules(&list.into_iter().map(|s| if s.id == id { Schedule { last_run: Some(run.clone()), ..s } } else { s }).collect::<Vec<_>>()));
+        drop(write_schedules(&list.into_iter().map(|s| if s.id == id { Schedule { last_run: Some(run.clone()), ..s } } else { s }).filter(|s| !finished(s)).collect::<Vec<_>>()));
     }
 }
 
@@ -283,10 +284,11 @@ pub fn start() {
     });
     host::on_projects(|_| changed());
     tools::register_all();
-    // A schedule that came due while Wings was closed counts from now, then the timer starts.
+    // A schedule that came due while Wings was closed counts from now, and a once schedule that already ran leaves the list,
+    // then the timer starts.
     let now = host::now() as i64;
     if let Ok(list) = read_schedules() {
-        let next: Vec<Schedule> = list.iter().map(|s| on_start(s, now)).collect();
+        let next: Vec<Schedule> = list.iter().filter(|s| !finished(s)).map(|s| on_start(s, now)).collect();
         if next != list {
             drop(save_schedules(&next));
         }

@@ -307,6 +307,14 @@ pub fn on_start(s: &Schedule, now: i64) -> Schedule {
     if due_at(s, now).is_none() || matches!(s.when, When::Once { .. }) { s.clone() } else { Schedule { anchor: now, ..s.clone() } }
 }
 
+/// A once schedule whose run for its moment started without a problem: it never runs again, so it leaves the list. One
+/// that failed, or ran with a note (a chat that fell back to a terminal), stays to show why.
+pub fn finished(s: &Schedule) -> bool {
+    let When::Once { date, time } = &s.when else { return false };
+    let Some(moment) = once_moment(date, time) else { return false };
+    s.last_run.as_ref().is_some_and(|run| run.ok && run.error.is_none() && run.at >= moment)
+}
+
 pub fn name_of(name: &str, prompt: &str) -> String {
     let name = name.trim();
     if !name.is_empty() {
@@ -600,6 +608,21 @@ mod tests {
             assert_eq!((next_run(&claimed), due_at(&claimed, later + 1_000_000)), (None, None));
         }
         assert_eq!(due_at(&Schedule { enabled: false, ..s }, later), None);
+    }
+
+    #[test]
+    fn a_once_schedule_that_started_at_its_moment_is_finished_and_one_that_failed_is_not() {
+        zagreb();
+        let moment = t(2026, 12, 16, 9, 0);
+        let run = |at: i64, ok: bool, error: Option<&str>| Some(Run { at, pane_id: None, ok, error: error.map(str::to_owned) });
+        let s = make(once("2026-12-16", "09:00"), t(2026, 11, 18, 12, 0));
+        assert!(!finished(&s), "not run yet");
+        assert!(finished(&Schedule { last_run: run(moment + 5_000, true, None), ..s.clone() }));
+        assert!(!finished(&Schedule { last_run: run(moment + 5_000, false, Some("The project is no longer in Wings.")), ..s.clone() }), "failed: stays to show why");
+        assert!(!finished(&Schedule { last_run: run(moment + 5_000, true, Some("Chat didn't open, so it ran in a terminal.")), ..s.clone() }), "a note stays");
+        // Run now before its date: it still runs on its date.
+        assert!(!finished(&Schedule { last_run: run(moment - HOUR, true, None), ..s.clone() }));
+        assert!(!finished(&Schedule { last_run: run(moment + 5_000, true, None), ..make(daily("09:00", &ALL), moment) }), "only a once schedule");
     }
 
     #[test]
