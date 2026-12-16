@@ -790,6 +790,19 @@ fn a_message_too_big_for_claude_code_is_refused_in_the_box_and_not_written() {
     with(|c| (c.draft.clear(), c.images.clear(), c.image_note = None));
 }
 
+/// The message box takes a text paste only while the message stays under 8 MB with its pictures, and one it refused says why.
+#[test]
+fn a_text_paste_too_big_to_send_is_refused_with_a_note() {
+    with(|c| (c.input = None, c.images.clear(), c.image_note = None));
+    let empty = with(|c| super::paste_limit(c));
+    assert!(empty > 8_000_000 && empty < super::WRITE_MAX);
+    with(|c| c.images.push(("image/png".into(), "A".repeat(3_000_000))));
+    assert!(with(|c| super::paste_limit(c)) < empty - 3_000_000, "the picture takes its share");
+    super::paste_refused(&json!({ "bytes": 9_000_000 }));
+    assert_eq!(with(|c| c.image_note.clone()).as_deref(), Some("That paste would make the message bigger than the 8 MB Claude Code takes."));
+    with(|c| (c.images.clear(), c.image_note = None));
+}
+
 /// Another agent's provider writes the message to its program as one line too, so a draft past 8 MB stays in the box and
 /// says why instead of failing on the provider's side.
 #[test]

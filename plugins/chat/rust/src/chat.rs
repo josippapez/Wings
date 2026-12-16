@@ -1927,6 +1927,22 @@ pub(crate) fn write_size(c: &Chat, images: &[(String, String)]) -> usize {
     session::Session::write_size(&crate::review::message(c.draft.trim(), &c.review), images)
 }
 
+/// The most bytes of text a paste may leave the message box holding: `WRITE_MAX` less the pictures and room for the rest of
+/// the line. It is worked out at each draw, so it counts the pictures' lengths instead of encoding them, and leaves out the
+/// text's escaping in JSON: the send still checks the whole line.
+pub fn paste_limit(c: &Chat) -> usize {
+    let pictures: usize = c.images.iter().map(|(media_type, data)| media_type.len() + data.len() + 64).sum();
+    WRITE_MAX.saturating_sub(pictures + 4096)
+}
+
+/// A paste the message box didn't put in, as it would have gone past `paste_limit`.
+pub fn paste_refused(_: &Value) {
+    with(|c| {
+        let agent = c.input.as_ref().and_then(|input| input.session()).map_or_else(|| "Claude Code".to_owned(), |(provider, _)| crate::link::agent_name(Some(provider)));
+        c.image_note = Some(format!("That paste would make the message bigger than the 8 MB {agent} takes."));
+    });
+}
+
 /// Adds a picture pasted into the message box, unless the message would be too big to send with it.
 pub fn add_image(media_type: &str, data: &str) {
     if !media_type.is_empty() && !data.is_empty() {

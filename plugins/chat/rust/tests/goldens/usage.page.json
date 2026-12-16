@@ -1067,6 +1067,8 @@
                                                             "onChange": "6152859462605207:onChange",
                                                             "onKeyDown": "6152859462605207:onKeyDown",
                                                             "onPasteImage": "6152859462605207:onPasteImage",
+                                                            "onPasteRefused": "6152859462605207:onPasteRefused",
+                                                            "pasteLimit": 8384512,
                                                             "placeholder": "Ask anything. @ files, / commands",
                                                             "rows": 2,
                                                             "submitOnEnter": true,

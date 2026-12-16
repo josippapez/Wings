@@ -2044,6 +2044,8 @@ fn composer(c: &Chat) -> Node {
             }
         })
         .on("onPasteImage", chat::paste_image)
+        .prop("pasteLimit", chat::paste_limit(c))
+        .on("onPasteRefused", chat::paste_refused)
         .on("onKeyDown", |event| {
             let shift = event["shiftKey"] == true;
             match event["key"].as_str() {
