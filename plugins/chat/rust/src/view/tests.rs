@@ -2824,8 +2824,12 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     assert!(!end.contains("Switch branch") && !closes, "shut: nothing floats");
     crate::branch::toggle();
     let (end, closes) = chat::with(|c| float_end(c));
-    assert!(end.contains("Switch branch") && closes, "open: the card is in the float's end slot, which closes on a press outside: {end}");
+    assert!(end.contains("Switch branch") && !closes, "open: the card is in the float's end slot, and stays open on a press outside: {end}");
     assert!(!chat::with(|c| tree_json(composer(c)).to_string()).contains("Switch branch"), "and not over the message box");
+    crate::branch::list_branches();
+    let (_, closes) = chat::with(|c| float_end(c));
+    assert!(closes, "the branch list closes on a press outside");
+    crate::branch::close();
     // The usage popover takes the slot and closes the list; the list closes the popover.
     crate::ring::toggle();
     let (end, _) = chat::with(|c| float_end(c));

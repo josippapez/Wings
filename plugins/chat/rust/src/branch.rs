@@ -163,6 +163,11 @@ pub fn is_open() -> bool {
     with(|s| s.open)
 }
 
+/// Whether the list of branches is open, rather than the card.
+pub fn is_listing() -> bool {
+    with(|s| s.open && s.listing)
+}
+
 /// The card of where the chat works, or the list of branches, floating under the header while it is open (`ring::floating`
 /// draws it). The list is a search field and the branches that match, which a click switches to.
 pub fn panel(c: &chat::Chat) -> Option<Node> {
