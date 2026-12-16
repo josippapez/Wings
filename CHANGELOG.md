@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.226 · 2026-12-16
+
+- **Idle chats show in the Agents list at launch**: after a quit that ended every program, like a force quit, a chat whose Claude Code had stopped stayed out of the Agents list until you opened its project. Each chat tab now remembers its agent, so its row shows at launch without loading the chat, and a click opens its project and tab. A project shows its chats this way once you've opened it on this version.
+
 ## 0.2.225 · 2026-12-16
 
 - **A renewed MCP token reaches your other Claude accounts**: an account that uses your default setup got the default's MCP servers once, and kept the first copy after that. A server whose token changed in the default (an app reinstalling its server, say) kept failing with 401 in the other accounts. Wings now follows the default's `.claude.json` while it runs and updates the servers it copied, and keeps a server the account has of its own.
