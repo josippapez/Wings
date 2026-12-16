@@ -150,9 +150,12 @@ for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer#
     // `git` answers the branch switcher's reads and its switch from `$CHAT_BRANCHES`, a made-up list of refs, when a scene sets it:
     // the folder is on main, and a switch is refused as git refuses one with changes in the way. Else it is the Mac's own git.
     // `$CHAT_HEAD`, when a scene sets it, is the branch the folder is on.
+    // `$CHAT_BASE`, when a scene sets it, gives the folder a remote whose default branch is main, which the branch is compared with.
     script(
         bin.join("git"),
-        r##"if [ -n "$CHAT_HEAD" ] && [ "$1 $2" = "rev-parse --abbrev-ref" ]; then echo "$CHAT_HEAD"; exit 0; fi
+        r##"if [ -n "$CHAT_BASE" ] && [ "$1 $2 $3" = "rev-parse --abbrev-ref origin/HEAD" ]; then echo origin/main; exit 0; fi
+if [ -n "$CHAT_BASE" ] && [ "$1" = merge-base ]; then exec /usr/bin/git rev-parse HEAD; fi
+if [ -n "$CHAT_HEAD" ] && [ "$1 $2" = "rev-parse --abbrev-ref" ]; then echo "$CHAT_HEAD"; exit 0; fi
 if [ -n "$CHAT_BRANCHES" ]; then case "$1" in
 rev-parse) echo main; exit 0;;
 for-each-ref) cat "$CHAT_BRANCHES"; exit 0;;
@@ -1174,8 +1177,8 @@ esac"##,
         lines.insert(1, json!({ "type": "system", "subtype": "ui_status", "plugin": "feedback", "text": "46 open · 3 high · 12 new this week" }));
         lines
     };
-    // The Live pane mid-run: a call auto mode blocked that waits, a checklist at 2 of 4, one helper at work and one done, and
-    // the two files Claude changed. `live_done` has everything finished, for the folded cards.
+    // A run part way: a call auto mode blocked that waits, a checklist at 2 of 4, one helper at work and one done, and the two
+    // files Claude changed.
     let live_run = |tasks_done: usize, helper_running: bool| {
         let mut lines = edited.clone();
         let at = lines.len() - 2;
@@ -1356,7 +1359,6 @@ esac"##,
         ])
     };
     let live_mid = live_run(2, true);
-    let live_done = live_run(4, false);
     let edited_undo = edited.clone();
     // A file deep in long folders with a long name: the name stays on one line and the folders are cut.
     let edited_long = {
@@ -1785,7 +1787,7 @@ esac"##,
     ]);
     // One turn with a finished call of each kind the chat draws as a row, in a made-up cart fix: its calls are one run, opened by
     // the scene. A call and its result carry their own times, so each row says how long it took.
-    let (tool_rows, live_tools, live_railed, live_long_command) = {
+    let tool_rows = {
         let stamp = |ms: u64| format!("2026-11-25T06:{:02}:{:02}.{:03}Z", ms / 60_000, ms / 1000 % 60, ms % 1000);
         // A call and its result, `took` ms apart.
         let call = |id: &str, name: &str, input: serde_json::Value, took: u64, said: &str, failed: bool| {
@@ -1828,30 +1830,11 @@ esac"##,
         lines.extend(call("tr16", "Agent", json!({ "description": "Survey the cart module", "subagent_type": "Explore", "prompt": "Read the cart." }), 72_000, "Three places round a price. Two are fine; totals.ts rounds each line first.", false));
         lines.push(text("Found it: each line's price was rounded before the discount came off. It rounds once now, but two tests still fail, and the push needs a fetch first."));
         lines.push(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 98_000, "num_turns": 3, "result": "", "total_cost_usd": 0.12 }));
-        // The Live pane mid-turn: a read that ended, a test run, a search and a helper that run.
-        let long_read = (1..=64).map(|n| format!("{n:>6}\u{2192}export const cents{n} = (n: number) => Math.round(n * 100)")).collect::<Vec<_>>().join("\n");
-        let mut live = vec![init.clone(), user("Some checkout totals are a cent off. Can you find out why and fix it?")];
-        live.extend(call("lt1", "Read", json!({ "file_path": "/work/shop/src/cart/discount.ts" }), 100, &long_read, false));
-        live.push(running("lt2", "Bash", json!({ "command": "sh scripts/build.sh cargo test cart" }), 14));
-        live.push(running("lt3", "Grep", json!({ "pattern": "TODO|FIXME", "path": "src", "glob": "*.ts" }), 2));
-        live.push(tool("lt4", "Agent", json!({ "description": "Find every place totals round", "subagent_type": "Explore", "prompt": "Search roundCents." })));
-        live.push(within("lt4", haiku(json!([{ "type": "text", "text": "Reading src/cart/totals.ts" }]))));
-        live.push(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
-        // The same, after an earlier turn: two prompts, so the prompt rail is there beside the Live pane.
-        let mut railed = vec![init.clone(), user("Why do the checkout totals differ from the invoice?"), text("Each line is rounded before the discount comes off."), json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 9_000, "num_turns": 1, "result": "", "total_cost_usd": 0.02 })];
-        railed.extend(live.iter().skip(1).cloned());
-        // A command with a long line that has run for minutes: its spinner and clock stay at the card's right edge.
-        let long_command = vec![
-            init.clone(),
-            user("Run the whole check before the release."),
-            running("lc1", "Bash", json!({ "command": "sh scripts/build.sh cargo test --manifest-path apps/native/Cargo.toml --features test-support --lib page::cutoff_tests -- --nocapture --test-threads 1" }), 312),
-            json!({ "type": "system", "subtype": "status", "status": "requesting" }),
-        ];
-        (opened(lines), opened(live), opened(railed), opened(long_command))
+        opened(lines)
     };
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
-        ("workflow", workflow, None, None, "check claim 2"),
+        ("workflow", workflow, None, Some("press:Session details;wait:800"), "check claim 2"),
         // A new chat names its agent in the message box and in the empty screen, over the same choice: closed, open, switched to
         // Antigravity, after the first message (no picker), and with Antigravity not signed in.
         ("agent-choose", opened(vec![init.clone()]), None, None, "What should Claude do"),
@@ -1981,7 +1964,6 @@ esac"##,
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Tasks;press:Close"), "Review"),
         ("pane-drag", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider;wait:800;dragedge:1176,160"), "Writing the test"),
-        ("live-drag", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:800;dragedge:856,160"), "needs"),
         ("pane-wide", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider"), "Writing the test"),
         ("pane-split", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
         ("pane-tasks", panes_session.clone(), None, Some("press:Tasks"), "Writing the test"),
@@ -2016,24 +1998,8 @@ esac"##,
         ("tool-rows", tool_rows.clone(), None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools"), "Found it"),
         // The same, scrolled to the top: the search and the reads above the fold.
         ("tool-rows-top", tool_rows, None, Some("row:Worked for 1m 38s;row:Ran 8 commands;row:Used 2 tools;scroll:up"), "Searched"),
-        // The Live pane with a running test run, a running search and a read that ended; the running helper waits in the Helpers strip.
-        ("live-tools", live_tools, None, Some("ensure:Live"), "cargo test cart"),
-        // A running command with a long line: the line is cut short and the spinner and the minutes stay in the card.
-        ("live-long-command", live_long_command, None, Some("ensure:Live"), "prints no output"),
-        // The prompt rail stays beside the conversation while the Live pane is open, where the column's left has room.
-        ("live-rail", live_railed, None, Some("ensure:Live"), "cargo test cart"),
-        // The Live pane, the stack of cards: reached from a full view's "< Live" (it comes in by itself only in a live turn that
-        // finds the page measured, which an offscreen run starts before), mid-run, then with everything finished and folded,
-        // and widened as a narrow page's pane (640 points) is.
-        ("pane-live", live_mid.clone(), None, Some("press:Tasks;press:Live"), "needs you"),
-        // The top row's Live button: lit with the pane open, and unlit once the pane has gone and only its button is left. A
-        // blocked call that waits doesn't bring Live in (it asks at the conversation's foot), so it is opened here.
-        ("live-button-open", live_mid.clone(), None, Some("press:Tasks;press:Live"), "Worked for"),
-        ("live-button-idle", live_mid.clone(), None, Some("press:Tasks;press:Live;press:Close"), "Worked for"),
-        ("pane-live-wide", live_mid.clone(), None, Some("press:Tasks;press:Live;wait:500;press:Make the pane wider"), "needs you"),
-        ("pane-live-done", live_done, None, Some("press:Tasks;press:Live;press:Allow and retry"), "allowed"),
         // Claude's browser (the scene lists its tab for the chat, as Wings does): the card in the conversation, its Show docking the
-        // tab in the pane, the top row's Browser button, widened (1,280), and the Live stack's card. The web page itself is
+        // tab in the pane, the top row's Browser button, widened (1,280). The web page itself is
         // blank offscreen, so these check the chrome around it.
         ("browser-card", browsing.clone(), None, Some("row:Worked for"), "Looked at Cart"),
         ("browser-pane", browsing.clone(), None, Some("row:Worked for;press:Show"), "Showing"),
@@ -2074,7 +2040,6 @@ esac"##,
         ("peers-reply", opened(peers_reply), None, Some("agents:tab-4/Fix flaky checkout test/shop-api/done/30;wait:300"), "Reply from"),
         ("helper-cards", opened(helper_cards), None, None, "Messaged"),
         ("browser-closed", browsing.clone(), None, Some("tabs:;wait:300;row:Worked for"), "Looked at Cart"),
-        ("browser-live", browsing.clone(), None, Some("press:Browser;press:Live"), "Watch"),
         // Wings Issues calls as cards: a status moved with the one it had, a note, a new issue, a note on an issue the chat hasn't read, a failure.
         ("issue-update", opened(issue_updates), None, None, "Moved"),
         ("issue-states", opened(issue_states), None, None, "Couldn't update"),
@@ -2236,13 +2201,15 @@ esac"##,
         // The prompt rail: a mark for each message, the one in view lit, and a tooltip on the one the pointer is over.
         ("prompt-rail", railed, None, Some("hover:75,128"), "Add a test for the rounding"),
         // The Session pane, from the More menu, lists the background tasks that run, each with how long it has and Stop.
+        // A running background task is a small button in the header strip: its count and a working dot.
+        ("tasks-strip", tasks.clone(), None, None, "Past sessions"),
         ("tasks", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
         ("goal", goal, None, None, "every test in src/cart passes"),
         ("scheduled", scheduled, None, Some("press:Session details;wait:800"), "Scheduled · 3"),
         // A click on one opens the end of what it printed in a dialog.
         ("task-output", tasks, None, Some("press:Session details;wait:800;row:Watch the test suite"), "Waiting for file changes"),
-        // The branch button in the header opens a searchable list under it of the folder's branches, local ones and those only on a remote.
-        ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;row:Switch;type:feature"), "checkout-discounts"),
+        // The branch row in the "where this chat works" card opens a searchable list under it of the folder's branches, local ones and those only on a remote.
+        ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;row:main;type:feature"), "checkout-discounts"),
         // Before the first message, the Worktree button sits beside the branch's: a click lights it, and the message then starts
         // the chat in a new git worktree.
         ("worktree-on", opened(vec![init.clone()]), None, Some("wait:600;press:Worktree"), "What should Claude do?"),
@@ -2419,9 +2386,13 @@ esac"##,
         // /cd to a folder Wings won't run Claude Code in says so; /subtask hands the task to a forked background agent.
         ("cd-refused", opened(vec![init.clone()]), None, Some("type:/cd /nowhere/else;keys:enter;wait:600"), "Couldn't move to /nowhere/else"),
         ("subtask", opened(vec![init.clone()]), None, Some("type:/subtask fix the flaky login test;keys:enter;wait:600"), "fix the flaky login test"),
-        // The header's branch button opens the card of where the chat works: the folder, the editor, the branch, its pull
-        // request with Merge, and the changes.
-        ("pull-request-card", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:800"), "Merge"),
+        // The header's one button opens the card of where the chat works: the folder, the editor and the scripts, then the branch,
+        // its pull request with Merge, and the changes against the branch it goes to. Without a pull request: Create PR. With a
+        // saved script, and the form that adds one.
+        ("pull-request-card", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Merge"),
+        ("pull-request-card-none", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Create PR"),
+        ("place-card-script", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Check the cart"),
+        ("place-card-form", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;row:Add project script;wait:300"), "Save"),
         ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
@@ -2535,6 +2506,8 @@ esac"##,
     // The whole panel collapsed to its rail, as the panel's own button leaves it; and never chosen, as a first run in a narrow tab.
     let railed = host_over("fixture-storage-chat-rail", &[("side-rail", json!(true))]);
     let rail_default = host_over("fixture-storage-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
+    // A folder with two saved project scripts, which the card of where the chat works lists.
+    let scripts_host = host_over("fixture-storage-chat-scripts", &[("project-scripts", json!({ project.clone(): [{ "name": "Check the cart", "command": "make check-cart" }, { "name": "Start the shop", "command": "make dev" }] }))]);
     let wide_host = host_over("fixture-storage-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-chat-full", &[("chat-width", json!("full"))]);
     // A project's home and two of its threads in the registry (`threads.rs`): a key holds an FNV-1a hash of the home's folder.
@@ -2716,6 +2689,7 @@ esac"##,
             "panel-folded" => &folded,
             "panel-rail" => &railed,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
+            "place-card-script" | "place-card-form" => &scripts_host,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             "chat-report" | "chat-asks" | "thread-stopped" => &coordinator_host,
@@ -2911,7 +2885,7 @@ esac"##,
             _ => ("Approved", r#"{"passed":4,"failed":0,"running":0}"#, "true"),
         };
         let found = format!(r##"{{"supported":true,"found":true,"provider":"GitHub","github":true,"number":214,"ref":"#214","title":"Add the checkout rounding","url":"https://github.com/acme/shop/pull/214","state":"open","draft":false,"label":"Approved","tone":"success","review":"{review}","checks":{checks},"mergeable":{mergeable}}}"##);
-        std::fs::write(&pull, if name == "pull-request-none" { r#"{"supported":true,"found":false}"#.to_owned() } else { found }).unwrap();
+        std::fs::write(&pull, if name.ends_with("-none") || name.starts_with("place-card") { r#"{"supported":true,"found":false}"#.to_owned() } else { found }).unwrap();
         let agy_fixture = root.join(format!("agy-{name}.jsonl"));
         std::fs::write(
             &agy_fixture,
@@ -2931,10 +2905,12 @@ esac"##,
         unsafe {
             std::env::set_var("CHAT_DRIP", if name == "long-rail-streaming" { drip.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_ISSUES", if name == "hash-issues" { issues_dir.as_os_str() } else { std::ffi::OsStr::new("") });
-            std::env::set_var("CHAT_PR", if name.starts_with("pull-request") { pull.as_os_str() } else { std::ffi::OsStr::new("") });
+            std::env::set_var("CHAT_PR", if name.starts_with("pull-request") || name.starts_with("place-card") { pull.as_os_str() } else { std::ffi::OsStr::new("") });
             std::env::set_var("CHAT_AUTO", if name == "pull-request-auto" { "1" } else { "" });
             std::env::set_var("CHAT_BRANCHES", if name == "branch-switch" { branches.as_os_str() } else { std::ffi::OsStr::new("") });
-            std::env::set_var("CHAT_HEAD", if name == "header-crowded" { "feature/1972-round-the-discount-once-per-order" } else { "" });
+            let placed = name.starts_with("pull-request-card") || name.starts_with("place-card");
+            std::env::set_var("CHAT_HEAD", if name == "header-crowded" { "feature/1972-round-the-discount-once-per-order" } else if placed { "feature/checkout-discounts" } else { "" });
+            std::env::set_var("CHAT_BASE", if placed { "1" } else { "" });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);
             std::env::set_var("AGY_FIXTURE", &agy_fixture);
@@ -2951,9 +2927,6 @@ esac"##,
             &[1600.0, 1280.0, 1000.0, 640.0]
         } else if name == "header-crowded" {
             &[1100.0, 1000.0, 900.0, 640.0]
-        } else if ["live-button-open", "live-button-idle"].contains(&name) {
-            // Opened by hand, Live takes a narrow page's place, and a narrow page has no close button to put it away with.
-            &[1000.0]
         } else if name == "pane-shut" {
             // Tasks opened and put away with the close button.
             &[1280.0]
@@ -2975,14 +2948,6 @@ esac"##,
         } else if ["browser-two", "browser-pointer"].contains(&name) {
             // The menu opens from the top row, which a narrow page folds to icons.
             &[1280.0, 1000.0]
-        } else if name == "browser-live" {
-            // Back to the stack is the "‹ Live" button, which a narrow page has none of.
-            &[1280.0, 1000.0]
-        } else if name == "pane-live-wide" {
-            // Reached through the back button, which a narrow page has none of: the pane at 640 points, as a narrow page gives it.
-            &[1280.0]
-        } else if ["pane-live", "pane-live-done"].contains(&name) {
-            &[1280.0, 1000.0]
         } else if name == "pane-split" {
             &[1280.0, 1000.0, 640.0]
         } else if name == "pane-wide" {
@@ -3000,14 +2965,10 @@ esac"##,
             &[1000.0]
         } else if name == "pane-drag" {
             &[1600.0]
-        } else if name == "live-drag" {
-            &[1280.0]
         } else if name == "pane-drag-unused" {
             &[1600.0]
-        } else if name == "live-rail" {
-            &[1280.0, 1000.0]
         } else if name == "workflow" {
-            // A workflow shows in the Live pane, which comes in by itself only where it fits beside the chat.
+            // A workflow shows in the Session pane, which opens only where it fits beside the chat.
             &[1280.0, 1000.0]
         } else if name == "chat-threads-blocked" {
             // At 640 the Threads pane takes the page's place, the conversation's foot with it.
@@ -3374,13 +3335,6 @@ esac"##,
                                 wait(&mut cx, window, Duration::from_millis(20));
                             }
                         }
-                        // A button that toggles, pressed only if what the scene waits for isn't showing: the Live pane comes in by itself
-                        // where the page has room, at a time that depends on when the page was measured, so a press may shut it.
-                        Some(("ensure", label)) => {
-                            if !handle.read_with(&cx, |view, _| view.text().contains(expected)).unwrap() {
-                                assert!(handle.read_with(&cx, |view, _| view.press(label, 0)).unwrap());
-                            }
-                        }
                         // A row of a list that is a button, like a run of calls' line, waited for as a disclosure is: a resumed
                         // conversation is drawn after the chat takes typing.
                         Some(("row", text)) => {
@@ -3446,9 +3400,8 @@ esac"##,
                 }
             }
             until(&mut cx, expected);
-            // The Live pane slides in when it comes by itself, and the prompt rail beside it comes once it is in: the page shows
-            // the pane's text as it starts. The docked terminal's column slides in too, and was shot partway, 10 points narrow.
-            if name == "workflow" || name.starts_with("live") || name.starts_with("terminal") {
+            // The docked terminal's column slides in, and was shot partway, 10 points narrow.
+            if name == "workflow" || name.starts_with("terminal") {
                 wait(&mut cx, window, Duration::from_millis(1500));
             }
             // A diagram is laid out and drawn on a thread of its own, in real time: give it that, then let the page draw it.

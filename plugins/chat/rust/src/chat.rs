@@ -183,11 +183,6 @@ pub struct Chat {
     /// Whether the page is too narrow for the pane beside the conversation, as the pane's split says: None until it has
     /// measured. Then the pane takes the page's place.
     pub pane_narrow: Option<bool>,
-    /// Whether the Live pane is open because it came in by itself (`live_stack::arrive`): it goes by itself when nothing runs
-    /// any more. Opening it with its button or closing it takes this away.
-    pub live_came: bool,
-    /// Whether Live was closed by hand while something ran: it stays shut until things have been idle once.
-    pub live_shut: bool,
     /// The tabs other plugins opened for this chat, as Wings lists them (`browsing::heard`).
     pub opened: Vec<crate::browsing::Opened>,
     /// The tabs of other projects linked to this chat: its threads' chats, by their Claude session (`browsing::heard`). The Threads
@@ -195,8 +190,6 @@ pub struct Chat {
     pub linked: Vec<crate::browsing::Linked>,
     /// This page is drawn in another chat's pane (`host::on_placed` "pane"), whose head already names it.
     pub in_pane: bool,
-    /// The things the Live stack holds, in the order they first appeared in this chat's live output.
-    pub live_order: Vec<crate::pane::Pane>,
     /// The call of the blocked one the foot's prompt shows, when you stepped to an older one: None, or one that no longer
     /// waits, shows the newest (`blocked::foot`).
     pub blocked_shown: Option<String>,
@@ -362,12 +355,9 @@ thread_local! {
         pane_width: None,
         tab_width: None,
         pane_narrow: None,
-        live_came: false,
-        live_shut: false,
         opened: Vec::new(),
         linked: Vec::new(),
         in_pane: false,
-        live_order: Vec::new(),
         blocked_shown: None,
         usage_open: false,
         chat_width: "reading".to_owned(),
@@ -1085,7 +1075,6 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
     composer::forget();
     c.session = Session::default();
     c.uncommitted = None;
-    (c.live_came, c.live_shut, c.live_order) = (false, false, Vec::new());
     c.session.start_mode = prefs::start_mode();
     c.state = State::Starting;
     c.shown = PAGE;
@@ -1338,10 +1327,7 @@ pub(crate) fn hear(run: u32, line: &Value) {
         }
         c.session.now = host::now() as u64;
         let edited = c.session.edits.files().len();
-        let stacked = crate::live_stack::things(c);
-        let ran = crate::live_stack::background(c);
         let mut heard = c.session.hear(line);
-        crate::live_stack::arrive(c, &stacked, ran);
         crate::findings_view::arrive(c, line);
         // A file Claude made in the folder isn't in the list git gave at the start: git is asked again whether it shows it.
         let made = c.session.edits.files().get(edited..).unwrap_or_default().iter().any(|path| {
@@ -1572,7 +1558,7 @@ pub(crate) fn report_agent() {
                     Some(("blocked", line)) if c.seen => ("idle", line),
                     // A `waiting` summary outlives the turn (it stays until the next message): with no turn and nothing in
                     // the background running, as the view shows, it isn't `working`.
-                    Some(("working", line)) if crate::live_stack::busy(c) == 0 => (ended, line),
+                    Some(("working", line)) if crate::tasks_view::busy(c) == 0 => (ended, line),
                     Some(said) => said,
                     None => (ended, None),
                 }
@@ -2462,6 +2448,18 @@ pub(crate) fn open_beside(args: &Value) {
     drop(host::open_new_tab_beside("chat", args));
 }
 
+/// A new chat in this chat's folder, always in a new tab right after this one, which keeps running: the pane's + menu.
+pub fn side_chat() {
+    let args = with(|c| {
+        let mut args = beside(c, json!({ "account": picked_json(&c.picked) }));
+        if let Some(target) = crate::agents::default_provider() {
+            args["provider"] = target.into();
+        }
+        args
+    });
+    open_beside(&args);
+}
+
 /// A new chat with the agent a chat starts with (`agents::default_provider`): here, or, while this one is in use, in a new tab
 /// beside it under the account you picked here. The header's +, the menus, the shortcut.
 pub fn new_chat() {
@@ -2673,6 +2671,28 @@ pub fn review_changes() {
             Ok(patch) if patch.is_empty() => json!({ "error": "Nothing is uncommitted." }),
             Ok(patch) => json!({ "patch": patch }),
             Err(why) => json!({ "error": why }),
+        };
+        drop(diff::update(&id, &update).await);
+    });
+}
+
+/// The branch's changes against `base`, the commit it left its target branch at, in the diff viewer under `title`, as
+/// `review_changes` opens the uncommitted ones: the viewer opens at once and fills when git has answered.
+pub fn review_against(title: String, root: String, base: String) {
+    let (cwd, folder) = with(|c| (c.cwd.clone(), c.folder.clone()));
+    task::spawn(async move {
+        let id = match diff::open(json!({ "title": title, "subtitle": folder, "cwd": root, "allowNewComments": true })).await {
+            Ok(id) => id,
+            Err(why) => return with(|c| c.session.say(Item::Error(format!("Couldn't open the changes: {why}")))),
+        };
+        with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned()));
+        let update = match crate::uncommitted::read_against(&cwd, Some(&base)).await {
+            Some(fresh) => match fresh.patch().await {
+                Ok(patch) if patch.is_empty() => json!({ "error": "Nothing differs from it." }),
+                Ok(patch) => json!({ "patch": patch }),
+                Err(why) => json!({ "error": why }),
+            },
+            None => json!({ "error": "git couldn't read the changes." }),
         };
         drop(diff::update(&id, &update).await);
     });

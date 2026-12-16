@@ -45,7 +45,6 @@ mod screens;
 #[cfg(any(feature = "chat", test))]
 mod code_view;
 #[cfg(feature = "chat")]
-mod live_tools;
 #[cfg(feature = "chat")]
 mod tool_pictures;
 mod composer;
@@ -225,9 +224,9 @@ mod view;
 #[cfg(feature = "chat")]
 mod helpers_strip;
 #[cfg(feature = "chat")]
-mod live_stack;
-#[cfg(feature = "chat")]
 mod pane;
+#[cfg(feature = "chat")]
+mod place;
 #[cfg(feature = "chat")]
 mod ring;
 // The Settings page sets the view mode too.

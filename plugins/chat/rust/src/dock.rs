@@ -65,10 +65,9 @@ pub fn heard(c: &mut Chat, lent: Vec<Lent>) {
     c.lent = lent;
     match fresh {
         Some((tab, false)) => show(c, tab),
-        Some((tab, true)) if c.pane_narrow == Some(false) && c.full.is_none() && c.pane.is_none_or(|pane| is_dock(pane) || (pane == Pane::Live && c.live_came)) => {
+        Some((tab, true)) if c.pane_narrow == Some(false) && c.full.is_none() && c.pane.is_none_or(|pane| is_dock(pane)) => {
             c.pane = Some(Pane::Terminal(tab));
             c.dock_front = Some(tab);
-            c.live_came = false;
         }
         _ => {}
     }
@@ -118,7 +117,6 @@ pub(crate) fn show_item(c: &mut Chat, item: Pane) {
             c.dock_front = Some(tab);
         }
     }
-    c.live_came = false;
     c.usage_open = false;
 }
 

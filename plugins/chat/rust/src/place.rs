@@ -1,0 +1,338 @@
+//! Where the chat works, from the header's one button: a card floating under it, in two groups. The first is the folder (shown
+//! in the file manager), the editor it opens in, and the folder's project scripts, commands kept per folder that run in a
+//! terminal beside the chat. The second is the branch (its row opens the list of `branch.rs`), its pull request with Merge,
+//! and what the branch changed against the branch it will be merged into, which opens in the diff viewer.
+
+use std::cell::RefCell;
+
+use wings_plugin::{
+    format::{plural, truncate},
+    git, host, task,
+    ui::{self, Node, button, icon, icon_button, icons, muted, row, stack, text},
+};
+
+use crate::{
+    chat,
+    prefs::{self, Script},
+};
+
+/// Lucide's `folder`, in a 24-point box.
+const FOLDER: [&str; 1] = ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"];
+
+/// A script's longest command, which a pane's shell takes on one line (`permissions.panes` caps all its arguments at 4 KB).
+const COMMAND_MAX: usize = 1000;
+/// Characters of a pull request's title the card shows: two lines of it.
+const TITLE_SHOWN: usize = 64;
+
+/// A script being added: what the form's two fields hold.
+#[derive(Clone, Default)]
+struct Draft {
+    name: String,
+    command: String,
+}
+
+/// What the branch changed against the branch it goes to, read when the card opens.
+#[derive(Clone, Debug, PartialEq)]
+struct Compare {
+    /// The branch it is of, so a card for another one doesn't show it.
+    branch: String,
+    /// The target without its remote: "main".
+    label: String,
+    root: String,
+    /// The commit the branch left the target at: the working tree is read against it.
+    base: String,
+    files: usize,
+    added: usize,
+    removed: usize,
+}
+
+#[derive(Default)]
+struct State {
+    draft: Option<Draft>,
+    compare: Option<Compare>,
+    /// The project scripts, read from the plugin's storage when the card opens and kept with each change.
+    scripts: Option<prefs::ProjectScripts>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn with<T>(change: impl FnOnce(&mut State) -> T) -> T {
+    STATE.with(|state| change(&mut state.borrow_mut()))
+}
+
+/// The header's button opens the card, and closes it again; it is lit while the card or the branch list is open.
+pub fn toggle() {
+    with(|s| *s = State::default());
+    crate::branch::toggle();
+    if crate::branch::is_open() {
+        read_compare();
+    }
+}
+
+/// The header's button: an icon, with the card's contents in its tooltip.
+pub fn header_button() -> Node {
+    let variant = if crate::branch::is_open() { "secondary" } else { "ghost" };
+    Node::new("Button")
+        .prop("variant", variant)
+        .prop("size", "icon-sm")
+        .prop("label", "Where this chat works")
+        .prop("title", "Where this chat works: the folder, the editor, the branch, its pull request and the changes")
+        .on("onClick", |_| toggle())
+        .child(icon(24, 2.0, &icons::PANEL_RIGHT).prop("size", 16))
+        .key("place")
+}
+
+/// The target branch's commit that the branch left, from git: the pull request's target when there is an open one on GitHub,
+/// else the remote's default branch (`origin/HEAD`). None where there is neither (no remote), or the chat is on that branch.
+async fn compare_of(cwd: &str, branch: &str, pull: Option<u64>) -> Option<Compare> {
+    let root = git::repo_root(cwd).await?;
+    let mut targets: Vec<String> = Vec::new();
+    if let Some(number) = pull {
+        let args = ["pr".to_owned(), "view".to_owned(), number.to_string(), "--json".to_owned(), "baseRefName".to_owned()];
+        let answer = crate::pull::gh(cwd, &args).await.ok().filter(|answer| answer["code"] == 0);
+        let said: serde_json::Value = serde_json::from_str(answer.as_ref()?["stdout"].as_str()?).unwrap_or_default();
+        targets.extend(said["baseRefName"].as_str().filter(|name| !name.is_empty()).map(|name| format!("origin/{name}")));
+    }
+    targets.extend(git::ok(&root, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await.filter(|head| !head.is_empty() && head != "origin/HEAD"));
+    for target in targets {
+        let label = target.split_once('/').map_or(target.as_str(), |(_, name)| name).to_owned();
+        if label == branch {
+            continue;
+        }
+        let Some(base) = git::ok(&root, &["merge-base", "HEAD", &target]).await.filter(|base| !base.is_empty()) else { continue };
+        let changes = crate::uncommitted::read_against(cwd, Some(&base)).await?;
+        let (added, removed) = changes.totals();
+        return Some(Compare { branch: branch.to_owned(), label, root, base, files: changes.files.len(), added, removed });
+    }
+    None
+}
+
+/// Reads the comparison for the card, which shows its row when git has answered.
+fn read_compare() {
+    let Some((cwd, run, branch)) = chat::with(|c| Some((c.cwd.clone(), c.run, c.branch.clone()?))) else {
+        return with(|s| s.compare = None);
+    };
+    let pull = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch.as_str())) {
+        (crate::pull::Load::Found(pr), true) if pr.github && pr.state == crate::pull::State::Open => Some(pr.number),
+        _ => None,
+    });
+    task::spawn(async move {
+        let found = compare_of(&cwd, &branch, pull).await;
+        if chat::with(|c| c.run) == run {
+            with(|s| s.compare = found);
+        }
+    });
+}
+
+/// A row of the card: its icon, what it says, and muted words at its end, which a click acts on.
+fn place_row(glyph: &[&str], said: Node, end: Option<Node>, on_click: impl Fn() + 'static) -> Node {
+    let parts = [Some(icon(24, 2.0, glyph).prop("size", 14).prop("tone", "muted")), Some(said.prop("grow", true)), end];
+    ui::list_button(parts.into_iter().flatten(), on_click)
+}
+
+fn row_words(said: &str) -> Node {
+    text(said).prop("size", "small").prop("truncate", true)
+}
+
+fn end_words(said: impl Into<String>) -> Node {
+    muted(said).prop("size", "small").prop("truncate", true)
+}
+
+fn chevron() -> Node {
+    icon(24, 2.0, &icons::CHEVRON_DOWN).prop("size", 12).prop("tone", "muted")
+}
+
+/// The folder's name, muted, with the path in its tooltip, and a button at the row's end that shows the folder.
+fn folder_row(c: &chat::Chat) -> Node {
+    let name = if c.folder.is_empty() { c.cwd.as_str() } else { c.folder.as_str() };
+    let shown = c.cwd.clone();
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(icon(24, 2.0, &FOLDER).prop("size", 14).prop("tone", "muted").prop("title", c.cwd.as_str()))
+        .child(end_words(name).prop("grow", true).prop("title", c.cwd.as_str()))
+        .child(icon_button("Show the folder in the file manager", &icons::FOLDER_OPEN, move || drop(host::reveal_file(&shown))))
+        .key("place-folder")
+}
+
+/// "Open in <the chosen editor>", and a chevron that lists the others.
+fn editor_row(c: &chat::Chat) -> Option<Node> {
+    let editor = crate::open_in::chosen()?;
+    let folder = c.cwd.clone();
+    let open = place_row(&crate::open_in::CODE, row_words(&format!("Open in {}", editor.name)), None, move || drop(host::open_in_editor(&folder, Some(&editor.id)))).prop("grow", true);
+    let others = crate::open_in::other_items(c);
+    let pick = (!others.is_empty()).then(|| {
+        let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "Open in another editor").prop("title", "Open in another editor").child(chevron());
+        ui::menu(trigger, others, true)
+    });
+    Some(row().prop("gap", "xs").prop("align", "center").child(open).maybe(pick).key("place-editor"))
+}
+
+/// Whether a script is worth keeping: it has a command a pane's shell takes on one line, which doesn't read as an option.
+fn valid(command: &str) -> bool {
+    !command.is_empty() && command.len() <= COMMAND_MAX && !command.starts_with('-') && !command.chars().any(char::is_control)
+}
+
+/// Runs `script` in a terminal beside the chat, in its folder. The pane's own shell runs `sh -c`, so the pane stays open when
+/// the command ends.
+fn run_script(script: &Script) {
+    let cwd = chat::with(|c| c.cwd.clone());
+    let command = script.command.clone();
+    task::spawn(async move {
+        let args = [command.as_str()];
+        drop(host::OpenPane::new().command("sh -c", &args).cwd(&cwd).placement("beside").open().await);
+    });
+}
+
+/// Changes the scripts of every folder with `change`, and keeps the result in the plugin's storage.
+fn edit_scripts(change: impl FnOnce(&mut prefs::ProjectScripts)) {
+    let setting = prefs::project_scripts();
+    let mut all = with(|s| s.scripts.take()).unwrap_or_else(|| setting.get());
+    change(&mut all);
+    drop(setting.set(all.clone()));
+    with(|s| s.scripts = Some(all));
+}
+
+fn remove_script(folder: &str, at: usize) {
+    edit_scripts(|all| {
+        if let Some(list) = all.get_mut(folder) {
+            if at < list.len() {
+                list.remove(at);
+            }
+            if list.is_empty() {
+                all.remove(folder);
+            }
+        }
+    });
+}
+
+fn save_draft() {
+    let Some(draft) = with(|s| s.draft.clone()) else { return };
+    let command = draft.command.trim().to_owned();
+    if !valid(&command) {
+        return;
+    }
+    let name = Some(draft.name.trim()).filter(|name| !name.is_empty()).map_or_else(|| truncate(&command, 40), str::to_owned);
+    let folder = chat::with(|c| c.cwd.clone());
+    edit_scripts(|all| all.entry(folder).or_default().push(Script { name, command }));
+    with(|s| s.draft = None);
+}
+
+/// The saved scripts, each a row that runs it with a button that removes it, then the row (or the form) that adds one.
+fn script_rows(c: &chat::Chat) -> Vec<Node> {
+    let saved = with(|s| s.scripts.get_or_insert_with(|| prefs::project_scripts().get()).get(&c.cwd).cloned()).unwrap_or_default();
+    let mut rows: Vec<Node> = saved
+        .into_iter()
+        .enumerate()
+        .map(|(at, script)| {
+            let folder = c.cwd.clone();
+            let title = format!("Run `{}` in a terminal beside the chat", script.command);
+            let name = script.name.clone();
+            let run = place_row(&icons::PLAY, row_words(&name), None, move || run_script(&script)).prop("title", title.as_str()).prop("grow", true);
+            row()
+                .prop("gap", "xs")
+                .prop("align", "center")
+                .child(run)
+                .child(icon_button("Remove the script", &icons::CLOSE, move || remove_script(&folder, at)))
+                .key(format!("place-script-{at}"))
+        })
+        .collect();
+    rows.push(match with(|s| s.draft.clone()) {
+        None => place_row(&icons::PLUS, row_words("Add project script"), None, || with(|s| s.draft = Some(Draft::default())))
+            .prop("title", "Save a command for this folder, to run in a terminal beside the chat")
+            .key("place-script-add"),
+        Some(draft) => script_form(&draft),
+    });
+    rows
+}
+
+/// The two fields and Save and Cancel, in the card where the add row was.
+fn script_form(draft: &Draft) -> Node {
+    let name = ui::text_input("Name", &draft.name, |text| with(|s| s.draft.as_mut().map(|draft| draft.name = text).unwrap_or_default())).prop("placeholder", "Name, like Test").prop("maxLength", 100).prop("autoFocus", true);
+    let command = ui::text_input("Command", &draft.command, |text| with(|s| s.draft.as_mut().map(|draft| draft.command = text).unwrap_or_default()))
+        .prop("placeholder", "Command, like pnpm test")
+        .prop("maxLength", COMMAND_MAX)
+        .prop("submitOnEnter", true)
+        .on("onKeyDown", |event| {
+            if event["key"].as_str() == Some("Enter") {
+                save_draft();
+            }
+        });
+    let ready = valid(draft.command.trim());
+    let actions = row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .child(stack().prop("grow", true))
+        .child(button("Cancel", "ghost", false, || with(|s| s.draft = None)).prop("size", "sm"))
+        .child(button("Save", "default", false, save_draft).prop("size", "sm").prop("disabled", !ready));
+    stack().prop("gap", "s").child(name).child(command).child(actions).key("place-script-form")
+}
+
+/// The branch with a chevron: a click opens the list of branches, which waits while Claude works.
+fn branch_row(c: &chat::Chat, branch: &str) -> Node {
+    let working = c.session.working;
+    place_row(&crate::branch::BRANCH, row_words(branch), Some(chevron()), crate::branch::list_branches)
+        .prop("disabled", working)
+        .prop("title", if working { "Claude is working on a turn: switch branch when it is done" } else { "Switch branch" })
+        .key("place-branch")
+}
+
+/// The branch's pull request: its title over two lines, its number muted under it and Merge at the end while GitHub would
+/// merge it; or a row that has Claude make one.
+fn pull_row(c: &chat::Chat) -> Option<Node> {
+    let branch = c.branch.as_deref()?;
+    let found = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch)) {
+        (crate::pull::Load::Found(pr), true) => Some(pr.clone()),
+        _ => None,
+    });
+    let Some(pr) = found else {
+        let create = place_row(&crate::pull_view::PR_ICON, row_words("Create PR"), Some(chevron()), crate::pull::create).prop("disabled", c.input.is_none());
+        return crate::pull::can_create(c).then(|| create.prop("title", "Ask Claude to push the branch and open a pull request for it").key("place-create-pr"));
+    };
+    let open = pr.url.clone();
+    let words = stack()
+        .prop("gap", "none")
+        .child(text(truncate(&pr.title, TITLE_SHOWN)).prop("size", "small").prop("clamp", true).prop("title", pr.title.as_str()))
+        .child(end_words(if pr.state == crate::pull::State::Open { format!("{} · {}", pr.reference, crate::pull::checks_text(pr.checks)) } else { pr.reference.clone() }));
+    let head = place_row(&crate::pull_view::PR_ICON, words, None, move || crate::refs_view::open_pull_request(&open)).prop("title", pr.title.as_str());
+    let merge = (pr.state == crate::pull::State::Open && pr.github && pr.mergeable)
+        .then(|| button("Merge", "outline", false, crate::pull::ask_merge).prop("size", "sm").prop("title", "Merge it on GitHub, after you confirm"));
+    Some(row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(head)).maybe(merge).key("place-pr"))
+}
+
+/// What the branch changed: against its target when git found one ("Changes vs main", opened in the diff viewer), else the
+/// uncommitted changes.
+fn changes_row(c: &chat::Chat) -> Option<Node> {
+    let counts = |added, removed| row().prop("gap", "xs").child(crate::edits_view::counts(added, removed));
+    let compared = with(|s| s.compare.clone()).filter(|compare| c.branch.as_deref() == Some(compare.branch.as_str()));
+    if let Some(compare) = compared {
+        let title = format!("Changes vs {}", compare.label);
+        let shown = title.clone();
+        let (root, base) = (compare.root.clone(), compare.base.clone());
+        return Some(
+            place_row(&crate::pane::DIFF, row_words(&title), Some(counts(compare.added, compare.removed)), move || chat::review_against(shown.clone(), root.clone(), base.clone()))
+                .prop("title", format!("{} changed against {}, in the diff viewer", plural(compare.files, "file"), compare.label).as_str())
+                .key("place-changes"),
+        );
+    }
+    chat::changes(c).map(|total| {
+        place_row(&crate::pane::DIFF, row_words(&plural(total.files, "changed file")), Some(counts(total.added, total.removed)), chat::review_changes)
+            .prop("title", "Open the uncommitted changes in the diff viewer")
+            .key("place-changes")
+    })
+}
+
+/// The card of where the chat works, under the header while it is open.
+pub fn card(c: &chat::Chat) -> Node {
+    let mut folder: Vec<Node> = vec![folder_row(c)];
+    folder.extend(editor_row(c));
+    folder.extend(script_rows(c));
+    let branch: Vec<Node> = c.branch.as_deref().map(|branch| branch_row(c, branch)).into_iter().chain(pull_row(c)).chain(changes_row(c)).collect();
+    let groups = [Some(stack().prop("gap", "xs").children(folder).key("place-folder-group")), (!branch.is_empty()).then(|| stack().prop("gap", "xs").children(branch).key("place-branch-group"))];
+    ui::rows_card(groups.into_iter().flatten()).key("place")
+}
+
+#[cfg(test)]
+mod tests;

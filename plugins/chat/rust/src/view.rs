@@ -291,7 +291,7 @@ fn header_drops(c: &Chat) -> u8 {
 /// The header's buttons with `drops` of their words dropped (`header_drops`).
 fn header_actions(c: &Chat, drops: u8) -> Node {
     let tight = drops >= 3;
-    actions(c, drops, crate::pane::strip(c, tight), crate::branch::header_button(c, drops >= 2), crate::ring::trigger(c, tight))
+    actions(c, drops, crate::pane::strip(c, tight), Some(crate::place::header_button()), crate::ring::trigger(c, tight))
 }
 
 /// Room the header keeps for the status dot and the title with its folder, and for Wings' "Open in" at the row's end.
@@ -385,9 +385,7 @@ fn header(c: &Chat) -> Node {
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
     let drops = header_drops(c);
-    // With a branch the switcher's button, left of the ring, names it, so the muted text is the folder only.
-    let switcher = crate::branch::header_button(c, drops >= 2);
-    let place_text = if switcher.is_some() { (!c.folder.is_empty()).then(|| c.folder.clone()) } else { place.clone() };
+    let switcher = Some(crate::place::header_button());
     let title = row()
         .prop("gap", "m")
         .prop("align", "center")
@@ -397,7 +395,7 @@ fn header(c: &Chat) -> Node {
         // The title opens the menu of the project's tabs.
         .child(crate::title_menu::title(c, &name, &hover))
         // The folder and branch in muted text beside the title, as the board has them.
-        .maybe(place_text.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
+        .maybe(place.as_ref().map(|place| muted(place.as_str()).prop("size", "small").prop("truncate", true).prop("title", hover.as_str()).key("place")))
         .maybe(c.agent_type.as_ref().map(|agent| badge(format!("@{agent}"), Some("info")).prop("title", "Claude Code runs as this agent. Changing it restarts the chat, from the picker before the first message")));
     // The board's header: the status dot, the title with its place beside it, then the strip of panes, the account ring and the
     // "…" menu. The version, the view mode, search, Past sessions and New chat are rows of that menu (their shortcuts stay on the
@@ -443,6 +441,8 @@ fn menu_icon(label: &str) -> Option<Node> {
         "Fork session" => &crate::fork_view::FORK,
         "Continue by itself after a limit" | "Stop continuing after a limit" => &REPEAT,
         "Switch branch" => &crate::branch::BRANCH,
+        "Pull request" => &crate::pull_view::PR_ICON,
+        "Side chat" => &MESSAGE_SQUARE,
         "Remote Control" => &PHONE,
         "Chat settings" => &icons::SETTINGS,
         label if label.starts_with("Open in ") => &crate::open_in::CODE,

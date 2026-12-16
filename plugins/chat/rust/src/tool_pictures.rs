@@ -1,8 +1,7 @@
 //! What a tool call looks like once it has an answer: which kind it is (a search, a read, an edit, a test run...), what its
 //! result says (parsed from the text Claude Code gave back and from the call's own input), and the small pictures that say it.
 //!
-//! The chat's rows (`view::step`) and the Live cards (`live_tools`) both draw from here, so a row and a card say the same
-//! thing. Nothing here moves, and everything is worked out from the call's stored input and result alone: a row written when
+//! The chat's rows (`view::step`) draw from here. Nothing here moves, and everything is worked out from the call's stored input and result alone: a row written when
 //! a call ended still reads the same when the file has changed or the tests pass later.
 
 use serde_json::json;
@@ -120,7 +119,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub kind: Kind,
-    /// The Live card's title: "Search", "Tests", "Commit".
+    /// A short title: "Search", "Tests", "Commit".
     pub name: String,
     /// The chat row's verb: "Searched", "Ran tests", "Committed".
     pub past: String,
@@ -1077,7 +1076,7 @@ fn mono(said: impl Into<String>, tone: &str) -> Node {
     text(said).prop("mono", true).prop("size", "small").prop("tone", tone).prop("truncate", true)
 }
 
-/// The picture of a finished call, as a Live card holds it: a few nodes under the card's header. `lines` is the output's own
+/// The picture of a finished call: a few nodes under the row's header. `lines` is the output's own
 /// text lines for a kind that shows them.
 pub fn card_body(look: &Look, tool: &Tool) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::new();
@@ -1253,56 +1252,6 @@ pub fn card_body(look: &Look, tool: &Tool) -> Vec<Node> {
             }
         }
         Outcome::Pending => {}
-    }
-    nodes
-}
-
-/// What a running call shows under its header, as far as its input says it.
-pub fn running_body(look: &Look, tool: &Tool) -> Vec<Node> {
-    let note = |said: &str| muted(said).prop("size", "small").key("waits");
-    let mut nodes: Vec<Node> = Vec::new();
-    match look.kind {
-        Kind::Search => {
-            let mut chips = vec![look.target.clone()];
-            match tool.name.as_str() {
-                "Grep" => {
-                    chips.extend(tool.input.fields.iter().filter(|(name, value)| matches!(name.as_str(), "path" | "glob" | "type") && !value.is_empty()).map(|(_, value)| value.clone()));
-                }
-                _ => {
-                    if let Detail::Command(command) = &tool.detail {
-                        chips.extend(search_scope(command));
-                    }
-                }
-            }
-            chips.retain(|chip| !chip.is_empty());
-            nodes.push(row().prop("gap", "s").prop("wrap", true).children(chips.into_iter().take(4).enumerate().map(|(at, label)| chip(label, None).prop("mono", true).key(format!("chip-{at}")))).key("chips"));
-            nodes.push(note("Matches arrive when the search ends."));
-        }
-        Kind::Find | Kind::List => nodes.push(note("The list arrives when the call ends.")),
-        Kind::Read => nodes.push(note("The text arrives when the read ends.")),
-        Kind::Edit => {
-            if let Detail::Diff(diff) = &tool.detail {
-                nodes.push(
-                    row()
-                        .prop("gap", "s")
-                        .prop("align", "center")
-                        .child(diffstat(diff.added, diff.removed))
-                        .child(text(format!("+{}", diff.added)).prop("mono", true).prop("size", "small").prop("tone", "success"))
-                        .child(text(format!("−{}", diff.removed)).prop("mono", true).prop("size", "small").prop("tone", "danger"))
-                        .key("stat"),
-                );
-            }
-            nodes.push(note("Waiting for the file to be written"));
-        }
-        Kind::Write => {
-            if let Detail::Write { lines, .. } = &tool.detail {
-                nodes.push(chip(format!("+{}", plural(*lines, "line")), Some("success")).key("lines"));
-            }
-            nodes.push(note("Waiting for the file to be written"));
-        }
-        Kind::Tests | Kind::Build | Kind::Script | Kind::Command | Kind::Git => nodes.push(note("The result arrives when the run ends. Claude Code prints no output while a command runs.")),
-        Kind::Fetch | Kind::Web => nodes.push(note("Claude Code fetches the page and answers the question Claude asked of it.")),
-        Kind::Browser | Kind::Mcp | Kind::Other => {}
     }
     nodes
 }

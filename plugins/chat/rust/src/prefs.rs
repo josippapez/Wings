@@ -415,6 +415,31 @@ pub fn set_project_tools(id: &str, load: &str) {
     drop(project_tools().set(tools));
 }
 
+/// A command kept for a folder, which the card of where the chat works runs in a terminal beside the chat (`place.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Script {
+    pub name: String,
+    pub command: String,
+}
+
+/// The project scripts, by the folder they were added in.
+pub const PROJECT_SCRIPTS: &str = "project-scripts";
+
+pub type ProjectScripts = std::collections::BTreeMap<String, Vec<Script>>;
+
+fn scripts_read(stored: &Value) -> Option<ProjectScripts> {
+    let script = |entry: &Value| Some(Script { name: entry["name"].as_str()?.to_owned(), command: entry["command"].as_str()?.to_owned() });
+    Some(stored.as_object()?.iter().map(|(folder, list)| (folder.clone(), list.as_array().into_iter().flatten().filter_map(script).collect())).collect())
+}
+
+fn scripts_write(all: &ProjectScripts) -> Value {
+    Value::Object(all.iter().map(|(folder, list)| (folder.clone(), json!(list.iter().map(|script| json!({ "name": script.name, "command": script.command })).collect::<Vec<_>>()))).collect())
+}
+
+pub fn project_scripts() -> Setting<ProjectScripts> {
+    Setting::new(PROJECT_SCRIPTS, ProjectScripts::new(), scripts_read, scripts_write)
+}
+
 /// What a chat in the folder `cwd` sets Claude Code's `ENABLE_TOOL_SEARCH` to as it starts: the choice of the project it is in,
 /// else every chat's. A worktree goes by the project it is one of. None leaves Claude Code's own setting.
 pub fn tool_search(all: &str, own: &ProjectTools, projects: &[Value], cwd: &str) -> Option<&'static str> {
@@ -582,5 +607,15 @@ mod tests {
         assert!(is_open(false, true));
         assert!(is_open(true, false));
         assert!(!is_open(true, true));
+    }
+
+    #[test]
+    fn project_scripts_are_kept_by_folder_and_read_back() {
+        let mut all = ProjectScripts::new();
+        all.insert("/work/shop".into(), vec![Script { name: "Check".into(), command: "make check".into() }]);
+        let kept = scripts_write(&all);
+        assert_eq!(kept, json!({ "/work/shop": [{ "name": "Check", "command": "make check" }] }));
+        assert_eq!(scripts_read(&kept), Some(all));
+        assert_eq!(scripts_read(&json!("x")), None);
     }
 }

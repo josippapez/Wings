@@ -1615,7 +1615,7 @@ fn bench_a_checklist_page() {
         c.shown = PAGE;
         c.until = None;
     });
-    for pane in [None, Some(crate::pane::Pane::Tasks), Some(crate::pane::Pane::Live)] {
+    for pane in [None, Some(crate::pane::Pane::Tasks)] {
         chat::with(|c| c.pane = pane);
         let mut built = std::time::Duration::MAX;
         for _ in 0..150 {
@@ -1941,12 +1941,10 @@ mod panes {
         with_changes();
         with_helper();
         pane::show(Pane::Tasks);
-        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
         let rows: Vec<&Value> = menu(&tree[0]).expect("the + menu")["children"].as_array().unwrap().iter().skip(1).collect();
         let said: Vec<String> = rows.iter().map(|row| row["children"][0]["text"].as_str().unwrap_or_default().to_owned()).collect();
-        assert_eq!(said, ["New terminal", "Changes", "Live"], "the pane in front isn't offered again");
-        assert!(handlers.call(rows[2]["props"]["onClick"].as_str().unwrap(), &json!({})));
-        assert_eq!(chat::with(|c| c.pane), Some(Pane::Live));
+        assert_eq!(said, ["New terminal", "Changes", "Side chat"], "the pane in front isn't offered again");
         reset();
     }
 
@@ -2272,27 +2270,6 @@ mod panes {
         assert!(said("2/3") && said("1"), "{tight}");
     }
 
-    /// A long branch, a plugin's status line and the usage numbers beside the strip: the header kept its words at 1,100 points
-    /// and its buttons drew over each other. The page now goes to icons where all of them don't fit.
-    #[test]
-    fn a_crowded_header_keeps_to_icons_where_its_words_do_not_fit() {
-        reset();
-        with_todos();
-        with_helper();
-        let measured = |c: &Chat| {
-            let tree = tree_json(chat_page(c));
-            find_node(&tree, &|node| node["type"] == "Split" && node["props"]["onNarrow"].is_string() && node["props"]["float"] == true).expect("the split that measures the page")["props"]["collapseBelow"].as_u64().unwrap()
-        };
-        let plain = chat::with(|c| measured(c));
-        let crowded = chat::with(|c| {
-            c.folder = "shop".into();
-            c.branch = Some("feature/1972-round-the-discount-once-per-order".into());
-            c.session.mods.status.insert("feedback".into(), "46 open · 3 high · 12 new this week".into());
-            measured(c)
-        });
-        assert!(crowded >= 1_100 && crowded > plain, "{plain} then {crowded}");
-    }
-
     /// The page is `width` points wide: every split that measures it hears so, as the app tells each one whose width crosses
     /// its `collapseBelow`. The docked columns' splits measure what the conversation leaves, so they are left out.
     fn measured_at(width: u64) {
@@ -2315,11 +2292,10 @@ mod panes {
         }
     }
 
-    /// Short of room, the header drops its least needed words first: the plugins' status, then the branch, and only then the
-    /// strip's. It dropped them all at once, the checklist's and the helpers' words with them, where only the status and the
-    /// branch were too wide.
+    /// Short of room, the header drops its least needed words first: the plugins' status, and only then the strip's. It dropped
+    /// them all at once, the checklist's and the helpers' words with them, where only the status was too wide.
     #[test]
-    fn a_header_short_of_room_drops_the_status_and_the_branch_before_the_strips_words() {
+    fn a_header_short_of_room_drops_the_status_before_the_strips_words() {
         reset();
         with_todos();
         with_helper();
@@ -2328,206 +2304,67 @@ mod panes {
             c.branch = Some("feature/1972-round-the-discount-once-per-order".into());
             c.session.mods.status.insert("feedback".into(), "46 open · 3 high · 12 new this week".into());
         });
-        let [full, chip, branch] = chat::with(|c| crate::view::head_at(c));
-        assert!(full > chip && chip > branch, "{full} {chip} {branch}");
+        let [full, chip, narrowest] = chat::with(|c| crate::view::head_at(c));
+        assert!(full > chip && chip >= narrowest, "{full} {chip} {narrowest}");
         let header_text = || chat::with(|c| tree_json(header(c)).to_string());
         let said = |header: &str, words: &str| header.contains(&format!("\"text\":\"{words}\""));
         // In words, not only in a hover.
-        let shows_branch = |header: &str| header.contains("\"text\":\"feature/1972");
         let shows_status = |header: &str| header.contains("\"text\":\"feedback · 46 open");
-        // Between the steps: the status and the branch are icons, the strip keeps its words.
-        measured_at(u64::from(branch + (chip - branch) / 2));
-        let mid = header_text();
-        assert!(said(&mid, "2 of 3") && said(&mid, "1 helper"), "the strip keeps its words: {mid}");
-        assert!(!shows_status(&mid) && !shows_branch(&mid), "the status and the branch are icons: {mid}");
-        assert!(mid.contains("\"type\":\"Badge\"") && mid.contains("\"label\":\"Where this chat works\""), "both still there, as icons: {mid}");
-        // Between the full header and the first step only the status is an icon.
+        // Between the full header and the step only the status is an icon, and the one button of where the chat works stays.
         measured_at(u64::from(chip + (full - chip) / 2));
         let wider = header_text();
-        assert!(shows_branch(&wider) && !shows_status(&wider) && said(&wider, "2 of 3"), "{wider}");
-        // Narrower than every step, all of it keeps to icons and counts, and wide enough, all is spelled out.
-        measured_at(u64::from(branch - 1));
+        assert!(!shows_status(&wider) && said(&wider, "2 of 3") && wider.contains("\"type\":\"Badge\"") && wider.contains("\"label\":\"Where this chat works\""), "{wider}");
+        // Narrower than the step, all of it keeps to icons and counts, and wide enough, all is spelled out.
+        measured_at(u64::from(narrowest - 1));
         let narrow = header_text();
-        assert!(said(&narrow, "2/3") && !said(&narrow, "1 helper") && !shows_branch(&narrow), "{narrow}");
+        assert!(said(&narrow, "2/3") && !said(&narrow, "1 helper"), "{narrow}");
         measured_at(u64::from(full));
         let wide = header_text();
-        assert!(shows_status(&wide) && shows_branch(&wide) && said(&wide, "2 of 3"), "{wide}");
+        assert!(shows_status(&wide) && said(&wide, "2 of 3"), "{wide}");
         chat::with(|c| (c.narrow, c.head_narrow) = (None, [None; 2]));
     }
 
-    /// The Live stack: what brings it in, what it holds and where its cards lead. Claude Code's lines go through
-    /// `chat::hear`, as a running chat hears them; a resumed session's history goes through `Session::hear`, as `launch_with` reads it.
-    mod live {
+    /// The pane the header's buttons and the + menu open: nothing opens it by itself. Claude Code's lines go through
+    /// `chat::hear`, as a running chat hears them.
+    mod strip {
         use super::*;
+
 
         fn heard(line: Value) {
             let run = chat::with(|c| c.run);
             chat::hear(run, &line);
         }
 
+
         fn plan(steps: &[(&str, &str)]) -> Value {
             let todos: Vec<Value> = steps.iter().map(|(text, status)| json!({ "content": text, "activeForm": text, "status": status })).collect();
             json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "plan", "name": "TodoWrite", "input": { "todos": todos } }] } })
         }
 
+
         fn started(id: &str, what: &str) -> Value {
             json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "Agent", "input": { "description": what, "prompt": what } }] } })
         }
 
-        fn finished(id: &str) -> Value {
-            json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": "Found it in cart.ts" }] } })
-        }
-
-        /// A Bash call, then auto mode's refusal of it.
-        fn blocked(id: &str) {
-            heard(json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "rm -rf node_modules/.vite" } }] } }));
-            heard(json!({ "type": "system", "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": id, "decision_reason_type": "classifier", "decision_reason": "It deletes files Claude didn't make" }));
-        }
-
-        /// Claude Code's list of the commands running in the background: `ids`.
-        fn in_background(ids: &[&str]) {
-            let tasks: Vec<Value> = ids.iter().map(|id| json!({ "task_id": id, "task_type": "local_bash", "description": "Build" })).collect();
-            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks }));
-        }
 
         fn fresh(narrow: Option<bool>) {
             reset();
             wings_plugin::host::testing::set_now(1_000_000.0);
             chat::with(|c| {
-                (c.live_came, c.live_shut, c.live_order) = (false, false, Vec::new());
                 c.pane_narrow = narrow;
             });
         }
+
 
         fn pane_now() -> Option<Pane> {
             chat::with(|c| c.pane)
         }
 
-        fn stack() -> Vec<Pane> {
-            chat::with(|c| crate::live_stack::order(c))
-        }
-
-        #[test]
-        fn it_comes_in_with_running_work_whichever_comes_first_the_page_saying_it_has_room_or_the_work() {
-            // 0: the page says it is too narrow, 1: it says it has room, 2: a helper starts, 3: Claude's turn goes on.
-            for code in 0..4usize.pow(4) {
-                let order: Vec<usize> = (0..4).map(|at| code / 4usize.pow(at as u32) % 4).collect();
-                fresh(None);
-                for event in &order {
-                    match event {
-                        0 => pane::set_narrow(true),
-                        1 => pane::set_narrow(false),
-                        2 => heard(started("a1", "Survey the cart")),
-                        _ => heard(json!({ "type": "system", "subtype": "status", "status": "requesting" })),
-                    }
-                }
-                let (room, running, pane) = chat::with(|c| (c.pane_narrow == Some(false), crate::live_stack::busy(c) > 0, c.pane));
-                // Where the page ends up with room and work running, Live is in: a page that says it is narrow later keeps what came.
-                assert!(pane == Some(Pane::Live) || !(room && running), "{order:?}: pane {pane:?}");
-            }
-        }
-
-        #[test]
-        fn it_comes_in_on_the_first_plan() {
-            fresh(Some(false));
-            heard(plan(&[("Find it", "in_progress"), ("Fix it", "pending")]));
-            assert_eq!(pane_now(), Some(Pane::Live));
-        }
-
-        #[test]
-        fn a_helper_does_not_bring_it_in_it_has_its_own_strip() {
-            fresh(Some(false));
-            heard(started("a1", "Survey the cart"));
-            assert_eq!(pane_now(), None);
-            assert_eq!(chat::with(|c| crate::live_stack::count(c)), 0, "Live holds no helper");
-            assert!(live_button().is_none(), "and has nothing to show for one");
-        }
-
-        /// A blocked call asks at the conversation's foot: Live coming in with the same buttons showed them twice.
-        #[test]
-        fn a_blocked_call_does_not_bring_it_in() {
-            fresh(Some(false));
-            blocked("b1");
-            assert_eq!(pane_now(), None);
-            assert_eq!(stack(), [Pane::Blocked], "it is listed there, for when you open it");
-        }
-
-        #[test]
-        fn it_does_not_come_in_where_the_page_is_narrow_or_not_yet_measured() {
-            for narrow in [Some(true), None] {
-                fresh(narrow);
-                heard(plan(&[("Find it", "pending")]));
-                assert_eq!(pane_now(), None, "narrow: {narrow:?}");
-                assert!(!chat::with(|c| c.live_came));
-            }
-        }
-
-        #[test]
-        fn it_does_not_come_in_over_another_open_pane() {
-            fresh(Some(false));
-            chat::with(|c| c.pane = Some(Pane::Session));
-            heard(started("a1", "Survey the cart"));
-            assert_eq!(pane_now(), Some(Pane::Session));
-        }
-
-        #[test]
-        fn it_does_not_come_in_for_a_resumed_sessions_history_or_what_it_already_held() {
-            fresh(Some(false));
-            // As `launch_with` reads a resumed session back: through the session, not the chat's live lines.
-            chat::with(|c| {
-                c.session.hear(&plan(&[("Find it", "completed")]));
-                c.session.hear(&started("a1", "Survey the cart"));
-            });
-            assert_eq!(pane_now(), None);
-            // Claude Code's first live lines say nothing new about them.
-            heard(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
-            heard(plan(&[("Find it", "completed")]));
-            assert_eq!(pane_now(), None, "a plan that was already there is not a first plan");
-            // Work that starts now brings it in.
-            in_background(&["b1"]);
-            assert_eq!(pane_now(), Some(Pane::Live));
-        }
 
         fn turn_starts() {
             heard(json!({ "type": "system", "subtype": "status", "status": "requesting" }));
         }
 
-        fn turn_ends() {
-            heard(json!({ "type": "result", "subtype": "success", "is_error": false, "result": "Done", "usage": {} }));
-        }
-
-        fn live_button() -> Option<String> {
-            let (tree, _) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
-            find(&tree[0], "Live").map(|node| node.to_string())
-        }
-
-        #[test]
-        fn it_comes_in_again_when_a_command_starts_in_a_later_turn() {
-            fresh(Some(false));
-            turn_starts();
-            in_background(&["b1"]);
-            assert_eq!(pane_now(), Some(Pane::Live));
-            in_background(&[]);
-            turn_ends();
-            assert_eq!(pane_now(), None, "it went when the turn ended");
-            turn_starts();
-            in_background(&["b2"]);
-            assert_eq!(pane_now(), Some(Pane::Live), "a second turn's command brings it in again");
-        }
-
-        #[test]
-        fn it_goes_by_itself_when_the_turn_is_over_and_nothing_runs() {
-            fresh(Some(false));
-            turn_starts();
-            heard(plan(&[("Find it", "in_progress")]));
-            assert_eq!(pane_now(), Some(Pane::Live));
-            heard(started("a1", "Survey the cart"));
-            heard(finished("a1"));
-            assert_eq!(pane_now(), Some(Pane::Live), "the turn still runs");
-            turn_ends();
-            assert_eq!(pane_now(), None);
-            assert!(live_button().is_some(), "what it held is still there behind the button");
-        }
 
         /// The first `ListButton` under `node` whose drawing mentions `words`.
         fn row_with<'a>(node: &'a Value, words: &str) -> Option<&'a Value> {
@@ -2536,6 +2373,7 @@ mod panes {
             }
             node["children"].as_array()?.iter().find_map(|child| row_with(child, words))
         }
+
 
         #[test]
         fn a_helper_row_in_the_strip_opens_its_conversation_in_the_sidebar() {
@@ -2551,7 +2389,7 @@ mod panes {
             turn_starts();
             heard(started("a1", "Survey the cart"));
             heard(json!({ "type": "system", "subtype": "task_started", "task_id": "a1b2c3d4e5f60718a", "tool_use_id": "a1", "description": "Survey the cart", "task_type": "local_agent" }));
-            assert_eq!(pane_now(), None, "Live doesn't hold it");
+            assert_eq!(pane_now(), None, "no pane comes in for it");
             click("Helpers");
             let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
             let row = row_with(&tree[0], "Survey the cart").expect("the helper's row");
@@ -2562,160 +2400,6 @@ mod panes {
             assert_eq!(opened, [json!({ "id": "subagent", "as": "sidebar", "args": null, "newTab": false })], "the subagent sidebar is asked for");
         }
 
-        #[test]
-        fn a_running_helper_does_not_keep_it_open_after_the_turn_ends() {
-            fresh(Some(false));
-            turn_starts();
-            heard(plan(&[("Find it", "in_progress")]));
-            heard(started("a1", "Survey the cart"));
-            assert_eq!(pane_now(), Some(Pane::Live));
-            turn_ends();
-            assert_eq!(pane_now(), None, "the helper still runs, but it is in the strip, not in Live");
-        }
-
-        #[test]
-        fn one_opened_with_the_button_stays_until_it_is_shut() {
-            fresh(Some(false));
-            heard(plan(&[("Find it", "completed")]));
-            assert_eq!(pane_now(), Some(Pane::Live));
-            click("Close");
-            turn_starts();
-            turn_ends();
-            assert_eq!(pane_now(), None);
-            click("Live");
-            assert_eq!(pane_now(), Some(Pane::Live));
-            turn_starts();
-            turn_ends();
-            assert_eq!(pane_now(), Some(Pane::Live), "opened by hand: idle doesn't take it away");
-            click("Live");
-            assert_eq!(pane_now(), None, "the button shuts it too");
-        }
-
-        #[test]
-        fn a_close_by_hand_while_things_run_holds_until_the_next_idle_moment() {
-            fresh(Some(false));
-            turn_starts();
-            heard(plan(&[("Find it", "pending")]));
-            assert_eq!(pane_now(), Some(Pane::Live));
-            click("Close");
-            heard(started("a1", "Survey the cart"));
-            in_background(&["b1"]);
-            assert_eq!(pane_now(), None, "not undone while the turn runs");
-            in_background(&[]);
-            heard(finished("a1"));
-            turn_ends();
-            assert_eq!(pane_now(), None);
-            turn_starts();
-            in_background(&["b2"]);
-            assert_eq!(pane_now(), Some(Pane::Live), "the next turn brings it back");
-        }
-
-        #[test]
-        fn the_strip_has_a_live_button_with_a_working_dot_while_something_runs_and_none_when_empty() {
-            fresh(Some(false));
-            assert!(live_button().is_none(), "nothing to show");
-            turn_starts();
-            heard(plan(&[("Find it", "in_progress")]));
-            let button = live_button().expect("a Live button");
-            assert!(button.contains("working"), "a working dot: {button}");
-            assert_eq!(variant("Live"), "secondary", "lit while it is open");
-            turn_ends();
-            click("Live");
-            let button = live_button().expect("still there with the plan behind it");
-            assert!(!button.contains("working"), "idle: no working dot: {button}");
-            assert_eq!(variant("Live"), "secondary");
-            click("Live");
-            assert_eq!(variant("Live"), "ghost");
-        }
-
-        #[test]
-        fn a_new_chat_in_the_tab_lets_it_come_in_again() {
-            fresh(Some(false));
-            heard(plan(&[("Find it", "pending")]));
-            chat::with(|c| {
-                chat::begin(c);
-                c.pane = None;
-                c.pane_narrow = Some(false);
-            });
-            heard(plan(&[("Find it", "pending")]));
-            assert_eq!(pane_now(), Some(Pane::Live));
-        }
-
-        #[test]
-        fn the_head_says_live_how_many_run_or_how_many_things_and_how_many_need_you() {
-            fresh(Some(false));
-            heard(plan(&[("Find it", "pending")]));
-            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 thing");
-            // A helper that runs is not counted: it is in the strip.
-            heard(started("a1", "Survey the cart"));
-            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "1 thing");
-            blocked("b1");
-            assert_eq!(chat::with(|c| crate::live_stack::subtitle(c)), "2 things · 1 needs you");
-            // The block asks at the conversation's foot and doesn't bring Live in: opened, its head says so.
-            pane::show(Pane::Live);
-            let page = chat::with(|c| page_text(c));
-            assert!(page.contains("Live") && page.contains("2 things · 1 needs you"), "{page}");
-        }
-
-        #[test]
-        fn the_stack_puts_a_waiting_block_first_then_tasks_then_the_newest() {
-            fresh(Some(false));
-            heard(started("a1", "Survey the cart"));
-            heard(plan(&[("Find it", "pending")]));
-            // An edit's result, as `chat::hear` takes it: a changed file is the newest thing.
-            heard(json!({ "type": "user", "tool_use_result": { "filePath": "/shop/src/a.rs", "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+x"] }] }, "message": { "content": [] } }));
-            chat::with(|c| c.cwd = "/shop".into());
-            assert_eq!(stack(), [Pane::Tasks], "the checklist; the changes and the helper are in the strip");
-            blocked("b1");
-            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks]);
-        }
-
-        #[test]
-        fn handled_blocks_go_last_and_fold_to_their_header() {
-            fresh(Some(false));
-            heard(started("a1", "Survey the cart"));
-            blocked("b1");
-            heard(plan(&[("Find it", "pending")]));
-            assert_eq!(stack(), [Pane::Blocked, Pane::Tasks]);
-            // Its buttons are at the conversation's foot: here it is its header, which opens the pane that lists it.
-            let live = chat::with(|c| crate::live_stack::body(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
-            assert!(live.contains("Blocked by auto mode") && live.contains("1 waiting") && !live.contains("Allow and retry"), "{live}");
-            chat::with(|c| c.session.blocked[0].allowed = Some(1_000_000));
-            heard(finished("a1"));
-            // Nothing runs now, so the pane went by itself: open it again to look at the folded cards.
-            pane::show(Pane::Live);
-            assert_eq!(stack(), [Pane::Tasks, Pane::Blocked], "handled ones go below, tasks stay second");
-            let page = chat::with(|c| page_text(c));
-            assert!(!page.contains("Allow and retry") && !page.contains("Found it in cart.ts"), "folded to their headers: {page}");
-            assert!(page.contains("Blocked by auto mode") && page.contains("allowed"), "{page}");
-        }
-
-        #[test]
-        fn a_card_header_opens_its_full_view_and_the_back_button_returns_to_the_stack() {
-            fresh(Some(false));
-            turn_starts();
-            heard(plan(&[("Find it", "completed"), ("Fix it", "pending")]));
-            assert!(chat::with(|c| page_text(c)).contains("1 of 2"));
-            click("Show tasks");
-            assert_eq!(pane_now(), Some(Pane::Tasks));
-            assert!(has("Back to live"), "the full view has a way back");
-            click("Back to live");
-            assert_eq!(pane_now(), Some(Pane::Live));
-            // The strip's buttons still open one full view each.
-            click("Tasks");
-            assert_eq!(pane_now(), Some(Pane::Tasks));
-        }
-
-        #[test]
-        fn no_back_button_in_a_narrow_page_and_none_on_the_stack_itself() {
-            fresh(Some(false));
-            heard(plan(&[("Find it", "pending")]));
-            assert!(!has("Back to live"), "the stack has no way back to itself");
-            chat::with(|c| c.pane = Some(Pane::Tasks));
-            assert!(has("Back to live"));
-            pane::set_narrow(true);
-            assert!(!has("Back to live"), "a narrow page has the full view in place of the chat: no stack to go back to");
-        }
 
         /// A bar that doesn't fill never shrinks, so the Changes pane's card ran past the window's foot and didn't scroll.
         #[test]
@@ -2727,6 +2411,43 @@ mod panes {
             let card = &tree["children"][0];
             assert_eq!((tree["type"].as_str(), tree["props"]["fill"].as_bool()), (Some("Bar"), Some(true)), "{tree}");
             assert_eq!(card["props"]["scroll"].as_bool(), Some(true), "{tree}");
+        }
+
+        /// Running work used to bring the Live pane in by itself, with room for it beside the chat: a plan, a command in the
+        /// background, a helper. Now no pane comes in for any of them, whichever is first, the room or the work.
+        #[test]
+        fn running_work_does_not_bring_a_pane_in_by_itself() {
+            fresh(Some(false));
+            turn_starts();
+            heard(plan(&[("Find it", "in_progress")]));
+            heard(started("a1", "Survey the cart"));
+            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "Build" }] }));
+            assert_eq!(pane_now(), None);
+            fresh(None);
+            turn_starts();
+            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "Build" }] }));
+            pane::set_narrow(false);
+            assert_eq!(pane_now(), None, "the page saying it has room later brings nothing in either");
+        }
+
+        /// A background task Live used to show is a minimal strip button while it runs: its count, the working dot, a click
+        /// to the Session pane, and gone when none runs.
+        #[test]
+        fn a_running_background_task_is_a_strip_button_that_opens_the_session_pane() {
+            let strip = |tight: bool| chat::with(|c| pane::strip(c, tight).map(|node| tree_json(node).to_string()).unwrap_or_default());
+            fresh(None);
+            turn_starts();
+            assert!(!strip(false).contains("background task"), "none runs, none shown");
+            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
+                { "task_id": "b1", "task_type": "local_bash", "description": "Build" },
+                { "task_id": "b2", "task_type": "local_bash", "description": "Watch" },
+            ] }));
+            let face = strip(false);
+            assert!(face.contains("2 background tasks running") && face.contains("2 tasks") && face.contains("\"working\""), "{face}");
+            assert!(strip(true).contains("\"2\""), "tight keeps the count only");
+            assert_eq!(pane_now(), None, "it never opens a pane by itself");
+            heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [] }));
+            assert!(!strip(false).contains("background task"), "gone when none runs");
         }
     }
 
@@ -2740,7 +2461,7 @@ mod panes {
 
         fn opened(ids: &[u32]) {
             reset();
-            chat::with(|c| (c.live_came, c.live_order, c.opened) = (false, Vec::new(), Vec::new()));
+            chat::with(|c| c.opened = Vec::new());
             crate::browsing::heard(&listed(ids));
         }
 
@@ -2917,11 +2638,6 @@ mod panes {
             assert_eq!(tabs_asked(&asked), [], "nothing is moved or shown by itself");
             click("Watch");
             assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "13" }))]);
-            // The Live stack's card goes there too, rather than docking it.
-            let (live, handlers) = chat::with(|c| wings_plugin::ui::export(crate::live_stack::body(c)));
-            let watch = live.as_array().unwrap().iter().find_map(|card| find(card, "Watch")).expect("the Live card's Watch").clone();
-            assert!(handlers.call(watch["props"]["onClick"].as_str().unwrap(), &json!({})));
-            assert_eq!(tabs_asked(&asked).len(), 2, "{:?}", asked.borrow());
             assert_eq!(chat::with(|c| c.pane), None, "nothing docked");
         }
 
@@ -2943,23 +2659,16 @@ mod panes {
             assert_eq!(tabs_asked(&asked), [("showTab".to_owned(), json!({ "tab": "14" }))]);
         }
 
+        /// A tab Claude opened used to bring the Live stack in; now the Browser button docks it, when you press it.
         #[test]
-        fn the_live_stack_has_a_browser_card_that_docks_it() {
+        fn a_tab_claude_opens_brings_no_pane_in_and_the_browser_button_docks_it() {
             reset();
-            chat::with(|c| (c.live_came, c.live_order, c.opened, c.pane_narrow) = (false, Vec::new(), Vec::new(), Some(false)));
+            chat::with(|c| (c.opened, c.pane_narrow) = (Vec::new(), Some(false)));
             crate::browsing::heard(&listed(&[13]));
-            assert_eq!(chat::with(|c| c.pane), Some(Pane::Live), "a tab Claude opened brings the stack in");
-            chat::with(|c| c.session.set_rows(vec![browsed("b1", "shop.test/cart")]));
-            let page = drawn();
-            assert!(page.contains("Claude's browser") && page.contains("Cart") && page.contains("shop.test/cart"), "{page}");
-            assert_eq!(chat::with(|c| crate::live_stack::order(c)), [Pane::Tab(13)]);
-            click("Watch");
+            assert_eq!(chat::with(|c| c.pane), None, "a tab Claude opened brings no pane in");
+            click("Browser");
             assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)));
-            assert!(has("Back to live"), "its head goes back to the stack");
-            click("Back to live");
-            assert_eq!(chat::with(|c| c.pane), Some(Pane::Live));
-            click("Show claude's browser");
-            assert_eq!(chat::with(|c| c.pane), Some(Pane::Tab(13)), "the card's header opens it too");
+            assert!(!has("Back to live"));
         }
 
         #[test]
@@ -3129,9 +2838,10 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     chat::with(|c| c.session.conversation.set_usage(None, &[]));
 }
 
-/// The branch is a button in the header's title row: its name in a wide header, the icon alone in one that keeps to icons.
+/// Where the chat works is one icon button in the header's right-hand group, with the folder and branch muted beside the title; the
+/// branch no longer has a button of its own.
 #[test]
-fn the_header_has_a_branch_switcher_that_names_the_branch_and_keeps_to_its_icon_when_tight() {
+fn the_header_has_one_where_this_chat_works_icon_button_and_the_branch_is_muted_beside_the_title() {
     use wings_plugin::ui::tree_json;
     let (wide, tight, working) = chat::with(|c| {
         c.state = State::Running;
@@ -3149,17 +2859,19 @@ fn the_header_has_a_branch_switcher_that_names_the_branch_and_keeps_to_its_icon_
         c.narrow = None;
         (wide, tight, working)
     });
-    assert!(wide.contains("\"label\":\"Where this chat works\"") && wide.contains("\"text\":\"fix/discount-cents\""), "{wide}");
-    // It is in the right-hand group, before the ring, not in the title row beside the folder, and the muted place is the folder only.
     let tree: serde_json::Value = serde_json::from_str(&wide).unwrap();
+    let button = find_node(&tree, &|node| node["props"]["label"] == "Where this chat works").expect("the button");
+    assert_eq!(button["props"]["size"], "icon-sm", "an icon alone: {button}");
+    // It is in the right-hand group, not in the title row, and no button spells the branch out.
     let in_title = find_node(&tree, &|node| node["type"] == "Row" && node["props"]["grow"] == true && find_node(node, &|n| n["props"]["label"] == "Where this chat works").is_some());
     assert!(in_title.is_none(), "the button is not in the title row");
-    let place = find_node(&tree, &|node| node["type"] == "Text" && node["children"].to_string().contains("wings")).unwrap();
-    assert_eq!(place["children"][0]["text"], "wings", "folder only beside the title: {place}");
-    assert!(tight.contains("\"label\":\"Where this chat works\"") && !tight.contains("\"text\":\"fix/discount-cents\""), "icon only: {tight}");
+    let place = find_node(&tree, &|node| node["type"] == "Text" && node["children"].to_string().contains("fix/discount-cents")).expect("the muted place");
+    assert_eq!(place["children"][0]["text"], "wings · fix/discount-cents", "{place}");
+    assert_eq!(wide.matches("fix/discount-cents").count() >= 1 && !wide.contains("\"label\":\"Branch"), true);
+    assert!(tight.contains("\"label\":\"Where this chat works\""), "{tight}");
     // While Claude works the card still opens: only its branch row waits for the turn to end.
     let working: serde_json::Value = serde_json::from_str(&working).unwrap();
-    let button = find_node(&working, &|node| node["props"]["label"] == "Where this chat works").expect("the branch button");
+    let button = find_node(&working, &|node| node["props"]["label"] == "Where this chat works").expect("the button");
     assert!(button["props"]["disabled"].is_null(), "{button}");
 }
 

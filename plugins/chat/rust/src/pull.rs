@@ -305,7 +305,7 @@ pub fn disable_auto_args(number: u64) -> Vec<String> {
 /// `gh repo view --json` for the ways the repository lets a PR merge.
 const METHODS_ARGS: [&str; 4] = ["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"];
 
-async fn gh(cwd: &str, args: &[String]) -> Result<Value, String> {
+pub(crate) async fn gh(cwd: &str, args: &[String]) -> Result<Value, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     host::exec_in(cwd, "gh", &args).await
 }

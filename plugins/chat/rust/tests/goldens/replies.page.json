@@ -473,6 +473,48 @@
                       "children": [
                         {
                           "children": [],
+                          "id": 1098055531062785,
+                          "props": {
+                            "fill": "none",
+                            "shapes": [
+                              [
+                                "path",
+                                {
+                                  "d": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+                                }
+                              ],
+                              [
+                                "path",
+                                {
+                                  "d": "M15 3v18"
+                                }
+                              ]
+                            ],
+                            "size": 16,
+                            "stroke": "currentColor",
+                            "strokeLinecap": "round",
+                            "strokeLinejoin": "round",
+                            "strokeWidth": 2.0,
+                            "tone": "muted",
+                            "viewBox": "0 0 24 24"
+                          },
+                          "type": "Svg"
+                        }
+                      ],
+                      "id": 7136395764828129,
+                      "props": {
+                        "label": "Where this chat works",
+                        "onClick": "7136395764828129:onClick",
+                        "size": "icon-sm",
+                        "title": "Where this chat works: the folder, the editor, the branch, its pull request and the changes",
+                        "variant": "ghost"
+                      },
+                      "type": "Button"
+                    },
+                    {
+                      "children": [
+                        {
+                          "children": [],
                           "id": 4673267245792477,
                           "props": {
                             "fill": "none",

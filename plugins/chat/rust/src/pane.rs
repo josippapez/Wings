@@ -1,4 +1,4 @@
-//! The pane docked beside the conversation: Live, Tasks, and the Session sections that used to sit in the side
+//! The pane docked beside the conversation: Tasks, and the Session sections that used to sit in the side
 //! panel's card. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
 //! the message box are never under one: where the page has no room for both the pane takes the page's place, and its close
 //! button brings the conversation back (`view::chat_page`).
@@ -21,9 +21,6 @@ use crate::{
 /// What the docked pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
-    /// A stack of cards, one per thing that is going on (a blocked call, the checklist, the helpers, the changes), each opening
-    /// its own pane (`live_stack.rs`).
-    Live,
     /// Claude's checklist.
     Tasks,
     /// The calls auto mode blocked lately, each with the button that allows it and retries.
@@ -65,8 +62,6 @@ pub(crate) const DIFF: [&str; 4] = ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2
 /// A shield with a mark in it, on the Blocked button.
 pub(crate) const SHIELD: [&str; 3] = ["M12 3l7 3v5c0 4.5-3 8-7 10c-4-2-7-5.5-7-10V6z", "M12 8v4", "M12 16h.01"];
 pub(crate) const TASKS: [&str; 2] = ["M21.801 10A10 10 0 1 1 17 3.335", "m9 11 3 3L22 4"];
-/// Lucide's `activity`, on the Live button.
-pub(crate) const ACTIVITY: [&str; 1] = ["M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"];
 const MAXIMIZE: [&str; 4] = ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"];
 pub(crate) const UNDO: [&str; 2] = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"];
 
@@ -78,7 +73,6 @@ pub fn open(c: &Chat) -> Option<Pane> {
 /// Whether `pane` has anything to show.
 pub fn has(c: &Chat, pane: Pane) -> bool {
     match pane {
-        Pane::Live => crate::live_stack::count(c) > 0,
         Pane::Tasks => !c.session.conversation.tasks.is_empty(),
         Pane::Blocked => crate::blocked::any(c),
         Pane::Session => !view::session_sections(c).is_empty(),
@@ -141,7 +135,6 @@ pub fn replaces_chat(c: &Chat) -> bool {
 pub fn toggle(pane: Pane) {
     chat::with(|c| {
         let shut = c.pane == Some(pane);
-        left(c, pane, shut);
         c.pane = if shut { None } else { Some(pane) };
         c.usage_open = false;
     });
@@ -155,42 +148,18 @@ fn opened(pane: Pane) {
     }
 }
 
-/// A hand opened or shut a pane: Live no longer goes by itself, and one shut while things run stays shut until they stop.
-fn left(c: &mut Chat, pane: Pane, shut: bool) {
-    c.live_came = false;
-    if pane == Pane::Live && shut {
-        c.live_shut = crate::live_stack::running(c);
-    }
-}
-
-/// Opens `pane`, also when another one is open: a Live card's header.
+/// Opens `pane`, also when another one is open.
 pub fn show(pane: Pane) {
     chat::with(|c| {
-        c.live_came = false;
         c.pane = Some(pane);
         c.usage_open = false;
     });
     opened(pane);
 }
 
-/// The "‹ Live" button: back to the stack from a full view, or, with nothing live, the pane hides, keeping a terminal or tab
-/// beside the chat for the header's button and the tab menu.
-pub fn back() {
-    if chat::with(|c| has(c, Pane::Live)) {
-        show(Pane::Live);
-    } else {
-        chat::with(|c| c.pane = None);
-    }
-}
-
 /// The pane's close button.
 pub fn close() {
-    chat::with(|c| {
-        if let Some(pane) = c.pane {
-            left(c, pane, true);
-        }
-        c.pane = None;
-    });
+    chat::with(|c| c.pane = None);
 }
 
 /// The widen button: 400 and 640 points, or a browser tab's and Changes' whole page.
@@ -213,36 +182,28 @@ pub fn resized(size: u32) {
 /// The split round the pane says whether the page is too narrow for it beside the conversation.
 pub fn set_narrow(narrow: bool) {
     chat::with(|c| {
-        // Work that came while the page had no room (or hadn't said yet) didn't bring Live in: it comes once there is room.
-        let roomless = c.pane_narrow != Some(false);
         let unmeasured = c.pane_narrow.is_none();
         c.pane_narrow = Some(narrow);
-        if roomless && !narrow && c.pane.is_none() && !c.live_shut && crate::live_stack::busy(c) > 0 {
-            c.pane = Some(Pane::Live);
-            c.live_came = true;
-        }
-        // So does the newest terminal Claude opened before the page first measured (`dock::heard`), over a Live that came.
+        // The newest terminal Claude opened before the page first measured comes in once there is room (`dock::heard`).
         let terminal = c.lent.iter().rev().find(|lent| lent.agent).map(|lent| lent.tab);
         if unmeasured
             && !narrow
             && c.full.is_none()
-            && c.pane.is_none_or(|pane| pane == Pane::Live && c.live_came)
+            && c.pane.is_none()
             && let Some(tab) = terminal
         {
             c.pane = Some(Pane::Terminal(tab));
             c.dock_front = Some(tab);
-            c.live_came = false;
         }
         // And a review that came before it: it waited for the room (`findings_view::arrive`).
         if unmeasured
             && !narrow
             && c.full.is_none()
-            && c.pane.is_none_or(|pane| pane == Pane::Live && c.live_came)
+            && c.pane.is_none()
             && let Some(wait) = c.findings_wait.take()
         {
             c.findings_call = Some(wait);
             c.pane = Some(Pane::Review);
-            c.live_came = false;
         }
     });
 }
@@ -252,17 +213,6 @@ pub fn set_narrow(narrow: bool) {
 /// when none has anything.
 pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
     let mut buttons: Vec<Node> = Vec::new();
-    // Everything Claude is doing, in one stack: first in the row, with a working dot while anything runs.
-    if crate::live_stack::count(c) > 0 {
-        let mut face = vec![icon(24, 2.0, &ACTIVITY).prop("size", 14)];
-        if !tight {
-            face.push(text("Live").prop("size", "small").prop("weight", "medium"));
-        }
-        if crate::live_stack::running(c) {
-            face.push(Node::new("Dot").prop("state", "working"));
-        }
-        buttons.push(pane_button(c, Pane::Live, "pane-live", "Live", &format!("What {} is doing now", crate::link::agent_name(c.provider.as_deref())), face));
-    }
     // The repo's uncommitted changes, in the diff viewer: not a pane, the viewer reads far better than one stacked in the dock.
     if let Some(total) = chat::changes(c) {
         let words = format!("{}, +{} −{}", plural(total.files, "file"), total.added, total.removed);
@@ -327,6 +277,13 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
         let title = format!("Auto mode blocked {}: allow and retry, or dismiss", plural(blocked, "call"));
         buttons.push(pane_button(c, Pane::Blocked, "pane-blocked", "Blocked", &title, face));
     }
+    // The background tasks Live used to bring in: a count and a working dot while any runs, opening where they are listed.
+    let background = crate::tasks_view::background(c);
+    if background > 0 {
+        let said = if tight { background.to_string() } else { plural(background, "task") };
+        let face = vec![icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 14), text(said).prop("size", "small").prop("weight", "medium"), Node::new("Dot").prop("state", "working")];
+        buttons.push(pane_button(c, Pane::Session, "pane-background", "Session", &format!("{} running", plural(background, "background task")), face));
+    }
     buttons.extend(crate::threads_pane::chip(c, tight));
     buttons.extend(crate::dock::header_button(c, tight));
     // Claude's browser: a dot works while Claude does. One tab is a button, which goes to it once it is in a tab of its own
@@ -386,7 +343,6 @@ pub(crate) fn pane_button(c: &Chat, pane: Pane, key: &str, label: &str, title: &
 pub fn panel(c: &Chat) -> Option<Node> {
     let pane = open(c)?;
     let (title, subtitle, body, tools) = match pane {
-        Pane::Live => ("Live".to_owned(), crate::live_stack::subtitle(c), crate::live_stack::body(c), None),
         Pane::Tasks => tasks_body(c),
         Pane::Blocked => ("Blocked".to_owned(), "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
         Pane::Session => session_body(c),
@@ -410,19 +366,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
     });
     // The board's header: the title at the left, then the muted subtitle beside the actions at the right. The diff viewer,
     // which takes comments to send Claude, is a button on the Changes pane's path row.
-    // The stack's title has a dot that works while Claude does; every other pane goes back to the stack from its head, where the
-    // page has room for the pane beside the chat.
-    let lead = if coordinator_pane {
-        None
-    } else if pane == Pane::Live {
-        let dot = if c.session.working { Node::new("Dot").prop("state", "working") } else { Node::new("Dot").prop("tone", "info") };
-        Some(dot)
-    } else {
-        (c.pane_narrow != Some(true) && (has(c, Pane::Live) || crate::dock::items(c).contains(&pane))).then(|| {
-            let face = row().prop("gap", "xs").prop("align", "center").child(icon(24, 2.0, &icons::CHEVRON_LEFT).prop("size", 14)).child(text("Live").prop("size", "small"));
-            button("", "ghost", false, back).prop("size", "sm").prop("label", "Back to live").prop("title", "Back to everything that is going on").child(face).key("pane-back")
-        })
-    };
     // Claude's browser has a button too many to leave the subtitle a place in the row: it sits under the title. Where the
     // dock holds more than one thing, a tab for each takes the title's place.
     let heading = if coordinator_pane {
@@ -438,7 +381,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
         .prop("gap", "s")
         .prop("align", "center")
         .key("pane-head")
-        .maybe(lead)
         .children(heading)
         .maybe(tools)
         .maybe((!coordinator_pane).then(|| add_menu(c, pane)))
@@ -447,9 +389,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
         // A dock item's one close button closes it for good; the header's buttons hide the dock.
         .child(if crate::dock::items(c).contains(&pane) { crate::dock::close_button(c, pane, "pane-close") } else { icon_button("Close", &icons::CLOSE, close).tooltip("Close").key("pane-close") });
     let body = stack().prop("gap", "m").prop("fill", fills).key("pane-body").children(body);
-    // The Live stack's cards fade and rise in as tools start, instead of appearing at once, fade out as they finish, and the
-    // cards after one glide to its new height instead of jumping (`exit` needs Wings 0.2.185; an older one ignores it).
-    let body = if pane == Pane::Live { body.prop("enter", "rise").prop("exit", "fade") } else { body };
     // An inset card, raised off the page, as the board draws it, in the column the dock leaves. The bar fills the column, so a card
     // taller than the window shrinks to it and scrolls: a bar that doesn't never shrinks, and the Changes pane ran past the foot.
     // Claude's browser fills all the room under its head, so its card fills the bar instead of shrinking to what it holds (Wings
@@ -460,11 +399,17 @@ pub fn panel(c: &Chat) -> Option<Node> {
 }
 
 /// The pane head's + menu: a new terminal at the chat's folder, which comes in as a tab of the pane, the changes in the diff
-/// viewer, and each other pane that has something to show.
+/// viewer, the branch's pull request, a side chat in a tab beside this one, and each other pane that has something to show.
 fn add_menu(c: &Chat, front: Pane) -> Node {
     let terminal = view::menu_item("New terminal", crate::tab_face::new_terminal).prop("title", "A terminal at the chat's folder, as a tab of this pane");
     let changes = chat::changes(c).map(|_| view::menu_item("Changes", chat::review_changes).prop("title", "The uncommitted changes, in the diff viewer"));
-    let panes = [(Pane::Live, "Live"), (Pane::Tasks, "Tasks"), (Pane::Session, "Session"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
+    let pull = crate::pull::with(|p| match (&p.load, c.branch.is_some() && p.branch.as_deref() == c.branch.as_deref()) {
+        (crate::pull::Load::Found(pr), true) => Some(pr.url.clone()),
+        _ => None,
+    })
+    .map(|url| view::menu_item("Pull request", move || crate::refs_view::open_pull_request(&url)).prop("title", "The branch's pull request, in its own tab"));
+    let side = c.home.is_none().then(|| view::menu_item("Side chat", chat::side_chat).prop("title", "A new chat in this folder, in a tab beside this one"));
+    let panes = [(Pane::Tasks, "Tasks"), (Pane::Session, "Session"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
         .into_iter()
         .filter(|(pane, _)| *pane != front && has(c, *pane))
         .map(|(pane, label)| view::menu_item(label, move || show(pane)));
@@ -472,9 +417,9 @@ fn add_menu(c: &Chat, front: Pane) -> Node {
         .prop("variant", "ghost")
         .prop("size", "icon-sm")
         .prop("label", "Add to the pane")
-        .prop("title", "Add to the pane: a terminal, the changes or another pane")
+        .prop("title", "Add to the pane: a terminal, the changes, the pull request, a side chat or another pane")
         .child(icon(24, 2.0, &icons::PLUS).prop("size", 16));
-    let items: Vec<Node> = [terminal].into_iter().chain(changes).chain(panes).collect();
+    let items: Vec<Node> = [terminal].into_iter().chain(changes).chain(pull).chain(side).chain(panes).collect();
     wings_plugin::ui::menu(trigger, items, true).key("pane-add")
 }
 

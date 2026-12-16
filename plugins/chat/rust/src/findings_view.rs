@@ -42,10 +42,9 @@ pub fn arrive(c: &mut Chat, line: &Value) {
     }
     let Some(at) = c.session.place_of_entry(id) else { return };
     let this = (id.to_owned(), at);
-    if c.pane_narrow == Some(false) && c.full.is_none() && c.pane.is_none_or(|pane| crate::dock::is_dock(pane) || (pane == Pane::Live && c.live_came)) {
+    if c.pane_narrow == Some(false) && c.full.is_none() && c.pane.is_none_or(|pane| crate::dock::is_dock(pane)) {
         c.findings_call = Some(this);
         c.pane = Some(Pane::Review);
-        c.live_came = false;
     } else if c.pane_narrow.is_none() {
         c.findings_wait = Some(this);
     }
@@ -222,7 +221,7 @@ mod tests {
     fn heard(input: &Value, narrow: Option<bool>) {
         chat::with(|c| {
             c.session = Session::default();
-            (c.pane, c.full, c.findings_call, c.findings_wait, c.live_came) = (None, None, None, None, false);
+            (c.pane, c.full, c.findings_call, c.findings_wait) = (None, None, None, None);
             c.pane_narrow = narrow;
             let line = line(input);
             c.session.hear(&line);

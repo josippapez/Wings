@@ -74,15 +74,12 @@ impl Opened {
     }
 }
 
-/// Wings's list of the tabs this chat opened changed. A tab that went takes its pane with it, one that came may bring the Live
-/// pane in (`live_stack::arrive`), and one brought back from a tab of its own (Bring it back here, or its Back beside the chat)
-/// opens in the pane.
+/// Wings's list of the tabs this chat opened changed. A tab that went takes its pane with it, and one brought back from a tab of its own
+/// (Bring it back here, or its Back beside the chat) opens in the pane.
 pub fn heard(listed: &[Value]) {
     #[cfg(test)]
     HEARD.with(|heard| heard.set(heard.get() + 1));
     chat::with(|c| {
-        let before = crate::live_stack::things(c);
-        let ran = crate::live_stack::busy(c);
         let was_own: Vec<u32> = c.opened.iter().filter(|tab| tab.own).map(|tab| tab.id).collect();
         let was_asked: Vec<(u32, u32)> = c.opened.iter().map(|tab| (tab.id, tab.asked)).collect();
         c.opened = listed.iter().filter_map(Opened::of).collect();
@@ -98,14 +95,12 @@ pub fn heard(listed: &[Value]) {
         }
         if let Some(back) = c.opened.iter().find(|tab| !tab.own && was_own.contains(&tab.id)) {
             c.pane = Some(Pane::Tab(back.id));
-            c.live_came = false;
         }
         if let Some(Pane::Tab(id)) = c.pane
             && !c.opened.iter().any(|tab| tab.id == id)
         {
             c.pane = None;
         }
-        crate::live_stack::arrive(c, &before, ran);
     });
 }
 

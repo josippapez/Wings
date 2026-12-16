@@ -46,6 +46,11 @@ pub fn menu_items(c: &Chat) -> Vec<Node> {
     })
 }
 
+/// The editors other than the chosen one, as the rows of a menu that opens the chat's folder in each.
+pub(crate) fn other_items(c: &Chat) -> Vec<Node> {
+    menu_items(c).into_iter().skip(1).collect()
+}
+
 /// The editor chosen in Wings' Settings, which Wings lists first.
 pub(crate) fn chosen() -> Option<Editor> {
     EDITORS.with(|editors| editors.borrow().first().cloned())

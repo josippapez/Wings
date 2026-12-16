@@ -1,13 +1,11 @@
-//! Where the chat works, from the header's branch button: a card with the folder (shown in the file manager), the editor it
-//! opens in, the branch, its pull request with Merge, and the uncommitted changes. The branch row, and the "…" menu's row,
-//! open a list to find another branch and switch to it with `git switch`. Switching is off while Claude works on a turn,
+//! The list of branches, from the branch row of the card of where the chat works (`place.rs`) and the "…" menu's row: find
+//! another branch and switch to it with `git switch`. Switching is off while Claude works on a turn,
 //! and a switch git refuses (changes in the way) shows git's own words in the conversation: nothing is forced or stashed.
 
 use std::cell::RefCell;
 
 use serde_json::Value;
 use wings_plugin::{
-    format::truncate,
     git, host, task,
     ui::{Node, button, card, icon, loading, muted, row, stack, text},
 };
@@ -97,7 +95,7 @@ async fn switch(cwd: &str, name: &str) -> Result<(), String> {
     outcome(host::exec_in(cwd, "git", &["switch", name]).await)
 }
 
-/// The header's button opens the card of where the chat works, and closes it again.
+/// Opens the card of where the chat works (`place::toggle`), and closes it again.
 pub fn toggle() {
     // One floating card at a time: opening this one closes the usage popover.
     crate::ring::close();
@@ -160,97 +158,20 @@ pub fn menu_item(c: &chat::Chat) -> Option<Node> {
     (!c.session.working).then(|| crate::view::menu_item("Switch branch", list_branches).prop("title", format!("Branch {name}. Switch branch").as_str()))
 }
 
-/// The header's branch button: the branch the chat is on, which opens the card of where the chat works. Only where the
-/// folder is on a branch. A header that keeps to icons shows the icon alone, and the title says the branch.
-pub fn header_button(c: &chat::Chat, tight: bool) -> Option<Node> {
-    let name = c.branch.as_deref()?;
-    let open = with(|s| s.open);
-    let title = format!("Branch {name}: the folder, the editor, the pull request and the changes");
-    let glyph = icon(24, 2.0, &BRANCH).prop("size", 14);
-    let variant = if open { "secondary" } else { "ghost" };
-    let node = if tight {
-        button("", variant, false, toggle).prop("size", "icon-sm").child(glyph)
-    } else {
-        button("", variant, false, toggle).prop("size", "sm").child(glyph).child(text(truncate(name, 28)).prop("truncate", true))
-    };
-    Some(node.prop("label", "Where this chat works").prop("title", title.as_str()).key("branch"))
+/// Whether the card or the list is open.
+pub fn is_open() -> bool {
+    with(|s| s.open)
 }
 
-/// A row of the card: its icon, what it says, and muted words at its end, which a click acts on.
-fn place_row(glyph: &[&str], said: Node, end: Option<Node>, on_click: impl Fn() + 'static) -> Node {
-    let parts = [Some(icon(24, 2.0, glyph).prop("size", 14).prop("tone", "muted")), Some(said.prop("grow", true)), end];
-    wings_plugin::ui::list_button(parts.into_iter().flatten(), on_click)
-}
-
-fn row_words(said: &str) -> Node {
-    text(said).prop("size", "small").prop("truncate", true)
-}
-
-fn end_words(said: impl Into<String>) -> Node {
-    muted(said).prop("size", "small").prop("truncate", true)
-}
-
-/// The branch's pull request, with Merge while GitHub would merge it, or a row that has Claude make one.
-fn pull_row(c: &chat::Chat) -> Option<Node> {
-    let branch = c.branch.as_deref()?;
-    let found = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch)) {
-        (crate::pull::Load::Found(pr), true) => Some(pr.clone()),
-        _ => None,
-    });
-    let Some(pr) = found else {
-        return crate::pull::can_create(c).then(|| {
-            place_row(&crate::pull_view::PR_ICON, row_words("Create a pull request"), None, crate::pull::create)
-                .prop("disabled", c.input.is_none())
-                .prop("title", "Ask Claude to push the branch and open a pull request for it")
-                .key("place-create-pr")
-        });
-    };
-    let open = pr.url.clone();
-    let checks = (pr.state == crate::pull::State::Open).then(|| end_words(crate::pull::checks_text(pr.checks)));
-    let said = format!("{} {}", pr.reference, pr.title);
-    let head = place_row(&crate::pull_view::PR_ICON, row_words(&said), checks, move || crate::refs_view::open_pull_request(&open)).prop("title", pr.title.as_str());
-    let merge = (pr.state == crate::pull::State::Open && pr.github && pr.mergeable)
-        .then(|| button("Merge", "outline", false, crate::pull::ask_merge).prop("size", "sm").prop("title", "Merge it on GitHub, after you confirm"));
-    Some(row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(head)).maybe(merge).key("place-pr"))
-}
-
-/// The card of where the chat works, under the header while it is open.
-fn place_card(c: &chat::Chat, branch: &str) -> Node {
-    // The folder's name over its path, which a long path cuts short rather than the name.
-    let place = stack().prop("gap", "xs").child(row_words(&c.folder)).child(end_words(c.cwd.as_str()));
-    let folder = c.cwd.clone();
-    let shown = place_row(&wings_plugin::ui::icons::FOLDER_OPEN, place, Some(end_words("Show")), move || drop(host::reveal_file(&folder)))
-        .prop("title", "Show the folder in the file manager")
-        .key("place-folder");
-    let editor = crate::open_in::chosen().map(|editor| {
-        let folder = c.cwd.clone();
-        place_row(&crate::open_in::CODE, row_words(&format!("Open in {}", editor.name)), None, move || drop(host::open_in_editor(&folder, Some(&editor.id)))).key("place-editor")
-    });
-    let working = c.session.working;
-    let switch = place_row(&BRANCH, row_words(branch), Some(end_words("Switch")), list_branches)
-        .prop("disabled", working)
-        .prop("title", if working { "Claude is working on a turn: switch branch when it is done" } else { "Switch branch" })
-        .key("place-branch");
-    let changes = chat::changes(c).map(|total| {
-        let counts = row().prop("gap", "xs").child(crate::edits_view::counts(total.added, total.removed));
-        place_row(&crate::pane::DIFF, row_words(&wings_plugin::format::plural(total.files, "changed file")), Some(counts), chat::review_changes)
-            .prop("title", "Open the uncommitted changes in the diff viewer")
-            .key("place-changes")
-    });
-    let rows: Vec<Node> = [Some(shown), editor, Some(switch), pull_row(c), changes].into_iter().flatten().collect();
-    card().prop("variant", "raised").key("place").child(stack().prop("gap", "xs").children(rows))
-}
-
-/// The card or the list floating under the header while it is open (`ring::floating` draws it). The list is a search
-/// field and the branches that match, which a click switches to.
+/// The card of where the chat works, or the list of branches, floating under the header while it is open (`ring::floating`
+/// draws it). The list is a search field and the branches that match, which a click switches to.
 pub fn panel(c: &chat::Chat) -> Option<Node> {
-    let branch = c.branch.as_deref()?;
     let (open, listing, query, branches) = with(|s| (s.open, s.listing, s.query.clone().flatten(), s.branches.clone()));
     if !open {
         return None;
     }
     if !listing {
-        return Some(place_card(c, branch));
+        return Some(crate::place::card(c));
     }
     if c.session.working {
         return None;
@@ -438,65 +359,6 @@ mod tests {
         assert_eq!(calls.borrow().iter().filter(|args| args[0] == "switch").count(), 1);
         assert!(calls.borrow().iter().all(|args| args[0] != "rev-parse" && args[0] != "stash" && !args.iter().any(|arg| arg == "--force" || arg == "-f")));
         assert_eq!(chat::with(|c| c.branch.clone()), Some("main".to_owned()));
-    }
-
-    /// The node of `tree` whose tooltip is `title`.
-    fn titled<'a>(tree: &'a Value, title: &str) -> Option<&'a Value> {
-        if tree["props"]["title"] == title {
-            return Some(tree);
-        }
-        tree["children"].as_array().into_iter().flatten().find_map(|child| titled(child, title))
-    }
-
-    /// The header's button opens a card of where the chat works: the folder, the editor, the branch, its pull request with
-    /// Merge and the changes. The branch row opens the list, and waits while Claude works; the rest doesn't.
-    #[test]
-    fn the_branch_button_opens_a_card_of_the_folder_the_editor_the_branch_its_pull_request_and_the_changes() {
-        let calls = git(json!({ "code": 0, "stdout": "", "stderr": "" }));
-        ready(false);
-        crate::open_in::set_editors(&[("vscode", "VS Code")]);
-        let pr = crate::pull::Pr {
-            number: 412,
-            reference: "#412".into(),
-            title: "Round the discount in cents".into(),
-            url: "https://github.com/acme/shop/pull/412".into(),
-            state: crate::pull::State::Open,
-            draft: false,
-            review: String::new(),
-            checks: (3, 0, 0, 0),
-            pending: Vec::new(),
-            mergeable: true,
-            github: true,
-            auto: false,
-        };
-        crate::pull::with(|p| (p.branch, p.load) = (Some("main".into()), crate::pull::Load::Found(pr)));
-        let result = json!({ "filePath": "/work/shop/src/cart.ts", "oldString": "a", "newString": "b\nc", "originalFile": "a\n",
-            "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2, "lines": ["-a", "+b", "+c"] }], "userModified": false, "replaceAll": false });
-        let edit = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "e1", "content": "updated" }] }, "tool_use_result": result });
-        chat::with(|c| {
-            c.folder = "shop".into();
-            c.session.edits.heard(&edit, 1);
-        });
-        toggle();
-        let card = chat::with(|c| page(c));
-        for said in ["\"shop\"", "/work/shop", "Open in VS Code", "\"main\"", "Switch", "#412 Round the discount in cents", "Merge", "1 changed file", "+2"] {
-            assert!(card.contains(said), "{said}: {card}");
-        }
-        assert!(!card.contains("Find a branch") && calls.borrow().is_empty(), "the list waits for the branch row: {card}");
-        // While Claude works the card still opens, with its branch row off.
-        chat::with(|c| c.session.working = true);
-        let working = chat::with(|c| wings_plugin::ui::tree_json(panel(c).expect("the card")));
-        let branch = titled(&working, "Claude is working on a turn: switch branch when it is done").expect("the branch row");
-        assert_eq!(branch["props"]["disabled"], true, "{working}");
-        assert!(working.to_string().contains("#412") && working.to_string().contains("1 changed file"), "{working}");
-        // The branch row opens the list in its place.
-        chat::with(|c| c.session.working = false);
-        list_branches();
-        task::block_on(async {});
-        assert!(chat::with(|c| page(c)).contains("Find a branch"));
-        crate::pull::with(|p| p.load = crate::pull::Load::Idle);
-        crate::open_in::set_editors(&[]);
-        chat::with(|c| c.session.edits = Default::default());
     }
 
     #[test]

@@ -539,10 +539,9 @@ mod tests {
         });
     }
 
-    /// The block was in the Live stack and the strip both: now only in the strip, whose row has the Live card's buttons, also while
-    /// the strip is folded.
+    /// The block is only in the strip, whose row has the buttons of the permission card, also while the strip is folded.
     #[test]
-    fn a_helpers_block_is_only_in_the_strip_with_the_buttons_of_the_live_card_and_live_has_nothing_left() {
+    fn a_helpers_block_is_only_in_the_strip_with_the_buttons_of_the_permission_card() {
         let mut session = Session::default();
         session.now = 9_000;
         hear(&mut session, json!({ "type": "user", "message": { "role": "user", "content": "Run the tests" } }));
@@ -555,24 +554,9 @@ mod tests {
         }
         chat::with(|c| {
             assert!(!crate::blocked::any(c) && crate::blocked::waiting(c) == 0);
-            assert!(!crate::live_stack::things(c).contains(&crate::pane::Pane::Blocked), "Live has nothing left to show");
-            assert!(crate::live_stack::body(c).is_empty());
             // Allowed or dismissed, it is no longer in the strip's Needs you.
             c.session.blocked[0].dismissed = true;
             assert!(lines(c).iter().all(|line| line.phase == Phase::Working));
-        });
-    }
-
-    /// A block of this chat's own stays in Live.
-    #[test]
-    fn a_block_that_is_not_a_helpers_stays_in_live() {
-        let mut session = Session::default();
-        session.now = 9_000;
-        let push = crate::session::Tool { id: "t1".into(), name: "Bash".into(), summary: "git push".into(), output: None, detail: crate::session::Detail::Command("git push".into()), input: Default::default(), images: Vec::new() };
-        crate::blocked::keep(&mut session, crate::blocked::of("Auto mode blocked Bash: push", &push, 9_000));
-        chat::with(|c| {
-            c.session = session;
-            assert!(crate::blocked::any(c) && crate::live_stack::things(c).contains(&crate::pane::Pane::Blocked));
         });
     }
 

@@ -23,6 +23,18 @@ pub fn section(c: &Chat) -> Option<Node> {
     Some(crate::view::fold(c, "tasks", format!("Background tasks · {said}"), rows))
 }
 
+/// The background tasks running now that aren't a helper Claude called (those are the Helpers strip): a workflow and its
+/// agents, a command in the background.
+pub(crate) fn background(c: &Chat) -> usize {
+    let helpers = crate::pane::helpers(c);
+    c.session.tasks.iter().filter(|task| task.ended.is_none() && !task.ambient && !helpers.iter().any(|tool| tool.id == task.call)).count()
+}
+
+/// How many blocked calls wait and background tasks run: what goes on besides Claude's own turn.
+pub(crate) fn busy(c: &Chat) -> usize {
+    crate::blocked::waiting(c) + background(c)
+}
+
 /// How the tasks stand ("2 running · 1 done") and their rows: the running ones as a tree, then the newest that ended.
 pub fn listed(c: &Chat) -> Option<(String, Vec<Node>)> {
     let running: Vec<&Task> = c.session.tasks.iter().filter(|task| task.ended.is_none()).collect();
@@ -164,36 +176,6 @@ mod tests {
 
     fn task(id: &str, ended: Option<&str>) -> Task {
         Task { id: id.into(), kind: "local_bash".into(), description: format!("build {id}"), call: String::new(), started: 1000, ended: ended.map(str::to_owned), ended_at: 8000, stopping: false, output: None, error: None, ambient: false }
-    }
-
-    /// A running background task shows in Live, which counts it; housekeeping and one that ended don't.
-    #[test]
-    fn a_running_background_task_is_a_card_in_live() {
-        chat::with(|c| {
-            let live = |c: &Chat| crate::live_stack::body(c).into_iter().map(|node| tree_json(node).to_string()).collect::<String>();
-            c.session.tasks = vec![task("a", Some("completed")), Task { ambient: true, ..task("h", None) }];
-            assert!(!live(c).contains("Background tasks") && crate::live_stack::count(c) == 0, "{}", live(c));
-            c.session.tasks.push(task("b", None));
-            assert!(live(c).contains("build b") && crate::live_stack::count(c) == 1, "{}", live(c));
-            // Its header is the other cards' one, a button that opens the pane listing them in full.
-            assert!(live(c).contains("\"label\":\"Show background tasks\"") && live(c).contains("\"tile\":\"icon\""), "{}", live(c));
-            c.session.tasks.clear();
-        });
-    }
-
-    /// Work running before the page said whether it has room brings Live in once it says it has.
-    #[test]
-    fn live_comes_in_when_the_room_is_known_after_the_work() {
-        chat::with(|c| {
-            (c.pane, c.pane_narrow, c.live_shut) = (None, None, false);
-            c.session.tasks = vec![task("b", None)];
-        });
-        crate::pane::set_narrow(false);
-        assert_eq!(chat::with(|c| c.pane), Some(crate::pane::Pane::Live));
-        chat::with(|c| {
-            (c.pane, c.pane_narrow, c.live_came) = (None, None, false);
-            c.session.tasks.clear();
-        });
     }
 
     #[test]

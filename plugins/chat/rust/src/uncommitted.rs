@@ -46,9 +46,16 @@ fn with_paths<'a>(fixed: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
 /// aren't ignored, with line counts. None outside a repo or when git fails: the chat then counts its own edits. Counts only:
 /// the patch is read when it is opened (`Uncommitted::patch`).
 pub async fn read(cwd: &str) -> Option<Uncommitted> {
+    read_against(cwd, None).await
+}
+
+/// `read`, with the working tree compared against `base` (a commit, like a branch's merge base) instead of the last commit.
+pub async fn read_against(cwd: &str, base: Option<&str>) -> Option<Uncommitted> {
     let root = git::repo_root(cwd).await?;
-    let head = git::ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await.filter(|head| !head.is_empty());
-    let base = head.unwrap_or_else(|| EMPTY_TREE.to_owned());
+    let base = match base {
+        Some(base) => base.to_owned(),
+        None => git::ok(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await.filter(|head| !head.is_empty()).unwrap_or_else(|| EMPTY_TREE.to_owned()),
+    };
     let flags = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
     let numstat = [&["diff", base.as_str(), "--numstat", "-z"][..], &flags].concat();
     let names = [&["diff", base.as_str(), "--name-status", "-z"][..], &flags].concat();

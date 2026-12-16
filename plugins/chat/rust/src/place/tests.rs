@@ -1,0 +1,248 @@
+use std::{cell::RefCell, rc::Rc};
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::pull;
+
+/// The first node of `tree` that `matches`.
+fn find<'a>(tree: &'a Value, matches: &dyn Fn(&Value) -> bool) -> Option<&'a Value> {
+    if matches(tree) {
+        return Some(tree);
+    }
+    tree["children"].as_array().into_iter().flatten().find_map(|child| find(child, matches))
+}
+
+fn titled<'a>(tree: &'a Value, title: &str) -> Option<&'a Value> {
+    find(tree, &|node| node["props"]["title"] == title)
+}
+
+/// Wings as the card asks it: every call kept, git's answers by subcommand, `gh pr view` saying the pull request goes to
+/// `release`.
+fn world() -> Rc<RefCell<Vec<(String, Value)>>> {
+    git::forget_repo_roots();
+    let calls: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if method != "exec" {
+            return Ok(json!({ "id": "chat:1" }));
+        }
+        let args: Vec<&str> = params["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let stdout = match (params["program"].as_str().unwrap(), args[0]) {
+            ("gh", _) => r#"{"baseRefName":"release"}"#,
+            (_, "rev-parse") if args.contains(&"--show-toplevel") => "/work/shop\n",
+            (_, "rev-parse") => "origin/main\n",
+            (_, "merge-base") => "c0ffee1\n",
+            (_, "for-each-ref") => "refs/heads/feature/pay\nrefs/heads/main\n",
+            (_, "diff") if args.contains(&"--numstat") => "12\t3\tsrc/cart.ts\0",
+            (_, "diff") if args.contains(&"--name-status") => "M\0src/cart.ts\0",
+            (_, "diff") => "diff --git a/src/cart.ts b/src/cart.ts\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1 +1,2 @@\n-a\n+b\n+c\n",
+            _ => "",
+        };
+        Ok(json!({ "code": 0, "stdout": stdout, "stderr": "" }))
+    });
+    calls
+}
+
+fn ready(branch: &str) {
+    crate::branch::close();
+    with(|s| *s = State::default());
+    chat::with(|c| {
+        c.cwd = "/work/shop".into();
+        c.folder = "shop".into();
+        c.branch = Some(branch.into());
+        c.session.working = false;
+    });
+    crate::open_in::set_editors(&[("vscode", "VS Code"), ("zed", "Zed")]);
+    pull::with(|p| (p.branch, p.load) = (Some(branch.into()), pull::Load::NoPr));
+}
+
+fn done() {
+    crate::branch::close();
+    crate::open_in::set_editors(&[]);
+    pull::with(|p| p.load = pull::Load::Idle);
+    chat::with(|c| (c.session.working, c.session.edits) = (false, Default::default()));
+}
+
+fn found_pull() {
+    let pr = pull::Pr {
+        number: 412,
+        reference: "#412".into(),
+        title: "Round the discount in cents".into(),
+        url: "https://github.com/acme/shop/pull/412".into(),
+        state: pull::State::Open,
+        draft: false,
+        review: String::new(),
+        checks: (3, 0, 0, 0),
+        pending: Vec::new(),
+        mergeable: true,
+        github: true,
+        auto: false,
+    };
+    pull::with(|p| p.load = pull::Load::Found(pr));
+}
+
+fn card_json() -> String {
+    chat::with(|c| wings_plugin::ui::tree_json(crate::branch::panel(c).expect("the card")).to_string())
+}
+
+/// What the card's node that `pick` finds does when pressed (or changed to `payload`), and lets what it starts run.
+fn press(pick: &dyn Fn(&Value) -> bool, event: &str, payload: Value) {
+    let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![crate::branch::panel(c).expect("the card")]));
+    let node = find(&tree[0], pick).unwrap_or_else(|| panic!("nothing to press in {tree}"));
+    assert!(handlers.call(node["props"][event].as_str().unwrap(), &payload));
+    task::block_on(async {});
+}
+
+fn click(title: &str) {
+    press(&|node| node["props"]["title"] == title, "onClick", json!({}));
+}
+
+fn args_of(calls: &Rc<RefCell<Vec<(String, Value)>>>) -> Vec<Vec<String>> {
+    calls.borrow().iter().filter(|(method, _)| method == "exec").map(|(_, params)| params["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_owned()).collect()).collect()
+}
+
+#[test]
+fn a_script_is_a_one_line_command_that_is_not_an_option() {
+    assert!(valid("make check"));
+    assert!(!valid("") && !valid("-rf /") && !valid("a\nb") && !valid(&"x".repeat(COMMAND_MAX + 1)));
+}
+
+/// The header's one button opens the card in two groups: the folder, the editor and the scripts, then the branch, its pull
+/// request with Merge and the changes. It is lit while open.
+#[test]
+fn the_header_button_opens_a_card_with_the_folder_group_and_the_branch_group() {
+    world();
+    ready("feature/pay");
+    found_pull();
+    let button = wings_plugin::ui::tree_json(header_button()).to_string();
+    assert!(button.contains("Where this chat works") && button.contains("\"variant\":\"ghost\""), "{button}");
+    assert!(chat::with(|c| crate::branch::panel(c)).is_none());
+    toggle();
+    task::block_on(async {});
+    assert!(wings_plugin::ui::tree_json(header_button()).to_string().contains("\"variant\":\"secondary\""), "lit while open");
+    let card = card_json();
+    assert!(card.contains("\"variant\":\"rows\""), "two groups split by a hairline: {card}");
+    let (folder, branch) = card.split_once("\"text\":\"feature/pay\"").expect("the branch group comes second");
+    for said in ["shop", "Show the folder in the file manager", "Open in VS Code", "Open in another editor", "Add project script"] {
+        assert!(folder.contains(said), "{said}: {folder}");
+    }
+    for said in ["Round the discount in cents", "#412", "Merge", "Changes vs release", "+12", "−3"] {
+        assert!(branch.contains(said), "{said}: {branch}");
+    }
+    assert!(!branch.contains("Create PR"), "{branch}");
+    // Zed is the other editor, under the chevron; the chosen one is the row.
+    assert!(folder.contains("Open in Zed") && folder.matches("Open in VS Code").count() == 1, "{folder}");
+    toggle();
+    assert!(chat::with(|c| crate::branch::panel(c)).is_none());
+    done();
+}
+
+#[test]
+fn without_a_pull_request_the_card_offers_create_pr_and_the_branch_row_opens_the_list() {
+    world();
+    ready("feature/pay");
+    toggle();
+    let card = card_json();
+    assert!(card.contains("Create PR") && !card.contains("Merge"), "{card}");
+    click("Switch branch");
+    assert!(chat::with(|c| wings_plugin::ui::tree_json(crate::branch::panel(c).unwrap()).to_string()).contains("Find a branch"));
+    // The branch row is off while Claude works, as before.
+    crate::branch::close();
+    chat::with(|c| c.session.working = true);
+    toggle();
+    let working = chat::with(|c| wings_plugin::ui::tree_json(crate::branch::panel(c).unwrap()));
+    let row = titled(&working, "Claude is working on a turn: switch branch when it is done").expect("the branch row");
+    assert_eq!(row["props"]["disabled"], true, "{working}");
+    done();
+}
+
+/// "Changes vs <target>": the working tree against the merge base with the pull request's target branch, else the remote's
+/// default, with the counts; a click opens that in the diff viewer under that title.
+#[test]
+fn changes_vs_the_target_read_the_merge_base_and_open_in_the_viewer() {
+    let calls = world();
+    ready("feature/pay");
+    toggle();
+    task::block_on(async {});
+    let card = card_json();
+    assert!(card.contains("Changes vs main") && card.contains("+12") && card.contains("−3"), "{card}");
+    let git = args_of(&calls);
+    assert!(git.iter().any(|args| args == &["merge-base", "HEAD", "origin/main"]), "{git:?}");
+    assert!(git.iter().any(|args| args[0] == "diff" && args.contains(&"c0ffee1".to_owned()) && args.contains(&"--numstat".to_owned())), "read against the merge base: {git:?}");
+    click("1 file changed against main, in the diff viewer");
+    let opened: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "openDiff").map(|(_, params)| params.clone()).collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!((opened[0]["title"].as_str(), opened[0]["cwd"].as_str(), opened[0]["allowNewComments"].as_bool()), (Some("Changes vs main"), Some("/work/shop"), Some(true)));
+    let shown: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "updateDiff").map(|(_, params)| params.clone()).collect();
+    assert!(shown[0]["patch"].as_str().is_some_and(|patch| patch.contains("src/cart.ts")), "{shown:?}");
+    // With an open pull request on GitHub the target is the pull request's own.
+    found_pull();
+    toggle();
+    toggle();
+    task::block_on(async {});
+    assert!(card_json().contains("Changes vs release"));
+    assert!(args_of(&calls).iter().any(|args| args == &["merge-base", "HEAD", "origin/release"]));
+    done();
+}
+
+/// On the target branch itself nothing is compared: the uncommitted changes show, as the card did before.
+#[test]
+fn on_the_target_branch_the_row_is_the_uncommitted_changes() {
+    world();
+    ready("main");
+    let result = json!({ "filePath": "/work/shop/src/cart.ts", "oldString": "a", "newString": "b\nc", "originalFile": "a\n",
+        "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 2, "lines": ["-a", "+b", "+c"] }], "userModified": false, "replaceAll": false });
+    let edit = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "e1", "content": "updated" }] }, "tool_use_result": result });
+    chat::with(|c| c.session.edits.heard(&edit, 1));
+    toggle();
+    task::block_on(async {});
+    let card = card_json();
+    assert!(!card.contains("Changes vs") && card.contains("1 changed file"), "{card}");
+    done();
+}
+
+/// A saved script shows as a row, and a click runs it in a terminal beside the chat, in the folder, through `sh -c` so the
+/// pane's shell stays open afterwards. Adding keeps one for this folder only, and its x removes it.
+#[test]
+fn a_saved_project_script_shows_and_a_click_opens_a_terminal_that_runs_it() {
+    let calls = world();
+    ready("feature/pay");
+    let mut all = prefs::ProjectScripts::new();
+    all.insert("/work/shop".into(), vec![Script { name: "Test".into(), command: "make check".into() }]);
+    all.insert("/work/other".into(), vec![Script { name: "Elsewhere".into(), command: "make".into() }]);
+    toggle();
+    with(|s| s.scripts = Some(all));
+    let card = card_json();
+    assert!(card.contains("\"text\":\"Test\"") && !card.contains("Elsewhere"), "only this folder's scripts: {card}");
+    click("Run `make check` in a terminal beside the chat");
+    let opened: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "openPane").map(|(_, params)| params.clone()).collect();
+    assert_eq!(opened.len(), 1, "{:?}", calls.borrow());
+    let run = (opened[0]["command"].as_str(), opened[0]["args"].clone(), opened[0]["cwd"].as_str(), opened[0]["placement"].as_str());
+    assert_eq!(run, (Some("sh -c"), json!(["make check"]), Some("/work/shop"), Some("beside")));
+    // The x takes it away from this folder and leaves the other's.
+    press(&|node| node["props"]["label"] == "Remove the script", "onClick", json!({}));
+    let kept = with(|s| s.scripts.clone()).unwrap();
+    assert_eq!((kept.get("/work/shop"), kept.get("/work/other").map(Vec::len)), (None, Some(1)));
+    done();
+}
+
+#[test]
+fn the_add_form_keeps_a_named_script_for_this_folder_and_needs_a_command() {
+    world();
+    ready("feature/pay");
+    toggle();
+    press(&|node| node["props"]["title"] == "Save a command for this folder, to run in a terminal beside the chat", "onClick", json!({}));
+    let form = card_json();
+    assert!(form.contains("\"label\":\"Name\"") && form.contains("\"label\":\"Command\""), "{form}");
+    let save = |tree: &Value| find(tree, &|node| node["type"] == "Button" && node["children"][0]["text"] == "Save").map(|node| node["props"]["disabled"] == true);
+    assert_eq!(save(&serde_json::from_str(&form).unwrap()), Some(true), "no command yet");
+    press(&|node| node["props"]["label"] == "Name", "onChange", json!({ "value": "Check" }));
+    press(&|node| node["props"]["label"] == "Command", "onChange", json!({ "value": "make check" }));
+    press(&|node| node["type"] == "Button" && node["children"][0]["text"] == "Save", "onClick", json!({}));
+    assert_eq!(with(|s| s.scripts.clone()).unwrap().get("/work/shop"), Some(&vec![Script { name: "Check".into(), command: "make check".into() }]));
+    let card = card_json();
+    assert!(card.contains("\"Check\"") && !card.contains("\"label\":\"Command\""), "{card}");
+    done();
+}
