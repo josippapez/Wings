@@ -56,6 +56,15 @@ pub fn user_config(name: Option<&str>) -> PathBuf {
     }
 }
 
+/// The `.claude.json` of the account whose folder is `folder`: `user_config(None)` for the default one, else in the folder.
+fn config_of(folder: &Path) -> PathBuf {
+    if folder == claude_dir() {
+        user_config(None)
+    } else {
+        folder.join(".claude.json")
+    }
+}
+
 /// Makes the folder of a named account unless it is there.
 pub fn create_dir(name: &str) -> std::io::Result<PathBuf> {
     let dir = dir(Some(name));
@@ -289,6 +298,11 @@ const SETTINGS: &str = "settings.json";
 /// Left in an account's folder while its `settings.json` is a copy Wings made, which tells it from settings of the
 /// account's own.
 const SYNCED_SETTINGS: &str = ".wings-synced-settings";
+/// The names of the MCP servers in an account's `.claude.json` that are Wings' copies of the default account's, as a JSON
+/// list. See `sync_mcp_servers`. Names only: the servers, tokens and all, stay in `.claude.json`.
+const SYNCED_MCP: &str = ".wings-synced-mcp";
+/// What an account had under the names of the default account's MCP servers before they replaced it, kept in `BACKUPS`.
+const MCP_BACKUP: &str = "mcpServers.json";
 /// Folders of the default account an account links to: your rules, skills, agents, commands, hooks, output styles and plugins.
 const SHARED_DIRS: [&str; 7] = ["rules", "skills", "agents", "commands", "hooks", "output-styles", "plugins"];
 
@@ -343,14 +357,19 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
 /// Moves `account/name` into the account's backup folder (`BACKUPS`), under a numbered name when that one is taken, and
 /// returns where it went: nothing is ever deleted.
 fn set_aside(account: &Path, name: &str) -> std::io::Result<PathBuf> {
-    let backups = account.join(BACKUPS);
-    make_private(&backups)?;
-    let kept = std::iter::once(backups.join(name))
-        .chain((2..).map(|n| backups.join(format!("{name}.{n}"))))
-        .find(|path| !taken(path))
-        .expect("an unbounded range always finds a free name");
+    let kept = backup_place(account, name)?;
     std::fs::rename(account.join(name), &kept)?;
     Ok(kept)
+}
+
+/// A free place for a backup of `name` in the account's backup folder (`BACKUPS`), numbered when `name` is taken.
+fn backup_place(account: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let backups = account.join(BACKUPS);
+    make_private(&backups)?;
+    Ok(std::iter::once(backups.join(name))
+        .chain((2..).map(|n| backups.join(format!("{name}.{n}"))))
+        .find(|path| !taken(path))
+        .expect("an unbounded range always finds a free name"))
 }
 
 /// Makes `account/name` a link to `default_dir/name`. What is there already moves into the account's backup folder first
@@ -465,35 +484,77 @@ fn write_whole(path: &Path, bytes: &[u8], like: &Path) -> std::io::Result<()> {
     written
 }
 
-/// Copies each user-scope MCP server in the default account's config the account doesn't have yet into the account's, and
-/// keeps every other key of it. `wings` stays out, which Wings registers itself. Those in `.claude.json` can't be linked,
-/// since that file also holds the signed-in account. A server that is in both is the account's own, and stays as it is.
-fn copy_mcp_servers(default_config: &Path, account_config: &Path) -> Result<(), String> {
-    let read = |path: &Path| -> Result<Option<Value>, String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| format!("{} isn't valid JSON, so Wings left it alone", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
+fn read_config(path: &Path) -> Result<Option<Value>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| format!("{} isn't valid JSON, so Wings left it alone", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// The user-scope MCP servers in the default account's config, `None` when it has none or can't be read.
+fn default_mcp_servers(default_config: &Path) -> Option<Map<String, Value>> {
+    match read_config(default_config).ok().flatten()?.get_mut("mcpServers")?.take() {
+        Value::Object(servers) => Some(servers),
+        _ => None,
+    }
+}
+
+/// Brings the user-scope MCP servers in the account's `.claude.json` in step with the default account's `servers`: one the
+/// account lacks is copied in, and one Wings copied before (named in `SYNCED_MCP`) is replaced when the default's has changed,
+/// like a token that was renewed. A server the account has of its own under the same name stays as it is. `wings` stays
+/// out, which Wings registers itself. Every other key of the file is kept: it can't be linked, since it also holds the
+/// signed-in account. Nothing is written when the account is in step.
+///
+/// Wings kept no list before, and until then copied every server the account lacked, so an account without one takes the
+/// servers it has under the default's names for Wings' copies. One of those that differs is kept in `BACKUPS` first.
+fn sync_mcp_servers(servers: &Map<String, Value>, account: &Path) -> Result<(), String> {
+    let (config_path, list_path) = (account.join(".claude.json"), account.join(SYNCED_MCP));
+    let synced: Option<BTreeSet<String>> = match std::fs::read_to_string(&list_path) {
+        Ok(text) => Some(serde_json::from_str(&text).unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", list_path.display())),
     };
-    let Some(default) = read(default_config).ok().flatten() else { return Ok(()) };
-    let Some(servers) = default.get("mcpServers").and_then(Value::as_object) else { return Ok(()) };
-    let mut account = read(account_config)?.unwrap_or_else(|| Value::Object(Default::default()));
-    let Some(config) = account.as_object_mut() else { return Err(format!("{} isn't a JSON object, so Wings left it alone", account_config.display())) };
-    let have = config.get("mcpServers").and_then(Value::as_object);
-    let missing: Vec<(&String, &Value)> = servers.iter().filter(|(name, _)| *name != "wings" && !have.is_some_and(|have| have.contains_key(*name))).collect();
-    if missing.is_empty() {
-        return Ok(());
+    let mut config = read_config(&config_path)?.unwrap_or_else(|| Value::Object(Default::default()));
+    let Some(object) = config.as_object_mut() else { return Err(format!("{} isn't a JSON object, so Wings left it alone", config_path.display())) };
+    let have = object.get("mcpServers").and_then(Value::as_object);
+    let mut next = synced.clone().unwrap_or_default();
+    let (mut writes, mut replaced) = (Vec::new(), Map::new());
+    for (name, server) in servers.iter().filter(|(name, _)| *name != "wings") {
+        match have.and_then(|have| have.get(name)) {
+            None => writes.push((name, server)),
+            Some(_) if synced.as_ref().is_some_and(|synced| !synced.contains(name)) => continue,
+            Some(own) if own != server => {
+                if synced.is_none() {
+                    replaced.insert(name.clone(), own.clone());
+                }
+                writes.push((name, server));
+            }
+            Some(_) => {}
+        }
+        next.insert(name.clone());
     }
-    let list = config.entry("mcpServers").or_insert_with(|| Value::Object(Default::default()));
-    if list.is_null() {
-        *list = Value::Object(Default::default());
+    if !replaced.is_empty() {
+        let kept = backup_place(account, MCP_BACKUP).map_err(|e| e.to_string())?;
+        write_config(&kept, &Value::Object(replaced)).map_err(|e| format!("{}: {e}", kept.display()))?;
     }
-    let Some(list) = list.as_object_mut() else { return Err(format!("mcpServers in {} isn't an object, so Wings left it alone", account_config.display())) };
-    for (name, server) in missing {
-        list.insert(name.clone(), server.clone());
+    if !writes.is_empty() {
+        let list = object.entry("mcpServers").or_insert_with(|| Value::Object(Default::default()));
+        if list.is_null() {
+            *list = Value::Object(Default::default());
+        }
+        let Some(list) = list.as_object_mut() else { return Err(format!("mcpServers in {} isn't an object, so Wings left it alone", config_path.display())) };
+        for (name, server) in writes {
+            list.insert(name.clone(), server.clone());
+        }
+        write_config(&config_path, &config).map_err(|e| format!("{}: {e}", config_path.display()))?;
     }
-    write_config(account_config, &account).map_err(|e| format!("{}: {e}", account_config.display()))
+    // An empty list would keep an account Wings shared with before from taking the default's servers once it has some.
+    if !next.is_empty() && synced.as_ref() != Some(&next) {
+        let text = serde_json::to_string(&next).map_err(|e| e.to_string())?;
+        std::fs::write(&list_path, text).map_err(|e| format!("{}: {e}", list_path.display()))?;
+    }
+    Ok(())
 }
 
 /// A settings file as an object: `None` when it isn't there, an error when it isn't JSON or isn't an object, which Wings
@@ -631,8 +692,10 @@ fn share_into(default_dir: &Path, default_config: &Path, account: &Path) -> Resu
     if let Err(e) = sync_settings(default_dir, account) {
         errors.push(e);
     }
-    if let Err(e) = copy_mcp_servers(default_config, &account.join(".claude.json")) {
-        errors.push(e);
+    if let Some(servers) = default_mcp_servers(default_config) {
+        if let Err(e) = sync_mcp_servers(&servers, account) {
+            errors.push(e);
+        }
     }
     if errors.is_empty() {
         Ok(())
@@ -668,7 +731,7 @@ fn named(name: &str) -> Result<&str, String> {
 ///
 /// On: every shared item the default folder has (`shared_name`) becomes a link to it in the account's folder, except
 /// `settings.json`, which is a copy with the account's own `model` (`sync_settings`), and the default account's MCP servers
-/// the account lacks are copied into its `.claude.json`. What the account had at a name moves to `.before-shared-setup/`
+/// are copied into its `.claude.json` (`sync_mcp_servers`). What the account had at a name moves to `.before-shared-setup/`
 /// first, and nothing is deleted. Off: the links and the settings copy go and the backups move back. The MCP servers stay
 /// where they were copied: they sit in a file with the account's sign-in, and may be ones you added there yourself since.
 pub fn set_shared_setup(name: &str, on: bool) -> Result<(), String> {
@@ -684,7 +747,7 @@ fn sync_in(default_dir: &Path, default_config: &Path, account: &Path) -> Result<
 
 /// Applies the sharing of a named account that has it on, and does nothing for one you turned it off for or whose folder
 /// isn't there. Safe to repeat: it links what is new in the default folder, brings the settings copy up to date, and copies
-/// the servers added since.
+/// the servers added or changed since.
 pub fn sync_shared_setup(name: &str) -> Result<(), String> {
     sync_in(&dir(None), &user_config(None), &dir(Some(named(name)?)))
 }
@@ -1234,42 +1297,74 @@ mod tests {
             assert!(!f.account.join("rules/own.md").exists());
         }
 
+        /// What `share_into` does for MCP servers.
+        fn sync_mcp(default_config: &Path, account: &Path) -> Result<(), String> {
+            default_mcp_servers(default_config).map_or(Ok(()), |servers| sync_mcp_servers(&servers, account))
+        }
+
         #[test]
         fn mcp_servers_are_copied_into_the_account_and_everything_else_in_its_config_is_kept() {
             let f = folders("mcp");
-            put(
-                &f.config,
-                r#"{"numStartups":3,"oauthAccount":{"emailAddress":"me@example.com"},"mcpServers":{"a":{"command":"a"},"shared":{"command":"default"},"wings":{"command":"w"}}}"#,
-            );
+            put(&f.config, r#"{"numStartups":3,"oauthAccount":{"emailAddress":"me@example.com"},"mcpServers":{"a":{"command":"a"},"wings":{"command":"w"}}}"#);
             let config = f.account.join(".claude.json");
             put(
                 &config,
-                r#"{"oauthAccount":{"emailAddress":"work@example.com"},"projects":{"/p":{"allowedTools":[]}},"mcpServers":{"shared":{"command":"mine"}}}"#,
+                r#"{"oauthAccount":{"emailAddress":"work@example.com"},"projects":{"/p":{"allowedTools":[]}},"mcpServers":{"mine":{"command":"mine"}}}"#,
             );
-            copy_mcp_servers(&f.config, &config).unwrap();
-            let after: Value = serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+            sync_mcp(&f.config, &f.account).unwrap();
+            let after = json(&config);
             assert_eq!(after["oauthAccount"]["emailAddress"], "work@example.com");
             assert_eq!(after["projects"]["/p"]["allowedTools"], serde_json::json!([]));
-            assert_eq!(after["mcpServers"]["a"]["command"], "a");
-            assert_eq!(after["mcpServers"]["shared"]["command"], "mine", "the account's own entry wins");
-            assert!(after["mcpServers"].get("wings").is_none(), "Wings registers itself");
-            assert!(after.get("numStartups").is_none());
+            assert_eq!(after["mcpServers"], serde_json::json!({ "mine": { "command": "mine" }, "a": { "command": "a" } }), "Wings registers itself");
             assert_eq!(after.as_object().unwrap().keys().collect::<Vec<_>>(), ["oauthAccount", "projects", "mcpServers"], "keys keep their order");
             // Nothing new: the file is not rewritten.
             let text = fs::read_to_string(&config).unwrap();
-            copy_mcp_servers(&f.config, &config).unwrap();
+            sync_mcp(&f.config, &f.account).unwrap();
             assert_eq!(fs::read_to_string(&config).unwrap(), text);
+        }
+
+        #[test]
+        fn a_server_wings_copied_follows_the_default_and_one_of_the_accounts_own_stays() {
+            let f = folders("mcp-renewed");
+            let config = f.account.join(".claude.json");
+            put(&f.config, r#"{"mcpServers":{"teams":{"headers":{"Authorization":"Bearer old"}}}}"#);
+            sync_mcp(&f.config, &f.account).unwrap();
+            // You add a server to the account, then the default's token is renewed and it gains a server of that name.
+            let mut account = json(&config);
+            account["mcpServers"]["db"] = serde_json::json!({ "command": "mine" });
+            put(&config, &account.to_string());
+            put(&f.config, r#"{"mcpServers":{"teams":{"headers":{"Authorization":"Bearer new"}},"db":{"command":"default"}}}"#);
+            sync_mcp(&f.config, &f.account).unwrap();
+            assert_eq!(
+                json(&config)["mcpServers"],
+                serde_json::json!({ "teams": { "headers": { "Authorization": "Bearer new" } }, "db": { "command": "mine" } })
+            );
+            assert!(!f.account.join(BACKUPS).join(MCP_BACKUP).exists(), "Wings' own copy needs no backup");
+        }
+
+        #[test]
+        fn an_account_shared_with_before_wings_kept_a_list_takes_the_defaults_servers_and_keeps_what_it_had() {
+            let f = folders("mcp-before");
+            put(&f.config, r#"{"mcpServers":{"teams":{"token":"new"},"a":{"command":"a"}}}"#);
+            let config = f.account.join(".claude.json");
+            put(&config, r#"{"mcpServers":{"teams":{"token":"old"},"a":{"command":"a"}}}"#);
+            sync_mcp(&f.config, &f.account).unwrap();
+            assert_eq!(json(&config)["mcpServers"], serde_json::json!({ "teams": { "token": "new" }, "a": { "command": "a" } }));
+            let kept = f.account.join(BACKUPS).join(MCP_BACKUP);
+            assert_eq!(json(&kept), serde_json::json!({ "teams": { "token": "old" } }));
+            let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&kept).unwrap().permissions()) & 0o777;
+            assert_eq!(mode, 0o600, "it holds a token");
         }
 
         #[test]
         fn a_missing_account_config_is_made_and_one_that_is_not_json_is_left_alone() {
             let f = folders("mcp-files");
             put(&f.config, r#"{"mcpServers":{"a":{"command":"a"},"wings":{"command":"w"}}}"#);
-            let config = f.root.join("new").join(".claude.json");
-            fs::create_dir_all(config.parent().unwrap()).unwrap();
-            copy_mcp_servers(&f.config, &config).unwrap();
-            let made: Value = serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-            assert_eq!(made, serde_json::json!({ "mcpServers": { "a": { "command": "a" } } }));
+            let new = f.root.join("new");
+            fs::create_dir_all(&new).unwrap();
+            let config = new.join(".claude.json");
+            sync_mcp(&f.config, &new).unwrap();
+            assert_eq!(json(&config), serde_json::json!({ "mcpServers": { "a": { "command": "a" } } }));
             let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&config).unwrap().permissions()) & 0o777;
             assert_eq!(mode, 0o600, "it holds a sign-in");
             assert!(!config.with_file_name(".claude.json.wings-tmp").exists());
@@ -1277,15 +1372,17 @@ mod tests {
             for text in ["not json", "[1]"] {
                 let broken = f.account.join(".claude.json");
                 put(&broken, text);
-                assert!(copy_mcp_servers(&f.config, &broken).is_err(), "{text}");
+                assert!(sync_mcp(&f.config, &f.account).is_err(), "{text}");
                 assert_eq!(fs::read_to_string(&broken).unwrap(), text);
             }
             // No default config, or none that names servers: nothing to copy, and no file made.
-            let none = f.root.join("none").join(".claude.json");
-            copy_mcp_servers(&f.root.join("missing.json"), &none).unwrap();
+            let none = f.root.join("none");
+            fs::create_dir_all(&none).unwrap();
+            sync_mcp(&f.root.join("missing.json"), &none).unwrap();
             put(&f.config, r#"{"mcpServers":{"wings":{}}}"#);
-            copy_mcp_servers(&f.config, &none).unwrap();
-            assert!(!none.exists());
+            sync_mcp(&f.config, &none).unwrap();
+            assert!(!none.join(".claude.json").exists());
+            assert!(!none.join(SYNCED_MCP).exists(), "an empty list would take the account's servers for its own");
         }
 
         #[test]

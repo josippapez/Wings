@@ -6,8 +6,12 @@
 //! file is copied, so the others' other changes are replaced). A file that is in step, like the echo of one of Wings' own
 //! writes, is no change: both directions write only when the content differs.
 //!
+//! It also follows the default account's `.claude.json` and brings the sharing accounts' MCP servers in step when it changes
+//! (`sync_mcp_servers`), so a server whose token was renewed there works in the other accounts too.
+//!
 //! Claude Code writes `settings.json` by rename, so the folders are watched, not the file; the events are filtered to the
-//! name. Bursts settle for `SETTLE` before anything is read, and the work runs on the watcher's own thread.
+//! name. The default's `.claude.json` sits in the home folder, which is too busy to watch, so that file is watched itself.
+//! Bursts settle for `SETTLE` before anything is read, and the work runs on the watcher's own thread.
 
 use std::{
     collections::HashSet,
@@ -22,7 +26,7 @@ use std::{
 
 use notify::{EventKind, RecursiveMode, Watcher as _};
 
-use super::{back_change, dir, existing_names, same_folder, share_back, shares, sync_settings_in, SETTINGS};
+use super::{back_change, config_of, default_mcp_servers, dir, existing_names, same_folder, share_back, shares, sync_mcp_servers, sync_settings_in, SETTINGS};
 
 /// Quiet time after the last write before syncing: Claude Code and Wings write a file and rename it within milliseconds, and
 /// a burst should be read once it is finished.
@@ -31,7 +35,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 const MAX_WAIT: Duration = Duration::from_secs(2);
 
 enum Msg {
-    /// A `settings.json` somewhere was written: its path.
+    /// A `settings.json` somewhere, or the default's `.claude.json`, was written: its path.
     Changed(PathBuf),
     /// The list of accounts changed.
     Resync,
@@ -42,7 +46,8 @@ enum Msg {
 static RUNNING: Mutex<Vec<Sender<Msg>>> = Mutex::new(Vec::new());
 
 /// A thread that follows the default account's folder and those of the accounts that share its setup and syncs their
-/// `settings.json` both ways when one changes. Dropping it stops the thread.
+/// `settings.json` both ways when one changes, and copies the default's MCP servers to them when its `.claude.json`
+/// changes. Dropping it stops the thread.
 pub struct SettingsWatcher {
     tx: Sender<Msg>,
 }
@@ -52,17 +57,19 @@ impl SettingsWatcher {
     /// with what went wrong, one text each.
     pub fn start(default_dir: PathBuf, report: impl Fn(String) + Send + 'static) -> SettingsWatcher {
         let list = default_dir.clone();
-        SettingsWatcher::start_with(default_dir, move || sharing_accounts(&list), report)
+        let config = config_of(&default_dir);
+        SettingsWatcher::start_with(default_dir, config, move || sharing_accounts(&list), report)
     }
 
     fn start_with(
         default_dir: PathBuf,
+        default_config: PathBuf,
         accounts: impl Fn() -> Vec<PathBuf> + Send + 'static,
         report: impl Fn(String) + Send + 'static,
     ) -> SettingsWatcher {
         let (tx, rx) = mpsc::channel();
         let own = tx.clone();
-        thread::spawn(move || run(own, rx, default_dir, accounts, report));
+        thread::spawn(move || run(own, rx, default_dir, default_config, accounts, report));
         let mut running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         running.push(tx.clone());
         SettingsWatcher { tx }
@@ -129,12 +136,24 @@ fn settle(default_dir: &Path, accounts: &[PathBuf], changed: &[PathBuf]) -> Vec<
     errors
 }
 
-fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, accounts: impl Fn() -> Vec<PathBuf>, report: impl Fn(String)) {
+/// Copies the default account's MCP servers, from its config `default_config`, to each of `accounts`. Returns what failed.
+fn sync_mcp(default_config: &Path, accounts: &[PathBuf]) -> Vec<String> {
+    let Some(servers) = default_mcp_servers(default_config) else { return Vec::new() };
+    accounts
+        .iter()
+        .filter_map(|account| sync_mcp_servers(&servers, account).err().map(|e| format!("Couldn't copy the default account's MCP servers to {}: {e}", account.display())))
+        .collect()
+}
+
+fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, default_config: PathBuf, accounts: impl Fn() -> Vec<PathBuf>, report: impl Fn(String)) {
+    // Events name the file as the file system has it (`/private/var` for `/var`).
+    let config = default_config.canonicalize().unwrap_or(default_config);
+    let theirs = config.clone();
     let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res {
             // Reading a file is not changing it.
             if !matches!(event.kind, EventKind::Access(_)) {
-                for path in event.paths.into_iter().filter(|path| path.file_name().is_some_and(|name| name == SETTINGS)) {
+                for path in event.paths.into_iter().filter(|path| *path == theirs || path.file_name().is_some_and(|name| name == SETTINGS)) {
                     let _ = tx.send(Msg::Changed(path));
                 }
             }
@@ -149,6 +168,7 @@ fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, accounts: impl 
     let mut first = Instant::now();
     let mut last = first;
     let mut resync = true;
+    let mut config_watched = false;
     loop {
         if resync {
             resync = false;
@@ -163,9 +183,17 @@ fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, accounts: impl 
                 }
             }
             watched = wanted;
+            // Missing until Claude Code first runs, and then nothing to copy.
+            if !config_watched && config.exists() {
+                match watcher.watch(&config, RecursiveMode::NonRecursive) {
+                    Ok(()) => config_watched = true,
+                    Err(e) => report(format!("Couldn't follow the MCP servers in {}: {e}", config.display())),
+                }
+            }
             // An account that came in or turned sharing on is brought in step now, not at the next change: whichever
             // file is out of step and newest is the source.
             pending.extend(folders.iter().cloned());
+            pending.insert(config.clone());
             first = Instant::now();
             last = first;
         }
@@ -185,6 +213,13 @@ fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, accounts: impl 
         match msg {
             Some(Msg::Resync) => resync = true,
             Some(Msg::Stop) => return,
+            Some(Msg::Changed(path)) if path == config => {
+                if pending.is_empty() {
+                    first = Instant::now();
+                }
+                last = Instant::now();
+                pending.insert(path);
+            }
             Some(Msg::Changed(path)) => {
                 // The folder as the list has it (events may spell it another way, like `/private/var` for `/var`).
                 let canonical = path.parent().and_then(|parent| parent.canonicalize().ok());
@@ -200,9 +235,16 @@ fn run(tx: Sender<Msg>, rx: Receiver<Msg>, default_dir: PathBuf, accounts: impl 
                 }
             }
             None => {
+                let mcp = pending.remove(&config);
                 let changed: Vec<PathBuf> = pending.drain().collect();
-                for error in settle(&default_dir, &accounts(), &changed) {
+                let accounts = accounts();
+                for error in settle(&default_dir, &accounts, &changed) {
                     report(error);
+                }
+                if mcp {
+                    for error in sync_mcp(&config, &accounts) {
+                        report(error);
+                    }
                 }
             }
         }
@@ -391,7 +433,7 @@ mod tests {
         let errors = Arc::new(Mutex::new(Vec::new()));
         let seen = errors.clone();
         let list = accounts.clone();
-        let _watcher = SettingsWatcher::start_with(s.default.clone(), move || list.clone(), move |e| seen.lock().unwrap().push(e));
+        let _watcher = SettingsWatcher::start_with(s.default.clone(), s.config.clone(), move || list.clone(), move |e| seen.lock().unwrap().push(e));
         let within = Duration::from_secs(10);
         // The default changes: both accounts follow.
         write_by_rename(&s.default, &json!({"theme": "light", "model": "opus"}));
@@ -416,7 +458,7 @@ mod tests {
         let (s, accounts) = setup("resync", &["a"]);
         let list = Arc::new(Mutex::new(accounts.clone()));
         let own = list.clone();
-        let _watcher = SettingsWatcher::start_with(s.default.clone(), move || own.lock().unwrap().clone(), |_| {});
+        let _watcher = SettingsWatcher::start_with(s.default.clone(), s.config.clone(), move || own.lock().unwrap().clone(), |_| {});
         let late = s.root.join(".claude-late");
         fs::create_dir_all(&late).unwrap();
         put(&late, &json!({"model": "late-model"}));
@@ -432,6 +474,31 @@ mod tests {
     }
 
     #[test]
+    fn a_renewed_token_in_the_defaults_config_reaches_every_account_while_wings_runs() {
+        let (s, accounts) = setup("mcp", &["a", "b"]);
+        let server = |token: &str| json!({"mcpServers": {"teams": {"type": "http", "headers": {"Authorization": format!("Bearer {token}")}}}});
+        fs::write(&s.config, server("old").to_string()).unwrap();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let seen = errors.clone();
+        let list = accounts.clone();
+        let _watcher = SettingsWatcher::start_with(s.default.clone(), s.config.clone(), move || list.clone(), move |e| seen.lock().unwrap().push(e));
+        let has = |token: &str| {
+            let want = server(token)["mcpServers"]["teams"].clone();
+            move |account: &PathBuf| {
+                fs::read_to_string(account.join(".claude.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).is_some_and(|config| config["mcpServers"]["teams"] == want)
+            }
+        };
+        let within = Duration::from_secs(10);
+        assert!(wait_for(within, || accounts.iter().all(has("old"))), "the accounts got the server when the watcher started");
+        // Claude Code, or an app that installs a server, writes the config by rename.
+        let tmp = s.root.join("default.claude.json.tmp");
+        fs::write(&tmp, server("new").to_string()).unwrap();
+        fs::rename(&tmp, &s.config).unwrap();
+        assert!(wait_for(within, || accounts.iter().all(has("new"))), "the renewed token reached the accounts");
+        assert!(errors.lock().unwrap().is_empty(), "{:?}", errors.lock().unwrap());
+    }
+
+    #[test]
     fn dropping_the_watcher_ends_its_thread() {
         struct End(Sender<()>);
         impl Drop for End {
@@ -444,6 +511,7 @@ mod tests {
         let (s, _) = setup("drop", &[]);
         let watcher = SettingsWatcher::start_with(
             s.default.clone(),
+            s.config.clone(),
             move || {
                 let _keep = &end;
                 Vec::new()

@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.225 · 2026-12-16
+
+- **A renewed MCP token reaches your other Claude accounts**: an account that uses your default setup got the default's MCP servers once, and kept the first copy after that. A server whose token changed in the default (an app reinstalling its server, say) kept failing with 401 in the other accounts. Wings now follows the default's `.claude.json` while it runs and updates the servers it copied, and keeps a server the account has of its own.
+- **Plugins since 0.2.224**: Chat 0.109.2 moves the model menu along when a refusal fallback moves the session to another model. Chat 0.109.1 keeps the card of where the chat works open on a click outside it. Schedules 0.11.11 takes a one-off schedule off the list once it has started.
+
 ## 0.2.224 · 2026-12-16
 
 - **A click outside a chat's card closes it**: the card under a chat's header, and the usage card, closed on a click in the conversation only. A click on the header, the sidebar or another pane now closes them too. A click on a button still does what the button does, so the card's own button still opens and closes it.
