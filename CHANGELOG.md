@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.224 · 2026-12-16
+
+- **A click outside a chat's card closes it**: the card under a chat's header, and the usage card, closed on a click in the conversation only. A click on the header, the sidebar or another pane now closes them too. A click on a button still does what the button does, so the card's own button still opens and closes it.
+
 ## 0.2.223 · 2026-12-16
 
 - **A Sessions view in the sidebar**: the sidebar's header switches between Repos and Sessions. Sessions shows a card under "Live" for each agent that needs you, is working or has a new reply, and folds the rest under "Settled" at the foot. Clicking one opens it.

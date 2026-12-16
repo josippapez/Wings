@@ -270,6 +270,8 @@ pub struct PageView {
     /// A press on that select's trigger found its menu open, so the click that follows closes it. The menu closes
     /// itself on any press outside it, the trigger's too, which would otherwise have the click open it again.
     pressed_open: bool,
+    /// The press going on is on one of the page's buttons, which does what it does instead of closing a floating pane.
+    pressed_button: Cell<bool>,
     /// An open `Menu`'s box takes the keyboard, so Escape closes it: a click leaves the button that opened it without.
     menu_focus: gpui::FocusHandle,
     /// What had the keyboard before the open `Menu` took it, its button, which gets it back as the menu closes.

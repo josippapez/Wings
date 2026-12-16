@@ -3580,6 +3580,62 @@ fn escape_in_a_floating_pane_sends_its_on_close() {
     settle(&app, &mut window, shows("closed 1."));
 }
 
+/// A header with a button that opens and closes a floating pane, over a split whose pane shows while it is open, with how
+/// often the pane heard `onClose` and the button a click.
+fn float_under_header() -> String {
+    let (mut open, mut closed, mut toggled) = (true, 0, 0);
+    fake::page("page", move |event| {
+        match event {
+            Some(("3:onClick", _)) => (open, toggled) = (!open, toggled + 1),
+            Some(("5:close", _)) => (open, closed) = (false, closed + 1),
+            _ => {}
+        }
+        let mut props = json!({ "defaultSize": 200, "side": "end", "float": true });
+        if open {
+            props["onClose"] = json!("5:close");
+        }
+        let side: Vec<Value> = open.then(|| text(7, 8, "Side".into())).into_iter().collect();
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Stack", "props": { "fill": true }, "children": [
+            { "id": 9, "type": "Row", "children": [
+                { "id": 3, "type": "Button", "props": { "onClick": "3:onClick" }, "children": [text_node(4, "Toggle")] },
+                text(10, 11, "Header words".into())] },
+            { "id": 5, "type": "Split", "props": props, "children": [
+                { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(12, 13, format!("Main, closed {closed}, toggled {toggled}."))] },
+                { "id": 6, "type": "Slot", "props": { "name": "end" }, "children": side }] }] }] })
+    })
+}
+
+/// A press at the header's words, or `before` points left of where they start.
+fn press_header(app: &TestApp, window: &mut View, before: f32) {
+    let line = window.read(|view, _| view.line_bounds("Header words")).expect("the header is drawn");
+    let x = if before > 0.0 { f32::from(line.left()) - before } else { f32::from(line.center().x) };
+    click(window, (x, f32::from(line.center().y)));
+    app.run_until_parked();
+}
+
+/// A press beside a floating pane's split, on the header over it, sends the pane's `onClose`: only a press on the split
+/// did, so a card under a chat's header stayed open as its header was clicked.
+#[test]
+fn a_press_on_the_header_over_a_floating_pane_sends_its_on_close() {
+    let (app, mut window) = open(float_under_header());
+    settle(&app, &mut window, shows("Side"));
+    press_header(&app, &mut window, 0.0);
+    settle(&app, &mut window, shows("closed 1, toggled 0."));
+    assert!(!window.read(|view, _| view.text().contains("Side")), "the pane closed");
+}
+
+/// The header's button that opens the pane closes it with its own click: its press doesn't close it first, which had the
+/// click open it again.
+#[test]
+fn the_button_that_opens_a_floating_pane_closes_it_with_one_click() {
+    let (app, mut window) = open(float_under_header());
+    settle(&app, &mut window, shows("Side"));
+    // Inside the button, which ends a gap before the words.
+    press_header(&app, &mut window, 20.0);
+    settle(&app, &mut window, shows("closed 0, toggled 1."));
+    assert!(!window.read(|view, _| view.text().contains("Side")), "the pane closed");
+}
+
 /// A page with a button that opens a dialog, which the page leaves out once it hears `onClose`, and how often it has.
 fn dialog_page() -> String {
     let (mut open, mut closed) = (false, 0);

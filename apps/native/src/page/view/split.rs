@@ -290,9 +290,20 @@ impl PageView {
             .flex_col()
             .gap(px(8.0));
         let mut container = container;
+        // A press on a button that opened the pane, before it showed, isn't one now.
+        self.pressed_button.set(false);
         if let Some(close) = split.on_close.clone().filter(|_| !leaving) {
             let focus = self.sheet_focus.borrow_mut().entry(id).or_insert_with(|| cx.focus_handle()).clone();
             self.sheets_drawn.borrow_mut().push((id, focus.clone()));
+            // A press beside the split, on the page's header, another pane or the sidebar, closes it too, unless it is on
+            // one of the page's buttons: the one that opened the pane closes it with its own click, which would open it
+            // again after the press closed it. While a menu is open, the press is the menu's to close.
+            let outside = close.clone();
+            container = container.on_mouse_down_out(cx.listener(move |view, _, _, _| {
+                if !view.pressed_button.take() && !view.shows_menu() {
+                    view.act(&outside, None);
+                }
+            }));
             let on_press = close.clone();
             // Over the page's terminals too, which the window draws in a layer over the page: a press on one is a press
             // outside the pane.

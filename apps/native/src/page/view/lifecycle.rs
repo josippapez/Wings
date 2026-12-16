@@ -396,6 +396,7 @@ impl PageView {
             popovers: Default::default(),
             popup_menu_last: RefCell::new(None),
             pressed_open: false,
+            pressed_button: Cell::new(false),
             select_bounds: HashMap::new(),
             split_narrow: HashMap::new(),
             split_inset: HashMap::new(),

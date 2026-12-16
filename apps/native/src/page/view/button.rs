@@ -23,6 +23,8 @@ impl PageView {
     fn clickable(&self, button: &tree::Button, element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> AnyElement {
         match button.on_click.clone() {
             Some(handler) => element
+                // Before a floating pane's press outside hears it (`floating_split`), as a button over the pane paints first.
+                .capture_any_mouse_down(cx.listener(|view, _, _, _| view.pressed_button.set(true)))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     view.act(&handler, None);
