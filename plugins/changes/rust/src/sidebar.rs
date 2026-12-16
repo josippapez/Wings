@@ -62,13 +62,15 @@ struct Shown {
 }
 
 struct Page {
-    /// Each pane's id, folder and whether it is the selected one.
-    panes: Vec<(String, String, bool)>,
+    /// Each pane's id, folder, whether it is the selected one, and its project's folder.
+    panes: Vec<(String, String, bool, String)>,
     /// The repo the sidebar follows, which it keeps while the selected pane isn't in one.
     followed: Option<String>,
     /// The folder of the project on screen, which the sidebar follows while no terminal pane is selected: a Claude chat
     /// tab or another page is on screen.
     here: Option<String>,
+    /// The folder of the project on screen: the sidebar shows none of another project's repos.
+    project: Option<String>,
     view: View,
     /// Files, or the commit graph, as picked for the repo the sidebar follows.
     section: Section,
@@ -101,7 +103,7 @@ struct Page {
 
 thread_local! {
     static PAGE: RefCell<Page> = RefCell::new(Page {
-        panes: Vec::new(), followed: None, here: None, view: View::Uncommitted, section: Section::Files, collapsed: BTreeSet::new(), repo: None, answered: false, changes: None,
+        panes: Vec::new(), followed: None, here: None, project: None, view: View::Uncommitted, section: Section::Files, collapsed: BTreeSet::new(), repo: None, answered: false, changes: None,
         history: Shown::default(), pending: true, loading_more: false, history_polled: false, loading: false, error: None, open_error: None,
         query: String::new(), typed: String::new(), all: false, loads: 0, typing: 0, asks: 0,
     });
@@ -128,12 +130,12 @@ fn with<T>(change: impl FnOnce(&mut Page) -> T) -> T {
 
 type Root = Pin<Box<dyn Future<Output = Option<String>>>>;
 
-/// The selected pane's repo, else the one the sidebar followed while a pane is still in it, else the first pane's that
-/// is in one. While no pane is selected, as when a Claude chat tab is on screen, the repo of the project on screen
-/// comes first.
+/// The selected pane's repo, else the one the sidebar followed while a pane of the project on screen is still in it, else
+/// the first such pane's. While no pane is selected, as when a Claude chat tab is on screen, the repo of the folder on
+/// screen comes first.
 async fn followed_root() -> Option<String> {
-    let (panes, here) = with(|page| (page.panes.clone(), page.here.clone()));
-    let asked: Vec<Root> = panes.iter().map(|(_, cwd, _)| -> Root { let cwd = cwd.clone(); Box::pin(async move { repo_root(&cwd).await }) }).collect();
+    let (panes, here, project) = with(|page| (page.panes.clone(), page.here.clone(), page.project.clone()));
+    let asked: Vec<Root> = panes.iter().map(|(_, cwd, _, _)| -> Root { let cwd = cwd.clone(); Box::pin(async move { repo_root(&cwd).await }) }).collect();
     let (roots, here) = join(join_all(asked), async move {
         match here {
             Some(here) => repo_root(&here).await,
@@ -141,9 +143,10 @@ async fn followed_root() -> Option<String> {
         }
     })
     .await;
-    let focused: Vec<bool> = panes.iter().map(|pane| pane.2).collect();
+    // Before the project on screen is known, every pane counts as its.
+    let panes: Vec<(Option<String>, bool, bool)> = panes.iter().zip(roots).map(|(pane, root)| (root, pane.2, project.as_ref().is_none_or(|project| *project == pane.3))).collect();
     with(|page| {
-        page.followed = choose(&focused, roots, here, page.followed.take());
+        page.followed = choose(&panes, here, page.followed.take());
         page.followed.clone()
     })
 }
@@ -154,15 +157,18 @@ fn place(project: &Value) -> Option<String> {
     project["folder"].as_str().or(project["path"].as_str()).map(str::to_owned)
 }
 
-/// The repo to follow, from each pane's repo (`roots`) and whether it is the selected one (`focused`), the repo of the
-/// project on screen (`here`), and the repo followed until now (`kept`).
-fn choose(focused: &[bool], roots: Vec<Option<String>>, here: Option<String>, kept: Option<String>) -> Option<String> {
-    let at = focused.iter().position(|focused| *focused);
-    let selected = at.and_then(|at| roots.get(at).cloned().flatten());
-    // Without a selected pane the panes listed are other tabs' or other projects', so the project on screen says.
-    let here = if at.is_none() { here } else { None };
-    let kept = kept.filter(|kept| roots.iter().flatten().any(|root| root == kept));
-    selected.or(here).or(kept).or_else(|| roots.into_iter().flatten().next())
+/// The repo to follow, from each pane's repo, whether it is the selected one and whether it is of the project on screen
+/// (`panes`), the repo of the folder on screen (`here`), and the repo followed until now (`kept`).
+fn choose(panes: &[(Option<String>, bool, bool)], here: Option<String>, kept: Option<String>) -> Option<String> {
+    let selected = panes.iter().find(|(_, focused, _)| *focused);
+    if let Some(root) = selected.and_then(|(root, _, _)| root.clone()) {
+        return Some(root);
+    }
+    // Without a selected pane the panes listed are other tabs' or other projects', so the folder on screen says.
+    let here = if selected.is_none() { here } else { None };
+    // Past that only a pane of the project on screen: another project's repo showed as this one's changes.
+    let mine: Vec<&String> = panes.iter().filter(|(_, _, mine)| *mine).filter_map(|(root, _, _)| root.as_ref()).collect();
+    here.or_else(|| kept.filter(|kept| mine.contains(&kept))).or_else(|| mine.first().map(|root| (*root).clone()))
 }
 
 /// Whether Wings watches the repo at `root`: it does when a project is in it.
@@ -520,7 +526,7 @@ fn view() -> Vec<Node> {
         let p = &*state.borrow();
         let Some(repo) = &p.repo else {
             return vec![if p.answered {
-                empty("No git repo in your panes.", "Open a terminal in a repo and its changes show here.")
+                empty("No git repo here.", "This project isn't in a git repo. Open a terminal in one and its changes show here.")
             } else if let Some(error) = &p.error {
                 notice("warn", error)
             } else {
@@ -576,15 +582,20 @@ pub fn start() {
     wings_plugin::run(view);
     host::on_panes(|list| {
         let text = |pane: &Value, name: &str| pane[name].as_str().unwrap_or_default().to_owned();
-        let next: Vec<_> = list.iter().map(|pane| (text(pane, "paneId"), text(pane, "cwd"), pane["focused"] == true)).collect();
+        let next: Vec<_> = list.iter().map(|pane| (text(pane, "paneId"), text(pane, "cwd"), pane["focused"] == true, text(pane, "projectId"))).collect();
         if with(|page| std::mem::replace(&mut page.panes, next.clone()) == next && page.answered) {
             return;
         }
         spawn(follow());
     });
     host::on("project", |_, project| {
-        let here = place(project);
-        if with(|page| std::mem::replace(&mut page.here, here.clone()) != here) {
+        let (here, path) = (place(project), project["path"].as_str().map(str::to_owned));
+        let moved = with(|page| {
+            let moved = page.here != here || page.project != path;
+            (page.here, page.project) = (here, path);
+            moved
+        });
+        if moved {
             spawn(follow());
         }
     });
@@ -737,17 +748,25 @@ mod tests {
     #[test]
     fn with_a_chat_tab_on_screen_the_sidebar_follows_the_project_on_screen() {
         // A terminal of wings' is still open in its own tab, none selected: a Claude chat tab of another project is.
-        assert_eq!(choose(&[false], vec![repo("/wings")], repo("/storefront"), repo("/wings")), repo("/storefront"));
-        // The project on screen isn't a repo: the one followed stays.
-        assert_eq!(choose(&[false], vec![repo("/wings")], None, repo("/wings")), repo("/wings"));
+        assert_eq!(choose(&[(repo("/wings"), false, false)], repo("/storefront"), repo("/wings")), repo("/storefront"));
+        // The folder on screen isn't a repo: a terminal of its project that is in one is followed.
+        assert_eq!(choose(&[(repo("/wings"), false, false), (repo("/work/app"), false, true)], None, repo("/wings")), repo("/work/app"));
+    }
+
+    /// A chat tab of a project whose folder holds a repo but isn't one was on screen, and the sidebar kept showing the repo
+    /// of the project picked before it.
+    #[test]
+    fn another_projects_repo_never_shows_for_the_project_on_screen() {
+        assert_eq!(choose(&[(repo("/wings"), false, false)], None, repo("/wings")), None);
+        assert_eq!(choose(&[(repo("/wings"), true, false)], None, repo("/wings")), repo("/wings"), "unless its pane is the selected one");
     }
 
     #[test]
     fn a_selected_pane_decides_over_the_project_on_screen() {
-        assert_eq!(choose(&[false, true], vec![repo("/wings"), repo("/web")], repo("/wings"), repo("/wings")), repo("/web"));
-        // A selected pane outside any repo keeps the repo followed while a pane is in it.
-        assert_eq!(choose(&[false, true], vec![repo("/wings"), None], repo("/web"), repo("/wings")), repo("/wings"));
-        assert_eq!(choose(&[true], vec![None], None, None), None);
+        assert_eq!(choose(&[(repo("/wings"), false, true), (repo("/web"), true, true)], repo("/wings"), repo("/wings")), repo("/web"));
+        // A selected pane outside any repo keeps the repo followed while a pane of its project is in it.
+        assert_eq!(choose(&[(repo("/wings"), false, true), (None, true, true)], repo("/web"), repo("/wings")), repo("/wings"));
+        assert_eq!(choose(&[(None, true, true)], None, None), None);
     }
 
     #[test]

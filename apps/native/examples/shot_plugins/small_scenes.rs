@@ -140,6 +140,33 @@ pub(super) fn changes(out: PathBuf) {
         save(&mut cx, window, out.join(format!("changes-big-branch-{width}-{height}.png")));
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
+    // A project whose folder isn't in a git repo.
+    let plain = dev.join("notes");
+    std::fs::create_dir_all(&plain).unwrap();
+    let plain = plain.canonicalize().unwrap().to_string_lossy().into_owned();
+    host.publish_panes(vec![PaneEntry {
+        pane_id: "2".into(),
+        cwd: plain.clone(),
+        command: "zsh".into(),
+        project: "notes".into(),
+        project_id: plain,
+        session: None,
+        focused: true,
+    }]);
+    for width in [1000.0, 640.0] {
+        let source = module("sidebar");
+        let handle = cx.open_offscreen_window(size(px(width), px(400.0)), |_, cx| cx.new(|cx| PageView::in_plugin(&host, &source, cx))).unwrap();
+        let window = handle.into();
+        handle.read_with(&cx, |view, _| view.set_visible(true)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !handle.read_with(&cx, |view, _| view.text().contains("No git repo here.")).unwrap() {
+            assert!(Instant::now() < deadline, "page did not say there's no repo: {}", handle.read_with(&cx, |view, _| view.text()).unwrap());
+            wait(&mut cx, window, Duration::from_millis(20));
+        }
+        wait(&mut cx, window, Duration::from_millis(300));
+        save(&mut cx, window, out.join(format!("changes-no-repo-{width}.png")));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
 }
 
 /// A page with a titled Button and a titled Text, each pointed at until its tooltip shows.
