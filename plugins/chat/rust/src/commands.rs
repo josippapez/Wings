@@ -254,7 +254,7 @@ mod tests {
         let names: Vec<String> = menu(&listed, "P").into_iter().map(|command| command.name).collect();
         assert_eq!(names.len(), 8);
         // Then the ones that run only in a terminal, by name, before a name with the letter inside.
-        assert_eq!(names[..7], ["plan", "plugins", "permissions", "passes", "powerup", "privacy-settings", "dev-core:skill-0-plan"], "{names:?}");
+        assert_eq!(names, ["plan", "plugins", "permissions", "passes", "powerup", "privacy-settings", "project", "dev-core:skill-0-plan"], "{names:?}");
     }
 
     /// Claude Code lists `/clear` with the aliases `/reset` and `/new`: typing one offers `/clear`.
