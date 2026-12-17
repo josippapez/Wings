@@ -75,8 +75,13 @@ pub fn forget_profile(profile: &Profile) {
         // SAFETY: a store by its identifier, and a block WebKit calls once on the main thread.
         unsafe { WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&uuid, &deleted, mtm) };
     });
-    // SAFETY: a block WebKit calls once on the main thread.
-    unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&found, mtm) };
+    // WebKit hands the list back through its main run loop, which only exists once something of WebKit's was made: in a
+    // run with no WebKit page (the Browser on Chromium) it crashed Wings. A store that keeps nothing on disk makes it.
+    // SAFETY: WebKit's constructor on the main thread, and a block WebKit calls once on the main thread.
+    unsafe {
+        WKWebsiteDataStore::nonPersistentDataStore(mtm);
+        WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&found, mtm);
+    }
 }
 
 /// The extensions' controller of `profile` that keeps their data: the one its web views use, or one made only to reach

@@ -221,6 +221,12 @@ required-features = ["test-support"]
 name = "bench_diff_scroll"
 required-features = ["test-support"]
 
+# On the main thread, where WebKit's calls work.
+[[test]]
+name = "webkit_forget"
+harness = false
+required-features = ["ui"]
+
 [[example]]
 name = "web_view_size"
 required-features = ["test-support"]
