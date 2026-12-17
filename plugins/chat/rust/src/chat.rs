@@ -2676,6 +2676,22 @@ pub fn review_changes() {
     });
 }
 
+/// The Review button of a turn's card: the diff viewer on what that turn's Edit, Write and NotebookEdit calls changed (between
+/// positions `from` and `end`), from the calls' own results, so new files and files outside the folder show too. The viewer
+/// opens at once, as `review_changes` does.
+pub fn review_turn(from: usize, end: usize) {
+    let (cwd, folder, patch) = with(|c| (c.cwd.clone(), c.folder.clone(), c.session.edits.patch(from, end, &c.cwd)));
+    task::spawn(async move {
+        let id = match diff::open(json!({ "title": "Changes in this turn", "subtitle": folder, "cwd": cwd, "allowNewComments": true })).await {
+            Ok(id) => id,
+            Err(why) => return with(|c| c.session.say(Item::Error(format!("Couldn't open the changes: {why}")))),
+        };
+        with(|c| c.reviewing.push(id.as_str().unwrap_or_default().to_owned()));
+        let update = if patch.is_empty() { json!({ "error": "This turn left nothing to show." }) } else { json!({ "patch": patch }) };
+        drop(diff::update(&id, &update).await);
+    });
+}
+
 /// The branch's changes against `base`, the commit it left its target branch at, in the diff viewer under `title`, as
 /// `review_changes` opens the uncommitted ones: the viewer opens at once and fills when git has answered.
 pub fn review_against(title: String, root: String, base: String) {

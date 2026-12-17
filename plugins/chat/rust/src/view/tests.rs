@@ -2782,6 +2782,39 @@ fn a_turn_ends_with_a_one_row_changes_card_and_one_footer_row_under_it() {
     assert!(calls.borrow().iter().any(|(method, _)| method == "openDiff"), "Review opens the viewer");
 }
 
+/// Review on a turn's card opens the viewer on that turn's files, from the calls' own results: new files written outside the
+/// repo (a scratchpad) and an edit inside it, not the repo's whole uncommitted diff.
+#[test]
+fn review_on_a_turns_card_shows_that_turns_files_and_not_the_repos_changes() {
+    use crate::{session::Prompt, spend::Spend};
+    let write = |path: &str| {
+        let result = serde_json::json!({ "type": "create", "filePath": path, "content": "one\ntwo", "structuredPatch": [], "originalFile": null });
+        serde_json::json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": "created" }] }, "tool_use_result": result })
+    };
+    let card = chat::with(|c| {
+        c.session = Session::default();
+        c.cwd = "/work/shop".into();
+        c.session.set_rows(vec![Item::User("go".into()), Item::Text("Done.".into()), Item::Worked(1_000, Spend::default())]);
+        c.session.prompts.push(Prompt { at: 0, uuid: "m1".into(), parent: None });
+        c.session.edits.heard(&write("/private/tmp/scratch/Main.html"), 1);
+        c.session.edits.heard(&write("/work/shop/src/new.ts"), 1);
+        c.session.working = false;
+        let (_, block) = block_before(c, &c.session.walk(), 3, 0);
+        wings_plugin::ui::export(vec![block.expect("the turn's last block").node])
+    });
+    let (tree, handlers) = card;
+    let calls = crate::uncommitted::tests::fake_repo();
+    let node = find_node(&tree[0], &|n| n["type"] == "Button" && n["children"][0]["text"] == "Review").expect("Review");
+    assert!(handlers.call(node["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    wings_plugin::task::block_on(async {});
+    let calls = calls.borrow();
+    let shown = calls.iter().find(|(method, params)| method == "updateDiff" && params["patch"].is_string()).expect("the viewer is given a patch");
+    let patch = shown.1["patch"].as_str().unwrap();
+    assert!(patch.contains("private/tmp/scratch/Main.html") && patch.contains("src/new.ts"), "{patch}");
+    assert!(!patch.contains("src/cart.ts"), "not the repo's uncommitted files: {patch}");
+    assert!(!calls.iter().any(|(method, _)| method == "exec"), "git is not asked");
+}
+
 /// The message box: "Reply to Claude…" once the chat has messages, a plus to attach, and the model alone on its button (its
 /// effort is a row of the menu).
 #[test]
