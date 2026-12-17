@@ -5,7 +5,7 @@ use crate::{
     domain::{
         Actor, Create, DESCRIPTION_TEMPLATE, Issue, IssueType, LogEntry, Op, Priority, STATUS_NAMES, Status, Store, TYPE_NAMES, Update, check_enum, has_content, limits, normalize_key, priority_label,
     },
-    log::{append, entry, touch, upsert_files},
+    log::{append, end_turn, entry, touch, upsert_files},
     relations::{descendants_of, relate},
 };
 use std::collections::HashSet;
@@ -82,7 +82,7 @@ pub struct Applied {
 pub fn apply_op(store: &Store, op: &Op, by: &Actor, now: f64) -> Result<Applied, String> {
     let key = match op {
         Op::Create(create) => return create_issue(store, create, by, now),
-        Op::Update(Update { key, .. }) | Op::Note { key, .. } | Op::Files { key, .. } | Op::Remove { key, .. } => normalize_key(key),
+        Op::Update(Update { key, .. }) | Op::Note { key, .. } | Op::Turn { key, .. } | Op::Remove { key, .. } => normalize_key(key),
     };
     let index = store.issues.iter().position(|i| i.key == key).ok_or_else(|| format!("No issue {key} in this project. Use list to see the keys."))?;
     match op {
@@ -189,7 +189,7 @@ fn remove_issue(store: &Store, index: usize, children: bool, by: &Actor, now: f6
     Applied { store: Store { prefix: store.prefix.clone(), next: store.next, issues }, issue: current, changed: true }
 }
 
-/// `store` with a note, the files a journal reported, or an update's changes made to the issue at `index`.
+/// `store` with a note, how a turn ended, or an update's changes made to the issue at `index`.
 fn update_issue(store: &Store, index: usize, op: &Op, by: &Actor, now: f64) -> Result<Applied, String> {
     let current = &store.issues[index];
     let mut next = current.clone();
@@ -197,13 +197,13 @@ fn update_issue(store: &Store, index: usize, op: &Op, by: &Actor, now: f64) -> R
     let mut changed = false;
     let mut issues = store.issues.clone();
     match op {
-        Op::Files { files, .. } => {
+        Op::Turn { files, .. } => {
             // No log entry: the log is for people and decisions, and this can't fail on its limit.
             let rows = upsert_files(next.files.as_deref(), files, by, now);
-            if Some(&rows) != next.files.as_ref() && !(rows.is_empty() && next.files.is_none()) {
+            if !(rows.is_empty() && next.files.is_none()) {
                 next.files = Some(rows);
-                changed = true;
             }
+            changed = true;
         }
         Op::Note { text: note, .. } => {
             let note = text(note, "text", limits::NOTE)?;
@@ -270,6 +270,9 @@ fn update_issue(store: &Store, index: usize, op: &Op, by: &Actor, now: f64) -> R
     }
     append(&mut next, entries);
     touch(&mut next, by, now);
+    if let Op::Turn { said, uncommitted, .. } = op {
+        end_turn(&mut next, by, said, uncommitted, now);
+    }
     issues[index] = next.clone();
     Ok(Applied { store: Store { prefix: store.prefix.clone(), next: store.next, issues }, issue: next, changed: true })
 }
@@ -286,7 +289,7 @@ pub fn description_to_edit(issue: &Issue) -> String {
 mod tests {
     use super::*;
     use crate::{
-        domain::Agent,
+        domain::{Agent, LastTurn},
         format::format_issue,
         orderings::board_columns,
         testing::{create_with, fresh, make},
@@ -440,10 +443,10 @@ mod tests {
     }
 
     #[test]
-    fn files_one_row_per_path_the_newest_win_past_the_most_the_oldest_go_texts_are_cut_no_log_entry() {
+    fn a_turn_keeps_one_row_per_path_the_newest_win_past_the_most_the_oldest_go_texts_are_cut_no_log_entry_and_its_last_words() {
         let a = agent("s-a", Some("one"), Some("claude"));
         let b = agent("s-b", None, None);
-        let files = |list: &[(&str, &str)]| Op::Files { key: "WEB-1".into(), files: list.iter().map(|(p, w)| ((*p).into(), (*w).into())).collect() };
+        let files = |list: &[(&str, &str)]| Op::Turn { key: "WEB-1".into(), files: list.iter().map(|(p, w)| ((*p).into(), (*w).into())).collect(), said: String::new(), uncommitted: vec![] };
         let mut s = make(&fresh(), "A", |_| {});
         s = apply_op(&s, &files(&[("x.ts", "first"), ("y.ts", "why")]), &a, 10.0).unwrap().store;
         s = apply_op(&s, &files(&[("x.ts", "second"), ("x.ts", "third")]), &b, 20.0).unwrap().store;
@@ -452,10 +455,13 @@ mod tests {
         assert_eq!(rows, [("x.ts", "third", 20.0, "s-b"), ("y.ts", "why", 10.0, "s-a")]);
         assert_eq!(issue.log.len(), 1, "no log entry");
         assert_eq!(issue.sessions.iter().map(|x| (x.id.as_str(), x.seen)).collect::<Vec<_>>(), [("s-a", 10.0), ("s-b", 20.0)], "the session is recorded and refreshed like any write");
-        assert!(!apply_op(&s, &files(&[]), &a, 30.0).unwrap().changed);
+        let ended = apply_op(&s, &Op::Turn { key: "WEB-1".into(), files: vec![], said: "  Fixed the x.\n".into(), uncommitted: vec!["y.ts".into()] }, &a, 30.0).unwrap().issue;
+        assert_eq!(ended.files, issue.files, "a turn without files leaves the rows");
+        assert_eq!(ended.sessions[0].last, Some(LastTurn { at: 30.0, said: "Fixed the x.".into(), uncommitted: vec!["y.ts".into()] }));
+        assert_eq!(ended.log.len(), 1);
 
         let many: Vec<(String, String)> = (0..limits::FILES + 5).map(|i| (format!("f{i}.ts"), "w".to_owned())).collect();
-        let op = |rows: &[(String, String)]| Op::Files { key: "WEB-1".into(), files: rows.to_vec() };
+        let op = |rows: &[(String, String)]| Op::Turn { key: "WEB-1".into(), files: rows.to_vec(), said: String::new(), uncommitted: vec![] };
         let first = many.len() - 45;
         let mut t = apply_op(&make(&fresh(), "A", |_| {}), &op(&many[..first]), &a, 1.0).unwrap().store;
         t = apply_op(&t, &op(&many[first..]), &a, 2.0).unwrap().store;
@@ -464,8 +470,10 @@ mod tests {
         assert!(rows[..45].iter().all(|f| f.at == 2.0));
         assert_eq!(rows.iter().filter(|f| f.at == 1.0).count(), limits::FILES - 45);
 
-        let long = apply_op(&make(&fresh(), "A", |_| {}), &Op::Files { key: "WEB-1".into(), files: vec![("p".repeat(500), "w".repeat(500))] }, &a, 1.0).unwrap().store.issues[0].files.as_ref().unwrap()[0].clone();
-        assert_eq!((long.path.chars().count(), long.what.chars().count()), (limits::FILE_PATH, limits::FILE_WHAT));
+        let long = apply_op(&make(&fresh(), "A", |_| {}), &Op::Turn { key: "WEB-1".into(), files: vec![("p".repeat(500), "w".repeat(500))], said: "s".repeat(900), uncommitted: vec![] }, &a, 1.0).unwrap().store.issues[0].clone();
+        let row = &long.files.as_ref().unwrap()[0];
+        assert_eq!((row.path.chars().count(), row.what.chars().count()), (limits::FILE_PATH, limits::FILE_WHAT));
+        assert_eq!(long.sessions[0].last.as_ref().unwrap().said.chars().count(), limits::SAID);
     }
 
     #[test]
@@ -474,7 +482,7 @@ mod tests {
         for i in 1..300 {
             s = note(&s, "WEB-1", &format!("n{i}"), &Actor::You, 1.0);
         }
-        let out = apply_op(&s, &Op::Files { key: "WEB-1".into(), files: vec![("a.ts".into(), "x".into())] }, &agent("s", None, None), 5.0).unwrap();
+        let out = apply_op(&s, &Op::Turn { key: "WEB-1".into(), files: vec![("a.ts".into(), "x".into())], said: String::new(), uncommitted: vec![] }, &agent("s", None, None), 5.0).unwrap();
         assert!(out.changed);
         assert_eq!(out.issue.files.as_ref().unwrap().len(), 1);
         assert_eq!(out.issue.log.len(), 300);

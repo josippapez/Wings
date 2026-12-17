@@ -5,7 +5,7 @@
 
 use crate::{
     domain::{Actor, Issue, Op},
-    journal::is_live,
+    turn::is_live,
     pr_state::{Command, FoundPr, PrState, PrStateEvent, branch_pr_command, branch_pr_of, found_ops, is_pr_of, parse_remote, pr_ops, pr_state_command, pr_state_event_of, pr_state_of},
     writer::{stored, write},
 };

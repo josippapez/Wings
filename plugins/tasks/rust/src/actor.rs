@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn an_agent_goes_by_its_sessions_latest_name_so_one_session_reads_as_one_author_after_a_restart() {
-        let sessions = [SessionRef { id: "c6".into(), name: Some("Azure DevOps work item 204817".into()), kind: None, seen: 3.0 }];
+        let sessions = [SessionRef { id: "c6".into(), name: Some("Azure DevOps work item 204817".into()), kind: None, seen: 3.0, last: None }];
         let by = |id: &str, name: &str| Actor::Agent(Agent { id: id.into(), name: Some(name.into()), ..Agent::default() });
         assert_eq!(actor_name(&by("c6", "acmecorp-payments-ledger-33"), &sessions), "Azure DevOps work item 204817");
         assert_eq!(actor_name(&by("other", "old name"), &sessions), "old name");

@@ -25,7 +25,7 @@ mod format;
 mod home;
 #[cfg(feature = "issue")]
 mod issue_page;
-mod journal;
+mod turn;
 mod kv;
 mod local_only;
 mod log;

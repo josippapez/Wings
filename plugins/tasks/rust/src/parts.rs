@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn the_session_marker_is_a_badge_in_a_row_so_it_is_as_wide_as_its_name() {
         let mut issue = make(&fresh(), "Checkout", |_| {}).issues.remove(0);
-        issue.sessions.push(SessionRef { id: "s1".into(), name: Some("checkout summary page".into()), kind: None, seen: 1.0 });
+        issue.sessions.push(SessionRef { id: "s1".into(), name: Some("checkout summary page".into()), kind: None, seen: 1.0, last: None });
         let marker = tree_json(session_marker(&issue).expect("a marker"));
         assert_eq!(marker["type"], "Row", "{marker}");
         assert_eq!(marker["children"][0]["type"], "Badge", "{marker}");

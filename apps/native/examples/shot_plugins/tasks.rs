@@ -218,10 +218,13 @@ pub(super) fn tasks_seed(project: &str) -> String {
                     "description": "## Goal\nBring PR 6399 up to date with main, check the Figma design-system breadcrumb changes, and add a figma-component-drift fixture for the breadcrumb.\n\n## Done when\n- [ ] Branch rebased, typecheck/lint/test green for affected projects\n- [ ] Storybook checked in Chrome",
                     "related": ["WEB-8", "WEB-1", "WEB-3"],
                     "links": { "commits": ["3c890c6", "b936060", "a09b1a4", "61a763b", "f20539e", "2c0c9a6", "a4acaac", "bdc27ed", "5f02c5f", "b133b44", "1f3980f", "ea1aaca"] },
-                    "sessions": [agent(ago(1)), { "id": "0e4c8d12-7a6b-4f3e-8c15-2b9d6a3e5f77", "name": "Check this PR, it's the older one and it has a very long name", "seen": ago(4) }],
+                    "sessions": [
+                        { "id": "6f1c2a90-3b7e-4d51-9a02-5c8e1d4b7a11", "name": "checkout summary", "seen": ago(1), "last": { "at": ago(1), "said": "Rebased on main and moved the breadcrumb to the new spacing tokens. The drift fixture is written but not committed: I'm waiting on you to check Storybook in Chrome before I commit it.", "uncommitted": ["tools/scripts/figma-component-drift/fixtures/figma-component-drift-handoff.md", "tools/scripts/figma-component-drift/component-index.json"] } },
+                        { "id": "0e4c8d12-7a6b-4f3e-8c15-2b9d6a3e5f77", "name": "Check this PR, it's the older one and it has a very long name", "seen": ago(4), "last": { "at": ago(4), "said": "Checked the PR: two breadcrumb tokens drifted from the design system.", "uncommitted": [] } },
+                    ],
                     "files": [
-                        { "path": "tools/scripts/figma-component-drift/fixtures/figma-component-drift-handoff.md", "what": "`dprf-field=textarea` height and padding measured against the Figma frame", "at": ago(2), "session": by },
-                        { "path": "tools/scripts/figma-component-drift/component-index.json", "what": "`component-index.json`: Updates the breadcrumb entry", "at": ago(2), "session": by },
+                        { "path": "tools/scripts/figma-component-drift/fixtures/figma-component-drift-handoff.md", "what": "new file", "at": ago(1), "session": by },
+                        { "path": "tools/scripts/figma-component-drift/component-index.json", "what": "changed (+24 -9)", "at": ago(1), "session": by },
                         { "path": "tools/scripts/figma-component-drift/component-map.json", "what": "`padding-top` and `padding-bottom` for the breadcrumb", "at": ago(3), "session": by },
                         { "path": "docs/web-reusable-components.md", "what": "Updates `breadcrumb` spacing token notes", "at": ago(3), "session": by },
                     ],

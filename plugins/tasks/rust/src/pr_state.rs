@@ -3,7 +3,7 @@
 
 use crate::{
     domain::{Issue, Op, Status, Update},
-    journal::is_live,
+    turn::is_live,
     relations::children_of,
 };
 use serde_json::Value;

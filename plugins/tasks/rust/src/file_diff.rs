@@ -3,7 +3,7 @@
 use serde_json::json;
 use wings_plugin::{diff::open_live, format::basename, git};
 
-/// The added and removed line counts in a journal's `changed (+5 -2)`, or none when it says something else.
+/// The added and removed line counts in a row's `changed (+5 -2)`, or none when it says something else.
 pub fn line_counts(what: &str) -> Option<(u64, u64)> {
     let counts = what.trim().strip_prefix("changed (+")?.strip_suffix(')')?;
     let (added, removed) = counts.split_once(" -")?;
@@ -18,7 +18,7 @@ pub fn diff_args(first_commit: Option<&str>, path: &str) -> Vec<String> {
 }
 
 /// Opens the diff viewer at once, fills it when git answers, so a click never waits, and keeps it up to date while it's
-/// open. A path from the journal can't lead out of the project: one with `..` or that starts at the root is refused.
+/// open. A row's path can't lead out of the project: one with `..` or that starts at the root is refused.
 pub async fn open_file_diff(first_commit: Option<String>, path: String, root: String) -> Result<(), String> {
     if path.starts_with('/') || path.split('/').any(|part| part == "..") {
         return Err("That file is outside the project, so there is no diff to show.".into());
@@ -57,7 +57,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_row_reads_its_line_counts_from_the_journals_text_and_anything_else_stays_text() {
+    fn a_row_reads_its_line_counts_from_its_text_and_anything_else_stays_text() {
         assert_eq!(line_counts("changed (+15 -6)"), Some((15, 6)));
         assert_eq!(line_counts("renames X to Y"), None);
         assert_eq!(line_counts("changed (+x -6)"), None);

@@ -1,6 +1,6 @@
-//! The append-only log of an issue, the sessions it records, and the files its journal reported.
+//! The append-only log of an issue, the sessions it records, and the files their turns changed.
 
-use crate::domain::{Actor, FileChange, FileSession, Issue, LogEntry, SessionRef, limits};
+use crate::domain::{Actor, FileChange, FileSession, Issue, LastTurn, LogEntry, SessionRef, limits};
 
 /// Records that `actor`'s session worked on `issue`: adds it, or refreshes its name and time. Users aren't sessions.
 pub fn touch(issue: &mut Issue, actor: &Actor, now: f64) {
@@ -18,7 +18,16 @@ pub fn touch(issue: &mut Issue, actor: &Actor, now: f64) {
                 known.kind = agent.kind.clone();
             }
         }
-        None => issue.sessions.push(SessionRef { id: agent.id.clone(), name: agent.name.clone(), kind: agent.kind.clone(), seen: now }),
+        None => issue.sessions.push(SessionRef { id: agent.id.clone(), name: agent.name.clone(), kind: agent.kind.clone(), seen: now, last: None }),
+    }
+}
+
+/// Keeps how `actor`'s turn ended on its session, which `touch` has added: its last words cut to `limits::SAID`.
+pub fn end_turn(issue: &mut Issue, actor: &Actor, said: &str, uncommitted: &[String], now: f64) {
+    let Some(agent) = actor.agent() else { return };
+    if let Some(session) = issue.sessions.iter_mut().find(|s| s.id == agent.id) {
+        let uncommitted = uncommitted.iter().take(limits::FILES).map(|path| cut(path, limits::FILE_PATH)).collect();
+        session.last = Some(LastTurn { at: now, said: cut(said.trim(), limits::SAID), uncommitted });
     }
 }
 

@@ -468,7 +468,7 @@ fn properties(issue: &Issue, issues: &[Issue], project: &Project, narrow: bool) 
             .child(
                 row("s")
                     .prop("justify", "between")
-                    .child(line(name.as_str(), None, Some("small")).prop("truncate", true).prop("grow", true))
+                    .child(line(name.as_str(), None, Some("small")).prop("truncate", true).prop("grow", true).prop("title", s.last.as_ref().map_or(name.as_str(), |l| if l.said.is_empty() { name.as_str() } else { l.said.as_str() })))
                     .child(small(icon_button(&format!("Resume {name}"), &icons::PLAY, move || resume(&id, kind.as_deref())))),
             )
             .child(line(detail, Some("muted"), Some("tiny")))
@@ -628,7 +628,25 @@ fn open_diff(commit: Option<String>, path: String) {
     run(async move { reply.await.map(drop) });
 }
 
-/// The files agents' journals reported for the issue, newest first, with the rows past the first ten folded.
+/// Where the newest turn an agent ended on the issue left the work: its closing words and the files it hadn't committed.
+fn left_off(issue: &Issue) -> Option<Node> {
+    let (session, last) = issue.sessions.iter().filter_map(|s| Some((s, s.last.as_ref()?))).max_by(|a, b| a.1.at.total_cmp(&b.1.at))?;
+    let who = session.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| agent_label(session.kind.as_deref()));
+    let (id, kind) = (session.id.clone(), session.kind.clone());
+    let said = if last.said.is_empty() { line("It ended without a closing message.", Some("muted"), None) } else { line(last.said.as_str(), None, None) };
+    let uncommitted = (!last.uncommitted.is_empty()).then(|| {
+        let paths = last.uncommitted.iter().map(|path| ui::badge(wings_plugin::format::basename(path), Some("warn")).prop("title", path.as_str()).key(path.as_str()));
+        row("s").prop("wrap", true).prop("align", "center").child(line("Not committed", Some("warn"), Some("small"))).children(paths)
+    });
+    let head = row("s")
+        .prop("align", "center")
+        .child(line("Left off", None, None).prop("weight", "strong"))
+        .child(line(format!("{who} · {}", ago_now(last.at)), Some("muted"), Some("small")).prop("truncate", true).prop("grow", true))
+        .child(small(icon_button(&format!("Resume {who}"), &icons::PLAY, move || resume(&id, kind.as_deref()))));
+    Some(ui::card().child(stack("s").child(head).child(said).maybe(uncommitted)))
+}
+
+/// The files agents' turns changed on the issue, newest first, with the rows past the first ten folded.
 fn files_section(issue: &Issue) -> Option<Node> {
     let mut files: Vec<&crate::domain::FileChange> = issue.files.iter().flatten().collect();
     if files.is_empty() {
@@ -832,6 +850,7 @@ fn view() -> Vec<Node> {
     let main = stack("l")
         .child(description(issue))
         .maybe(issue.kind.can_parent().then(|| children_section(issue, issues)))
+        .maybe(left_off(issue))
         .maybe(files_section(issue))
         .child(activity(issue));
     let narrow = with(|p| p.narrow);

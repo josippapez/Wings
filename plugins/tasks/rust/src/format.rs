@@ -4,7 +4,7 @@ use wings_plugin::format::iso_of;
 
 use crate::{
     commands::agent_label,
-    domain::{Actor, Issue, IssueType, SessionRef, Status, has_content, key_number, priority_label},
+    domain::{Actor, Issue, IssueType, LastTurn, SessionRef, Status, has_content, key_number, priority_label},
     relations::{blocks_of, children_of, progress},
     search::matches_query,
 };
@@ -23,6 +23,31 @@ fn who(by: &Actor, sessions: &[SessionRef]) -> String {
             format!("{name}{}", if agent.via.as_deref() == Some("journal") { " (journal)" } else { "" })
         }
     }
+}
+
+/// The files a turn left uncommitted, the first ten by name.
+fn uncommitted_list(last: &LastTurn) -> String {
+    let shown = last.uncommitted.iter().take(10).map(String::as_str).collect::<Vec<_>>().join(", ");
+    match last.uncommitted.len() {
+        n if n > 10 => format!("{shown} and {} more", n - 10),
+        _ => shown,
+    }
+}
+
+fn said_of(last: &LastTurn) -> &str {
+    if last.said.is_empty() { "(it ended without a closing message)" } else { &last.said }
+}
+
+/// Where the newest turn another session ended on `issue` after `since` left the work, for a session picking it up:
+/// its last words and the files it hadn't committed.
+pub fn handoff(issue: &Issue, me: &str, since: f64) -> Option<String> {
+    let (session, last) = issue.sessions.iter().filter(|s| s.id != me).filter_map(|s| Some((s, s.last.as_ref()?))).filter(|(_, last)| last.at > since).max_by(|a, b| a.1.at.total_cmp(&b.1.at))?;
+    let who = session.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| agent_label(session.kind.as_deref()));
+    let mut text = format!("Where the last turn on {} left off ({who}, {}): {}", issue.key, stamp(last.at), said_of(last));
+    if !last.uncommitted.is_empty() {
+        text.push_str(&format!(" Not committed then: {}.", uncommitted_list(last)));
+    }
+    Some(text)
 }
 
 /// One line per issue: key, status, type, title, its parent, the day it last changed. A `query` keeps the issues all its words
@@ -145,6 +170,12 @@ pub fn format_issue(i: &Issue, all: &[Issue]) -> String {
     }
     for s in &i.sessions {
         lines.push(format!("  {} {}{} last seen {}", agent_label(s.kind.as_deref()), s.id, s.name.as_ref().filter(|n| !n.is_empty()).map_or(String::new(), |n| format!(" \"{n}\"")), stamp(s.seen)));
+        if let Some(last) = &s.last {
+            lines.push(format!("    Last turn ended {}: {}", stamp(last.at), said_of(last)));
+            if !last.uncommitted.is_empty() {
+                lines.push(format!("    Not committed then: {}", uncommitted_list(last)));
+            }
+        }
     }
     lines.push(String::new());
     lines.push(format!("Log ({}, oldest first):", i.log.len()));

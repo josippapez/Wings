@@ -1,6 +1,6 @@
 //! What Claude is told at the start of a session in a project Issues knows. Short: it goes out every time.
 
-use crate::{domain::Issue, journal::is_live};
+use crate::{domain::Issue, turn::is_live};
 
 /// How long an issue in progress or in review may sit unchanged before the session start line mentions it.
 const STALE_DAYS: f64 = 3.0;
@@ -27,6 +27,8 @@ pub struct Start<'a> {
     pub project_name: &'a str,
     pub keep_local: bool,
     pub issue: Option<&'a Issue>,
+    /// Where another session left the issue since this one last worked on it.
+    pub handoff: Option<String>,
     pub stale: &'a [&'a Issue],
     pub now: f64,
 }
@@ -46,6 +48,7 @@ pub fn session_start_text(o: &Start) -> String {
         )),
         None => lines.push("When a task will change files, find its issue with `wings tasks list` or create one with `wings tasks create` (title, description, type task|bug|feature|epic, status, priority, parent) in Bash before you edit. If you already started editing without an issue, open it now. A question, a check, a review or a lookup gets no issue: read issues with `wings tasks get` or `wings tasks list` when the answer needs them.".into()),
     }
+    lines.extend(o.handoff.clone());
     if !o.stale.is_empty() {
         let named: Vec<String> = o.stale.iter().take(STALE_SHOWN).map(|i| format!("{} is {} but unchanged for {} days.", i.key, i.status.label(), ((o.now - i.updated_at) / DAY).floor())).collect();
         let more = if o.stale.len() > STALE_SHOWN { format!(" And {} more.", o.stale.len() - STALE_SHOWN) } else { String::new() };
@@ -67,7 +70,7 @@ mod tests {
     fn the_session_start_line_names_the_linked_issue_or_asks_for_an_issue() {
         let mut issue = issue("WEB-4", Status::InProgress, 0.0, 0.0);
         issue.title = "Checkout summary".into();
-        let start = |issue: Option<&Issue>, keep_local: bool| session_start_text(&Start { project_name: "web", keep_local, issue, stale: &[], now: 0.0 });
+        let start = |issue: Option<&Issue>, keep_local: bool| session_start_text(&Start { project_name: "web", keep_local, issue, handoff: None, stale: &[], now: 0.0 });
         assert!(start(Some(&issue), true).contains("WEB-4 \"Checkout summary\" (In progress)"));
         let fresh = start(None, true);
         assert!(fresh.lines().any(|l| l.starts_with("When a task will change files")));
@@ -83,13 +86,13 @@ mod tests {
         let issues = [issue("WEB-1", Status::InProgress, 5.0, now), issue("WEB-2", Status::InProgress, 2.0, now), issue("WEB-3", Status::InReview, 3.0, now), issue("WEB-4", Status::Done, 9.0, now), issue("WEB-5", Status::Todo, 9.0, now)];
         let stale = stale_issues(&issues, now);
         assert_eq!(stale.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["WEB-1", "WEB-3"]);
-        let text = session_start_text(&Start { project_name: "web", keep_local: true, issue: None, stale: &stale, now });
+        let text = session_start_text(&Start { project_name: "web", keep_local: true, issue: None, handoff: None, stale: &stale, now });
         assert!(text.contains("WEB-1 is In progress but unchanged for 5 days."));
         assert!(text.contains("WEB-3 is In review but unchanged for 3 days."));
         assert!(!["WEB-2", "WEB-4", "WEB-5"].iter().any(|k| text.contains(k)));
         let two = [issue("WEB-2", Status::InProgress, 2.0, now)];
-        assert!(!session_start_text(&Start { project_name: "web", keep_local: true, issue: None, stale: &stale_issues(&two, now), now }).contains("unchanged"));
+        assert!(!session_start_text(&Start { project_name: "web", keep_local: true, issue: None, handoff: None, stale: &stale_issues(&two, now), now }).contains("unchanged"));
         let many: Vec<Issue> = (0..5).map(|i| issue(&format!("WEB-{i}"), Status::InProgress, 4.0 + f64::from(i), now)).collect();
-        assert!(session_start_text(&Start { project_name: "web", keep_local: true, issue: None, stale: &stale_issues(&many, now), now }).ends_with("And 2 more."));
+        assert!(session_start_text(&Start { project_name: "web", keep_local: true, issue: None, handoff: None, stale: &stale_issues(&many, now), now }).ends_with("And 2 more."));
     }
 }

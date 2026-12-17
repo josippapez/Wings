@@ -5,7 +5,7 @@
 use crate::{
     actor::caller_of,
     domain::{IssueType, Op, Relations, Status, Update, normalize_key},
-    format::{format_issue, format_list},
+    format::{format_issue, format_list, handoff},
     home::{home_in, pick_project},
     writer::{stored, write},
 };
@@ -136,9 +136,15 @@ pub async fn run(name: String, input: Value, context: Value) -> Result<String, S
                 commit: text(&input, "commit"),
                 rel: relations_of(&input),
             };
+            let picked_up = update.status.as_deref().and_then(Status::parse) == Some(Status::InProgress);
             let (_, written) = edit(&context, Op::Update(update)).await?;
             let issue = written.issue;
-            Ok(if written.changed { format!("Updated {}: {} [{}].", issue.key, issue.title, issue.status.as_str()) } else { format!("{} already has that. Nothing changed.", issue.key) })
+            let mut reply = if written.changed { format!("Updated {}: {} [{}].", issue.key, issue.title, issue.status.as_str()) } else { format!("{} already has that. Nothing changed.", issue.key) };
+            // Starting on it: where the last session left it, so this one carries on from there.
+            if let Some(handoff) = picked_up.then(|| handoff(&issue, context["session"]["id"].as_str().unwrap_or_default(), 0.0)).flatten() {
+                reply.push_str(&format!("\n{handoff}"));
+            }
+            Ok(reply)
         }
         "log" => {
             let (_, written) = edit(&context, Op::Note { key: text(&input, "key").unwrap_or_default(), text: text(&input, "text").unwrap_or_default() }).await?;
@@ -192,9 +198,10 @@ mod tests {
         let mut permissions: Vec<&str> = m["permissions"].as_object().unwrap().keys().map(String::as_str).collect();
         permissions.sort_unstable();
         assert_eq!(permissions, ["events", "exec", "openUrl", "panes"]);
-        // A linked pull request's state, the PR of a branch, and the diff of a changed file you click; commits come from the journal, never from git.
+        // A linked pull request's state, the PR of a branch, the diff of a changed file you click, and what a turn changed:
+        // where it started, the commits it made, its files' line counts and which aren't committed.
         let exec: Vec<&str> = m["permissions"]["exec"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert_eq!(exec, ["gh pr view [--json --jq]", "az repos pr show [--id --organization --query --output]", "git diff [-- --no-color --no-ext-diff]", "git remote get-url []", "gh pr list [--head --state --limit --json]", "az repos pr list [--organization --project --repository --source-branch --status --top --output]"]);
+        assert_eq!(exec, ["gh pr view [--json --jq]", "az repos pr show [--id --organization --query --output]", "git diff [-- --no-color --no-ext-diff --numstat -z]", "git remote get-url []", "git rev-parse [--show-toplevel]", "git log [-z --format --name-only]", "git status [--porcelain -z --untracked-files --]", "gh pr list [--head --state --limit --json]", "az repos pr list [--organization --project --repository --source-branch --status --top --output]"]);
         assert_eq!(m["permissions"]["events"], json!(["pr-tracker pr-state"]));
     }
 
@@ -214,7 +221,7 @@ mod tests {
         for part in ["For work that changes files, even unasked", "Questions, checks and reviews get none"] {
             assert!(line.contains(part), "{part}");
         }
-        assert_eq!(m["contributes"]["hooks"], json!(["SessionStart", "PreToolUse", "UserPromptSubmit", "Journal"]));
+        assert_eq!(m["contributes"]["hooks"], json!(["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"]));
         assert_eq!(m["main"], "dist/native/main.wasm");
         assert_eq!(m["contributes"]["settings"]["page"], "dist/native/settings.wasm");
         assert!(m["contributes"]["mcpTools"].as_array().unwrap().iter().find(|t| t["name"] == "list").unwrap()["inputSchema"]["properties"]["query"].is_object());

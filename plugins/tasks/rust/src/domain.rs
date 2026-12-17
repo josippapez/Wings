@@ -18,6 +18,8 @@ pub mod limits {
     pub const FILES: usize = 500;
     pub const FILE_PATH: usize = 300;
     pub const FILE_WHAT: usize = 300;
+    /// A session's last words at the end of a turn.
+    pub const SAID: usize = 600;
 }
 
 /// The most one issue's entry may take, in bytes of JSON.
@@ -209,9 +211,20 @@ pub struct SessionRef {
     pub kind: Option<String>,
     /// When a tool call from this session last touched the issue.
     pub seen: f64,
+    /// How its latest turn on this issue ended.
+    pub last: Option<LastTurn>,
 }
 
-/// One file an agent changed on this issue, as its change journal described it.
+/// Where a session's turn left the work: what it said last, and which of the files it changed weren't committed then.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LastTurn {
+    pub at: f64,
+    /// Its closing message on one line, or empty when you stopped it before it finished.
+    pub said: String,
+    pub uncommitted: Vec<String>,
+}
+
+/// One file an agent changed on this issue, as the end of its turn recorded it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct FileChange {
     pub path: String,
@@ -335,7 +348,17 @@ impl Issue {
             sessions: value
                 .get("sessions")
                 .and_then(Value::as_array)
-                .map(|rows| rows.iter().map(|s| SessionRef { id: text(s, "id").unwrap_or_default(), name: text(s, "name"), kind: text(s, "kind"), seen: at(s, "seen") }).collect())
+                .map(|rows| {
+                    rows.iter()
+                        .map(|s| SessionRef {
+                            id: text(s, "id").unwrap_or_default(),
+                            name: text(s, "name"),
+                            kind: text(s, "kind"),
+                            seen: at(s, "seen"),
+                            last: s.get("last").filter(|l| l.is_object()).map(|l| LastTurn { at: at(l, "at"), said: text(l, "said").unwrap_or_default(), uncommitted: list(l, "uncommitted").unwrap_or_default() }),
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
             log: value
                 .get("log")
@@ -394,6 +417,9 @@ impl Issue {
                 put(&mut row, "name", s.name.as_deref());
                 put(&mut row, "kind", s.kind.as_deref());
                 row.insert("seen".into(), num(s.seen));
+                if let Some(last) = &s.last {
+                    row.insert("last".into(), json!({ "at": num(last.at), "said": last.said, "uncommitted": last.uncommitted }));
+                }
                 Value::Object(row)
             })
             .collect();
@@ -429,8 +455,9 @@ pub enum Op {
     Create(Create),
     Update(Update),
     Note { key: String, text: String },
-    /// What an agent's journal says a turn changed: one row per path, the newest description wins. Writes no log entry.
-    Files { key: String, files: Vec<(String, String)> },
+    /// How an agent's turn ended: the files it changed, one row per path where the newest description wins, and its
+    /// session's last words. Writes no log entry.
+    Turn { key: String, files: Vec<(String, String)>, said: String, uncommitted: Vec<String> },
     /// With `children`, its child issues, theirs and so on go too. Otherwise they stay and lose their parent.
     Remove { key: String, children: bool },
 }
@@ -514,10 +541,12 @@ impl Op {
                 out.insert("key".into(), json!(key));
                 out.insert("text".into(), json!(text));
             }
-            Op::Files { key, files } => {
-                out.insert("kind".into(), json!("files"));
+            Op::Turn { key, files, said, uncommitted } => {
+                out.insert("kind".into(), json!("turn"));
                 out.insert("key".into(), json!(key));
                 out.insert("files".into(), Value::Array(files.iter().map(|(path, what)| json!({ "path": path, "what": what })).collect()));
+                out.insert("said".into(), json!(said));
+                out.insert("uncommitted".into(), json!(uncommitted));
             }
             Op::Remove { key, children } => {
                 out.insert("kind".into(), json!("remove"));
@@ -543,9 +572,11 @@ impl Op {
             Some("create") => Ok(Op::Create(Create { title: get("title").unwrap_or_default(), description: get("description"), status: get("status"), priority: get("priority"), branch: get("branch"), rel })),
             Some("update") => Ok(Op::Update(Update { key: key(), title: get("title"), description: get("description"), status: get("status"), priority: get("priority"), branch: get("branch"), pr: get("pr"), commit: get("commit"), rel })),
             Some("note") => Ok(Op::Note { key: key(), text: get("text").unwrap_or_default() }),
-            Some("files") => Ok(Op::Files {
+            Some("turn") => Ok(Op::Turn {
                 key: key(),
                 files: value["files"].as_array().map(|rows| rows.iter().map(|f| (text(f, "path").unwrap_or_default(), text(f, "what").unwrap_or_default())).collect()).unwrap_or_default(),
+                said: get("said").unwrap_or_default(),
+                uncommitted: list(value, "uncommitted").unwrap_or_default(),
             }),
             Some("remove") => Ok(Op::Remove { key: key(), children: value["children"] == true }),
             _ => Err("That isn't an operation Issues knows.".into()),
@@ -664,7 +695,7 @@ mod tests {
             "key": "WEB-1", "title": "A", "description": "d", "status": "in_progress", "type": "bug", "priority": "high", "parent": "WEB-9",
             "related": ["WEB-2"], "blockedBy": ["WEB-3"], "links": { "branch": "feat/a", "pr": "https://x.example/1", "commits": ["abc1234"] },
             "files": [{ "path": "a.rs", "what": "changed (+1 -0)", "at": 5, "session": { "id": "s", "name": "n", "kind": "opencode" } }],
-            "sessions": [{ "id": "s", "name": "n", "kind": "claude", "seen": 4 }],
+            "sessions": [{ "id": "s", "name": "n", "kind": "claude", "seen": 4, "last": { "at": 4, "said": "Fixed it.", "uncommitted": ["a.rs"] } }],
             "log": [{ "at": 1, "by": "you", "kind": "created", "text": "Created" }, { "at": 2, "by": { "id": "s", "name": "n", "via": "journal" }, "kind": "note", "text": "x" }, { "at": 3, "by": "git", "kind": "link", "text": "y" }],
             "createdAt": 1, "updatedAt": 6,
         });
@@ -681,7 +712,7 @@ mod tests {
             Op::Create(Create { title: "T".into(), description: Some("d".into()), status: Some("todo".into()), priority: Some("high".into()), branch: Some("b".into()), rel: Relations { kind: Some("epic".into()), parent: Some("WEB-1".into()), related_add: Some(vec!["WEB-2".into()]), ..Relations::default() } }),
             Op::Update(Update { key: "WEB-1".into(), title: Some("t".into()), pr: Some(String::new()), commit: Some("abc1234".into()), rel: Relations { blocked_by_remove: Some(vec!["WEB-3".into()]), ..Relations::default() }, ..Update::default() }),
             Op::Note { key: "WEB-1".into(), text: "n".into() },
-            Op::Files { key: "WEB-1".into(), files: vec![("a".into(), "b".into())] },
+            Op::Turn { key: "WEB-1".into(), files: vec![("a".into(), "b".into())], said: "Done.".into(), uncommitted: vec!["a".into()] },
             Op::Remove { key: "WEB-1".into(), children: true },
         ];
         for op in ops {
