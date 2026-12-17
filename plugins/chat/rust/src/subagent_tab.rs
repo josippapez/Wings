@@ -343,8 +343,12 @@ mod tests {
         let opened: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "openView").map(|(_, params)| params["args"].clone()).collect();
         // The chat the subagent's page belongs to is the artifact's opener, which "Ask Claude" goes back to.
         assert_eq!(opened, [json!({ "url": "https://claude.ai/artifact/abc", "account": { "name": "work" }, "opener": "chat:s1" })]);
-        // Any other link isn't the hook's: it goes to the system browser as before.
-        assert!(!chat::hook_link("https://example.com/"));
+        // Any other https link isn't an artifact: it goes to the plugin that handles it, else the browser, never to the artifact view.
+        assert!(chat::hook_link("https://example.com/"));
+        wings_plugin::task::block_on(async {});
+        assert_eq!(calls.borrow().iter().filter(|(method, _)| method == "openView").count(), 1);
+        assert!(calls.borrow().iter().any(|(method, params)| method == "openLink" && params["text"] == "https://example.com/"));
+        assert!(!chat::hook_link("mailto:a@example.com"));
     }
 
     #[test]

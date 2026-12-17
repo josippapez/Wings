@@ -435,12 +435,24 @@ pub(crate) fn link_account(c: &Chat) -> Value {
     }
 }
 
-/// A click on a link in a chat: an artifact opens in a tab of its own under this chat's account, any other link in the
-/// system browser.
+/// A click on a link in a chat: an artifact opens in a tab of its own under this chat's account, an address a Wings plugin
+/// handles (a pull request in the PR tracker) in that plugin, any other link in the system browser.
 pub(crate) fn open_link(href: &str) {
     if !hook_link(href) {
         host::open_url(href);
     }
+}
+
+/// Opens `url` in the Wings plugin that handles it, or in the system browser when none does. The plugin's call is made now,
+/// as Wings opens a link only right after the click that asked.
+pub(crate) fn open_in_plugin_or_browser(url: &str) {
+    let opening = host::open_link(url);
+    let url = url.to_owned();
+    task::spawn(async move {
+        if opening.await.is_err() {
+            host::open_url(&url);
+        }
+    });
 }
 
 /// The account a link on this page opens under: on a subagent's page the one its chat said, else this chat's.
@@ -455,9 +467,17 @@ fn page_opener() -> Option<String> {
     (!session.is_empty()).then(|| crate::subagents::chat_page(&session))
 }
 
-/// Opens `href` in a tab of its own when it is an artifact link, and says whether it did: the markdown's link hook.
+/// Opens `href` when the chat has a place for it, and says whether it did: the markdown's link hook. An artifact link opens
+/// in a tab of its own; any other https link in the plugin that handles it, else the browser (`open_in_plugin_or_browser`).
 pub(crate) fn hook_link(href: &str) -> bool {
-    crate::artifact::open_link(href, page_account(), page_opener())
+    if crate::artifact::open_link(href, page_account(), page_opener()) {
+        return true;
+    }
+    if !href.starts_with("https://") {
+        return false;
+    }
+    open_in_plugin_or_browser(href);
+    true
 }
 
 /// The account this chat's links open under, for its subagents' pages (`subagent_relay`).
@@ -490,6 +510,7 @@ pub fn start() {
     }
     wings_plugin::run_filled(crate::view::view);
     wings_plugin::markdown::set_link_hook(hook_link);
+    wings_plugin::markdown::set_link_card(crate::refs_view::link_card);
     crate::subagent_relay::start();
     crate::link::listen();
     crate::auto_continue::start();

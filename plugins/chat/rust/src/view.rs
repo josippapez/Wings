@@ -121,6 +121,7 @@ pub(crate) const LIST_HEIGHT: u32 = 280;
 pub fn view() -> Vec<Node> {
     let page = chat::with(|c| {
         crate::refs_view::scan(c);
+        crate::refs_view::publish(c);
         wings_plugin::ui::palette(crate::mods_view::palette(c));
         crate::search::refresh(c);
         crate::bookmarks::refresh(c);

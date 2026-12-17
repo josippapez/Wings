@@ -10,19 +10,18 @@ use wings_plugin::{
 use crate::{
     chat::Chat,
     forge_call::{Check, Link, State, Verb, call_of, state_of},
-    refs_view,
     session::{Row, Tool},
     view::lead,
 };
 
 /// Lucide's `git-pull-request`, `git-merge`, `circle-dot`, `tag`, `message-circle`, `circle-x` and `circle-check`, in 24-point boxes.
-const PULL: [&str; 4] = ["M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v12", "M18 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M13 6h3a2 2 0 0 1 2 2v7"];
-const MERGE: [&str; 3] = ["M18 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v6a3 3 0 0 0 3 3h3"];
-const ISSUE: [&str; 2] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "M12 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z"];
+pub(crate) const PULL: [&str; 4] = ["M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v12", "M18 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M13 6h3a2 2 0 0 1 2 2v7"];
+pub(crate) const MERGE: [&str; 3] = ["M18 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6z", "M6 9v6a3 3 0 0 0 3 3h3"];
+pub(crate) const ISSUE: [&str; 2] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "M12 11a1 1 0 1 0 0 2a1 1 0 0 0 0-2z"];
 const TAG: [&str; 2] = ["M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z", "M7.5 7.5h.01"];
 const COMMENT: [&str; 1] = ["M7.9 20A9 9 0 1 0 4 16.1L2 22Z"];
-const CIRCLE_X: [&str; 3] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "m15 9-6 6", "m9 9 6 6"];
-const CIRCLE_CHECK: [&str; 2] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "m9 12 2 2 4-4"];
+pub(crate) const CIRCLE_X: [&str; 3] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "m15 9-6 6", "m9 9 6 6"];
+pub(crate) const CIRCLE_CHECK: [&str; 2] = ["M12 22a10 10 0 1 0 0-20a10 10 0 0 0 0 20", "m9 12 2 2 4-4"];
 
 /// The most of a comment a card quotes, and the most failing checks it names.
 const QUOTED: usize = 240;
@@ -40,12 +39,8 @@ fn known_pull(c: &Chat, at: usize, number: u64) -> Option<(Link, String)> {
     })
 }
 
-fn open_url(url: &str) {
-    if url.contains("/pull/") { refs_view::open_pull_request(url) } else { crate::chat::open_link(url) }
-}
-
 fn open_button(label: &str, url: String, id: &str) -> Node {
-    button(label, "ghost", false, move || open_url(&url)).prop("size", "sm").prop("title", "Open it in the browser").key(format!("forge-open-{id}"))
+    button(label, "ghost", false, move || crate::chat::open_link(&url)).prop("size", "sm").prop("title", "Open it in the browser").key(format!("forge-open-{id}"))
 }
 
 fn reference(number: Option<u64>) -> Option<Node> {
@@ -177,7 +172,7 @@ pub fn card_of(tool: &Tool, at: usize, c: &Chat) -> Node {
             };
             let open = link.as_ref().map(|link| {
                 let label = link.number.map_or("Open".to_owned(), |number| format!("Open #{number}"));
-                button(label.as_str(), "outline", false, { let url = link.url.clone(); move || open_url(&url) }).prop("size", "sm").prop("title", "The pull request gh found").key(format!("forge-open-{id}"))
+                button(label.as_str(), "outline", false, { let url = link.url.clone(); move || crate::chat::open_link(&url) }).prop("size", "sm").prop("title", "The pull request gh found").key(format!("forge-open-{id}"))
             });
             row()
                 .prop("gap", "s")

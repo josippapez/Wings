@@ -407,7 +407,7 @@ fn add_menu(c: &Chat, front: Pane) -> Node {
         (crate::pull::Load::Found(pr), true) => Some(pr.url.clone()),
         _ => None,
     })
-    .map(|url| view::menu_item("Pull request", move || crate::refs_view::open_pull_request(&url)).prop("title", "The branch's pull request, in its own tab"));
+    .map(|url| view::menu_item("Pull request", move || crate::chat::open_in_plugin_or_browser(&url)).prop("title", "The branch's pull request, in its own tab"));
     let side = c.home.is_none().then(|| view::menu_item("Side chat", chat::side_chat).prop("title", "A new chat in this folder, in a tab beside this one"));
     let panes = [(Pane::Tasks, "Tasks"), (Pane::Session, "Session"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
         .into_iter()

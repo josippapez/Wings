@@ -165,6 +165,8 @@ mod pull;
 mod pull_view;
 #[cfg(feature = "chat")]
 mod refs_view;
+#[cfg(feature = "chat")]
+mod link_card;
 mod session;
 #[cfg(any(feature = "chat", feature = "settings"))]
 mod claude_version;

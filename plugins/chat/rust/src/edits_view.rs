@@ -223,7 +223,15 @@ fn spans_node(source: &str, cwd: &str, known: &dyn Fn(&str) -> bool) -> Node {
             },
             Span::Strong(words) => line.child(Node::new("Text").prop("weight", "strong").text(words)),
             Span::Del(words) => line.child(Node::new("Text").prop("tone", "muted").prop("strike", true).text(words)),
-            Span::Link { text: label, href } => line.child(Node::new("Text").prop("href", href.as_str()).on("onClick", move |_| chat::open_link(&href)).text(label)),
+            Span::Link { text: label, href } => {
+                // This renderer draws its own links, so the card the SDK's gives (`set_link_card`) is made here.
+                let card = crate::refs_view::link_card(&href);
+                let link = Node::new("Text").prop("href", href.as_str()).on("onClick", move |_| chat::open_link(&href)).text(label);
+                line.child(match card {
+                    Some(card) => wings_plugin::ui::hover_card(link, card, 300),
+                    None => link,
+                })
+            }
         };
     }
     line

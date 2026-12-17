@@ -168,10 +168,32 @@ exec /usr/bin/git "$@""##,
     script(
         bin.join("gh"),
         r##"if [ -n "$CHAT_ISSUES" ] && [ "$1" = issue ]; then cat "$CHAT_ISSUES/gh.json"; exit 0; fi
+if [ "$1 $2" = "issue view" ]; then echo '{"title":"The discount shows -0.00 on an empty cart","state":"OPEN","stateReason":null,"author":{"login":"mia"},"assignees":[{"login":"ana"}],"labels":[{"name":"bug"},{"name":"checkout"}],"comments":[{},{},{}],"updatedAt":"2026-12-16T09:00:00Z"}'; exit 0; fi
 if [ "$1 $2" = "pr view" ] && [ "$5" = autoMergeRequest ]; then if [ -n "$CHAT_AUTO" ]; then echo '{"autoMergeRequest":{"enabledAt":"2026-12-04T10:00:00Z"}}'; else echo '{"autoMergeRequest":null}'; fi; exit 0; fi
 case "$3" in
-*/pull/42) echo '{"title":"Round the discount in cents","state":"OPEN","isDraft":false,"author":{"login":"ana"},"headRefName":"fix/discount","baseRefName":"main","reviewDecision":"REVIEW_REQUIRED","additions":12,"deletions":3,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"FAILURE"},{"status":"IN_PROGRESS","conclusion":""}]}';;
+*/pull/42) echo '{"title":"Round the discount in cents","state":"OPEN","isDraft":false,"author":{"login":"ana"},"headRefName":"fix/discount","baseRefName":"main","reviewDecision":"REVIEW_REQUIRED","additions":12,"deletions":3,"changedFiles":4,"updatedAt":"2026-12-17T08:00:00Z","latestReviews":[{"state":"APPROVED"}],"reviewRequests":[{"login":"ivo"}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"FAILURE"},{"status":"IN_PROGRESS","conclusion":""}]}';;
 *) echo '{"title":"Checkout: one test for the rounding","state":"MERGED","isDraft":false,"author":{"login":"ivo"},"headRefName":"test/rounding","baseRefName":"main","reviewDecision":"APPROVED","additions":40,"deletions":0,"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}';;
+esac"##,
+    );
+    // `glab` is signed in to gitlab.example.com and answers the merge request, its approvals and jobs, and the issue the
+    // `link-card` scenes name. `az` answers their Azure pull request and work item.
+    script(
+        bin.join("glab"),
+        r##"if [ "$1 $2" = "auth status" ]; then echo '{"hosts":[{"host":"gitlab.example.com","state":"ok"}]}'; exit 0; fi
+case "$4" in
+*/approvals) echo '{"approved_by":[{"user":{"username":"ana"}}]}';;
+*/jobs*) echo '[{"status":"success"},{"status":"success"},{"status":"running"}]';;
+*/merge_requests/*) echo '{"title":"Cache the price list per region","state":"opened","draft":false,"author":{"username":"ivo"},"source_branch":"perf/price-cache","target_branch":"main","changes_count":"5","updated_at":"2026-12-17T07:00:00Z","reviewers":[{"username":"ana"},{"username":"mia"}],"head_pipeline":{"id":31,"project_id":3}}';;
+*/issues/*) echo '{"title":"Prices round twice in the cart","state":"closed","author":{"username":"mia"},"assignees":[{"username":"ivo"}],"labels":["bug"],"user_notes_count":2,"updated_at":"2026-12-15T12:00:00Z"}';;
+*) exit 1;;
+esac"##,
+    );
+    script(
+        bin.join("az"),
+        r##"case "$1 $2" in
+"repos pr") echo '{"title":"Send the order email once","status":"active","isDraft":false,"createdBy":{"displayName":"Ivo Kos"},"sourceRefName":"refs/heads/fix/order-email","targetRefName":"refs/heads/main","reviewers":[{"displayName":"Ana Horvat","vote":10},{"displayName":"My Project Team","vote":0,"isContainer":true}],"creationDate":"2026-12-16T10:00:00Z"}';;
+"boards work-item") printf '%s\n' '{"fields":{"System.Title":"Checkout times out for carts over 50 items","System.WorkItemType":"Bug","System.State":"Active","System.AssignedTo":{"displayName":"Ana Horvat"},"System.TeamProject":"My Project","System.IterationPath":"My Project\\Sprint 12","System.AreaPath":"My Project\\Checkout","System.ChangedDate":"2026-12-16T15:00:00Z"}}';;
+*) exit 1;;
 esac"##,
     );
     // Wings finds programs on the login shell's PATH, so the scene's shell names the fake's folder.
@@ -1404,6 +1426,12 @@ esac"##,
         user("Review https://github.com/acme/shop/pull/42 before we merge it."),
         text("It rounds the discount in cents now, and one check fails. The test for it went in with https://github.com/acme/shop/pull/37."),
     ]);
+    // A reply whose links name a pull request, a merge request, an issue and a work item: each has a card under it.
+    let forge_links = opened(vec![
+        init.clone(),
+        user("Where are we on the checkout work?"),
+        text("Four things are open:\n\n- [Round the discount](https://github.com/acme/shop/pull/42) waits for one more review.\n- [The price cache](https://gitlab.example.com/g/p/-/merge_requests/7) has one job still running.\n- [The empty cart bug](https://github.com/acme/shop/issues/51) is with Ana.\n- [The slow checkout](https://dev.azure.com/acme/My%20Project/_workitems/edit/1234) is in this sprint."),
+    ]);
     let mentioned_long_label = opened(vec![
         init.clone(),
         user("Review https://github.com/Acmecorp.Payments.Ledger/Acmecorp.Payments.Ledger/pull/4821 and https://github.com/Acmecorp.Checkout.Portal/Acmecorp.Checkout.Portal/pull/4832."),
@@ -1945,6 +1973,14 @@ esac"##,
         // The pointer on a pull request's row shows its card.
         ("mentioned-card", mentioned.clone(), None, Some("press:Session details;wait:800;hover:-220,157"), "Mentioned"),
         // Part way through the wait before the card opens: the cue fills by the pointer, and no card yet.
+        // Links in a reply, and the pointer on each, which shows its card under the link.
+        ("link-cards", forge_links.clone(), None, Some("wait:1500"), "Four things are open"),
+        ("link-card-pr", forge_links.clone(), None, Some("wait:1500;hover:220,161"), "Four things are open"),
+        ("link-card-mr", forge_links.clone(), None, Some("wait:1500;hover:210,182"), "Four things are open"),
+        ("link-card-issue", forge_links.clone(), None, Some("wait:1500;hover:220,203"), "Four things are open"),
+        ("link-card-work-item", forge_links.clone(), None, Some("wait:1500;hover:215,224"), "Four things are open"),
+        ("link-card-pr-narrow", forge_links.clone(), None, Some("wait:1500;hover:84,161"), "Four things are open"),
+        ("link-card-work-item-narrow", forge_links, None, Some("wait:1500;hover:79,224"), "Four things are open"),
         ("mentioned-cue", mentioned, None, Some("press:Session details;wait:800;hovercue:-220,157;wait:1500"), "Mentioned"),
         ("long-draft", opened(vec![init.clone()]), None, Some(long_draft.as_str()), "What should Claude do?"),
         ("long-older", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, Some(older.as_str()), "Step 41: run the checkout suite"),
@@ -2973,6 +3009,9 @@ esac"##,
         } else if name == "chat-threads-blocked" {
             // At 640 the Threads pane takes the page's place, the conversation's foot with it.
             &[1280.0, 1000.0]
+        } else if name.starts_with("link-card-") {
+            // The pointer rests on a link, which sits at another x in each width.
+            if name.ends_with("-narrow") { &[640.0] } else { &[1000.0] }
         } else if name == "prompt-rail" {
             // The rail is drawn only where the tab has room beside the conversation's column, so 640 has none to show.
             &[1000.0]

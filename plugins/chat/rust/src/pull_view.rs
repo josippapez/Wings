@@ -58,7 +58,7 @@ fn found(c: &Chat, pr: &Pr, auto: &Auto, busy: bool) -> Vec<Node> {
         .child(stack().prop("grow", true).child(small(pr.title.as_str()).prop("tone", "muted").prop("truncate", true)))
         .child(state_badge(pr));
     // A click opens it in Wings' own PR tab, as a PR the conversation names does.
-    let head = list_button([title], move || crate::refs_view::open_pull_request(&open)).prop("title", pr.title.as_str());
+    let head = list_button([title], move || crate::chat::open_in_plugin_or_browser(&open)).prop("title", pr.title.as_str());
     let url = pr.url.clone();
     let no_claude = c.input.is_none();
     let mut actions = row().prop("gap", "s").prop("wrap", true).child(ui::button("Open", "outline", false, move || host::open_url(&url)).prop("size", "sm").prop("title", "Open it in the browser"));

@@ -319,7 +319,7 @@ fn pull_row(c: &chat::Chat) -> Option<Node> {
         .prop("gap", "none")
         .child(text(truncate(&pr.title, TITLE_SHOWN)).prop("size", "small").prop("clamp", true).prop("title", pr.title.as_str()))
         .child(end_words(if pr.state == crate::pull::State::Open { format!("{} · {}", pr.reference, crate::pull::checks_text(pr.checks)) } else { pr.reference.clone() }));
-    let head = place_row(&crate::pull_view::PR_ICON, words, None, move || crate::refs_view::open_pull_request(&open)).prop("title", pr.title.as_str());
+    let head = place_row(&crate::pull_view::PR_ICON, words, None, move || crate::chat::open_in_plugin_or_browser(&open)).prop("title", pr.title.as_str());
     let merge = (pr.state == crate::pull::State::Open && pr.github && pr.mergeable)
         .then(|| button("Merge", "outline", false, crate::pull::ask_merge).prop("size", "sm").prop("title", "Merge it on GitHub, after you confirm"));
     Some(row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(head)).maybe(merge).key("place-pr"))
