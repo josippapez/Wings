@@ -13,7 +13,7 @@ use super::{
     PageView,
     selection_view::{Mark, Written, with_found, with_selection},
     tone_color,
-    tree::{Avatar, Length, Node, Skeleton, Tone, Weight},
+    tree::{Avatar, HoverCard, Length, Node, Skeleton, Tone, Weight},
 };
 use crate::{
     page::links::{LinkTarget, PageLinks},
@@ -36,6 +36,8 @@ struct Style {
     link: Option<usize>,
     /// The address of a link the page drew, for a right-click on it.
     href: Option<String>,
+    /// The `HoverCard` inside the line whose trigger the run is.
+    card: Option<u64>,
 }
 
 /// A run of the line's text with a look of its own.
@@ -88,8 +90,16 @@ fn collect(
                     mark: outer.mark || inner.mark,
                     link: None,
                     href: inner.href.clone().or_else(|| outer.href.clone()),
+                    card: outer.card,
                 };
                 if !collect(&inner.children, &style, text, spans, first) {
+                    return false;
+                }
+            }
+            // A card on a run of the line, like a link's preview: what it holds is the run.
+            Node::HoverCard(card) => {
+                let style = Style { card: Some(card.id), ..outer.clone() };
+                if !collect(&card.children, &style, text, spans, first) {
                     return false;
                 }
             }
@@ -128,7 +138,79 @@ fn highlight(style: &Style) -> HighlightStyle {
     }
 }
 
+/// The runs of a line that are cards' triggers, one for each card: from the start of its first span to the end of its last.
+fn run_cards(spans: &[Span]) -> Vec<(u64, Range<usize>)> {
+    let mut runs: Vec<(u64, Range<usize>)> = Vec::new();
+    for span in spans {
+        let Some(id) = span.style.card else { continue };
+        match runs.iter_mut().find(|(card, _)| *card == id) {
+            Some((_, range)) => *range = range.start.min(span.range.start)..range.end.max(span.range.end),
+            None => runs.push((id, span.range.clone())),
+        }
+    }
+    runs
+}
+
+/// The `HoverCard`s inside a line's nodes.
+fn cards_in(nodes: &[Node]) -> Vec<&HoverCard> {
+    let mut cards = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Text(text) => cards.extend(cards_in(&text.children)),
+            Node::HoverCard(card) => {
+                cards.push(card);
+                cards.extend(cards_in(&card.children));
+            }
+            _ => {}
+        }
+    }
+    cards
+}
+
+/// The piece of `range` laid out on the line the pointer at `at` is on, in the window, or its first piece: where a card on
+/// the run opens under.
+fn piece_at(layout: &TextLayout, text: &str, range: &Range<usize>, at: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    let starts: Vec<usize> = text.get(range.clone())?.char_indices().map(|(i, _)| range.start + i).chain([range.end]).collect();
+    let height = layout.line_height();
+    let pieces = pieces(layout, &starts, height);
+    let (from, to) = pieces.iter().find(|(from, _)| at.y >= from.y && at.y < from.y + height).or(pieces.first())?;
+    Some(Bounds::from_corners(*from, point(to.x, from.y + height)))
+}
+
+/// What a line's text does as the pointer moves over it, for the cards on its runs (`run_cards`): the card whose run the
+/// pointer is on is over, the others aren't.
+type CardHover = Box<dyn Fn(Option<usize>, &gpui::MouseMoveEvent, &mut gpui::Window, &mut gpui::App)>;
+
 impl PageView {
+    /// `card_hover` for the line of `text` drawn with `layout`, whose `nodes` were collected into `spans`. None when the
+    /// line has no card.
+    fn card_hover(&self, nodes: &[Node], spans: &[Span], text: &str, layout: &TextLayout, cx: &mut Context<Self>) -> Option<CardHover> {
+        let runs = run_cards(spans);
+        if runs.is_empty() {
+            return None;
+        }
+        let empty: Vec<u64> = cards_in(nodes).iter().filter(|card| card.card.is_empty()).map(|card| card.id).collect();
+        let (view, text, layout) = (cx.weak_entity(), text.to_owned(), layout.clone());
+        Some(Box::new(move |index, event, window, cx| {
+            let _ = view.update(cx, |view, cx| {
+                for (id, range) in &runs {
+                    let over = index.is_some_and(|index| range.contains(&index));
+                    let anchor = over.then(|| piece_at(&layout, &text, range, event.position)).flatten();
+                    view.line_card_over(*id, empty.contains(id), anchor, over, window, cx);
+                }
+            });
+        }))
+    }
+
+    /// `element`, a drawn line, with the cards of the `HoverCard`s among its `nodes`, if any.
+    fn with_cards(&self, line: u64, nodes: &[Node], element: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let cards = cards_in(nodes);
+        if cards.is_empty() {
+            return element;
+        }
+        self.with_line_cards(line, element, &cards, cx)
+    }
+
     /// `nodes` as one wrapping line of text, when they are strings and `Text` spans; None for anything else. Spans
     /// that are clicked send the page their `onClick`. With `select`, dragging over it selects words.
     pub(super) fn rich_text(&self, nodes: &[Node], select: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -158,15 +240,18 @@ impl PageView {
             styled = styled.with_font_family_overrides(families);
         }
         let written = written(&spans);
+        let hover = self.card_hover(nodes, &spans, &text, &layout, cx);
+        let carded: Vec<Range<usize>> = run_cards(&spans).into_iter().map(|(_, range)| range).collect();
         let (ranges, handlers): (Vec<_>, Vec<_>) = spans
             .into_iter()
             .filter_map(|span| span.style.click.map(|handler| (span.range, handler)))
             .unzip();
         let finish = |element: AnyElement, cx: &mut Context<Self>| {
             let element = with_chips(element, layout.clone(), &text, &chips);
+            let element = self.with_cards(id, nodes, element, cx);
             if select { self.selectable(id.into(), text.clone(), written.clone(), layout.clone(), element, cx) } else { element }
         };
-        if ranges.is_empty() {
+        if ranges.is_empty() && hover.is_none() {
             return Some(finish(styled.into_any_element(), cx));
         }
         let view = cx.weak_entity();
@@ -174,14 +259,23 @@ impl PageView {
         // move redraws the page, and the text says where the pointer is only when that changes.
         let pointed = self.pointed_chars.borrow_mut().entry(id).or_default().clone();
         let on = pointed.clone();
-        let interactive = InteractiveText::new(ElementId::NamedInteger("page-rich".into(), id), styled)
-            .on_hover(move |index, _, _, _| on.set(index));
+        let interactive = InteractiveText::new(ElementId::NamedInteger("page-rich".into(), id), styled).on_hover(move |index, event, window, cx| {
+            on.set(index);
+            if let Some(hover) = &hover {
+                hover(index, &event, window, cx);
+            }
+        });
         // A link's address shows as a tooltip while the pointer rests on it. GPUI builds it from the window, not from
         // the page, so a move over the line draws no more than it did.
         let interactive = if links.is_empty() {
             interactive
         } else {
-            let addresses: Vec<(Range<usize>, SharedString)> = links.iter().map(|(range, href, _)| (range.clone(), href.clone().into())).collect();
+            // A link with a card shows the card instead.
+            let addresses: Vec<(Range<usize>, SharedString)> = links
+                .iter()
+                .filter(|(range, ..)| !carded.iter().any(|card| card.start < range.end && range.start < card.end))
+                .map(|(range, href, _)| (range.clone(), href.clone().into()))
+                .collect();
             interactive.tooltip(move |index, window, cx| {
                 let (_, href) = addresses.iter().find(|(range, _)| range.contains(&index))?;
                 Some(crate::ui::tooltip(href.clone(), None)(window, cx))
@@ -373,6 +467,10 @@ impl PageView {
             .unzip();
         let view = cx.weak_entity();
         let text_element = InteractiveText::new(ElementId::NamedInteger("page-linked".into(), id), styled);
+        let text_element = match self.card_hover(nodes, &spans, &text, &layout, cx) {
+            Some(hover) => text_element.on_hover(move |index, event, window, cx| hover(index, &event, window, cx)),
+            None => text_element,
+        };
         let linked = crate::ui::tap_text(ElementId::NamedInteger("page-linked-tap".into(), id), text_element, layout.clone(), ranges, move |index, window, cx| {
             match clicks.get(index) {
                 Some(Click::Page(handler)) => {
@@ -389,6 +487,7 @@ impl PageView {
         })
         .into_any_element();
         let linked = with_chips(linked, layout.clone(), &text, &chips);
+        let linked = self.with_cards(id, nodes, linked, cx);
         Some(self.selectable(id.into(), text, written(&spans), layout, linked, cx))
     }
 }

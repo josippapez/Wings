@@ -4514,6 +4514,71 @@ fn a_hover_card_shows_while_the_pointer_is_on_what_it_is_for_and_goes_once_it_le
     settle(&app, &mut window, |view| !view.hover_card_shown(1));
 }
 
+/// A line of text with a link in it, as a chat message draws a pull request's address: "See ", the link, " for details."
+/// In a page 160 wide (`open_at`) the link wraps. With `card`, the link is a `HoverCard`'s trigger and the card says "Fix
+/// the build".
+fn line_card_page(card: bool) -> String {
+    fake::page("page", move |_| {
+        let link = json!({ "id": 4, "type": "Text", "props": { "href": "https://example.com/o/r/pull/1", "onClick": "4:onClick" },
+            "children": [text_node(5, "the pull request that fixes it")] });
+        let run = match card {
+            true => json!({ "id": 3, "type": "HoverCard", "props": { "width": 240 }, "children": [link,
+                { "id": 6, "type": "Slot", "props": { "name": "card" }, "children": [text(7, 8, "Fix the build".into())] }] }),
+            false => link,
+        };
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Text", "children": [text_node(2, "See "), run, text_node(10, " for details.")] },
+            text(11, 12, "Elsewhere".into())] })
+    })
+}
+
+/// A card on a link inside a line was laid out as boxes: the line broke apart around the link, and the card opened under
+/// the whole wrapped link. Now the line stays one text and the card opens under the piece of the link the pointer is on.
+#[test]
+fn a_card_on_a_link_inside_a_line_opens_under_the_piece_of_the_link_the_pointer_is_on() {
+    let (app, mut window) = open_at(&line_card_page(true), 160.0);
+    settle(&app, &mut window, shows("Elsewhere"));
+    window.simulate_mouse_move(point(px(4.0), px(8.0)));
+    app.run_until_parked();
+    assert!(!window.read(|view, _| view.hover_card_waiting(3)), "\"See\" isn't the link");
+    window.simulate_mouse_move(point(px(60.0), px(8.0)));
+    settle(&app, &mut window, |view| view.hover_card_waiting(3));
+    app.advance_clock(crate::page::view::hover_card_view::OPEN_DELAY);
+    settle(&app, &mut window, |view| view.hover_card_shown(3));
+    let anchor = window.read(|view, _| view.hover_card_anchor(3));
+    assert!(f32::from(anchor.size.height) < 24.0 && f32::from(anchor.origin.y) < 8.0, "the card isn't under the link's first line: {anchor:?}");
+    assert!(f32::from(anchor.origin.x) > 10.0, "the piece starts where the link does, after \"See \": {anchor:?}");
+    // Along the link the card stays open, and the page never hears of it.
+    window.simulate_mouse_move(point(px(100.0), px(8.0)));
+    app.run_until_parked();
+    assert!(window.read(|view, _| view.hover_card_shown(3) && !view.hover_card_waiting(3) && !view.acted()));
+    window.simulate_mouse_move(point(px(400.0), px(280.0)));
+    settle(&app, &mut window, |view| !view.hover_card_shown(3));
+}
+
+/// Moving the pointer along a link with a card draws the page no more than along the same link without one: only coming
+/// onto it (the wait) is new.
+#[test]
+fn moving_along_a_link_with_a_card_draws_the_page_no_more_than_along_a_plain_link() {
+    let along = |card: bool| {
+        let (app, mut window) = open_at(&line_card_page(card), 160.0);
+        settle(&app, &mut window, shows("Elsewhere"));
+        window.simulate_mouse_move(point(px(40.0), px(8.0)));
+        app.run_until_parked();
+        window.draw();
+        let before = window.read(|view, _| view.renders());
+        for x in (45..=130).step_by(5) {
+            window.simulate_mouse_move(point(px(x as f32), px(8.0)));
+            app.run_until_parked();
+            window.draw();
+        }
+        window.read(|view, _| view.renders()) - before
+    };
+    let (plain, carded) = (along(false), along(true));
+    eprintln!("[measure] page renders over 18 moves along a link: {plain} plain, {carded} with a card");
+    assert_eq!(carded, plain);
+}
+
 #[test]
 fn a_hover_card_does_not_open_before_its_delay() {
     let (app, mut window) = open(hover_card_page());

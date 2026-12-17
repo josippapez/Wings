@@ -407,6 +407,14 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
 
 thread_local! {
     static LINK_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> bool>>> = const { std::cell::RefCell::new(None) };
+    static LINK_CARD: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> Option<Node>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Gives a link in the Markdown `markdown` draws a card of what it points to, which Wings shows while the pointer rests on
+/// the link (`hover_card`, 300 wide): `card` gets the address and returns what the card shows, or None for a plain link.
+/// A Wings before 0.2.228 lays a line with such a link out as boxes, so a plugin that sets it needs that version.
+pub fn set_link_card(card: impl Fn(&str) -> Option<Node> + 'static) {
+    LINK_CARD.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(card)));
 }
 
 /// Lets the page answer a click on a link in the Markdown `markdown` draws before Wings' default of opening it in the
@@ -436,7 +444,14 @@ fn spans(source: &str) -> Node {
             Span::Strong(t) => line.child(Node::new("Text").prop("weight", "strong").text(t)),
             Span::Del(t) => line.child(Node::new("Text").prop("tone", "muted").prop("strike", true).text(t)),
             // `href` tells Wings the address, for a right-click on it.
-            Span::Link { text, href } => line.child(Node::new("Text").prop("href", href.as_str()).on("onClick", open_link(href)).text(text)),
+            Span::Link { text, href } => {
+                let card = LINK_CARD.with(|slot| slot.borrow().clone()).and_then(|card| card(&href));
+                let link = Node::new("Text").prop("href", href.as_str()).on("onClick", open_link(href)).text(text);
+                line.child(match card {
+                    Some(card) => crate::ui::hover_card(link, card, 300),
+                    None => link,
+                })
+            }
         };
     }
     line
@@ -587,6 +602,16 @@ mod tests {
         let json = crate::ui::tree_json(list_node(*start, items, |words| text(words))).to_string();
         let at = |mark: &str| json.find(mark).unwrap_or_else(|| panic!("{mark} in {json}"));
         assert!(at("\"1.\"") < at("\"2.\"") && at("\"2.\"") < at("\u{2022}") && at("\u{2022}") < at("\"3.\""), "{json}");
+    }
+
+    #[test]
+    fn a_link_the_card_hook_knows_is_in_a_hover_card_and_any_other_stays_a_plain_link() {
+        set_link_card(|href| href.ends_with("/pull/1").then(|| text("PR one")));
+        let line = crate::ui::tree_json(spans("see https://a.example/o/r/pull/1 and https://a.example/docs"));
+        let kinds: Vec<&str> = line["children"].as_array().unwrap().iter().map(|child| child["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["#text", "HoverCard", "#text", "Text"], "{line}");
+        let card = line["children"][1].to_string();
+        assert!(card.contains("/pull/1") && card.contains("PR one") && !card.contains("/docs"), "{card}");
     }
 
     #[test]

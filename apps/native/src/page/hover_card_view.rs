@@ -3,7 +3,7 @@
 use super::*;
 use crate::ui::behaviors::popup;
 use crate::ui::{hover_cue, live};
-use gpui::{Bounds, canvas};
+use gpui::{Bounds, Point, canvas};
 use std::time::Duration;
 
 /// The room between what the card is for and the card, which the pointer crosses without the card going away.
@@ -24,8 +24,11 @@ struct Waiting {
 
 #[derive(Default)]
 pub(super) struct HoverState {
-    /// Where what it holds was last drawn, in the window.
+    /// Where what it holds was last drawn, in the window. For a card on a run of a line of text, the piece of the run the
+    /// pointer came onto, which the card opens under.
     bounds: Bounds<Pixels>,
+    /// For a card on a run of a line of text, where the line was last drawn: the cue is placed from it.
+    line: Bounds<Pixels>,
     over_trigger: bool,
     over_card: bool,
     shown: bool,
@@ -68,27 +71,38 @@ impl PageView {
             // and an open card goes. What the press opens can take the pointer off it without a leave ever arriving, which
             // left the card open, or opening, over a pointer that was elsewhere.
             .capture_any_mouse_down(cx.listener(move |view, _, _, cx| view.hover_card_pressed(id, cx)))
-            // Only while a piece puts the page on screen with the layer for it (`spin_in_layer`): in the page a bar that
-            // fills would draw the page at every step. Without one the delay still applies and the cue is left out.
-            .when_some(waiting.filter(|_| self.spin_in_layer.get()), |el, waiting| {
-                let (fill, track) = (theme::palette().working << 8 | 0xff, theme::palette().muted_foreground << 8 | 0x59);
-                // The layer for progress bars draws it unclipped, so no scrolling list cuts it off, and under the pointer
-                // as it moves: the slot is only where it started.
-                el.child(
-                    div()
-                        .absolute()
-                        .left(waiting.bar.origin.x - bounds.origin.x)
-                        .top(waiting.bar.origin.y - bounds.origin.y)
-                        .w(px(hover_cue::WIDTH))
-                        .h(px(hover_cue::HEIGHT))
-                        .child(hover_cue::hover_cue_slot(format!("hover-cue-{id}"), waiting.started, OPEN_DELAY, fill, track)),
-                )
-            });
+            .when_some(self.cue(id, waiting, bounds.origin), |el, cue| el.child(cue));
+        match self.hover_card_popup(card, shown, bounds, cx) {
+            Some(popup) => trigger.child(popup).into_any_element(),
+            None => trigger.into_any_element(),
+        }
+    }
+
+    /// The cue of the card `id` while it waits to open, placed in a box whose top left is `origin` in the window. Only while
+    /// a piece puts the page on screen with the layer for it (`spin_in_layer`): in the page a bar that fills would draw the
+    /// page at every step. Without one the delay still applies and the cue is left out.
+    fn cue(&self, id: u64, waiting: Option<Waiting>, origin: Point<Pixels>) -> Option<AnyElement> {
+        let waiting = waiting.filter(|_| self.spin_in_layer.get())?;
+        let (fill, track) = (theme::palette().working << 8 | 0xff, theme::palette().muted_foreground << 8 | 0x59);
+        // The layer for progress bars draws it unclipped, so no scrolling list cuts it off, and under the pointer as it
+        // moves: the slot is only where it started.
+        Some(
+            div()
+                .absolute()
+                .left(waiting.bar.origin.x - origin.x)
+                .top(waiting.bar.origin.y - origin.y)
+                .w(px(hover_cue::WIDTH))
+                .h(px(hover_cue::HEIGHT))
+                .child(hover_cue::hover_cue_slot(format!("hover-cue-{id}"), waiting.started, OPEN_DELAY, fill, track))
+                .into_any_element(),
+        )
+    }
+
+    /// The card of `card` under `anchor` (in the window) while it shows, and as it fades out.
+    fn hover_card_popup(&self, card: &tree::HoverCard, shown: bool, anchor: Bounds<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = card.id;
         // Closed, the card fades out where it was instead of vanishing.
-        let phase = self.popovers.phase(format!("page-hover-card-{id}"), shown && !card.card.is_empty(), |this: &mut Self| &mut this.popovers, cx);
-        let Some(phase) = phase else {
-            return trigger.into_any_element();
-        };
+        let phase = self.popovers.phase(format!("page-hover-card-{id}"), shown && !card.card.is_empty(), |this: &mut Self| &mut this.popovers, cx)?;
         let leaving = matches!(phase, crate::ui::motion::Phase::Out(_));
         let body = div()
             .w(px(card.width))
@@ -128,9 +142,80 @@ impl PageView {
                 .into_any_element()
         };
         // The strip's own top is the gap, so the pointer crosses no hole.
-        trigger
-            .child(popup(bounds, strip).side_offset(0.0).layer())
-            .into_any_element()
+        Some(popup(anchor, strip).side_offset(0.0).layer())
+    }
+
+    /// `element`, a line of text whose runs `runs` are the triggers of `cards` (`HoverCard`s inside the line), with each
+    /// card's cue and card: the card opens under the piece of its run the pointer came onto. The line's text says when the
+    /// pointer comes onto a run or off it (`line_card_over`); leaving the line or pressing on it is heard here.
+    pub(super) fn with_line_cards(&self, line: u64, element: AnyElement, cards: &[&tree::HoverCard], cx: &mut Context<Self>) -> AnyElement {
+        let ids: Rc<Vec<u64>> = Rc::new(cards.iter().map(|card| card.id).collect());
+        let entity = cx.entity();
+        let measured = ids.clone();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                entity.update(cx, |view, _| {
+                    let mut states = view.hover_cards.borrow_mut();
+                    for id in measured.iter() {
+                        states.entry(*id).or_default().line = bounds;
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let (left, pressed) = (ids.clone(), ids.clone());
+        let mut wrapper = div()
+            .id(ElementId::NamedInteger("page-line-cards".into(), line))
+            .relative()
+            .child(measure)
+            .child(element)
+            .on_hover(cx.listener(move |view, over: &bool, window, cx| {
+                if !*over {
+                    for id in left.iter() {
+                        view.line_card_over(*id, false, None, false, window, cx);
+                    }
+                }
+            }))
+            // As on a `HoverCard`'s trigger: what the press opens can take the pointer away with no leave arriving.
+            .capture_any_mouse_down(cx.listener(move |view, _, _, cx| {
+                for id in pressed.iter() {
+                    if view.hover_cards.borrow().get(id).is_some_and(|state| state.over_trigger) {
+                        view.hover_card_pressed(*id, cx);
+                    }
+                }
+            }));
+        for card in cards {
+            let (shown, anchor, line, waiting) = self
+                .hover_cards
+                .borrow()
+                .get(&card.id)
+                .map_or((false, Bounds::default(), Bounds::default(), None), |state| (state.shown, state.bounds, state.line, state.waiting));
+            if let Some(cue) = self.cue(card.id, waiting, line.origin) {
+                wrapper = wrapper.child(cue);
+            }
+            if let Some(popup) = self.hover_card_popup(card, shown, anchor, cx) {
+                wrapper = wrapper.child(popup);
+            }
+        }
+        wrapper.into_any_element()
+    }
+
+    /// The pointer came onto the run of the card `id` in a line of text (`anchor` is the piece of it under the pointer, in
+    /// the window) or went off it. Moving along the run says nothing new.
+    pub(super) fn line_card_over(&mut self, id: u64, no_card: bool, anchor: Option<Bounds<Pixels>>, over: bool, window: &Window, cx: &mut Context<Self>) {
+        {
+            let mut states = self.hover_cards.borrow_mut();
+            let state = states.entry(id).or_default();
+            if state.over_trigger == over {
+                return;
+            }
+            if let Some(anchor) = anchor {
+                state.bounds = anchor;
+            }
+        }
+        self.hover_card_over(id, false, no_card, over, window, cx);
     }
 
     /// The pointer entered or left what a card is for, or the card. Coming onto what a card is for starts the wait
@@ -227,5 +312,11 @@ impl PageView {
     #[cfg(all(test, feature = "test-support"))]
     pub(crate) fn hover_card_shown(&self, id: u64) -> bool {
         self.hover_cards.borrow().get(&id).is_some_and(|state| state.shown)
+    }
+
+    /// What the card of `id` opens under, in the window.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn hover_card_anchor(&self, id: u64) -> Bounds<Pixels> {
+        self.hover_cards.borrow().get(&id).map_or(Bounds::default(), |state| state.bounds)
     }
 }
