@@ -80,6 +80,16 @@ pub(super) fn external(out: PathBuf, root: PathBuf) {
                 ..sidebar("suggest", &[], "Timer one")
             },
             sidebar("edit", &["Edit Code review"], "Save"),
+            // The edit form with its day moved back: "was" says where it came from.
+            sidebar("edit-day", &["Edit Code review", "Day before"], "was "),
+            // Saved on the day before: the sidebar goes to that day and says so.
+            sidebar("moved", &["Edit Code review", "Day before", "Save"], "Moved to"),
+            // A day with nothing logged, and its button that opens the composer on that day.
+            sidebar("empty-day", &["Monday 14 December, nothing logged"], "Nothing logged."),
+            sidebar("log-here", &["Monday 14 December, nothing logged", "Add time on this day"], "Mon 14 Dec"),
+            // The composer on Manual, and the week listed by day.
+            sidebar("manual", &["Manual"], "Day"),
+            sidebar("week", &["Week"], "Yesterday"),
             // The pointer on an entry: its buttons take the place of its times.
             State {
                 hover: Some((815.0, 500.0)),
@@ -106,6 +116,10 @@ pub(super) fn external(out: PathBuf, root: PathBuf) {
                 ..sidebar("edit-time", &["Edit Code review"], "Save")
             },
             popover("popover", "Timer one"),
+            State {
+                presses: &["Manual"],
+                ..popover("popover-manual", "Day")
+            },
             // The recent tasks that match, over the popover.
             State {
                 typed: Some("re"),
