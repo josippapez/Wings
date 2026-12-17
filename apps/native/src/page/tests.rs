@@ -3463,6 +3463,24 @@ fn a_floating_pane_taller_than_its_page_scrolls() {
     assert!(pressed_at(&app, &mut window, (780.0, 370.0), "Pressed 178."), "{}", window.read(|view, _| view.text()));
 }
 
+/// A floating pane says where it is (`ui::cover`), so a web view the window draws over the page gives way there: the chat's
+/// where-it-works card was cut off where the browser beside the chat began.
+#[test]
+fn a_floating_pane_tells_the_window_where_it_lies_for_the_web_views_under_it() {
+    let source = fake::page("page", |_| {
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [{ "id": 1, "type": "Split",
+            "props": { "defaultSize": 240, "side": "end", "float": true }, "children": [
+            { "id": 2, "type": "Slot", "props": { "name": "start" }, "children": [text(3, 4, "Start.".into())] },
+            { "id": 5, "type": "Slot", "props": { "name": "end" }, "children": [{ "id": 6, "type": "Card", "children": [text(7, 8, "Folder".into())] }] }] }] })
+    });
+    let (app, mut window) = open_narrow(source, 900.0);
+    window.update(|view, _, cx| view.draw_layers_for_shots(cx));
+    settle(&app, &mut window, shows("Folder"));
+    let id = window.update(|_, window, _| window.window_handle().window_id());
+    let over = crate::ui::slots::blocking_covers(id);
+    assert!(over.iter().any(|at| at.contains(&point(px(780.0), px(30.0)))), "the pane's card is not in the covers: {over:?}");
+}
+
 /// A floating pane whose card scrolls (`scroll: true`) keeps the card inside the page, its foot and border drawn, and the
 /// card scrolls what it holds: the chat's session panel ran past the page and was cut off at its foot.
 #[test]

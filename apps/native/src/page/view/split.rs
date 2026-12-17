@@ -334,6 +334,8 @@ impl PageView {
         // colour only its light edge told it apart, which read as an outline.
         // Pills under the cards float on their own, each on its own opaque base, not on the cards' layer.
         let (alone, backed): (Vec<Node>, Vec<Node>) = end.iter().cloned().partition(pills_only);
+        // Each says where it is (`ui::cover`), so a web view the window draws over the page (the browser beside the chat)
+        // gives way where the pane lies over it, instead of hiding it.
         let under = div()
             .map(|under| if card_scrolls { ui::material::floating(under) } else { ui::material::floating_within(under, super::node::FLOAT_PANE_PAD) })
             .id(ElementId::NamedInteger("page-split-float-under".into(), id))
@@ -345,11 +347,12 @@ impl PageView {
             .children(ui::spot(move || format!("page-split-float-under-{id}")))
             .child(ui::bounds_into(over))
             .children(super::node::in_float_pane(|| self.nodes(&backed, cx)));
+        let under = ui::cover(under).rounded(14.0);
         // Over the page's terminals (`over_terminals`), as a sheet is: their layer draws over everything in the page.
         let moving = slid.started.is_some();
         let pane = pane
             .child(under)
-            .children(self.nodes(&alone, cx))
+            .children(self.nodes(&alone, cx).into_iter().map(|pill| ui::cover(pill).rounded(14.0)))
             .when(moving, |pane| pane.opacity(slid.fade).right(px(-slid.offset())));
         container.child(self.over_terminals(slid.frames_of(pane))).into_any_element()
     }

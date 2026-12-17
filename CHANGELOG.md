@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.230 · 2026-12-17
+
+- **A card floating over the browser stays whole**: a card a page floats beside itself, like the chat's card of where it works, went under the browser's web page where the two met, so only its top showed. The web page now leaves room for it, as it does for a menu.
+- **Plugins since 0.2.229**: Chat 0.112.0 draws Claude's actions (an issue created, moved or noted, a pull request opened, checked or merged, a message to another agent) as one line each, and actions one after another share one card, a line each.
+
 ## 0.2.229 · 2026-12-17
 
 - **A worktree shows the agent working in it**: an agent that makes a worktree keeps running in its own folder and works in the worktree from there, so the worktree's row in the sidebar showed nothing of it. A worktree now remembers the agent that made it: its row shows that agent's state, like the working spinner, and is lit while that agent's chat or terminal is on screen, or while the worktree is the project shown. It applies to worktrees made from this version on.
