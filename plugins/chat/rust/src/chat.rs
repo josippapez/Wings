@@ -513,6 +513,8 @@ pub fn start() {
     prefs::chat_width().on_change(|width| with(|c| c.chat_width = width.clone()));
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
     prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));
+    crate::place::show(prefs::place_card().get());
+    prefs::place_card().on_change(|open| crate::place::show(*open));
     prefs::side_rail().on_change(|rail| with(|c| c.side_rail = *rail));
     prefs::diff_split().on_change(|split| with(|c| c.diff_split = *split));
     prefs::wrap_code().on_change(|wrap| with(|c| c.wrap_code = *wrap));
@@ -1302,6 +1304,7 @@ pub(crate) fn load_git(run: u32, cwd: String) {
                 next
             });
             crate::pull::after_git();
+            crate::place::refresh();
             let Some(next) = next else { break };
             (run, cwd) = next;
         }

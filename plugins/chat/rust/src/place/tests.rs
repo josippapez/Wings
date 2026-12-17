@@ -17,20 +17,26 @@ fn titled<'a>(tree: &'a Value, title: &str) -> Option<&'a Value> {
     find(tree, &|node| node["props"]["title"] == title)
 }
 
-/// Wings as the card asks it: every call kept, git's answers by subcommand, `gh pr view` saying the pull request goes to
-/// `release`.
+/// Wings as the card asks it: every call kept, and git's answers by subcommand.
 fn world() -> Rc<RefCell<Vec<(String, Value)>>> {
+    world_with(None)
+}
+
+/// `world`, with the PR tracker answering `tracker` for the branch's pull request.
+fn world_with(tracker: Option<&'static str>) -> Rc<RefCell<Vec<(String, Value)>>> {
     git::forget_repo_roots();
     let calls: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
     let kept = calls.clone();
     host::testing::answer(move |method, params| {
         kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let (Some(text), "callTool") = (tracker, method) {
+            return Ok(json!({ "text": text }));
+        }
         if method != "exec" {
             return Ok(json!({ "id": "chat:1" }));
         }
         let args: Vec<&str> = params["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         let stdout = match (params["program"].as_str().unwrap(), args[0]) {
-            ("gh", _) => r#"{"baseRefName":"release"}"#,
             (_, "rev-parse") if args.contains(&"--show-toplevel") => "/work/shop\n",
             (_, "rev-parse") => "origin/main\n",
             (_, "merge-base") => "c0ffee1\n",
@@ -79,6 +85,7 @@ fn found_pull() {
         mergeable: true,
         github: true,
         auto: false,
+        base: Some("release".into()),
     };
     pull::with(|p| p.load = pull::Load::Found(pr));
 }
@@ -177,7 +184,7 @@ fn changes_vs_the_target_read_the_merge_base_and_open_in_the_viewer() {
     assert_eq!((opened[0]["title"].as_str(), opened[0]["cwd"].as_str(), opened[0]["allowNewComments"].as_bool()), (Some("Changes vs main"), Some("/work/shop"), Some(true)));
     let shown: Vec<Value> = calls.borrow().iter().filter(|(method, _)| method == "updateDiff").map(|(_, params)| params.clone()).collect();
     assert!(shown[0]["patch"].as_str().is_some_and(|patch| patch.contains("src/cart.ts")), "{shown:?}");
-    // With an open pull request on GitHub the target is the pull request's own.
+    // With an open pull request the target is the branch it goes to.
     found_pull();
     toggle();
     toggle();
@@ -244,5 +251,68 @@ fn the_add_form_keeps_a_named_script_for_this_folder_and_needs_a_command() {
     assert_eq!(with(|s| s.scripts.clone()).unwrap().get("/work/shop"), Some(&vec![Script { name: "Check".into(), command: "make check".into() }]));
     let card = card_json();
     assert!(card.contains("\"Check\"") && !card.contains("\"label\":\"Command\""), "{card}");
+    done();
+}
+
+/// A pull request found after the card opened (a chat that opens with the card already open) moves the comparison to the
+/// branch it goes to, on any forge: here one on Azure DevOps that goes to `develop`.
+#[test]
+fn a_pull_request_found_later_moves_the_comparison_to_the_branch_it_goes_to() {
+    const AZURE: &str = r##"{ "supported": true, "found": true, "github": false, "number": 8376, "ref": "#8376", "title": "Add the roles", "url": "https://dev.azure.com/acme/shop/_git/shop/pullrequest/8376", "state": "open", "draft": false, "checks": {}, "mergeable": false, "base": "develop" }"##;
+    let calls = world_with(Some(AZURE));
+    ready("feature/pay");
+    show(true);
+    task::block_on(async {});
+    assert!(card_json().contains("Changes vs main"));
+    pull::refresh();
+    task::block_on(async {});
+    let card = card_json();
+    assert!(card.contains("Changes vs develop") && card.contains("#8376"), "{card}");
+    assert!(args_of(&calls).iter().any(|args| args == &["merge-base", "HEAD", "origin/develop"]));
+    done();
+}
+
+/// While the card is open its changes follow what the chat reads of git (a turn's edits, a switch); a shut card reads
+/// nothing.
+#[test]
+fn an_open_card_reads_the_changes_again_and_a_shut_one_does_not() {
+    let calls = world();
+    ready("feature/pay");
+    toggle();
+    task::block_on(async {});
+    assert!(card_json().contains("Changes vs main"));
+    found_pull();
+    refresh();
+    task::block_on(async {});
+    assert!(card_json().contains("Changes vs release"));
+    toggle();
+    let before = args_of(&calls).len();
+    refresh();
+    task::block_on(async {});
+    assert_eq!(args_of(&calls).len(), before);
+    done();
+}
+
+/// The card stays as you left it: its button keeps open or closed for every chat, a chat opens with the card so, and one
+/// opened from another chat while it already is reads nothing again.
+#[test]
+fn the_card_is_kept_open_or_closed_for_every_chat() {
+    let calls = world();
+    ready("feature/pay");
+    let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let kept = heard.clone();
+    prefs::place_card().on_change(move |open| kept.borrow_mut().push(*open));
+    toggle();
+    toggle();
+    assert_eq!(*heard.borrow(), [true, false]);
+    show(true);
+    task::block_on(async {});
+    assert!(card_json().contains("Changes vs main"));
+    let reads = args_of(&calls).len();
+    show(true);
+    task::block_on(async {});
+    assert_eq!(args_of(&calls).len(), reads, "already open: nothing read again");
+    show(false);
+    assert!(chat::with(|c| crate::branch::panel(c)).is_none());
     done();
 }

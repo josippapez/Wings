@@ -52,6 +52,8 @@ struct State {
     compare: Option<Compare>,
     /// The project scripts, read from the plugin's storage when the card opens and kept with each change.
     scripts: Option<prefs::ProjectScripts>,
+    /// Counts the comparison's reads, so only the newest one shows when they overlap.
+    reads: u32,
 }
 
 thread_local! {
@@ -62,11 +64,30 @@ fn with<T>(change: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| change(&mut state.borrow_mut()))
 }
 
-/// The header's button opens the card, and closes it again; it is lit while the card or the branch list is open.
+/// The header's button opens the card, and closes it again; it is lit while the card or the branch list is open. Every
+/// chat keeps the card as you last left it.
 pub fn toggle() {
-    with(|s| *s = State::default());
-    crate::branch::toggle();
-    if crate::branch::is_open() {
+    let open = !crate::branch::is_open();
+    show(open);
+    drop(prefs::place_card().set(open));
+}
+
+/// Opens or closes the card: as you left it when the chat opens, and as you open or close it in another chat.
+pub fn show(open: bool) {
+    if crate::branch::is_open() == open && !crate::branch::is_listing() {
+        return;
+    }
+    with(|s| *s = State { reads: s.reads, ..State::default() });
+    crate::branch::show(open);
+    if open {
+        read_compare();
+    }
+}
+
+/// Reads the comparison again while the card is open, which it can be for a whole session: after the chat read its git
+/// (a turn's edits, a switch), and when the pull request's target branch is known or changes.
+pub fn refresh() {
+    if crate::branch::is_open() && !crate::branch::is_listing() {
         read_compare();
     }
 }
@@ -84,17 +105,11 @@ pub fn header_button() -> Node {
         .key("place")
 }
 
-/// The target branch's commit that the branch left, from git: the pull request's target when there is an open one on GitHub,
+/// The target branch's commit that the branch left, from git: the branch an open pull request goes to (`base`, on any forge),
 /// else the remote's default branch (`origin/HEAD`). None where there is neither (no remote), or the chat is on that branch.
-async fn compare_of(cwd: &str, branch: &str, pull: Option<u64>) -> Option<Compare> {
+async fn compare_of(cwd: &str, branch: &str, base: Option<String>) -> Option<Compare> {
     let root = git::repo_root(cwd).await?;
-    let mut targets: Vec<String> = Vec::new();
-    if let Some(number) = pull {
-        let args = ["pr".to_owned(), "view".to_owned(), number.to_string(), "--json".to_owned(), "baseRefName".to_owned()];
-        let answer = crate::pull::gh(cwd, &args).await.ok().filter(|answer| answer["code"] == 0);
-        let said: serde_json::Value = serde_json::from_str(answer.as_ref()?["stdout"].as_str()?).unwrap_or_default();
-        targets.extend(said["baseRefName"].as_str().filter(|name| !name.is_empty()).map(|name| format!("origin/{name}")));
-    }
+    let mut targets: Vec<String> = base.map(|base| format!("origin/{base}")).into_iter().collect();
     targets.extend(git::ok(&root, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await.filter(|head| !head.is_empty() && head != "origin/HEAD"));
     for target in targets {
         let label = target.split_once('/').map_or(target.as_str(), |(_, name)| name).to_owned();
@@ -114,14 +129,22 @@ fn read_compare() {
     let Some((cwd, run, branch)) = chat::with(|c| Some((c.cwd.clone(), c.run, c.branch.clone()?))) else {
         return with(|s| s.compare = None);
     };
-    let pull = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch.as_str())) {
-        (crate::pull::Load::Found(pr), true) if pr.github && pr.state == crate::pull::State::Open => Some(pr.number),
+    let base = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch.as_str())) {
+        (crate::pull::Load::Found(pr), true) if pr.state == crate::pull::State::Open => pr.base.clone(),
         _ => None,
     });
+    let read = with(|s| {
+        s.reads += 1;
+        s.reads
+    });
     task::spawn(async move {
-        let found = compare_of(&cwd, &branch, pull).await;
+        let found = compare_of(&cwd, &branch, base).await;
         if chat::with(|c| c.run) == run {
-            with(|s| s.compare = found);
+            with(|s| {
+                if s.reads == read {
+                    s.compare = found;
+                }
+            });
         }
     });
 }

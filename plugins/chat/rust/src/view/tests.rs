@@ -2855,7 +2855,7 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     });
     let (end, closes) = chat::with(|c| float_end(c));
     assert!(!end.contains("Switch branch") && !closes, "shut: nothing floats");
-    crate::branch::toggle();
+    crate::branch::show(true);
     let (end, closes) = chat::with(|c| float_end(c));
     assert!(end.contains("Switch branch") && !closes, "open: the card is in the float's end slot, and stays open on a press outside: {end}");
     assert!(!chat::with(|c| tree_json(composer(c)).to_string()).contains("Switch branch"), "and not over the message box");
@@ -2867,7 +2867,7 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     crate::ring::toggle();
     let (end, _) = chat::with(|c| float_end(c));
     assert!(chat::with(|c| c.usage_open) && !end.contains("Switch branch") && end.contains("Where it goes"), "{end}");
-    crate::branch::toggle();
+    crate::branch::show(true);
     assert!(!chat::with(|c| c.usage_open));
     let (end, _) = chat::with(|c| float_end(c));
     assert!(end.contains("Switch branch") && !end.contains("Where it goes"));

@@ -59,6 +59,8 @@ pub struct Pr {
     pub github: bool,
     /// GitHub will merge it by itself when its checks and reviews allow (`gh pr view --json autoMergeRequest`).
     pub auto: bool,
+    /// The branch it goes to, like `develop`, on every forge.
+    pub base: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +156,7 @@ pub fn parse(text: &str) -> Load {
             mergeable: found["mergeable"] == true,
             github: found["github"] == true,
             auto: false,
+            base: found["base"].as_str().filter(|base| !base.is_empty()).map(str::to_owned),
         }),
         None => Load::NoPr,
     }
@@ -231,19 +234,33 @@ fn read(fresh: bool) {
                 pr.auto = armed(gh(&cwd, &view_args(pr.number)).await).unwrap_or(before);
             }
         }
-        with(|p| {
+        let retarget = with(|p| {
             if p.reading.as_deref() != Some(branch.as_str()) {
-                return;
+                return false;
             }
             p.reading = None;
             let same_branch = p.branch.as_deref() == Some(branch.as_str());
             if matches!(load, Load::Failed(_)) && same_branch && matches!(p.load, Load::Found(_) | Load::NoPr) {
-                return;
+                return false;
             }
+            let moved = !same_branch || target(&p.load) != target(&load);
             p.load = load;
             p.branch = Some(branch);
+            moved
         });
+        // The card compares against the branch an open PR goes to: a PR found, gone or moved to another target reads it again.
+        if retarget {
+            crate::place::refresh();
+        }
     });
+}
+
+/// The branch an open PR goes to, which the card of where the chat works compares against.
+fn target(load: &Load) -> Option<&str> {
+    match load {
+        Load::Found(pr) if pr.state == State::Open => pr.base.as_deref(),
+        _ => None,
+    }
 }
 
 /// `main` from `git rev-parse --abbrev-ref origin/HEAD`'s `origin/main`.
@@ -550,6 +567,9 @@ mod tests {
         let pr = found();
         assert_eq!((pr.number, pr.reference.as_str(), pr.state, pr.draft, pr.checks, pr.github, pr.mergeable), (12, "#12", State::Open, false, (3, 0, 1, 0), true, false));
         assert!(pr.pending.is_empty(), "an older tracker's answer has no pending list");
+        assert_eq!(pr.base, None, "nor the branch it goes to");
+        let based = parse(&FOUND.replace(r#""mergeable": false"#, r#""mergeable": false, "base": "develop""#));
+        assert!(matches!(based, Load::Found(Pr { base: Some(ref base), .. }) if base == "develop"), "{based:?}");
         assert_eq!(parse(r#"{ "supported": true, "found": false }"#), Load::NoPr);
         assert_eq!(parse(r#"{ "supported": false, "found": false }"#), Load::Unsupported);
         assert!(matches!(parse("not json"), Load::Failed(_)));

@@ -95,11 +95,13 @@ async fn switch(cwd: &str, name: &str) -> Result<(), String> {
     outcome(host::exec_in(cwd, "git", &["switch", name]).await)
 }
 
-/// Opens the card of where the chat works (`place::toggle`), and closes it again.
-pub fn toggle() {
-    // One floating card at a time: opening this one closes the usage popover.
-    crate::ring::close();
-    with(|s| *s = Switcher { open: !s.open, ..Switcher::default() });
+/// Opens the card of where the chat works (`place::show`), or closes it.
+pub fn show(open: bool) {
+    if open {
+        // One floating card at a time: opening this one closes the usage popover.
+        crate::ring::close();
+    }
+    with(|s| *s = Switcher { open, ..Switcher::default() });
 }
 
 /// Opens the list of branches, from the card's branch row or the "…" menu. Reading the branches starts each time it opens,

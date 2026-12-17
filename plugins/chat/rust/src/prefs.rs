@@ -246,6 +246,11 @@ pub fn side_panel() -> Setting<bool> {
     Setting::boolean(SIDE_PANEL, true)
 }
 
+/// The card of where the chat works is open, in every chat (`place::toggle`).
+pub fn place_card() -> Setting<bool> {
+    Setting::boolean("place-card", false)
+}
+
 /// Whether the session panel, while it shows in the chat, is collapsed to a slim rail (true) or open (false). Unset until
 /// you press the panel's own collapse or expand button: then a narrow tab, where the panel would cover the conversation,
 /// starts with the rail and a wide one with the panel open.
