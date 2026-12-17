@@ -60,17 +60,51 @@ fn a_note_names_the_issue_by_the_title_an_earlier_call_gave_and_is_its_own_card_
     let shown = drawn(&[moved, noted.clone()]);
     let (first, second) = (shown[0].clone().unwrap(), shown[1].clone().unwrap());
     has(&first, &["Moved", "Done"]);
-    has(&second, &["Noted on", "WEB-212", "Retry declined payments once", "Retry fix is in", "\"clamp\":true"]);
+    has(&second, &["Noted on", "WEB-212", "Retry declined payments once", "Retry fix is in"]);
     let alone = card(noted);
     assert!(alone.contains("Noted on") && alone.contains("WEB-212") && !alone.contains("Retry declined"), "no title is known: {alone}");
 }
 
 #[test]
-fn a_new_issue_shows_the_first_line_of_its_description_its_type_and_its_status() {
-    let made = mcp("create", json!({ "title": "Retry the declined-twice path", "description": "## Goal: a card declined twice is retried.\nScope: x", "type": "task", "status": "todo", "parent": "web-140" }), "Created WEB-213 in web. Log progress with log.");
+fn a_new_issue_shows_its_status_and_parent_and_not_its_type_or_description() {
+    let made = mcp("create", json!({ "title": "Retry the declined-twice path", "description": "## Goal\nA card declined twice is retried.", "type": "task", "status": "todo", "parent": "web-140" }), "Created WEB-213 in web. Log progress with log.");
     let shown = card(made);
-    has(&shown, &["Created", "WEB-213", "Retry the declined-twice path", "Goal: a card declined twice is retried.", "task", "To do", "under WEB-140"]);
-    assert!(!shown.contains("Scope: x") && !shown.contains("##"), "{shown}");
+    has(&shown, &["Created", "WEB-213", "Retry the declined-twice path", "To do", "under WEB-140"]);
+    assert!(!shown.contains("Goal") && !shown.contains("\"text\":\"task\""), "{shown}");
+}
+
+/// Every block of the conversation after these calls, oldest first.
+fn blocks(calls: &[(String, Value, String, bool)]) -> Vec<Value> {
+    drawn(calls);
+    chat::with(|c| {
+        let walk = c.session.walk();
+        let (mut end, mut blocks) = (walk.end, Vec::new());
+        while end > 0 {
+            let (start, block) = block_before(c, &walk, end, 0);
+            blocks.push(tree_json(block.expect("a block").node));
+            end = start;
+        }
+        blocks.reverse();
+        blocks
+    })
+}
+
+#[test]
+fn actions_one_after_another_share_a_card_a_line_each_and_a_run_between_splits_them() {
+    let made = mcp("create", json!({ "title": "Retry the declined-twice path", "status": "todo" }), "Created WEB-213 in web. Log progress with log.");
+    let moved = mcp("update", json!({ "key": "WEB-212", "status": "in_review" }), "Updated WEB-212: Retry declined payments once [in_review].");
+    let ran = bash("ls", "a", false);
+    let opened = bash("gh pr create --title \"Retry declined payments once\"", "https://github.com/shop/api/pull/482\n", false);
+    let shown = blocks(&[made, moved, ran, opened]);
+    assert_eq!(shown.len(), 3, "the two issue actions, the run, the pull request: {shown:?}");
+    let lines = |block: &Value| {
+        assert_eq!((&block["type"], &block["props"]["variant"]), (&json!("Card"), &json!("rows")), "{block}");
+        block["children"].as_array().unwrap().len()
+    };
+    assert_eq!(lines(&shown[0]), 2);
+    has(&shown[0].to_string(), &["Created", "Moved"]);
+    assert_eq!(lines(&shown[2]), 1);
+    has(&shown[2].to_string(), &["Opened", "#482"]);
 }
 
 #[test]
@@ -102,10 +136,10 @@ fn the_same_tools_run_in_bash_draw_the_same_cards() {
 }
 
 #[test]
-fn a_pull_request_opened_is_a_card_with_its_number_title_repo_and_branches() {
+fn a_pull_request_opened_is_a_line_with_its_number_title_and_branches() {
     let opened = bash("gh pr create --base main --head retry-declined --title \"Retry declined payments once\" --body x", "https://github.com/shop/api/pull/482\n", false);
     let shown = card(opened);
-    has(&shown, &["Opened a pull request", "#482", "Retry declined payments once", "shop/api", "retry-declined → main", "\"Open\""]);
+    has(&shown, &["Opened", "#482", "Retry declined payments once", "retry-declined → main", "\"Open\""]);
 }
 
 #[test]
@@ -117,7 +151,7 @@ fn a_merge_and_its_checks_borrow_the_title_the_chat_saw_when_it_opened_the_pull_
     let shown = drawn(&[opened, merged, checked]);
     has(shown[1].as_ref().unwrap(), &["Merged", "#482", "Retry declined payments once", "squashed", "branch deleted"]);
     let checks = shown[2].clone().unwrap();
-    has(&checks, &["Checked", "#482", "2 failing", "1 passed", "1 running", "\"Spinner\"", "payments / refund_partial", "3m12s", "lint", "41s", "Open checks"]);
+    has(&checks, &["Checked", "#482", "2 failing", "1 passed", "1 running", "\"Spinner\"", "payments / refund_partial · lint", "Open checks"]);
     assert!(!checks.contains("unit"), "only the failing ones are named: {checks}");
 }
 

@@ -12,7 +12,7 @@ use wings_plugin::{
     session_provider::{self as wire, TaskStatus},
     ui::{
         Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, muted,
-        notice, row, select, slot, spinner, stack, text, text_input,
+        notice, row, rows_card, select, slot, spinner, stack, text, text_input,
     },
 };
 
@@ -697,8 +697,15 @@ fn block_before(c: &Chat, walk: &Walk, end: usize, from: usize) -> (usize, Optio
     {
         start = before;
     }
+    while acts(c, start)
+        && let Some(before) = earlier(start, acts)
+    {
+        start = before;
+    }
     let node = match joins(c, start) {
         true => joined(c, walk, start, end, true),
+        // Claude's actions one after another share a card, a line each.
+        false if acts(c, start) => Some(actions_card(walk, start, end, c)),
         // Two or more background tasks and approvals in a row are one line.
         false if walk.within(start, end).nth(1).is_some() && quiet(c, start) => Some(quiet_run(walk, start, end, c)),
         false => c.session.row_at(start).and_then(|row| item_node(start, row, c, true)),
@@ -923,7 +930,7 @@ fn forward(c: &Chat, walk: &Walk, start: usize, size: usize) -> usize {
         let mut last = at;
         loop {
             let next = walk.after(last);
-            if next < walk.end && ((joins(c, at) && joins(c, next)) || (quiet(c, at) && quiet(c, next))) {
+            if next < walk.end && ((joins(c, at) && joins(c, next)) || (quiet(c, at) && quiet(c, next)) || (acts(c, at) && acts(c, next))) {
                 last = next;
             } else {
                 break;
@@ -1003,7 +1010,51 @@ pub fn show_item(c: &mut Chat, item: usize) {
 
 /// A row that folds into the line of the tool calls around it: a call that isn't drawn as a card of its own.
 pub(crate) fn folds(row: &Row) -> bool {
-    matches!(row, Row::Call(tool @ Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_) | Detail::Peer(_)) && !crate::issue_card::is_card(tool) && !crate::forge_call::is_card(tool))
+    matches!(row, Row::Call(tool @ Tool { detail, .. }) if !matches!(detail, Detail::Findings(_) | Detail::Shared(_) | Detail::Browsed(_)) && !is_act(tool))
+}
+
+/// Whether a call is one of Claude's actions, a line of the card the actions around it share: an issue written, a `gh`
+/// command, a message to another agent.
+fn is_act(tool: &Tool) -> bool {
+    matches!(tool.detail, Detail::Peer(_)) || crate::issue_card::is_card(tool) || crate::forge_call::is_card(tool)
+}
+
+/// Whether the item at `at` is one of Claude's actions.
+pub(crate) fn acts(c: &Chat, at: usize) -> bool {
+    matches!(c.session.row_at(at), Some(Row::Call(tool)) if is_act(tool))
+}
+
+/// The line of the action `tool` at `at`, None for a call that is no action.
+fn act_of(at: usize, tool: &Tool, c: &Chat) -> Option<Node> {
+    match &tool.detail {
+        Detail::Peer(call) => Some(crate::peers::line_of(tool, call, at, c)),
+        _ if crate::issue_card::is_card(tool) => Some(crate::issue_card::line_of(tool, at, c)),
+        _ if crate::forge_call::is_card(tool) => Some(crate::forge_card::line_of(tool, at, c)),
+        _ => None,
+    }
+}
+
+/// The actions from `start` to before `end` as one card, a line each, split by hairlines.
+fn actions_card(walk: &Walk, start: usize, end: usize, c: &Chat) -> Node {
+    let lines = walk.within(start, end).filter_map(|at| match c.session.row_at(at) {
+        Some(Row::Call(tool)) => act_of(at, tool, c).map(|line| line.key(c.row_key(at))),
+        _ => None,
+    });
+    rows_card(lines).key(c.row_key(start))
+}
+
+/// Lucide's `arrow-up-right`, the mark of the button that opens what an action's line names.
+const OPEN_MARK: [&str; 2] = ["M7 7h10v10", "M7 17 17 7"];
+
+/// The button at the end of an action's line that opens what it names: `label` says what, `title` where it opens.
+pub(crate) fn open_mark(label: &str, title: &str, key: String, on_click: impl Fn() + 'static) -> Node {
+    icon_button(label, &OPEN_MARK, on_click).prop("title", title).key(key)
+}
+
+/// An action's line: `head`, and under it, in line with the head's words, what the action said that is worth reading (a
+/// note, a message, the failing checks).
+pub(crate) fn act_line(head: Node, under: Option<Node>) -> Node {
+    stack().prop("gap", "xs").child(head).maybe(under.map(|under| row().prop("gap", "s").child(lead(stack())).child(stack().prop("grow", true).child(under))))
 }
 
 /// Whether the item at `at` of the conversation is drawn in a run of tool calls: what `folds`, and a thought, which is a
@@ -1217,10 +1268,8 @@ pub(crate) fn item_node(at: usize, shown: Row, c: &Chat, own: bool) -> Option<No
             Detail::Findings(found) => crate::findings_view::card_of(tool, at, found, c),
             Detail::Shared(shared) => crate::shared_files_view::block_of(tool, shared, c),
             Detail::Browsed(_) => crate::browsing::block_of(tool, crate::browsing::is_latest(c, at), c),
-            Detail::Peer(call) => crate::peers::card_of(tool, call, at, c),
-            _ if crate::issue_card::is_card(tool) => crate::issue_card::card_of(tool, at, c),
-            _ if crate::forge_call::is_card(tool) => crate::forge_card::card_of(tool, at, c),
-            _ => return None,
+            // An action alone is a card of one line.
+            _ => rows_card([act_of(at, tool, c)?]),
         },
     };
     let node = if steered { steer_label(node) } else { node };

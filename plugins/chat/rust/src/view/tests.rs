@@ -3302,7 +3302,7 @@ mod peers {
         let lines = sent("p1", "tab-4", "Rerun the payment tests", r#"{"sent":true,"submitted":true}"#, false);
         let page = start(lines, vec![peer("tab-4", "Fix checkout", State::Working)]);
         assert!(page.contains("Messaged") && page.contains("Fix checkout") && page.contains("Rerun the payment tests"), "{page}");
-        assert!(page.contains("It's working on it") && page.contains("\"since\":1000"), "{page}");
+        assert!(page.contains("Working") && page.contains("\"since\":1000"), "{page}");
         assert!(page.contains("Waiting for a reply"), "the strip names who Claude waits on: {page}");
     }
 
@@ -3333,7 +3333,7 @@ mod peers {
         let mut lines = sent("p1", "tab-6", "Notes", r#"{"sent":true,"submitted":false}"#, false);
         lines.extend(sent("p2", "tab-7", "Check it", "Someone typed into this chat's message box", true));
         let page = start(lines, vec![peer("tab-6", "Docs", State::Working)]);
-        assert!(page.contains("Waiting in its message box"), "{page}");
+        assert!(page.contains("In its message box"), "{page}");
         assert!(page.contains("Not sent") && page.contains("Someone typed into this chat"), "{page}");
         assert!(!page.contains("Waiting for a reply"), "a message nobody reads yet is no reply to wait for: {page}");
     }
@@ -3354,7 +3354,7 @@ mod peers {
         let output = "Opened a chat tab in shop-web. Its tabId is tab-5: send_to_agent with it sends the chat a message.";
         let lines = called("o1", crate::peer_call::OPEN, json!({ "project": "shop-web", "prompt": "Review the retry work" }), output, false);
         let page = start(lines, vec![peer("tab-5", "Review retry", State::Needs)]);
-        assert!(page.contains("Started a chat") && page.contains("Review retry") && page.contains("It needs you"), "{page}");
+        assert!(page.contains("Started a chat") && page.contains("Review retry") && page.contains("Needs you"), "{page}");
     }
 }
 
@@ -3391,27 +3391,27 @@ mod helper_messages {
         lines.extend(message("Survey the parser", "Message queued for delivery to a1b2c3d4 at its next tool round.", false));
         let page = page(lines);
         assert!(page.contains("Messaged") && page.contains("Survey the parser") && page.contains("helper") && page.contains("Also check the tab case."), "{page}");
-        assert!(page.contains("Done · its report is below"), "{page}");
+        assert!(page.contains("\"text\":\"Done\""), "{page}");
         assert!(!page.contains("SendMessage"), "no plain tool row: {page}");
     }
 
     #[test]
     fn a_session_that_is_no_helper_and_a_refusal_are_told_apart() {
         let other = page(message("a94c7ef", "Message queued for delivery to a94c7ef at its next tool round.", false));
-        assert!(other.contains("another session") && other.contains("Delivered · it reads this at its next step"), "{other}");
+        assert!(other.contains("another session") && other.contains("Delivered") && other.contains("read at its next step"), "{other}");
         let refused = page(message("zz99", "No agent or teammate is named zz99.", true));
-        assert!(refused.contains("Couldn't message") && refused.contains("No agent or teammate is named zz99."), "{refused}");
+        assert!(refused.contains("Not sent to") && refused.contains("No agent or teammate is named zz99."), "{refused}");
     }
 
     #[test]
     fn a_refusal_that_is_no_error_result_is_a_failed_message_with_its_first_line() {
         let gone = page(message("host", r#"{"success":false,"message":"No agent named 'host' is reachable.\nUse ListAgents to see everyone you can message."}"#, false));
-        assert!(gone.contains("Tried to message") && gone.contains("Couldn't message host · No agent named 'host' is reachable."), "{gone}");
+        assert!(gone.contains("Not sent to") && gone.contains("host") && gone.contains("No agent named 'host' is reachable."), "{gone}");
         assert!(!gone.contains("ListAgents") && !gone.contains("Delivered"), "only the first line, and not delivered: {gone}");
         let stopped = page(message("a1b2c3d4", r#"{"success":false,"message":"Agent \"a1b2c3d4\" was stopped by the user and was not resumed. Start it again."}"#, false));
         assert!(stopped.contains("was stopped by the user and was not resumed"), "{stopped}");
         let refused = page(message("a1b2c3d4", "<tool_use_error>Not allowed in auto mode</tool_use_error>", true));
-        assert!(refused.contains("Tried to message") && refused.contains("Not allowed in auto mode"), "{refused}");
+        assert!(refused.contains("Not sent to") && refused.contains("Not allowed in auto mode"), "{refused}");
     }
 
     #[test]
@@ -3425,7 +3425,7 @@ mod helper_messages {
         for tail in ["If it finishes first, it reads this then.", "Moved 1 running tool call to the background."] {
             let text = format!(r#"{{"success":true,"message":"Message queued for delivery to a94c7ef at its next tool round. {tail}"}}"#);
             let page = page(message("a94c7ef", &text, false));
-            assert!(page.contains("Delivered · it reads this at its next step") && !page.contains("Couldn't"), "{page}");
+            assert!(page.contains("read at its next step") && !page.contains("Not sent"), "{page}");
         }
     }
 }
