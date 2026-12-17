@@ -934,12 +934,14 @@ impl Host for NativeHost<'_> {
         space_id: &str,
         branch: &str,
         base: Option<&str>,
+        session: Option<&str>,
     ) -> Result<Made, String> {
         let made = self.server.env.spaces().create_worktree_with(
             space_id,
             branch,
             base,
             Existing::Use,
+            session,
         )?;
         // Before the answer, so the window lists it by the time the agent opens a pane there.
         self.server.env.send(UiEvent::Projects);

@@ -98,6 +98,63 @@ fn sidebar_current_project_and_worktrees_share_one_card() {
     assert!(card.contains(&row("alpha")) && card.contains(&row("alpha-fix")));
 }
 
+/// A chat made a worktree and works in it from the main folder: the worktree's row shows that chat's state and is lit
+/// while the chat is on screen, or the worktree is the shown project; the main project's row is never lit.
+#[test]
+fn a_worktree_row_shows_and_follows_the_chat_that_made_it() {
+    use crate::{
+        installed::{WINGS_VERSION, fixture::Data},
+        page::{plugin::TabAgent, runtime::fake},
+        workspace::Active,
+    };
+    let data = Data::temp();
+    data.install_script("chatty", serde_json::json!({
+        "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }] }
+    }), &fake::idle("main"), &[("chat", &fake::page("page", |_| serde_json::json!({ "id": 0, "type": "#root", "children": [] })))], WINGS_VERSION);
+    let dir = test_dir("sidebar-worktree-maker");
+    let (projects, folders) = list(&dir, &["alpha", "alpha-fix"]);
+    let first = folders[0].clone();
+    let (app, mut window) = open_config(|config| {
+        config.project = first;
+        config.projects = Some(projects);
+        config.plugins = Some(data.paths());
+    });
+    let chat = window.update(|w, window, cx| {
+        assert!(w.open_plugin_view("chatty", "chat", None, window, cx));
+        let tab = w.shown.plugin_tabs.last().unwrap();
+        let agent = TabAgent { state: "working".into(), name: "Fix".into(), summary: None, asking: false, session_id: Some("s-1".into()), account: None, mark: None, opener: None };
+        tab.state.set_agent(Some(agent)).unwrap();
+        let id = tab.id;
+        w.projects[1].child = true;
+        w.projects[1].agent_session = Some("s-1".into());
+        cx.notify_workspace();
+        id
+    });
+    app.run_until_parked();
+    window.draw();
+    window.read(|w, _| {
+        assert_eq!(w.shown.active, Active::Plugin(chat));
+        assert_eq!(w.row_agents(&w.projects[1]), [AgentState::Working]);
+        assert!(w.row_selected(&w.projects[1]), "the chat on screen lights its worktree");
+        assert!(!w.row_selected(&w.projects[0]), "the card marks the main project");
+    });
+    // On another tab it isn't lit, though the chat still works there; one that made another worktree doesn't light it.
+    window.update(|w, _, _| w.shown.active = Active::Project);
+    window.read(|w, _| {
+        assert_eq!(w.row_agents(&w.projects[1]), [AgentState::Working]);
+        assert!(!w.row_selected(&w.projects[1]));
+    });
+    window.update(|w, _, _| {
+        w.shown.active = Active::Plugin(chat);
+        w.projects[1].agent_session = Some("s-2".into());
+    });
+    window.read(|w, _| assert!(w.row_agents(&w.projects[1]).is_empty() && !w.row_selected(&w.projects[1])));
+    // Shown as the project, it is lit with no agent at all.
+    window.update(|w, window, cx| w.switch_project(folders[1].clone(), window, cx));
+    window.draw();
+    window.read(|w, _| assert!(w.row_selected(&w.projects[1])));
+}
+
 #[test]
 fn sidebar_filter_menu_hides_idle_projects_and_worktrees_and_keeps_its_choices() {
     let dir = test_dir("sidebar-project-filters");

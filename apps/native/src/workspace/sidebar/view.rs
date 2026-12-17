@@ -465,8 +465,10 @@ impl Workspace {
         let scale = Scale::of(cx);
         let entry = &self.projects[index];
         let active = entry.path == self.config.project;
+        // A worktree's row is lit like a terminal's; the main project's is the lit card around its group.
+        let lit = self.row_selected(entry);
         let unread = self.project_unread(&entry.path);
-        let states = self.project_agents(&entry.path);
+        let states = self.row_agents(entry);
         let agents = states.len();
         let rolled = agents::roll_up(states);
         let dot = |state| ui::status_dot_slot(state, format!("project-{}", entry.path.display()));
@@ -515,11 +517,14 @@ impl Workspace {
             .id(("project", index))
             .role(Role::Button)
             .aria_label(entry.name.clone())
-            .aria_selected(active)
+            .aria_selected(active || lit)
             .relative()
             .rounded(px(theme::RADIUS))
             .cursor_pointer()
-            .when(!active && dragged.is_none(), |row| {
+            // A worktree's row is held off the card's edges, so it doesn't touch them lit or pointed at.
+            .when(entry.child, |row| row.mx(px(WORKTREE_INSET)))
+            .when(lit, crate::ui::material::row_selected)
+            .when(!active && !lit && dragged.is_none(), |row| {
                 row.hover(|style| crate::ui::material::hovered(style))
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -568,7 +573,7 @@ impl Workspace {
                     .border_color(rgba(0))
                     .py(px(3.0))
                     .pr(px(if hovered { 86.0 } else { 32.0 }))
-                    .pl(px(if entry.child { 24.0 } else { 8.0 }))
+                    .pl(px(if entry.child { 24.0 - WORKTREE_INSET } else { 8.0 }))
                     .child(glyph)
                     .child(
                         div()
@@ -809,6 +814,9 @@ impl Workspace {
         )
     }
 }
+
+/// How far a worktree's row sits in from the project card's sides.
+const WORKTREE_INSET: f32 = 6.0;
 
 /// A folder for a project, a branch for its worktrees, as in the desktop sidebar.
 pub(super) fn project_icon(worktree: bool) -> AnyElement {

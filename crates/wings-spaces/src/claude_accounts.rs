@@ -792,6 +792,7 @@ mod tests {
             always_load: None,
             color: None,
             home: None,
+            agent_session: None,
         }
     }
 

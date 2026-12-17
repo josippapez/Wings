@@ -376,6 +376,73 @@ pub(super) fn agents_tree(cx: &mut VisualTestAppContext, base: &Config, out: &Pa
     }
 }
 
+/// A chat made a worktree and works in it from the main folder: with the chat on screen and working, the worktree's row
+/// shows the working dot and is lit; a second worktree, made by nobody, keeps its branch icon.
+pub(super) fn worktree_maker(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join("wings-native-shot-worktree-maker");
+    let _ = std::fs::remove_dir_all(&dir);
+    for (folder, branch) in [("shop", "main"), ("shop-worktrees/fix-cart", "bugfix/cart"), ("shop-worktrees/old-banner", "feature/banner")] {
+        std::fs::create_dir_all(dir.join(folder).join(".git")).expect("make a fake project");
+        std::fs::write(dir.join(folder).join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).expect("write a fake branch");
+    }
+    let spaces = json!([
+        { "id": "s", "name": "shop", "path": dir.join("shop") },
+        { "id": "f", "name": "shop-fix-cart", "path": dir.join("shop-worktrees/fix-cart"), "parent": "s", "agentSession": "s1" },
+        { "id": "o", "name": "shop-old-banner", "path": dir.join("shop-worktrees/old-banner"), "parent": "s" },
+    ]);
+    std::fs::write(dir.join("spaces.json"), spaces.to_string()).expect("write the fake list");
+    let project = dir.join("shop").to_string_lossy().into_owned();
+    let main = fake::script("main", move || {
+        let mut opened = false;
+        let project = project.clone();
+        move |cx: &mut Cx<'_>, hear: Hear<'_>| {
+            if let Hear::Deliver("panes", _, _) = hear
+                && !std::mem::replace(&mut opened, true)
+            {
+                cx.call("openView", json!({ "id": "chat", "as": "tab", "newTab": true, "projectId": project }));
+            }
+        }
+    });
+    let page = fake::script("page", || {
+        let mut said = false;
+        move |cx: &mut Cx<'_>, _: Hear<'_>| {
+            if !std::mem::replace(&mut said, true) {
+                cx.call("setAgent", json!({ "agent": { "state": "working", "name": "Fix the cart total", "summary": "Running the cart tests", "sessionId": "s1" } }));
+            }
+        }
+    });
+    let data = Data::temp();
+    data.install_script(
+        "chat",
+        json!({ "name": "Chat", "contributes": { "ui": ["agents"], "views": [{ "id": "chat", "title": "Claude",
+            "page": "dist/chat.html", "opens": ["tab"], "newTab": true, "multiple": true, "button": false }] } }),
+        &main,
+        &[("chat", &page)],
+        "chat-scope",
+    );
+    let mut config = base.clone();
+    config.plugins = Some(data.paths());
+    config.projects = Some(dir.join("spaces.json"));
+    config.project = dir.join("shop");
+    for width in [1000.0, 640.0] {
+        let config = config.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(820.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        wait(cx, window, Duration::from_secs(3));
+        // Show the chat, as the user does by clicking its row under Agents.
+        let row = wings_native::ui::spot_names().into_iter().find(|name| name.starts_with("tab-agent-row:")).expect("the chat's row");
+        click(cx, window, spot(&row));
+        wait(cx, window, Duration::from_secs(1));
+        save(cx, window, &out.join(format!("worktree-maker-{width}.png")));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}
+
 /// A made-up chat in a tab, laid out as Claude chat's: its message on the left, and on the right the terminal its agent
 /// opened with Wings' `open_pane`, which Wings draws live there. An issue tracker that is on makes the key in the message a
 /// link.

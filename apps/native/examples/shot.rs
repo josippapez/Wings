@@ -616,6 +616,10 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("agents-tree") {
         return agents_tree(&mut cx, &config, &out);
     }
+    // `-- <out-dir> worktree-maker` renders the sidebar with a worktree its working chat made: the dot and the lit row.
+    if std::env::args().nth(2).as_deref() == Some("worktree-maker") {
+        return worktree_maker(&mut cx, &config, &out);
+    }
     // `-- <out-dir> plugins-agent` renders only the sidebar's Agents with a plugin tab's agent, as Claude chat lists one.
     if std::env::args().nth(2).as_deref() == Some("plugins-agent") {
         return plugins_agent(&mut cx, &config, &out);

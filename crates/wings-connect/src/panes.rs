@@ -115,8 +115,9 @@ pub trait Host {
     fn set_worktree_setup(&self, space_id: &str, include: Option<&str>, setup: Option<&str>) -> Result<(), String>;
     /// Makes a worktree of the project `space_id` through the same path the app's own dialog uses: its include files
     /// copied, listed under the project, its setup line kept for the first terminal opened there. A branch that
-    /// exists is checked out, one that doesn't is cut from `base` (the default branch without one).
-    fn create_worktree(&self, space_id: &str, branch: &str, base: Option<&str>) -> Result<Made, String>;
+    /// exists is checked out, one that doesn't is cut from `base` (the default branch without one). `session` is the
+    /// Claude Code session of the agent that asks, kept on the worktree (`Space::agent_session`).
+    fn create_worktree(&self, space_id: &str, branch: &str, base: Option<&str>, session: Option<&str>) -> Result<Made, String>;
     /// Asks the user, in the window, to allow an agent's change of `project`'s setup command, and waits for the answer
     /// for up to `SETUP_APPROVAL_WAIT`. `pane` names who asks, `current` is the command now. Whether the user allowed it;
     /// an error when they didn't answer in time.
@@ -342,7 +343,11 @@ fn create_worktree(host: &dyn Host, caller: Option<&str>, args: &Value) -> Resul
         Some(Value::String(base)) => Some(base.trim()).filter(|b| !b.is_empty()),
         Some(_) => return Err("base is a branch or commit to cut a new branch from".into()),
     };
-    let made = host.create_worktree(&id, branch, base)?;
+    let session = caller.and_then(|caller| {
+        let pane = host.agents().into_iter().find(|a| a.pane_id == caller).and_then(|a| a.session_id);
+        pane.or_else(|| host.tabs().into_iter().find(|t| t.id == caller).and_then(|t| t.session_id))
+    });
+    let made = host.create_worktree(&id, branch, base, session.as_deref())?;
     let mut reply = json!({
         "project": wings_spaces::spaces::settings_owner_in(&spaces, &id).map(|s| s.name.as_str()),
         "path": made.space.path,
@@ -831,7 +836,7 @@ mod tests {
         existing_asked: RefCell<Vec<(String, String, PathBuf, Vec<String>, Option<String>)>>,
         /// What a worktree made through the host looks like, and the (project, branch, base) it was asked for.
         made: RefCell<Option<Made>>,
-        worktrees: RefCell<Vec<(String, String, Option<String>)>>,
+        worktrees: RefCell<Vec<(String, String, Option<String>, Option<String>)>>,
     }
 
     impl Host for Fake {
@@ -853,8 +858,8 @@ mod tests {
         fn set_worktree_setup(&self, space_id: &str, include: Option<&str>, setup: Option<&str>) -> Result<(), String> {
             wings_spaces::spaces::update_worktree_settings(&mut self.spaces.borrow_mut(), space_id, include, setup)
         }
-        fn create_worktree(&self, space_id: &str, branch: &str, base: Option<&str>) -> Result<Made, String> {
-            self.worktrees.borrow_mut().push((space_id.into(), branch.into(), base.map(str::to_string)));
+        fn create_worktree(&self, space_id: &str, branch: &str, base: Option<&str>, session: Option<&str>) -> Result<Made, String> {
+            self.worktrees.borrow_mut().push((space_id.into(), branch.into(), base.map(str::to_string), session.map(str::to_string)));
             self.made.borrow().clone().ok_or_else(|| "'main' is already checked out at '/work/app'".to_string())
         }
         fn approve_setup(&self, project: &str, pane: &str, current: Option<&str>, proposed: &str) -> Result<bool, String> {
@@ -894,7 +899,7 @@ mod tests {
     }
 
     fn space(id: &str, name: &str, path: &str) -> Space {
-        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None, home: None }
+        Space { id: id.into(), name: name.into(), path: path.into(), parent: None, added_at: None, pinned: false, worktree_include: None, worktree_setup: None, claude_account: None, always_load: None, color: None, home: None, agent_session: None }
     }
 
     fn row(id: &str, space_id: &str, cwd: &str) -> PaneRow {
@@ -1208,7 +1213,7 @@ mod tests {
 
         // From a pane, in its own project; the base is the host's to choose.
         let out = call(&host, json!({ "branch": " fix " }), Some("p1")).unwrap();
-        assert_eq!(host.worktrees.borrow()[0], ("s1".to_string(), "fix".to_string(), None));
+        assert_eq!(host.worktrees.borrow()[0], ("s1".to_string(), "fix".to_string(), None, None));
         assert_eq!((out["project"].as_str(), out["path"].as_str(), out["branch"].as_str()), (Some("app"), Some("/work/app-worktrees/fix"), Some("fix")));
         assert_eq!((out["created"].as_str(), out["base"].as_str(), out["copiedFiles"].as_u64(), out["setup"].as_str()), (Some("new"), Some("origin/main"), Some(3), Some("pnpm install")));
         assert!(out["upstream"].is_null() && out["copyErrors"].is_null());
@@ -1218,7 +1223,7 @@ mod tests {
         // By name from anywhere, with a base, onto a branch only the remote had; no setup command to run.
         *host.made.borrow_mut() = Some(made(Checkout::Tracking { upstream: "origin/fix".into() }, None));
         let out = call(&host, json!({ "project": "app", "branch": "fix", "base": " main " }), None).unwrap();
-        assert_eq!(host.worktrees.borrow()[1], ("s1".to_string(), "fix".to_string(), Some("main".to_string())));
+        assert_eq!(host.worktrees.borrow()[1], ("s1".to_string(), "fix".to_string(), Some("main".to_string()), None));
         assert_eq!((out["created"].as_str(), out["upstream"].as_str()), (Some("tracking"), Some("origin/fix")));
         assert!(out["setup"].is_null() && out["base"].is_null() && !out["next"].as_str().unwrap().contains("waitCommand"));
         *host.made.borrow_mut() = Some(made(Checkout::Local, None));
@@ -1235,6 +1240,26 @@ mod tests {
         // The host's refusal, git's text included, reaches the caller as it is.
         *host.made.borrow_mut() = None;
         assert_eq!(call(&host, json!({ "branch": "main" }), Some("p1")).unwrap_err(), "'main' is already checked out at '/work/app'");
+    }
+
+    #[test]
+    fn create_worktree_hands_the_host_the_session_of_the_agent_that_asks() {
+        let host = Fake {
+            panes: vec![row("p1", "s1", "/work/app")],
+            pages: vec![row("tab-4", "s1", "/work/app")],
+            agents: vec![agent("p1", AgentState::Working)],
+            tabs: vec![chat_tab("tab-4", AgentState::Working, None)],
+            spaces: vec![space("s1", "app", "/work/app")].into(),
+            made: Some(made(Checkout::Local, None)).into(),
+            ..Fake::default()
+        };
+        let sessions = |caller: Option<&str>| {
+            run(&host, "create_worktree", json!({ "project": "app", "branch": "fix" }), caller).unwrap();
+            host.worktrees.borrow().last().unwrap().3.clone()
+        };
+        assert_eq!(sessions(Some("p1")).as_deref(), Some("abc"));
+        assert_eq!(sessions(Some("tab-4")).as_deref(), Some("s-9"));
+        assert_eq!(sessions(None), None);
     }
 
     #[test]

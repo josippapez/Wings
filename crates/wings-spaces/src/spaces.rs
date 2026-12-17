@@ -49,6 +49,11 @@ pub struct Space {
     /// Projects view, never in the sidebar, and has no git status or worktrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<Home>,
+    /// The Claude Code session of the agent that made this worktree (through `create_worktree`), which works in it from
+    /// its own folder with `cd`. The sidebar shows that agent's state on the worktree's row and lights the row while
+    /// the agent is on screen. Kept with the first agent that made or reused the worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
 }
 
 /// What makes a space a Projects home.
@@ -131,6 +136,16 @@ impl SpaceStore {
         self.spaces.push(space.clone());
         self.save();
         space
+    }
+
+    /// `add_worktree`, giving the worktree `session` as its agent when it has none yet.
+    pub fn add_worktree_for(&mut self, path: &str, parent: &str, session: Option<&str>) -> Space {
+        let space = self.add_worktree(path, parent);
+        let Some(session) = session else { return space };
+        let Some(at) = self.spaces.iter().position(|s| s.path == path && s.agent_session.is_none()) else { return space };
+        self.spaces[at].agent_session = Some(session.to_string());
+        self.save();
+        self.spaces[at].clone()
     }
 
     /// Adds the folder `path`, a new Projects home, which works in the spaces `repos`.
@@ -349,6 +364,7 @@ pub fn new_space(path: &str) -> Space {
         always_load: None,
         color: None,
         home: None,
+        agent_session: None,
     }
 }
 
@@ -366,11 +382,19 @@ pub struct Made {
 /// project's gitignored local setup into it, and adds it to the store as a project under `space_id`. Git runs without
 /// the store locked.
 pub fn make_worktree(store: &Mutex<SpaceStore>, space_id: &str, branch: &str, base: Option<&str>) -> Result<Made, String> {
-    make_worktree_with(store, space_id, branch, base, worktree::Existing::Refuse)
+    make_worktree_with(store, space_id, branch, base, worktree::Existing::Refuse, None)
 }
 
-/// `make_worktree`, with a choice for a branch that already exists (see `worktree::create_with`).
-pub fn make_worktree_with(store: &Mutex<SpaceStore>, space_id: &str, branch: &str, base: Option<&str>, existing: worktree::Existing) -> Result<Made, String> {
+/// `make_worktree`, with a choice for a branch that already exists (see `worktree::create_with`), and the Claude Code
+/// session of the agent that asks, kept on the worktree when it has none yet (`Space::agent_session`).
+pub fn make_worktree_with(
+    store: &Mutex<SpaceStore>,
+    space_id: &str,
+    branch: &str,
+    base: Option<&str>,
+    existing: worktree::Existing,
+    session: Option<&str>,
+) -> Result<Made, String> {
     let (path, include, setup) = {
         let store = store.lock().unwrap();
         let space = store.get(space_id).ok_or("No such project in Wings")?;
@@ -383,7 +407,7 @@ pub fn make_worktree_with(store: &Mutex<SpaceStore>, space_id: &str, branch: &st
     };
     let dir = Path::new(&path);
     let made = worktree::create_with(dir, branch, base, include.as_deref(), existing)?;
-    let space = store.lock().unwrap().add_worktree(&made.path.to_string_lossy(), space_id);
+    let space = store.lock().unwrap().add_worktree_for(&made.path.to_string_lossy(), space_id, session);
     Ok(Made { space, local: made.local, setup, checkout: made.checkout })
 }
 
@@ -579,14 +603,28 @@ mod tests {
         let id = store.lock().unwrap().add(repo.to_str().unwrap()).id;
         store.lock().unwrap().update_worktree_settings(&id, None, Some("pnpm install")).unwrap();
 
-        let made = make_worktree(&store, &id, "wings/one", None).unwrap();
+        let made = make_worktree_with(&store, &id, "wings/one", None, worktree::Existing::Refuse, Some("s-1")).unwrap();
+        assert_eq!(made.space.agent_session.as_deref(), Some("s-1"));
         assert_eq!(made.space.path, repo.parent().unwrap().join("app-worktrees/wings-one").to_str().unwrap());
         assert_eq!((made.space.parent.as_deref(), made.setup.as_deref()), (Some(id.as_str()), Some("pnpm install")));
         let saved = SpaceStore::load(file);
+        assert_eq!(saved.spaces[1].agent_session.as_deref(), Some("s-1"));
         assert_eq!(saved.spaces.iter().map(|s| s.parent.as_deref()).collect::<Vec<_>>(), [None, Some(id.as_str())]);
         assert_eq!(make_worktree(&store, &id, "wings/one", None).unwrap_err(), format!("{} already exists", made.space.path));
         assert_eq!(make_worktree(&store, "/nowhere", "wings/two", None).unwrap_err(), "No such project in Wings");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_worktree_keeps_the_session_of_the_first_agent_that_made_it_and_it_survives_a_restart() {
+        let file = std::env::temp_dir().join(format!("wings-spaces-agent-{}.json", std::process::id()));
+        let mut store = SpaceStore { file: Some(file.clone()), spaces: vec![] };
+        store.add("/x/proj");
+        assert_eq!(store.add_worktree_for("/x/proj-worktrees/a", "/x/proj", None).agent_session, None);
+        assert_eq!(store.add_worktree_for("/x/proj-worktrees/a", "/x/proj", Some("s-1")).agent_session.as_deref(), Some("s-1"));
+        assert_eq!(store.add_worktree_for("/x/proj-worktrees/a", "/x/proj", Some("s-2")).agent_session.as_deref(), Some("s-1"));
+        assert_eq!(SpaceStore::load(file.clone()).spaces[1].agent_session.as_deref(), Some("s-1"));
+        let _ = fs::remove_file(&file);
     }
 
     #[test]

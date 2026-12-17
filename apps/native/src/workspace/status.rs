@@ -276,6 +276,47 @@ impl Workspace {
             .map(|agent| agent.state)
             .collect()
     }
+
+    /// A project row's agents: `project_agents`, and for a worktree an agent made it from another folder, in a chat tab
+    /// or a terminal, which works in it with `cd` (`ProjectEntry::agent_session`).
+    pub(super) fn row_agents(&self, entry: &crate::projects::ProjectEntry) -> Vec<AgentState> {
+        let mut states = self.project_agents(&entry.path);
+        let Some(session) = entry.agent_session.as_deref().filter(|_| entry.child) else { return states };
+        let key = entry.path.to_string_lossy();
+        states.extend(
+            self.agents
+                .values()
+                .filter(|agent| agent.space_id != key && agent.session_id.as_deref() == Some(session))
+                .map(|agent| agent.state),
+        );
+        states.extend(self.all_plugin_tabs().filter_map(|(_, tab)| {
+            let agent = tab.state.agent().filter(|agent| agent.session_id.as_deref() == Some(session))?;
+            Some(super::agent_list::tab_state(&agent.state))
+        }));
+        states
+    }
+
+    /// Whether a worktree's row is lit: the worktree is the shown project, or the tab on screen is its maker's.
+    pub(super) fn row_selected(&self, entry: &crate::projects::ProjectEntry) -> bool {
+        if !entry.child {
+            return false;
+        }
+        if entry.path == self.config.project {
+            return true;
+        }
+        let Some(session) = entry.agent_session.as_deref() else { return false };
+        let shown = match self.shown.active {
+            super::Active::Plugin(tab) => {
+                self.shown.plugin_tabs.iter().find(|candidate| candidate.id == tab).and_then(|tab| tab.state.agent()?.session_id)
+            }
+            super::Active::Terminal(tab) => {
+                let tab = self.shown.terminals.iter().find(|candidate| candidate.id == tab);
+                tab.and_then(|tab| self.agents.get(&tab.focused)?.session_id.clone())
+            }
+            _ => None,
+        };
+        shown.as_deref() == Some(session)
+    }
 }
 
 /// How long to wait before the next detection.

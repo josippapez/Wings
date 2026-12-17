@@ -31,6 +31,8 @@ pub struct ProjectEntry {
     pub added: Option<u64>,
     /// Its color in the list (`Space::color`); none for a worktree, or the folder the app was opened in before it is listed.
     pub color: Option<u8>,
+    /// For a worktree, the Claude Code session of the agent that made it (`Space::agent_session`).
+    pub agent_session: Option<String>,
 }
 
 /// A Projects home: a project that works in several repos, kept in a folder of its own.
@@ -273,7 +275,7 @@ impl Projects {
         branch: &str,
         base: Option<&str>,
     ) -> Result<Space, String> {
-        self.create_worktree_with(project, branch, base, Existing::Refuse)
+        self.create_worktree_with(project, branch, base, Existing::Refuse, None)
             .map(|made| made.space)
     }
 
@@ -284,9 +286,10 @@ impl Projects {
         branch: &str,
         base: Option<&str>,
         existing: Existing,
+        session: Option<&str>,
     ) -> Result<spaces::Made, String> {
         let id = self.id_of(&mut self.store.lock().unwrap(), project, true);
-        let made = spaces::make_worktree_with(&self.store, &id, branch, base, existing)?;
+        let made = spaces::make_worktree_with(&self.store, &id, branch, base, existing, session)?;
         if let Some(line) = &made.setup {
             self.setup
                 .lock()
@@ -419,6 +422,7 @@ fn entry(space: &Space, child: bool) -> ProjectEntry {
         branch: branch(Path::new(&space.path)),
         added: space.added_at,
         color: space.color,
+        agent_session: space.agent_session.clone(),
     }
 }
 

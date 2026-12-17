@@ -162,6 +162,7 @@ mod tests {
             branch: None,
             added: Some(added),
             color: None,
+            agent_session: None,
         }
     }
 
