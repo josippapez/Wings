@@ -18,7 +18,7 @@ thread_local! {
     static HOOKS: RefCell<HashMap<String, Run>> = RefCell::new(HashMap::new());
 }
 
-/// Answers the hook `event` (`SessionStart`, `PreToolUse`, `UserPromptSubmit`, `Journal`...) with `run`, which gets the
+/// Answers the hook `event` (`SessionStart`, `PreToolUse`, `UserPromptSubmit`, `Stop`) with `run`, which gets the
 /// hook's input and `{ paneId, project, session }` of the terminal it came from.
 pub fn on_hook<F, Fut>(event: &str, run: F)
 where

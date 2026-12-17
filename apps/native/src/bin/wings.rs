@@ -1,5 +1,5 @@
 //! The `wings` command, the desktop app's: what Claude Code runs (`wings --mcp <socket>`, `wings statusline`, `wings
-//! hook`), the journal sink and the `wings` CLI. Each talks to the running app over its socket.
+//! hook`) and the `wings` CLI. Each talks to the running app over its socket.
 
 fn main() {
     #[cfg(unix)]

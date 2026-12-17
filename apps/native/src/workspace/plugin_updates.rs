@@ -148,7 +148,7 @@ impl Workspace {
             body: if state == "single" {
                 ""
             } else {
-                "Demo 1.2.0, Change journal 2.1.0"
+                "Demo 1.2.0, Notes 2.1.0"
             }
             .into(),
             review: Review::Installed("demo".into()),

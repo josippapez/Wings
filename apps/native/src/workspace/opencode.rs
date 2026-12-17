@@ -156,9 +156,6 @@ impl Workspace {
                     .and_then(|exe| target.connect(&exe, &socket)),
                 Some(false) => target.disconnect(),
             };
-            if change.is_some() && result.is_ok() {
-                super::journal::sync(state.as_deref());
-            }
             (result, target.status())
         });
         self.opencode.task = Some(cx.spawn(async move |this, cx| {

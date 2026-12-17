@@ -38,7 +38,6 @@ mod history;
 #[cfg(all(test, feature = "test-support"))]
 mod hotkey_tests;
 mod inbox;
-mod journal;
 mod keys;
 mod links;
 mod main_column;
@@ -665,7 +664,6 @@ impl Workspace {
                 this.spaces.spaces(),
             );
             opencode::connect_on_start(socket, this.config.state.clone());
-            journal::sync_on_start(this.config.state.clone());
             this.start_usage(wings_connect::usage::Usage::claude(), cx);
         }
         this.start_semantic(cx);

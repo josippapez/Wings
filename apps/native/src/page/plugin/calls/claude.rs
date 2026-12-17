@@ -118,7 +118,7 @@ fn a_hook_reaches_the_plugins_on_hook_with_who_called_and_its_answer_comes_back(
         r#"{"deny":"no pushing"}"#
     );
     assert_eq!(rig.env.running.hooked("PreToolUse"), ["tasks"]);
-    assert!(rig.env.running.hooked("Journal").is_empty());
+    assert!(rig.env.running.hooked("Stop").is_empty());
 }
 
 #[test]
@@ -134,10 +134,10 @@ fn a_tool_call_from_claude_carries_its_pane_project_and_session() {
     let (reply, answer) = Reply::channel();
     rig.env
         .running
-        .call_for_claude("tasks", "Journal", json!({}), &caller(), true, reply);
+        .call_for_claude("tasks", "Stop", json!({}), &caller(), true, reply);
     assert_eq!(
         answer.wait(WAIT),
-        Some(Err("tasks has no tool Journal".into()))
+        Some(Err("tasks has no tool Stop".into()))
     );
     let (reply, answer) = Reply::channel();
     rig.env

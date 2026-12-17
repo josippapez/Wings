@@ -2186,7 +2186,7 @@ fn a_combobox_that_does_not_open_on_focus_leaves_the_select_under_it_to_be_picke
 /// what's typed is a chip with its client after its name.
 fn project_picker() -> String {
     let mut projects: Vec<(String, String, String)> = vec![
-        ("p1".into(), "Wings".into(), "Prototyp".into()),
+        ("p1".into(), "Wings".into(), "Northwind".into()),
         ("p2".into(), "Website".into(), "Acme".into()),
     ];
     projects.extend((0..20).map(|i| {

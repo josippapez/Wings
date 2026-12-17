@@ -83,7 +83,7 @@ pub trait Handler: Send + Sync + 'static {
     /// Runs a tool for the bridge or the CLI. `ppid` is the caller's parent process, `session_id` the OpenCode session
     /// that called, when it says.
     fn call(&self, name: &str, arguments: Value, ppid: Option<u32>, session_id: Option<&str>) -> Result<ToolResult, String>;
-    /// What the plugins say to a Claude Code hook (or a `Journal` input), as `{ context?, deny? }`.
+    /// What the plugins say to a Claude Code hook as `{ context?, deny? }`.
     fn hook(&self, input: &Value, ppid: Option<u32>) -> Value;
     /// A CLI request (`plugins`, `install`, `pane_busy`, `statusline`...), or `None` when `op` isn't one.
     fn control(&self, op: &str, request: &Value) -> Option<Result<Value, String>>;
@@ -197,19 +197,10 @@ pub fn hook_event(input: &Value) -> Option<&str> {
 
 /// The session a hook's plugins are told of. The pane's agent may not know its session id yet at startup, but the
 /// hook's input always does.
-pub fn hook_session(event: &str, input: &Value, pane_session: Value) -> Value {
+pub fn hook_session(input: &Value, pane_session: Value) -> Value {
     match input.get("session_id").and_then(Value::as_str) {
-        // Claude Code runs the hooks, but the journal reports for OpenCode too, and says which in `agent`.
-        Some(id) => json!({ "id": id, "name": pane_session.get("name").cloned().unwrap_or(Value::Null), "kind": hook_agent(event, input) }),
+        Some(id) => json!({ "id": id, "name": pane_session.get("name").cloned().unwrap_or(Value::Null), "kind": AgentKind::Claude }),
         None => pane_session,
-    }
-}
-
-/// The agent a hook's session belongs to: Claude Code, except for a `Journal` input whose `agent` is `opencode`.
-fn hook_agent(event: &str, input: &Value) -> AgentKind {
-    match (event, input.get("agent").and_then(Value::as_str)) {
-        ("Journal", Some("opencode")) => AgentKind::Opencode,
-        _ => AgentKind::Claude,
     }
 }
 
@@ -294,15 +285,6 @@ mod tests {
     fn agent(kind: AgentKind, session_id: Option<&str>, name: Option<&str>) -> Agent {
         let (session_id, name) = (session_id.map(String::from), name.map(String::from));
         Agent { pane_id: "p1".into(), space_id: "s1".into(), pid: 1, kind, session_id, name, state: AgentState::Idle, waiting_for: None, args: vec![], launcher: None, started_at: 0, state_since: None, direct: true, summary: None, weak_name: false, claude_dir: None }
-    }
-
-    #[test]
-    fn a_journal_input_names_its_agent_and_other_hooks_are_claude() {
-        let journal = |agent: Value| json!({ "hook_event_name": "Journal", "agent": agent });
-        assert_eq!(hook_agent("Journal", &journal(json!("opencode"))), AgentKind::Opencode);
-        assert_eq!(hook_agent("Journal", &journal(json!("claude-code"))), AgentKind::Claude);
-        assert_eq!(hook_agent("Journal", &json!({ "hook_event_name": "Journal" })), AgentKind::Claude);
-        assert_eq!(hook_agent("SessionStart", &json!({ "agent": "opencode" })), AgentKind::Claude);
     }
 
     #[test]

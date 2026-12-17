@@ -120,8 +120,7 @@ pub struct Contributes {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mcp_instructions: String,
     /// Hooks it answers with `wings.onHook`: `SessionStart` to add context to a session, `PreToolUse` to refuse a
-    /// Bash command (Wings 0.1.54), `Journal` to get what an agent's change journal reports at the end of a turn,
-    /// sent by `wings journal` (Wings 0.1.61).
+    /// Bash command (Wings 0.1.54), `Stop` to hear that Claude Code finished a turn (Wings 0.2.231).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<String>,
     /// Web pages it shows in a popover from a title bar button.
@@ -399,9 +398,8 @@ fn empty_schema() -> Value {
 /// itself with a `Tab` node.
 pub(crate) const UI_KINDS: [&str; 7] = ["agents", "badges", "diff", "rail", "status", "tabs", "terminals"];
 /// The hooks a plugin can answer. `PreToolUse` only ever sees Bash commands. `UserPromptSubmit` runs on each message to
-/// the agent. `Journal` isn't a Claude Code event: it is what `wings journal` sends when an agent's change journal
-/// reports a finished turn.
-pub const HOOK_EVENTS: [&str; 4] = ["SessionStart", "PreToolUse", "UserPromptSubmit", "Journal"];
+/// the agent. `Stop` runs when Claude Code finishes a turn, in the background: the plugin's answer is ignored.
+pub const HOOK_EVENTS: [&str; 4] = ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -103,7 +103,7 @@ Run these from Terminal.app, not from a pane in Wings: quitting Wings ends the s
 The replacement uses the desktop's bundle id. That is what makes the switch invisible:
 
 - macOS privacy approvals (TCC) and keychain access lists match an app by its designated requirement, `identifier "dev.wings.app" and certificate leaf = H"c68ca937..."`. The replacement has the same one, so approvals and plugin secrets carry over.
-- Tauri names the desktop's data folder after the id, and `wings-connect` finds `mcp.sock` there (`IDENTIFIER`), so Claude Code, OpenCode and the journal sink need no change.
+- Tauri names the desktop's data folder after the id, and `wings-connect` finds `mcp.sock` there (`IDENTIFIER`), so Claude Code and OpenCode need no change.
 - The desktop's updater replaces `/Applications/Wings.app` with whatever bundle the archive holds, so it delivers the replacement to every desktop install.
 
 A new id (for example keeping `dev.wings.native`) would ask for every privacy approval and every keychain item again, keep two data folders, and rely on the side-by-side app's `Wings Native` folder. The desktop's updater would still install it in `Wings.app`'s place, but macOS would see a different app.

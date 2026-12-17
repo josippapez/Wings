@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.231 · 2026-12-17
+
+- **Wings records each agent turn itself**: when Claude Code finishes a turn, in a terminal or a chat tab, Wings links the commits it made to the issue it worked on, fills the issue's Files changed with what changed in each file, and keeps where the turn left off: the agent's closing words and the files it hadn't committed. The next agent on the issue is told where it was left, and the issue page shows it in a Left off card above Files changed. This used to need a change journal from outside Wings. Wings adds a background hook to Claude Code's settings for it, on its next start.
+- **No more `wings journal`**: Wings no longer sets itself up as an outside change journal's sink.
+- **Plugins since 0.2.230**: Issues 0.35.0 records the turns.
+
 ## 0.2.230 · 2026-12-17
 
 - **A card floating over the browser stays whole**: a card a page floats beside itself, like the chat's card of where it works, went under the browser's web page where the two met, so only its top showed. The web page now leaves room for it, as it does for a menu.

@@ -9,7 +9,6 @@ pub mod bridge;
 #[cfg(unix)]
 pub mod cli;
 pub mod harnesses;
-pub mod journal_sink;
 pub mod opencode;
 pub mod panes;
 pub mod project_info;
@@ -29,7 +28,6 @@ pub fn run_command(args: &[String], version: &'static str) -> Option<i32> {
         Some("plugin") => cli::run(&args[1..]),
         Some("hook") => cli::hook(),
         Some("wait") => cli::wait(&args[1..]),
-        Some("journal") => cli::journal(),
         Some("statusline") => cli::statusline(args.get(1).is_some_and(|a| a == "--pass")),
         Some("worktree-setup") => cli::worktree_setup(&args[1..]),
         Some("performance") => cli::performance(&args[1..]),

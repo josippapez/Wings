@@ -1,6 +1,6 @@
 //! Puts `wings statusline` in Claude Code's `statusLine` setting without taking it over: the status line you
 //! already had runs after Wings, on the same input, so it still shows. It also adds `wings hook` to the
-//! `SessionStart`, `PreToolUse` and `UserPromptSubmit` hooks, after the hooks you have. Removing Wings puts yours back as it was.
+//! `SessionStart`, `PreToolUse`, `UserPromptSubmit` and `Stop` hooks, after the hooks you have. Removing Wings puts yours back as it was.
 
 use std::path::{Path, PathBuf};
 
@@ -83,8 +83,10 @@ fn command(settings: &Map<String, Value>) -> Option<&str> {
 }
 
 /// The hooks Wings adds, with the matcher each one has. `PreToolUse` is for every tool, in subagents too: the plan limit's
-/// note has to reach an edit or a subagent's start, not just a command, and `wings hook` answers in about 8 ms.
-const HOOKS: [(&str, Option<&str>); 3] = [("SessionStart", None), ("PreToolUse", None), ("UserPromptSubmit", None)];
+/// note has to reach an edit or a subagent's start, not just a command, and `wings hook` answers in about 8 ms. `Stop` (the
+/// end of a turn) is the last field, `async`: it runs in the background, so Claude Code never waits on it.
+const HOOKS: [(&str, Option<&str>, bool); 4] =
+    [("SessionStart", None, false), ("PreToolUse", None, false), ("UserPromptSubmit", None, false), ("Stop", None, true)];
 /// Claude Code's own cap is 600 s; Wings answers within 2 s or says nothing.
 const HOOK_TIMEOUT: u64 = 5;
 
@@ -108,7 +110,7 @@ fn hook_commands<'a>(settings: &'a mut Map<String, Value>, event: &str) -> Vec<&
 /// Whether Claude Code's status line and hooks go through Wings.
 pub fn connected(path: &Path) -> bool {
     read(path).is_ok_and(|mut s| {
-        command(&s).and_then(unwrap).is_some() && HOOKS.iter().all(|(event, _)| !hook_commands(&mut s, event).is_empty())
+        command(&s).and_then(unwrap).is_some() && HOOKS.iter().all(|(event, _, _)| !hook_commands(&mut s, event).is_empty())
     })
 }
 
@@ -133,7 +135,7 @@ fn add_statusline(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool,
 fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, String> {
     let ours = format!("{} hook", quote(&exe.to_string_lossy()));
     let mut changed = false;
-    for (event, matcher) in HOOKS {
+    for (event, matcher, background) in HOOKS {
         changed |= set_matcher(settings, event, matcher);
         let found = hook_commands(settings, event);
         if !found.is_empty() {
@@ -142,6 +144,10 @@ fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, Stri
             if let Some(first) = found.into_iter().next() {
                 if first["command"] != ours.as_str() {
                     first["command"] = Value::String(ours.clone());
+                    changed = true;
+                }
+                if background && first.get("async") != Some(&Value::Bool(true)) {
+                    first["async"] = Value::Bool(true);
                     changed = true;
                 }
             }
@@ -163,7 +169,11 @@ fn add_hooks(settings: &mut Map<String, Value>, exe: &Path) -> Result<bool, Stri
         if let Some(matcher) = matcher {
             entry.insert("matcher".into(), json!(matcher));
         }
-        entry.insert("hooks".into(), json!([{ "type": "command", "command": ours, "timeout": HOOK_TIMEOUT }]));
+        let mut hook = json!({ "type": "command", "command": ours, "timeout": HOOK_TIMEOUT });
+        if background {
+            hook["async"] = Value::Bool(true);
+        }
+        entry.insert("hooks".into(), json!([hook]));
         entries.push(Value::Object(entry));
         changed = true;
     }
@@ -211,7 +221,7 @@ fn drop_extra_hooks(settings: &mut Map<String, Value>, event: &str) {
 /// Takes `wings hook` out of each event, and an entry or event that held only that. Yours stay as they were.
 fn remove_hooks(settings: &mut Map<String, Value>) -> bool {
     let mut changed = false;
-    for (event, _) in HOOKS {
+    for (event, _, _) in HOOKS {
         let Some(Value::Array(entries)) = settings.get_mut("hooks").and_then(|h| h.get_mut(event)) else { continue };
         let is_ours = |hook: &Value| hook.get("command").and_then(Value::as_str).and_then(hook_exe).is_some();
         for entry in entries.iter_mut() {
@@ -374,8 +384,9 @@ mod tests {
         assert_eq!(settings["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
         assert_eq!(settings["hooks"]["SessionStart"][0].get("matcher"), None);
         assert_eq!(settings["hooks"]["PostToolUse"], json!([{ "hooks": [{ "type": "command", "command": "after" }] }]));
-        // `Journal` is a plugin hook event, not a Claude Code one: Wings never registers it there.
-        assert_eq!(settings["hooks"].as_object().unwrap().keys().collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit"]);
+        assert_eq!(settings["hooks"].as_object().unwrap().keys().collect::<Vec<_>>(), ["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"]);
+        // `Stop` runs in the background, so Claude Code never waits on it.
+        assert_eq!(settings["hooks"]["Stop"], json!([{ "hooks": [{ "type": "command", "command": format!("'{}' hook", exe.display()), "timeout": 5, "async": true }] }]));
         assert_eq!(settings["hooks"]["UserPromptSubmit"], json!([{ "hooks": [{ "type": "command", "command": format!("'{}' hook", exe.display()), "timeout": 5 }] }]));
         assert!(connected(&path));
         assert!(!add(&path, exe).unwrap(), "a second add changes nothing");
@@ -414,6 +425,33 @@ mod tests {
         assert_eq!(pre[0], yours);
         assert_eq!(pre[1], json!({ "hooks": [{ "type": "command", "command": format!("'{}' hook", exe.display()), "timeout": 5 }] }));
         assert!(!add(&path, exe).unwrap(), "a second start changes nothing");
+    }
+
+    /// Someone connected before `Stop` was added has the three old hooks: the next start adds `Stop`, async, and sets
+    /// `async` on a Wings `Stop` entry that lacks it. Not connected until then.
+    #[test]
+    fn a_connected_file_without_stop_gets_it_in_the_background() {
+        let exe = Path::new("/a/wings");
+        let hook = json!({ "type": "command", "command": "'/a/wings' hook", "timeout": 5 });
+        let old = |extra: Value| {
+            let mut hooks = json!({ "SessionStart": [{ "hooks": [hook.clone()] }], "PreToolUse": [{ "hooks": [hook.clone()] }], "UserPromptSubmit": [{ "hooks": [hook.clone()] }] });
+            if !extra.is_null() {
+                hooks["Stop"] = extra;
+            }
+            json!({ "statusLine": { "type": "command", "command": "'/a/wings' statusline" }, "hooks": hooks }).to_string()
+        };
+        let path = file("no-stop", &old(Value::Null));
+        assert!(!connected(&path));
+        assert!(add(&path, exe).unwrap());
+        assert!(connected(&path));
+        assert_eq!(read(&path).unwrap()["hooks"]["Stop"], json!([{ "hooks": [{ "type": "command", "command": "'/a/wings' hook", "timeout": 5, "async": true }] }]));
+
+        let path = file("sync-stop", &old(json!([{ "hooks": [{ "type": "command", "command": "mine" }] }, { "hooks": [hook.clone()] }])));
+        assert!(add(&path, exe).unwrap());
+        let stop = read(&path).unwrap()["hooks"]["Stop"].clone();
+        assert_eq!(stop[0], json!({ "hooks": [{ "type": "command", "command": "mine" }] }));
+        assert_eq!(stop[1]["hooks"][0]["async"], true);
+        assert!(!add(&path, exe).unwrap());
     }
 
     /// What a build in `target/release/deps` left behind: wrapped inside the app's status line and in a hook of

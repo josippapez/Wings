@@ -429,7 +429,7 @@ const CONTEXT_LIMIT: usize = 10_000;
 /// How long `wings hook` waits for Wings, in all, before it says nothing.
 const HOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// `wings hook`, for Claude Code's `SessionStart`, `PreToolUse` and `UserPromptSubmit` hooks. Hands the hook's input to the running
+/// `wings hook`, for Claude Code's `SessionStart`, `PreToolUse`, `UserPromptSubmit` and `Stop` hooks. Hands the hook's input to the running
 /// Wings, which asks the plugins that answer that event, and prints what they said as Claude Code expects it.
 /// It never holds Claude up: with Wings closed, slow, or with nothing to say, it prints nothing and exits 0.
 pub fn hook() -> i32 {
@@ -449,34 +449,6 @@ pub fn hook() -> i32 {
         println!("{out}");
     }
     0
-}
-
-/// `wings journal`, the sink for an agent's per-turn change journal (Claude Code or OpenCode): reads one JSON object
-/// on stdin (`session_id`, `cwd`, `agent`, `prompt`, `files`, `more`, `commits`) and hands it to the running Wings as
-/// a `Journal` hook input, so plugins that answer `Journal` can note the turn on the session's issue. It is not a
-/// Claude Code hook and isn't registered in its settings. It prints nothing and always exits 0.
-pub fn journal() -> i32 {
-    use std::io::{IsTerminal, Read};
-    let stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        eprintln!("wings journal is a sink command: it reads the journal's JSON on stdin.");
-        return 2;
-    }
-    let mut input = Vec::new();
-    if stdin.lock().take(HOOK_LIMIT).read_to_end(&mut input).is_err() {
-        return 0;
-    }
-    if let Some(input) = journal_input(&input) {
-        let _ = hook_reply(&input);
-    }
-    0
-}
-
-/// The journal's payload as a hook input, or nothing when it isn't a JSON object.
-fn journal_input(payload: &[u8]) -> Option<Value> {
-    let Value::Object(mut fields) = serde_json::from_slice::<Value>(payload).ok()? else { return None };
-    fields.insert("hook_event_name".into(), json!("Journal"));
-    Some(Value::Object(fields))
 }
 
 /// Wings' answer to a hook input, within `HOOK_WAIT`.
@@ -505,6 +477,10 @@ fn hook_reply(input: &Value) -> Option<Value> {
 /// What Claude Code's hook JSON says for Wings' reply `{ context?, deny? }`, or nothing when the reply says nothing.
 fn hook_output(input: &Value, reply: &Value) -> Option<Value> {
     let event = input.get("hook_event_name").and_then(Value::as_str)?;
+    // Claude Code takes no `hookSpecificOutput` for `Stop`, and its hook runs in the background, so its output is ignored.
+    if event == "Stop" {
+        return None;
+    }
     let say = |key: &str| reply.get(key).and_then(Value::as_str).filter(|t| !t.is_empty());
     let mut out = serde_json::Map::new();
     out.insert("hookEventName".into(), json!(event));
@@ -672,22 +648,10 @@ mod tests {
             super::hook_output(&pre, &json!({ "deny": "no", "context": "why" })),
             Some(json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": "why", "permissionDecision": "deny", "permissionDecisionReason": "no" } }))
         );
+        assert_eq!(super::hook_output(&json!({ "hook_event_name": "Stop" }), &json!({ "context": "x", "deny": "no" })), None);
         let long = "x".repeat(super::CONTEXT_LIMIT + 5);
         let out = super::hook_output(&start, &json!({ "context": long })).unwrap();
         assert_eq!(out["hookSpecificOutput"]["additionalContext"].as_str().unwrap().len(), super::CONTEXT_LIMIT);
-    }
-
-    #[test]
-    fn the_journal_payload_becomes_a_journal_hook_input() {
-        let input = super::journal_input(br#"{ "session_id": "s1", "cwd": "/r", "agent": "opencode", "files": [{ "path": "a.ts", "what": "x" }], "commits": ["abc123d"] }"#).unwrap();
-        assert_eq!(input["hook_event_name"], "Journal");
-        assert_eq!(input["session_id"], "s1");
-        assert_eq!(input["files"][0]["path"], "a.ts");
-        assert_eq!(input["commits"], json!(["abc123d"]));
-        // Whatever the payload says for the event, it is a Journal.
-        assert_eq!(super::journal_input(br#"{ "hook_event_name": "PreToolUse" }"#).unwrap()["hook_event_name"], "Journal");
-        assert_eq!(super::journal_input(b"not json"), None);
-        assert_eq!(super::journal_input(b"[1]"), None);
     }
 
     #[test]

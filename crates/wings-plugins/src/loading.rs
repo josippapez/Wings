@@ -418,18 +418,18 @@ mod tests {
     }
 
     #[test]
-    fn hooks_accept_journal_and_refuse_other_events() {
-        assert_eq!(HOOK_EVENTS, ["SessionStart", "PreToolUse", "UserPromptSubmit", "Journal"]);
+    fn hooks_accept_stop_and_refuse_other_events() {
+        assert_eq!(HOOK_EVENTS, ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"]);
         let dir = std::env::temp_dir().join(format!("wings-hooks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("main.js"), "").unwrap();
         let manifest =
             |hooks: &str| format!(r#"{{ "id": "t", "name": "T", "version": "1", "api": 1, "main": "main.js", "contributes": {{ "hooks": [{hooks}] }} }}"#);
-        fs::write(dir.join("wings-plugin.json"), manifest(r#""SessionStart", "Journal""#)).unwrap();
-        assert_eq!(load(&dir).unwrap().manifest.contributes.hooks, ["SessionStart", "Journal"]);
-        fs::write(dir.join("wings-plugin.json"), manifest(r#""Stop""#)).unwrap();
-        assert!(load(&dir).err().unwrap().contains("unknown hook \"Stop\""));
+        fs::write(dir.join("wings-plugin.json"), manifest(r#""SessionStart", "Stop""#)).unwrap();
+        assert_eq!(load(&dir).unwrap().manifest.contributes.hooks, ["SessionStart", "Stop"]);
+        fs::write(dir.join("wings-plugin.json"), manifest(r#""Journal""#)).unwrap();
+        assert!(load(&dir).err().unwrap().contains("unknown hook \"Journal\""));
         let _ = fs::remove_dir_all(&dir);
     }
 

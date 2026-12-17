@@ -194,7 +194,7 @@ impl Snapshot {
             .as_ref()
             .and_then(|id| self.agents.iter().find(|a| &a.pane_id == id));
         let (project, mut session) = caller(space, agent);
-        // Claude in a chat tab is no pane's agent: the tab's page says which session it runs, so issues and the journal
+        // Claude in a chat tab is no pane's agent: the tab's page says which session it runs, so issues
         // know who called. Claude chat is the only page that reports an agent.
         if let Some(tab) = session
             .is_null()
@@ -644,7 +644,7 @@ impl Handler for Server {
         }
         let snapshot = self.snapshot(HOOK_TIMEOUT).unwrap_or_default();
         let mut caller = snapshot.caller(snapshot.pane(ppid, None));
-        caller.session = hook_session(event, input, caller.session);
+        caller.session = hook_session(input, caller.session);
         // A chat's Claude Code never runs the status line, so plugins learn its account from the tab that runs it.
         let id = input.get("session_id").and_then(Value::as_str);
         if let Some(account) = snapshot
@@ -1264,9 +1264,6 @@ impl Workspace {
                     None => Ok(()),
                 }),
             };
-            if change.is_some() && result.is_ok() {
-                super::journal::sync(state.as_deref());
-            }
             let accounts = register::disconnect_targets(&spaces)
                 .into_iter()
                 .map(|name| AccountStatus { status: register::status(name.as_deref()), name })
@@ -1328,7 +1325,7 @@ fn a_call_from_a_program_a_tabs_page_runs_comes_from_that_tab() {
     assert_eq!(snapshot.caller(pane.clone()).project["path"], "/work/shop");
     // The project info tools take the tab's project too, as they take a terminal's.
     assert_eq!(snapshot.space_of("tab-4").as_deref(), Some("/work/shop"));
-    // Its session is the one the tab's page says it runs, so an issue it touches knows it, and the journal links its turns.
+    // Its session is the one the tab's page says it runs, so an issue it touches knows it.
     assert!(snapshot.caller(pane.clone()).session.is_null());
     let snapshot = Snapshot {
         tabs: vec![TabRow {
