@@ -83,7 +83,13 @@ fn describe(link: &Link, st: &Status) -> Value {
         "checks": { "passed": st.checks.passed, "failed": st.checks.failed, "running": st.checks.running, "queued": st.checks.queued },
         "pending": pending(st),
         "mergeable": mergeable(st),
+        "base": base(st),
     })
+}
+
+/// The branch the PR goes to: what the forge named, else the target in "head → base".
+fn base(st: &Status) -> Option<String> {
+    st.base.clone().or_else(|| st.branch.split(" → ").nth(1).map(str::to_owned)).filter(|base| !base.is_empty())
 }
 
 /// `fresh` reads the status again whatever its age, which a caller that just changed the PR (merged it) asks for.
@@ -143,6 +149,18 @@ mod tests {
         assert_eq!(said["pending"], json!([]));
         let merged = describe(&link(), &status("Merged", PrState::Merged, Counts::default()));
         assert_eq!((merged["state"].as_str(), merged["draft"].as_bool()), (Some("merged"), Some(false)));
+    }
+
+    /// The branch the PR goes to, for every forge: the one the forge named (Azure DevOps, Bitbucket), else the target in
+    /// "head → base" (GitHub, GitLab, Gitea).
+    #[test]
+    fn the_tool_names_the_branch_the_pr_goes_to() {
+        let mut st = status("Open", PrState::Open, Counts::default());
+        assert_eq!(describe(&link(), &st)["base"], "main");
+        st.base = Some("develop".into());
+        assert_eq!(describe(&link(), &st)["base"], "develop");
+        (st.base, st.branch) = (None, "cart → ".into());
+        assert_eq!(describe(&link(), &st)["base"], Value::Null);
     }
 
     #[test]
