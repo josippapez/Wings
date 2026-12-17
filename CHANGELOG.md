@@ -5,7 +5,7 @@ What changed in each Wings release, newest first.
 ## 0.2.228 · 2026-12-17
 
 - **A link in a page's text can show a card**: a plugin can give a link inside a line of text a card of what it points to, which opens under the link while the pointer rests on it, the line staying one piece of text. The chat uses it for pull requests, merge requests, issues and work items.
-- **Plugins since 0.2.227**: Chat 0.111.0 shows a card under a link to a pull request, merge request, issue or work item on GitHub, GitLab or Azure DevOps while the pointer rests on it, and opens the link in the plugin that handles it, else in the browser. PR tracker 0.38.0 opens GitLab merge request links. Chat 0.110.0 compares Changes with the branch the pull request goes to on every forge, and the card of where the chat works stays as you left it. PR tracker 0.37.2 names the branch a pull request goes to on every forge. Chat 0.109.4 shows a turn's own changes from Review on its changes card.
+- **Plugins since 0.2.227**: Chat 0.111.0 shows a card under a link to a pull request, merge request, issue or work item on GitHub, GitLab or Azure DevOps while the pointer rests on it, and opens the link in the plugin that handles it, else in the browser. PR tracker 0.38.1 opens GitLab merge request links, on gitlab.com and the GitLab hosts glab is signed in to. Chat 0.110.0 compares Changes with the branch the pull request goes to on every forge, and the card of where the chat works stays as you left it. PR tracker 0.37.2 names the branch a pull request goes to on every forge. Chat 0.109.4 shows a turn's own changes from Review on its changes card.
 
 ## 0.2.227 · 2026-12-17
 

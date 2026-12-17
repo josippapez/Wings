@@ -505,6 +505,11 @@ pub async fn list(_cwd: &str, remote: &Remote) -> Result<Vec<ListedPr>, ForgeErr
 
 pub async fn link_of(args: &PrArgs) -> Result<Link, ForgeError> {
     match &args.remote {
+        // A link names any host, and glab sends the sign-in it holds to the host it is given: only gitlab.com and the hosts
+        // glab is signed in to are asked.
+        Some(Remote::Gitlab { host, .. }) if !host.eq_ignore_ascii_case("gitlab.com") && !crate::remote::gitlab_signed_in(host).await => {
+            Err(ForgeError::Other(format!("glab isn't signed in to {host}, so PR tracker doesn't ask it about this merge request. Open it in the browser, or sign glab in to {host} first.")))
+        }
         Some(remote @ Remote::Gitlab { .. }) => Ok(Link { provider: Provider::Gitlab, url: args.url.clone(), number: args.number, repo: args.repo.clone(), remote: Some(remote.clone()), cwd: None, raw: None }),
         _ => Err(ForgeError::Other("This tab doesn't say which GitLab project its merge request is in.".to_owned())),
     }
@@ -800,6 +805,22 @@ mod tests {
         let status = block_on(async move { status(&link, false).await }).unwrap();
         assert_eq!(status.checks, Counts { passed: 1, failed: 0, running: 0, queued: 0 });
         assert_eq!(calls.borrow().len(), 3);
+    }
+
+    #[test]
+    fn a_tab_opened_from_a_link_asks_glab_only_about_gitlab_com_and_the_hosts_it_is_signed_in_to() {
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        testing::answer(move |_, params| {
+            let args: Vec<&str> = params["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+            seen.borrow_mut().push(args.join(" "));
+            Ok(json!({ "code": 0, "stdout": "", "stderr": "gitlab.example.com\n  Logged in to gitlab.example.com as me\n" }))
+        });
+        for (url, opens) in [("https://gitlab.com/g/p/-/merge_requests/5", true), ("https://GitLab.example.com/g/p/-/merge_requests/5", true), ("https://gitlab.example.net/g/p/-/merge_requests/5", false)] {
+            let args = crate::args::read_args(&json!({ "url": url })).unwrap();
+            assert_eq!(block_on(async move { link_of(&args).await }).is_ok(), opens, "{url}");
+        }
+        assert!(calls.borrow().iter().all(|call| call.starts_with("auth status")), "{:?}", calls.borrow());
     }
 
     #[test]

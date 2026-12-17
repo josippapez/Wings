@@ -83,6 +83,11 @@ async fn read_hosts() -> Hosts {
     hosts_from(gh.as_ref().map_or("{}", |out| out.stdout.as_str()), &glab_output)
 }
 
+/// Whether glab is signed in to `host`.
+pub async fn gitlab_signed_in(host: &str) -> bool {
+    SIGNED_IN.with(Cached::clone).get(()).await.unwrap_or_default().gitlab.contains(&host.to_lowercase())
+}
+
 /// Forgets which hosts the CLIs know, after signing in or Try again.
 pub fn forget_hosts() {
     SIGNED_IN.with(Cached::clear);
