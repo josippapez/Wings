@@ -43,8 +43,9 @@ pub fn read_args(raw: &Value) -> Option<PrArgs> {
 }
 
 /// The args for a pull request's web address, as a link in a page gives it: GitHub's `/<owner>/<repo>/pull/<n>` and Azure
-/// DevOps' `/<project>/_git/<repo>/pullrequest/<n>` on dev.azure.com or `<org>.visualstudio.com`, with nothing after the
-/// number but a fragment, a query or a further page of it. The title is the PR's own to fill in, and `cwd` may be empty.
+/// DevOps' `/<project>/_git/<repo>/pullrequest/<n>` on dev.azure.com or `<org>.visualstudio.com`, and GitLab's
+/// `/<group>[/<subgroup>...]/<project>/-/merge_requests/<n>` on any host (the `/-/` marks it GitLab, and the host is taken
+/// as the GitLab server), with nothing after the number but a fragment, a query or a further page of it. The title is the PR's own to fill in, and `cwd` may be empty.
 pub fn args_of_url(url: &str, cwd: &str) -> Option<PrArgs> {
     let bare = url.split(['#', '?']).next()?;
     let number = |text: &str| text.split('/').next()?.parse::<u64>().ok().filter(|n| *n > 0);
@@ -59,6 +60,16 @@ pub fn args_of_url(url: &str, cwd: &str) -> Option<PrArgs> {
             return Some(args(Provider::Github, format!("https://github.com/{owner}/{repo}/pull/{number}"), number, format!("{owner}/{repo}"), None));
         }
         return None;
+    }
+    if let Some((project_url, rest)) = bare.split_once("/-/merge_requests/") {
+        let (host, path) = project_url.strip_prefix("https://")?.split_once('/')?;
+        let number = number(rest)?;
+        if host.is_empty() || path.split('/').any(str::is_empty) {
+            return None;
+        }
+        let url = format!("https://{host}/{path}/-/merge_requests/{number}");
+        let remote = Remote::Gitlab { host: host.to_owned(), path: path.to_owned() };
+        return Some(args(Provider::Gitlab, url, number, path.to_owned(), Some(remote)));
     }
     let (repo_url, rest) = bare.split_once("/pullrequest/")?;
     let number = number(rest)?;
@@ -139,6 +150,21 @@ mod tests {
         assert_eq!((old.number, old.cwd.as_str(), old.url.as_str()), (7, "/work/app", "https://acme.visualstudio.com/Proj/_git/app/pullrequest/7"));
         for bad in ["https://github.com/acme/widgets/issues/12", "https://github.com/acme/widgets/pull/0", "https://example.com/acme/widgets/pull/1", "https://dev.azure.com/acme/Proj/_git/app/pullrequest/x", "https://dev.azure.com/acme/Proj/pullrequest/4"] {
             assert_eq!(read_args(&json!({ "url": bad })), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_gitlab_merge_requests_address_alone_opens_a_tab_with_the_project_as_its_remote() {
+        let gitlab = |url: &str| read_args(&json!({ "url": url }));
+        let plain = gitlab("https://gitlab.com/g/p/-/merge_requests/5").unwrap();
+        assert_eq!((plain.provider, plain.url.as_str(), plain.number, plain.repo.as_str(), plain.cwd.as_str()), (Provider::Gitlab, "https://gitlab.com/g/p/-/merge_requests/5", 5, "g/p", ""));
+        assert_eq!(plain.remote, Some(Remote::Gitlab { host: "gitlab.com".into(), path: "g/p".into() }));
+        let hosted = gitlab("https://git.example.com/g/sub/deep/p/-/merge_requests/12/diffs?tab=1#note_3").unwrap();
+        assert_eq!((hosted.url.as_str(), hosted.number, hosted.repo.as_str()), ("https://git.example.com/g/sub/deep/p/-/merge_requests/12", 12, "g/sub/deep/p"));
+        assert_eq!(hosted.remote, Some(Remote::Gitlab { host: "git.example.com".into(), path: "g/sub/deep/p".into() }));
+        assert_eq!(gitlab("https://gitlab.com/g/p/-/merge_requests/5#note_1").unwrap().number, 5);
+        for bad in ["https://gitlab.com/g/p/-/issues/3", "https://gitlab.com/g/p/-/merge_requests/0", "https://gitlab.com/g/p/-/merge_requests/new", "https://gitlab.com/-/merge_requests/5", "https://gitlab.com//p/-/merge_requests/5", "http://gitlab.com/g/p/-/merge_requests/5"] {
+            assert_eq!(gitlab(bad), None, "{bad}");
         }
     }
 
