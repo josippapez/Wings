@@ -392,6 +392,17 @@ fn a_card_of_rows_says_so_and_a_plain_or_raised_one_does_not() {
     assert_eq!(card(serde_json::Value::Null), (false, false));
 }
 
+/// A time tracker's running timers showed as a green dot beside each; their card is tinted green instead.
+#[test]
+fn a_card_takes_a_tone() {
+    let tone = |props: serde_json::Value| match parse_one(json!({"id":1,"type":"Card","props":props,"children":[]})) {
+        Node::Card(card) => card.tone,
+        _ => panic!("a card"),
+    };
+    assert_eq!(tone(json!({"variant":"rows","tone":"success"})), Some(Tone::Success));
+    assert_eq!(tone(json!({"variant":"rows"})), None);
+}
+
 #[test]
 fn card_heading_list_and_list_item_hold_their_children() {
     let Node::Card(card) = parse_one(json!({"id":1,"type":"Card","props":{},"children":[

@@ -1339,6 +1339,8 @@ pub struct Card {
     pub fill: bool,
     /// `compact: true` on a well: a 32 point row for one line of controls, as an address row, in place of a message box's room.
     pub compact: bool,
+    /// `tone` on a plain or rows card: tinted in it as a notice is, in place of the raised look, as a time tracker's running timers.
+    pub tone: Option<Tone>,
     pub children: Vec<Node>,
 }
 
@@ -2632,6 +2634,7 @@ impl Walk {
                 scrolls: on("scroll"),
                 fill: on("fill"),
                 compact: on("compact"),
+                tone,
                 children: parts(children),
             }),
             "Heading" => Node::Heading(Heading {

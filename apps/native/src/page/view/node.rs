@@ -48,6 +48,17 @@ impl PageView {
             .then(|| rgb(if self.popover { theme::palette().dialog } else { theme::palette().surface }))
     }
 
+    /// A card raised off the page, or in `tone` tinted as a notice is.
+    fn card_look(&self, card: gpui::Div, tone: Option<tree::Tone>) -> gpui::Div {
+        match tone {
+            Some(tone) => {
+                let color = tone_color(tone);
+                card.border_color(rgba(color << 8 | 0x66)).bg(rgba(color << 8 | 0x20))
+            }
+            None => ui::material::raised_card(card, self.ground()),
+        }
+    }
+
     pub(super) fn node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         #[cfg(feature = "test-support")]
         if self.hidden_for_bench(node) {
@@ -313,12 +324,12 @@ impl PageView {
             .gap(px(0.0))
             .px(px(0.0))
             .py(px(0.0));
-                let shell = ui::material::raised_card(shell, self.ground());
+                let shell = self.card_look(shell, card.tone);
                 self.card_hovering(card.id, shell, reveals, cx)
             }
             Node::Card(card) => {
                 let (children, reveals) = self.card_children(card, cx);
-                self.card_hovering(card.id, ui::material::raised_card(ui::plain_card(children), self.ground()), reveals, cx)
+                self.card_hovering(card.id, self.card_look(ui::plain_card(children), card.tone), reveals, cx)
             }
             Node::Heading(heading) => ui::heading(self.inline(&heading.children, cx))
                 .when(heading.section, |el| {
