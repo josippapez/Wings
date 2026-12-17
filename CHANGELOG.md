@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.227 · 2026-12-17
+
+- **Replacing a plugin no longer crashes Wings**: installing a plugin over a copy from somewhere else, like a file over a GitHub install, crashed Wings when no page had opened in WebKit since launch, as when the Browser runs on Chromium. It now installs and starts the plugin.
+- **A plugin's card can be tinted**: a card takes a `tone`, which tints it the way a notice is tinted, for something that's on, like a time tracker's running timers.
+- **Plugins since 0.2.226**: Chat 0.109.3 takes its terminal command table from Claude Code 2.1.351.
+
 ## 0.2.226 · 2026-12-16
 
 - **Idle chats show in the Agents list at launch**: after a quit that ended every program, like a force quit, a chat whose Claude Code had stopped stayed out of the Agents list until you opened its project. Each chat tab now remembers its agent, so its row shows at launch without loading the chat, and a click opens its project and tab. A project shows its chats this way once you've opened it on this version.
