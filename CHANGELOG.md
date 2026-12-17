@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.229 · 2026-12-17
+
+- **A worktree shows the agent working in it**: an agent that makes a worktree keeps running in its own folder and works in the worktree from there, so the worktree's row in the sidebar showed nothing of it. A worktree now remembers the agent that made it: its row shows that agent's state, like the working spinner, and is lit while that agent's chat or terminal is on screen, or while the worktree is the project shown. It applies to worktrees made from this version on.
+
 ## 0.2.228 · 2026-12-17
 
 - **A link in a page's text can show a card**: a plugin can give a link inside a line of text a card of what it points to, which opens under the link while the pointer rests on it, the line staying one piece of text. The chat uses it for pull requests, merge requests, issues and work items.
