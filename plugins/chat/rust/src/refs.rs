@@ -236,9 +236,9 @@ pub fn found_in(text: &str) -> Vec<Ref> {
     let mut at = 0;
     while at < bytes.len() {
         if text[at..].starts_with("https://") {
-            let end = text[at..].find(|c: char| c.is_whitespace() || "<>\"'`()[]{},".contains(c)).map_or(text.len(), |len| at + len);
-            found.extend(forge_ref(text[at..end].trim_end_matches(['.', ':', ';', '!', '?'])));
-            at = end;
+            let address = address_at(&text[at..]);
+            found.extend(forge_ref(address));
+            at += address.len();
             continue;
         }
         if bytes[at].is_ascii_uppercase() && (at == 0 || !bytes[at - 1].is_ascii_alphanumeric()) {
@@ -257,6 +257,13 @@ pub fn found_in(text: &str) -> Vec<Ref> {
         at += text[at..].chars().next().map_or(1, char::len_utf8);
     }
     found
+}
+
+/// The address `text` starts with: up to a space, a bracket, a quote or a comma, less a mark that ends a sentence. What
+/// `found_in` reads, and what a link in your message covers.
+pub fn address_at(text: &str) -> &str {
+    let end = text.find(|c: char| c.is_whitespace() || "<>\"'`()[]{},".contains(c)).unwrap_or(text.len());
+    text[..end].trim_end_matches(['.', ':', ';', '!', '?'])
 }
 
 /// What an address names, with nothing after its number but a fragment, a query or a further page of it (`/files`):
