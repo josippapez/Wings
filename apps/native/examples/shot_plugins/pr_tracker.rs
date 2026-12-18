@@ -99,11 +99,11 @@ pub(super) fn pr_tracker(out: PathBuf) {
     // The page, what it opens with, what to press to reach each view, and a text it shows.
     let views: [View; 7] = [
         ("pull", &tab, Some(&args), Tab, &[], "Alan Turing"),
-        ("checks", &tab, Some(&args), Tab, &["Checks"], "Unit tests"),
-        ("files", &tab, Some(&args), Tab, &["Files"], "diff viewer"),
-        ("azure", &tab, Some(&azure), Tab, &[], "Alan Turing"),
-        ("azure-checks", &tab, Some(&azure), Tab, &["Checks"], "web-storybook"),
-        ("run", &tab, Some(&args), Tab, &["Checks", "Unit tests"], "Install dependencies"),
+        ("timeline", &tab, Some(&args), Tab, &["Timeline"], "Alan Turing"),
+        ("code", &tab, Some(&args), Tab, &["Code"], "diff viewer"),
+        ("azure", &tab, Some(&azure), Tab, &[], "web-storybook"),
+        ("azure-timeline", &tab, Some(&azure), Tab, &["Timeline"], "opened the pull request with"),
+        ("run", &tab, Some(&args), Tab, &["Summary", "Unit tests"], "Install dependencies"),
         ("settings", &settings, None, Tab, &[], "Bitbucket Cloud"),
     ];
     let mut cx = app();
@@ -141,13 +141,17 @@ pub(super) fn pr_tracker(out: PathBuf) {
     for (name, source, args, place, presses, expected) in views {
         shoot(&mut cx, name, source, args, place, presses, expected);
     }
-    // What a host being slow, down or signed out looks like, and a project with no pull requests.
+    // What a host being slow, down or signed out looks like, and a project with no pull requests. A pull request the
+    // tab never loaded, as one it did shows its kept copy.
+    let unseen = json!({ "provider": "github", "url": "https://github.com/acme/web/pull/483", "number": 483, "repo": "acme/web", "title": "", "cwd": project });
     mode("slow");
-    shoot(&mut cx, "loading", &tab, Some(&args), Tab, &[], "");
+    shoot(&mut cx, "loading", &tab, Some(&unseen), Tab, &[], "");
     mode("error");
-    shoot(&mut cx, "error", &tab, Some(&args), Tab, &[], "Couldn't load this pull request");
+    shoot(&mut cx, "error", &tab, Some(&unseen), Tab, &[], "Couldn't load this pull request");
+    // One the tab loaded before, whose refresh fails: its kept copy, and why it couldn't be read again.
+    shoot(&mut cx, "kept-error", &tab, Some(&args), Tab, &[], "Bad Gateway");
     mode("signed-out");
-    shoot(&mut cx, "signed-out", &tab, Some(&args), Tab, &[], "Sign in");
+    shoot(&mut cx, "signed-out", &tab, Some(&unseen), Tab, &[], "Sign in");
     mode("");
     // Last, since they all read the project's list from main.
     shoot(&mut cx, "list", &block, None, Block, &[], "Migrate the settings page");

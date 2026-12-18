@@ -7,7 +7,7 @@ use crate::{
     pushes::{Entry, day_time, timeline_of},
     snippet::{gutter_of, snippet_span},
     threads::{Kind, Thread, focus_of, is_automated, kind_of, one_line, threads_of},
-    types::{Comment, Overview, Push, Reviewer, SnippetLine, Status},
+    types::{Comment, Overview, PrArgs, Provider, Push, Reviewer, SnippetLine, Status},
     ui::{checks_view, parts, run_view},
     vote::{AZURE_VOTES, reviewable},
 };
@@ -17,7 +17,7 @@ use wings_plugin::{
     markdown::markdown,
     host,
     task::spawn,
-    ui::{Node, card, column_page, confirm, empty, error_state, icon, icon_button, icons, muted, notice, page, row, section_label, small, stack, text},
+    ui::{Node, card, chips, column_page, confirm, empty, error_state, icon, icon_button, icons, muted, notice, page, row, section_label, small, stack, text},
 };
 
 /// The native app draws a page of at most 5,000 nodes, so a long conversation shows in steps.
@@ -28,9 +28,9 @@ const COMMITS_SHOWN: usize = 5;
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Tab {
     #[default]
-    Overview,
-    Checks,
-    Files,
+    Summary,
+    Timeline,
+    Code,
 }
 
 /// What the user picked and has yet to confirm: Approve, or one of Azure DevOps' votes.
@@ -61,8 +61,13 @@ struct Ui {
     replies: HashMap<i64, ReplyBox>,
     all_commits: HashSet<i64>,
     more_text: HashSet<i64>,
-    copied: bool,
+    /// What was just copied: the branch or the checkout command, which shows a check for a moment.
+    copied: Option<&'static str>,
     vote_menu: bool,
+    /// Summary's sections folded or opened from how they start.
+    sections: HashMap<&'static str, bool>,
+    /// Summary's comments oldest first, in place of newest.
+    oldest_first: bool,
     /// Threads that show the latest code instead of the code as commented.
     latest: HashSet<i64>,
 }
@@ -100,11 +105,10 @@ fn is_open(u: &Ui, kind: Kind, id: i64) -> bool {
 
 /// The code threads whose card shows now and that carry no code of their own: what `pr_page` reads lines for.
 pub fn wanted_snippets(p: &Page) -> Vec<(Comment, bool)> {
-    let Some(comments) = &p.comments else { return Vec::new() };
     ui(|u| {
-        timeline_of(&threads_of(comments), &p.pushes)
+        shown_entries(p, u)
+            .0
             .into_iter()
-            .take(shown_limit(u))
             .filter_map(|e| match e {
                 Entry::Thread { thread, .. } if is_open(u, kind_of(&thread), thread.root.id) => Some(thread.root),
                 _ => None,
@@ -169,16 +173,15 @@ pub fn build(p: &Page) -> Vec<Node> {
     let st = p.overview.as_ref().map(|o| &o.status);
     let reference = format!("{} {}", args.repo, ref_of(args.provider, args.number));
     let (tab, pending, approving, verdict, vote_menu) = ui(|u| (u.tab, u.pending.clone(), u.approving, u.verdict.clone(), u.vote_menu));
-    let run_open = tab == Tab::Checks && st.is_some_and(run_view::is_open);
+    let run_open = tab == Tab::Summary && p.can.run && st.is_some_and(run_view::is_open);
     let open = reviewable(st);
 
-    // Refresh and Open in the host are ghost icon buttons with tooltips; Open diff is the one solid button.
+    // Refresh and Open in the host are ghost icon buttons with tooltips; Open diff is the one solid button. While the PR
+    // is read, afresh or for the first time, a spinner stands in Refresh's place.
     let url = args.url.clone();
     let host_name = info(args.provider).name;
-    let mut actions = vec![
-        icon_button("Refresh", &icons::REFRESH_CW, pr_page::refresh),
-        icon_button(&format!("Open in {host_name}"), &icons::EXTERNAL_LINK, move || host::open_url(&url)),
-    ];
+    let refresh = if p.reading { Node::new("Spinner").prop("label", "Reading the pull request") } else { icon_button("Refresh", &icons::REFRESH_CW, pr_page::refresh) };
+    let mut actions = vec![refresh.key("refresh"), icon_button(&format!("Open in {host_name}"), &icons::EXTERNAL_LINK, move || host::open_url(&url))];
     // Without the pull request loaded there is nothing to send, approve or diff: the page's one solid button is its fix.
     if st.is_some() {
         actions.push(busy_button("Send to agent", "ghost", p.busy == Some("agent"), || pr_page::run("agent", None)));
@@ -256,25 +259,14 @@ fn confirm_pending(vote: Option<String>, label: String, sha: String) {
 
 fn wrap(p: &Page, st: Option<&Status>, run_open: bool, verdict: Option<(bool, String)>) -> Node {
     let args = p.args.as_ref().unwrap();
-    let title = st.map_or(args.title.as_str(), |s| s.title.as_str());
     let overview = p.overview.as_ref();
-    let header = col("m")
-        .child(text(title).prop("weight", "strong"))
-        .child(
-            line("l")
-                .prop("wrap", true)
-                .maybe(st.map(|s| parts::status_badge(s.label.as_str(), &s.tone)))
-                .maybe(st.filter(|s| !s.branch.is_empty()).map(|s| branch(&s.branch)))
-                .maybe(overview.map(|o| {
-                    line("s")
-                        .child(avatar(&o.author, true))
-                        .child(small(o.author.as_str()).prop("weight", "strong"))
-                        .maybe(o.created_at.as_deref().and_then(|iso| when("opened ", iso)).map(|t| small(t).prop("tone", "muted")))
-                }))
-                .maybe(st.filter(|s| !s.updated.is_empty()).and_then(|s| when("updated ", &s.updated)).map(|t| small(t).prop("tone", "muted"))),
-        )
-        .maybe(p.notice.as_ref().map(|n| notice("danger", n.as_str())))
-        .maybe(verdict.map(|(ok, t)| notice(if ok { "success" } else { "danger" }, t)));
+    let loading = overview.is_none() && p.problem.is_none() && p.error().is_none();
+    let header = match (overview, st) {
+        (Some(overview), Some(st)) => header(args, overview, st),
+        _ => ghost_header(args, loading),
+    }
+    .maybe(p.notice.as_ref().map(|n| notice("danger", n.as_str())))
+    .maybe(verdict.map(|(ok, t)| notice(if ok { "success" } else { "danger" }, t)));
 
     let content = match (&p.problem, p.error(), overview, st) {
         (Some(problem), _, None, _) => {
@@ -283,10 +275,8 @@ fn wrap(p: &Page, st: Option<&Status>, run_open: bool, verdict: Option<(bool, St
             vec![parts_card(vec![text("Couldn't load this pull request").prop("weight", "strong"), muted(problem.message.as_str()), row().child(click)])]
         }
         (_, Some(error), None, _) => vec![error_state("Couldn't load this pull request", error, Some(("Try again", Box::new(pr_page::refresh))))],
-        (_, _, Some(overview), Some(st)) => loaded(p, overview, st),
-        _ => vec![
-            col("s").child(Node::new("Spinner").prop("label", "Loading pull request")).children([skeleton(json!("40%"), 14), skeleton(Value::Null, 90), skeleton(Value::Null, 120), skeleton(Value::Null, 70)]),
-        ],
+        (_, _, Some(overview), Some(st)) => loaded(p, overview, st, run_open),
+        _ => ghost_body(),
     };
     col("l").child(header).children(content)
 }
@@ -295,31 +285,106 @@ fn parts_card(content: Vec<Node>) -> Node {
     card().child(col("m").children(content))
 }
 
+/// The command that checks the PR's branch out, in the provider's own CLI.
+fn checkout(provider: Provider, number: u64) -> Option<String> {
+    match provider {
+        Provider::Github => Some(format!("gh pr checkout {number}")),
+        Provider::Gitlab => Some(format!("glab mr checkout {number}")),
+        Provider::Azure => Some(format!("az repos pr checkout --id {number}")),
+        Provider::Bitbucket | Provider::Gitea => None,
+    }
+}
+
+/// The title, its state, who opened it and when, and the branches with the command that checks them out.
+fn header(args: &PrArgs, overview: &Overview, st: &Status) -> Node {
+    let times = [overview.created_at.as_deref().and_then(|iso| when("opened ", iso)), (!st.updated.is_empty()).then(|| when("updated ", &st.updated)).flatten()];
+    let times: Vec<String> = times.into_iter().flatten().collect();
+    let meta = line("s")
+        .prop("wrap", true)
+        .prop("align", "center")
+        .child(parts::status_badge(st.label.as_str(), &st.tone))
+        .child(avatar(&overview.author, true))
+        .child(small(overview.author.as_str()).prop("weight", "strong"))
+        .maybe((!times.is_empty()).then(|| small(times.join(" · ")).prop("tone", "muted")));
+    let command = checkout(args.provider, args.number);
+    let refs = (!st.branch.is_empty() || command.is_some()).then(|| {
+        line("m")
+            .prop("wrap", true)
+            .prop("align", "center")
+            .prop("justify", "between")
+            .maybe((!st.branch.is_empty()).then(|| branch(&st.branch)))
+            .maybe(command.map(|command| copyable("checkout", command, "Copy the command that checks it out")))
+    });
+    col("s").child(text(st.title.as_str()).prop("weight", "strong")).child(meta).maybe(refs)
+}
+
+/// What the header shows before the PR is read: the title when the tab was opened with it, and the rest's lines pulsing
+/// in their places while it loads.
+fn ghost_header(args: &PrArgs, loading: bool) -> Node {
+    let title = if args.title.is_empty() {
+        loading.then(|| skeleton(json!("60%"), 16))
+    } else {
+        Some(text(args.title.as_str()).prop("weight", "strong"))
+    };
+    col("s").maybe(title).maybe(loading.then(|| skeleton(json!("38%"), 12))).maybe(loading.then(|| skeleton(json!("46%"), 12)))
+}
+
+/// The page's shape while the PR is read: its tabs, its facts and sections, with lines pulsing where their text will be.
+fn ghost_body() -> Vec<Node> {
+    vec![
+        tab_bar(Tab::Summary, None),
+        col("s").child(fact("Reviewers", skeleton(json!("30%"), 12))).child(fact("Merge", skeleton(json!("20%"), 12))),
+        col("s").child(section_label("Description")).children([skeleton(Value::Null, 12), skeleton(json!("92%"), 12), skeleton(json!("70%"), 12)]),
+        col("s").child(section_label("Comments")).child(skeleton(Value::Null, 64)),
+    ]
+}
+
+/// A short line of text and a button that copies it.
+fn copyable(what: &'static str, value: String, tip: &str) -> Node {
+    line("s").child(text(value.as_str()).prop("mono", true).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("title", value.as_str())).child(copy_button(what, value, tip))
+}
+
+fn copy_button(what: &'static str, value: String, tip: &str) -> Node {
+    let copied = ui(|u| u.copied == Some(what));
+    Node::new("Button")
+        .prop("variant", "ghost")
+        .prop("size", "icon-xs")
+        .prop("label", if copied { "Copied".to_owned() } else { tip.to_owned() })
+        .prop("title", if copied { "Copied" } else { tip })
+        .on("onClick", move |_| {
+            drop(host::copy_text(&value));
+            ui(|u| u.copied = Some(what));
+            spawn(async move {
+                host::sleep(1500).await;
+                ui(|u| {
+                    if u.copied == Some(what) {
+                        u.copied = None;
+                    }
+                });
+            });
+        })
+        .child(icon(24, 2.0, if copied { &icons::CHECK[..] } else { &icons::COPY[..] }).prop("size", 14))
+}
+
 fn branch(branch: &str) -> Node {
     let (source, target) = match branch.split_once(" → ") {
         Some((s, t)) => (s.to_owned(), Some(t.to_owned())),
         None => (branch.to_owned(), None),
     };
-    let copied = ui(|u| u.copied);
-    let name = source.clone();
-    let copy = Node::new("Button")
-        .prop("variant", "ghost")
-        .prop("size", "icon-xs")
-        .prop("label", if copied { "Copied".to_owned() } else { format!("Copy branch name {source}") })
-        .prop("title", if copied { "Copied" } else { "Copy branch name" })
-        .on("onClick", move |_| {
-            drop(host::copy_text(&name));
-            ui(|u| u.copied = true);
-            spawn(async {
-                host::sleep(1500).await;
-                ui(|u| u.copied = false);
-            });
-        })
-        .child(icon(24, 2.0, if copied { &icons::CHECK[..] } else { &icons::COPY[..] }).prop("size", 14));
     line("s")
-        .child(text(source).prop("mono", true).prop("size", "small").prop("truncate", true))
+        .child(text(source.as_str()).prop("mono", true).prop("size", "small").prop("truncate", true))
+        .child(copy_button("branch", source.clone(), &format!("Copy branch name {source}")))
         .maybe(target.map(|t| line("s").child(muted("→")).child(text(t).prop("mono", true).prop("size", "small").prop("truncate", true))))
-        .child(copy)
+}
+
+/// How a reviewer's vote reads beside their name.
+fn vote_short(vote: &str) -> Option<&'static str> {
+    match vote {
+        "approved" => Some("approved"),
+        "changes" => Some("changes requested"),
+        "waiting" => Some("waiting for the author"),
+        _ => None,
+    }
 }
 
 const VOTE_WORD: [(&str, &str); 4] = [("approved", "approved"), ("changes", "requested changes"), ("waiting", "is waiting for the author"), ("none", "has not voted")];
@@ -339,104 +404,150 @@ fn vote_mark(vote: &str, label: String) -> Node {
         .prop("shapes", json!([["path", { "d": format!("M5 0a5 5 0 1 1 0 10A5 5 0 0 1 5 0Z{shape}"), "fill": "currentColor", "fillRule": "evenodd" }]]))
 }
 
-fn review_chip(overview: &Overview) -> Node {
-    let (status, reviewers) = (&overview.status, overview.reviewers.as_deref().unwrap_or_default());
-    let review = status.review.to_lowercase();
-    let tone = if reviewers.iter().any(|r| r.vote == "changes" || r.vote == "waiting") || review.contains("changes") || review.contains("rejected") || review.contains("waiting for author") {
-        Some("danger")
-    } else if review.contains("approved") {
-        Some("success")
-    } else {
-        None
-    };
-    parts::status_badge(status.review.as_str(), tone.unwrap_or("neutral")).maybe((!reviewers.is_empty()).then(|| {
-        line("s").children(reviewers.iter().map(|r: &Reviewer| {
-            let label = format!("{} {}", r.name, vote_word(&r.vote));
-            line("none").key(r.name.clone()).child(avatar(&r.name, true)).maybe((r.vote != "none").then(|| vote_mark(&r.vote, label)))
-        }))
-    }))
+/// A fact of the PR: its name muted in a column of its own, its value after it.
+fn fact(name: &str, value: Node) -> Node {
+    line("m").prop("align", "center").child(stack().prop("width", 88).child(small(name).prop("tone", "muted"))).child(value)
 }
 
-fn checks_chip(st: &Status) -> Node {
+fn reviewers(overview: &Overview) -> Node {
+    let (status, people) = (&overview.status, overview.reviewers.as_deref().unwrap_or_default());
+    let mut value = line("m").prop("wrap", true).prop("align", "center").children(people.iter().map(|r: &Reviewer| {
+        line("s")
+            .key(r.name.clone())
+            .prop("align", "center")
+            .child(avatar(&r.name, true))
+            .maybe((r.vote != "none").then(|| vote_mark(&r.vote, format!("{} {}", r.name, vote_word(&r.vote)))))
+            .child(small(r.name.as_str()))
+            .maybe(vote_short(&r.vote).map(|v| small(v).prop("tone", "muted")))
+    }));
+    // The forge's summary of the votes, when the marks don't already say it: who is still needed.
+    let review = status.review.as_str();
+    if people.is_empty() {
+        value = value.child(small(if review.is_empty() { "None yet" } else { review }).prop("tone", "muted").key("review"));
+    } else if review.contains("required") || review.contains("needed") {
+        value = value.child(small(review).prop("tone", "muted").key("review"));
+    }
+    fact("Reviewers", value)
+}
+
+/// How the checks stand, at the end of the tab bar: a press shows them on Summary.
+fn checks_status(st: &Status) -> Node {
     let c = st.checks;
+    if c.total() == 0 {
+        return small("No checks").prop("tone", "muted");
+    }
     let parts: Vec<String> = [(c.failed, "failed"), (c.running, "running"), (c.queued, "queued"), (c.passed, "passed")].into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
     let tone = if c.failed > 0 { "danger" } else if c.pending() > 0 { "warn" } else { "success" };
-    let more = icon(24, 2.0, &icons::CHEVRON_RIGHT).prop("size", 12).prop("tone", tone);
-    parts::status_badge(parts.join(" · "), tone).child(more).on("onClick", |_| ui(|u| u.tab = Tab::Checks))
+    let words = if parts.len() == 1 { format!("{} {}", c.total(), if c.total() == 1 { "check" } else { "checks" }) + &parts[0][parts[0].find(' ').unwrap_or(0)..] } else { parts.join(" · ") };
+    Node::new("Button").prop("variant", "ghost").prop("size", "sm").prop("title", "Show the checks").child(Node::new("Dot").prop("tone", tone)).text(words).on("onClick", |_| {
+        run_view::close();
+        ui(|u| {
+            u.tab = Tab::Summary;
+            u.sections.insert("checks", true);
+        });
+        pr_page::ensure_snippets();
+    })
 }
 
-fn loaded(p: &Page, overview: &Overview, st: &Status) -> Vec<Node> {
-    let total = st.checks.total();
-    let comments = p.comments.as_deref();
-    let people = comments.map_or(0, <[Comment]>::len);
-    let unresolved = comments.map(|cs| cs.iter().filter(|c| c.reply_to.is_none() && !c.system && c.thread.as_ref().is_some_and(|t| t.state == "active")).count());
-    let tab = ui(|u| u.tab);
-    let summary = line("m")
-        .prop("wrap", true)
-        .child(review_chip(overview).key("review"))
-        .child(if total > 0 { checks_chip(st) } else { small("No checks").prop("tone", "muted") }.key("checks"))
-        .maybe((st.label == "Conflicts").then(|| parts::status_badge("Conflicts", "danger")))
-        .maybe(st.merge.as_ref().map(|m| small(m.as_str()).prop("tone", "muted")))
-        .maybe(st.changes.as_ref().map(|c| small(c.as_str()).prop("tone", "muted")));
-    let value = |t: Tab| match t {
-        Tab::Overview => "overview",
-        Tab::Checks => "checks",
-        Tab::Files => "files",
+fn tab_bar(tab: Tab, st: Option<&Status>) -> Node {
+    let value = match tab {
+        Tab::Summary => "summary",
+        Tab::Timeline => "timeline",
+        Tab::Code => "code",
     };
-    let tabs = Node::new("Chips")
-        .prop("label", "Pull request")
-        .prop("line", true)
-        .prop("value", value(tab))
-        .prop(
-            "options",
-            json!([
-                { "value": "overview", "label": format!("Overview{}", if people > 0 { format!(" {people}") } else { String::new() }) },
-                { "value": "checks", "label": format!("Checks{}", if total > 0 { format!(" {}/{total}", st.checks.passed) } else { String::new() }) },
-                { "value": "files", "label": "Files" },
-            ]),
-        )
-        .on("onChange", move |event| {
-            let next = match event["value"].as_str() {
-                Some("checks") => Tab::Checks,
-                Some("files") => Tab::Files,
-                _ => Tab::Overview,
-            };
-            if next != tab {
-                // The Checks tab comes back to its list.
-                run_view::close();
-            }
-            ui(|u| u.tab = next);
-        });
+    let tabs = chips("Pull request", &[("summary", "Summary"), ("timeline", "Timeline"), ("code", "Code")], value, move |picked| {
+        let next = match picked {
+            "timeline" => Tab::Timeline,
+            "code" => Tab::Code,
+            _ => Tab::Summary,
+        };
+        if next != tab {
+            // Summary's checks come back to their list.
+            run_view::close();
+        }
+        ui(|u| u.tab = next);
+        pr_page::ensure_snippets();
+    })
+    .segmented();
+    line("m").prop("wrap", true).prop("align", "center").prop("justify", "between").child(tabs).maybe(st.map(checks_status))
+}
+
+/// Whether a section of Summary is open: as it starts unless it was folded or opened.
+fn section_open(u: &Ui, name: &'static str, starts: bool) -> bool {
+    u.sections.get(name).copied().unwrap_or(starts)
+}
+
+/// A section's heading, which folds it, with its count muted after its name and `end` beside it.
+fn section_head(name: &'static str, label: &str, count: Option<String>, open: bool, starts: bool, end: Vec<Node>) -> Node {
+    let head = Node::new("ListButton")
+        .prop("aria-expanded", open)
+        .prop("grow", true)
+        .on("onClick", move |_| {
+            ui(|u| {
+                let now = section_open(u, name, starts);
+                u.sections.insert(name, !now);
+            });
+            pr_page::ensure_snippets();
+        })
+        .child(section_label(label))
+        .maybe(count.map(|c| small(c).prop("tone", "muted")));
+    line("s").prop("align", "center").child(head).children(end)
+}
+
+fn loaded(p: &Page, overview: &Overview, st: &Status, run_open: bool) -> Vec<Node> {
+    let comments = p.comments.as_deref();
+    let unresolved = comments.map(|cs| cs.iter().filter(|c| c.reply_to.is_none() && !c.system && c.thread.as_ref().is_some_and(|t| t.state == "active")).count());
+    // A check's run is a wide page of its own: Summary shows only it.
+    if run_open {
+        return vec![checks_view::build(st, unresolved)].into_iter().chain(p.error().map(|e| notice("danger", e))).collect();
+    }
+    let tab = ui(|u| u.tab);
     let panel = match tab {
-        Tab::Overview => overview_tab(p, overview),
-        Tab::Checks => parts_card(vec![checks_view::build(st, unresolved)]),
-        Tab::Files => parts_card(vec![
+        Tab::Summary => summary_tab(p, overview, st, unresolved),
+        Tab::Timeline => timeline_tab(p, overview),
+        Tab::Code => parts_card(vec![
             text(st.changes.clone().unwrap_or_else(|| "Changed files".to_owned())).prop("weight", "strong"),
             muted("The changed files open in Wings' diff viewer, with the review comments on their lines. Open diff, at the top of the page, opens them."),
         ]),
     };
-    vec![summary].into_iter().chain([wrap_tabs(tabs, panel)]).chain(p.error().map(|e| notice("danger", e))).collect()
+    // Over the tabs, where it shows: what is shown may be older than what failed to be read.
+    p.error().map(|e| notice("danger", e)).into_iter().chain([tab_bar(tab, Some(st)), panel]).collect()
 }
 
-fn wrap_tabs(tabs: Node, panel: Node) -> Node {
-    col("m").child(tabs).child(panel)
+// ---------- Summary and Timeline ----------
+
+/// The conversation entries a tab shows now, and how many it has in all: Summary's threads, newest first unless asked
+/// otherwise and none while its Comments are folded, or Timeline's pushes and threads, oldest first. What `pr_page`
+/// reads thread code for, so it reads only what shows.
+fn shown_entries(p: &Page, u: &Ui) -> (Vec<Entry>, usize) {
+    let Some(comments) = &p.comments else { return (Vec::new(), 0) };
+    // Newest activity first.
+    let mut entries = timeline_of(&threads_of(comments), &p.pushes);
+    let mut entries: Vec<Entry> = match u.tab {
+        Tab::Timeline => {
+            entries.reverse();
+            entries
+        }
+        Tab::Summary if section_open(u, "comments", true) => {
+            let mut threads: Vec<Entry> = entries.into_iter().filter(|e| matches!(e, Entry::Thread { .. })).collect();
+            if u.oldest_first {
+                threads.reverse();
+            }
+            threads
+        }
+        _ => Vec::new(),
+    };
+    let total = entries.len();
+    entries.truncate(shown_limit(u));
+    (entries, total)
 }
 
-// ---------- overview: description and conversation ----------
-
-fn overview_tab(p: &Page, overview: &Overview) -> Node {
-    let (show_resolved, limit) = ui(|u| (u.show_resolved, shown_limit(u)));
-    let entries = p.comments.as_ref().map(|cs| timeline_of(&threads_of(cs), &p.pushes));
-    let resolved = entries.as_ref().map_or(0, |es| es.iter().filter(|e| matches!(e, Entry::Thread { thread, .. } if kind_of(thread) == Kind::Resolved)).count());
-    let threads = entries.as_ref().map_or(0, |es| es.iter().filter(|e| matches!(e, Entry::Thread { .. })).count());
-    let latest = p.pushes.iter().map(|push| push.id).max();
-
-    let description = card().child(
-        col("m")
-            .child(comment_head(&overview.author, overview.created_at.as_deref(), "opened this ", true, false, Vec::new()))
-            .child(if overview.body.trim().is_empty() { muted("No description provided.") } else { markdown(&overview.body) }),
-    );
-    let toggle = (resolved > 0).then(|| {
+/// Expand or Collapse the resolved threads, when there are any.
+fn resolved_toggle(p: &Page) -> Option<Node> {
+    let show_resolved = ui(|u| u.show_resolved);
+    let threads = p.comments.as_ref().map(|cs| threads_of(cs)).unwrap_or_default();
+    let resolved = threads.iter().filter(|t| kind_of(t) == Kind::Resolved).count();
+    (resolved > 0).then(|| {
         Node::new("Button")
             .prop("chip", true)
             .prop("pressed", show_resolved)
@@ -448,30 +559,85 @@ fn overview_tab(p: &Page, overview: &Overview) -> Node {
                 pr_page::ensure_snippets();
             })
             .text(format!("{} {resolved} resolved", if show_resolved { "Collapse" } else { "Expand" }))
-    });
-    let head = line("m")
-        .child(section_label(format!("Conversation{}", if entries.is_some() { format!(" · {threads}") } else { String::new() })).prop("grow", true))
-        .maybe(toggle);
+    })
+}
 
-    let conversation = match &entries {
-        None if p.error().is_some() => None,
-        None => Some(col("s").child(Node::new("Spinner").prop("label", "Loading conversation")).children([skeleton(Value::Null, 80), skeleton(Value::Null, 80)])),
-        Some(es) if es.is_empty() => Some(empty("No comments yet", "Review threads and comments on the pull request show up here.")),
-        Some(es) => Some(col("m").children(es.iter().take(limit).map(|e| match e {
-            Entry::Push { push, .. } => push_card(push),
-            Entry::Thread { thread, .. } => thread_card(p, thread, &overview.author, latest),
-        }))),
-    };
-    let more = entries.as_ref().filter(|es| es.len() > limit).map(|es| {
-        let rest = es.len() - limit;
+/// "Show 30 more of 52 not shown", when the tab holds more than it shows.
+fn show_more(total: usize, limit: usize) -> Option<Node> {
+    (total > limit).then(|| {
+        let rest = total - limit;
         row().child(
             Node::new("Button").prop("variant", "outline").on("onClick", |_| {
                 ui(|u| u.shown = shown_limit(u) + STEP);
                 pr_page::ensure_snippets();
             }).text(format!("Show {} more of {rest} not shown", rest.min(STEP))),
         )
+    })
+}
+
+fn summary_tab(p: &Page, overview: &Overview, st: &Status, unresolved: Option<usize>) -> Node {
+    let (description_open, checks_starts, comments_open, oldest_first, limit) = ui(|u| {
+        let checks_starts = st.checks.failed > 0 || st.checks.pending() > 0;
+        (section_open(u, "description", true), checks_starts, section_open(u, "comments", true), u.oldest_first, shown_limit(u))
     });
-    col("l").child(description).child(head).maybe(conversation).maybe(more)
+    let checks_open = ui(|u| section_open(u, "checks", checks_starts));
+    let latest = p.pushes.iter().map(|push| push.id).max();
+
+    let merge = st.merge.as_ref().map(|m| small(m.as_str())).into_iter().chain((st.label == "Conflicts").then(|| parts::status_badge("Conflicts", "danger"))).collect::<Vec<_>>();
+    let facts = col("s").child(reviewers(overview)).maybe((!merge.is_empty()).then(|| fact("Merge", line("s").prop("align", "center").children(merge))));
+
+    let description = col("s")
+        .child(section_head("description", "Description", None, description_open, true, Vec::new()))
+        .maybe(description_open.then(|| if overview.body.trim().is_empty() { muted("No description provided.") } else { markdown(&overview.body) }));
+
+    let c = st.checks;
+    let counts: Vec<String> = [(c.failed, "failed"), (c.running, "running"), (c.queued, "queued"), (c.passed, "passed")].into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
+    let checks = col("s")
+        .child(section_head("checks", "Checks", (!counts.is_empty()).then(|| counts.join(" · ")), checks_open, checks_starts, Vec::new()))
+        .maybe(checks_open.then(|| checks_view::build(st, unresolved)));
+
+    let (shown, total) = ui(|u| shown_entries(p, u));
+    let count = p.comments.as_ref().map(|cs| threads_of(cs).len().to_string());
+    let order = Node::new("Button")
+        .prop("variant", "ghost")
+        .prop("size", "sm")
+        .on("onClick", |_| {
+            ui(|u| u.oldest_first = !u.oldest_first);
+            pr_page::ensure_snippets();
+        })
+        .text(if oldest_first { "Oldest first" } else { "Newest first" });
+    let end: Vec<Node> = if comments_open { resolved_toggle(p).into_iter().chain((total > 1).then_some(order)).collect() } else { Vec::new() };
+    let list = match &p.comments {
+        None if p.error().is_some() => None,
+        None => Some(col("s").children([skeleton(Value::Null, 80), skeleton(Value::Null, 80)])),
+        Some(_) if total == 0 => Some(muted("No comments yet.")),
+        Some(_) => Some(col("m").children(shown.iter().filter_map(|e| match e {
+            Entry::Thread { thread, .. } => Some(thread_card(p, thread, &overview.author, latest)),
+            Entry::Push { .. } => None,
+        }))),
+    };
+    let comments = col("s")
+        .child(section_head("comments", "Comments", count, comments_open, true, end))
+        .maybe(comments_open.then_some(list).flatten())
+        .maybe(comments_open.then(|| show_more(total, limit)).flatten());
+
+    col("l").child(facts).child(description).child(checks).child(comments)
+}
+
+/// Everything that happened, oldest first: the pushes with their commits and the threads.
+fn timeline_tab(p: &Page, overview: &Overview) -> Node {
+    let (limit, (shown, total)) = ui(|u| (shown_limit(u), shown_entries(p, u)));
+    let latest = p.pushes.iter().map(|push| push.id).max();
+    let list = match &p.comments {
+        None if p.error().is_some() => None,
+        None => Some(col("s").children([skeleton(Value::Null, 80), skeleton(Value::Null, 80)])),
+        Some(_) if total == 0 => Some(empty("Nothing yet", "Pushes, review threads and comments on the pull request show up here.")),
+        Some(_) => Some(col("m").children(shown.iter().map(|e| match e {
+            Entry::Push { push, .. } => push_card(push),
+            Entry::Thread { thread, .. } => thread_card(p, thread, &overview.author, latest),
+        }))),
+    };
+    col("m").maybe(resolved_toggle(p).map(|toggle| row().prop("justify", "end").child(toggle))).maybe(list).maybe(show_more(total, limit))
 }
 
 fn commit_line(c: &crate::types::PushCommit) -> Vec<Node> {
@@ -798,6 +964,30 @@ mod tests {
         p.snippets.insert((root.id, false), Snip::Done(None));
         let failed = shown(&p);
         assert!(failed.contains("Couldn't read these lines") && failed.contains("Try again") && !failed.contains("Spinner"), "{failed}");
+    }
+
+    /// Summary's comments read newest first until asked otherwise, and Timeline reads as it happened, oldest first.
+    #[test]
+    fn summary_shows_the_newest_thread_first_and_timeline_the_oldest() {
+        let comment = |id: i64, at: &str| Comment {
+            id, reply_to: None, path: None, line: None, side: String::new(), author: "Ann".into(), body: "b".into(), created_at: at.into(), url: "u".into(),
+            can_reply: Some(true), by: None, discussion: None, thread: None, range: None, snippet: None, refs: None, system: false,
+        };
+        let mut p = pr_page::empty();
+        p.comments = Some(vec![comment(1, "2026-11-11T10:00:00Z"), comment(2, "2026-11-12T10:00:00Z")]);
+        let ids = |u: &Ui| {
+            shown_entries(&p, u).0.iter().map(|e| match e {
+                Entry::Thread { thread, .. } => thread.root.id,
+                Entry::Push { .. } => 0,
+            }).collect::<Vec<_>>()
+        };
+        let mut u = Ui::default();
+        assert_eq!(ids(&u), [2, 1]);
+        u.oldest_first = true;
+        assert_eq!(ids(&u), [1, 2]);
+        u.oldest_first = false;
+        u.tab = Tab::Timeline;
+        assert_eq!(ids(&u), [1, 2]);
     }
 
     #[test]

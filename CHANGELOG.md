@@ -6,6 +6,7 @@ What changed in each Wings release, newest first.
 
 - **An update on offer doesn't stop Wings checking for a newer one**: once Wings found an update, it never checked again, not even when you asked, so it kept offering that version after a newer one came out. Checking for updates now looks again and offers the newest, and the check every few hours does too, quietly. A check that fails keeps the update it found before.
 - **Plugins since 0.2.233**: PR tracker 0.39.0 opens an Azure DevOps pull request in about a second, less than half the time it took, and shows a pull request you opened before at once while it reads it again.
+  PR tracker 0.40.0 redesigns the pull request page: the title, author, branches and a copyable checkout command at the top, then Summary, Timeline and Code tabs with the checks at the end of the tab bar. Summary folds its description, checks and comments, newest comment first. The page shows its layout while it loads, and a refresh that fails keeps the comments it shows instead of emptying them.
 
 ## 0.2.233 · 2026-12-18
 

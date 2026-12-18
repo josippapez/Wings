@@ -593,6 +593,10 @@ async fn comments_inner(link: &Link) -> Result<Vec<Comment>, ForgeError> {
     let lines = gh_json(&key, api_args(&host, &format!("repos/{}/pulls/{}/comments", link.repo, link.number), &["--paginate", "--slurp"]), None);
     let discussion = gh_json(&key, strings(&["pr", "view", &link.url, "--json", "comments,reviews"]), None);
     let (lines, discussion) = join(lines, discussion).await;
+    // With both reads failed nothing was read: an error, not an empty conversation, so the tab keeps the one it shows.
+    if let (Err(_), Err(error)) = (&lines, discussion.as_ref()) {
+        return Err(error.clone());
+    }
     let lines = or_else(lines, json!([]))?;
     let discussion = or_else(discussion, json!({ "comments": [], "reviews": [] }))?;
     let flat: Vec<Value> = lines.as_array().map(|pages| pages.iter().flat_map(|page| page.as_array().cloned().unwrap_or_default()).collect()).unwrap_or_default();

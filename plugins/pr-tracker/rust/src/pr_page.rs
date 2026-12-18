@@ -61,6 +61,8 @@ pub struct Page {
     pub loaded: bool,
     /// When the last load started, in ms since the epoch.
     read_at: f64,
+    /// Whether a load runs now, which the toolbar shows in Refresh's place.
+    pub reading: bool,
 }
 
 /// A PR's last load, as it is kept.
@@ -185,9 +187,15 @@ async fn load_pushes() {
 
 /// The overview, the conversation and the pushes, at once.
 async fn load_all() {
-    with(|p| p.read_at = host::now());
+    with(|p| {
+        p.read_at = host::now();
+        p.reading = true;
+    });
     join(load_overview(), join(load_comments(), load_pushes())).await;
-    with(|p| p.loaded = true);
+    with(|p| {
+        p.loaded = true;
+        p.reading = false;
+    });
     keep_load();
     ensure_snippets();
 }
@@ -409,7 +417,7 @@ pub(crate) fn empty() -> Page {
     Page {
         args: None, link: None, overview: None, comments: None, pushes: Vec::new(), can: Can { approve: false, vote: false, snippet: false, run: false },
         errors: [None, None, None], problem: None, problem_busy: false, notice: None, busy: None, snippets: HashMap::new(), back: None, picking: false,
-        loaded: false, read_at: f64::NEG_INFINITY,
+        loaded: false, read_at: f64::NEG_INFINITY, reading: false,
     }
 }
 
@@ -583,6 +591,54 @@ mod tests {
         assert!(!again.loaded, "a thread's code waits for the fresh pushes");
         with(|p| p.errors[1] = Some("az failed".into()));
         assert!(read(kept_of).is_none(), "a load something failed in isn't kept");
+    }
+
+    /// What a tab shows from its kept load: one thread and the push that opened the PR.
+    fn shown() -> (Comment, Push) {
+        let comment = Comment {
+            id: 1, reply_to: None, path: None, line: None, side: String::new(), author: "Ann".into(), body: "why?".into(), created_at: "2026-11-11T08:00:00Z".into(), url: "u".into(),
+            can_reply: Some(true), by: None, discussion: None, thread: None, range: None, snippet: None, refs: None, system: false,
+        };
+        let push = Push { id: 1, author: "Ada".into(), at: "2026-11-11T07:00:00Z".into(), commits: Vec::new(), more: false, head: None, base: None, created: true };
+        (comment, push)
+    }
+
+    const DOWN: &str = "HTTP 502: Bad Gateway";
+
+    /// A refresh that couldn't read the conversation or the pushes keeps the ones shown and says why, instead of
+    /// showing none.
+    #[test]
+    fn an_azure_conversation_and_pushes_that_couldnt_be_read_again_stay_as_shown() {
+        host::testing::answer(|method, params| {
+            let words = params["args"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+            let out = match () {
+                _ if method != "exec" => return Ok(Value::Null),
+                _ if words.contains("pullRequestThreads") || words.contains("pullRequestIterations") => return Ok(json!({ "code": 1, "stdout": "", "stderr": DOWN })),
+                _ if words.starts_with("repos pr show") => json!({ "pullRequestId": 42, "title": "Add cart", "status": "active", "reviewers": [], "createdBy": { "displayName": "Ada" }, "sourceRefName": "refs/heads/cart", "targetRefName": "refs/heads/main" }),
+                _ if words.starts_with("repos pr policy list") => json!([]),
+                _ => json!({ "value": [] }),
+            };
+            Ok(json!({ "code": 0, "stdout": out.to_string(), "stderr": "" }))
+        });
+        let (comment, push) = shown();
+        with(|p| *p = Page { can: forges::can(crate::types::Provider::Azure), args: Some(azure_args()), comments: Some(vec![comment]), pushes: vec![push], ..empty() });
+        block_on(load_all());
+        read(|p| {
+            assert_eq!((p.comments.as_ref().map(Vec::len), p.pushes.len()), (Some(1), 1));
+            assert!(p.errors[1].as_deref().is_some_and(|e| e.contains("502")) && p.errors[2].is_some(), "{:?}", p.errors);
+        });
+    }
+
+    #[test]
+    fn a_github_conversation_that_couldnt_be_read_again_stays_as_shown() {
+        host::testing::answer(|method, _| Ok(if method == "exec" { json!({ "code": 1, "stdout": "", "stderr": DOWN }) } else { Value::Null }));
+        let (comment, _) = shown();
+        with(|p| *p = Page { can: forges::can(crate::types::Provider::Github), args: Some(args()), comments: Some(vec![comment]), ..empty() });
+        block_on(load_all());
+        read(|p| {
+            assert_eq!(p.comments.as_ref().map(Vec::len), Some(1));
+            assert!(p.errors[1].as_deref().is_some_and(|e| e.contains("502")), "{:?}", p.errors);
+        });
     }
 
     #[test]

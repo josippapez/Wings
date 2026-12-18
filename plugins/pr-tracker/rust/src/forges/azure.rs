@@ -585,7 +585,8 @@ pub async fn comments(link: &Link) -> Result<Vec<Comment>, ForgeError> {
 
 async fn comments_with(link: &Link, system: bool) -> Result<Vec<Comment>, ForgeError> {
     let remote = azure(link)?;
-    let threads = or_else(invoke(&remote.org, "git", "pullRequestThreads", &pr_route(link, remote), &[]).await, Value::Null)?;
+    // A failed read is an error, never an empty conversation: the tab keeps the one it shows.
+    let threads = invoke(&remote.org, "git", "pullRequestThreads", &pr_route(link, remote), &[]).await?;
     Ok(azure_comments(threads["value"].as_array().map_or(&[], Vec::as_slice), &link.url, system))
 }
 
@@ -808,7 +809,7 @@ pub async fn vote(link: &Link, vote: &str) -> Result<(), ForgeError> {
 /// The PR's pushes with their commits: every iteration and its commits in one call, not one call per push.
 pub async fn pushes(link: &Link) -> Result<Vec<Push>, ForgeError> {
     let remote = azure(link)?;
-    let out = or_else(invoke(&remote.org, "git", "pullRequestIterations", &pr_route(link, remote), &["--query-parameters", "includeCommits=true"]).await, Value::Null)?;
+    let out = invoke(&remote.org, "git", "pullRequestIterations", &pr_route(link, remote), &["--query-parameters", "includeCommits=true"]).await?;
     let iterations: Vec<crate::pushes::AzureIteration> = serde_json::from_value(out["value"].clone()).unwrap_or_default();
     Ok(pushes_of(&iterations))
 }
