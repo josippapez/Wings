@@ -1392,10 +1392,11 @@ fn thoughts_sit_in_the_run_of_calls_around_them_in_every_view_mode() {
     });
 }
 
-/// A finished turn folds to its answer: what Claude did on the way, its runs and its notes, is one "Worked for" line over
-/// the answer, which opens them where they were. Verbose starts it open, and a turn still under way never folds.
+/// A finished turn folds what Claude did on the way, its runs and its notes, under one "Worked for" line, which opens them
+/// where they were. What Claude wrote on the way stays, as an answer to the first of two questions does. Verbose starts it
+/// open, and a turn still under way never folds.
 #[test]
-fn a_finished_turn_folds_its_work_under_one_worked_for_line_over_its_answer() {
+fn a_finished_turn_folds_its_steps_under_one_worked_for_line_and_keeps_every_reply() {
     let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
     let turn = |worked: bool| {
         let mut items = vec![Item::User("Round the discount in cents".into()), bash("a"), Item::Text("Each line is rounded first.".into()), bash("b"), Item::Text("Totals round once now.".into())];
@@ -1409,7 +1410,9 @@ fn a_finished_turn_folds_its_work_under_one_worked_for_line_over_its_answer() {
         c.session.set_rows(turn(true));
         let page = page_text(c);
         assert!(page.contains("Round the discount in cents") && page.contains("Totals round once now.") && page.contains("Worked for 1m 12s"), "{page}");
-        assert!(!page.contains("Each line is rounded first.") && !page.contains("Ran 1 command"), "the work is folded: {page}");
+        assert!(!page.contains("Ran 1 command"), "the steps are folded: {page}");
+        let (line, reply, answer) = (page.find("Worked for 1m 12s"), page.find("Each line is rounded first.").expect("the reply on the way stays"), page.find("Totals round once now.").expect("the answer"));
+        assert!(line < Some(reply) && reply < answer, "the line, then the replies in order: {page}");
         assert_eq!(page.matches("Worked for").count(), 1, "the footer doesn't say it again: {page}");
         wings_plugin::ui::export(vec![chat_page(c)])
     });
@@ -1418,19 +1421,20 @@ fn a_finished_turn_folds_its_work_under_one_worked_for_line_over_its_answer() {
     assert!(handlers.call(line["props"]["onClick"].as_str().unwrap_or_default(), &serde_json::json!({})));
     chat::with(|c| {
         let page = page_text(c);
-        let (work, answer) = (page.find("Each line is rounded first.").expect("the work opened"), page.find("Totals round once now.").expect("the answer"));
-        assert!(page.find("Worked for 1m 12s") < Some(work) && work < answer, "the line, then the work, then the answer: {page}");
+        let (work, reply, answer) = (page.find("Ran 1 command").expect("the work opened"), page.find("Each line is rounded first.").expect("the reply"), page.find("Totals round once now.").expect("the answer"));
+        assert!(page.find("Worked for 1m 12s") < Some(work) && work < reply && reply < answer, "the line, then the work and the replies where they were: {page}");
+        assert_eq!(page.matches("Ran 1 command").count(), 2, "{page}");
         assert!(page.contains("Hide the work"), "{page}");
         // Verbose starts it open, and a click there shuts it.
         c.open_steps.clear();
         c.detailed = true;
-        assert!(page_text(c).contains("Each line is rounded first."));
+        assert!(page_text(c).contains("Ran 1 command"));
         c.detailed = false;
         // Under way, nothing folds.
         c.session.set_rows(turn(false));
         c.session.working = true;
         let page = page_text(c);
-        assert!(page.contains("Each line is rounded first.") && !page.contains("Worked for"), "{page}");
+        assert!(page.contains("Ran 1 command") && !page.contains("Worked for"), "{page}");
         c.session.working = false;
     });
 }
@@ -1460,8 +1464,8 @@ fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only
                 Item::Worked(3_000, Default::default()),
             ]);
             let page = page_text(c);
-            assert!(page.contains(said) && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
-            assert!(!page.contains("Checking the callers first."), "the work is folded: {page}");
+            assert!(page.contains(said) && page.contains("Checking the callers first.") && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
+            assert!(!page.contains("Ran 1 command"), "the steps are folded: {page}");
         });
     }
 }

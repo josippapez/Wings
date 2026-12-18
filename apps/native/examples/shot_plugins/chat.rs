@@ -349,6 +349,20 @@ esac"##,
         text("The discount maths is in `src/discount.ts` now, and `checkout.ts` re-exports it. The suite has no discount tests yet: shall I write them?"),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 83_400, "num_turns": 7, "result": "", "total_cost_usd": 0.41 }),
     ]);
+    // A finished turn that answered the first of two questions before it worked on the second.
+    let two_asks = opened(vec![
+        init.clone(),
+        user("Does the cart round the discount per line? Then add a test for it."),
+        text("Yes, per line: `applyDiscount` rounds each line to whole cents before the total adds them up. Writing the test now."),
+        tool("t1", "Read", json!({ "file_path": "/work/shop/src/discount.ts" })),
+        output("t1", "", false),
+        tool("t2", "Write", json!({ "file_path": "/work/shop/src/discount.test.ts", "content": "test('rounds each line', () => {});\n" })),
+        output("t2", "File created successfully.", false),
+        tool("t3", "Bash", json!({ "command": "pnpm test discount" })),
+        output("t3", "1 passed", false),
+        text("The test is in `src/discount.test.ts` and passes."),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 41_000, "num_turns": 4, "result": "", "total_cost_usd": 0.08 }),
+    ]);
     let asked = |name: &str, input: serde_json::Value, extra: serde_json::Value| {
         let mut request = json!({ "subtype": "can_use_tool", "tool_name": name, "input": input });
         request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -2169,6 +2183,9 @@ esac"##,
         ("work", worked.clone(), None, None, "Worked for 1m 23s"),
         // A finished turn folds to its answer; its line opens the work where it was.
         ("work-unfolded", worked, None, Some("row:Worked for 1m 23s"), "Ran 1 command"),
+        // What Claude wrote on the way stays over the folded steps, as the answer to the first of two questions.
+        ("work-replies", two_asks.clone(), None, None, "Worked for 41s"),
+        ("work-replies-unfolded", two_asks, None, Some("row:Worked for 41s"), "Ran 1 command"),
         ("work-open", work.clone(), None, Some("row:Ran 1 command"), "pnpm test discount"),
         // A click on a call's own row opens the whole call: its input whole, then its output.
         ("work-call-open", work.clone(), None, Some("row:Ran 1 command;row:pnpm test discount"), "pnpm test discount"),

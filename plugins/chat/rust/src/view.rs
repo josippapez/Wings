@@ -768,8 +768,9 @@ pub(crate) fn joined(c: &Chat, walk: &Walk, start: usize, end: usize, rewind: bo
 }
 
 /// A finished turn's work: its rows from after your message (`start`) to before its answer (`answer`), the last reply of the
-/// turn, and the "Worked for" row that ends it (`worked`). Shut, they are one line over the answer that says how long Claude
-/// worked, and the conversation reads as your messages and Claude's answers.
+/// turn, and the "Worked for" row that ends it (`worked`). Shut, its runs, thoughts and the rest of what Claude did fold
+/// under one line that says how long Claude worked, and what Claude wrote on the way stays, so the conversation reads as
+/// your messages and everything Claude said.
 pub(crate) struct Work {
     pub start: usize,
     pub answer: usize,
@@ -872,12 +873,24 @@ fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
     list_button([head], { let key = key.clone(); move || chat::toggle_work(&key) }).prop("title", if open { "Hide the work" } else { "Show the work" }).key(key)
 }
 
-/// The block of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`. None when no turn's
-/// work ends there, or it shows open.
-fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<Block> {
+/// The blocks of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`, newest first, and
+/// where they start: each reply Claude wrote on the way, up to the next, under the "Worked for" line the rest folds into.
+/// None when no turn's work ends there, or it shows open.
+fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Vec<Block>)> {
     let work = work_before(c, walk, at).filter(|work| !work_open(c, work))?;
     let start = work.start.max(from);
-    Some(Block { start, end: at, node: placed(c, start, at, work_line(&work, false, c)), edited: None })
+    let (mut blocks, mut end) = (Vec::new(), at);
+    for reply in walk.within(start, at).rev() {
+        let Some(row @ Row::Reply(_)) = c.session.row_at(reply) else {
+            continue;
+        };
+        if let Some(node) = item_node(reply, row, c, true) {
+            blocks.push(Block { start: reply, end, node: placed(c, reply, end, node), edited: None });
+            end = reply;
+        }
+    }
+    blocks.push(Block { start, end, node: placed(c, start, end, work_line(&work, false, c)), edited: None });
+    Some((start, blocks))
 }
 
 /// The blocks the page shows of what ends before `end`, newest first: from there back to `from` until the page's budget is
@@ -887,12 +900,15 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
     let budget = budget(c);
     while at > from {
         let mut made = cards_ending(c, at, from);
-        let (start, block) = match shut_work(c, walk, at, from) {
-            Some(block) => (block.start, Some(block)),
-            None => block_before(c, walk, at, from),
+        let (start, shown) = match shut_work(c, walk, at, from) {
+            Some(shut) => shut,
+            None => {
+                let (start, block) = block_before(c, walk, at, from);
+                (start, block.into_iter().collect())
+            }
         };
         at = start;
-        made.extend(block);
+        made.extend(shown);
         // Over an open turn's work, once its first block is in: the line that shuts it.
         made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, c), edited: None }));
         for block in made {
@@ -921,9 +937,9 @@ pub(crate) fn end_of(c: &Chat) -> usize {
 fn forward(c: &Chat, walk: &Walk, start: usize, size: usize) -> usize {
     let (mut at, mut spent) = (walk.from(start), 0);
     while at < walk.end && spent < size {
-        // A finished turn's shut work is one line, up to its answer.
+        // A finished turn's shut work is its line and its replies, up to its answer.
         if let Some(work) = work_from(c, walk, at).filter(|work| !work_open(c, work)) {
-            spent += 1;
+            spent += shut_work(c, walk, work.answer, at).map_or(1, |(_, blocks)| blocks.iter().map(Block::size).sum());
             at = work.answer;
             continue;
         }
