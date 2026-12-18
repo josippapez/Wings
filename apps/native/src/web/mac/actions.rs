@@ -19,7 +19,7 @@ use objc2_foundation::{NSArray, NSError, NSNotification, NSPoint, NSRect, NSRect
 use objc2_web_kit::{
     WKWebExtension, WKWebExtensionAction, WKWebExtensionContext, WKWebExtensionController, WKWebExtensionControllerDelegate,
     WKWebExtensionTab, WKWebExtensionTabChangedProperties, WKWebExtensionTabConfiguration, WKWebExtensionWindow,
-    WKWebExtensionWindowConfiguration, WKWebExtensionWindowType, WKWebView,
+    WKWebExtensionWindowConfiguration, WKWebExtensionWindowType, WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebView,
 };
 
 use super::{LAST_PRESS, Observer, gpui_among};
@@ -30,6 +30,22 @@ mod windows;
 /// Why a click of an extension's button did nothing.
 pub(super) const NOT_ON: &str = "That extension isn't on in this browser";
 const NO_BUTTON: &str = "That extension has no button";
+
+/// The handler an extension's page tells Wings through that it closed itself (`CLOSES`).
+pub(super) const CLOSE_HANDLER: &str = "wingsClose";
+
+/// First in each of an extension's own pages: its `window.close()` tells Wings too, which closes its popup
+/// (`Delegate::heard`), as Chrome lets an extension's popup close itself. WebKit refuses it once the page went to another
+/// address in it, as Bitwarden's popup does with each screen it shows, so it stayed open after popping out.
+pub(super) const CLOSES: &str = r#"(() => {
+  const close = window.close;
+  window.close = function () {
+    try {
+      webkit.messageHandlers.wingsClose.postMessage(null);
+    } catch (_) {}
+    return close.call(window);
+  };
+})();"#;
 
 /// How long after the click a popup may still open: WebKit loads it first, which takes a moment for a big one.
 const ARMED_FOR: Duration = Duration::from_secs(10);
@@ -167,6 +183,8 @@ pub(super) struct DelegateIvars {
     window: Retained<Tabs>,
     /// The windows extensions opened (`windows::open`), each until it closes.
     opened: RefCell<Vec<Retained<Tabs>>>,
+    /// The button whose popup shows, or showed last.
+    popup: RefCell<Weak<WKWebExtensionAction>>,
     /// The window a popup shows over, which gets the keyboard back as it closes, and its extension's context by address.
     under: RefCell<Option<(Weak<NSWindow>, usize)>>,
 }
@@ -281,6 +299,21 @@ define_class!(
         }
     }
 
+    unsafe impl WKScriptMessageHandler for Delegate {
+        /// An extension's page closed itself (`CLOSES`): its popup closes, if it is the one that shows.
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn heard(&self, _contents: &WKUserContentController, message: &WKScriptMessage) {
+            let Some(action) = self.ivars().popup.borrow().load() else { return };
+            // SAFETY: the message's web view and the popup's, on the main thread.
+            unsafe {
+                let page = message.webView();
+                if action.popupWebView().is_some_and(|popup| page.is_some_and(|page| std::ptr::eq(&*popup, &*page))) {
+                    action.closePopup();
+                }
+            }
+        }
+    }
+
     unsafe impl NSPopoverDelegate for Delegate {
         /// As it starts to close, which a press outside it does at once, before that press's click reaches the page.
         #[unsafe(method(popoverWillClose:))]
@@ -333,7 +366,7 @@ impl Delegate {
         let window = Tabs::alloc(mtm).set_ivars(TabsIvars { tabs: RefCell::default(), active: RefCell::new(None), own: RefCell::new(None) });
         // SAFETY: NSObject's `init`.
         let window: Retained<Tabs> = unsafe { msg_send![super(window), init] };
-        let this = Self::alloc(mtm).set_ivars(DelegateIvars { window, opened: RefCell::default(), under: RefCell::new(None) });
+        let this = Self::alloc(mtm).set_ivars(DelegateIvars { window, opened: RefCell::default(), popup: RefCell::default(), under: RefCell::new(None) });
         // SAFETY: NSObject's `init`.
         unsafe { msg_send![super(this), init] }
     }
@@ -354,6 +387,7 @@ impl Delegate {
             return Err("The button isn't on screen");
         }
         self.ivars().under.replace(Some((Weak::from_retained(&window), address)));
+        self.ivars().popup.replace(Weak::new(action));
         // What you type goes into the popup at once, as its field asks for the keyboard as it opens.
         // SAFETY: the action's web view, on the main thread.
         if let Some(web) = unsafe { action.popupWebView() }
@@ -552,7 +586,33 @@ fn keys_back(window: &NSWindow) {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::toggles_off;
+    use super::{CLOSES, toggles_off};
+
+    /// Runs `fake`, then `CLOSES`, then `check` in JavaScriptCore (`osascript`), and answers the JSON its `run` makes.
+    fn closes(fake: &str, check: &str) -> serde_json::Value {
+        let mut run = std::process::Command::new("osascript")
+            .args(["-l", "JavaScript", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut run.stdin.take().unwrap(), format!("{fake}\n{CLOSES}\n{check}").as_bytes()).unwrap();
+        let out = run.wait_with_output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+
+    /// Bitwarden's popup closes itself as it pops out, with `window.close()`, which WebKit refuses once the popup showed
+    /// another screen: Wings hears it and closes the popup. WebKit's own close still runs after, and alone where Wings'
+    /// handler isn't.
+    #[test]
+    fn an_extensions_page_that_closes_itself_tells_wings_then_webkit() {
+        let page = r#"const out = []; globalThis.window = { close() { out.push("webkit"); return "closed"; } };"#;
+        let wings = r#"globalThis.webkit = { messageHandlers: { wingsClose: { postMessage(said) { out.push(`wings heard ${said}`); } } } };"#;
+        let check = r#"const back = window.close(); function run() { return JSON.stringify([...out, back]); }"#;
+        assert_eq!(closes(&format!("{page}\n{wings}"), check), serde_json::json!(["wings heard null", "webkit", "closed"]));
+        assert_eq!(closes(page, check), serde_json::json!(["webkit", "closed"]), "no handler");
+    }
 
     /// A press on the button while its popup shows closes the popup, and its click must not open it again; Escape, or
     /// another extension's button, or a press long before, opens it as any click does.

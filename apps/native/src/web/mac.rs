@@ -359,7 +359,10 @@ fn shared(profile: &Profile, keep_data: bool, mtm: MainThreadMarker) -> Rc<Share
             false => WKWebsiteDataStore::nonPersistentDataStore(mtm),
         }
     };
-    let extensions = extensions_supported().then(|| unsafe {
+    // Before the controller, as its pages hear it (`actions::CLOSES`), and before any extension loads, which asks it for
+    // the pages.
+    let tabs = extensions_supported().then(|| actions::Delegate::new(mtm));
+    let extensions = tabs.as_ref().map(|delegate| unsafe {
         let configuration = if keep_data {
             WKWebExtensionControllerConfiguration::configurationWithIdentifier(&uuid, mtm)
         } else {
@@ -380,15 +383,24 @@ fn shared(profile: &Profile, keep_data: bool, mtm: MainThreadMarker) -> Rc<Share
             &WKContentWorld::pageWorld(mtm),
         );
         pages.userContentController().addUserScript(&compat);
+        let closes = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(actions::CLOSES),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            true,
+            &WKContentWorld::pageWorld(mtm),
+        );
+        pages.userContentController().addUserScript(&closes);
+        pages.userContentController().addScriptMessageHandler_contentWorld_name(
+            ProtocolObject::from_ref(&**delegate),
+            &WKContentWorld::pageWorld(mtm),
+            &NSString::from_str(actions::CLOSE_HANDLER),
+        );
         configuration.setWebViewConfiguration(Some(&pages));
-        WKWebExtensionController::initWithConfiguration(WKWebExtensionController::alloc(mtm), &configuration)
-    });
-    // Before any extension loads, which asks it for the pages.
-    let tabs = extensions.as_ref().map(|controller| {
-        let delegate = actions::Delegate::new(mtm);
+        let controller = WKWebExtensionController::initWithConfiguration(WKWebExtensionController::alloc(mtm), &configuration);
         // SAFETY: the controller's delegate, kept in `Shared` as long as the controller.
-        unsafe { controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
-        delegate
+        controller.setDelegate(Some(ProtocolObject::from_ref(&**delegate)));
+        controller
     });
     let shared = Rc::new(Shared { store, extensions, tabs });
     SHARED.with_borrow_mut(|all| all.insert((profile.clone(), keep_data), shared.clone()));
