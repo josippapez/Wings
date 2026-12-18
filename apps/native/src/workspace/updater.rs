@@ -427,7 +427,7 @@ mod tests {
         use crate::workspace::sound::PLAYED;
         let (_app, mut window) = open_config(|_| {});
         PLAYED.with(|played| played.borrow_mut().clear());
-        window.update(|w, window, cx| w.checked(false, Ok(Some(sample())), window, cx));
+        window.update(|w, window, cx| w.checked(false, Ok(Some(sample())), None, window, cx));
         window.draw();
         assert!(!window.read(|w, _| w.updates.open));
         assert_eq!(PLAYED.with(|played| played.borrow().len()), 1);
@@ -441,10 +441,36 @@ mod tests {
         assert!(window.read(|w, _| matches!(w.updates.state, State::Available(_))));
     }
 
+    /// An update found earlier doesn't stop the next check: a newer release replaces it, a check that fails keeps it,
+    /// and an automatic check that finds the same one again doesn't sound again.
+    #[test]
+    fn a_check_while_an_update_waits_looks_again_and_offers_the_newest() {
+        use crate::workspace::sound::PLAYED;
+        let (_app, mut window) = open_config(|_| {});
+        let older = || Available::sample("9.0.0", "- Older");
+        window.update(|w, window, cx| {
+            w.updates.state = State::Available(older());
+            w.check_updates(true, window, cx);
+            assert!(matches!(w.updates.state, State::Checking), "a check you ask for runs");
+            assert!(w.updates.task.is_some());
+            w.updates.task = None;
+        });
+        PLAYED.with(|played| played.borrow_mut().clear());
+        window.update(|w, window, cx| {
+            w.checked(false, Ok(Some(older())), Some(older()), window, cx);
+            assert_eq!(PLAYED.with(|played| played.borrow().len()), 0, "the same release again isn't news");
+            w.checked(false, Ok(Some(Available::sample("9.0.1", "- Newer"))), Some(older()), window, cx);
+            assert_eq!(PLAYED.with(|played| played.borrow().len()), 1, "a newer release is");
+            assert!(matches!(&w.updates.state, State::Available(update) if update.release.version == "9.0.1"));
+            w.checked(false, Err("offline".into()), Some(older()), window, cx);
+            assert!(matches!(&w.updates.state, State::Available(update) if update.release.version == "9.0.0"));
+        });
+    }
+
     #[test]
     fn a_manual_find_opens_the_dialog_without_a_toast() {
         let (_app, mut window) = open_config(|_| {});
-        window.update(|w, window, cx| w.checked(true, Ok(Some(sample())), window, cx));
+        window.update(|w, window, cx| w.checked(true, Ok(Some(sample())), None, window, cx));
         window.draw();
         window.read(|w, _| {
             assert!(w.updates.open);
@@ -456,7 +482,7 @@ mod tests {
     #[test]
     fn the_toast_opens_the_dialog_or_installs() {
         let (app, mut window) = open_config(|_| {});
-        window.update(|w, window, cx| w.checked(false, Ok(Some(sample())), window, cx));
+        window.update(|w, window, cx| w.checked(false, Ok(Some(sample())), None, window, cx));
         window.draw();
         let whats_new = crate::ui::spot_at("update-whats-new").unwrap();
         window.simulate_click(whats_new.center(), gpui::MouseButton::Left);
@@ -688,12 +714,20 @@ impl Workspace {
             self.updates.toast = false;
             self.show_updates(window, cx);
         }
-        if self.updates.busy() || matches!(self.updates.state, State::Available(_)) {
+        if self.updates.busy() {
             return;
         }
-        self.updates.state = State::Checking;
-        self.set_activity(Activity::Spinning("Looking for a newer release…"), cx);
-        cx.notify_workspace();
+        // An update found earlier may have a newer one by now. An automatic check looks again without taking the offer
+        // away while it does.
+        let before = match &self.updates.state {
+            State::Available(update) => Some(update.clone()),
+            _ => None,
+        };
+        if manual || before.is_none() {
+            self.updates.state = State::Checking;
+            self.set_activity(Activity::Spinning("Looking for a newer release…"), cx);
+            cx.notify_workspace();
+        }
         let channel = self.prefs.update_channel;
         let work = cx.background_executor().spawn(async move {
             updater::destination()?;
@@ -702,17 +736,19 @@ impl Workspace {
         self.updates.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.checked(manual, result, window, cx)
+                this.checked(manual, result, before, window, cx)
             });
         }));
     }
 
     /// What a check found, as the desktop's `checkForUpdate`: the update you asked for opens its dialog, and one an
-    /// automatic check found sounds and shows its toast, with the sidebar's row to come back to it.
+    /// automatic check found sounds and shows its toast, with the sidebar's row to come back to it. `before` is the update
+    /// offered when the check began: a check that fails keeps offering it, and finding it again isn't news.
     fn checked(
         &mut self,
         manual: bool,
         result: updater::Result<Option<Available>>,
+        before: Option<Available>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -720,17 +756,20 @@ impl Workspace {
             Ok(Some(update)) => {
                 if manual {
                     self.show_updates(window, cx);
-                } else {
+                } else if before.is_none_or(|before| before.release.version != update.release.version) {
                     self.notification_sound(false);
                     self.updates.toast = true;
                 }
                 State::Available(update)
             }
             Ok(None) => State::Current,
-            Err(message) => State::Error {
-                title: CHECK_FAILED,
-                message,
-                retry: None,
+            Err(message) => match before {
+                Some(before) => State::Available(before),
+                None => State::Error {
+                    title: CHECK_FAILED,
+                    message,
+                    retry: None,
+                },
             },
         };
         cx.notify_workspace();

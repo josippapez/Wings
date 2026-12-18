@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.234 · 2026-12-18
+
+- **An update on offer doesn't stop Wings checking for a newer one**: once Wings found an update, it never checked again, not even when you asked, so it kept offering that version after a newer one came out. Checking for updates now looks again and offers the newest, and the check every few hours does too, quietly. A check that fails keeps the update it found before.
+
 ## 0.2.233 · 2026-12-18
 
 - **OpenCode turns are recorded too**: when an OpenCode session in a Wings pane finishes a turn, Wings links the commits it made to the issue it worked on, fills Files changed and keeps its closing words, as it does for Claude Code. Wings reads this from OpenCode's own event stream, so nothing in OpenCode's settings changes.
