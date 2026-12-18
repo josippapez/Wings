@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.233 · 2026-12-18
+
+- **OpenCode turns are recorded too**: when an OpenCode session in a Wings pane finishes a turn, Wings links the commits it made to the issue it worked on, fills Files changed and keeps its closing words, as it does for Claude Code. Wings reads this from OpenCode's own event stream, so nothing in OpenCode's settings changes.
+- **Plugins since 0.2.232**: Chat 0.113.0 makes an address in your message a link, with the card of a pull request, issue or work item the chat has read.
+
 ## 0.2.232 · 2026-12-18
 
 - **Issues turns back on after the 0.2.231 update**: Wings 0.2.231 skipped an Issues plugin older than 0.35.0, because it still listed the journal hook Wings dropped, so Issues was off, missing from Plugins and never offered its update. Wings now loads it as it was, approval kept, never calls that hook, and offers the update.

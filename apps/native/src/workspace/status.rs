@@ -26,6 +26,14 @@ impl Workspace {
         let followed = transcripts.then(|| transcripts::Watcher::start(claude_dir.clone()));
         let watcher = Watcher::start(claude_dir);
         let activity = watcher.activity();
+        let turns = watcher.turns();
+        let told = cx.spawn(async move |this, cx| {
+            while let Ok(turn) = turns.recv().await {
+                if this.update(cx, |this, cx| this.publish_turn(&turn, cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let announce = cx.spawn(async move |this, cx| {
             while let Ok(first) = activity.recv().await {
                 cx.background_executor().timer(agents::ACTIVITY_BURST).await;
@@ -46,6 +54,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             // Stops with the detection.
             let _announce = announce;
+            let _told = told;
             loop {
                 let Ok(every) = this.update(cx, |this, _| this.detect_every()) else {
                     break;

@@ -18,13 +18,15 @@ use std::{
     fmt,
     io::{self, BufRead, BufReader},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::opencode_turns::{self, Raw, Turn};
 
 /// The TUI sets the terminal title to this plus the session title.
 const TITLE_PREFIX: &str = "OC | ";
@@ -651,6 +653,7 @@ impl Inner {
 }
 
 type ActivityHook = Box<dyn Fn(&str) + Send + Sync>;
+type TurnHook = Box<dyn Fn(Turn) + Send + Sync>;
 
 #[derive(Default)]
 pub struct Shared {
@@ -658,6 +661,10 @@ pub struct Shared {
     wake: Condvar,
     /// Told the root session whenever it starts, ends or does a tool call, for plugins that show its activity.
     on_activity: Mutex<Option<ActivityHook>>,
+    /// Told each step of a root session's turn, for plugins that record turns.
+    on_turn: Mutex<Option<TurnHook>>,
+    /// Where the stream's thread hands turn signals to the thread that fills them in.
+    turns: Mutex<Option<mpsc::Sender<Raw>>>,
 }
 
 impl Shared {
@@ -698,6 +705,26 @@ impl Shared {
 
     pub fn on_activity(&self, f: impl Fn(&str) + Send + Sync + 'static) {
         *self.on_activity.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+    }
+
+    /// Tells `f` each step of an OpenCode session's turn: it started, it ran a tool that changes files or runs a command,
+    /// it ended. Child sessions are left out. `f` runs on a thread of its own, never the one that reads the stream.
+    pub fn on_turn(&self, f: impl Fn(Turn) + Send + Sync + 'static) {
+        *self.on_turn.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+    }
+
+    fn wants_turns(&self) -> bool {
+        self.on_turn.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn turn(&self, raw: Raw) {
+        if let Some(tx) = &*self.turns.lock().unwrap_or_else(|e| e.into_inner()) {
+            let _ = tx.send(raw);
+        }
+    }
+
+    fn client(&self) -> Option<Arc<Client>> {
+        self.lock().client.clone()
     }
 
     fn activity(&self, session: &str) {
@@ -889,14 +916,21 @@ fn connection(shared: &Shared) -> Result<bool, (bool, Error)> {
     // The stream is open before the snapshot, so nothing that happens in between is lost.
     shared.install(snapshot(&*client).map_err(fail(true))?, now_ms());
     shared.connected(client.clone());
+    // A new connection starts clean: a call that began before the drop never gets its `called` event.
+    let mut tracker = opencode_turns::Tracker::default();
     while shared.has_panes() {
         match sse.next_frame() {
-            Ok(Some(Frame::Data(data))) => match parse_event(&data) {
+            Ok(Some(Frame::Data(data))) => {
+                if shared.wants_turns() {
+                    tracker.event(&data).into_iter().for_each(|raw| shared.turn(raw));
+                }
+                match parse_event(&data) {
                 (Update::Malformed, _) => shared.install(snapshot(&*client).map_err(fail(true))?, now_ms()),
                 (Update::Other, _) => {}
                 (Update::Activity(session), _) => shared.activity(&session),
                 (update, at) => shared.apply(update, at.unwrap_or_else(now_ms)),
-            },
+                }
+            }
             Ok(Some(Frame::Comment)) => {}
             Ok(None) => return Ok(true),
             Err(_) => return Err((true, Error::Unreachable)),
@@ -916,6 +950,25 @@ fn backoff(attempt: usize) -> Duration {
 
 /// Starts the two threads: one holds the event stream while a pane runs opencode, the other looks sessions up.
 pub fn spawn(shared: Arc<Shared>) {
+    let (turns, signals) = mpsc::channel();
+    *shared.turns.lock().unwrap_or_else(|e| e.into_inner()) = Some(turns);
+    let told = shared.clone();
+    // Looking a session up and fetching its closing words take requests, so they never hold up the stream. One thread
+    // keeps a turn's steps in order, and sleeps until the stream has one.
+    thread::spawn(move || {
+        let mut resolver = opencode_turns::Resolver::default();
+        while let Ok(raw) = signals.recv() {
+            let Some(api) = told.client() else { continue };
+            // A long reply is much bigger than a status poll's answer, so the closing words get the history client's room.
+            let closing = matches!(raw, Raw::Ended(_)).then(connect).and_then(Result::ok);
+            let closing: &dyn Api = closing.as_ref().map_or(&*api, |c| c as &dyn Api);
+            for turn in resolver.resolve(&*api, closing, raw) {
+                if let Some(f) = &*told.on_turn.lock().unwrap_or_else(|e| e.into_inner()) {
+                    f(turn);
+                }
+            }
+        }
+    });
     let stream = shared.clone();
     thread::spawn(move || {
         let mut attempt: usize = 0;

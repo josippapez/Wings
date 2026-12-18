@@ -7,6 +7,7 @@ pub mod ai;
 pub mod detect;
 pub mod history;
 pub mod opencode;
+pub mod opencode_turns;
 pub mod program_status;
 pub mod semantic;
 

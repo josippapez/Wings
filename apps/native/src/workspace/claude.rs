@@ -45,6 +45,8 @@ use crate::{
     projects::with_setup,
 };
 
+mod opencode_turns;
+
 use super::{
     Workspace,
     history::Sessions,
@@ -217,9 +219,9 @@ impl Snapshot {
 }
 
 impl Workspace {
-    /// The panes of every project with what runs in them, the agents, the projects and the shells.
-    pub(super) fn claude_snapshot(&self, cx: &gpui::App) -> Snapshot {
-        let panes = self
+    /// Each pane with its project, folder, command and title.
+    pub(super) fn pane_rows(&self, cx: &gpui::App) -> Vec<PaneRow> {
+        self
             .pane_projects()
             .into_iter()
             .map(|(id, path)| {
@@ -239,7 +241,12 @@ impl Workspace {
                     title,
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// The panes of every project with what runs in them, the agents, the projects and the shells.
+    pub(super) fn claude_snapshot(&self, cx: &gpui::App) -> Snapshot {
+        let panes = self.pane_rows(cx);
         let mut shells: HashMap<u32, String> = self
             .pane_shells(cx)
             .into_iter()

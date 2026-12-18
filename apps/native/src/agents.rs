@@ -5,7 +5,7 @@ use std::{path::PathBuf, thread, time::Duration};
 
 use async_channel::{Receiver, Sender};
 pub use wings_agents::detect::{Agent, AgentKind, AgentState, PaneInfo, PaneProbe, Scan};
-use wings_agents::{detect::Detector, opencode};
+use wings_agents::{detect::Detector, opencode, opencode_turns::Turn};
 use wings_spaces::claude_accounts;
 
 /// The desktop's detection interval.
@@ -24,6 +24,8 @@ pub struct Watcher {
     scans: Receiver<Scan>,
     /// The OpenCode sessions that started, ended or ran a tool call, each time they did.
     activity: Receiver<String>,
+    /// The steps of the turns OpenCode's sessions take, for the plugins that record turns.
+    turns: Receiver<Turn>,
 }
 
 impl Watcher {
@@ -31,6 +33,7 @@ impl Watcher {
         let (requests, requests_rx) = async_channel::bounded::<(Vec<PaneProbe>, Option<String>)>(1);
         let (scans_tx, scans) = async_channel::bounded(1);
         let (activity_tx, activity) = async_channel::unbounded();
+        let (turns_tx, turns) = async_channel::unbounded();
         thread::Builder::new()
             .name("agent-detection".into())
             .spawn(move || {
@@ -38,6 +41,9 @@ impl Watcher {
                 opencode::spawn(detector.opencode());
                 detector.opencode().on_activity(move |session| {
                     let _ = activity_tx.try_send(session.to_owned());
+                });
+                detector.opencode().on_turn(move |turn| {
+                    let _ = turns_tx.try_send(turn);
                 });
                 while let Ok((panes, focused)) = requests_rx.recv_blocking() {
                     // An account can appear while Wings runs, and each has its own session files.
@@ -54,7 +60,13 @@ impl Watcher {
             requests,
             scans,
             activity,
+            turns,
         }
+    }
+
+    /// The steps of the turns OpenCode's sessions take, one message per step.
+    pub fn turns(&self) -> Receiver<Turn> {
+        self.turns.clone()
     }
 
     /// The OpenCode sessions that did something, one message per event.
