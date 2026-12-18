@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.236 · 2026-12-18
+
+- **Menus and dialogs over a WebKit page**: a Browser page on WebKit stays in view while a menu, a tooltip or a dialog lies over it, instead of disappearing until it closes, and a dialog dims it like the rest of the window.
+- **VoiceOver reaches WebKit pages**: VoiceOver and other accessibility tools can now move through a WebKit page, and the field you click in it is the one they announce.
+- **Extensions open their own windows on WebKit**, as they already did under Chromium: Bitwarden's passkey window when a site asks for a passkey, its popped-out vault, and an extension's options page. A website an extension tries to open still doesn't open.
+
 ## 0.2.235 · 2026-12-18
 
 - **A file a chat names opens in Wings**: a click on a file link in a chat shows the file beside the chat, where View changes shows, scrolled to the line it names and with that line marked. A Markdown file shows as a page, with a switch to its source. Open in your editor is a button at its top, with your other editors in the menu beside it, and a ⌘-click on the link still opens it in your editor straight away. Plugins open a file this way with `wings.showFile`.

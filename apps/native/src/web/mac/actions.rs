@@ -4,7 +4,8 @@
 //! clicks one with the `extension` command, which needs your click (`web::needs_click`). Its popup opens in WebKit's
 //! `NSPopover` under the button and takes the keyboard, which goes back to GPUI's view as it closes. Only that click opens a
 //! popup: one an extension asks for itself (`action.openPopup()`) is refused. The popup's web view is WebKit's own, never
-//! one of a page's web views, so no plugin or agent reads or acts on it.
+//! one of a page's web views, so no plugin or agent reads or acts on it. A page of an extension it opens itself shows in a
+//! window of its own (`windows`).
 
 use std::{cell::RefCell, time::{Duration, Instant}};
 
@@ -14,14 +15,17 @@ use objc2::{
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::{NSApplication, NSImage, NSPopoverDelegate, NSView, NSWindow};
-use objc2_foundation::{NSArray, NSError, NSNotification, NSPoint, NSRect, NSRectEdge, NSSize, NSString};
+use objc2_foundation::{NSArray, NSError, NSNotification, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL};
 use objc2_web_kit::{
     WKWebExtension, WKWebExtensionAction, WKWebExtensionContext, WKWebExtensionController, WKWebExtensionControllerDelegate,
-    WKWebExtensionTab, WKWebExtensionTabChangedProperties, WKWebExtensionWindow, WKWebView,
+    WKWebExtensionTab, WKWebExtensionTabChangedProperties, WKWebExtensionTabConfiguration, WKWebExtensionWindow,
+    WKWebExtensionWindowConfiguration, WKWebExtensionWindowType, WKWebView,
 };
 
 use super::{LAST_PRESS, Observer, gpui_among};
 use crate::web::views::Extension;
+
+mod windows;
 
 /// Why a click of an extension's button did nothing.
 pub(super) const NOT_ON: &str = "That extension isn't on in this browser";
@@ -68,7 +72,12 @@ pub(super) struct TabsIvars {
     tabs: RefCell<Vec<Retained<Tab>>>,
     /// The page last shown or whose button was clicked.
     active: RefCell<Option<Retained<Tab>>>,
+    /// A window an extension opened (`windows::open`); none for Wings' pages.
+    own: RefCell<Option<Retained<windows::Keeper>>>,
 }
+
+/// No place, as WebKit's `CGRectNull` is.
+const NOWHERE: NSRect = NSRect { origin: NSPoint { x: f64::INFINITY, y: f64::INFINITY }, size: NSSize { width: 0.0, height: 0.0 } };
 
 define_class!(
     // SAFETY: NSObject has no rules for subclasses, and this has no `Drop`.
@@ -91,11 +100,73 @@ define_class!(
         fn active_tab_for(&self, _context: &WKWebExtensionContext) -> Option<Retained<ProtocolObject<dyn WKWebExtensionTab>>> {
             self.ivars().active.borrow().clone().map(ProtocolObject::from_retained)
         }
+
+        #[unsafe(method(windowTypeForWebExtensionContext:))]
+        fn kind_for(&self, _context: &WKWebExtensionContext) -> WKWebExtensionWindowType {
+            self.ivars().own.borrow().as_ref().map_or(WKWebExtensionWindowType::Normal, |own| own.ivars().kind)
+        }
+
+        /// Where it is, in AppKit's coordinates, which WebKit turns into an extension's: Bitwarden puts its passkey window
+        /// by the top right of the window of the page that asked.
+        #[unsafe(method(frameForWebExtensionContext:))]
+        fn frame_for(&self, _context: &WKWebExtensionContext) -> NSRect {
+            self.shown_in().map_or(NOWHERE, |window| window.frame())
+        }
+
+        #[unsafe(method(screenFrameForWebExtensionContext:))]
+        fn screen_frame_for(&self, _context: &WKWebExtensionContext) -> NSRect {
+            self.shown_in().and_then(|window| window.screen()).map_or(NOWHERE, |screen| screen.frame())
+        }
+
+        #[unsafe(method(focusForWebExtensionContext:completionHandler:))]
+        fn focus_for(&self, _context: &WKWebExtensionContext, done: &block2::DynBlock<dyn Fn(*mut NSError)>) {
+            if let Some(window) = self.shown_in() {
+                window.makeKeyAndOrderFront(None);
+            }
+            done.call((std::ptr::null_mut(),));
+        }
+
+        /// A window the extension opened closes (`windows.remove`); Wings' own, of its pages, doesn't.
+        #[unsafe(method(closeForWebExtensionContext:completionHandler:))]
+        fn close_for(&self, _context: &WKWebExtensionContext, done: &block2::DynBlock<dyn Fn(*mut NSError)>) {
+            let own = self.ivars().own.borrow().as_ref().map(|own| own.ivars().window.clone());
+            match own {
+                Some(window) => {
+                    window.close();
+                    done.call((std::ptr::null_mut(),));
+                }
+                None => done.call((Retained::as_ptr(&failure()).cast_mut(),)),
+            }
+        }
     }
 );
 
+impl Tabs {
+    /// The window it shows in: its own, or the one of the page in front, for Wings' pages.
+    fn shown_in(&self) -> Option<Retained<NSWindow>> {
+        if let Some(own) = &*self.ivars().own.borrow() {
+            return Some(own.ivars().window.clone());
+        }
+        let active = self.ivars().active.borrow().clone();
+        let tabs = self.ivars().tabs.borrow().clone();
+        active.into_iter().chain(tabs).find_map(|tab| tab.ivars().view.load().and_then(|view| view.window()))
+    }
+}
+
+/// An error for WebKit, which tells the extension its call failed.
+fn failure() -> Retained<NSError> {
+    NSError::new(1, &NSString::from_str("Wings"))
+}
+
+/// The address `url` is at.
+fn address(url: &NSURL) -> String {
+    url.absoluteString().map(|url| url.to_string()).unwrap_or_default()
+}
+
 pub(super) struct DelegateIvars {
     window: Retained<Tabs>,
+    /// The windows extensions opened (`windows::open`), each until it closes.
+    opened: RefCell<Vec<Retained<Tabs>>>,
     /// The window a popup shows over, which gets the keyboard back as it closes, and its extension's context by address.
     under: RefCell<Option<(Weak<NSWindow>, usize)>>,
 }
@@ -109,8 +180,8 @@ define_class!(
 
     unsafe impl NSObjectProtocol for Delegate {}
 
-    // Not here, so WebKit refuses them as before: an extension opening tabs or windows of its own, asking for more
-    // permissions than it was allowed as it was added, and talking to an app on this Mac (native messaging).
+    // Not here, so WebKit refuses them as before: an extension asking for more permissions than it was allowed as it was
+    // added, and talking to an app on this Mac (native messaging).
     unsafe impl WKWebExtensionControllerDelegate for Delegate {
         #[unsafe(method_id(webExtensionController:openWindowsForExtensionContext:))]
         fn open_windows(
@@ -118,7 +189,60 @@ define_class!(
             _controller: &WKWebExtensionController,
             _context: &WKWebExtensionContext,
         ) -> Retained<NSArray<ProtocolObject<dyn WKWebExtensionWindow>>> {
-            NSArray::from_retained_slice(&[ProtocolObject::from_retained(self.ivars().window.clone())])
+            let opened = self.ivars().opened.borrow().clone();
+            let windows: Vec<_> = std::iter::once(self.ivars().window.clone()).chain(opened).map(ProtocolObject::from_retained).collect();
+            NSArray::from_retained_slice(&windows)
+        }
+
+        /// An extension's `windows.create`: a page of its own opens in a window of its own (`windows::open`).
+        #[unsafe(method(webExtensionController:openNewWindowUsingConfiguration:forExtensionContext:completionHandler:))]
+        fn open_window(
+            &self,
+            controller: &WKWebExtensionController,
+            configuration: &WKWebExtensionWindowConfiguration,
+            context: &WKWebExtensionContext,
+            done: &block2::DynBlock<dyn Fn(*mut ProtocolObject<dyn WKWebExtensionWindow>, *mut NSError)>,
+        ) {
+            // SAFETY: what the extension asked for, on the main thread.
+            let (urls, moved, frame, kind, focused) = unsafe {
+                let urls = configuration.tabURLs().iter().map(|url| address(&url)).collect::<Vec<_>>();
+                (urls, configuration.tabs().count(), configuration.frame(), configuration.windowType(), configuration.shouldBeFocused())
+            };
+            match windows::open(self, controller, context, &urls, moved, frame, kind, focused) {
+                Ok(window) => {
+                    let window = ProtocolObject::from_retained(window);
+                    done.call((Retained::as_ptr(&window).cast_mut(), std::ptr::null_mut()));
+                }
+                Err(why) => {
+                    eprintln!("[webkit] An extension's window didn't open: {why}");
+                    done.call((std::ptr::null_mut(), Retained::as_ptr(&failure()).cast_mut()));
+                }
+            }
+        }
+
+        /// An extension's `tabs.create`, and its options page: a page of its own opens in a window of its own, as for
+        /// `windows.create`.
+        #[unsafe(method(webExtensionController:openNewTabUsingConfiguration:forExtensionContext:completionHandler:))]
+        fn open_tab(
+            &self,
+            controller: &WKWebExtensionController,
+            configuration: &WKWebExtensionTabConfiguration,
+            context: &WKWebExtensionContext,
+            done: &block2::DynBlock<dyn Fn(*mut ProtocolObject<dyn WKWebExtensionTab>, *mut NSError)>,
+        ) {
+            // SAFETY: what the extension asked for, on the main thread.
+            let (urls, focused) = unsafe { (configuration.url().iter().map(|url| address(url)).collect::<Vec<_>>(), configuration.shouldBeActive()) };
+            let anywhere = NSRect::new(NSPoint::new(f64::NAN, f64::NAN), NSSize::new(f64::NAN, f64::NAN));
+            match windows::open(self, controller, context, &urls, 0, anywhere, WKWebExtensionWindowType::Normal, focused) {
+                Ok(window) => {
+                    let tab = window.ivars().tabs.borrow().first().cloned().map(ProtocolObject::from_retained);
+                    done.call((tab.as_ref().map_or(std::ptr::null_mut(), |tab| Retained::as_ptr(tab).cast_mut()), std::ptr::null_mut()));
+                }
+                Err(why) => {
+                    eprintln!("[webkit] An extension's tab didn't open: {why}");
+                    done.call((std::ptr::null_mut(), Retained::as_ptr(&failure()).cast_mut()));
+                }
+            }
         }
 
         #[unsafe(method_id(webExtensionController:focusedWindowForExtensionContext:))]
@@ -152,7 +276,7 @@ define_class!(
             match self.show(action, context) {
                 Ok(()) => done.call((std::ptr::null_mut(),)),
                 // WebKit closes the popup it loaded.
-                Err(_) => done.call((Retained::as_ptr(&NSError::new(1, &NSString::from_str("Wings"))).cast_mut(),)),
+                Err(_) => done.call((Retained::as_ptr(&failure()).cast_mut(),)),
             }
         }
     }
@@ -206,10 +330,10 @@ fn toggles_off(closed: Option<(usize, Instant)>, pressed: Option<Instant>, conte
 impl Delegate {
     /// The delegate of a controller, whose pages are the tabs of one window.
     pub(super) fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let window = Tabs::alloc(mtm).set_ivars(TabsIvars { tabs: RefCell::default(), active: RefCell::new(None) });
+        let window = Tabs::alloc(mtm).set_ivars(TabsIvars { tabs: RefCell::default(), active: RefCell::new(None), own: RefCell::new(None) });
         // SAFETY: NSObject's `init`.
         let window: Retained<Tabs> = unsafe { msg_send![super(window), init] };
-        let this = Self::alloc(mtm).set_ivars(DelegateIvars { window, under: RefCell::new(None) });
+        let this = Self::alloc(mtm).set_ivars(DelegateIvars { window, opened: RefCell::default(), under: RefCell::new(None) });
         // SAFETY: NSObject's `init`.
         unsafe { msg_send![super(this), init] }
     }
