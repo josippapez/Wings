@@ -1,4 +1,5 @@
-//! The web views as WebKit draws them: a `WKWebView` over GPUI's view in the window's content view, at its page's place.
+//! The web views as WebKit draws them: a `WKWebView` that GPUI composites at its page's place (`gpui::NativeView`), under
+//! what the window draws after it, so a menu, a tooltip or a dialog's backdrop lies over the page.
 //! Each plugin's pages share a store of cookies and site data of its own (`WKWebsiteDataStore(forIdentifier:)`, macOS
 //! 14), or one kept only while Wings runs, and on macOS 15.4 a controller of the extensions added to it
 //! (`WKWebExtensionController`).
@@ -11,13 +12,13 @@ use std::{
 };
 
 use block2::RcBlock;
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, Pixels, Window};
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_app_kit::{NSAlert, NSBitmapImageFileType, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSBitmapImageRep, NSImage, NSModalResponse, NSOpenPanel, NSTextField, NSView, NSWindowOrderingMode};
+use objc2_app_kit::{NSAlert, NSBitmapImageFileType, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSBitmapImageRep, NSImage, NSModalResponse, NSOpenPanel, NSTextField, NSView};
 use objc2_foundation::{
     NSJSONSerialization, NSJSONWritingOptions,
     NSArray, NSData, NSDate, NSDictionary, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName,
@@ -45,6 +46,7 @@ mod actions;
 mod data;
 mod grant;
 mod guard;
+mod reach;
 
 pub use data::{forget_profile, remove_extension};
 use grant::granted;
@@ -88,8 +90,8 @@ pub(crate) fn shown_page_point(x: f64, y: f64, mtm: MainThreadMarker) -> Option<
     let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     for window in app.windows().iter() {
         let Some(content) = window.contentView() else { continue };
-        for view in content.subviews().iter() {
-            if view.isKindOfClass(WKWebView::class()) && !view.isHidden() {
+        for view in web_views(&content) {
+            if !view.isHiddenOrHasHiddenAncestor() {
                 let height = view.bounds().size.height;
                 let inside = NSPoint::new(x, if view.isFlipped() { y } else { height - y });
                 return Some((window.clone(), view.convertPoint_toView(inside, None)));
@@ -234,7 +236,7 @@ thread_local! {
 
 impl WebView {
     fn may_take_keys(&self) -> bool {
-        !self.isHidden() && PRESSED_WEB_VIEW.get() == std::ptr::from_ref(self).addr()
+        !self.isHiddenOrHasHiddenAncestor() && PRESSED_WEB_VIEW.get() == std::ptr::from_ref(self).addr()
     }
 }
 
@@ -243,6 +245,21 @@ impl WebView {
 pub(crate) fn gpui_among(content: &NSView) -> Option<Retained<NSView>> {
     let class = objc2::runtime::AnyClass::get(c"GPUIView")?;
     content.subviews().iter().find(|view| view.isKindOfClass(class))
+}
+
+/// The web views in the window's `content` view, each in the view GPUI holds it in (`gpui::NativeView`).
+pub(crate) fn web_views(content: &NSView) -> Vec<Retained<NSView>> {
+    content
+        .subviews()
+        .iter()
+        .flat_map(|holder| holder.subviews().iter().collect::<Vec<_>>())
+        .filter(|view| view.isKindOfClass(WKWebView::class()))
+        .collect()
+}
+
+/// GPUI's view of the window `view` is in.
+fn gpui_of(view: &NSView) -> Option<Retained<NSView>> {
+    gpui_among(&*view.window()?.contentView()?)
 }
 
 define_class!(
@@ -270,7 +287,7 @@ define_class!(
                 // What had the keyboard has given it up by now, which leaves it with the window: once this call is over,
                 // GPUI's view takes it back.
                 // SAFETY: AppKit's views, on the main thread.
-                if let (Some(window), Some(gpui)) = (self.window(), unsafe { self.superview() }.as_deref().and_then(gpui_among)) {
+                if let (Some(window), Some(gpui)) = (self.window(), gpui_of(self)) {
                     // SAFETY: `makeFirstResponder:` takes one object, and the window keeps the view alive until then.
                     let _: () = unsafe { msg_send![&*window, performSelector: objc2::sel!(makeFirstResponder:), withObject: &*gpui, afterDelay: 0.0f64] };
                 }
@@ -739,7 +756,7 @@ fn web_page(profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>
         view.setUIDelegate(Some(ProtocolObject::from_ref(&*observer)));
     }
     let (shots, web_dir) = (profile.dir.join("screenshots"), profile.dir.clone());
-    let mut native = WebPage { view, observer, told, shots, web_dir, scripts };
+    let mut native = WebPage { view, composited: None, shown: false, observer, told, shots, web_dir, scripts };
     if let Some(url) = url {
         native.go(&WebGo::Load(url.to_owned()), 0);
     }
@@ -748,6 +765,10 @@ fn web_page(profile: &Profile, keep_data: bool, scripts: bool, url: Option<&str>
 
 struct WebPage {
     view: Retained<WKWebView>,
+    /// The view as GPUI composites it, once its place was first drawn.
+    composited: Option<gpui::NativeView>,
+    /// It shows at its place now (`Native::place`).
+    shown: bool,
     observer: Retained<Observer>,
     told: Tell,
     /// Where its snapshots are saved, in its plugin's web folder, and that folder.
@@ -787,40 +808,51 @@ pub(in crate::web) const LOGS: &str = r#"(() => {
 })();"#;
 
 impl Native for WebPage {
+    /// GPUI places, shows and hides the view as its place (`views::slot`) is drawn; this keeps what goes with that.
     fn place(&mut self, window: &Window, frame: Option<Bounds<Pixels>>) {
-        let Some(frame) = frame else {
+        if frame.is_none() {
             if let Some(gpui) = gpui_view(window) {
                 give_keys_away(&self.view, &gpui);
             }
-            self.view.setHidden(true);
+            self.shown = false;
             return;
-        };
-        let Some(gpui) = gpui_view(window) else { return };
-        // SAFETY: AppKit's views, on the main thread.
+        }
+        // The page zooms with the window (`ui::zoom`), its CSS pixels as large as the window's points.
+        let zoom = f64::from(crate::ui::zoom::of(window));
+        // SAFETY: the web view's own setting, on the main thread.
         unsafe {
-            let Some(content) = gpui.superview() else { return };
-            if self.view.superview().as_deref() != Some(&*content) {
-                attach(&self.view, &content, &gpui);
-            }
-            // GPUI counts from the window's top; an unflipped view counts from its bottom.
-            let height = content.bounds().size.height;
-            let (x, y) = (f64::from(f32::from(frame.origin.x)), f64::from(f32::from(frame.origin.y)));
-            let (w, h) = (f64::from(f32::from(frame.size.width)), f64::from(f32::from(frame.size.height)));
-            let y = if content.isFlipped() { y } else { height - y - h };
-            self.view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
-            // The page zooms with the window (`ui::zoom`), its CSS pixels as large as the window's points.
-            let zoom = f64::from(crate::ui::zoom::of(window));
             if self.view.pageZoom() != zoom {
                 self.view.setPageZoom(zoom);
             }
         }
         // The page that comes on screen is the one in front, to the extensions.
-        if self.view.isHidden()
+        if !self.shown
             && let Some(tab) = self.observer.ivars().tab.borrow().as_ref()
         {
             actions::activate(tab);
         }
-        self.view.setHidden(false);
+        self.shown = true;
+    }
+
+    /// What lies over the page lies over it as GPUI draws it, and a dialog's backdrop dims it.
+    fn overlaid(&mut self, _over: &super::views::Overlaid) -> bool {
+        true
+    }
+
+    fn composited(&mut self, window: &mut Window, cx: &mut App) -> Option<gpui::NativeView> {
+        if self.composited.is_none() {
+            let view = std::ptr::NonNull::from(&*self.view).cast();
+            // SAFETY: a live `NSView` in no other view, which only GPUI places from now on.
+            let made = unsafe { gpui::NativeView::new(view, window, cx) }.ok()?;
+            // Where the page hasn't caught up with its place as it moves, the window's own colour shows.
+            made.set_background(gpui::rgb(crate::theme::background()), cx);
+            if let Some(content) = gpui_view(window).and_then(|gpui| gpui.window()).and_then(|window| window.contentView()) {
+                reach::reach_pages(&content);
+            }
+            self.view.setHidden(false);
+            self.composited = Some(made);
+        }
+        self.composited.clone()
     }
 
     fn go(&mut self, go: &WebGo, token: u64) {
@@ -1022,21 +1054,15 @@ impl Drop for WebPage {
         if let Some(tab) = self.observer.ivars().tab.take() {
             actions::close(&tab);
         }
-        // GPUI's view is the window's other view, under the web views.
-        // SAFETY: AppKit's views, on the main thread.
-        if let Some(gpui) = unsafe { self.view.superview() }.as_deref().and_then(gpui_among) {
+        if let Some(gpui) = gpui_of(&self.view) {
             give_keys_away(&self.view, &gpui);
         }
-        self.view.removeFromSuperview();
+        // GPUI takes the view out of its window as the last handle to it goes.
+        self.composited = None;
     }
 }
 
-/// Puts `view` in the window's `content` view, over GPUI's view `gpui`.
-pub unsafe fn attach(view: &WKWebView, content: &NSView, gpui: &NSView) {
-    content.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Above, Some(gpui));
-}
-
-/// GPUI's view of `window`, which the web views go over.
+/// GPUI's view of `window`, which the web views go under.
 fn gpui_view(window: &Window) -> Option<Retained<NSView>> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return None };
@@ -1430,7 +1456,7 @@ impl Observer {
         let count = if generation == self.ivars().generation.get() { count + 1 } else { 1 };
         let stopped = stopped && generation == self.ivars().generation.get();
         self.ivars().dialogs.set((self.ivars().generation.get(), count, stopped));
-        if stopped || view.isHidden() || view.window().is_none() {
+        if stopped || view.isHiddenOrHasHiddenAncestor() || view.window().is_none() {
             self.resolve(false, None);
         } else {
             self.show_sheet(view, kind, shown, prompt, count > 1);
@@ -1706,6 +1732,56 @@ mod tests {
         let found = super::gpui_among(&content).expect("GPUI's view");
         assert!(std::ptr::eq(&*found, &*gpui), "{:?}", found.class().name());
         std::mem::forget((content, gpui, found));
+    }
+
+    /// GPUI's accessibility answers only its own tree for the window's content view, which left out the pages GPUI
+    /// composites beside its view: VoiceOver never reached one. A page that shows follows Wings' own tree, a hidden one
+    /// doesn't, and the content view is made to do that once however often a page asks.
+    #[test]
+    fn a_page_that_shows_is_in_the_windows_accessibility_tree_after_wings_own() {
+        use objc2::{ClassType, msg_send, rc::Retained, runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel}, sel};
+        use objc2_app_kit::NSView;
+        use objc2_foundation::{NSArray, NSString};
+        unsafe extern "C-unwind" fn own(_: &NSView, _: Sel) -> *mut NSArray<AnyObject> {
+            let wings = Retained::into_super(Retained::into_super(NSString::from_str("Wings")));
+            Retained::autorelease_return(NSArray::from_retained_slice(&[wings]))
+        }
+        unsafe extern "C-unwind" fn element(_: &NSView, _: Sel) -> Bool {
+            Bool::YES
+        }
+        let class = |name: &std::ffi::CStr, add: &dyn Fn(&mut ClassBuilder)| {
+            AnyClass::get(name).unwrap_or_else(|| {
+                let mut builder = ClassBuilder::new(name, NSView::class()).expect("a new class");
+                add(&mut builder);
+                builder.register()
+            })
+        };
+        // AccessKit's content view, GPUI's holder of a page, and a page that is an element, as stand-ins: the tests run on
+        // GPUI's test platform, which makes neither, and WebKit makes its views only on the main thread.
+        // SAFETY: each function takes and answers what its selector does.
+        let accesskit = class(c"WingsTestAccessKitView", &|builder| unsafe {
+            builder.add_method(sel!(accessibilityChildren), own as unsafe extern "C-unwind" fn(_, _) -> _);
+        });
+        let holder = class(c"GPUINativeViewContainer", &|_| {});
+        let page_class = class(c"WingsTestPage", &|builder| unsafe {
+            builder.add_method(sel!(isAccessibilityElement), element as unsafe extern "C-unwind" fn(_, _) -> _);
+        });
+        // SAFETY: plain views of those classes, on this thread only.
+        let [content, shown, hidden, page, unseen]: [Retained<NSView>; 5] =
+            [accesskit, holder, holder, page_class, page_class].map(|class| unsafe { msg_send![class, new] });
+        shown.addSubview(&page);
+        hidden.addSubview(&unseen);
+        hidden.setHidden(true);
+        content.addSubview(&shown);
+        content.addSubview(&hidden);
+        super::reach::reach_pages(&content);
+        super::reach::reach_pages(&content);
+        // SAFETY: NSView's own method.
+        let children: Retained<NSArray<AnyObject>> = unsafe { msg_send![&content, accessibilityChildren] };
+        let children = children.to_vec();
+        assert_eq!(children.len(), 2, "{children:?}");
+        assert_eq!(children[0].downcast_ref::<NSString>().map(ToString::to_string).as_deref(), Some("Wings"));
+        assert!(std::ptr::eq(Retained::as_ptr(&children[1]).cast::<()>(), Retained::as_ptr(&page).cast::<()>()));
     }
 
     /// An extension built for Chrome tells the browser by its own pages' user agent, and found none in WebKit's: Bitwarden's

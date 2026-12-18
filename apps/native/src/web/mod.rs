@@ -1,13 +1,12 @@
-//! Web pages in plugin pages: a `WebView` node (`page::tree::WebView`) is a place in the page that the system's web
-//! engine draws over, as a page's `Terminal` is drawn over its place. GPUI can't draw a web page, so the engine's own view
-//! (a `WKWebView` on macOS, `mac.rs`) sits over the window at the place the page left for it in its last draw, and the
-//! page never draws for what the web page does.
+//! Web pages in plugin pages: a `WebView` node (`page::tree::WebView`) is a place in the page where the system's web
+//! engine shows the page. GPUI can't draw a web page, so the engine's own view (a `WKWebView` on macOS, `mac.rs`) shows at
+//! the place the page left for it in its last draw, and the page never draws for what the web page does.
 //!
-//! The engine's view is above everything GPUI draws, so it only shows while its place does, while the page is on screen
-//! (`ui::place_view`). A Chromium page shows what lies over it through holes cut in it (a menu, a popover, a tooltip,
-//! `slots::overlays`) and is dimmed under a dialog's backdrop (`slots::backdrops`), the page's own or the window's
-//! (`views::overlaid`). A WebKit page can't, so it hides while an overlay that takes clicks or a backdrop lies over it.
-//! It is gone with its node or its page.
+//! A WebKit page is composited by GPUI at its place (`gpui::NativeView`, drawn by `views::slot`), so what the window draws
+//! after it (a menu, a tooltip, a dialog's backdrop) lies over it as over any part of the page. A Chromium page's view is
+//! above everything GPUI draws, so it only shows while its place does, while the page is on screen (`ui::place_view`),
+//! and shows what lies over it through holes cut in it (`slots::overlays`) and is dimmed under a dialog's backdrop
+//! (`slots::backdrops`), the page's own or the window's (`views::overlaid`). It is gone with its node or its page.
 
 pub mod downloads;
 pub mod engine;

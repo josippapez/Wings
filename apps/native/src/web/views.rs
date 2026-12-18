@@ -260,6 +260,11 @@ pub trait Native {
     }
     /// Does `go`, the command of `token`, which `eval` and `snapshot` answer by.
     fn go(&mut self, go: &WebGo, token: u64);
+    /// Its view as GPUI composites it at its place (`slot`), under whatever the window draws after it, made the first time
+    /// it is asked for. None for an engine whose view lies over the window.
+    fn composited(&mut self, _window: &mut Window, _cx: &mut App) -> Option<gpui::NativeView> {
+        None
+    }
 }
 
 /// Where an overlay lies over a web view, in the view's own points from its top left, and how round each of its corners
@@ -623,17 +628,36 @@ fn slot_name(page: EntityId, name: &str) -> SharedString {
 
 /// The place of the page `page`'s web view `name`, filling what holds it. It is left for the window's draw only while the
 /// page is drawn as a view a piece puts on screen. A dialog of the page's own over it says where it is, as the window's
-/// do, so the page shows dimmed under it.
+/// do, so the page shows dimmed under it. A view GPUI composites (`Native::composited`) is drawn here, so what the window
+/// draws after it lies over it.
 pub fn slot(page: EntityId, name: SharedString) -> impl IntoElement {
     canvas(
-        move |bounds, window, _| {
-            if let Some(piece) = slots::view_piece() {
-                slots::leave_slot(window, piece, LAYER, slot_name(page, &name), bounds);
+        move |bounds, window, cx| {
+            let piece = slots::view_piece()?;
+            slots::leave_slot(window, piece, LAYER, slot_name(page, &name), bounds);
+            let mut view = composited(page, &name, window, cx)?.into_any_element();
+            view.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            Some(view)
+        },
+        |_, view, window, cx| {
+            if let Some(mut view) = view {
+                view.paint(window, cx);
             }
         },
-        |_, _, _, _| {},
     )
     .size_full()
+}
+
+/// The composited view of the page `page`'s web view `name`, when its engine made one in this window and it shows.
+fn composited(page: EntityId, name: &SharedString, window: &mut Window, cx: &mut App) -> Option<gpui::NativeView> {
+    let id = window.window_handle().window_id();
+    VIEWS.with_borrow_mut(|views| {
+        let entry = views.get_mut(&(page, name.clone()))?;
+        if entry.hidden || entry.window != Some(id) {
+            return None;
+        }
+        entry.native.as_mut()?.composited(window, cx)
+    })
 }
 
 /// Where each web view goes in the window's draw that just ended: at its place while that shows and no overlay that takes
@@ -648,7 +672,7 @@ pub fn sync(window: &Window) -> impl IntoElement {
 }
 
 /// `sync`'s work, in a draw of `window`.
-pub fn place(window: &Window, _: &App) {
+pub fn place(window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let maker = MAKERS.with_borrow(|makers| makers.get(&id).cloned());
     // A view that is kept live before its page drew a place for it is made by the first draw of any window: an agent's
@@ -665,6 +689,8 @@ pub fn place(window: &Window, _: &App) {
     blocking.extend(backdrops.iter().copied());
     // Dropped after the borrow, as a view that ends may call back.
     let mut ended = Vec::new();
+    // The pages of the views made in this draw, drawn again so a view GPUI composites shows at its place.
+    let mut made = Vec::new();
     // The engines' views are AppKit's, placed in the window's real points: a zoom step places each again, where it is.
     let zoom = crate::ui::zoom::of(window);
     let rezoomed = PLACED_AT.with_borrow_mut(|placed| placed.insert(id, zoom).unwrap_or(1.0) != zoom);
@@ -759,6 +785,7 @@ pub fn place(window: &Window, _: &App) {
                 }
                 entry.native = Some(native);
                 entry.window = Some(id);
+                made.push(*page);
             }
             let over = over.unwrap_or_default();
             if let Some(native) = &mut entry.native
@@ -778,6 +805,9 @@ pub fn place(window: &Window, _: &App) {
         }
     });
     drop(ended);
+    if !made.is_empty() {
+        cx.defer(move |cx| made.into_iter().for_each(|page| cx.notify(page)));
+    }
 }
 
 #[cfg(all(test, feature = "test-support"))]
@@ -797,6 +827,8 @@ pub(crate) mod testing {
         /// What lies over it, told to an engine that shows through it.
         Over(Overlaid),
         Went(WebGo, u64),
+        /// Asked for its view as GPUI composites it, at its place.
+        Composited,
         Ended,
     }
 
@@ -807,32 +839,57 @@ pub(crate) mod testing {
         pub tells: Rc<RefCell<Vec<Tell>>>,
         /// It says it makes views with Chromium, which a test switches.
         pub chromium: Rc<std::cell::Cell<bool>>,
+        /// Its WebKit views are composited by GPUI, as WebKit's are, which a test switches.
+        pub composites: Rc<std::cell::Cell<bool>>,
     }
 
-    /// What it did, and whether it shows through what lies over it, as Chromium's pages do.
-    struct Fake(Rc<RefCell<Vec<Did>>>, bool);
+    /// What it did, whether it shows through what lies over it, as Chromium's pages do, and its view as GPUI composites it,
+    /// for one that is.
+    struct Fake {
+        did: Rc<RefCell<Vec<Did>>>,
+        chromium: bool,
+        composites: bool,
+        view: Option<gpui::NativeView>,
+    }
+
+    impl Fake {
+        fn new(did: Rc<RefCell<Vec<Did>>>, chromium: bool, composites: bool) -> Self {
+            Self { did, chromium, composites, view: None }
+        }
+    }
 
     impl Native for Fake {
         fn place(&mut self, _: &Window, frame: Option<Bounds<Pixels>>) {
-            self.0.borrow_mut().push(Did::Placed(frame));
+            self.did.borrow_mut().push(Did::Placed(frame));
         }
         fn keep_live(&mut self, _: &Window, frame: Bounds<Pixels>) {
-            self.0.borrow_mut().push(Did::Live(frame));
+            self.did.borrow_mut().push(Did::Live(frame));
         }
         fn overlaid(&mut self, over: &Overlaid) -> bool {
-            if self.1 {
-                self.0.borrow_mut().push(Did::Over(over.clone()));
+            if self.chromium {
+                self.did.borrow_mut().push(Did::Over(over.clone()));
             }
-            self.1
+            self.chromium || self.composites
         }
         fn go(&mut self, go: &WebGo, token: u64) {
-            self.0.borrow_mut().push(Did::Went(go.clone(), token));
+            self.did.borrow_mut().push(Did::Went(go.clone(), token));
+        }
+        fn composited(&mut self, window: &mut Window, cx: &mut App) -> Option<gpui::NativeView> {
+            if !self.composites {
+                return None;
+            }
+            self.did.borrow_mut().push(Did::Composited);
+            if self.view.is_none() {
+                // SAFETY: the test platform's windows keep no view, only a count of them.
+                self.view = unsafe { gpui::NativeView::new(std::ptr::NonNull::dangling(), window, cx) }.ok();
+            }
+            self.view.clone()
         }
     }
 
     impl Drop for Fake {
         fn drop(&mut self) {
-            self.0.borrow_mut().push(Did::Ended);
+            self.did.borrow_mut().push(Did::Ended);
         }
     }
 
@@ -857,7 +914,7 @@ pub(crate) mod testing {
     pub fn open_popup(opener: &Tell, did: &Rc<RefCell<Vec<Did>>>, url: &str) -> Tell {
         let profile = PROFILE.with_borrow(Clone::clone).expect("a view was made");
         let tell = opener.for_popup();
-        super::popup(opener, &profile, true, crate::web::engine::Kind::WebKit, Box::new(Fake(did.clone(), false)), tell.clone(), url, false);
+        super::popup(opener, &profile, true, crate::web::engine::Kind::WebKit, Box::new(Fake::new(did.clone(), false, false)), tell.clone(), url, false);
         tell
     }
 
@@ -866,7 +923,7 @@ pub(crate) mod testing {
             PROFILE.with_borrow_mut(|kept| *kept = Some(profile.clone()));
             self.did.borrow_mut().push(Did::Made { name: Some(profile.plugin.clone()), keep_data, url: url.map(str::to_owned) });
             self.tells.borrow_mut().push(told);
-            Box::new(Fake(self.did.clone(), self.chromium.get()))
+            Box::new(Fake::new(self.did.clone(), self.chromium.get(), self.composites.get()))
         }
         fn engine(&self, _: &Profile) -> crate::web::engine::Kind {
             if self.chromium.get() { crate::web::engine::Kind::Chromium } else { crate::web::engine::Kind::WebKit }
@@ -881,10 +938,16 @@ pub(crate) mod testing {
 
     /// `record`, with whether it says it makes views with Chromium, which the test switches.
     pub fn record_engines(id: WindowId) -> (Rc<RefCell<Vec<Did>>>, Rc<RefCell<Vec<Tell>>>, Rc<std::cell::Cell<bool>>) {
-        let record = Record::default();
-        let (did, tells, chromium) = (record.did.clone(), record.tells.clone(), record.chromium.clone());
-        make_with(id, Rc::new(record));
+        let (did, tells, chromium, _) = record_all(id);
         (did, tells, chromium)
+    }
+
+    /// `record_engines`, with whether GPUI composites its WebKit views, which the test switches.
+    pub fn record_all(id: WindowId) -> (Rc<RefCell<Vec<Did>>>, Rc<RefCell<Vec<Tell>>>, Rc<std::cell::Cell<bool>>, Rc<std::cell::Cell<bool>>) {
+        let record = Record::default();
+        let (did, tells, chromium, composites) = (record.did.clone(), record.tells.clone(), record.chromium.clone(), record.composites.clone());
+        make_with(id, Rc::new(record));
+        (did, tells, chromium, composites)
     }
 }
 

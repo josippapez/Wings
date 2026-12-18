@@ -14,7 +14,7 @@ use super::{
 use crate::{
     installed::fixture::Data,
     page::runtime::fake::{self, Cx, Hear, idle},
-    web::{Heard, Profile, Spec, State, testing::{Did, record, record_engines}},
+    web::{Heard, Profile, Spec, State, testing::{Did, record, record_all, record_engines}},
 };
 
 /// A page that is a `WebView` filling it, and a `Dialog` over it with `dialog`, which saves what its web view tells it.
@@ -170,20 +170,25 @@ fn a_web_page_is_never_made_without_the_permission() {
     assert!(did.borrow().is_empty(), "nothing made: {:?}", did.borrow());
 }
 
-/// Under its page's own dialog a web page shows dimmed, with the dialog's panel cut out of it, where its engine can, as
-/// under Wings' own dialogs; it hid there, and stays hidden where its engine can't.
+/// Under its page's own dialog a web page shows dimmed, as under Wings' own dialogs: a Chromium page with the dialog's
+/// panel cut out of it, and a WebKit page drawn by GPUI at its place, under the dialog GPUI draws after it. Both hid there,
+/// and a page whose engine does neither stays hidden.
 #[test]
 fn a_web_page_under_its_pages_own_dialog_shows_dimmed_around_the_dialog() {
-    for chromium in [true, false] {
+    for (chromium, composites) in [(true, false), (false, true), (false, false)] {
         let data = Data::temp();
         install(&data, "covered", json!({ "webView": true }), true);
         let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
         let id = window.update(|_, window, _| window.window_handle().window_id());
-        let (did, _, engine) = record_engines(id);
+        let (did, _, engine, composited) = record_all(id);
         engine.set(chromium);
+        composited.set(composites);
         open_web(&app, &mut window, "covered");
+        // Its web view ends with the pass, which a test app's end doesn't do: the next pass's page has the same id.
+        let page = window.read(|w, _| w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "covered").unwrap().page.entity_id());
+        let _end = Forget(page);
         let did = did.borrow();
-        assert!(did.iter().any(|did| matches!(did, Did::Made { .. })), "{did:?}");
+        assert!(did.iter().any(|did| matches!(did, Did::Made { .. })), "chromium {chromium}, composites {composites}: {did:?}");
         let over = did.iter().rev().find_map(|did| match did {
             Did::Over(over) => Some(over.clone()),
             _ => None,
@@ -193,10 +198,23 @@ fn a_web_page_under_its_pages_own_dialog_shows_dimmed_around_the_dialog() {
             assert!(over.dimmed, "{over:?}");
             assert_eq!(over.holes.len(), 1, "the dialog's panel: {over:?}");
             assert_eq!(last_place(&did), Some(true), "shown: {did:?}");
+        } else if composites {
+            assert_eq!(over, None);
+            assert!(did.contains(&Did::Composited), "drawn at its place: {did:?}");
+            assert_eq!(last_place(&did), Some(true), "shown under the dialog: {did:?}");
         } else {
             assert_eq!(over, None);
             assert_ne!(last_place(&did), Some(true), "never shown over the dialog: {did:?}");
         }
+    }
+}
+
+/// Ends the web views of a page as it goes.
+struct Forget(gpui::EntityId);
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        crate::web::forget_page(self.0);
     }
 }
 

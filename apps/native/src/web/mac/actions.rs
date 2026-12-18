@@ -385,13 +385,11 @@ pub(super) fn perform(tab: &Tab, view: &WKWebView, id: &str) -> Result<(), Strin
 /// toolbar's end, for a key), in GPUI's view, and the side it opens on there.
 fn anchor(view: &WKWebView) -> Option<(Weak<NSWindow>, NSRect, NSRectEdge)> {
     let window = view.window()?;
-    // SAFETY: AppKit's views, on the main thread.
-    let content = unsafe { view.superview() }?;
-    let gpui = gpui_among(&content)?;
-    let frame = view.frame();
-    let top = if content.isFlipped() { frame.origin.y } else { frame.origin.y + frame.size.height };
-    let left = gpui.convertPoint_fromView(NSPoint::new(frame.origin.x, top), Some(&content));
-    let right = gpui.convertPoint_fromView(NSPoint::new(frame.origin.x + frame.size.width, top), Some(&content));
+    let gpui = gpui_among(&*window.contentView()?)?;
+    let bounds = view.bounds();
+    let top = if view.isFlipped() { bounds.origin.y } else { bounds.origin.y + bounds.size.height };
+    let left = gpui.convertPoint_fromView(NSPoint::new(bounds.origin.x, top), Some(view));
+    let right = gpui.convertPoint_fromView(NSPoint::new(bounds.origin.x + bounds.size.width, top), Some(view));
     let pressed = LAST_PRESS
         .get()
         .filter(|(at, _, when)| *at == std::ptr::from_ref(&*window).addr() && when.elapsed() < PRESS_RECENT)
@@ -412,7 +410,7 @@ fn keys_back(window: &NSWindow) {
     let pressed = LAST_PRESS.get().is_some_and(|(at, _, when)| at == here && when.elapsed() < PRESS_RECENT);
     let page = super::PRESSED_WEB_VIEW.get();
     let page = (pressed && page != 0)
-        .then(|| content.subviews().iter().find(|view| std::ptr::from_ref(&**view).addr() == page && !view.isHidden()))
+        .then(|| super::web_views(&content).into_iter().find(|view| std::ptr::from_ref(&**view).addr() == page && !view.isHiddenOrHasHiddenAncestor()))
         .flatten();
     let Some(to) = page.or_else(|| gpui_among(&content)) else { return };
     let focused = window.firstResponder().and_then(|responder| responder.downcast::<NSView>().ok());
