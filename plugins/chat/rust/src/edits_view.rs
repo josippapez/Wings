@@ -131,6 +131,20 @@ fn open_file(reference: &Reference) {
     });
 }
 
+/// A click on a file a reply names: the file in Wings beside the chat, at its line, or in your editor on a ⌘-click.
+pub(crate) fn open_reference(reference: &Reference, clicked: &serde_json::Value) {
+    if clicked["metaKey"] == true {
+        return open_file(reference);
+    }
+    let showing = host::show_file(&reference.path, reference.line);
+    let path = reference.path.clone();
+    task::spawn(async move {
+        if let Err(why) = showing.await {
+            say(format!("Couldn't open {path}: {why}"));
+        }
+    });
+}
+
 /// What the session changed in the file, in the diff viewer, at the line. False when it changed nothing there.
 fn show_changes(reference: &Reference) -> bool {
     let found = chat::with(|c| c.session.edits.file_patch(&reference.path, &c.cwd).map(|patch| (patch, relative(&c.cwd, &reference.path).to_owned(), c.cwd.clone(), c.folder.clone())));
@@ -206,7 +220,7 @@ fn block_node(block: &Block, c: &Chat, known: &dyn Fn(&str) -> bool, scope: &str
 /// A line of inline Markdown, a file reference in its words or in backticks a link.
 fn spans_node(source: &str, cwd: &str, known: &dyn Fn(&str) -> bool) -> Node {
     let file = |shown: &str, reference: Reference, mono: bool| {
-        let node = Node::new("Text").on("onClick", move |_| open_file(&reference)).text(shown);
+        let node = Node::new("Text").on("onClick", move |clicked| open_reference(&reference, clicked)).text(shown);
         if mono { node.prop("mono", true) } else { node }
     };
     let mut line = Node::new("Text").prop("grow", true);
@@ -235,4 +249,29 @@ fn spans_node(source: &str, cwd: &str, known: &dyn Fn(&str) -> bool) -> Node {
         };
     }
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn a_click_on_a_file_shows_it_in_wings_and_a_command_click_opens_it_in_the_editor() {
+        let heard: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+        let calls = heard.clone();
+        host::testing::answer(move |method, params| {
+            calls.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(Value::Null)
+        });
+        let reference = Reference { path: "/work/shop/src/cart.ts".into(), line: Some(42) };
+        open_reference(&reference, &json!({ "metaKey": false }));
+        open_reference(&reference, &json!({ "metaKey": true }));
+        host::testing::settle();
+        let asked = json!({ "path": "/work/shop/src/cart.ts", "line": 42 });
+        assert_eq!(*heard.borrow(), [("showFile".to_owned(), asked.clone()), ("openFile".to_owned(), asked)]);
+    }
 }

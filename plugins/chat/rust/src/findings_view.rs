@@ -5,8 +5,6 @@
 use serde_json::Value;
 use wings_plugin::{
     format::plural,
-    host,
-    task,
     ui::{self, Node, badge, button, card, muted, row, section_label, slot, stack, text},
 };
 
@@ -162,8 +160,8 @@ fn finding_row(call: &str, at: usize, finding: &Finding, c: &Chat) -> Node {
         .prop("mono", true)
         .prop("size", "small")
         .prop("tone", "muted")
-        .prop("title", "Open in your editor")
-        .on("onClick", move |_| open_file(&reference))
+        .prop("title", "Open the file. ⌘-click opens it in your editor.")
+        .on("onClick", move |clicked| crate::edits_view::open_reference(&reference, clicked))
         .text(relative(&c.cwd, &finding.place()).to_owned());
     let mut body = stack().prop("gap", "xs").maybe(finding.verdict.as_deref().map(|verdict| row().child(badge(verdict.to_lowercase(), None)))).child(place);
     if !finding.scenario.is_empty() {
@@ -186,16 +184,6 @@ fn finding_row(call: &str, at: usize, finding: &Finding, c: &Chat) -> Node {
 fn reference(cwd: &str, finding: &Finding) -> Reference {
     let path = if finding.file.starts_with('/') { finding.file.clone() } else { format!("{}/{}", cwd.trim_end_matches('/'), finding.file) };
     Reference { path, line: finding.line }
-}
-
-fn open_file(reference: &Reference) {
-    let opening = host::open_file(&reference.path, reference.line);
-    let path = reference.path.clone();
-    task::spawn(async move {
-        if let Err(why) = opening.await {
-            crate::edits_view::say(format!("Couldn't open {path}: {why}"));
-        }
-    });
 }
 
 #[cfg(test)]
@@ -276,7 +264,7 @@ mod tests {
         assert!(first < second && second < settled && settled < fixed, "open first, then Settled: {list}");
         assert!(at(&list, "\"a.py\"") < first && at(&list, "b.py") < second, "each under its file: {list}");
         assert_eq!(list.matches("\"Fix\"").count(), 2, "a Fix button for each open one, none for the settled: {list}");
-        assert!(list.contains("avg([2, 4]) is 6") && list.contains("Details") && list.contains(":5") && list.contains("Open in your editor"), "everything the card showed: {list}");
+        assert!(list.contains("avg([2, 4]) is 6") && list.contains("Details") && list.contains(":5") && list.contains("⌘-click opens it in your editor"), "everything the card showed: {list}");
     }
 
     #[test]
