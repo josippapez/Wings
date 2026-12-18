@@ -155,6 +155,11 @@ pub(in crate::workspace) enum UiEvent {
         file: PathBuf,
         line: Option<u32>,
     },
+    /// A page's `showFile`, checked to be a file in one of your projects.
+    ShowFile {
+        file: PathBuf,
+        line: Option<u32>,
+    },
     /// A page's `openInEditor`, checked to be a folder in one of your projects.
     OpenInEditor {
         folder: PathBuf,
@@ -229,7 +234,8 @@ impl Workspace {
                 reply.done(self.close_named_pane(&pane, window, cx).map(|()| "null".into()))
             }
             UiEvent::OpenDiff(view) => self.open_diff_view(view, window, cx),
-            UiEvent::OpenFile { file, line } => self.open_file_in_editor(file, line, cx),
+            UiEvent::OpenFile { file, line } => self.open_file_in_editor(file, line, None, cx),
+            UiEvent::ShowFile { file, line } => self.show_file_view(file, line, window, cx),
             UiEvent::OpenInEditor { folder, editor } => self.open_folder_in_editor(folder, editor.as_deref(), cx),
             UiEvent::OpenLink(text) => self.open_link_text(&text, window, cx),
             UiEvent::UpdateDiff { plugin, id, update } => {

@@ -486,3 +486,53 @@ pub(super) fn diff_comments(cx: &mut VisualTestAppContext, base: &Config, out: &
         let _ = cx.update_window(window, |_, window, _| window.remove_window());
     }
 }
+
+/// A file a chat names, shown beside its tab: a Rust file at line 7, with its editors' menu open, a Markdown file as
+/// a page, and the file filling the window.
+pub(super) fn file_view(cx: &mut VisualTestAppContext, base: &Config, out: &Path) {
+    let code = base.project.join("src/client/retry.rs");
+    std::fs::create_dir_all(code.parent().unwrap()).expect("make the source folder");
+    let mut source = String::from("use std::time::Duration;\n\n/// How long to wait before the next try: twice the last wait, with half of it left to chance.\n");
+    source.push_str("pub fn backoff(attempt: u32, base: Duration) -> Duration {\n    let ceiling = Duration::from_secs(30);\n    let wait = base.saturating_mul(2u32.saturating_pow(attempt)).min(ceiling);\n    wait / 2 + jitter(wait / 2)\n}\n\n");
+    for n in 0..12 {
+        source.push_str(&format!("pub fn limit_{n}() -> u64 {{\n    {n} * 1_000\n}}\n\n"));
+    }
+    std::fs::write(&code, &source).expect("write the source file");
+    let readme = base.project.join("README.md");
+    std::fs::write(
+        &readme,
+        "# acme-web\n\nThe shop's web client.\n\n## Configuration\n\nThe client waits **30 seconds** for an answer and retries three times, waiting longer each time:\n\n- `ACME_TIMEOUT` sets the wait, in seconds.\n- `ACME_RETRIES` sets how many times it tries again.\n\n```sh\nACME_TIMEOUT=60 pnpm dev\n```\n\nSee [the retry rules](docs/retry.md) for how each wait is picked.\n",
+    )
+    .expect("write the readme");
+    let mut config = base.clone();
+    config.editors = Some(vec![
+        wings_editors::EditorView { id: "cursor".into(), name: "Cursor".into() },
+        wings_editors::EditorView { id: "code".into(), name: "VS Code".into() },
+        wings_editors::EditorView { id: "zed".into(), name: "Zed".into() },
+    ]);
+    for width in [1000.0, 640.0] {
+        let config = config.clone();
+        let handle = cx
+            .open_offscreen_window(size(px(width), px(640.0)), move |window, cx| {
+                cx.new(|cx| Workspace::new(config, window, cx))
+            })
+            .expect("open an offscreen window");
+        let window: AnyWindowHandle = handle.into();
+        let name = |state: &str| out.join(format!("file-view-{state}-{width}.png"));
+        settle(cx, window, Duration::from_millis(1500));
+        handle.update(cx, |w, window, cx| w.shot_show_file(code.clone(), Some(7), window, cx)).unwrap();
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("code"));
+        click(cx, window, spot("file-editors"));
+        wait(cx, window, Duration::from_millis(300));
+        save(cx, window, &name("editors"));
+        click(cx, window, spot("file-editors"));
+        handle.update(cx, |w, window, cx| w.shot_show_file(readme.clone(), None, window, cx)).unwrap();
+        settle(cx, window, Duration::from_millis(500));
+        save(cx, window, &name("markdown"));
+        click(cx, window, spot("file-expand"));
+        wait(cx, window, Duration::from_millis(300));
+        save(cx, window, &name("expanded"));
+        let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    }
+}

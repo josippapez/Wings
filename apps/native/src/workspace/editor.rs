@@ -71,9 +71,14 @@ impl Workspace {
         cx.notify_workspace();
     }
 
-    /// Opens `file` at `line` in the editor chosen in Settings, else the first one found, and says why when it can't.
-    pub(super) fn open_file_in_editor(&mut self, file: std::path::PathBuf, line: Option<u32>, cx: &mut Context<Self>) {
-        let Some(editor) = self.default_editor().cloned() else {
+    /// Opens `file` at `line` in the editor with this id, else the one chosen in Settings, else the first one found, and
+    /// says why when it can't.
+    pub(super) fn open_file_in_editor(&mut self, file: std::path::PathBuf, line: Option<u32>, id: Option<&str>, cx: &mut Context<Self>) {
+        let editor = match id {
+            Some(id) => self.editors.iter().find(|editor| editor.id == id),
+            None => self.default_editor(),
+        };
+        let Some(editor) = editor.cloned() else {
             self.show_notice("No editor to open it in".into(), "Wings finds VS Code, Cursor, Zed and other editors once they're installed.".into(), cx);
             return;
         };

@@ -687,6 +687,11 @@ fn scenes() {
     if std::env::args().nth(2).as_deref() == Some("icons") {
         return icons(&mut cx, &config, &out);
     }
+    // `-- <out-dir> file-view` renders only a file a chat names, shown beside its tab, as code, as a Markdown page and
+    // filling the window.
+    if std::env::args().nth(2).as_deref() == Some("file-view") {
+        return file_view(&mut cx, &config, &out);
+    }
     // `-- <out-dir> diff-dock` renders only a plugin's diff, docked beside its tab and filling the window.
     if std::env::args().nth(2).as_deref() == Some("diff-dock") {
         return diff_dock(&mut cx, &config, &out);

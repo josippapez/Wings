@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.235 · 2026-12-18
+
+- **A file a chat names opens in Wings**: a click on a file link in a chat shows the file beside the chat, where View changes shows, scrolled to the line it names and with that line marked. A Markdown file shows as a page, with a switch to its source. Open in your editor is a button at its top, with your other editors in the menu beside it, and a ⌘-click on the link still opens it in your editor straight away. Plugins open a file this way with `wings.showFile`.
+
 ## 0.2.234 · 2026-12-18
 
 - **An update on offer doesn't stop Wings checking for a newer one**: once Wings found an update, it never checked again, not even when you asked, so it kept offering that version after a newer one came out. Checking for updates now looks again and offers the newest, and the check every few hours does too, quietly. A check that fails keeps the update it found before.

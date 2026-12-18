@@ -734,6 +734,11 @@ pub trait Env: Send + Sync + 'static {
     fn open_file(&self, _file: &std::path::Path, _line: Option<u32>) -> Result<(), String> {
         Err("Opening a file isn't available in this host".into())
     }
+    /// Shows `file` in the window beside the tab on screen, at `line`. The host has checked the file is in one of your
+    /// projects and that you just clicked.
+    fn show_file(&self, _file: &std::path::Path, _line: Option<u32>) -> Result<(), String> {
+        Err("Showing a file isn't available in this host".into())
+    }
     /// The installed editors and the id of the one chosen in Settings (else the first one found), for `editors`.
     fn editors(&self) -> Result<(Vec<wings_editors::EditorView>, Option<String>), String> {
         Err("Opening an editor isn't available in this host".into())

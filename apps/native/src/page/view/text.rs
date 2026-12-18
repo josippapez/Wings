@@ -172,7 +172,7 @@ impl PageView {
             Some(handler) => element
                 .cursor_pointer()
                 .text_color(rgb(text.tone.map_or(theme::palette().info, tone_color)))
-                .on_click(cx.listener(move |view, _, _, _| view.act(&handler, None)))
+                .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, _| view.act(&handler, Some(&super::clicked(event.modifiers())))))
                 .into_any_element(),
             None => element.into_any_element(),
         }

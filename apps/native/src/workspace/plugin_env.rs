@@ -720,6 +720,12 @@ impl Env for AppEnv {
             .map_err(|_| "The Wings window is closed or busy".into())
     }
 
+    fn show_file(&self, file: &std::path::Path, line: Option<u32>) -> Result<(), String> {
+        self.events
+            .try_send(UiEvent::ShowFile { file: file.to_owned(), line })
+            .map_err(|_| "The Wings window is closed or busy".into())
+    }
+
     fn open_local_file(&self, file: &std::path::Path, reveal: bool) -> Result<(), String> {
         self.system().open_local_file(file, reveal)
     }
@@ -896,6 +902,8 @@ pub(super) struct PluginUi {
         gpui::Entity<crate::diff::viewer::Viewer>,
         gpui::Subscription,
     )>,
+    /// A file a page asked to show, in the diff's place: one or the other is in the dock.
+    pub(super) file: Option<(gpui::Entity<super::file_view::FileView>, gpui::Subscription)>,
     /// Where the diff shows: beside the tab it opened from, or filling the window, and the dock's width.
     pub(super) diff_dock: super::diff::Dock,
     pub(super) windows:

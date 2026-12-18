@@ -55,6 +55,8 @@ pub(super) enum Seen {
     Url(String),
     /// A file opened in the editor, at a line.
     File(std::path::PathBuf, Option<u32>),
+    /// A file shown in the window beside the tab, at a line.
+    Viewed(std::path::PathBuf, Option<u32>),
     /// A folder opened in an editor, by its id when the page named one.
     Editor(std::path::PathBuf, Option<String>),
     /// A file opened in its default app (false) or shown in the file manager (true).
@@ -453,6 +455,11 @@ impl Env for FakeEnv {
 
     fn open_file(&self, file: &std::path::Path, line: Option<u32>) -> Result<(), String> {
         self.record(Seen::File(file.to_owned(), line));
+        Ok(())
+    }
+
+    fn show_file(&self, file: &std::path::Path, line: Option<u32>) -> Result<(), String> {
+        self.record(Seen::Viewed(file.to_owned(), line));
         Ok(())
     }
 

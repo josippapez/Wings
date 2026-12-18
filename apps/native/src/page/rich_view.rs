@@ -281,9 +281,9 @@ impl PageView {
                 Some(crate::ui::tooltip(href.clone(), None)(window, cx))
             })
         };
-        let clicked = crate::ui::tap_text(ElementId::NamedInteger("page-rich-tap".into(), id), interactive, layout.clone(), ranges, move |index, _, cx| {
+        let clicked = crate::ui::tap_text(ElementId::NamedInteger("page-rich-tap".into(), id), interactive, layout.clone(), ranges, move |index, window, cx| {
             if let Some(handler) = handlers.get(index) {
-                let _ = view.update(cx, |view, _| view.act(handler, None));
+                let _ = view.update(cx, |view, _| view.act(handler, Some(&super::clicked(window.modifiers()))));
             }
         });
         if links.is_empty() {
@@ -474,7 +474,7 @@ impl PageView {
         let linked = crate::ui::tap_text(ElementId::NamedInteger("page-linked-tap".into(), id), text_element, layout.clone(), ranges, move |index, window, cx| {
             match clicks.get(index) {
                 Some(Click::Page(handler)) => {
-                    let _ = view.update(cx, |view, _| view.act(handler, None));
+                    let _ = view.update(cx, |view, _| view.act(handler, Some(&super::clicked(window.modifiers()))));
                 }
                 Some(Click::Link(target)) => {
                     let open = cx.try_global::<PageLinks>().map(|links| links.open.clone());

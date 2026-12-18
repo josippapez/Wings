@@ -622,6 +622,7 @@ impl Shared {
             "openUrl" => self.off_thread(reply, move |_| open_url(&access, &params)),
             // Right after your click or key, which the frame has checked, as a link in a page is clicked.
             "openFile" => self.off_thread(reply, move |_| open_file(&access, &params)),
+            "showFile" => self.off_thread(reply, move |_| show_file(&access, &params)),
             "editors" => self.off_thread(reply, move |_| editors(&access)),
             // Right after your click or key, like opening a file.
             "openInEditor" => self.off_thread(reply, move |_| open_in_editor(&access, &params)),
@@ -1385,14 +1386,29 @@ fn ports(access: &Access) -> Result<String, String> {
 
 /// `openFile`: `path`, a file in one of your Wings projects, in your editor, at `line` when there is one.
 fn open_file(access: &Access, params: &Value) -> Result<String, String> {
-    let path = params.get("path").and_then(Value::as_str).ok_or("openFile needs the file's full path")?;
+    let (file, line) = asked_file("openFile", access, params)?;
+    access.env.open_file(&file, line)?;
+    Ok("null".into())
+}
+
+/// `showFile`: `path`, a file in one of your Wings projects, in Wings beside the tab, at `line` when there is one.
+fn show_file(access: &Access, params: &Value) -> Result<String, String> {
+    let (file, line) = asked_file("showFile", access, params)?;
+    access.env.show_file(&file, line)?;
+    Ok("null".into())
+}
+
+/// The file and line `openFile` or `showFile` (`call`) asks for: a file in one of your projects, or one of Claude Code's
+/// own, where it really is.
+fn asked_file(call: &str, access: &Access, params: &Value) -> Result<(std::path::PathBuf, Option<u32>), String> {
+    let path = params.get("path").and_then(Value::as_str).ok_or_else(|| format!("{call} needs the file's full path"))?;
     let line = match params.get("line") {
         None | Some(Value::Null) => None,
-        Some(line) => Some(line.as_u64().and_then(|line| u32::try_from(line).ok()).filter(|line| *line > 0).ok_or("openFile line is a number from 1")?),
+        Some(line) => Some(line.as_u64().and_then(|line| u32::try_from(line).ok()).filter(|line| *line > 0).ok_or_else(|| format!("{call} line is a number from 1"))?),
     };
     let asked = std::path::Path::new(path);
     if !asked.is_absolute() {
-        return Err("openFile needs the file's full path".into());
+        return Err(format!("{call} needs the file's full path"));
     }
     // Where it really is, past `..` and links, so the check below is of the file that opens.
     let file = asked.canonicalize().ok().filter(|file| file.is_file()).ok_or_else(|| format!("{path} isn't a file"))?;
@@ -1400,8 +1416,7 @@ fn open_file(access: &Access, params: &Value) -> Result<String, String> {
     if !is_claude_file(&file, &access.env.claude_dirs()) {
         wings_plugins::panes::pane_cwd(folder, &access.env.projects(), None).map_err(|_| format!("{path} isn't inside any of your Wings projects"))?;
     }
-    access.env.open_file(&file, line)?;
-    Ok("null".into())
+    Ok((file, line))
 }
 
 /// `editors`: the installed editors, each with its `id` and `name`, and the `default` one's id, the one chosen in Settings.

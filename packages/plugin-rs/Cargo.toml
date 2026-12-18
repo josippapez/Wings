@@ -1,6 +1,6 @@
 [package]
 name = "wings-plugin"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 description = "Write a Wings plugin in Rust, built to WebAssembly."
 license = "MIT"

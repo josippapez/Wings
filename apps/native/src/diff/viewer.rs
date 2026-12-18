@@ -12,6 +12,7 @@ mod rows;
 mod state;
 use helpers::*;
 pub use helpers::{on_mark, word_mark};
+pub(crate) use helpers::{toggle, toggle_group};
 
 use super::{
     Update, View,

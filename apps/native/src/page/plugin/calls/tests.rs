@@ -864,6 +864,30 @@ fn a_page_opens_a_file_of_a_project_in_the_editor_only_right_after_a_click() {
     let _ = fs::remove_dir_all(&outside);
 }
 
+// showFile
+
+#[test]
+fn a_page_shows_a_file_of_a_project_in_wings_only_right_after_a_click() {
+    const REFUSED: &str = "A page can open a file only right after you click or type in it";
+    let rig = Rig::new(json!({}), panes());
+    let project = tmp().join(format!("wings-native-calls-show-file-{}", std::process::id()));
+    let outside = tmp().join(format!("wings-native-calls-show-file-out-{}", std::process::id()));
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(project.join("src/cart.ts"), "export {}").unwrap();
+    fs::write(outside.join("secret.txt"), "x").unwrap();
+    *rig.env.projects.lock().unwrap() = vec![project.clone()];
+    let cart = project.join("src/cart.ts");
+    let page = Caller::start(&rig.host);
+    assert_eq!(page.call("showFile", json!({ "path": cart, "line": 3 })), Err(REFUSED.into()));
+    assert_eq!(page.call_after_click("showFile", json!({ "path": cart, "line": 42 })), Ok(Value::Null));
+    assert!(page.call_after_click("showFile", json!({ "path": outside.join("secret.txt") })).unwrap_err().ends_with("isn't inside any of your Wings projects"));
+    assert_eq!(page.call_after_click("showFile", json!({ "path": "src/cart.ts" })), Err("showFile needs the file's full path".into()));
+    assert_eq!(rig.env.seen(), [Seen::Viewed(cart.canonicalize().unwrap(), Some(42))]);
+    let _ = fs::remove_dir_all(&project);
+    let _ = fs::remove_dir_all(&outside);
+}
+
 #[test]
 fn a_page_lists_the_editors_and_opens_a_folder_of_a_project_in_one_only_right_after_a_click() {
     const REFUSED: &str = "A page can open an editor only right after you click or type in it";

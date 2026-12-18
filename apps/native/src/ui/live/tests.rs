@@ -250,6 +250,13 @@ fn the_guard_finds_a_repeating_animation_and_a_timer_that_notifies_and_not_what_
 /// is not caught: the compiler refuses `notify_workspace` on any other context, so use it wherever it compiles.
 const OTHER_ENTITIES: &[(&str, &str)] = &[
     ("workspace/exits.rs", "phase"),
+    ("workspace/file_view.rs", "editor_button"),
+    ("workspace/file_view.rs", "loaded"),
+    ("workspace/file_view.rs", "menu"),
+    ("workspace/file_view.rs", "open_in"),
+    ("workspace/file_view.rs", "render"),
+    ("workspace/file_view.rs", "set_dock"),
+    ("workspace/file_view.rs", "set_preview"),
     ("workspace/parts.rs", "new"),
     ("workspace/parts.rs", "notify"),
     ("workspace/parts.rs", "redraw_window"),

@@ -83,7 +83,7 @@ pub(super) fn number(line: Option<usize>) -> Div {
 
 /// The desktop's `Toggle` and `ToggleGroupItem` at size `sm`: an icon, with a label when there's room, on a fill while
 /// pressed.
-pub(super) fn toggle(
+pub(crate) fn toggle(
     id: impl Into<ElementId>,
     which: Icon,
     label: &'static str,
@@ -119,7 +119,7 @@ pub(super) fn toggle(
 }
 
 /// The desktop's `ToggleGroup`: its items on a faint fill.
-pub(super) fn toggle_group(items: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+pub(crate) fn toggle_group(items: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     div()
         .flex_none()
         .flex()

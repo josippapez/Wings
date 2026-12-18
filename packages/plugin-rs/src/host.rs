@@ -1091,6 +1091,14 @@ pub fn open_file(path: &str, line: Option<u32>) -> Pending<Result<Value, String>
     call("openFile", json!({ "path": path, "line": line }))
 }
 
+/// `wings.showFile` (Wings 0.2.235): `path`, the full path of a file in one of your Wings projects, in Wings itself, docked
+/// beside the tab, at `line` when there is one, with a button that opens it in the editor chosen in Wings' Settings. Wings
+/// shows it only right after your click or key in the page, once per click. On an older Wings it is an error. The call goes
+/// out now.
+pub fn show_file(path: &str, line: Option<u32>) -> Pending<Result<Value, String>> {
+    call("showFile", json!({ "path": path, "line": line }))
+}
+
 /// An editor Wings found on this computer (`editors`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Editor {

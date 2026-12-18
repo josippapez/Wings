@@ -7,7 +7,7 @@ use crate::workspace::NotifyWorkspace;
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyElement, AppContext, Context, ElementId, Focusable, Pixels, SharedString,
+    AnyElement, AnyView, App, AppContext, Context, ElementId, FocusHandle, Focusable, Pixels, SharedString,
     StyleRefinement, Window, div, prelude::*, px, rgb, rgba,
 };
 
@@ -103,6 +103,7 @@ impl Workspace {
             return;
         };
         self.plugin_ui.diff = None;
+        self.plugin_ui.file = None;
         window.activate_window();
         let fits = self.dock_fits(window.viewport_size().width);
         // From a sidebar that is open, it takes the sidebar's place. Otherwise it docks beside the tab as before.
@@ -174,7 +175,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| match found {
-                Ok(file) => this.open_file_in_editor(file, line, cx),
+                Ok(file) => this.open_file_in_editor(file, line, None, cx),
                 Err(error) => this.show_notice("Couldn't open the file".into(), error, cx),
             })
             .ok();
@@ -184,6 +185,7 @@ impl Workspace {
 
     pub(super) fn close_diff_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_ui.diff = None;
+        self.plugin_ui.file = None;
         self.plugin_ui.diff_dock.tab = None;
         self.plugin_ui.diff_dock.sidebar = None;
         self.show(self.shown.active, window, cx);
@@ -196,15 +198,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dock = &mut self.plugin_ui.diff_dock;
-        let Some((viewer, _)) = &self.plugin_ui.diff else {
+        let Some(focus) = self.dock_focus(cx) else {
             return;
         };
+        let dock = &mut self.plugin_ui.diff_dock;
         dock.expanded = expanded && dock.tab.is_some();
         let can_dock = dock.tab.is_some() && dock.fits;
         let docked = can_dock && !dock.expanded;
-        viewer.update(cx, |viewer, cx| viewer.set_dock(docked, can_dock, cx));
-        viewer.focus_handle(cx).focus(window, cx);
+        self.set_docked(docked, can_dock, cx);
+        focus.focus(window, cx);
         cx.notify_workspace();
     }
 
@@ -230,15 +232,17 @@ impl Workspace {
             return;
         }
         dock.fits = fits;
-        if let (Some((viewer, _)), Some(_)) = (&self.plugin_ui.diff, &dock.tab) {
+        if dock.tab.is_some() {
             let docked = fits && !dock.expanded;
-            viewer.update(cx, |viewer, cx| viewer.set_dock(docked, fits, cx));
+            self.set_docked(docked, fits, cx);
         }
     }
 
     /// Docked only while its tab is on screen; on another tab it's kept, out of sight, for when that tab comes back.
     pub(super) fn diff_shown(&self) -> Option<Shown> {
-        self.plugin_ui.diff.as_ref()?;
+        if self.plugin_ui.diff.is_none() && self.plugin_ui.file.is_none() {
+            return None;
+        }
         let dock = &self.plugin_ui.diff_dock;
         if let Some(key) = &dock.sidebar {
             return self.right.contains(key).then_some(Shown::Sidebar);
@@ -273,6 +277,7 @@ impl Workspace {
         };
         if !open {
             self.plugin_ui.diff = None;
+            self.plugin_ui.file = None;
             self.plugin_ui.diff_dock.tab = None;
         }
     }
@@ -360,7 +365,7 @@ impl Workspace {
         if self.diff_shown() != Some(Shown::Docked) {
             return None;
         }
-        let (viewer, _) = self.plugin_ui.diff.as_ref()?;
+        let viewer = self.docked_view()?;
         Some(
             div()
                 .relative()
@@ -379,11 +384,7 @@ impl Workspace {
                         .border_color(rgba(HAIRLINE))
                         .bg(rgb(theme::surface()))
                         // Kept as last drawn until it changes, so a busy terminal beside it doesn't rebuild it.
-                        .child(
-                            viewer
-                                .clone()
-                                .cached(StyleRefinement::default().size_full()),
-                        ),
+                        .child(viewer.cached(StyleRefinement::default().size_full())),
                 )
                 .child(self.diff_resize_edge(cx))
                 .into_any_element(),
@@ -453,6 +454,46 @@ impl Workspace {
             )
             .into_any_element(),
         )
+    }
+
+    /// Docks what opens now beside the tab on screen, unless the window has no room for it there, and says whether it
+    /// docks.
+    pub(super) fn dock_beside_tab(&mut self, viewport: Pixels) -> bool {
+        let fits = self.dock_fits(viewport);
+        let tab = (!self.welcome).then(|| (self.config.project.clone(), self.shown.active));
+        let dock = &mut self.plugin_ui.diff_dock;
+        dock.sidebar = None;
+        dock.fits = fits;
+        dock.tab = tab;
+        dock.expanded = false;
+        dock.tab.is_some() && fits
+    }
+
+    /// What the dock draws: the diff, or the file shown in its place.
+    pub(super) fn docked_view(&self) -> Option<AnyView> {
+        match (&self.plugin_ui.diff, &self.plugin_ui.file) {
+            (Some((viewer, _)), _) => Some(viewer.clone().into()),
+            (None, Some((file, _))) => Some(file.clone().into()),
+            (None, None) => None,
+        }
+    }
+
+    fn dock_focus(&self, cx: &App) -> Option<FocusHandle> {
+        match (&self.plugin_ui.diff, &self.plugin_ui.file) {
+            (Some((viewer, _)), _) => Some(viewer.focus_handle(cx)),
+            (None, Some((file, _))) => Some(file.focus_handle(cx)),
+            (None, None) => None,
+        }
+    }
+
+    /// Tells what the dock shows whether it is docked beside its tab, and whether it could be.
+    fn set_docked(&self, docked: bool, can_dock: bool, cx: &mut Context<Self>) {
+        if let Some((viewer, _)) = &self.plugin_ui.diff {
+            viewer.update(cx, |viewer, cx| viewer.set_dock(docked, can_dock, cx));
+        }
+        if let Some((file, _)) = &self.plugin_ui.file {
+            file.update(cx, |file, cx| file.set_dock(docked, can_dock, cx));
+        }
     }
 
     /// The dock's left edge, the gap between the tab's cards and the dock's, which you drag. Its line shows when you

@@ -26,6 +26,7 @@ mod close_keys_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod chat_plugin_tests;
 mod editor;
+mod file_view;
 pub(crate) mod exits;
 mod toasts;
 #[cfg(all(test, feature = "test-support"))]
@@ -904,7 +905,7 @@ impl Render for Workspace {
         ui::readout::render("workspace");
         self.sync_before_draw(window, cx);
         if self.diff_shown() == Some(diff::Shown::Full)
-            && let Some((viewer, _)) = &self.plugin_ui.diff
+            && let Some(viewer) = self.docked_view()
         {
             // No spinner layers in this draw: the spinners turning over the window's drawing go too. A draw of the
             // window still, for the overlays' places (`ui::cover`).

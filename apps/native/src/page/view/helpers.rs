@@ -111,6 +111,11 @@ pub(super) fn took(since: i64, now: i64) -> String {
     }
 }
 
+/// What a click on a text tells its page: whether ⌘ was held, as a key's `metaKey` does, so a link can do more with it.
+pub(super) fn clicked(modifiers: gpui::Modifiers) -> serde_json::Value {
+    serde_json::json!({ "metaKey": modifiers.platform })
+}
+
 /// How long after a click or key in a page it may still move the keyboard into itself, as a dialog it opened does.
 pub(super) const GESTURE_TAKES_KEYBOARD: Duration = Duration::from_secs(2);
 

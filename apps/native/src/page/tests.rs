@@ -5118,13 +5118,18 @@ fn a_plain_click_on_a_clickable_span_still_clicks_and_selects_nothing() {
 
 /// A trackpad's tap: the press and the release at `at` come together, with no frame drawn between them.
 fn tap(window: &mut View, at: gpui::Point<gpui::Pixels>) {
+    tap_with(window, at, Default::default());
+}
+
+/// `tap` with `modifiers` held.
+fn tap_with(window: &mut View, at: gpui::Point<gpui::Pixels>, modifiers: gpui::Modifiers) {
     window.simulate_mouse_move(at);
     // Deferred, so the page isn't held while the events reach it.
     window.update(|_, window, cx| {
         window.defer(cx, move |window, cx| {
-            let down = gpui::MouseDownEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false };
+            let down = gpui::MouseDownEvent { button: MouseButton::Left, position: at, modifiers, click_count: 1, first_mouse: false };
             window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
-            let up = gpui::MouseUpEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 };
+            let up = gpui::MouseUpEvent { button: MouseButton::Left, position: at, modifiers, click_count: 1 };
             window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
         })
     });
@@ -5137,6 +5142,38 @@ fn a_tap_on_a_clickable_span_clicks_it() {
     settle(&app, &mut window, shows("Heard nothing."));
     tap(&mut window, point(px(10.0), px(8.0)));
     settle(&app, &mut window, shows("Heard 3:onClick selection=none."));
+}
+
+/// A clickable span in a line and a clickable text on its own, over what the page heard and whether ⌘ was held.
+fn command_page() -> String {
+    let mut heard = "nothing".to_owned();
+    fake::page("page", move |event| {
+        if let Some((handler, payload)) = event {
+            heard = format!("{handler} meta={}", payload["metaKey"]);
+        }
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Text", "children": [
+                { "id": 2, "type": "Text", "props": { "onClick": "2:onClick" }, "children": [text_node(3, "src/cart.ts")] },
+                text_node(4, " is the file")] },
+            { "id": 5, "type": "Text", "props": { "onClick": "5:onClick" }, "children": [text_node(6, "notes.md")] },
+            text(7, 8, format!("Heard {heard}."))] })
+    })
+}
+
+/// A click on a text tells the page whether ⌘ was held, so a file link opens in the editor on a ⌘-click.
+#[test]
+fn a_click_on_a_text_tells_the_page_whether_command_was_held() {
+    let (app, mut window) = open(command_page());
+    settle(&app, &mut window, shows("Heard nothing."));
+    let command = gpui::Modifiers { platform: true, ..Default::default() };
+    let span = window.read(|view, _| view.line_bounds("src/cart.ts")).expect("the line");
+    tap_with(&mut window, point(span.left() + px(10.0), span.center().y), command);
+    settle(&app, &mut window, shows("Heard 2:onClick meta=true."));
+    tap(&mut window, point(span.left() + px(10.0), span.center().y));
+    settle(&app, &mut window, shows("Heard 2:onClick meta=false."));
+    let alone = window.read(|view, _| view.line_bounds("notes.md")).expect("the text");
+    tap_with(&mut window, point(alone.left() + px(10.0), alone.center().y), command);
+    settle(&app, &mut window, shows("Heard 5:onClick meta=true."));
 }
 
 /// A line with Wings' links in it, an issue key, and a span the page made clickable, over what the page heard.
