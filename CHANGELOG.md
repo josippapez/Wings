@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.237 · 2026-12-18
+
+- **An extension's popup closes itself on WebKit**: Bitwarden's popup now closes once you pop its vault out into a window of its own, as any extension popup that closes itself does. Before, it stayed open.
+- **Plugins since 0.2.236**: Chat 0.115.0 keeps every reply Claude wrote in a finished turn and folds only the commands, edits and thoughts under "Worked for", so an answer Claude gave partway through a turn, like the answer to the first of two questions, no longer hides until you open the work.
+
 ## 0.2.236 · 2026-12-18
 
 - **Menus and dialogs over a WebKit page**: a Browser page on WebKit stays in view while a menu, a tooltip or a dialog lies over it, instead of disappearing until it closes, and a dialog dims it like the rest of the window.
