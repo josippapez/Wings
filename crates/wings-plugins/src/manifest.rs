@@ -400,6 +400,9 @@ pub(crate) const UI_KINDS: [&str; 7] = ["agents", "badges", "diff", "rail", "sta
 /// The hooks a plugin can answer. `PreToolUse` only ever sees Bash commands. `UserPromptSubmit` runs on each message to
 /// the agent. `Stop` runs when Claude Code finishes a turn, in the background: the plugin's answer is ignored.
 pub const HOOK_EVENTS: [&str; 4] = ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"];
+/// Hooks Wings no longer sends. A plugin that still lists one loads and keeps its approval, so a copy installed before
+/// keeps running and is offered its update. Nothing calls them. `Journal` went in Wings 0.2.231, Issues 0.35.0 dropped it.
+pub const RETIRED_HOOK_EVENTS: [&str; 1] = ["Journal"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

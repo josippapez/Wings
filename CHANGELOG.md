@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.232 · 2026-12-18
+
+- **Issues turns back on after the 0.2.231 update**: Wings 0.2.231 skipped an Issues plugin older than 0.35.0, because it still listed the journal hook Wings dropped, so Issues was off, missing from Plugins and never offered its update. Wings now loads it as it was, approval kept, never calls that hook, and offers the update.
+
 ## 0.2.231 · 2026-12-17
 
 - **Wings records each agent turn itself**: when Claude Code finishes a turn, in a terminal or a chat tab, Wings links the commits it made to the issue it worked on, fills the issue's Files changed with what changed in each file, and keeps where the turn left off: the agent's closing words and the files it hadn't committed. The next agent on the issue is told where it was left, and the issue page shows it in a Left off card above Files changed. This used to need a change journal from outside Wings. Wings adds a background hook to Claude Code's settings for it, on its next start.

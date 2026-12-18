@@ -1569,6 +1569,18 @@ mod tests {
     }
 
     #[test]
+    fn an_approved_plugin_that_lists_a_retired_hook_stays_on_after_a_restart() {
+        let (mut s, dir) = store();
+        let with_journal = serde_json::json!({ "id": "tasks", "name": "Issues", "version": "0.34.0", "api": 1, "main": "main.js", "contributes": { "hooks": ["SessionStart", "Journal"] } }).to_string();
+        s.install(&package(&[("wings-plugin.json", &with_journal), ("main.js", "")]), official("tasks"), None).unwrap();
+        s.set_enabled("tasks", true, Some(Grant::of(&s.plugins["tasks"].manifest))).unwrap();
+        let again = Store::load(dir.join("plugins"), dir.join("plugins.json"), None);
+        assert!(again.active("tasks").is_some());
+        assert_eq!(again.list().iter().map(|p| p.manifest.version.as_str()).collect::<Vec<_>>(), ["0.34.0"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn settings_offers_official_plugins_that_run_on_this_wings() {
         crate::set_wings_version(env!("CARGO_PKG_VERSION"));
         let offered = available_from("plugins/hud", &manifest("hud", &[])).unwrap();

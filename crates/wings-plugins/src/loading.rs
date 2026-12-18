@@ -14,7 +14,7 @@ use crate::{
     fetch::{fetch_rule, https_prefix_ok, open_url_prefix_ok, valid_secret_name},
     log_line,
     manifest::{
-        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, MAX_SESSION_PROVIDERS, MAX_SETTINGS_PAGES, PANEL_ICONS,
+        Contributes, Manifest, Permissions, Plugin, SectionSort, BLOCK_MIN_HEIGHT, HOOK_EVENTS, RETIRED_HOOK_EVENTS, MAX_BLOCKS, MAX_LINKS, MAX_MCP_INSTRUCTIONS, MAX_SESSION_PROVIDERS, MAX_SETTINGS_PAGES, PANEL_ICONS,
         POPOVER_HEIGHT, POPOVER_WIDTH, RESUMABLE_AGENTS, UI_KINDS, VIEW_PLACES,
     },
     panes::plain_word,
@@ -172,7 +172,7 @@ fn check_contributes(dir: &Path, contributes: &Contributes) -> Result<(), String
     if let Some(kind) = contributes.ui.iter().find(|k| !UI_KINDS.contains(&k.as_str())) {
         return Err(format!("unknown ui {kind:?}, expected one of {UI_KINDS:?}"));
     }
-    if let Some(event) = contributes.hooks.iter().find(|e| !HOOK_EVENTS.contains(&e.as_str())) {
+    if let Some(event) = contributes.hooks.iter().find(|e| !HOOK_EVENTS.contains(&e.as_str()) && !RETIRED_HOOK_EVENTS.contains(&e.as_str())) {
         return Err(format!("unknown hook {event:?}, expected one of {HOOK_EVENTS:?}"));
     }
     // Up to 60 so `<plugin id>__<tool>` stays within MCP's 128 characters.
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn hooks_accept_stop_and_refuse_other_events() {
+    fn hooks_accept_stop_and_a_retired_event_and_refuse_other_events() {
         assert_eq!(HOOK_EVENTS, ["SessionStart", "PreToolUse", "UserPromptSubmit", "Stop"]);
         let dir = std::env::temp_dir().join(format!("wings-hooks-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -428,8 +428,11 @@ mod tests {
             |hooks: &str| format!(r#"{{ "id": "t", "name": "T", "version": "1", "api": 1, "main": "main.js", "contributes": {{ "hooks": [{hooks}] }} }}"#);
         fs::write(dir.join("wings-plugin.json"), manifest(r#""SessionStart", "Stop""#)).unwrap();
         assert_eq!(load(&dir).unwrap().manifest.contributes.hooks, ["SessionStart", "Stop"]);
-        fs::write(dir.join("wings-plugin.json"), manifest(r#""Journal""#)).unwrap();
-        assert!(load(&dir).err().unwrap().contains("unknown hook \"Journal\""));
+        // A copy installed before Wings stopped sending `Journal` still loads, so it can be updated.
+        fs::write(dir.join("wings-plugin.json"), manifest(r#""SessionStart", "Journal""#)).unwrap();
+        assert_eq!(load(&dir).unwrap().manifest.contributes.hooks, ["SessionStart", "Journal"]);
+        fs::write(dir.join("wings-plugin.json"), manifest(r#""Notification""#)).unwrap();
+        assert!(load(&dir).err().unwrap().contains("unknown hook \"Notification\""));
         let _ = fs::remove_dir_all(&dir);
     }
 
