@@ -5,6 +5,7 @@ What changed in each Wings release, newest first.
 ## 0.2.234 · 2026-12-18
 
 - **An update on offer doesn't stop Wings checking for a newer one**: once Wings found an update, it never checked again, not even when you asked, so it kept offering that version after a newer one came out. Checking for updates now looks again and offers the newest, and the check every few hours does too, quietly. A check that fails keeps the update it found before.
+- **Plugins since 0.2.233**: PR tracker 0.39.0 opens an Azure DevOps pull request in about a second, less than half the time it took, and shows a pull request you opened before at once while it reads it again.
 
 ## 0.2.233 · 2026-12-18
 

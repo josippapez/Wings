@@ -17,7 +17,7 @@ use wings_plugin::{
     cli::{Cli, CliError, last_line},
     git, host,
     remote::Remote,
-    task::join_all,
+    task::{join, join_all},
 };
 
 thread_local! {
@@ -567,11 +567,16 @@ fn pr_route(link: &Link, remote: &AzureRemote) -> Vec<String> {
 
 pub async fn status(link: &Link, _fresh: bool) -> Result<Status, ForgeError> {
     let remote = azure(link)?;
-    let number = link.number.to_string();
+    let records = policies(remote, link.number).await?;
+    Ok(azure_status_of(link.raw.as_ref().unwrap_or(&Value::Null), &records, remote))
+}
+
+/// The PR's policies, which its checks, required reviewers and merge strategy come from.
+async fn policies(remote: &AzureRemote, number: u64) -> Result<Vec<Value>, ForgeError> {
+    let number = number.to_string();
     let args = owned(&["repos", "pr", "policy", "list", "--id", &number, "--organization", &remote.org, "-o", "json"]);
     let parsed = or_else(az_json(&remote.org, args).await, Value::Null)?;
-    let records = parsed.as_array().or_else(|| parsed["value"].as_array()).cloned().unwrap_or_default();
-    Ok(azure_status_of(link.raw.as_ref().unwrap_or(&Value::Null), &records, remote))
+    Ok(parsed.as_array().or_else(|| parsed["value"].as_array()).cloned().unwrap_or_default())
 }
 
 pub async fn comments(link: &Link) -> Result<Vec<Comment>, ForgeError> {
@@ -675,10 +680,22 @@ pub async fn link_of(args: &PrArgs) -> Result<Link, ForgeError> {
     Ok(Link { url: args.url.clone(), ..azure_link(&show(remote, args.number).await?, remote, &args.cwd) })
 }
 
+/// The link a PR tab reads through, from its args alone: the tab's overview reads the PR itself, so its conversation and
+/// pushes don't wait for a lookup first.
+pub fn tab_link(args: &PrArgs) -> Result<Link, ForgeError> {
+    let Some(Remote::Azure(remote)) = &args.remote else {
+        return Err("This tab doesn't say which Azure DevOps repository its pull request is in.".into());
+    };
+    let repo = format!("{}/{}", remote.project, remote.repo);
+    Ok(Link { provider: Provider::Azure, url: args.url.clone(), number: args.number, repo, remote: args.remote.clone(), cwd: Some(args.cwd.clone()), raw: None })
+}
+
 pub async fn overview(link: &Link) -> Result<Overview, ForgeError> {
     let remote = azure(link)?;
-    let raw = show(remote, link.number).await?;
-    let status = status(&Link { raw: Some(raw.clone()), ..link.clone() }, false).await?;
+    // Side by side: each `az` is a Python start of its own, and neither needs the other.
+    let (raw, records) = join(show(remote, link.number), policies(remote, link.number)).await;
+    let raw = raw?;
+    let status = azure_status_of(&raw, &records?, remote);
     Ok(Overview {
         status,
         author: raw["createdBy"]["displayName"].as_str().unwrap_or("unknown").to_owned(),
@@ -858,6 +875,24 @@ mod tests {
 
     fn label(over: Value, checks: Counts) -> String {
         azure_status(&pr(over), checks).label
+    }
+
+    /// The overview asked for the PR and then for its policies, one Python start after the other.
+    #[test]
+    fn the_overview_asks_for_the_policies_without_waiting_for_the_pull_request() {
+        let asked: std::rc::Rc<RefCell<Vec<String>>> = std::rc::Rc::default();
+        let seen = asked.clone();
+        host::testing::answer(move |_, params| {
+            let words = params["args"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+            seen.borrow_mut().push(words.clone());
+            let failed = words.starts_with("repos pr show");
+            Ok(json!({ "code": i32::from(failed), "stdout": if failed { "" } else { "[]" }, "stderr": if failed { "TF401180: not found" } else { "" } }))
+        });
+        let args = PrArgs { provider: Provider::Azure, url: "u".into(), number: 42, repo: "My Project/app".into(), title: String::new(), cwd: "/w".into(), remote: Some(Remote::Azure(remote())) };
+        let link = tab_link(&args).unwrap();
+        assert!(asked.borrow().is_empty(), "a tab's link needs no lookup");
+        assert!(wings_plugin::task::block_on(async move { overview(&link).await }).is_err());
+        assert!(asked.borrow().iter().any(|a| a.starts_with("repos pr policy list")), "{:?}", asked.borrow());
     }
 
     #[test]

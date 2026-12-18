@@ -185,6 +185,14 @@ pub async fn link_of(args: &PrArgs) -> Res<Link> {
     Ok(link)
 }
 
+/// The link a PR tab reads through: Azure DevOps' needs no lookup, since the tab's overview reads the PR itself.
+pub async fn tab_link(args: &PrArgs) -> Res<Link> {
+    match args.provider {
+        Provider::Azure => azure::tab_link(args),
+        _ => link_of(args).await,
+    }
+}
+
 /// `fresh` is a read the user asked for, which a forge that keeps what it listed reads again.
 pub async fn status(link: &Link, fresh: bool) -> Res<Status> {
     match link.provider {
