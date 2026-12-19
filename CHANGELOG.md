@@ -2,6 +2,10 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.238 · 2026-12-19
+
+- **A link no plugin opens goes to the browser**: a link in a chat to a GitHub issue, or any page no plugin handles, opens in your browser. Before, it showed "Couldn't open the link" and opened nothing.
+
 ## 0.2.237 · 2026-12-18
 
 - **An extension's popup closes itself on WebKit**: Bitwarden's popup now closes once you pop its vault out into a window of its own, as any extension popup that closes itself does. Before, it stayed open.
