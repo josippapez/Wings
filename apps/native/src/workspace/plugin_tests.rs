@@ -5363,6 +5363,31 @@ fn links_are_those_of_the_plugins_that_run_and_a_click_opens_what_the_plugin_say
     assert_eq!(system.opened.lock().unwrap().len(), 1);
 }
 
+/// Before, an address no plugin takes answered Ok and put up "Couldn't open the link", so the chat never opened it in the
+/// browser.
+#[test]
+fn a_page_hears_when_no_plugin_opens_its_link_and_no_notice_goes_up() {
+    let data = Data::temp();
+    install_tracker(&data, &fake::idle("main"));
+    let system = Arc::new(FakeSystem::default());
+    let (app, mut window) = open_plugins(&data, &system, |_| {});
+    let env = window.read(|w, _| w.plugin_env.clone());
+    let mut open = |text: &'static str| {
+        let answer = Arc::new(Mutex::new(None));
+        let (found, env) = (answer.clone(), env.clone());
+        std::thread::spawn(move || *found.lock().unwrap() = Some(crate::page::plugin::Env::open_link(&*env, text)));
+        until(&app, &mut window, "the window never answered", |_| answer.lock().unwrap().is_some());
+        answer.lock().unwrap().take().unwrap()
+    };
+    let issue = "https://github.com/o/r/issues/86#issuecomment-1";
+    assert_eq!(open(issue), Err(format!("No plugin opens {issue}")));
+    assert_eq!(open("ABC-12"), Ok(()));
+    window.read(|w, _| {
+        assert!(w.plugin_ui.notices.is_empty());
+        assert!(w.shown.plugin_tabs.iter().any(|tab| tab.plugin == "tracker" && tab.view == "issue"), "the issue didn't open");
+    });
+}
+
 /// A plugin narrows a link to the words it knows, like the keys of the issues there are, so "UTF-8" is no link.
 #[test]
 fn a_plugin_narrows_its_link_to_the_words_it_knows() {

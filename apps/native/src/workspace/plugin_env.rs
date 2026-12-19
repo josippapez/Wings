@@ -738,7 +738,8 @@ impl Env for AppEnv {
     }
 
     fn open_link(&self, text: &str) -> Result<(), String> {
-        self.events.try_send(UiEvent::OpenLink(text.to_owned())).map_err(|_| "The Wings window is closed or busy".into())
+        let text = text.to_owned();
+        self.on_window(PANE_WAIT, move |workspace, window, cx| workspace.open_link_text(&text, window, cx))?
     }
 
     fn notify(&self, notification: Notification) -> Result<(), String> {

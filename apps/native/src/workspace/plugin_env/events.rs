@@ -165,8 +165,6 @@ pub(in crate::workspace) enum UiEvent {
         folder: PathBuf,
         editor: Option<String>,
     },
-    /// A page's `openLink`: what the plugins' links make of the text.
-    OpenLink(String),
     ProjectSection {
         plugin: String,
         project: String,
@@ -237,7 +235,6 @@ impl Workspace {
             UiEvent::OpenFile { file, line } => self.open_file_in_editor(file, line, None, cx),
             UiEvent::ShowFile { file, line } => self.show_file_view(file, line, window, cx),
             UiEvent::OpenInEditor { folder, editor } => self.open_folder_in_editor(folder, editor.as_deref(), cx),
-            UiEvent::OpenLink(text) => self.open_link_text(&text, window, cx),
             UiEvent::UpdateDiff { plugin, id, update } => {
                 if let Some((viewer, _)) = &self.plugin_ui.diff {
                     let current = &viewer.read(cx).view;
