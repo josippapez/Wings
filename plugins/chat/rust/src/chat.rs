@@ -162,18 +162,13 @@ pub struct Chat {
     pub diff_split: bool,
     /// Your choice for every chat of wrapping a reply's long code lines (`prefs::wrap_code`).
     pub wrap_code: bool,
-    /// The session panel's sections you folded, by key (`prefs::panel_closed`), for every chat. All open until you fold one.
+    /// The place card's groups you folded, by key (`prefs::panel_closed`), for every chat. All open until you fold one.
     pub panel_closed: Vec<String>,
     /// Your choice for every chat of what lies behind the conversation (`prefs::background`): the page's `backdrop`, the
     /// shader Wings draws, else none for the plain ground.
     pub backdrop: Option<String>,
     /// A new chat says once, under its prompt, that Settings can turn the background plain (`prefs::background_hint_seen`).
     pub background_hint: bool,
-    /// Your choice for every chat of whether the session panel shows (`prefs::side_panel`, on by default).
-    pub side_open: bool,
-    /// Your choice for every chat of the panel collapsed to a rail (`prefs::side_rail`), none until you make it: then a
-    /// narrow tab collapses it and a wide one doesn't (`view::side_railed`).
-    pub side_rail: Option<bool>,
     /// The pane docked beside the conversation, if one is open (`pane.rs`): one at a time.
     pub pane: Option<crate::pane::Pane>,
     /// How wide the pane is, as the widen button or its dragged edge last set it (`pane::width_of`).
@@ -349,8 +344,6 @@ thread_local! {
         panel_closed: Vec::new(),
         backdrop: None,
         background_hint: false,
-        side_open: true,
-        side_rail: None,
         pane: None,
         pane_width: None,
         tab_width: None,
@@ -519,8 +512,6 @@ pub fn start() {
         c.detailed = prefs::detailed().get();
         c.show_thinking = prefs::thinking().get();
         c.text_scale = prefs::scale_of(&prefs::text_size().get());
-        c.side_open = prefs::side_panel().get();
-        c.side_rail = prefs::side_rail().get();
         c.diff_split = prefs::diff_split().get();
         c.wrap_code = prefs::wrap_code().get();
         c.panel_closed = prefs::panel_closed().get();
@@ -533,10 +524,8 @@ pub fn start() {
     prefs::usage_in_ring().on_change(|on| with(|c| c.usage_in_ring = *on));
     prefs::chat_width().on_change(|width| with(|c| c.chat_width = width.clone()));
     prefs::text_size().on_change(|size| with(|c| c.text_scale = prefs::scale_of(size)));
-    prefs::side_panel().on_change(|shown| with(|c| c.side_open = *shown));
     crate::place::show(prefs::place_card().get());
     prefs::place_card().on_change(|open| crate::place::show(*open));
-    prefs::side_rail().on_change(|rail| with(|c| c.side_rail = *rail));
     prefs::diff_split().on_change(|split| with(|c| c.diff_split = *split));
     prefs::wrap_code().on_change(|wrap| with(|c| c.wrap_code = *wrap));
     prefs::panel_closed().on_change(|closed| with(|c| c.panel_closed = closed.clone()));
@@ -2835,17 +2824,6 @@ pub fn set_head_narrow(tier: usize, narrow: bool) {
     with(|c| c.head_narrow[tier] = Some(narrow));
 }
 
-/// The header's button for the session panel, at any width: it shows the panel or puts it away in every chat, and the
-/// choice is kept.
-pub fn toggle_side() {
-    let shown = with(|c| {
-        c.side_open = !c.side_open;
-        c.side_open
-    });
-    drop(prefs::side_panel().set(shown));
-}
-
-
 /// Opens what the background task `id` printed in a dialog, and reads it again: one request, from your click.
 pub fn open_task(id: &str) {
     with(|c| c.task = Some(id.to_owned()));
@@ -2899,27 +2877,9 @@ pub fn toggle_todos() {
     with(|c| c.todos_folded = !c.todos_folded);
 }
 
-/// Shows the session panel, as the header's button does when it is hidden, and open rather than a rail.
-pub fn show_side() {
-    // In the chat the session panel's rest is the docked Session pane.
-    with(|c| {
-        c.side_open = true;
-        c.pane = Some(crate::pane::Pane::Session);
-        c.usage_open = false;
-    });
-    drop(prefs::side_panel().set(true));
-    set_side_rail(false);
-}
-
-/// The panel's own button: collapses the whole panel to its rail or opens it again, kept for every chat and every restart.
-pub fn set_side_rail(rail: bool) {
-    with(|c| c.side_rail = Some(rail));
-    drop(prefs::side_rail().set(Some(rail)));
-}
-
 /// A panel section's fold was clicked: kept for every chat and every restart.
 pub fn set_panel_open(key: &str, open: bool) {
-    // This frame changes at once, as `toggle_side` does; the other frames (the sidebar's) hear the setting.
+    // This frame changes at once, at once; the other frames (the sidebar's) hear the setting.
     let closed = with(|c| {
         c.panel_closed.retain(|shut| shut != key);
         if !open {

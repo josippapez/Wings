@@ -207,9 +207,6 @@ pub fn remote_on_start() -> Setting<bool> {
     Setting::boolean(REMOTE_ON_START, true)
 }
 
-/// The session panel shows, in every chat.
-pub const SIDE_PANEL: &str = "side-panel";
-
 /// What lies behind the conversation, in every chat (Ember haze unless you pick another): the page's plain ground, or a slow
 /// shader Wings draws there (`backdrop: "gradient:<preset>"` on the page, `ember`, `ink`, `contour`, `dither` (Wings 0.2.186) and
 /// `sunrise`, `low-mist`, `marble`, `terraces` and `ember-pixels` (the Wings after it); an older Wings draws the plain ground
@@ -242,22 +239,9 @@ pub fn mode() -> Setting<String> {
     Setting::new(MODE, "default".to_owned(), mode_of, |mode| json!(mode))
 }
 
-pub fn side_panel() -> Setting<bool> {
-    Setting::boolean(SIDE_PANEL, true)
-}
-
 /// The card of where the chat works is open, in every chat (`place::toggle`).
 pub fn place_card() -> Setting<bool> {
     Setting::boolean("place-card", false)
-}
-
-/// Whether the session panel, while it shows in the chat, is collapsed to a slim rail (true) or open (false). Unset until
-/// you press the panel's own collapse or expand button: then a narrow tab, where the panel would cover the conversation,
-/// starts with the rail and a wide one with the panel open.
-pub const SIDE_RAIL: &str = "side-rail";
-
-pub fn side_rail() -> Setting<Option<bool>> {
-    Setting::new(SIDE_RAIL, None, |stored| Some(stored.as_bool()), |rail| json!(rail))
 }
 
 /// How wide the conversation's column is, in every chat: as a page meant for reading (760 points), wider (1000), or all

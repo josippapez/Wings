@@ -79,7 +79,7 @@ fn a_browser_tab_in_the_pane_fills_the_page_and_keeps_its_own_width() {
     assert_eq!(chat::with(|c| pane::width_of(c)), 1400);
     pane::resized(700);
     assert_eq!(chat::with(|c| (pane::width_of(c), c.pane_width)), (700, None));
-    chat::with(|c| c.pane = Some(Pane::Session));
+    chat::with(|c| c.pane = Some(Pane::Tasks));
     assert_eq!(chat::with(|c| c.tab_width), Some(700));
     chat::with(|c| {
         (c.pane, c.pane_width, c.tab_width) = (None, None, None);
@@ -508,7 +508,7 @@ fn a_running_turn_says_its_tokens_in_the_status_line_and_a_subagent_row_its_tool
         assert!(page.contains("· 2.1k tokens"), "{page}");
         c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_7", "name": "Agent", "input": { "description": "scan", "prompt": "scan" } }] } }));
         c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_7", "usage": { "total_tokens": 900, "tool_uses": 7, "duration_ms": 12_000 } }));
-        let side = side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        let side = card_sections(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
         assert!(side.contains("7 tool calls"), "{side}");
     });
 }
@@ -1235,20 +1235,20 @@ fn the_shortcuts_of_the_moved_header_buttons_still_run_their_actions_from_the_me
 }
 
 #[test]
-fn an_ambient_task_is_not_counted_as_running_in_the_side_panel_or_for_a_new_chat() {
+fn an_ambient_task_is_not_counted_as_running_in_the_header_or_for_a_new_chat() {
     chat::with(|c| {
         c.state = chat::State::Running;
         c.session = Session::default();
         c.session.hear(&serde_json::json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
             { "task_id": "w1", "task_type": "local_bash", "description": "Watch the dev server", "ambient": true },
         ] }));
-        assert_eq!(live_in_side(c), 0);
+        assert_eq!(crate::tasks_view::background(c), 0);
         assert!(!chat::in_use(c));
         c.session.hear(&serde_json::json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
             { "task_id": "w1", "task_type": "local_bash", "description": "Watch the dev server", "ambient": true },
             { "task_id": "b1", "task_type": "local_bash", "description": "Build" },
         ] }));
-        assert_eq!(live_in_side(c), 1);
+        assert_eq!(crate::tasks_view::background(c), 1);
         assert!(chat::in_use(c));
         c.session = Session::default();
     });
@@ -1350,7 +1350,7 @@ fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
         c.session.working = true;
         c.session.set_rows(vec![Item::User("go".into())]);
         c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "subagent_type": "Explore", "prompt": "scan" } }] } }));
-        let side = |c: &Chat| side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
+        let side = |c: &Chat| card_sections(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
         // The kind is known from the call before any progress.
         assert!(side(c).contains("Explore"), "{}", side(c));
         c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_8", "last_tool_name": "Grep", "usage": { "total_tokens": 900, "tool_uses": 2, "duration_ms": 3_000 } }));
@@ -1393,13 +1393,14 @@ fn thoughts_sit_in_the_run_of_calls_around_them_in_every_view_mode() {
 }
 
 /// A finished turn folds what Claude did on the way, its runs and its notes, under one "Worked for" line, which opens them
-/// where they were. What Claude wrote on the way stays, as an answer to the first of two questions does. Verbose starts it
-/// open, and a turn still under way never folds.
+/// where they were. A reply on the way that answers something, with a list or more than one paragraph, stays, as an answer to
+/// the first of two questions does; a progress note folds with the steps. Before, every note stayed and the line sat alone
+/// at the top. Verbose starts it open, and a turn still under way never folds.
 #[test]
-fn a_finished_turn_folds_its_steps_under_one_worked_for_line_and_keeps_every_reply() {
+fn a_finished_turn_folds_its_steps_and_notes_under_one_worked_for_line_and_keeps_the_replies_that_answer() {
     let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
     let turn = |worked: bool| {
-        let mut items = vec![Item::User("Round the discount in cents".into()), bash("a"), Item::Text("Each line is rounded first.".into()), bash("b"), Item::Text("Totals round once now.".into())];
+        let mut items = vec![Item::User("Round the discount in cents".into()), bash("a"), Item::Text("Each line is rounded first.".into()), bash("b"), Item::Text("Two places round:\n\n- the line\n- the total".into()), bash("c"), Item::Text("Totals round once now.".into())];
         items.extend(worked.then(|| Item::Worked(72_000, crate::spend::Spend::default())));
         items
     };
@@ -1410,8 +1411,9 @@ fn a_finished_turn_folds_its_steps_under_one_worked_for_line_and_keeps_every_rep
         c.session.set_rows(turn(true));
         let page = page_text(c);
         assert!(page.contains("Round the discount in cents") && page.contains("Totals round once now.") && page.contains("Worked for 1m 12s"), "{page}");
-        assert!(!page.contains("Ran 1 command"), "the steps are folded: {page}");
-        let (line, reply, answer) = (page.find("Worked for 1m 12s"), page.find("Each line is rounded first.").expect("the reply on the way stays"), page.find("Totals round once now.").expect("the answer"));
+        assert!(!page.contains("Ran 1 command") && !page.contains("Each line is rounded first."), "the steps and the note are folded: {page}");
+        assert!(page.contains("Worked for 1m 12s · 1 note"), "the line counts the note it holds: {page}");
+        let (line, reply, answer) = (page.find("Worked for 1m 12s"), page.find("Two places round").expect("the reply that answers stays"), page.find("Totals round once now.").expect("the answer"));
         assert!(line < Some(reply) && reply < answer, "the line, then the replies in order: {page}");
         assert_eq!(page.matches("Worked for").count(), 1, "the footer doesn't say it again: {page}");
         wings_plugin::ui::export(vec![chat_page(c)])
@@ -1421,9 +1423,9 @@ fn a_finished_turn_folds_its_steps_under_one_worked_for_line_and_keeps_every_rep
     assert!(handlers.call(line["props"]["onClick"].as_str().unwrap_or_default(), &serde_json::json!({})));
     chat::with(|c| {
         let page = page_text(c);
-        let (work, reply, answer) = (page.find("Ran 1 command").expect("the work opened"), page.find("Each line is rounded first.").expect("the reply"), page.find("Totals round once now.").expect("the answer"));
-        assert!(page.find("Worked for 1m 12s") < Some(work) && work < reply && reply < answer, "the line, then the work and the replies where they were: {page}");
-        assert_eq!(page.matches("Ran 1 command").count(), 2, "{page}");
+        let (work, note, answer) = (page.find("Ran 1 command").expect("the work opened"), page.find("Each line is rounded first.").expect("the note"), page.find("Totals round once now.").expect("the answer"));
+        assert!(page.find("Worked for 1m 12s") < Some(work) && work < note && note < answer, "the line, then the work and the notes where they were: {page}");
+        assert_eq!(page.matches("Ran 1 command").count(), 3, "{page}");
         assert!(page.contains("Hide the work"), "{page}");
         // Verbose starts it open, and a click there shuts it.
         c.open_steps.clear();
@@ -1464,8 +1466,8 @@ fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only
                 Item::Worked(3_000, Default::default()),
             ]);
             let page = page_text(c);
-            assert!(page.contains(said) && page.contains("Checking the callers first.") && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
-            assert!(!page.contains("Ran 1 command"), "the steps are folded: {page}");
+            assert!(page.contains(said) && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
+            assert!(!page.contains("Ran 1 command") && !page.contains("Checking the callers first."), "the steps and the note are folded: {page}");
         });
     }
 }
@@ -2434,24 +2436,23 @@ mod panes {
             assert_eq!(pane_now(), None, "the page saying it has room later brings nothing in either");
         }
 
-        /// A background task Live used to show is a minimal strip button while it runs: its count, the working dot, a click
-        /// to the Session pane, and gone when none runs.
+        /// A running background task is a working dot on the header's place button (its group is in the card), and gone
+        /// when none runs; the strip has no button for it.
         #[test]
-        fn a_running_background_task_is_a_strip_button_that_opens_the_session_pane() {
+        fn a_running_background_task_is_a_dot_on_the_place_button_and_not_a_strip_button() {
             let strip = |tight: bool| chat::with(|c| pane::strip(c, tight).map(|node| tree_json(node).to_string()).unwrap_or_default());
+            let place = || chat::with(|c| tree_json(crate::place::header_button(c)).to_string());
             fresh(None);
             turn_starts();
-            assert!(!strip(false).contains("background task"), "none runs, none shown");
+            assert!(!place().contains("\"Dot\""), "none runs, no dot");
             heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
                 { "task_id": "b1", "task_type": "local_bash", "description": "Build" },
                 { "task_id": "b2", "task_type": "local_bash", "description": "Watch" },
             ] }));
-            let face = strip(false);
-            assert!(face.contains("2 background tasks running") && face.contains("2 tasks") && face.contains("\"working\""), "{face}");
-            assert!(strip(true).contains("\"2\""), "tight keeps the count only");
+            assert!(place().contains("\"working\"") && !strip(false).contains("background task"), "{}", place());
             assert_eq!(pane_now(), None, "it never opens a pane by itself");
             heard(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [] }));
-            assert!(!strip(false).contains("background task"), "gone when none runs");
+            assert!(!place().contains("\"Dot\""), "gone when none runs");
         }
     }
 

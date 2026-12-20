@@ -959,7 +959,7 @@ esac"##,
         text("ABC-12 is done: the discount rounds in cents now. ABC-14 still needs its tests (`ABC-14` on the board), and the dev server runs at http://localhost:5173 if you want to try the cart.\n\n- UTF-8 handling is unchanged\n- ABC-99 was never filed"),
     ]);
     // /add-dir checks the folder with `test -d`, so the scene adds one that is there.
-    let add_dir = format!("type:/add-dir {}/api;keys:enter;wait:1500;press:Session details;wait:800", root.canonicalize().unwrap().display());
+    let add_dir = format!("type:/add-dir {}/api;keys:enter;wait:1500;press:Where this chat works;wait:1500", root.canonicalize().unwrap().display());
     // A draft of 30 lines: the message box stops at 12 and scrolls inside itself, with the caret on the last line.
     let huge_paste = (1..=300).map(|n| format!("pasted line {n} of a big log with some words to fill the line")).collect::<Vec<_>>().join("\\n");
     let huge_line = "one very long line without any break ".repeat(60);
@@ -1185,7 +1185,6 @@ esac"##,
     );
     let finished_panel = finished.clone();
     let finished_panel_folded = finished.clone();
-    let (finished_panel_rail, finished_panel_rail_default) = (finished.clone(), finished.clone());
     let (worked_again, worked_forking, rewound_again) = (worked.clone(), worked.clone(), rewound.clone());
     // The docked panes: a session with changed files, a checklist and a helper at work, so the header shows all three
     // buttons and the account ring. The panes' scenes press the button, or the ring, and wait for what it opens.
@@ -1876,7 +1875,7 @@ esac"##,
     };
     let scenes: Vec<Scene> = vec![
         // A workflow run in the side panel: its phases and agents under it, and a command under the subagent that started it.
-        ("workflow", workflow, None, Some("press:Session details;wait:800"), "check claim 2"),
+        ("workflow", workflow, None, Some("press:Where this chat works;wait:1500"), "check claim 2"),
         // A new chat names its agent in the message box and in the empty screen, over the same choice: closed, open, switched to
         // Antigravity, after the first message (no picker), and with Antigravity not signed in.
         ("agent-choose", opened(vec![init.clone()]), None, None, "What should Claude do"),
@@ -1974,18 +1973,18 @@ esac"##,
         // A click on a mod-drawn MCP row opens the chat's own call under it: its input, then what it printed.
         ("mods-call-open", mods.clone(), None, Some("row:Ran 1 command · Used 1 tool;row:claude_ai_Figma"), "Session started"),
         // The panes the mods opened, listed in the Session pane the More menu opens.
-        ("mods-panes", mods.clone(), None, Some("press:Session details;wait:800"), "Panes"),
+        ("mods-panes", mods.clone(), None, Some("press:Where this chat works;wait:1500"), "Panes"),
         ("mods-menu", mods_menu, None, Some("rightclick:Staging has it now"), "Open linkSummarize this page"),
         // The pull requests the conversation names, in the Session pane the More menu opens.
-        ("mentioned", mentioned.clone(), None, Some("press:Session details;wait:800"), "Mentioned"),
-        ("mentioned-long-label", mentioned_long_label, None, Some("press:Session details;wait:800"), "Mentioned"),
+        ("mentioned", mentioned.clone(), None, Some("press:Where this chat works;wait:1500"), "Mentioned"),
+        ("mentioned-long-label", mentioned_long_label, None, Some("press:Where this chat works;wait:1500"), "Mentioned"),
         // More helpers than the Helpers pane has room for: the pane scrolls inside its card.
         ("long-lists", long_lists, None, Some("press:Helpers;row:Finished · 25"), "Survey module 25"),
         // Chat width Wide and Full, and Mentions and subagents left of the chat (with Wide too): drawn at 1,500, 1,000 and 640.
         ("chat-wide", layout_session.clone(), None, None, "rounds_half_up"),
         ("chat-full", layout_session, None, None, "rounds_half_up"),
         // The pointer on a pull request's row shows its card.
-        ("mentioned-card", mentioned.clone(), None, Some("press:Session details;wait:800;hover:-220,157"), "Mentioned"),
+        ("mentioned-card", mentioned.clone(), None, Some("press:Where this chat works;wait:1500;hover:-220,157"), "Mentioned"),
         // Part way through the wait before the card opens: the cue fills by the pointer, and no card yet.
         // Links in a reply, and the pointer on each, which shows its card under the link.
         ("link-cards", forge_links.clone(), None, Some("wait:1500"), "Four things are open"),
@@ -1995,7 +1994,7 @@ esac"##,
         ("link-card-work-item", forge_links.clone(), None, Some("wait:1500;hover:215,224"), "Four things are open"),
         ("link-card-pr-narrow", forge_links.clone(), None, Some("wait:1500;hover:84,161"), "Four things are open"),
         ("link-card-work-item-narrow", forge_links, None, Some("wait:1500;hover:79,224"), "Four things are open"),
-        ("mentioned-cue", mentioned, None, Some("press:Session details;wait:800;hovercue:-220,157;wait:1500"), "Mentioned"),
+        ("mentioned-cue", mentioned, None, Some("press:Where this chat works;wait:1500;hovercue:-220,157;wait:1500"), "Mentioned"),
         ("long-draft", opened(vec![init.clone()]), None, Some(long_draft.as_str()), "What should Claude do?"),
         ("long-older", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, Some(older.as_str()), "Step 41: run the checkout suite"),
         ("conversation", conversation, None, None, "Claude wants to edit"),
@@ -2010,7 +2009,7 @@ esac"##,
         // the ring's popover with the accounts and the three limits.
         ("pane-closed", panes_session.clone(), None, None, "Review"),
         // The More menu's Session details row, which opens the session panel as a pane.
-        ("pane-session", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
+        ("pane-session", tasks.clone(), None, Some("press:Where this chat works;wait:1500"), "Background tasks"),
         // The pane put away, for the conversation's place with no pane to compare the open ones with.
         ("pane-shut", panes_session.clone(), None, Some("press:Tasks;press:Close"), "Review"),
         ("pane-drag", panes_session.clone(), None, Some("press:Tasks;wait:500;press:Make the pane wider;wait:800;dragedge:1176,160"), "Writing the test"),
@@ -2179,7 +2178,7 @@ esac"##,
         // With the lines of every block wrapped, its Wrap button lit (`wrapped_host`).
         ("code-wrapped", quoted_code, None, None, "Paste this"),
         // Two bookmarks the session kept (`bookmarks_host`): the panel's section lists them, and their buttons are lit.
-        ("bookmarks", worked.clone(), None, Some("press:Session details;wait:800"), "Bookmarks · 2"),
+        ("bookmarks", worked.clone(), None, Some("press:Where this chat works;wait:1500"), "Bookmarks · 2"),
         ("work", worked.clone(), None, None, "Worked for 1m 23s"),
         // A finished turn folds to its answer; its line opens the work where it was.
         ("work-unfolded", worked, None, Some("row:Worked for 1m 23s"), "Ran 1 command"),
@@ -2256,11 +2255,11 @@ esac"##,
         // The Session pane, from the More menu, lists the background tasks that run, each with how long it has and Stop.
         // A running background task is a small button in the header strip: its count and a working dot.
         ("tasks-strip", tasks.clone(), None, None, "Past sessions"),
-        ("tasks", tasks.clone(), None, Some("press:Session details;wait:800"), "Background tasks"),
+        ("tasks", tasks.clone(), None, Some("press:Where this chat works;wait:1500"), "Background tasks"),
         ("goal", goal, None, None, "every test in src/cart passes"),
-        ("scheduled", scheduled, None, Some("press:Session details;wait:800"), "Scheduled · 3"),
+        ("scheduled", scheduled, None, Some("press:Where this chat works;wait:1500"), "Scheduled · 3"),
         // A click on one opens the end of what it printed in a dialog.
-        ("task-output", tasks, None, Some("press:Session details;wait:800;row:Watch the test suite"), "Waiting for file changes"),
+        ("task-output", tasks.clone(), None, Some("press:Where this chat works;wait:1500;row:Watch the test suite"), "Waiting for file changes"),
         // The branch row in the "where this chat works" card opens a searchable list under it of the folder's branches, local ones and those only on a remote.
         ("branch-switch", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;row:main;type:feature"), "checkout-discounts"),
         // Before the first message, the Worktree button sits beside the branch's: a click lights it, and the message then starts
@@ -2410,32 +2409,28 @@ esac"##,
         ("held-messages", held, None, None, "Message from session_ab12"),
         ("run-background", running, None, None, "Run in background"),
         ("run-background-agent", running_agent, None, Some("row:Running 1 subagent"), "Run in background"),
-        ("tasks-ambient", ambient, None, Some("press:Session details;wait:800"), "Watch the preview"),
-        ("agent-message", agent, None, Some("press:Session details;wait:800;press:Message"), "passes your message on"),
+        ("tasks-ambient", ambient, None, Some("press:Where this chat works;wait:1500"), "Watch the preview"),
+        ("agent-message", agent, None, Some("press:Where this chat works;wait:1500;press:Message"), "passes your message on"),
         // The agent and the command that ended each leave a line, the agent's report folded under its own.
         ("tasks-finished", finished, None, None, "Command “Run the tests” failed"),
         // A run of ended tasks and approvals is one line; the failed one stays shown. Opened, each is drawn as it was alone.
         ("notices-folded", notice_run.clone(), None, None, "9 background tasks finished · 3 approvals"),
         ("notices-open", notice_run, None, Some("disclose:9 background tasks finished · 3 approvals"), "Command “bundle size” finished"),
         // The Session pane lists the command as done under Background tasks.
-        ("tasks-done", finished_panel, None, Some("press:Session details;wait:800"), "Background tasks · 1 failed"),
+        ("tasks-done", finished_panel, None, Some("press:Where this chat works;wait:1500"), "Background tasks · 1 failed"),
         // Each section of the panel folds on its heading, and what you folded is kept in storage (seeded here, as a restart reads it):
         // Background tasks is closed to its heading and count, Subagents stays open.
-        ("panel-folded", finished_panel_folded, None, Some("press:Session details;wait:800"), "Background tasks · 1 failed"),
-        // The panel's own button collapses the whole panel to a rail, with how many things run in it (seeded here, as the button leaves
-        // it); a tab that never chose starts so.
-        ("panel-rail", finished_panel_rail, None, None, "Command “Run the tests” failed"),
-        ("panel-rail-default", finished_panel_rail_default, None, None, "Command “Run the tests” failed"),
+        ("panel-folded", finished_panel_folded, None, Some("press:Where this chat works;wait:1500"), "Background tasks · 1 failed"),
         // Comments left on lines in the diff viewer, which the tab kept: a chip for each over the message box, to go with the next message.
         ("review-comments", opened(vec![init.clone()]), None, None, "2 comments on 2 files"),
-        // The Session pane's Pull request section, from the PR tracker's answer for the folder's branch: one that can merge, one
-        // with a failing check, one with none, and the dialog the Merge button asks in.
-        ("pull-request", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800"), "Add the checkout rounding"),
-        ("pull-request-failing", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800"), "1 failed, 3 passed"),
+        // The card's pull request row, from the PR tracker's answer for the folder's branch: one that can merge, one with a failing
+        // check (its "…" menu open), one with none, and the dialog the Merge button asks in.
+        ("pull-request", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Add the checkout rounding"),
+        ("pull-request-failing", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;menu:More about the pull request;wait:500"), "Fix CI"),
         ("pull-request-none", edited.clone(), None, None, "Changed 2 files"),
-        // Checks still running: Merge when ready, and with auto-merge on, its line and Cancel auto-merge.
-        ("pull-request-waiting", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800"), "Merge when ready"),
-        ("pull-request-auto", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800"), "Cancel auto-merge"),
+        // Checks still running, and with auto-merge on, its words in the row's status line.
+        ("pull-request-waiting", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "2 running"),
+        ("pull-request-auto", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "auto-merge on"),
         // /cd to a folder Wings won't run Claude Code in says so; /subtask hands the task to a forked background agent.
         ("cd-refused", opened(vec![init.clone()]), None, Some("type:/cd /nowhere/else;keys:enter;wait:600"), "Couldn't move to /nowhere/else"),
         ("subtask", opened(vec![init.clone()]), None, Some("type:/subtask fix the flaky login test;keys:enter;wait:600"), "fix the flaky login test"),
@@ -2446,7 +2441,9 @@ esac"##,
         ("pull-request-card-none", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Create PR"),
         ("place-card-script", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500"), "Check the cart"),
         ("place-card-form", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;row:Add project script;wait:300"), "Save"),
-        ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Session details;wait:800;press:Merge"), "It can't be undone from here"),
+        // Two background tasks running: the card has a third group with them, as the side panel lists them.
+        ("place-card-tasks", tasks, None, Some("wait:1500"), "Background tasks"),
+        ("pull-request-merge", opened(vec![init.clone()]), None, Some("wait:600;press:Where this chat works;wait:1500;press:Merge"), "It can't be undone from here"),
     ];
     // Files for @-mentions, which the chat lists with git.
     for file in ["src/checkout.ts", "src/checkout.test.ts", "src/cart.ts", "src/discount.ts", "api/limits.ts", "README.md"] {
@@ -2485,6 +2482,8 @@ esac"##,
     let project = root.canonicalize().unwrap().display().to_string();
     // A host over a storage folder of its own that holds `seed`, the settings of the Settings page: the page reads them as it builds.
     let chat_plugin = wings_plugins::manifest::Plugin { manifest: manifest.clone(), dir: root.clone(), icon_svg: None };
+    // Each host with its storage folder and whether its seed opens the card, to put the card back before every render.
+    let storages: std::cell::RefCell<Vec<(std::sync::Arc<PluginHost>, std::path::PathBuf, bool)>> = Default::default();
     let host_as = |folder: &str, seed: &[(&str, serde_json::Value)], builtin: bool| {
         let storage = out.join(folder);
         let _ = std::fs::remove_dir_all(&storage);
@@ -2492,10 +2491,8 @@ esac"##,
         // The newest Claude Code, as the header's pill reads it from the storage the chats share (`claude_version.rs`) rather than
         // fetching it: the fake `claude` prints 2.1.329, so a scene is up to date unless it seeds a newer one.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
-        // A scene's panel is open unless it seeds the choice: a narrow tab would otherwise start with the panel's rail.
-        if !seed.iter().any(|(key, _)| *key == "side-rail") {
-            store.set("chat", "shot", "side-rail", json!(false)).unwrap();
-        }
+        // The card of where the chat works starts shut in every scene, whatever the render before it (the other width) left.
+        store.set("chat", "shot", "place-card", json!(false)).unwrap();
         if !seed.iter().any(|(key, _)| *key == "claude-latest") {
             store.set("chat", "shot", "claude-latest", json!({ "version": "2.1.329", "at": now })).unwrap();
         }
@@ -2512,6 +2509,7 @@ esac"##,
             },
         ));
         host.publish_projects(vec![wings_native::page::plugin::Project { home: None, hidden_sections: Vec::new(), id: project.clone(), name: "shop".into(), parent_id: None, path: project.clone() }]);
+        storages.borrow_mut().push((host.clone(), out.join(folder), seed.iter().any(|(key, value)| *key == "place-card" && *value == json!(true))));
         host
     };
     let host_over = |folder: &str, seed: &[(&str, serde_json::Value)]| host_as(folder, seed, true);
@@ -2557,9 +2555,8 @@ esac"##,
     // Subagent reports starting folded, as the Settings page's tick leaves it.
     let reports_folded = host_over("fixture-storage-chat-reports-folded", &[("fold-reports", json!(true))]);
     // The whole panel collapsed to its rail, as the panel's own button leaves it; and never chosen, as a first run in a narrow tab.
-    let railed = host_over("fixture-storage-chat-rail", &[("side-rail", json!(true))]);
-    let rail_default = host_over("fixture-storage-chat-rail-default", &[("side-rail", serde_json::Value::Null)]);
     // A folder with two saved project scripts, which the card of where the chat works lists.
+    let place_open = host_over("fixture-storage-chat-place-open", &[("place-card", json!(true))]);
     let scripts_host = host_over("fixture-storage-chat-scripts", &[("project-scripts", json!({ project.clone(): [{ "name": "Check the cart", "command": "make check-cart" }, { "name": "Start the shop", "command": "make dev" }] }))]);
     let wide_host = host_over("fixture-storage-chat-wide", &[("chat-width", json!("wide"))]);
     let full_host = host_over("fixture-storage-chat-full", &[("chat-width", json!("full"))]);
@@ -2740,15 +2737,13 @@ esac"##,
             "bookmarks" => &bookmarks_host,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
-            "panel-rail" => &railed,
             "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
             "place-card-script" | "place-card-form" => &scripts_host,
+            "place-card-tasks" | "place-card-all" => &place_open,
             "chat-wide" => &wide_host,
             "chat-full" => &full_host,
             "chat-report" | "chat-asks" | "thread-stopped" => &coordinator_host,
             "chat-threads" | "chat-threads-second" | "chat-thread-detail" | "chat-thread-live" | "chat-context" | "chat-threads-blocked" => &threads_host,
-            // At 640 the trust card shows as a first run there does, beside the panel's rail.
-            "panel-rail-default" | "trust" | "trust-declined" | "trust-review" => &rail_default,
             "hash-issues" | "pull-request" | "pull-request-failing" | "pull-request-none" | "pull-request-merge" | "pull-request-waiting" | "pull-request-auto" => &hash_host,
             "ask-edit-split" | "edits-split" | "pane-split" => &split,
             _ => &host,
@@ -3037,6 +3032,11 @@ esac"##,
         };
         let mut kept_hosts = Vec::new();
         for &width in widths {
+            // The card of where the chat works starts as the scene's host seeds it at every width: a press that opened it at the
+            // first width saved it open, and the second width's press would close it.
+            if let Some((_, folder, open)) = storages.borrow().iter().find(|(kept, ..)| std::sync::Arc::ptr_eq(kept, host)) {
+                wings_plugin_storage::Storage::new(folder.clone()).set("chat", "shot", "place-card", json!(open)).unwrap();
+            }
             route(host);
             route_agy(name.starts_with("antigravity") || name.starts_with("agent-choose"));
             // The fake `claude` says it is on 2.1.331 once `claude upgrade` ran in this scene, so each width starts before that.

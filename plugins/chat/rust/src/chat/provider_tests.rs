@@ -105,7 +105,7 @@ fn a_turn_told_only_in_shared_frames_shows_in_the_chat_and_its_answers_go_back_a
     for said in ["Fix the failing test", "Fixed: the test passes now.", "The checklist: 1 of 2 done", "This chat 25%", "Worked for 4s"] {
         assert!(shown.contains(said), "{said:?} isn't on the page: {shown}");
     }
-    assert!(shown.contains("Looking at the test.") && !shown.contains("cargo test --workspace"), "the finished turn folds its steps and keeps its replies: {shown}");
+    assert!(!shown.contains("Looking at the test.") && !shown.contains("cargo test --workspace"), "the finished turn folds its steps and its note: {shown}");
     assert!(!shown.contains("The agent wants to run a command"), "the card went once it was answered: {shown}");
     assert!(with(|c| !c.session.working && c.session.context == Some((50_000, 200_000))));
     assert_eq!(with(|c| c.session.id.clone()).as_deref(), Some("s1"));

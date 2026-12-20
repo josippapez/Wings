@@ -351,8 +351,8 @@ mod session_review_tests {
         });
         let here = chat::with(|c| chat::changes(c)).expect("changed");
         assert_eq!((here.files, here.added, here.elsewhere), (1, 3, 2));
-        let drawn = chat::with(|c| crate::view::side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
-        assert!(drawn.contains("Changes · 1 file") && drawn.contains("+2 elsewhere"), "{drawn}");
+        let drawn = chat::with(|c| wings_plugin::ui::tree_json(crate::place::card(c)).to_string());
+        assert!(drawn.contains("1 changed file") && drawn.contains("+2 elsewhere"), "{drawn}");
     }
 
     #[test]
@@ -394,8 +394,8 @@ mod session_review_tests {
         task::block_on(async {});
         let total = chat::with(|c| chat::changes(c)).expect("changed");
         assert_eq!((total.files, total.added, total.removed, total.elsewhere), (3, 5, 5, 0));
-        let drawn = chat::with(|c| crate::view::side_sections(c, false).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>());
-        assert!(drawn.contains("Changes · 3 files"), "{drawn}");
+        let drawn = chat::with(|c| wings_plugin::ui::tree_json(crate::place::card(c)).to_string());
+        assert!(drawn.contains("3 changed files"), "{drawn}");
         chat::review_changes();
         task::block_on(async {});
         let patch = calls.borrow().iter().find(|(method, _)| method == "updateDiff").cloned().expect("filled the viewer").1["patch"].as_str().unwrap().to_owned();

@@ -1,5 +1,4 @@
-//! The pane docked beside the conversation: Tasks, and the Session sections that used to sit in the side
-//! panel's card. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
+//! The pane docked beside the conversation: Tasks, Blocked calls and the rest. One is open at a time. The header's strip of buttons (`strip`) opens and shuts them, so the conversation and
 //! the message box are never under one: where the page has no room for both the pane takes the page's place, and its close
 //! button brings the conversation back (`view::chat_page`).
 //!
@@ -25,9 +24,6 @@ pub enum Pane {
     Tasks,
     /// The calls auto mode blocked lately, each with the button that allows it and retries.
     Blocked,
-    /// The rest of what the side panel's card held: pull requests, background tasks, folders, mentions, the panes plugins
-    /// opened.
-    Session,
     /// A tab opened for this chat, by its id, drawn live in the pane (`browsing.rs`): Claude's browser, or a page opened from the
     /// sidebar.
     Tab(u32),
@@ -75,7 +71,6 @@ pub fn has(c: &Chat, pane: Pane) -> bool {
     match pane {
         Pane::Tasks => !c.session.conversation.tasks.is_empty(),
         Pane::Blocked => crate::blocked::any(c),
-        Pane::Session => !view::session_sections(c).is_empty(),
         Pane::Tab(id) => c.opened.iter().any(|tab| tab.id == id),
         Pane::Terminal(tab) => c.lent.iter().any(|lent| lent.tab == tab),
         Pane::Review => crate::findings_view::reviewed(c).is_some(),
@@ -269,20 +264,13 @@ pub fn strip(c: &Chat, tight: bool) -> Option<Node> {
                 .key("pane-helpers"),
         );
     }
-    // What auto mode blocked, while any waits for you: it was only in the Session pane, behind the More menu.
+    // What auto mode blocked, while any waits for you: 
     let blocked = crate::blocked::waiting(c);
     if blocked > 0 {
         let said = if tight { blocked.to_string() } else { format!("{blocked} blocked") };
         let face = vec![icon(24, 2.0, &SHIELD).prop("size", 14).prop("tone", "warn"), text(said).prop("size", "small").prop("weight", "medium")];
         let title = format!("Auto mode blocked {}: allow and retry, or dismiss", plural(blocked, "call"));
         buttons.push(pane_button(c, Pane::Blocked, "pane-blocked", "Blocked", &title, face));
-    }
-    // The background tasks Live used to bring in: a count and a working dot while any runs, opening where they are listed.
-    let background = crate::tasks_view::background(c);
-    if background > 0 {
-        let said = if tight { background.to_string() } else { plural(background, "task") };
-        let face = vec![icon(24, 2.0, &icons::SQUARE_TERMINAL).prop("size", 14), text(said).prop("size", "small").prop("weight", "medium"), Node::new("Dot").prop("state", "working")];
-        buttons.push(pane_button(c, Pane::Session, "pane-background", "Session", &format!("{} running", plural(background, "background task")), face));
     }
     buttons.extend(crate::threads_pane::chip(c, tight));
     buttons.extend(crate::dock::header_button(c, tight));
@@ -345,7 +333,6 @@ pub fn panel(c: &Chat) -> Option<Node> {
     let (title, subtitle, body, tools) = match pane {
         Pane::Tasks => tasks_body(c),
         Pane::Blocked => ("Blocked".to_owned(), "by auto mode".to_owned(), vec![stack().prop("gap", "s").children(crate::blocked::rows(c)).key("pane-blocked")], None),
-        Pane::Session => session_body(c),
         Pane::Tab(id) => tab_body(c, id),
         Pane::Terminal(tab) => crate::dock::body(c, tab),
         Pane::Review => crate::findings_view::pane_body(c),
@@ -409,7 +396,7 @@ fn add_menu(c: &Chat, front: Pane) -> Node {
     })
     .map(|url| view::menu_item("Pull request", move || crate::chat::open_in_plugin_or_browser(&url)).prop("title", "The branch's pull request, in its own tab"));
     let side = c.home.is_none().then(|| view::menu_item("Side chat", chat::side_chat).prop("title", "A new chat in this folder, in a tab beside this one"));
-    let panes = [(Pane::Tasks, "Tasks"), (Pane::Session, "Session"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
+    let panes = [(Pane::Tasks, "Tasks"), (Pane::Blocked, "Blocked"), (Pane::Review, "Code review")]
         .into_iter()
         .filter(|(pane, _)| *pane != front && has(c, *pane))
         .map(|(pane, label)| view::menu_item(label, move || show(pane)));
@@ -452,11 +439,3 @@ fn tab_body(c: &Chat, id: u32) -> Parts {
     (title, opened.kind.clone(), vec![tab_view(&id.to_string()).prop("fill", true)], None)
 }
 
-fn session_body(c: &Chat) -> Parts {
-    let place = match (c.folder.is_empty(), &c.branch) {
-        (true, _) => String::new(),
-        (false, Some(branch)) => format!("{} · {branch}", c.folder),
-        (false, None) => c.folder.clone(),
-    };
-    ("Session".to_owned(), place, view::session_sections(c), None)
-}

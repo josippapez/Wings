@@ -123,12 +123,12 @@ fn the_header_button_opens_a_card_with_the_folder_group_and_the_branch_group() {
     world();
     ready("feature/pay");
     found_pull();
-    let button = wings_plugin::ui::tree_json(header_button()).to_string();
+    let button = wings_plugin::ui::tree_json(chat::with(|c| header_button(c))).to_string();
     assert!(button.contains("Where this chat works") && button.contains("\"variant\":\"ghost\""), "{button}");
     assert!(chat::with(|c| crate::branch::panel(c)).is_none());
     toggle();
     task::block_on(async {});
-    assert!(wings_plugin::ui::tree_json(header_button()).to_string().contains("\"variant\":\"secondary\""), "lit while open");
+    assert!(wings_plugin::ui::tree_json(chat::with(|c| header_button(c))).to_string().contains("\"variant\":\"secondary\""), "lit while open");
     let card = card_json();
     assert!(card.contains("\"variant\":\"rows\""), "two groups split by a hairline: {card}");
     let (folder, branch) = card.split_once("\"text\":\"feature/pay\"").expect("the branch group comes second");
@@ -162,6 +162,42 @@ fn without_a_pull_request_the_card_offers_create_pr_and_the_branch_row_opens_the
     let working = chat::with(|c| wings_plugin::ui::tree_json(crate::branch::panel(c).unwrap()));
     let row = titled(&working, "Claude is working on a turn: switch branch when it is done").expect("the branch row");
     assert_eq!(row["props"]["disabled"], true, "{working}");
+    done();
+}
+
+/// The card shows the pull request once, as a row with its state and Merge; what else can be done to it is in the row's "…"
+/// menu, by what the pull request is (the side panel's section is gone).
+#[test]
+fn the_card_has_one_pull_request_entry_and_its_menu_holds_the_other_actions() {
+    world();
+    ready("feature/pay");
+    let set = |review: &str, checks: (u64, u64, u64, u64), mergeable: bool, auto: bool| {
+        found_pull();
+        pull::with(|p| {
+            if let pull::Load::Found(pr) = &mut p.load {
+                (pr.review, pr.checks, pr.mergeable, pr.auto) = (review.into(), checks, mergeable, auto);
+            }
+        });
+        toggle();
+        let card = card_json();
+        toggle();
+        card
+    };
+    let ready_card = set("Approved", (4, 0, 0, 0), true, false);
+    assert!(!ready_card.contains("\"Pull request\""), "no section: {ready_card}");
+    assert_eq!(ready_card.matches("\"text\":\"Round the discount in cents\"").count(), 1, "one entry: {ready_card}");
+    assert!(ready_card.contains("#412 · Approved · 4 passed") && ready_card.contains("\"text\":\"Merge\""), "{ready_card}");
+    for said in ["View in the browser", "Address review comments"] {
+        assert!(ready_card.contains(said), "{said}: {ready_card}");
+    }
+    assert!(!ready_card.contains("Fix CI") && !ready_card.contains("Merge when ready") && !ready_card.contains("Cancel auto-merge"), "{ready_card}");
+    let failing = set("Changes requested", (3, 1, 0, 0), false, false);
+    assert!(failing.contains("Changes requested · 1 failed, 3 passed") && failing.contains("Fix CI") && failing.contains("Merge when ready"), "{failing}");
+    assert!(!failing.contains("\"text\":\"Merge\""), "Merge only where it can merge: {failing}");
+    let waiting = set("Approved", (3, 0, 2, 0), false, false);
+    assert!(waiting.contains("2 running") && waiting.contains("Merge when ready") && !waiting.contains("Fix CI"), "{waiting}");
+    let armed = set("Approved", (3, 0, 2, 0), false, true);
+    assert!(armed.contains("auto-merge on") && armed.contains("Cancel auto-merge") && !armed.contains("Merge when ready"), "{armed}");
     done();
 }
 
@@ -314,5 +350,47 @@ fn the_card_is_kept_open_or_closed_for_every_chat() {
     assert_eq!(args_of(&calls).len(), reads, "already open: nothing read again");
     show(false);
     assert!(chat::with(|c| crate::branch::panel(c)).is_none());
+    done();
+}
+
+/// The card's third group lists the session's background tasks as the side panel does, and is not there without any.
+#[test]
+fn the_card_lists_a_running_background_task_in_a_third_group_and_has_none_without_one() {
+    world();
+    ready("feature/pay");
+    toggle();
+    task::block_on(async {});
+    assert!(!card_json().contains("Background tasks"), "no group without tasks");
+    assert!(!wings_plugin::ui::tree_json(chat::with(|c| header_button(c))).to_string().contains("\"Dot\""));
+    chat::with(|c| {
+        c.session.tasks = vec![crate::session::Task { id: "a".into(), kind: "local_bash".into(), description: "Run the dev server".into(), call: String::new(), started: 1000, ended: None, ended_at: 0, stopping: false, output: None, error: None, ambient: false }];
+    });
+    let card = card_json();
+    assert!(card.contains("Background tasks · 1 running") && card.contains("Run the dev server"), "{card}");
+    assert!(card.contains("Stop this task"), "{card}");
+    toggle();
+    let button = wings_plugin::ui::tree_json(chat::with(|c| header_button(c))).to_string();
+    assert!(button.contains("\"Dot\"") && button.contains("A background task is running"), "{button}");
+    chat::with(|c| c.session.tasks.clear());
+    done();
+}
+
+/// What the side panel used to hold is in the card now, each group only while it has something: a subagent is a group of
+/// its own, a block auto mode made another, and none of them is there before.
+#[test]
+fn the_card_has_the_subagents_group_while_the_session_has_one() {
+    world();
+    ready("feature/pay");
+    chat::with(|c| c.session = crate::session::Session::default());
+    toggle();
+    task::block_on(async {});
+    assert!(!card_json().contains("Subagents"), "no group without subagents");
+    chat::with(|c| {
+        c.session.hear(&json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan the parser", "subagent_type": "Explore", "prompt": "scan" } }] } }));
+    });
+    let card = card_json();
+    assert!(card.contains("Subagents · ") && card.contains("scan the parser"), "{card}");
+    assert!(card.contains("\"scroll\":true"), "the card scrolls inside itself: {card}");
+    chat::with(|c| c.session = crate::session::Session::default());
     done();
 }

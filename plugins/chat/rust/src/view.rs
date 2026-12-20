@@ -90,32 +90,17 @@ const PAGE_NODES: usize = 4_800;
 /// The least the conversation keeps, whatever the rest of the page takes.
 const BUDGET_LEAST: usize = 600;
 
-/// The most subagents the side panel lists, the newest, as it sends a row for each.
+/// The most subagents the place card lists, the newest, as it sends a row for each.
 const SUBAGENTS_LISTED: usize = 60;
 
-/// How many nodes the conversation may make: `BUDGET`, less what the rest of the page (the header, the message box and the side
-/// panel, whose lists grow with the session) and the reply being written take from the page's 5,000.
+/// How many nodes the conversation may make: `BUDGET`, less what the rest of the page (the header, the message box and the place
+/// card, whose lists grow with the session) and the reply being written take from the page's 5,000.
 fn budget(c: &Chat) -> usize {
-    let side: usize = if side_shown(c) { side(c).iter().map(Node::count).sum() } else { 0 };
-    let outside = header(c).count() + composer(c).count() + side + BUDGET / 4;
+    let card: usize = crate::branch::panel(c).map_or(0, |card| card.count());
+    let outside = header(c).count() + composer(c).count() + card + BUDGET / 4;
     PAGE_NODES.saturating_sub(outside).clamp(BUDGET_LEAST, BUDGET)
 }
-/// The side panel's width, while it is in the chat. It floats over the right of the tab and takes no width from the
-/// conversation, which stays centered in the whole tab. The column is 760 wide, drawn with 8 points of margin either side,
-/// so the panel sits beside it while the tab holds that and the panel (with its 12 points of padding) either side of the
-/// centre; narrower, it covers the conversation's right side down to the message box, and Escape or a press outside puts
-/// it away.
-const SIDE: u32 = 340;
-/// In a narrower tab, the open panel moves the conversation and the message box left, only as far as keeps the column
-/// (with its 8 points of margin either side) clear of the panel: they went under it, cutting off long lines, code and
-/// errors. That needs a tab that holds a column of at least 480 points and the panel; with a prompt rail, one that keeps
-/// the rail's room beside the whole column once it is moved (the app's 64-point rail and 28-point gap either side, and the
-/// app's 8-point steps), so moving never takes the rail away.
-/// The widest the collapsed pill gets: the panel's own width. Past it the project and branch are cut.
-const RAIL_MOST: u32 = SIDE;
-/// How tall the open panel is at most, above the conversation, before its sections scroll inside it.
-const INLINE_HEIGHT: u32 = 220;
-/// The most subagents the session panel lists.
+
 /// How tall a panel section's list is at most, in points: about eight of a pull request's 34-point rows. Past it the list scrolls inside.
 pub(crate) const LIST_HEIGHT: u32 = 280;
 pub fn view() -> Vec<Node> {
@@ -229,44 +214,6 @@ fn conversation_column(c: &Chat) -> Node {
 /// Lucide's `zap`, on the fast mode button.
 const FAST: [&str; 1] = ["M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"];
 
-/// Whether the side panel is on the page while it is in the chat: by default, at any width, beside the conversation in a
-/// wide tab and over it in a narrow one. The header's button turns it off for every chat.
-fn side_shown(c: &Chat) -> bool {
-    c.side_open
-}
-
-/// Whether the panel in the chat is collapsed to its rail: as you left it with the panel's own button, else collapsed while
-/// the tab is narrow enough for the panel to cover the conversation, and open where it sits beside it.
-pub(crate) fn side_railed(c: &Chat) -> bool {
-    c.side_rail.unwrap_or(c.narrow == Some(true))
-}
-
-/// Whether the open panel sits above the conversation, in the flow: in a tab narrow enough for it to float over the conversation
-/// (where it covered the first messages, a question's text and an error) and without room to set the conversation in beside it.
-fn side_inline(c: &Chat) -> bool {
-    c.narrow == Some(true) && side_shown(c) && !side_railed(c) && !c.inset
-}
-
-/// `nodes` in a bar of the conversation's width, which has the padding a page without one lacks.
-fn in_bar(c: &Chat, nodes: impl IntoIterator<Item = Node>) -> Node {
-    Node::new("Bar").prop("edge", "none").child(stack().prop("maxWidth", column_of(c)).children(nodes))
-}
-
-/// The collapsed panel's pill, in the flow above the conversation, in a tab narrow enough for the panel to float over it: at
-/// the top right of the column it sat on the first message and cut its text.
-fn pill_in_flow(c: &Chat) -> Option<Node> {
-    if !side_shown(c) || !side_railed(c) || c.narrow != Some(true) {
-        return None;
-    }
-    rail(c, side_sections(c, true).is_empty()).map(|pill| in_bar(c, [row().prop("justify", "end").child(pill)]).key("side-pill"))
-}
-
-/// What is alive in the session panel: a terminal Claude opened, a background task and a subagent that run.
-pub fn live_in_side(c: &Chat) -> usize {
-    let subagents = c.session.helper_calls().filter(|tool| c.session.runs(tool)).count();
-    c.lent.iter().filter(|lent| lent.agent).count() + c.session.tasks.iter().filter(|task| task.active()).count() + subagents
-}
-
 /// How wide the page is at least for the header's words: the title, the changes, the checklist and the helpers spelled out,
 /// the ring and the menu, and in the Chat view Wings' "Open in" at the row's end. Narrower, it drops its words step by step
 /// (`header_drops`), down to icons and counts.
@@ -292,7 +239,7 @@ fn header_drops(c: &Chat) -> u8 {
 /// The header's buttons with `drops` of their words dropped (`header_drops`).
 fn header_actions(c: &Chat, drops: u8) -> Node {
     let tight = drops >= 3;
-    actions(c, drops, crate::pane::strip(c, tight), Some(crate::place::header_button()), crate::ring::trigger(c, tight))
+    actions(c, drops, crate::pane::strip(c, tight), Some(crate::place::header_button(c)), crate::ring::trigger(c, tight))
 }
 
 /// Room the header keeps for the status dot and the title with its folder, and for Wings' "Open in" at the row's end.
@@ -386,7 +333,7 @@ fn header(c: &Chat) -> Node {
     let place = (!c.folder.is_empty()).then(|| c.branch.as_ref().map_or_else(|| c.folder.clone(), |branch| format!("{} · {branch}", c.folder)));
     let hover = place.as_ref().map_or_else(|| name.clone(), |place| format!("{name}\n{place}"));
     let drops = header_drops(c);
-    let switcher = Some(crate::place::header_button());
+    let switcher = Some(crate::place::header_button(c));
     let title = row()
         .prop("gap", "m")
         .prop("align", "center")
@@ -490,7 +437,6 @@ fn more_menu(c: &Chat) -> Node {
         Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
         Some(crate::search::menu_item(c)),
         remote_item(c),
-        session_item(c),
         crate::titles_view::menu_item(c),
         crate::fork_view::menu_item(c),
         crate::auto_continue::menu_item(c),
@@ -504,17 +450,6 @@ fn more_menu(c: &Chat) -> Node {
     .chain([menu_item("Chat settings", chat::open_settings)])
     .collect();
     wings_plugin::ui::menu(trigger, items, true)
-}
-
-/// The More menu's row for the Session pane, which holds what the side panel's card did besides the changes, the checklist and
-/// the helpers. Only where it has something to show, or is open.
-fn session_item(c: &Chat) -> Option<Node> {
-    use crate::pane::Pane;
-    if !(crate::pane::has(c, Pane::Session) || c.pane == Some(Pane::Session)) {
-        return None;
-    }
-    let open = c.pane == Some(Pane::Session);
-    Some(menu_item(if open { "Hide session details" } else { "Session details" }, || crate::pane::toggle(Pane::Session)))
 }
 
 /// Said once under a new chat's prompt: the moving background can be turned plain in Settings.
@@ -853,10 +788,15 @@ pub(crate) fn work_open(c: &Chat, work: &Work) -> bool {
 
 /// The line a finished turn's work folds under, over its answer: "Worked for 1m 12s", with what the turn spent as the
 /// footer said it before. A click opens the work where it was, and shuts it again.
-fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
+/// `notes` is how many of Claude's replies on the way the shut line holds, which it counts.
+fn work_line(work: &Work, open: bool, notes: usize, c: &Chat) -> Node {
     let (said, hover) = match c.session.row_at(work.worked) {
         Some(Row::Worked(ms, spend)) => crate::spend::worked(&took(ms), &spend, c.session.meter.per_token),
         _ => ("Worked".to_owned(), None),
+    };
+    let said = match notes {
+        0 => said,
+        notes => format!("{said} · {}", plural(notes, "note")),
     };
     let words = text(said).prop("tone", "muted").prop("truncate", true);
     let words = match hover {
@@ -874,23 +814,37 @@ fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
 }
 
 /// The blocks of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`, newest first, and
-/// where they start: each reply Claude wrote on the way, up to the next, under the "Worked for" line the rest folds into.
-/// None when no turn's work ends there, or it shows open.
+/// where they start: each reply on the way that answers something (`answers`), up to the next, under the "Worked for" line
+/// the rest folds into, its runs and its progress notes alike. None when no turn's work ends there, or it shows open.
 fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Vec<Block>)> {
     let work = work_before(c, walk, at).filter(|work| !work_open(c, work))?;
     let start = work.start.max(from);
-    let (mut blocks, mut end) = (Vec::new(), at);
+    let (mut blocks, mut end, mut notes) = (Vec::new(), at, 0);
     for reply in walk.within(start, at).rev() {
-        let Some(row @ Row::Reply(_)) = c.session.row_at(reply) else {
+        let Some(row @ Row::Reply(said)) = c.session.row_at(reply) else {
             continue;
         };
+        if !answers(said) {
+            notes += 1;
+            continue;
+        }
         if let Some(node) = item_node(reply, row, c, true) {
             blocks.push(Block { start: reply, end, node: placed(c, reply, end, node), edited: None });
             end = reply;
         }
     }
-    blocks.push(Block { start, end, node: placed(c, start, end, work_line(&work, false, c)), edited: None });
+    blocks.push(Block { start, end, node: placed(c, start, end, work_line(&work, false, notes, c)), edited: None });
     Some((start, blocks))
+}
+
+/// Whether a reply Claude wrote on the way answers something, so it stays out of the fold: one with a list, a table or more
+/// than one paragraph, like the answer to the first of two questions. A line like "Reading the tests now." folds.
+fn answers(said: &str) -> bool {
+    let lines: Vec<&str> = said.trim().lines().map(str::trim).collect();
+    let listed = lines.iter().any(|line| {
+        line.starts_with("- ") || line.starts_with("* ") || line.starts_with('|') || line.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    listed || lines.windows(2).any(|pair| pair[0].is_empty() && !pair[1].is_empty())
 }
 
 /// The blocks the page shows of what ends before `end`, newest first: from there back to `from` until the page's budget is
@@ -910,7 +864,7 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
         at = start;
         made.extend(shown);
         // Over an open turn's work, once its first block is in: the line that shuts it.
-        made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, c), edited: None }));
+        made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, 0, c), edited: None }));
         for block in made {
             let size = block.size();
             if spent + size > budget {
@@ -2193,12 +2147,6 @@ fn composer(c: &Chat) -> Node {
     )
 }
 
-/// Whether the usage capsule is drawn under the session panel's card (the panel is open in the chat); else it sits under the
-/// message box: the panel is collapsed to its rail or put away.
-fn usage_in_panel(c: &Chat) -> bool {
-    side_shown(c) && !side_railed(c)
-}
-
 /// Context, the 5-hour limit and the week as three small raised pills, floating under the session panel's card or, where
 /// there is none, under the message box.
 fn usage_row(c: &Chat) -> Option<Node> {
@@ -2304,115 +2252,12 @@ fn pasted(c: &Chat) -> Option<Node> {
     crate::pictures_view::pasted(&c.images, chat::remove_image)
 }
 
-/// What the collapsed panel says: the folder and branch, and what the working tree changed, as the open panel's first rows do.
-fn rail_place(c: &Chat) -> Option<String> {
-    match (c.folder.is_empty(), &c.branch) {
-        (true, _) => None,
-        (false, Some(branch)) => Some(format!("{} · {branch}", c.folder)),
-        (false, None) => Some(c.folder.clone()),
-    }
-}
-
-/// The floating pane's width for the pill, as wide as what it says (about 6.3 points a character at the small size, which is
-/// an estimate: the pane has a width, not a size from its content), up to the panel's own width.
-fn rail_width(c: &Chat) -> u32 {
-    let place = rail_place(c).map_or("Session".len(), |place| place.chars().count());
-    let changes = chat::changes(c).map_or(0, |total| format!("+{} −{}", total.added, total.removed).chars().count() + 1);
-    let badge = if live_in_side(c) > 0 { 30 } else { 0 };
-    // The pane's padding either side, the button's, the chevron and the gaps.
-    (24 + 40 + 20 + (place as u32 + changes as u32) * 63 / 10 + badge).clamp(120, RAIL_MOST)
-}
-
-/// The collapsed panel: one pill, as tall as a header control, that says the folder, branch and changes and opens the panel
-/// when pressed. Nothing when the panel has nothing to say.
-fn rail(c: &Chat, no_sections: bool) -> Option<Node> {
-    let live = live_in_side(c);
-    if no_sections && live == 0 {
-        return None;
-    }
-    let place = rail_place(c).unwrap_or_else(|| "Session".to_owned());
-    let title = if live == 0 { "Expand the side panel".to_owned() } else { format!("Expand the side panel, {live} running") };
-    let mut face = row().prop("gap", "s").prop("align", "center").child(text(place.as_str()).prop("size", "small").prop("tone", "muted").prop("truncate", true).prop("grow", true));
-    if let Some(total) = chat::changes(c) {
-        let (added, removed) = (total.added, total.removed);
-        face = face.child(fact(format!("+{added}"), "success")).child(fact(format!("−{removed}"), "danger"));
-    }
-    if live > 0 {
-        face = face.child(badge(live.to_string(), Some("info")));
-    }
-    face = face.child(icon(24, 2.0, &icons::CHEVRON_LEFT).prop("size", 14));
-    Some(button("", "outline", false, || chat::set_side_rail(false)).prop("size", "sm").prop("label", "Expand the side panel").prop("title", title.as_str()).child(face).key("side-rail"))
-}
-
-/// The panel on the right, quiet beside the conversation: a header with the button that collapses it, the folder and
-/// branch, and the sections below, in a raised card. Collapsed, it is a slim rail with the button that opens it again and
-/// how many things run in it. Nothing when there is nothing to say yet. The terminals Claude opened are in the dock instead
-/// (`dock.rs`).
-fn side(c: &Chat) -> Vec<Node> {
-    let (cards, capsule) = side_parts(c);
-    cards.into_iter().chain(capsule).collect()
-}
-
-/// `side` as the panel's cards and the usage capsule under them, which float apart where the panel sits above the conversation.
-fn side_parts(c: &Chat) -> (Vec<Node>, Option<Node>) {
-    let sections = side_sections(c, true);
-    if side_railed(c) {
-        return (rail(c, sections.is_empty()).into_iter().collect(), None);
-    }
-    // The usage capsule floats under the card, outside it, with a gap the pane's own gap makes.
-    let capsule = usage_row(c);
-    if sections.is_empty() {
-        return (Vec::new(), capsule);
-    }
-    let collapse = icon_button("Collapse the side panel", &icons::CHEVRON_RIGHT, || chat::set_side_rail(true)).tooltip("Collapse the side panel to a rail");
-    let top = row().prop("align", "center").child(inset(muted("Session").prop("size", "small")).prop("grow", true)).child(collapse).key("side-collapse");
-    // Taller than the room it has, the card keeps its edge and its sections scroll inside it.
-    let body = stack().prop("gap", "m").child(top).children(sections);
-    let summary = if side_inline(c) {
-        card().prop("variant", "raised").child(wings_plugin::ui::scroll_within(INLINE_HEIGHT, [body]))
-    } else {
-        card().prop("variant", "raised").prop("scroll", true).child(body)
-    };
-    (vec![summary], capsule)
-}
-
-/// The session panel's sections, which the chat draws in its own card: the
-/// folder and branch when `place`, what the working tree changed, how full the context is
-/// and how much of your plan's limits is used, the background tasks, the folders you added, the pull requests and issues the
-/// conversation names, the panes plugins opened, and the session's subagents, each of which opens in the sidebar. Those with
-/// nothing to say are left out.
-pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
-    let small = |said: String| text(said).prop("size", "small");
+/// What the place card lists under its folder and branch, each group shown only when it has something:
+/// calls auto mode blocked, bookmarks, the plan, background and
+/// scheduled tasks, the folders you added, the pull requests and issues the conversation names, mentioned files, the panes
+/// plugins opened and the session's subagents.
+pub(crate) fn card_sections(c: &Chat) -> Vec<Node> {
     let mut sections: Vec<Node> = Vec::new();
-    let mut head = stack().prop("gap", "xs");
-    let place = place.then(|| match (c.folder.is_empty(), &c.branch) {
-        (true, _) => None,
-        (false, Some(branch)) => Some(format!("{} · {branch}", c.folder)),
-        (false, None) => Some(c.folder.clone()),
-    });
-    if let Some(Some(place)) = place {
-        head = head.child(inset(small(place.clone()).prop("tone", "muted").prop("truncate", true).prop("title", place)));
-    }
-    // What the repo has uncommitted, with git's counts; where the folder is in no repo, what Claude changed.
-    if let Some(total) = chat::changes(c) {
-        let (added, removed, elsewhere) = (total.added, total.removed, total.elsewhere);
-        // Outside a git repo, the files Claude changed outside the folder aren't the folder's changes: they are counted apart.
-        let elsewhere = (elsewhere > 0).then(|| small(format!("+{elsewhere} elsewhere")).prop("tone", "muted"));
-        head = head.child(
-            list_button(
-                [small(format!("Changes · {}", plural(total.files, "file"))).prop("grow", true)]
-                    .into_iter()
-                    .chain(elsewhere)
-                    .chain([fact(format!("+{added}"), "success"), fact(format!("−{removed}"), "danger")]),
-                chat::review_changes,
-            )
-            .prop("title", "Review the uncommitted changes in the diff viewer"),
-        );
-        // A click shows Wings' Changes sidebar, which lists the folder's whole working tree.
-        head = head.child(list_button([small("Open Changes".into()).prop("grow", true).prop("tone", "muted")], chat::open_changes).prop("title", "Open Changes"));
-    }
-    sections.push(head);
-    sections.extend(crate::pull_view::section(c));
     sections.extend(crate::blocked::section(c));
     sections.extend(crate::bookmarks::section(c));
     sections.extend(crate::plan_doc_view::section(c));
@@ -2423,23 +2268,6 @@ pub(crate) fn side_sections(c: &Chat, place: bool) -> Vec<Node> {
     sections.extend(crate::mods_view::panes(c));
     sections.extend(subagents(c));
     // A stack with nothing in it takes room: leave out the sections that have nothing.
-    sections.into_iter().filter(|section| section.count() > 1).collect()
-}
-
-/// What the Session pane holds, the rest of what the side panel's card did besides the changes (the Changes pane), the
-/// subagents and blocked calls (the Blocked pane): the pull requests and issues the conversation names, bookmarks, the plan,
-/// background and scheduled tasks, the folders you added, mentioned files, and the panes plugins opened. Those with nothing
-/// to say are left out.
-pub(crate) fn session_sections(c: &Chat) -> Vec<Node> {
-    let mut sections: Vec<Node> = Vec::new();
-    sections.extend(crate::pull_view::section(c));
-    sections.extend(crate::bookmarks::section(c));
-    sections.extend(crate::plan_doc_view::section(c));
-    sections.extend(crate::tasks_view::section(c));
-    sections.extend(crate::scheduled_view::section(c));
-    sections.extend(crate::fork_view::folders(c));
-    sections.extend(crate::refs_view::section(c));
-    sections.extend(crate::mods_view::panes(c));
     sections.into_iter().filter(|section| section.count() > 1).collect()
 }
 

@@ -1,5 +1,5 @@
 //! Bookmarks on messages: a button in the row under your message and under Claude's reply, and a Bookmarks section in the
-//! session panel (`view::side_sections`) whose rows scroll the conversation to the message (as a click on the prompt rail
+//! session panel (the place card) whose rows scroll the conversation to the message (as a click on the prompt rail
 //! does) and remove the bookmark.
 //!
 //! They are kept in the plugin's storage under `bookmarks/<session id>`, so they come back when you resume the session.

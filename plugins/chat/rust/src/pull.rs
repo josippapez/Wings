@@ -1,4 +1,4 @@
-//! The pull request of the branch the chat's folder is on, for the side panel (`pull_view.rs`). The PR tracker plugin
+//! The pull request of the branch the chat's folder is on, for the place card (`place.rs`). The PR tracker plugin
 //! knows every forge, so the data is its `pull_request` tool (`callTools` in the manifest), asked by folder because a
 //! chat is no terminal pane; this file keeps what it answered and acts on it. Nothing here calls a forge, except the
 //! merge and its auto-merge, which run `gh pr merge` and so are for GitHub only (`Pr::github`). It is read again after a branch change, and
@@ -193,9 +193,9 @@ pub fn checks_text((passed, failed, running, queued): (u64, u64, u64, u64)) -> S
     if said.is_empty() { "No checks".into() } else { said.join(", ") }
 }
 
-/// Whether the Session pane shows, with this section open: what is not seen is not read.
-fn visible(c: &chat::Chat) -> bool {
-    c.pane == Some(crate::pane::Pane::Session) && !c.panel_closed.iter().any(|shut| shut == "pull")
+/// Whether the place card shows, with the branch's pull request in it: what is not seen is not read.
+fn visible(_c: &chat::Chat) -> bool {
+    crate::branch::is_open()
 }
 
 /// Reads the PR of the branch now. A read that fails keeps what the panel showed for this branch.
@@ -529,13 +529,12 @@ mod tests {
 
     const FOUND: &str = r##"{ "supported": true, "found": true, "provider": "GitHub", "github": true, "number": 12, "ref": "#12", "title": "Add the cart", "url": "https://github.com/acme/shop/pull/12", "state": "open", "draft": false, "label": "Approved", "tone": "success", "review": "Approved", "checks": { "passed": 3, "failed": 0, "running": 1 }, "mergeable": false }"##;
 
-    fn reset(branch: Option<&str>, shown: bool) {
+    fn reset(branch: Option<&str>, _shown: bool) {
         host::testing::set_now(1_000_000.0);
         with(|p| *p = Pull { load: Load::Idle, branch: None, reading: None, merge: Merge::Idle, auto: Auto::Idle, asking: false, default: None });
         chat::with(|c| {
             c.cwd = "/work/shop".into();
             c.branch = branch.map(str::to_owned);
-            c.side_open = shown;
             c.panel_closed.clear();
         });
     }
@@ -653,10 +652,6 @@ mod tests {
         let asks = tracker(Ok(json!({ "text": FOUND })));
         tick();
         task::block_on(async {});
-        chat::with(|c| {
-            c.pane = Some(crate::pane::Pane::Session);
-            c.panel_closed = vec!["pull".into()];
-        });
         tick();
         task::block_on(async {});
         assert_eq!(asks.get(), 0);
@@ -664,10 +659,11 @@ mod tests {
         after_git();
         task::block_on(async {});
         assert_eq!(asks.get(), 1);
-        chat::with(|c| c.panel_closed.clear());
+        crate::branch::show(true);
         tick();
         task::block_on(async {});
         assert_eq!(asks.get(), 2);
+        crate::branch::show(false);
     }
 
     #[test]

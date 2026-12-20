@@ -273,9 +273,9 @@ mod tests {
         assert_eq!(chat::with(|c| (c.pane, c.full)), (Some(Pane::Review), None));
         heard(&input(), Some(true));
         assert_eq!(chat::with(|c| (c.pane, c.full)), (None, None), "a narrow page waits for the card's button");
-        chat::with(|c| c.pane = Some(Pane::Session));
+        chat::with(|c| c.pane = Some(Pane::Tasks));
         chat::with(|c| arrive(c, &line(&input())));
-        assert_eq!(chat::with(|c| c.pane), Some(Pane::Session), "a pane you opened stays");
+        assert_eq!(chat::with(|c| c.pane), Some(Pane::Tasks), "a pane you opened stays");
         // Before the page measured it waits for the room, as a terminal does.
         heard(&input(), None);
         assert_eq!(chat::with(|c| c.pane), None);

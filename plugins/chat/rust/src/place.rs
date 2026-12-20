@@ -1,7 +1,8 @@
-//! Where the chat works, from the header's one button: a card floating under it, in two groups. The first is the folder (shown
+//! Where the chat works, from the header's one button: a card floating under it. Its first group is the folder (shown
 //! in the file manager), the editor it opens in, and the folder's project scripts, commands kept per folder that run in a
 //! terminal beside the chat. The second is the branch (its row opens the list of `branch.rs`), its pull request with Merge,
-//! and what the branch changed against the branch it will be merged into, which opens in the diff viewer.
+//! and what the branch changed against the branch it will be merged into, which opens in the diff viewer. The rest of what the session holds (`view::card_sections`: background tasks, bookmarks, subagents...) is a group each, shown only
+//! while it has something. The card scrolls inside itself when the page is short.
 
 use std::cell::RefCell;
 
@@ -72,6 +73,12 @@ pub fn toggle() {
     drop(prefs::place_card().set(open));
 }
 
+/// Opens the card, as a slash command that lists something does, and keeps it so for every chat.
+pub fn open() {
+    show(true);
+    drop(prefs::place_card().set(true));
+}
+
 /// Opens or closes the card: as you left it when the chat opens, and as you open or close it in another chat.
 pub fn show(open: bool) {
     if crate::branch::is_open() == open && !crate::branch::is_listing() {
@@ -93,8 +100,11 @@ pub fn refresh() {
 }
 
 /// The header's button: an icon, with the card's contents in its tooltip.
-pub fn header_button() -> Node {
-    let variant = if crate::branch::is_open() { "secondary" } else { "ghost" };
+pub fn header_button(c: &chat::Chat) -> Node {
+    let open = crate::branch::is_open();
+    let variant = if open { "secondary" } else { "ghost" };
+    // A background task running while the card is shut: a working dot after the icon, which the app turns itself.
+    let running = !open && crate::tasks_view::background(c) > 0;
     Node::new("Button")
         .prop("variant", variant)
         .prop("size", "icon-sm")
@@ -102,6 +112,7 @@ pub fn header_button() -> Node {
         .prop("title", "Where this chat works: the folder, the editor, the branch, its pull request and the changes")
         .on("onClick", |_| toggle())
         .child(icon(24, 2.0, &icons::PANEL_RIGHT).prop("size", 16))
+        .maybe(running.then(|| ui::dot().prop("state", "working").prop("title", "A background task is running")))
         .key("place")
 }
 
@@ -161,6 +172,11 @@ fn row_words(said: &str) -> Node {
 
 fn end_words(said: impl Into<String>) -> Node {
     muted(said).prop("size", "small").prop("truncate", true)
+}
+
+/// A pull request's status under its title: wraps onto a second line beside Merge, as the title does, so none of it is cut.
+fn status_words(said: String, tone: &str) -> Node {
+    muted(said).prop("size", "small").prop("clamp", true).prop("tone", tone)
 }
 
 fn chevron() -> Node {
@@ -302,27 +318,91 @@ fn branch_row(c: &chat::Chat, branch: &str) -> Node {
         .key("place-branch")
 }
 
-/// The branch's pull request: its title over two lines, its number muted under it and Merge at the end while GitHub would
-/// merge it; or a row that has Claude make one.
+/// What the row says under the title and in what tone: the number, then what the pull request is. Open, its review and its
+/// checks (red while one failed, green only when checks passed: "No checks" in green read as a pass) and "auto-merge" when
+/// GitHub merges it by itself.
+fn pr_status(pr: &crate::pull::Pr) -> (String, &'static str) {
+    use crate::pull::State;
+    match (pr.state, pr.draft) {
+        (State::Merged, _) => (format!("{} · Merged", pr.reference), "muted"),
+        (State::Closed, _) => (format!("{} · Closed", pr.reference), "danger"),
+        (State::Open, draft) => {
+            let (passed, failed, running, queued) = pr.checks;
+            let tone = if failed > 0 { "danger" } else if running + queued > 0 || passed == 0 { "muted" } else { "success" };
+            let mut said = vec![pr.reference.clone()];
+            said.extend(draft.then(|| "Draft".to_owned()));
+            said.extend(Some(pr.review.clone()).filter(|review| !review.is_empty()));
+            said.push(crate::pull::checks_text(pr.checks));
+            said.extend((pr.github && pr.auto).then(|| "auto-merge on".to_owned()));
+            (said.join(" · "), tone)
+        }
+    }
+}
+
+/// The "…" menu of the pull request's row: what the row doesn't show, as the side panel's section offered it. Open in the
+/// browser always; while it is open, auto-merge, Fix CI while a check failed, and Address review comments.
+fn pull_menu(c: &chat::Chat, pr: &crate::pull::Pr, working: bool, asking: bool) -> Node {
+    use crate::{pull, view::menu_item};
+    let url = pr.url.clone();
+    let mut items = vec![menu_item("View in the browser", move || host::open_url(&url)).prop("title", "Open it in the browser")];
+    if pr.state == pull::State::Open {
+        if pr.github && pr.auto {
+            items.push(menu_item("Cancel auto-merge", pull::cancel_auto).prop("disabled", working).prop("title", "GitHub won't merge it by itself any more"));
+        } else if pr.github && !pr.draft && !pr.mergeable {
+            items.push(menu_item("Merge when ready", pull::arm_auto).prop("disabled", working).prop("title", "Have GitHub merge it by itself once its checks and reviews allow"));
+        }
+        let no_claude = c.input.is_none() || asking;
+        if pr.checks.1 > 0 {
+            items.push(menu_item("Fix CI", pull::fix_ci).prop("disabled", no_claude).prop("title", "Send Claude the failed checks and the ends of their logs to fix"));
+        }
+        items.push(menu_item("Address review comments", pull::address_review).prop("disabled", no_claude).prop("title", "Send Claude the open review comments to answer in code"));
+    }
+    let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", "More about the pull request").prop("title", "More about the pull request").child(icon(24, 2.0, &icons::ELLIPSIS).prop("size", 14));
+    ui::menu(trigger, items, true)
+}
+
+/// The branch's pull request: its title over two lines, its number and state muted under it, Merge while GitHub would merge
+/// it and a "…" menu with the rest of what can be done to it; or a row that has Claude make one.
 fn pull_row(c: &chat::Chat) -> Option<Node> {
     let branch = c.branch.as_deref()?;
-    let found = crate::pull::with(|p| match (&p.load, p.branch.as_deref() == Some(branch)) {
-        (crate::pull::Load::Found(pr), true) => Some(pr.clone()),
-        _ => None,
+    let (found, auto, asking, failed) = crate::pull::with(|p| {
+        let same = p.branch.as_deref() == Some(branch);
+        let pr = match (&p.load, same) {
+            (crate::pull::Load::Found(pr), true) => Some(pr.clone()),
+            _ => None,
+        };
+        let failed = match (&p.load, same) {
+            (crate::pull::Load::Failed(why), true) => Some(why.clone()),
+            _ => None,
+        };
+        (pr, p.auto.clone(), p.asking, failed)
     });
+    if let Some(why) = failed {
+        return Some(muted(why).prop("size", "small").prop("tone", "danger").key("place-pr-failed"));
+    }
     let Some(pr) = found else {
         let create = place_row(&crate::pull_view::PR_ICON, row_words("Create PR"), Some(chevron()), crate::pull::create).prop("disabled", c.input.is_none());
         return crate::pull::can_create(c).then(|| create.prop("title", "Ask Claude to push the branch and open a pull request for it").key("place-create-pr"));
     };
     let open = pr.url.clone();
+    let (said, tone) = pr_status(&pr);
+    // Which checks are still to finish, so "1 queued" says which, in the tooltip.
+    let now = host::now();
+    let pending: Vec<String> = if pr.state == crate::pull::State::Open { pr.pending.iter().map(|check| crate::pull::pending_text(check, now)).collect() } else { Vec::new() };
     let words = stack()
         .prop("gap", "none")
         .child(text(truncate(&pr.title, TITLE_SHOWN)).prop("size", "small").prop("clamp", true).prop("title", pr.title.as_str()))
-        .child(end_words(if pr.state == crate::pull::State::Open { format!("{} · {}", pr.reference, crate::pull::checks_text(pr.checks)) } else { pr.reference.clone() }));
+        .child(if pending.is_empty() { status_words(said, tone) } else { status_words(said, tone).prop("title", pending.join("\n")) });
     let head = place_row(&crate::pull_view::PR_ICON, words, None, move || crate::chat::open_in_plugin_or_browser(&open)).prop("title", pr.title.as_str());
     let merge = (pr.state == crate::pull::State::Open && pr.github && pr.mergeable)
         .then(|| button("Merge", "outline", false, crate::pull::ask_merge).prop("size", "sm").prop("title", "Merge it on GitHub, after you confirm"));
-    Some(row().prop("gap", "s").prop("align", "center").child(stack().prop("grow", true).child(head)).maybe(merge).key("place-pr"))
+    // What the last auto-merge try said when it failed.
+    let auto_failed = match &auto {
+        crate::pull::Auto::Failed(why) => Some(muted(why.as_str()).prop("size", "small").prop("tone", "danger").key("place-pr-auto-failed")),
+        _ => None,
+    };
+    let line = row().prop("gap", "xs").prop("align", "center").child(stack().prop("grow", true).child(head)).maybe(merge).child(pull_menu(c, &pr, auto == crate::pull::Auto::Running, asking));
+    Some(stack().prop("gap", "xs").child(line).maybe(auto_failed).key("place-pr"))
 }
 
 /// What the branch changed: against its target when git found one ("Changes vs main", opened in the diff viewer), else the
@@ -341,7 +421,10 @@ fn changes_row(c: &chat::Chat) -> Option<Node> {
         );
     }
     chat::changes(c).map(|total| {
-        place_row(&crate::pane::DIFF, row_words(&plural(total.files, "changed file")), Some(counts(total.added, total.removed)), chat::review_changes)
+        // Outside a git repo, what Claude changed outside the folder isn't the folder's changes: it is counted apart.
+        let elsewhere = (total.elsewhere > 0).then(|| end_words(format!("+{} elsewhere", total.elsewhere)));
+        let end = row().prop("gap", "s").maybe(elsewhere).child(counts(total.added, total.removed));
+        place_row(&crate::pane::DIFF, row_words(&plural(total.files, "changed file")), Some(end), chat::review_changes)
             .prop("title", "Open the uncommitted changes in the diff viewer")
             .key("place-changes")
     })
@@ -353,8 +436,12 @@ pub fn card(c: &chat::Chat) -> Node {
     folder.extend(editor_row(c));
     folder.extend(script_rows(c));
     let branch: Vec<Node> = c.branch.as_deref().map(|branch| branch_row(c, branch)).into_iter().chain(pull_row(c)).chain(changes_row(c)).collect();
-    let groups = [Some(stack().prop("gap", "xs").children(folder).key("place-folder-group")), (!branch.is_empty()).then(|| stack().prop("gap", "xs").children(branch).key("place-branch-group"))];
-    ui::rows_card(groups.into_iter().flatten()).key("place")
+    let mut groups = vec![Some(stack().prop("gap", "xs").children(folder).key("place-folder-group")), (!branch.is_empty()).then(|| stack().prop("gap", "xs").children(branch).key("place-branch-group"))];
+    // Under them what the session holds, each group only while it has something: blocked calls, bookmarks, the plan, background
+    // and scheduled tasks, added folders, mentioned pull requests and files, plugins' panes and subagents.
+    groups.extend(crate::view::card_sections(c).into_iter().map(Some));
+    // Taller than the room under the header, the card keeps its edge and its groups scroll inside it.
+    ui::rows_card(groups.into_iter().flatten()).prop("scroll", true).key("place")
 }
 
 #[cfg(test)]

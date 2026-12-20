@@ -242,9 +242,9 @@ fn a_terminal_claude_opened_before_the_page_measured_comes_in_once_it_has_room()
 fn a_terminal_claude_opens_leaves_a_pane_you_opened_alone() {
     setup(false);
     calls(|_| Value::Null);
-    chat::with(|c| c.pane = Some(Pane::Session));
+    chat::with(|c| c.pane = Some(Pane::Tasks));
     chat::with(|c| heard(c, vec![claudes(8, false)]));
-    assert_eq!(chat::with(|c| c.pane), Some(Pane::Session));
+    assert_eq!(chat::with(|c| c.pane), Some(Pane::Tasks));
 }
 
 #[test]

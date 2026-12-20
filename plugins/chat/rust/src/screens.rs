@@ -57,7 +57,7 @@ fn rewind() {
     }
 }
 
-/// Shows the session panel with `group` open, or says the group has nothing in it yet.
+/// Shows the place card with `group` open, or says the group has nothing in it yet.
 fn reveal(group: &'static str) {
     let (key, empty) = chat::with(|c| match group {
         "workflows" => ("tasks", (!c.session.flows.any()).then_some("No workflows have run in this chat yet")),
@@ -68,7 +68,7 @@ fn reveal(group: &'static str) {
         return note(said);
     }
     chat::set_panel_open(key, true);
-    chat::show_side();
+    crate::place::open();
 }
 
 /// The `n`th latest reply of Claude's, by its place in the conversation.
