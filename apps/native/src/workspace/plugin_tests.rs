@@ -5547,3 +5547,39 @@ fn a_project_with_no_tabs_opens_the_plugin_page_settings_say() {
     });
     fs::remove_dir_all(other).unwrap();
 }
+
+/// A file shown from a chat link widens the dock from nothing as a sidebar's diff widens, and showing another file in it
+/// leaves it as wide as it is.
+#[test]
+fn a_file_widens_the_dock_when_it_opens_and_not_when_another_file_replaces_it() {
+    let data = Data::temp();
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    window.draw();
+    let folder = std::env::temp_dir().join(format!("wings-file-widen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (one, two) = (folder.join("one.txt"), folder.join("two.txt"));
+    std::fs::write(&one, "one\n").unwrap();
+    std::fs::write(&two, "two\n").unwrap();
+    let show = |window: &mut TestAppWindow<Workspace>, file: &std::path::Path| {
+        window.update(|w, window, cx| w.show_file_view(file.to_path_buf(), None, window, cx));
+    };
+    let dock_width = || crate::ui::spot_at("file-dock").map_or(0.0, |at| at.size.width.as_f32());
+    show(&mut window, &one);
+    window.draw();
+    let full = window.read(|w, _| w.diff_width(px(1000.0)));
+    assert!(crate::ui::spot_at("file-dock").is_some());
+    assert!(dock_width() < full, "it starts narrower than its width: {} of {full}", dock_width());
+    // A frame at a time: the dock is in a piece that draws again for the frames the widening asks for.
+    window.draw();
+    app.advance_clock(crate::ui::motion::SLIDE / 2);
+    window.update(|_, window, cx| window.simulate_next_frame(cx));
+    window.draw();
+    assert!(dock_width() > 0.0 && dock_width() < full, "it is part way: {} of {full}", dock_width());
+    app.advance_clock(crate::ui::motion::SLIDE * 2);
+    window.update(|_, window, cx| window.simulate_next_frame(cx));
+    window.draw();
+    assert_eq!(dock_width(), full);
+    show(&mut window, &two);
+    window.draw();
+    assert_eq!(dock_width(), full, "switching files doesn't widen it again");
+}

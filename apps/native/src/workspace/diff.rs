@@ -366,28 +366,69 @@ impl Workspace {
             return None;
         }
         let viewer = self.docked_view()?;
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .w(px(self.diff_width(viewport)))
-                .h_full()
-                .flex()
-                .child(
+        let width = self.diff_width(viewport);
+        let card = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            // Flat beside the panes, with one line between them as a split's.
+            .border_l_1()
+            .border_color(rgba(HAIRLINE))
+            .bg(rgb(theme::surface()))
+            // Kept as last drawn until it changes, so a busy terminal beside it doesn't rebuild it.
+            .child(viewer.cached(StyleRefinement::default().size_full()));
+        if self.plugin_ui.diff.is_some() {
+            return Some(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(width))
+                    .h_full()
+                    .flex()
+                    .child(card)
+                    .child(self.diff_resize_edge(cx))
+                    .into_any_element(),
+            );
+        }
+        // A file widens from nothing to the dock's width as a sidebar's diff does. Its card is laid out once at its full
+        // width and the widening only uncovers it; the terminals beside it refit when the width holds still.
+        let panel = div()
+            .relative()
+            .flex_none()
+            .h_full()
+            .flex()
+            .child(
+                div().flex_1().min_w_0().relative().overflow_hidden().child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
-                        // Flat beside the panes, with one line between them as a split's.
-                        .border_l_1()
-                        .border_color(rgba(HAIRLINE))
-                        .bg(rgb(theme::surface()))
-                        // Kept as last drawn until it changes, so a busy terminal beside it doesn't rebuild it.
-                        .child(viewer.cached(StyleRefinement::default().size_full())),
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(width.max(0.0)))
+                        .flex()
+                        .child(card),
                 )
-                .child(self.diff_resize_edge(cx))
-                .into_any_element(),
+                .children(ui::spot(|| "file-dock".into())),
+            )
+            .child(self.diff_resize_edge(cx));
+        let duration = if motion::reduced(cx) {
+            Duration::ZERO
+        } else {
+            motion::SLIDE
+        };
+        let spring = motion::spring();
+        Some(
+            motion::tween(
+                panel,
+                ElementId::NamedInteger("docked-file".into(), self.plugin_ui.diff_dock.opened),
+                duration,
+                move |panel, t, _| {
+                    let share = if t >= 1.0 { 1.0 } else { spring(t) };
+                    panel.w(px(width * share))
+                },
+            )
+            .into_any_element(),
         )
     }
 
@@ -461,7 +502,12 @@ impl Workspace {
     pub(super) fn dock_beside_tab(&mut self, viewport: Pixels) -> bool {
         let fits = self.dock_fits(viewport);
         let tab = (!self.welcome).then(|| (self.config.project.clone(), self.shown.active));
+        let first = self.plugin_ui.file.is_none();
         let dock = &mut self.plugin_ui.diff_dock;
+        // A file shown while another is, as when switching files, doesn't widen the dock again.
+        if first {
+            dock.opened += 1;
+        }
         dock.sidebar = None;
         dock.fits = fits;
         dock.tab = tab;

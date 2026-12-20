@@ -2,7 +2,8 @@
 //! from where a plugin's diff docks (`diff.rs`), or filling the window without room for that. Its lines show with their
 //! numbers, coloured as the diff viewer colours them, and the line it was asked at is marked and scrolled to. A Markdown
 //! file reads as a page, with its source a click away. The header opens the file in the editor chosen in Settings, and
-//! its arrow in each other editor Wings found.
+//! its arrow in each other editor Wings found. An HTML file also opens in Wings' Browser, or by its arrow in the default
+//! browser.
 
 use std::{
     cell::Cell,
@@ -27,7 +28,7 @@ use crate::{
     fonts::{MONO, SANS},
     icons::{Icon, icon},
     markdown::{self, Block},
-    page::plugin::MAX_SHOWN_BYTES,
+    page::plugin::{Env, MAX_SHOWN_BYTES},
     theme,
     ui::{self, Variant, behaviors::EscapeExt},
     workspace::NotifyWorkspace,
@@ -44,6 +45,10 @@ pub(super) enum Event {
     Expand(bool),
     /// Open in the editor with this id, or in the one chosen in Settings.
     OpenInEditor(Option<String>),
+    /// Open an HTML file in Wings' Browser.
+    OpenInWingsBrowser,
+    /// Open an HTML file in the system's default browser.
+    OpenInDefaultBrowser,
 }
 
 /// What the viewer has to show.
@@ -74,6 +79,9 @@ pub(super) struct FileView {
     editors: Vec<(String, SharedString)>,
     menu: bool,
     menu_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The arrow beside "Open in Wings Browser", on an HTML file.
+    browser_menu: bool,
+    browser_bounds: Rc<Cell<Bounds<Pixels>>>,
     docked: bool,
     can_dock: bool,
     focus: FocusHandle,
@@ -91,6 +99,11 @@ impl Focusable for FileView {
 /// Whether `file` reads as a page.
 fn is_markdown(file: &Path) -> bool {
     file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
+}
+
+/// Whether `file` is a web page a browser can show.
+fn is_html(file: &Path) -> bool {
+    file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "html" | "htm"))
 }
 
 /// Reads `file` and splits it into what the viewer draws. Slow on a big file: run it off the window's thread.
@@ -159,6 +172,8 @@ impl FileView {
             editors,
             menu: false,
             menu_bounds: Rc::default(),
+            browser_menu: false,
+            browser_bounds: Rc::default(),
             docked: true,
             can_dock: true,
             focus: cx.focus_handle(),
@@ -210,6 +225,12 @@ impl FileView {
     fn open_in(&mut self, editor: Option<String>, cx: &mut Context<Self>) {
         self.menu = false;
         cx.emit(Event::OpenInEditor(editor));
+        cx.notify();
+    }
+
+    fn open_in_browser(&mut self, wings: bool, cx: &mut Context<Self>) {
+        self.browser_menu = false;
+        cx.emit(if wings { Event::OpenInWingsBrowser } else { Event::OpenInDefaultBrowser });
         cx.notify();
     }
 
@@ -289,6 +310,7 @@ impl FileView {
                     .mr(px(4.0)),
                 )
             })
+            .children(self.browser_button(cx))
             .children(self.editor_button(cx))
             .child(div().mx(px(4.0)).h(px(16.0)).w(px(1.0)).bg(rgba(ui::HAIRLINE)))
             .when(self.docked, |bar| {
@@ -311,6 +333,61 @@ impl FileView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close))),
             )
             .into_any_element()
+    }
+
+    /// "Open in Wings Browser" joined to an arrow that lists the default browser. None for a file that isn't a web page.
+    fn browser_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !is_html(&self.file) {
+            return None;
+        }
+        // Docked, the button shows only its icon, as the switch beside it.
+        let label = "Open in Wings Browser";
+        let main = ui::button("file-open-in-wings-browser", label, Variant::Outline, false, {
+            div().flex().items_center().gap(px(6.0)).child(icon(Icon::Globe, 14.0, theme::foreground())).children((!self.docked).then_some(label))
+        })
+        .h(px(28.0))
+        .text_size(px(12.0))
+        .rounded_r(px(0.0))
+        .children(ui::spot(|| "file-open-in-wings-browser".into()))
+        .on_click(cx.listener(|this, _, _, cx| this.open_in_browser(true, cx)));
+        let bounds = self.browser_bounds.clone();
+        let arrow = ui::button("file-browsers", "Other browsers", Variant::Outline, false, icon(Icon::ChevronDown, 14.0, theme::muted_foreground()))
+            .aria_expanded(self.browser_menu)
+            .h(px(28.0))
+            .w(px(26.0))
+            .px(px(0.0))
+            .rounded_l(px(0.0))
+            .child(canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .children(ui::spot(|| "file-browsers".into()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.browser_menu = !this.browser_menu;
+                cx.notify();
+            }));
+        Some(div().flex_none().flex().gap(px(1.0)).mr(px(4.0)).child(main).child(arrow).into_any_element())
+    }
+
+    /// The default browser, under the arrow beside "Open in Wings Browser".
+    fn browser_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.browser_menu {
+            return None;
+        }
+        let trigger = self.browser_bounds.get();
+        Some(ui::dropdown_menu(
+            trigger,
+            true,
+            ui::menu("file-browsers-menu", "Other browsers")
+                .child(
+                    ui::menu_item("file-open-in-default-browser", Icon::ExternalLink, "Open in default browser", false, false)
+                        .children(ui::spot(|| "file-open-in-default-browser".into()))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_in_browser(false, cx))),
+                )
+                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if !trigger.contains(&event.position) {
+                        this.browser_menu = false;
+                        cx.notify();
+                    }
+                })),
+        ))
     }
 
     /// "Open in <editor>" for the chosen editor, joined to an arrow that lists the others. None without an editor.
@@ -472,8 +549,9 @@ impl Render for FileView {
             .track_focus(&self.focus)
             // The menu closes first; else the viewer does.
             .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
-                if this.menu {
+                if this.menu || this.browser_menu {
                     this.menu = false;
+                    this.browser_menu = false;
                     cx.notify();
                 } else {
                     cx.emit(Event::Close);
@@ -482,6 +560,7 @@ impl Render for FileView {
             .child(self.header(window, cx))
             .child(div().flex_1().min_h_0().child(self.content()))
             .children(self.menu(cx))
+            .children(self.browser_menu(cx))
     }
 }
 
@@ -516,6 +595,16 @@ impl Workspace {
                 };
                 this.open_file_in_editor(file, line, editor.as_deref(), cx);
             }
+            Event::OpenInWingsBrowser => {
+                let file = view.read(cx).file.clone();
+                this.open_file_in_wings_browser(&file, window, cx);
+            }
+            Event::OpenInDefaultBrowser => {
+                let file = view.read(cx).file.clone();
+                if let Err(error) = this.plugin_env.open_local_file(&file, false) {
+                    this.show_notice("Couldn't open it in the default browser".into(), error, cx);
+                }
+            }
         });
         // Docked, the keys stay with the tab, as a docked diff's do.
         if !can_dock {
@@ -523,6 +612,18 @@ impl Workspace {
         }
         self.plugin_ui.file = Some((view, events));
         cx.notify_workspace();
+    }
+
+    /// Serves `file` to a tab, as an agent's Browser call does, and opens the Browser's tab on it. A notice says why when
+    /// the file is outside the project and the temporary folders, or the Browser isn't running.
+    fn open_file_in_wings_browser(&mut self, file: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let served = match crate::web::serve::serve(&self.config.project, &file.to_string_lossy()) {
+            Ok(served) => served,
+            Err(error) => return self.show_notice("Couldn't open it in Wings Browser".into(), error, cx),
+        };
+        if !self.open_plugin_view("browser", "browser", Some(serde_json::json!({ "url": served.url })), window, cx) {
+            self.show_notice("Couldn't open it in Wings Browser".into(), "The Browser plugin isn't installed or isn't running.".into(), cx);
+        }
     }
 
     /// `file` as the header shows it: from the project's folder when it is inside it, else from the home folder.
@@ -602,6 +703,27 @@ mod tests {
         assert_eq!(window.read(|_, cx| page.read(cx).shows()), "page");
         let source = show(&app, &mut window, &file, Some(5));
         assert_eq!(window.read(|_, cx| source.read(cx).shows()), "source");
+    }
+
+    #[test]
+    fn an_html_file_opens_in_the_default_browser_from_the_header_and_other_files_have_no_such_action() {
+        let data = Data::temp();
+        let system = Arc::new(FakeSystem::default());
+        let (app, mut window) = open_plugins(&data, &system, |_| {});
+        let dir = folder("html");
+        let page = dir.join("report.html");
+        std::fs::write(&page, "<p>hi</p>\n").unwrap();
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, "hi\n").unwrap();
+
+        let view = show(&app, &mut window, &other, None);
+        window.read(|_, cx| assert!(!is_html(&view.read(cx).file)));
+        assert!(!is_html(&other) && is_html(&page) && is_html(Path::new("A.HTM")));
+
+        let view = show(&app, &mut window, &page, None);
+        window.update(|_, _, cx| view.update(cx, |view, cx| view.open_in_browser(false, cx)));
+        app.run_until_parked();
+        assert_eq!(*system.local.lock().unwrap(), vec![(page, false)]);
     }
 
     #[test]
