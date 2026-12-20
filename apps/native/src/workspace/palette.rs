@@ -224,7 +224,7 @@ impl Workspace {
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(palette) = self.palette.take() {
             self.leave("palette", palette, crate::ui::motion::POPUP_IN, cx);
-            self.show(self.shown.active, window, cx);
+            self.show_again(window, cx);
         }
     }
 

@@ -496,7 +496,7 @@ impl Workspace {
             tab.zoomed = None;
         }
         self.begin_pane_enter(&[(pane, 0.0)], cx);
-        self.show(self.shown.active, window, cx);
+        self.show_again(window, cx);
     }
 
     /// Ends the pane's shell. The pane before it takes focus, and the tab closes with its last pane.
@@ -518,7 +518,7 @@ impl Workspace {
             if self.shown.active == Active::Terminal(tab.id) {
                 let rest = self.others_resized(pane);
                 self.begin_pane_enter(&rest, cx);
-                self.show(self.shown.active, window, cx);
+                self.show_again(window, cx);
             }
         } else {
             self.close_tab(index, window, cx);
@@ -588,7 +588,7 @@ impl Workspace {
         if unzoomed {
             self.begin_unzoom_enter(pane, cx);
         }
-        self.show(self.shown.active, window, cx);
+        self.show_again(window, cx);
     }
 
     /// Fills the tab with the pane, or brings the others back if it already does.
@@ -610,7 +610,7 @@ impl Workspace {
         } else {
             self.begin_unzoom_enter(pane, cx);
         }
-        self.show(self.shown.active, window, cx);
+        self.show_again(window, cx);
     }
 
     pub(super) fn focus_toward(

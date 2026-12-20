@@ -440,7 +440,7 @@ impl Workspace {
             self.shown.terminals[index].layout.set_agent_dir(&path, dir);
             self.save(cx);
         }
-        self.show(self.shown.active, window, cx);
+        self.show_again(window, cx);
         cx.notify_workspace();
     }
 

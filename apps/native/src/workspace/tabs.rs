@@ -145,6 +145,18 @@ impl Workspace {
         self.show_now(active, window, cx);
     }
 
+    /// Shows the tab on screen again and gives it the keys, as closing the palette, a dialog or a terminal over it does.
+    /// With nothing open Issues stands for no tab (`show_blank`), and the view stays blank instead of opening Issues.
+    pub(super) fn show_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown.active != Active::Issues || !self.chat_blank() {
+            return self.show(self.shown.active, window, cx);
+        }
+        self.sync_plugin_visibility(cx);
+        self.sync_pane_visibility(cx);
+        self.focus_shown(window, cx);
+        cx.notify_workspace();
+    }
+
     /// `show` with no view to check.
     pub(super) fn show_now(&mut self, active: Active, window: &mut Window, cx: &mut Context<Self>) {
         let moved = self.shown.active != active;
@@ -211,6 +223,8 @@ impl Workspace {
                 }
             }
             Active::Project => self.project_page_focus.focus(window, cx),
+            // Standing for no tab, the blank view's.
+            Active::Issues if self.chat_blank() => self.issues_focus.focus(window, cx),
             Active::Issues => self.issues.focus_handle(cx).focus(window, cx),
         }
         if let Some(page) = self.loose_page().and_then(|key| self.loose_terminal(key)) {

@@ -95,7 +95,7 @@ impl Workspace {
             let restored = self.disk_access.recovery.restore_within(&focus, window, cx);
             self.leave("app-data-access", focus, ui::motion::POPUP_IN, cx);
             if !restored {
-                self.show(self.shown.active, window, cx);
+                self.show_again(window, cx);
             }
         }
     }

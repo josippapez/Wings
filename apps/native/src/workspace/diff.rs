@@ -188,7 +188,7 @@ impl Workspace {
         self.plugin_ui.file = None;
         self.plugin_ui.diff_dock.tab = None;
         self.plugin_ui.diff_dock.sidebar = None;
-        self.show(self.shown.active, window, cx);
+        self.show_again(window, cx);
     }
 
     /// Fills the window with the diff, or docks it beside its tab again.

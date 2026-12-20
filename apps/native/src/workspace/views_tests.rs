@@ -602,6 +602,34 @@ fn the_empty_state_opens_a_chat_when_the_chat_plugin_is_there() {
 }
 
 #[test]
+fn closing_the_palette_over_nothing_open_leaves_nothing_open() {
+    for board in [false, true] {
+        let data = demo();
+        if board {
+            let views = json!([{ "id": "board", "title": "Issues", "page": "dist/board.html", "opens": ["tab"] }]);
+            data.install_script("tasks", json!({ "contributes": { "views": views } }), &fake::idle("main"), &[("board", &super::plugin_tests::text_page("Board"))], "tasks-scope");
+        }
+        let (app, mut window) = open_with_demo(&data, None);
+        super::plugin_tests::until(&app, &mut window, "the board never came", |w| w.has_tasks_board() == board);
+        blank(&mut window);
+        // A new window opens the board: you close it to have nothing open.
+        if board {
+            window.update(|w, window, cx| w.close_plugin_tab(0, window, cx));
+            window.draw();
+        }
+        assert!(window.read(|w, _| w.chat_blank()));
+        window.update(|w, window, cx| w.toggle_palette(window, cx));
+        window.draw();
+        window.update(|w, window, cx| w.close_palette(window, cx));
+        window.draw();
+        window.read(|w, _| {
+            assert!(w.chat_blank(), "closing the palette showed {:?}, with the board: {board}", w.shown.active);
+            assert!(!w.shown.issues_open && w.shown.plugin_tabs.iter().all(|tab| tab.plugin != "tasks"), "Issues opened, with the board: {board}");
+        });
+    }
+}
+
+#[test]
 fn in_chat_the_first_nav_row_is_new_chat_and_opens_a_chat_tab() {
     let data = chat_plugin();
     let (_app, mut window) = open_with_demo(&data, None);
