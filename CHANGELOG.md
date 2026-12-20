@@ -2,6 +2,13 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.239 · 2026-12-20
+
+- **An HTML file opens in the browser**: a file the chat links to that is HTML has Open in Wings Browser in its header, and its arrow opens it in your default browser.
+- **The file viewer slides in**: a file opened from a chat widens in beside the tab, as a diff opened from the sidebar does.
+- **The prompt rail sits in the middle**: its marks are centred top to bottom and grow both ways, and a rail with more than fit still scrolls.
+- **Plugins since 0.2.238**: Chat 0.116.0 folds a finished turn's progress notes with its steps under "Worked for", so the line sits over the answer and counts the notes, while a reply on the way that answers something stays out. The side panel is gone: what it showed, background tasks included, is in the card under the header's "wings · main" button, which shows a dot while a task runs, and a pull request shows there once, with its other actions in a menu.
+
 ## 0.2.238 · 2026-12-19
 
 - **A link no plugin opens goes to the browser**: a link in a chat to a GitHub issue, or any page no plugin handles, opens in your browser. Before, it showed "Couldn't open the link" and opened nothing.
