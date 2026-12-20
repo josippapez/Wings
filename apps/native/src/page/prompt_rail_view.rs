@@ -111,7 +111,7 @@ impl PageView {
                         rgba(theme::palette().muted_foreground << 8 | 0x80)
                     };
                     let color = mix(rest, rgb(theme::palette().foreground), geo::weight(at, focus));
-                    let centre = geo::row_top(at, pitch) + pitch / 2.0 - scroll;
+                    let centre = geo::centre(at, count, pitch, height, scroll);
                     let tick = Bounds::new(
                         point(
                             bounds.origin.x + px(geo::PAD_X),
@@ -173,7 +173,7 @@ impl PageView {
                         let state = states.get(&id)?;
                         let height = f32::from(state.bounds.size.height);
                         let y = f32::from(position.y - state.bounds.origin.y);
-                        geo::hit(y, state.scroll, count, geo::pitch(count, height))
+                        geo::hit(y, state.scroll, count, geo::pitch(count, height), height)
                     });
                     if let Some(index) = at {
                         view.act(handler, Some(&serde_json::json!({ "index": index })));
@@ -183,7 +183,7 @@ impl PageView {
             .when_some(hover, |el, at| {
                 let height = f32::from(bounds.size.height);
                 let pitch = geo::pitch(count, height);
-                let centre = geo::row_top(at, pitch) + pitch / 2.0 - scroll;
+                let centre = geo::centre(at, count, pitch, height, scroll);
                 let top_left = point(
                     bounds.origin.x + bounds.size.width,
                     bounds.origin.y + px(centre - CARD_RISE),
@@ -345,7 +345,7 @@ impl PageView {
             let height = f32::from(state.bounds.size.height);
             let found = position.and_then(|position| {
                 let y = f32::from(position.y - state.bounds.origin.y);
-                geo::hit(y, state.scroll, count, geo::pitch(count, height))
+                geo::hit(y, state.scroll, count, geo::pitch(count, height), height)
             });
             let changed = state.hover != found;
             state.hover = found;

@@ -4445,7 +4445,8 @@ fn prompt_rail_page() -> String {
 fn rail_tick(bounds: gpui::Bounds<gpui::Pixels>, at: usize) -> gpui::Point<gpui::Pixels> {
     use super::tree::prompt_rail as rail;
     let pitch = rail::pitch(10, f32::from(bounds.size.height));
-    point(bounds.origin.x + px(rail::PAD_X + 4.0), bounds.origin.y + px(rail::row_top(at, pitch) + pitch / 2.0))
+    let height = f32::from(bounds.size.height);
+    point(bounds.origin.x + px(rail::PAD_X + 4.0), bounds.origin.y + px(rail::centre(at, 10, pitch, height, 0.0)))
 }
 
 /// Hovering a tick shows its card, which goes when the pointer leaves, and a click on a tick tells the page which prompt.

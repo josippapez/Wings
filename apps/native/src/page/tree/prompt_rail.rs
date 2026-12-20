@@ -115,9 +115,21 @@ pub fn row_top(index: usize, pitch: f32) -> f32 {
     PAD_Y + index as f32 * pitch
 }
 
-/// The tick under `y` (from the rail's top) with the content scrolled by `scroll`.
-pub fn hit(y: f32, scroll: f32, count: usize, pitch: f32) -> Option<usize> {
-    let row = ((y + scroll - PAD_Y) / pitch).floor();
+/// How far the ticks sit down from the rail's top: when they all fit, the group is centred in `height`; when the rail
+/// scrolls, they start at the top.
+pub fn inset(count: usize, pitch: f32, height: f32) -> f32 {
+    ((height - content_height(count, pitch)) / 2.0).max(0.0)
+}
+
+/// The middle of tick `index`, from the rail's top, with the content scrolled by `scroll`. Everything that places or
+/// finds a tick (painting, the card, hit-testing) goes through this and `hit`, so they agree on where the ticks are.
+pub fn centre(index: usize, count: usize, pitch: f32, height: f32, scroll: f32) -> f32 {
+    inset(count, pitch, height) + row_top(index, pitch) + pitch / 2.0 - scroll
+}
+
+/// The tick under `y` (from the rail's top) with the content scrolled by `scroll`, in a rail `height` tall.
+pub fn hit(y: f32, scroll: f32, count: usize, pitch: f32, height: f32) -> Option<usize> {
+    let row = ((y - inset(count, pitch, height) + scroll - PAD_Y) / pitch).floor();
     (row >= 0.0 && (row as usize) < count).then_some(row as usize)
 }
 
@@ -221,11 +233,33 @@ mod tests {
 
     #[test]
     fn a_point_is_on_the_tick_whose_row_holds_it() {
-        assert_eq!(hit(PAD_Y + 1.0, 0.0, 10, 20.0), Some(0));
-        assert_eq!(hit(PAD_Y + 41.0, 0.0, 10, 20.0), Some(2));
-        assert_eq!(hit(2.0, 0.0, 10, 20.0), None);
-        assert_eq!(hit(PAD_Y + 10.0 * 20.0 + 1.0, 0.0, 10, 20.0), None);
-        assert_eq!(hit(PAD_Y + 1.0, 100.0, 40, 6.0), Some(16));
+        assert_eq!(hit(PAD_Y + 1.0, 0.0, 10, 20.0, 100.0), Some(0));
+        assert_eq!(hit(PAD_Y + 41.0, 0.0, 10, 20.0, 100.0), Some(2));
+        assert_eq!(hit(2.0, 0.0, 10, 20.0, 100.0), None);
+        assert_eq!(hit(PAD_Y + 10.0 * 20.0 + 1.0, 0.0, 10, 20.0, 100.0), None);
+        assert_eq!(hit(PAD_Y + 1.0, 100.0, 40, 6.0, 100.0), Some(16));
+    }
+
+    #[test]
+    fn a_few_ticks_in_a_tall_rail_are_centred_and_too_many_start_at_the_top() {
+        let (count, height) = (5, 600.0);
+        let pitch = pitch(count, height);
+        let shift = inset(count, pitch, height);
+        assert_eq!(shift, (height - content_height(count, pitch)) / 2.0);
+        // The group's middle is the rail's middle.
+        let (first, last) = (centre(0, count, pitch, height, 0.0), centre(count - 1, count, pitch, height, 0.0));
+        assert_eq!((first + last) / 2.0, height / 2.0);
+        // A point on the centred first and last tick selects them; the old top spot, and below the group, select none.
+        assert_eq!(hit(first, 0.0, count, pitch, height), Some(0));
+        assert_eq!(hit(last, 0.0, count, pitch, height), Some(count - 1));
+        assert_eq!(hit(PAD_Y + 1.0, 0.0, count, pitch, height), None);
+        assert_eq!(hit(height - 1.0, 0.0, count, pitch, height), None);
+        // Too many to fit: no inset, the first tick is where it always was.
+        let (count, height) = (500, 600.0);
+        let pitch = super::pitch(count, height);
+        assert_eq!(inset(count, pitch, height), 0.0);
+        assert_eq!(centre(0, count, pitch, height, 0.0), row_top(0, pitch) + pitch / 2.0);
+        assert_eq!(hit(PAD_Y + 1.0, 0.0, count, pitch, height), Some(0));
     }
 
     #[test]
