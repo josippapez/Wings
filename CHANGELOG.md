@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.240 · 2026-12-20
+
+- **Closing the palette with nothing open leaves nothing open**: picking a command like Check for Updates, or closing the palette, a dialog or a floating terminal while the Chat view shows "Nothing open", no longer opens Issues.
+- **Plugins since 0.2.239**: Chat 0.116.1 lists no helpers in the place card, as the Helpers strip over the message box and each helper's call already open them.
+
 ## 0.2.239 · 2026-12-20
 
 - **An HTML file opens in the browser**: a file the chat links to that is HTML has Open in Wings Browser in its header, and its arrow opens it in your default browser.
