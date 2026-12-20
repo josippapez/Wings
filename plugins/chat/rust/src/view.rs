@@ -22,7 +22,7 @@ use crate::{
     folds::Kind,
     pictures_view::thumbs,
     prefs,
-    session::{Ask, Detail, Diff, Draft, Finished, MODES, Row, Session, Task, Tool, Walk, exit_code, files_found, model_name},
+    session::{Ask, Detail, Diff, Draft, Finished, MODES, Row, Session, Task, Tool, Walk, exit_code, files_found},
     usage::Panel,
 };
 
@@ -90,8 +90,6 @@ const PAGE_NODES: usize = 4_800;
 /// The least the conversation keeps, whatever the rest of the page takes.
 const BUDGET_LEAST: usize = 600;
 
-/// The most subagents the place card lists, the newest, as it sends a row for each.
-const SUBAGENTS_LISTED: usize = 60;
 
 /// How many nodes the conversation may make: `BUDGET`, less what the rest of the page (the header, the message box and the place
 /// card, whose lists grow with the session) and the reply being written take from the page's 5,000.
@@ -2266,7 +2264,6 @@ pub(crate) fn card_sections(c: &Chat) -> Vec<Node> {
     sections.extend(crate::fork_view::folders(c));
     sections.extend(crate::refs_view::section(c));
     sections.extend(crate::mods_view::panes(c));
-    sections.extend(subagents(c));
     // A stack with nothing in it takes room: leave out the sections that have nothing.
     sections.into_iter().filter(|section| section.count() > 1).collect()
 }
@@ -2367,22 +2364,6 @@ pub(crate) fn lead(mark: Node) -> Node {
     stack().prop("width", 16).child(row().prop("justify", "center").prop("align", "center").child(mark))
 }
 
-/// The subagents this session started, from its Task calls: each with its model, whether it runs, and how long it has or
-/// took, and a click opens its conversation in the sidebar. The newest few, as the panel is small.
-fn subagents(c: &Chat) -> Option<Node> {
-    let tasks: Vec<&Tool> = c.session.helper_calls().collect();
-    if tasks.is_empty() {
-        return None;
-    }
-    let running = tasks.iter().filter(|tool| subagent_runs(tool, c)).count();
-    let title = if running > 0 { format!("Subagents · {running} running") } else { format!("Subagents · {} done", tasks.len()) };
-    // Each listed is a row the page sends: a session of hundreds lists the newest.
-    let hidden = tasks.len().saturating_sub(SUBAGENTS_LISTED);
-    let earlier = (hidden > 0).then(|| muted(format!("{} earlier, not listed", plural(hidden, "subagent"))).prop("size", "small").key("earlier"));
-    let rows = earlier.into_iter().chain(tasks.iter().skip(hidden).map(|tool| subagent_row(tool, c)));
-    Some(fold_list(c, "subagents", title, rows))
-}
-
 /// The background task a subagent's call started, when it went to the background.
 fn background_of<'a>(tool: &Tool, c: &'a Chat) -> Option<&'a Task> {
     c.session.tasks.iter().find(|task| !task.call.is_empty() && task.call == tool.id)
@@ -2392,62 +2373,6 @@ fn background_of<'a>(tool: &Tool, c: &'a Chat) -> Option<&'a Task> {
 /// moment it is launched.
 pub(crate) fn subagent_runs(tool: &Tool, c: &Chat) -> bool {
     background_of(tool, c).map_or(c.session.runs(tool), |task| task.ended.is_none())
-}
-
-pub(crate) fn subagent_row(tool: &Tool, c: &Chat) -> Node {
-    let sub = c.session.subagents.get(&tool.id);
-    let background = background_of(tool, c);
-    let running = subagent_runs(tool, c);
-    let failed = background.map_or(matches!(tool.output, Some((_, true))), |task| task.ended.as_deref() == Some("failed"));
-    let mark = match (running, failed) {
-        (true, _) => spinner(),
-        (false, _) if background.is_none() && c.session.was_interrupted(tool) => text("–").prop("tone", "muted"),
-        (false, true) => text("✗").prop("tone", "danger"),
-        (false, false) => text("✓").prop("tone", "success"),
-    };
-    let model = sub.and_then(|sub| sub.reported_model.as_deref()).map(model_name);
-    let name = if tool.summary.is_empty() { "Subagent" } else { tool.summary.as_str() };
-    let ran = background.filter(|task| task.ended.is_some() && task.started > 0).map(|task| task.ended_at.saturating_sub(task.started));
-    // "Haiku 5.5 · 12s", while it runs (the app counts the seconds up) and when it is done, in one small muted text.
-    let lapse = match (running, sub.filter(|sub| sub.started > 0)) {
-        // A resumed background agent counts from when it woke, not from its first run.
-        (true, Some(sub)) => Some(Err(background.filter(|task| task.started > 0).map_or(sub.started, |task| task.started))),
-        (false, Some(sub)) => Some(Ok(took(ran.unwrap_or(sub.last.saturating_sub(sub.started))))),
-        (false, None) => ran.map(|ms| Ok(took(ms))),
-        _ => None,
-    };
-    // What `task_progress` counted: "Haiku 5.5 · 7 tool calls · 12s".
-    let seen = c.session.meter.agents.get(&tool.id);
-    let calls = seen.filter(|seen| seen.tool_uses > 0).map(|seen| plural(seen.tool_uses as usize, "tool call"));
-    let model = match (model, calls) {
-        (Some(model), Some(calls)) => Some(format!("{model} · {calls}")),
-        (model, calls) => model.or(calls),
-    };
-    // Its kind, from the progress line or else the call's own input: "Explore · Haiku 5.5 · 7 tool calls · 12s".
-    let kind = seen.and_then(|seen| seen.kind.as_deref()).or_else(|| tool.input.fields.iter().find(|(name, _)| name == "subagent_type").map(|(_, kind)| kind.as_str()));
-    let model = match (kind, model) {
-        (Some(kind), Some(model)) => Some(format!("{kind} · {model}")),
-        (Some(kind), None) => Some(kind.to_owned()),
-        (None, model) => model,
-    };
-    // Its latest step, under the facts while it runs: its own status when Claude Code writes one, else the tool it last called.
-    let step = seen.filter(|_| running).and_then(|seen| seen.summary.clone().or_else(|| seen.last_tool.as_ref().map(|tool| format!("Last step: {tool}"))));
-    let facts = match (model, lapse) {
-        (Some(model), Some(Ok(time))) => Some(muted(format!("{model} · {time}"))),
-        (Some(model), Some(Err(since))) => Some(muted(model).prop("since", since)),
-        (None, Some(Ok(time))) => Some(muted(time)),
-        (None, Some(Err(since))) => Some(muted("Working").prop("since", since)),
-        (Some(model), None) => Some(muted(model)),
-        (None, None) => None,
-    }
-    .map(|facts| facts.prop("size", "small"));
-    let facts = match (facts, step) {
-        (Some(facts), Some(step)) => Some(stack().prop("gap", "xs").child(facts).child(muted(step.clone()).prop("size", "small").prop("clamp", true).prop("title", step))),
-        (None, Some(step)) => Some(muted(step.clone()).prop("size", "small").prop("clamp", true).prop("title", step)),
-        (facts, None) => facts,
-    };
-    let line = entry(Entry { lead: Some(mark), title: text(name).prop("size", "small").prop("clamp", true).prop("title", name), detail: facts, trailing: crate::refused::badge_for(c, &tool.id) }).key(tool.id.as_str());
-    opens_in_sidebar(line, c, &tool.id)
 }
 
 /// A helper's row that can be clicked to show its conversation in the sidebar, once Claude Code has said its agent's id.

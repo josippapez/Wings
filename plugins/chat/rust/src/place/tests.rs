@@ -375,10 +375,10 @@ fn the_card_lists_a_running_background_task_in_a_third_group_and_has_none_withou
     done();
 }
 
-/// What the side panel used to hold is in the card now, each group only while it has something: a subagent is a group of
-/// its own, a block auto mode made another, and none of them is there before.
+/// The card lists no helpers: the Helpers strip over the message box shows the turn's, and each one's call in the
+/// conversation opens it. Before, the card listed every helper of the session again.
 #[test]
-fn the_card_has_the_subagents_group_while_the_session_has_one() {
+fn the_card_lists_no_helpers() {
     world();
     ready("feature/pay");
     chat::with(|c| c.session = crate::session::Session::default());
@@ -389,7 +389,7 @@ fn the_card_has_the_subagents_group_while_the_session_has_one() {
         c.session.hear(&json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan the parser", "subagent_type": "Explore", "prompt": "scan" } }] } }));
     });
     let card = card_json();
-    assert!(card.contains("Subagents · ") && card.contains("scan the parser"), "{card}");
+    assert!(!card.contains("Subagents") && !card.contains("scan the parser"), "{card}");
     assert!(card.contains("\"scroll\":true"), "the card scrolls inside itself: {card}");
     chat::with(|c| c.session = crate::session::Session::default());
     done();

@@ -498,7 +498,7 @@ fn polish_shell_failed_command_shows_its_folded_streams_and_exit_code() {
 }
 
 #[test]
-fn a_running_turn_says_its_tokens_in_the_status_line_and_a_subagent_row_its_tool_calls() {
+fn a_running_turn_says_its_tokens_in_the_status_line() {
     chat::with(|c| {
         c.state = State::Running;
         c.session.working = true;
@@ -506,10 +506,6 @@ fn a_running_turn_says_its_tokens_in_the_status_line_and_a_subagent_row_its_tool
         c.session.meter.message(Some("m1"), &serde_json::json!({ "output_tokens": 2_100 }));
         let page = page_text(c);
         assert!(page.contains("· 2.1k tokens"), "{page}");
-        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_7", "name": "Agent", "input": { "description": "scan", "prompt": "scan" } }] } }));
-        c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_7", "usage": { "total_tokens": 900, "tool_uses": 7, "duration_ms": 12_000 } }));
-        let side = card_sections(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        assert!(side.contains("7 tool calls"), "{side}");
     });
 }
 
@@ -1341,24 +1337,6 @@ fn the_working_line_is_cut_short_beside_its_button() {
     });
     let tree = serde_json::Value::Array(line).to_string();
     assert!(tree.contains("\"truncate\":true"), "{tree}");
-}
-
-#[test]
-fn a_running_subagent_row_names_its_agent_type_and_its_latest_step() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.session.working = true;
-        c.session.set_rows(vec![Item::User("go".into())]);
-        c.session.hear(&serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu_8", "name": "Agent", "input": { "description": "scan", "subagent_type": "Explore", "prompt": "scan" } }] } }));
-        let side = |c: &Chat| card_sections(c).into_iter().map(|node| wings_plugin::ui::tree_json(node).to_string()).collect::<String>();
-        // The kind is known from the call before any progress.
-        assert!(side(c).contains("Explore"), "{}", side(c));
-        c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_8", "last_tool_name": "Grep", "usage": { "total_tokens": 900, "tool_uses": 2, "duration_ms": 3_000 } }));
-        assert!(side(c).contains("Last step: Grep"), "{}", side(c));
-        c.session.hear(&serde_json::json!({ "type": "system", "subtype": "task_progress", "task_id": "a", "tool_use_id": "toolu_8", "last_tool_name": "Read", "summary": "Reading the parser", "usage": { "total_tokens": 900, "tool_uses": 3, "duration_ms": 4_000 } }));
-        let shown = side(c);
-        assert!(shown.contains("Reading the parser") && !shown.contains("Last step"), "{shown}");
-    });
 }
 
 /// A thought between two runs of calls doesn't split them, in any view mode: a busy turn was a column of alternating
