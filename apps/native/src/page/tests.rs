@@ -4944,6 +4944,11 @@ fn a_right_click_in_a_stack_with_on_context_menu_tells_the_page_the_child_and_wh
 
 /// A line with a link in it, in a stack with `onContextMenu`, over a line that says what the page heard.
 fn link_menu_page() -> String {
+    link_menu_page_to("https://example.com/docs")
+}
+
+/// `link_menu_page`, its link to `href`.
+fn link_menu_page_to(href: &'static str) -> String {
     let mut heard = "nothing".to_owned();
     fake::page("page", move |event| {
         if let Some(("1:onContextMenu", payload)) = event {
@@ -4952,7 +4957,7 @@ fn link_menu_page() -> String {
         json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
             { "id": 1, "type": "Stack", "props": { "onContextMenu": "1:onContextMenu" }, "children": [
                 { "id": 2, "type": "Text", "children": [
-                    { "id": 3, "type": "Text", "props": { "href": "https://example.com/docs", "onClick": "3:onClick" }, "children": [text_node(4, "the docs")] },
+                    { "id": 3, "type": "Text", "props": { "href": href, "onClick": "3:onClick" }, "children": [text_node(4, "the docs")] },
                     text_node(5, " and more words after it")] }] },
             text(6, 7, format!("Heard {heard}."))] })
     })
@@ -4967,6 +4972,16 @@ fn a_right_click_on_a_link_tells_the_page_its_address() {
     settle(&app, &mut window, shows("Heard link=https://example.com/docs text=the docs."));
     right_click(&mut window, point(px(160.0), px(8.0)));
     settle(&app, &mut window, shows("Heard link=none text=none."));
+}
+
+/// A right-click on a file a chat's reply names told the page nothing, so its menu couldn't show the file in Finder: a link
+/// keeps the absolute path of a local file as its address too.
+#[test]
+fn a_right_click_on_a_file_link_tells_the_page_its_path() {
+    let (app, mut window) = open(link_menu_page_to("/work/shop/src/cart.ts"));
+    settle(&app, &mut window, shows("Heard nothing."));
+    right_click(&mut window, point(px(20.0), px(8.0)));
+    settle(&app, &mut window, shows("Heard link=/work/shop/src/cart.ts text=the docs."));
 }
 
 /// A link in a line shows its address as a tooltip once the pointer rests on it, and none beside it.

@@ -36,6 +36,11 @@ impl AccountRequest {
     pub(super) fn picks(&self) -> bool {
         self.pick.is_some()
     }
+
+    /// Whether it asks for the session's transcript to be copied into the picked account.
+    pub(super) fn brings(&self) -> bool {
+        self.bring
+    }
 }
 
 /// The folder for `CLAUDE_CONFIG_DIR`, or `None` to leave it as Wings has it, which is the default account's.

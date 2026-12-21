@@ -227,7 +227,8 @@ pub(crate) fn quiet_line(said: &str, c: &Chat) -> Node {
 /// A line of inline Markdown, a file reference in its words or in backticks a link.
 fn spans_node(source: &str, cwd: &str, known: &dyn Fn(&str) -> bool) -> Node {
     let file = |shown: &str, reference: Reference, mono: bool| {
-        let node = Node::new("Text").on("onClick", move |clicked| open_reference(&reference, clicked)).text(shown);
+        // The path rides along for the right-click menu (`mods_view::menu`), which offers Show in Finder for it.
+        let node = Node::new("Text").prop("href", reference.path.clone()).on("onClick", move |clicked| open_reference(&reference, clicked)).text(shown);
         if mono { node.prop("mono", true) } else { node }
     };
     let mut line = Node::new("Text").prop("grow", true);

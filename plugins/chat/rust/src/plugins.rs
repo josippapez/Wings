@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
-use wings_plugin::format::truncate;
+use wings_plugin::{format::truncate, host::McpBlocks};
 
 use crate::session::{Flag, Mcp, Request, SlashCommand, ask};
 
@@ -50,11 +50,26 @@ pub struct Dialog {
     /// What is unfolded, by key: `tools:<server>` for a server's tools, `signin:<scope>` for a scope's servers that need
     /// a sign-in. Kept here so a new read of the servers doesn't close them.
     pub unfolded: BTreeSet<String>,
+    /// The servers the account's settings block, from the settings file: None until it has been read.
+    pub blocked: Option<McpBlocks>,
+    /// Why they couldn't be read or changed.
+    pub blocks_error: Option<String>,
+    /// A server was blocked or unblocked since the dialog opened, which a running Claude Code only takes in as it starts.
+    pub blocks_changed: bool,
 }
 
 impl Dialog {
     pub fn new(show: Show) -> Self {
-        Dialog { show, query: String::new(), tab: Tab::Installed, discover: Discover::default(), unfolded: BTreeSet::new() }
+        Dialog {
+            show,
+            query: String::new(),
+            tab: Tab::Installed,
+            discover: Discover::default(),
+            unfolded: BTreeSet::new(),
+            blocked: None,
+            blocks_error: None,
+            blocks_changed: false,
+        }
     }
 
     /// Unfolds what `key` names, or folds it again.
@@ -269,6 +284,12 @@ impl Server {
         self.transport == "claudeai-proxy"
     }
 
+    /// Its name can go in the settings' blocked list: one set up in your settings or the project's, not a plugin's or a
+    /// claude.ai connector, which Claude Code names differently.
+    pub fn blockable(&self) -> bool {
+        !self.on_claude_ai() && self.of_plugin().is_none()
+    }
+
     /// The plugin it comes with, and its own name, for a plugin's.
     pub fn of_plugin(&self) -> Option<(&str, &str)> {
         self.name.strip_prefix("plugin:")?.split_once(':')
@@ -330,6 +351,8 @@ pub struct Plugins {
     pub auth: Option<Auth>,
     /// The claude.ai connector you went to connect on claude.ai, until the servers are read again or the plugins reloaded.
     pub connecting: Option<String>,
+    /// The servers your organization's settings block by name, which the chat can't change.
+    pub managed_blocked: Vec<String>,
 }
 
 impl Plugins {
@@ -470,6 +493,7 @@ impl Plugins {
             SETTINGS => {
                 let (list, set) = plugins_of(answer);
                 (self.list, self.set) = (Some(list), set);
+                self.managed_blocked = managed_blocks(answer);
             }
             SERVERS => {
                 self.servers = Some(servers_of(&answer["mcpServers"]));
@@ -542,6 +566,17 @@ fn plugins_of(answer: &Value) -> (Vec<Plugin>, BTreeMap<String, bool>) {
         .map(|(id, value)| (id.clone(), on(value)))
         .collect();
     (list, set)
+}
+
+/// The servers your organization's settings block by name (`deniedMcpServers` in the `policySettings` source).
+fn managed_blocks(answer: &Value) -> Vec<String> {
+    let sources = answer["sources"].as_array().map(Vec::as_slice).unwrap_or_default();
+    sources
+        .iter()
+        .filter(|source| source["source"] == "policySettings")
+        .flat_map(|source| source["settings"]["deniedMcpServers"].as_array().into_iter().flatten())
+        .filter_map(|entry| entry["serverName"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The servers `mcp_status` (or a reload) lists.

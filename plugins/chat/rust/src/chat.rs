@@ -414,6 +414,15 @@ pub fn account(c: &Chat, session: Option<&str>) -> host::Account {
     }
 }
 
+/// `account`, without the copy of the session's transcript that a picked account brings it into: for what only reads or
+/// writes the account's settings, which has to leave the transcripts alone.
+pub(crate) fn settings_account(c: &Chat, session: Option<&str>) -> host::Account {
+    match &c.picked {
+        Some(name) => host::Account::picked(session.filter(|_| !c.bring), name.as_deref()),
+        None => host::Account::of_session(session),
+    }
+}
+
 /// What a tab keeps of the account you picked: `{ "name": ... }`, or null for none.
 fn picked_json(picked: &Option<Option<String>>) -> Value {
     picked.as_ref().map_or(Value::Null, |name| json!({ "name": name }))
@@ -1742,6 +1751,7 @@ fn open_builtin(c: &mut Chat, local: crate::builtin::Local) -> String {
         }
         Local::Dialog(show) => {
             c.plugins = Some(plugins::Dialog::new(show));
+            crate::plugins_view::read_blocks(c);
             c.session.plugins.ask()
         }
         Local::Setup(which) => c.session.setup.open(which),

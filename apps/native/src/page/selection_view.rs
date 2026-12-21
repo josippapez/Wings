@@ -150,7 +150,8 @@ impl Mark {
                 out = format!("{mark}{out}{mark}");
             }
         }
-        if let Some(href) = self.href.as_deref().filter(|href| *href != inner) {
+        // A local file's path stays out of what is copied: the words name it.
+        if let Some(href) = self.href.as_deref().filter(|href| *href != inner && href.starts_with("https://")) {
             out = format!("[{out}]({href})");
         }
         let (before, after) = (&words[..words.len() - words.trim_start().len()], &words[words.trim_end().len()..]);

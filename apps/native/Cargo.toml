@@ -1,6 +1,6 @@
 [package]
 name = "wings-native"
-version = "0.2.243"
+version = "0.2.244"
 edition = "2024"
 publish = false
 

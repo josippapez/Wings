@@ -2176,6 +2176,11 @@ esac"##,
         ("plugins", plugins.clone(), None, Some("type:/plugins;keys:enter"), "toolbox"),
         ("mcp", plugins.clone(), None, Some("type:/mcp;keys:enter"), "Needs sign-in"),
         // Sign in on a claude.ai connector opens claude.ai, and the dialog then offers the reload that loads it.
+        // A server your settings block is hidden by Claude Code, so the dialog lists it under the others, with Unblock; a server's
+        // menu has Block. Unblock takes the server off the list and says when that takes effect.
+        ("mcp-blocked", plugins.clone(), None, Some("type:/mcp;keys:enter;scroll:480"), "Blocked in your settings"),
+        ("mcp-block-menu", plugins.clone(), None, Some("type:/mcp;keys:enter;menu:More actions for tickets"), "Blocked in your settings"),
+        ("mcp-unblocked", plugins.clone(), None, Some("type:/mcp;keys:enter;press:Unblock;wait:300;scroll:480"), "takes effect when Claude Code starts again"),
         ("mcp-connect", plugins.clone(), None, Some("type:/mcp;keys:enter;press:Sign in"), "Connect Calendar on claude.ai"),
         // A connected server opens to list its tools, each with the start of its description.
         ("mcp-tools", plugins.clone(), None, Some("type:/mcp;keys:enter;disclose:2 tools"), "Read one ticket by its key"),
@@ -2759,6 +2764,14 @@ esac"##,
         }
         if only.as_deref().is_some_and(|only| !only.split(',').any(|one| one == name)) || skip.as_deref().is_some_and(|skip| skip.split(',').any(|one| one == name)) {
             continue;
+        }
+        // The account's settings, which Claude Code's /mcp dialog reads the blocked servers from: only these scenes block any.
+        let settings = root.join("settings.json");
+        if name.starts_with("mcp-block") || name == "mcp-unblocked" {
+            let blocked = json!({ "model": "opus", "deniedMcpServers": [{ "serverName": "teams" }, { "serverName": "wiki" }, { "serverUrl": "https://tools.example/*" }] });
+            std::fs::write(&settings, serde_json::to_string_pretty(&blocked).unwrap()).unwrap();
+        } else {
+            let _ = std::fs::remove_file(&settings);
         }
         let host = match name {
             "detailed" | "read-ts" | "picture-verbose" | "thought-runs-verbose" => &detailed,

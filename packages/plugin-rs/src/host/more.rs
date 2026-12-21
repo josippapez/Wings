@@ -4,7 +4,7 @@
 //!
 //! `tests/host_coverage.rs` fails when the app accepts a call or sends a message that has no function in the SDK.
 
-use super::{Pending, call, on};
+use super::{Account, Pending, call, on};
 use serde_json::{Map, Value, json};
 
 type Answer = Pending<Result<Value, String>>;
@@ -254,6 +254,33 @@ pub fn set_claude_account(project: &str, name: Option<&str>) -> Answer {
     call("setClaudeAccount", json!({ "projectId": project, "name": name }))
 }
 
+/// The MCP servers an account's `settings.json` blocks with `deniedMcpServers`, which Claude Code hides completely.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpBlocks {
+    /// The servers blocked by name (`{ "serverName": ... }`), which `set_claude_mcp_blocked` can unblock.
+    pub servers: Vec<String>,
+    /// The other entries (a command or an address), one line each. They are shown and never changed.
+    pub others: Vec<String>,
+}
+
+/// `wings.claudeMcpBlocks`: the MCP servers blocked in the settings of the Claude Code account a program started under
+/// `account` in the folder `cwd` runs under (`Account::of_session` or `picked`; not `picked_bringing`). Needs
+/// `permissions.claudeAccounts` and Wings 0.2.244.
+pub async fn claude_mcp_blocks(account: &Account, cwd: &str) -> Result<McpBlocks, String> {
+    let listed = call("claudeMcpBlocks", json!({ "account": account.0, "cwd": cwd })).await?;
+    let lines = |key: &str| listed[key].as_array().into_iter().flatten().filter_map(|line| line.as_str().map(str::to_owned)).collect();
+    Ok(McpBlocks { servers: lines("servers"), others: lines("others") })
+}
+
+/// `wings.setClaudeMcpBlocked`: blocks the MCP server `server` in the settings of that account (adds `{ "serverName":
+/// server }` to `deniedMcpServers`), or unblocks it (removes the entries that name it). Claude Code reads the setting as
+/// it starts, so a running session keeps what it had until it is started again. Only Wings' own plugins may, only right
+/// after your click in the page, and a settings file that isn't JSON is refused. Needs `permissions.claudeAccounts` and
+/// Wings 0.2.244.
+pub fn set_claude_mcp_blocked(account: &Account, cwd: &str, server: &str, blocked: bool) -> Answer {
+    call("setClaudeMcpBlocked", json!({ "account": account.0, "cwd": cwd, "server": server, "blocked": blocked }))
+}
+
 /// `wings.shareClaudeSetup`: whether the named account `name` uses the default account's setup (settings, plugins and
 /// the like). Needs `permissions.claudeAccounts`.
 pub fn share_claude_setup(name: &str, on: bool) -> Answer {
@@ -491,6 +518,7 @@ mod tests {
         drop(claude_accounts());
         drop(set_claude_account("/r", None));
         drop(share_claude_setup("work", true));
+        drop(set_claude_mcp_blocked(&Account::of_session(Some("s")), "/r", "teams", true));
         drop(web_data_clear());
         drop(web_data_clear_site("https://x"));
         drop(web_engine_status());
@@ -533,6 +561,7 @@ mod tests {
                 ("claudeAccounts", json!({})),
                 ("setClaudeAccount", json!({ "projectId": "/r", "name": null })),
                 ("shareClaudeSetup", json!({ "name": "work", "on": true })),
+                ("setClaudeMcpBlocked", json!({ "account": { "session": "s" }, "cwd": "/r", "server": "teams", "blocked": true })),
                 ("webData", json!({ "action": "clear" })),
                 ("webData", json!({ "action": "clearSite", "url": "https://x" })),
                 ("webEngine", json!({ "action": "status" })),

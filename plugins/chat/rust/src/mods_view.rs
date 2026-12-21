@@ -491,7 +491,15 @@ pub fn menu(c: &Chat) -> Option<Node> {
             }).key("side-selection"));
         }
     }
-    if let Some(href) = at["link"]["href"].as_str() {
+    // A file a reply names: its path, which Wings 0.2.244 and later send.
+    if let Some(path) = at["link"]["href"].as_str().filter(|href| href.starts_with('/')) {
+        let (shown, copied) = (path.to_owned(), path.to_owned());
+        rows.push(button("Show in Finder", "ghost", false, move || {
+            drop(host::reveal_file(&shown));
+            close_menu();
+        }).key("reveal-file"));
+        rows.push(button("Copy path", "ghost", false, move || copy(&copied)).key("copy-path"));
+    } else if let Some(href) = at["link"]["href"].as_str() {
         let (copied, opened) = (href.to_owned(), href.to_owned());
         rows.push(button("Copy link", "ghost", false, move || copy(&copied)).key("copy-link"));
         if href.starts_with("https://") {
@@ -1303,6 +1311,30 @@ mod tests {
             c.session.mods.menu = Some(json!({ "x": 10, "y": 20, "selection": { "text": "" } }));
             assert!(menu(c).is_none(), "nothing selected, nothing to copy");
         });
+    }
+
+    /// A right-click on a file a reply names offered only Copy link, of a path no app opens: it shows the file in Finder.
+    #[test]
+    fn a_right_click_on_a_file_link_shows_it_in_finder_or_copies_its_path() {
+        let calls = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let kept = calls.clone();
+        wings_plugin::host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            Ok(Value::Null)
+        });
+        let file = json!({ "x": 10, "y": 20, "link": { "href": "/work/shop/src/cart.ts", "text": "src/cart.ts" } });
+        chat::with(|c| c.session.mods.menu = Some(file));
+        let drawn = |c: &crate::chat::Chat| wings_plugin::ui::tree_json(menu(c).expect("a menu")).to_string();
+        let shown = chat::with(|c| drawn(c));
+        assert!(shown.contains("Show in Finder") && shown.contains("Copy path") && !shown.contains("Copy link"), "{shown}");
+        let (tree, handlers) = wings_plugin::ui::export(vec![chat::with(|c| menu(c).unwrap())]);
+        let reveal = tree[0]["children"].as_array().unwrap().iter().find(|row| row.to_string().contains("Show in Finder")).expect("the row");
+        assert!(handlers.call(reveal["props"]["onClick"].as_str().unwrap(), &json!({})));
+        assert!(calls.borrow().iter().any(|(method, params)| method == "revealFile" && params["path"] == "/work/shop/src/cart.ts"), "{:?}", calls.borrow());
+        // A web link keeps its own rows.
+        chat::with(|c| c.session.mods.menu = Some(json!({ "x": 10, "y": 20, "link": { "href": "https://example.com", "text": "docs" } })));
+        let web = chat::with(|c| drawn(c));
+        assert!(web.contains("Copy link") && !web.contains("Show in Finder"), "{web}");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use wings_plugin::{
     format::plural,
     host, task,
-    ui::{Node, badge, button, card, checkbox, chips, dialog as panel, disclosure, dot, empty, heading, loading, muted, notice, row, rows_card, search_field, stack, text, title},
+    ui::{Node, badge, button, card, checkbox, chips, dialog as panel, disclosure, dot, empty, heading, icon, icons, loading, muted, notice, row, rows_card, search_field, stack, text, title},
 };
 
 use crate::{
@@ -62,7 +62,7 @@ pub fn dialog(c: &Chat) -> Option<Node> {
         small("A plugin turns on or off for this chat only, and your settings stay as they are. An MCP server turns on or off for this project.")
     };
     let stale = (plugins.stale && !plugins.watching && !discovering).then(|| small("Refresh to see how the servers you turned on connected."));
-    let error = plugins.error.as_deref().map(|why| notice("danger", why));
+    let error = plugins.error.as_deref().or(open.blocks_error.as_deref()).map(|why| notice("danger", why));
     let auth = plugins.auth.as_ref().map(auth_row);
     let connecting = plugins.connecting.as_deref().map(connect_row);
     let body = if discovering {
@@ -143,15 +143,18 @@ impl Budget {
 
 fn lists(c: &Chat, open: &Dialog, list: &[Plugin], servers: &[Server], dialog: &str) -> Node {
     let (query, show, unfolded) = (open.query.as_str(), open.show, &open.unfolded);
-    if list.is_empty() && servers.is_empty() {
+    let blocks = open.blocked.as_ref().is_some_and(|blocked| !blocked.servers.is_empty() || !blocked.others.is_empty()) || !c.session.plugins.managed_blocked.is_empty();
+    if list.is_empty() && servers.is_empty() && !blocks {
         return empty("No plugins or MCP servers", "Claude Code has none set up here. Install plugins with /plugin in a terminal.");
     }
     let wanted = query.trim().to_lowercase();
     let found = |name: &str| name.to_lowercase().contains(&wanted);
     let mut budget = Budget::default();
+    let blocked = blocked_section(&mut budget, open, &c.session.plugins.managed_blocked, &found);
+    // The blocked servers come right after the servers, which they are the missing ones of.
     let sections: Vec<Node> = match show {
-        Show::Plugins => [plugin_section(&mut budget, c, unfolded, list, servers, &found, dialog), server_section(&mut budget, unfolded, servers, &found, wanted.is_empty(), dialog)],
-        Show::Mcp => [server_section(&mut budget, unfolded, servers, &found, wanted.is_empty(), dialog), plugin_section(&mut budget, c, unfolded, list, servers, &found, dialog)],
+        Show::Plugins => [plugin_section(&mut budget, c, unfolded, list, servers, &found, dialog), server_section(&mut budget, unfolded, servers, &found, wanted.is_empty(), dialog), blocked],
+        Show::Mcp => [server_section(&mut budget, unfolded, servers, &found, wanted.is_empty(), dialog), blocked, plugin_section(&mut budget, c, unfolded, list, servers, &found, dialog)],
     }
     .into_iter()
     .flatten()
@@ -229,6 +232,34 @@ fn server_section(budget: &mut Budget, unfolded: &BTreeSet<String>, servers: &[S
         groups.push((label, rows));
     }
     section("MCP servers", dialog, groups)
+}
+
+/// The servers the account's settings block, which Claude Code hides everywhere, `/mcp` included, so they can only be
+/// listed from the settings file: each with an Unblock button. The entries of another shape (a command or an address) and
+/// your organization's are shown and can't be changed here.
+fn blocked_section(budget: &mut Budget, open: &Dialog, managed: &[String], found: &dyn Fn(&str) -> bool) -> Option<Node> {
+    let blocked = open.blocked.as_ref()?;
+    let mut rows: Vec<Node> = blocked.servers.iter().filter(|name| found(name)).filter_map(|name| budget.take(blocked_row(name, true))).collect();
+    rows.extend(managed.iter().filter(|name| found(name)).filter_map(|name| budget.take(blocked_row(name, false))));
+    rows.extend(blocked.others.iter().filter(|line| found(line)).filter_map(|line| budget.take(other_row(line))));
+    if rows.is_empty() {
+        return None;
+    }
+    let hint = muted("Claude Code hides a blocked server everywhere, /mcp included. Unblock it here, then restart Claude Code to load it.").prop("size", "small");
+    Some(stack().prop("gap", "s").key("blocked").child(text("Blocked in your settings").prop("size", "small").prop("weight", "medium").prop("tone", "muted")).child(hint).child(rows_card(rows)))
+}
+
+/// A server blocked by name: its name, and an Unblock button, or that your organization blocks it.
+fn blocked_row(name: &str, yours: bool) -> Node {
+    let unblock = name.to_owned();
+    let action = yours.then(|| button("Unblock", "outline", false, move || set_blocked(&unblock, false)).prop("size", "sm").prop("title", "Takes it off the blocked list in your settings"));
+    let said = if yours { "Blocked" } else { "Blocked by your organization" };
+    row().prop("gap", "s").prop("align", "center").key(format!("blocked:{name}")).child(stack().prop("grow", true).child(text(name).prop("truncate", true).prop("title", name))).maybe(action).child(mark(said, if yours { "danger" } else { "muted" }))
+}
+
+/// A blocked entry that doesn't name a server, as the settings say it.
+fn other_row(line: &str) -> Node {
+    row().prop("gap", "s").prop("align", "center").key(format!("rule:{line}")).child(muted(line).prop("size", "small").prop("truncate", true).prop("grow", true).prop("title", line)).child(mark("Blocked by a rule", "muted"))
 }
 
 /// The rows of one scope's `ranked` servers. Past `FOLD_SIGN_IN` that need a sign-in they sit under one disclosure, in the
@@ -312,7 +343,8 @@ fn server_row(server: &Server, nested: bool, unfolded: &BTreeSet<String>) -> Nod
         .prop("align", "center")
         .child(stack().prop("grow", true).child(checkbox(server.short_name(), server.status != "disabled", move |on| set_server(&name, on))))
         .maybe(server_action(server))
-        .maybe((server.status != "disabled").then(|| mark(said, tone)));
+        .maybe((server.status != "disabled").then(|| mark(said, tone)))
+        .maybe(server.blockable().then(|| block_menu(&server.name)));
     // What's under the name starts where the name does: a fold's chevron sits in its trigger's padding, so it is set that
     // much less far in.
     let inset = if nested { CHECKBOX } else { 0 } + CHECKBOX - if folds { FOLD_PADDING } else { 0 };
@@ -370,6 +402,20 @@ fn server_action(server: &Server) -> Option<Node> {
     }
 }
 
+/// A server's "More" menu, with the one thing in it: Block, which adds the server to the blocked list in the settings of the
+/// account the chat runs under.
+fn block_menu(name: &str) -> Node {
+    let label = format!("More actions for {name}");
+    let trigger = Node::new("Button").prop("variant", "ghost").prop("size", "icon-sm").prop("label", label.as_str()).prop("title", label.as_str()).child(icon(24, 2.0, &icons::ELLIPSIS).prop("size", 16));
+    let blocked = name.to_owned();
+    let item = Node::new("Button")
+        .key("block")
+        .prop("description", "Hides it from Claude Code, in this account's settings")
+        .on("onClick", move |_| set_blocked(&blocked, true))
+        .text("Block");
+    Node::new("Menu").prop("align", "end").key(format!("menu:{name}")).child(trigger).child(item)
+}
+
 /// The page Claude Code gave to sign in at, with the site it is on, and a button that opens it.
 fn auth_row(auth: &Auth) -> Node {
     let url = auth.url.clone();
@@ -412,14 +458,24 @@ fn close() {
 /// Claude Code reads the MCP servers in its settings only as it starts, and a reload doesn't add them: one added since needs
 /// Claude Code started again on this conversation.
 fn restart_row(c: &Chat) -> Node {
+    let blocks_changed = c.plugins.as_ref().is_some_and(|open| open.blocks_changed);
     let working = c.session.working;
     let title = if working { "Claude is working: restart when its turn has ended" } else { "Starts Claude Code again on this conversation" };
     row()
         .prop("gap", "s")
         .prop("align", "center")
-        .child(muted("Added a server to your settings? Claude Code loads it when it starts again.").prop("size", "small").prop("grow", true))
+        .child(muted(restart_note(blocks_changed)).prop("size", "small").prop("grow", true))
         .child(button("Restart Claude Code", "outline", false, restart).prop("size", "sm").prop("disabled", working).prop("title", title))
         .key("restart")
+}
+
+/// What the restart row says: after a server was blocked or unblocked, that this chat keeps its servers until it starts again.
+fn restart_note(blocks_changed: bool) -> &'static str {
+    if blocks_changed {
+        "Blocking or unblocking a server takes effect when Claude Code starts again. Until then this chat keeps the servers it has."
+    } else {
+        "Added a server to your settings? Claude Code loads it when it starts again."
+    }
 }
 
 fn restart() {
@@ -505,10 +561,52 @@ fn reload() {
     chat::write(|c, _| Some(c.session.plugins.reload()));
 }
 
+/// The account the blocked servers are read in and changed in, and the folder the chat is in: the account the chat's session
+/// runs under. A chat that goes on in the account you picked, with its session brought there, is named by the pick alone.
+fn blocks_account(c: &Chat) -> (host::Account, String) {
+    (chat::settings_account(c, c.session.id.as_deref()), c.cwd.clone())
+}
+
+/// Reads the servers the settings block, into the open dialog. Settings that aren't read leave it saying why.
+pub fn read_blocks(c: &Chat) {
+    let (account, cwd) = blocks_account(c);
+    task::spawn(async move {
+        let read = host::claude_mcp_blocks(&account, &cwd).await;
+        chat::with(|c| {
+            if let Some(open) = &mut c.plugins {
+                match read {
+                    Ok(blocked) => (open.blocked, open.blocks_error) = (Some(blocked), None),
+                    Err(why) => open.blocks_error = Some(why),
+                }
+            }
+        });
+    });
+}
+
+/// Blocks or unblocks the server `name` from a click, then reads the list again. A running Claude Code keeps its servers
+/// until it starts again, which the dialog says.
+fn set_blocked(name: &str, blocked: bool) {
+    let name = name.to_owned();
+    let (account, cwd) = chat::with(|c| blocks_account(c));
+    task::spawn(async move {
+        let done = host::set_claude_mcp_blocked(&account, &cwd, &name, blocked).await;
+        chat::with(|c| {
+            if let Some(open) = &mut c.plugins {
+                match done {
+                    Ok(_) => (open.blocks_changed, open.blocks_error) = (true, None),
+                    Err(why) => open.blocks_error = Some(why),
+                }
+            }
+            read_blocks(c);
+        });
+    });
+}
+
 fn refresh() {
     if chat::with(|c| c.plugins.as_ref().is_some_and(|open| open.tab == Tab::Discover)) {
         return list();
     }
+    chat::with(|c| read_blocks(c));
     chat::write(|c, _| Some(c.session.plugins.ask()));
 }
 
@@ -574,6 +672,7 @@ fn install(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::{SERVERS as SERVERS_ID, SETTINGS as SETTINGS_ID};
 
     fn server(name: &str, status: &str, scope: &str) -> Server {
         Server { name: name.into(), status: status.into(), scope: scope.into(), tools: None, listed: Vec::new(), error: None, transport: "http".into() }
@@ -660,10 +759,10 @@ mod tests {
         let line = |server: &Server| wings_plugin::ui::tree_json(server_row(server, false, &BTreeSet::new()))["children"][0].clone();
         let failed = line(&server("b", "failed", "user"));
         let children = failed["children"].as_array().unwrap();
-        assert_eq!(children.len(), 3, "the name, Reconnect and the badge: {failed}");
+        assert_eq!(children.len(), 4, "the name, Reconnect, the badge and the menu: {failed}");
         assert!(children[2].to_string().contains("Failed") && children[1].to_string().contains("Reconnect"), "{failed}");
         let off = line(&server("a", "disabled", "user"));
-        assert_eq!(off["children"].as_array().unwrap().len(), 1, "{off}");
+        assert_eq!(off["children"].as_array().unwrap().len(), 2, "the name and the menu: {off}");
         assert!(!off.to_string().contains("\"Off\""), "{off}");
     }
 
@@ -735,6 +834,92 @@ mod tests {
         chat::with(|c| c.plugins.as_mut().unwrap().tab = Tab::Discover);
         let discover = chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string());
         assert!(!discover.contains("Restart Claude Code"), "the Discover view lists what to install");
+        chat::with(|c| c.plugins = None);
+    }
+
+    fn answer_blocks(blocked: &[&str]) -> std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>> {
+        use serde_json::{Value, json};
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (seen, names) = (calls.clone(), std::cell::RefCell::new(blocked.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>()));
+        host::testing::answer(move |method, params| {
+            seen.borrow_mut().push((method.to_owned(), params.clone()));
+            match method {
+                "claudeMcpBlocks" => Ok(json!({ "servers": *names.borrow(), "others": ["serverUrl https://x.example/*"] })),
+                "setClaudeMcpBlocked" => {
+                    let name = params["server"].as_str().unwrap().to_owned();
+                    names.borrow_mut().retain(|have| *have != name);
+                    if params["blocked"] == true {
+                        names.borrow_mut().push(name);
+                    }
+                    Ok(Value::Null)
+                }
+                _ => Ok(Value::Null),
+            }
+        });
+        calls
+    }
+
+    fn drawn_dialog() -> String {
+        chat::with(|c| wings_plugin::ui::tree_json(dialog(c).expect("the dialog")).to_string())
+    }
+
+    /// The servers a settings file blocks are hidden by Claude Code, so /mcp could not show them or turn them back on.
+    #[test]
+    fn the_dialog_lists_the_blocked_servers_and_unblock_and_block_send_the_call() {
+        use serde_json::json;
+        let calls = answer_blocks(&["teams"]);
+        chat::with(|c| {
+            c.cwd = "/work/shop".into();
+            c.plugins = Some(Dialog::new(Show::Mcp));
+            c.session.plugins.answered(SERVERS_ID, &json!({ "subtype": "success", "response": { "mcpServers": [{ "name": "docs", "status": "connected", "scope": "user", "transport": "http", "tools": [] }] } }));
+            c.session.plugins.answered(SETTINGS_ID, &json!({ "subtype": "success", "response": { "effective": {}, "sources": [{ "source": "policySettings", "settings": { "deniedMcpServers": [{ "serverName": "locked" }] } }] } }));
+            read_blocks(c);
+        });
+        wings_plugin::task::block_on(async {});
+        let drawn = drawn_dialog();
+        assert!(drawn.contains("Blocked in your settings") && drawn.contains("teams") && drawn.contains("Unblock"), "{drawn}");
+        assert!(drawn.contains("serverUrl https://x.example/*") && drawn.contains("Blocked by your organization") && drawn.contains("locked"), "{drawn}");
+        assert_eq!(drawn.matches("Unblock").count(), 2, "one button, and its tooltip: only the server named in your settings has one: {drawn}");
+        assert_eq!(calls.borrow()[0], ("claudeMcpBlocks".to_owned(), json!({ "account": { "session": null }, "cwd": "/work/shop" })));
+
+        // Unblock, from the row's button.
+        set_blocked("teams", false);
+        wings_plugin::task::block_on(async {});
+        let sent = calls.borrow().iter().find(|(method, _)| method == "setClaudeMcpBlocked").cloned().expect("the call");
+        assert_eq!(sent.1, json!({ "account": { "session": null }, "cwd": "/work/shop", "server": "teams", "blocked": false }));
+        let drawn = drawn_dialog();
+        assert!(!drawn.contains("teams"), "{drawn}");
+        assert!(drawn.contains("takes effect when Claude Code starts again"), "{drawn}");
+
+        // Block, from a server's menu.
+        let menu = wings_plugin::ui::tree_json(server_row(&server("docs", "connected", "user"), false, &BTreeSet::new())).to_string();
+        assert!(menu.contains("\"Menu\"") && menu.contains("Block"), "{menu}");
+        set_blocked("docs", true);
+        wings_plugin::task::block_on(async {});
+        assert!(calls.borrow().iter().any(|(method, params)| method == "setClaudeMcpBlocked" && params["server"] == "docs" && params["blocked"] == true));
+        assert!(drawn_dialog().contains("docs") && chat::with(|c| c.plugins.as_ref().unwrap().blocked.as_ref().unwrap().servers == ["docs"]));
+        chat::with(|c| c.plugins = None);
+    }
+
+    /// A plugin's server, or a claude.ai connector, is named another way: no Block for those.
+    #[test]
+    fn only_a_server_from_your_settings_has_a_block_menu() {
+        let has_menu = |server: &Server| wings_plugin::ui::tree_json(server_row(server, false, &BTreeSet::new())).to_string().contains("\"Menu\"");
+        assert!(has_menu(&server("docs", "connected", "user")));
+        assert!(!has_menu(&server("plugin:tools:docs", "connected", "dynamic")));
+        assert!(!has_menu(&Server { transport: "claudeai-proxy".into(), ..server("claude.ai Figma", "connected", "claudeai") }));
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_says_so_in_the_dialog() {
+        use serde_json::Value;
+        host::testing::answer(|method, _| if method == "claudeMcpBlocks" { Err("settings.json isn't a JSON object, so Wings left it alone".into()) } else { Ok(Value::Null) });
+        chat::with(|c| {
+            c.plugins = Some(Dialog::new(Show::Mcp));
+            read_blocks(c);
+        });
+        wings_plugin::task::block_on(async {});
+        assert!(drawn_dialog().contains("isn't a JSON object"));
         chat::with(|c| c.plugins = None);
     }
 

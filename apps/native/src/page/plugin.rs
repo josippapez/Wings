@@ -581,7 +581,7 @@ impl Link for FrameLink {
             _ => false,
         };
         let web_click = calls::web_needs_click(method, &params) || calls::continue_needs_click(method, &params);
-        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "showFile" | "openInEditor" | "openLocalFile" | "revealFile" | "writeTextFile" | "openLink" | "showProjectTab" | "undockProjectTab" | "closeProjectTab" | "placeTab" | "openPalette")) && !unprompted {
+        if (web_click || matches!(method, "copyText" | "processWrite" | "processArm" | "pickFiles" | "openFile" | "showFile" | "openInEditor" | "openLocalFile" | "revealFile" | "writeTextFile" | "openLink" | "showProjectTab" | "undockProjectTab" | "closeProjectTab" | "placeTab" | "openPalette" | "setClaudeMcpBlocked")) && !unprompted {
             let handed = method == "processWrite" && self.role == Role::Page && self.shared.take_grant(self.id);
             let acted = handed
                 || self
@@ -604,6 +604,7 @@ impl Link for FrameLink {
                     "closeProjectTab" => "close a tab",
                     "placeTab" => "move a tab",
                     "openPalette" => "open the palette",
+                    "setClaudeMcpBlocked" => "change the blocked MCP servers",
                     "browserCookies" => "import cookies",
                     "webData" => "clear site data",
                     "webEngine" if params["action"].as_str() == Some("use") => "change the browser engine",

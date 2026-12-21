@@ -16,7 +16,9 @@ use serde_json::{Map, Value};
 
 use crate::spaces::Space;
 
+mod blocks;
 mod watch;
+pub use blocks::{Blocked, blocked, set_blocked as set_mcp_blocked};
 pub use watch::SettingsWatcher;
 
 const PREFIX: &str = ".claude-";

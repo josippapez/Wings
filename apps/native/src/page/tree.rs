@@ -414,8 +414,8 @@ pub struct Text {
     pub links: bool,
     /// `select: false`: it can't be selected, so a copy of what is around it leaves it out, as a code block's language.
     pub select: bool,
-    /// `href`: the `https:` address a link inside a line goes to, which a right-click on it tells the page
-    /// (`onContextMenu`). The page still opens it with its `onClick`.
+    /// `href`: the `https:` address a link inside a line goes to, or the absolute path of a local file it opens, which a
+    /// right-click on it tells the page (`onContextMenu`). The page still opens it with its `onClick`.
     pub href: Option<String>,
     pub children: Vec<Node>,
 }
@@ -2471,7 +2471,7 @@ impl Walk {
                 since: props.get("since").and_then(Value::as_f64).map(|ms| ms as i64),
                 select: props.get("select") != Some(&Value::Bool(false)),
                 links: on("links"),
-                href: str_prop(&props, "href").filter(|href| href.starts_with("https://") && href.len() <= 2048).map(str::to_owned),
+                href: str_prop(&props, "href").filter(|href| link_href(href)).map(str::to_owned),
                 children: parts(children),
             }),
             "Terminal" => Node::Terminal(Terminal {
@@ -3281,5 +3281,13 @@ impl Tree {
         let mut out = Vec::new();
         walk(&self.children, &next.children, "", &mut out);
         out
+    }
+}
+
+/// Whether a link may carry `href`: an `https:` address, or the absolute path of a local file (Wings 0.2.244).
+fn link_href(href: &str) -> bool {
+    match href.strip_prefix('/') {
+        Some(_) => href.len() <= 4096 && !href.chars().any(char::is_control),
+        None => href.starts_with("https://") && href.len() <= 2048,
     }
 }

@@ -581,6 +581,12 @@ impl Shared {
             "shareClaudeSetup" => {
                 self.off_thread(reply, move |_| share_claude_setup(&access, &params));
             }
+            "claudeMcpBlocks" => {
+                self.off_thread(reply, move |_| claude_mcp_blocks(&access, &params));
+            }
+            "setClaudeMcpBlocked" => {
+                self.off_thread(reply, move |_| set_claude_mcp_blocked(&access, &params));
+            }
             "setSidebarLabel" => reply.done(set_sidebar_label(&access, &params)),
             "setDockStatus" => reply.done(self.set_dock_status(&access, &params)),
             "setLinkWords" => reply.done(set_link_words(&access, &params)),
@@ -1100,6 +1106,42 @@ fn share_claude_setup(access: &Access, params: &Value) -> Result<String, String>
     Ok("null".into())
 }
 
+/// The settings folder of the account a program in `cwd` runs under, as `account` asks for it (`{ session, pick }`, as a
+/// `spawn` takes it): the folder the account's `settings.json` is in. A request that would copy a transcript is refused.
+fn account_settings_dir(access: &Access, params: &Value) -> Result<std::path::PathBuf, String> {
+    let (Some(account), Some(cwd)) = (params.get("account"), params.get("cwd").and_then(Value::as_str)) else {
+        return Err("The blocked servers are asked of an account and a folder: { account, cwd }".into());
+    };
+    let request: AccountRequest = serde_json::from_value(account.clone()).map_err(|error| error.to_string())?;
+    if request.brings() {
+        return Err("The blocked servers are read in the account the chat runs under, which a request that copies a session can't name".into());
+    }
+    let dir = access.claude_config_dir(Some(&request), std::path::Path::new(cwd))?;
+    dir.or_else(|| access.env.claude_dirs().into_iter().next()).ok_or_else(|| "There are no Claude Code accounts".into())
+}
+
+/// `claudeMcpBlocks`: `{ servers, others }`, the MCP servers `deniedMcpServers` in the settings of an account blocks, the
+/// ones named by `serverName` and every other entry as a line of text. Claude Code hides a blocked server everywhere.
+fn claude_mcp_blocks(access: &Access, params: &Value) -> Result<String, String> {
+    may_use_accounts(access)?;
+    let blocked = wings_spaces::claude_accounts::blocked(&account_settings_dir(access, params)?)?;
+    to_json(&json!({ "servers": blocked.names, "others": blocked.others }))
+}
+
+/// `setClaudeMcpBlocked`: blocks the server `server` in the account's settings, or unblocks it. Only Wings' own plugins
+/// may, and only right after a click (`plugin.rs`). A settings file that isn't JSON is left alone.
+fn set_claude_mcp_blocked(access: &Access, params: &Value) -> Result<String, String> {
+    let (Some(Value::String(server)), Some(Value::Bool(blocked))) = (params.get("server"), params.get("blocked")) else {
+        return Err("setClaudeMcpBlocked takes a server's name and true or false".into());
+    };
+    may_use_accounts(access)?;
+    if !access.builtin {
+        return Err("Only Wings' own plugins can change the blocked MCP servers".into());
+    }
+    wings_spaces::claude_accounts::set_mcp_blocked(&account_settings_dir(access, params)?, server, *blocked)?;
+    Ok("null".into())
+}
+
 /// `setSidebarLabel`: the label by one of the plugin's sidebar or view buttons, or none with a `null` label.
 fn set_sidebar_label(access: &Access, params: &Value) -> Result<String, String> {
     let page = js_string(params.get("sidebarId"));
@@ -1480,6 +1522,8 @@ mod edit_project;
 mod claude;
 #[cfg(test)]
 mod opened_tabs;
+#[cfg(test)]
+mod mcp_blocks;
 #[cfg(test)]
 mod project_tabs;
 mod local_files;

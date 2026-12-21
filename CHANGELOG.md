@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.244 · 2026-12-21
+
+- **Blocked MCP servers show in the chat's MCP dialog, and you can unblock them**: Claude Code hides a server that `deniedMcpServers` in your settings blocks, `/mcp` included, so a server set up in every account could be missing with no sign of why. The dialog now lists the servers your account's settings block under "Blocked in your settings", each with an Unblock button, and shows entries that block by command or address, and your organization's, without changing them. A server's "…" menu has Block. A change goes into the `settings.json` of the account the chat runs under, which Wings syncs to the accounts that share its setup, and takes effect when Claude Code starts again: a running chat keeps its servers, and the dialog says so and offers Restart Claude Code. A `settings.json` that isn't valid JSON is refused, not overwritten.
+- **Show a file in Finder from a chat**: a right-click on a file a reply names offers Show in Finder and Copy path. It showed no menu, as the link didn't carry the file's path.
+- **Plugins since 0.2.243**: Chat 0.116.8 has the blocked servers in its MCP dialog, and Show in Finder on a file link. The plugin SDK 0.4.7 adds `host::claude_mcp_blocks` and `host::set_claude_mcp_blocked`.
+
 ## 0.2.243 · 2026-12-21
 
 - **Removing a worktree's project keeps the chat that moved into it**: a chat whose tab followed its session into a worktree's project goes back to the project it came from when you remove that project from the sidebar, instead of closing with it. That holds after a restart too.
