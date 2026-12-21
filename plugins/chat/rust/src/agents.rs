@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 use wings_plugin::{
     host,
-    ui::{Node, icon, icon_named, icons, muted, row, stack, text},
+    ui::{Node, icon, icon_named, icons, menu, muted, row, stack, text},
 };
 
 use crate::{
@@ -319,19 +319,16 @@ pub fn picker(c: &Chat) -> Option<Node> {
     Some(Node::new("Menu").key("agent-picker").child(trigger).child(wings_plugin::ui::menu_heading("Run this chat with")).children(items))
 }
 
-/// The empty screen's choice under its title: a chip per agent, the one the chat runs lit. The same choice as the picker's.
+/// The empty screen's choice under its title: a chip for each agent you have, the one the chat runs lit, then a menu of those
+/// whose plugin isn't on. The same choice as the picker's.
 pub fn choice(c: &Chat) -> Option<Node> {
     if !fresh(c) || !link::installed(current(c)) {
         return None;
     }
-    let chips = KNOWN.iter().map(|known| {
-        let standing = standing(c, known.provider);
+    let (missing, have): (Vec<_>, Vec<_>) = KNOWN.iter().map(|known| (known, standing(c, known.provider))).partition(|(_, standing)| *standing == Standing::Missing);
+    let chips = have.into_iter().map(|(known, standing)| {
         let picked = known.provider;
-        let label = match standing {
-            Standing::Missing => format!("Add {} plugin", known.name),
-            Standing::SignedOut => format!("{} · Sign in", known.name),
-            Standing::Ready => known.name.to_owned(),
-        };
+        let label = if standing == Standing::SignedOut { format!("{} · Sign in", known.name) } else { known.name.to_owned() };
         Node::new("Button")
             .key(format!("choice:{}", known.provider))
             .prop("chip", true)
@@ -340,7 +337,21 @@ pub fn choice(c: &Chat) -> Option<Node> {
             .child(mark(known.provider, 14))
             .child(text(label))
     });
-    let chips = row().prop("gap", "xs").prop("align", "center").prop("wrap", true).prop("justify", "center").children(chips);
+    let add = (!missing.is_empty()).then(|| {
+        let trigger = Node::new("Button")
+            .prop("variant", "ghost")
+            .prop("size", "sm")
+            .prop("label", "Add an agent")
+            .prop("title", "Agents Wings has a plugin for that isn't on")
+            .child(icon(24, 2.0, &icons::PLUS).prop("size", 14))
+            .child(text("Add an agent"));
+        let items = missing.into_iter().map(|(known, _)| {
+            let picked = known.provider;
+            Node::new("Button").key(format!("add:{}", known.provider)).on("onClick", move |_| pick(picked)).child(mark(known.provider, 16)).text(known.name)
+        });
+        menu(trigger, std::iter::once(wings_plugin::ui::menu_heading("Add in Settings, Plugins")).chain(items), false).key("choice-add")
+    });
+    let chips = row().prop("gap", "xs").prop("align", "center").prop("wrap", true).prop("justify", "center").children(chips).maybe(add);
     let note = NOTE.with(|note| note.borrow().clone());
     Some(stack().prop("gap", "s").prop("align", "center").key("agent-choice").child(chips).children(note.map(|note| muted(note).prop("size", "small"))))
 }

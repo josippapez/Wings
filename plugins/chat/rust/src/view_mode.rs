@@ -73,12 +73,12 @@ pub fn set(mode: Mode) {
 /// as the shortcut of that mode's row.
 pub fn mode_items(c: &Chat) -> Vec<Node> {
     let mode = Mode::of(c.detailed, c.show_thinking);
-    // The words say it changes what you see, not how Claude writes: beside the message box's output style ("Concise"), a bare
-    // "Verbose" read as the other end of that same choice.
+    // They sit under the heading "View", which says they change what you see, not how Claude writes as the message box's output
+    // style ("Concise") does.
     [Mode::Normal, Mode::Thinking, Mode::Verbose]
         .map(|row| {
             let title = format!("{}. Ctrl+O goes on to {}", row.shows(), mode.next().name());
-            let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", title.as_str()).on("onClick", move |_| set(row)).text(format!("{} view", row.name())).child(crate::view::mode_glyph(row.name()));
+            let item = Node::new("Button").key(row.name()).prop("pressed", row == mode).prop("title", title.as_str()).on("onClick", move |_| set(row)).text(row.name()).child(crate::view::mode_glyph(row.name()));
             if row == mode.next() { item.shortcut("ctrl-o") } else { item }
         })
         .into()

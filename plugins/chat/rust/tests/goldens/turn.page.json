@@ -725,6 +725,84 @@
                           "type": "Button"
                         },
                         {
+                          "children": [],
+                          "id": 1345468799038091,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 660631552212049,
+                              "text": "This session",
+                              "type": "#text"
+                            }
+                          ],
+                          "id": 8808881244639591,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 4020782873648571,
+                              "text": "Continue after a limit",
+                              "type": "#text"
+                            },
+                            {
+                              "children": [],
+                              "id": 8669650511808573,
+                              "props": {
+                                "fill": "none",
+                                "shapes": [
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m17 2 4 4-4 4"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M3 11v-1a4 4 0 0 1 4-4h14"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "m7 22-4-4 4-4"
+                                    }
+                                  ],
+                                  [
+                                    "path",
+                                    {
+                                      "d": "M21 13v1a4 4 0 0 1-4 4H3"
+                                    }
+                                  ]
+                                ],
+                                "size": 16,
+                                "stroke": "currentColor",
+                                "strokeLinecap": "round",
+                                "strokeLinejoin": "round",
+                                "strokeWidth": 2.0,
+                                "tone": "muted",
+                                "viewBox": "0 0 24 24"
+                              },
+                              "type": "Svg"
+                            }
+                          ],
+                          "id": 6978400203578909,
+                          "props": {
+                            "onClick": "6978400203578909:onClick",
+                            "title": "Whether this chat goes on by itself once a usage limit resets"
+                          },
+                          "type": "Button"
+                        },
+                        {
                           "children": [
                             {
                               "id": 8023299583998085,
@@ -769,66 +847,32 @@
                           "type": "Button"
                         },
                         {
+                          "children": [],
+                          "id": 7806199384689025,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
+                        },
+                        {
                           "children": [
                             {
-                              "id": 5210357931645299,
-                              "text": "Continue by itself after a limit",
+                              "id": 5946500759135621,
+                              "text": "View",
                               "type": "#text"
-                            },
-                            {
-                              "children": [],
-                              "id": 2596952251949397,
-                              "props": {
-                                "fill": "none",
-                                "shapes": [
-                                  [
-                                    "path",
-                                    {
-                                      "d": "m17 2 4 4-4 4"
-                                    }
-                                  ],
-                                  [
-                                    "path",
-                                    {
-                                      "d": "M3 11v-1a4 4 0 0 1 4-4h14"
-                                    }
-                                  ],
-                                  [
-                                    "path",
-                                    {
-                                      "d": "m7 22-4-4 4-4"
-                                    }
-                                  ],
-                                  [
-                                    "path",
-                                    {
-                                      "d": "M21 13v1a4 4 0 0 1-4 4H3"
-                                    }
-                                  ]
-                                ],
-                                "size": 16,
-                                "stroke": "currentColor",
-                                "strokeLinecap": "round",
-                                "strokeLinejoin": "round",
-                                "strokeWidth": 2.0,
-                                "tone": "muted",
-                                "viewBox": "0 0 24 24"
-                              },
-                              "type": "Svg"
                             }
                           ],
-                          "id": 7000918664140069,
+                          "id": 2483421102935973,
                           "props": {
-                            "onClick": "7000918664140069:onClick",
-                            "title": "Whether this chat goes on by itself once a usage limit resets"
+                            "level": 4
                           },
-                          "type": "Button"
+                          "type": "Heading"
                         },
                         {
                           "children": [
                             {
                               "id": 4820101718948121,
-                              "text": "Normal view",
+                              "text": "Normal",
                               "type": "#text"
                             },
                             {
@@ -867,7 +911,7 @@
                           "children": [
                             {
                               "id": 2283320386127913,
-                              "text": "Thinking view",
+                              "text": "Thinking",
                               "type": "#text"
                             },
                             {
@@ -919,7 +963,7 @@
                           "children": [
                             {
                               "id": 2979122688480625,
-                              "text": "Verbose view",
+                              "text": "Verbose",
                               "type": "#text"
                             },
                             {
@@ -983,6 +1027,14 @@
                             "title": "every tool call with its output, and Claude's thinking. Ctrl+O goes on to Thinking"
                           },
                           "type": "Button"
+                        },
+                        {
+                          "children": [],
+                          "id": 2197081270586353,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
                         },
                         {
                           "children": [

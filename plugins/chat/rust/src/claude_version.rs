@@ -366,18 +366,22 @@ pub fn pill(narrow: bool, busy: Option<&str>, ran: Option<&str>) -> Option<Node>
     }
 }
 
-/// The "…" menu's row for the installed version: a row that only says it, with whether it is current in its tooltip. `None` while
-/// the version is unread.
+/// The foot of the "…" menu: the installed version, small and muted, and the newer one when there is one. `None` while the
+/// version is unread.
 #[cfg(feature = "chat")]
-pub fn menu_item() -> Option<wings_plugin::ui::Node> {
+pub fn menu_foot() -> Option<wings_plugin::ui::Node> {
     let state = with(|state| state.clone());
     let version = state.current.as_deref()?;
-    let title = match standing(Some(version), state.latest.as_deref()) {
-        Standing::Available(newest) => format!("{newest} is out. It updates from the button in the header"),
-        Standing::UpToDate => "Up to date".to_owned(),
-        Standing::Unknown => "The newest version could not be read".to_owned(),
+    let said = match standing(Some(version), state.latest.as_deref()) {
+        Standing::Available(newest) => format!("Claude Code {version} · {newest} is out"),
+        _ => format!("Claude Code {version}"),
     };
-    Some(wings_plugin::ui::Node::new("Button").key("claude-version").prop("disabled", true).prop("title", title.as_str()).text(format!("Claude Code {version}")).child(crate::view::version_glyph()))
+    Some(wings_plugin::ui::menu_heading(said).key("claude-version"))
+}
+
+#[cfg(all(test, feature = "chat"))]
+pub(crate) fn set_for_tests(version: &str) {
+    with(|state| (state.current, state.latest) = (Some(version.to_owned()), Some(version.to_owned())));
 }
 
 #[cfg(test)]
@@ -386,10 +390,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_version_row_of_the_more_menu_has_an_icon() {
-        with(|state| state.current = Some("2.1.329".into()));
-        let row = wings_plugin::ui::tree_json(menu_item().unwrap());
-        assert!(row["children"].as_array().unwrap().iter().any(|child| child["type"] == "Svg"), "{row}");
+    #[cfg(feature = "chat")]
+    fn the_more_menu_ends_with_the_version_and_the_newer_one_when_there_is_one() {
+        let foot = |latest: &str| {
+            with(|state| (state.current, state.latest) = (Some("2.1.329".into()), Some(latest.into())));
+            wings_plugin::ui::tree_json(menu_foot().unwrap())
+        };
+        assert_eq!(foot("2.1.329")["type"], "Heading", "a small line, not a row to click");
+        assert!(foot("2.1.329").to_string().contains("\"Claude Code 2.1.329\""));
+        assert!(foot("2.1.330").to_string().contains("Claude Code 2.1.329 · 2.1.330 is out"));
     }
 
     #[test]

@@ -62,6 +62,6 @@ pub fn tick(c: &Chat) -> Option<Node> {
 pub fn menu_item(c: &Chat) -> Option<Node> {
     c.session.id.as_ref()?;
     let on = c.auto_continue.on();
-    let label = if on { "Stop continuing after a limit" } else { "Continue by itself after a limit" };
+    let label = if on { "Stop continuing after a limit" } else { "Continue after a limit" };
     Some(crate::view::menu_item(label, move || set_here(!on)).prop("title", "Whether this chat goes on by itself once a usage limit resets"))
 }

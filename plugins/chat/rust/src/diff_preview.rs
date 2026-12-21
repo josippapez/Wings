@@ -49,7 +49,9 @@ pub enum Peek {
     Unasked,
     Loading,
     Ready(Preview),
-    /// The file couldn't be read, or the call doesn't fit it: the card shows the call as Claude sent it.
+    /// The file couldn't be read, or the call doesn't fit it: the change by the call's own words, with no line numbers.
+    Sent(Preview),
+    /// As `Sent`, of a call whose words don't say the change whole: the card shows it as Claude sent it.
     Unavailable,
 }
 
@@ -81,6 +83,32 @@ pub fn build(tool: &str, input: &Value, file: Option<&str>) -> Option<Preview> {
         _ => return None,
     };
     preview(file.unwrap_or_default(), &after, file.is_none())
+}
+
+/// What an edit says it changes, without its file: the text it takes out against the text it puts in, with no line numbers.
+/// None for a Write, which doesn't say what it replaces, and for an edit of every match, whose places only the file has.
+pub fn sent(tool: &str, input: &Value) -> Option<Preview> {
+    path_of(input)?;
+    let edits = match tool {
+        "Edit" => std::slice::from_ref(input),
+        "MultiEdit" => input["edits"].as_array()?.as_slice(),
+        _ => return None,
+    };
+    let mut whole = Preview::default();
+    for edit in edits {
+        if edit["replace_all"] == true {
+            return None;
+        }
+        let mut one = preview(edit["old_string"].as_str()?, edit["new_string"].as_str()?, false)?;
+        for line in one.hunks.iter_mut().flatten() {
+            (line.old, line.new) = (None, None);
+        }
+        whole.hunks.append(&mut one.hunks);
+        whole.added += one.added;
+        whole.removed += one.removed;
+        whole.more += one.more;
+    }
+    (!whole.hunks.is_empty()).then_some(whole)
 }
 
 /// `edit` applied to `text`, or to no file at all: an empty `old_string` then makes the file.

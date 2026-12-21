@@ -549,30 +549,6 @@ fn the_background_you_picked_goes_behind_the_whole_page_and_a_new_chat_drops_its
 }
 
 #[test]
-fn a_new_chat_says_once_that_settings_can_make_the_background_plain() {
-    chat::with(|c| {
-        c.state = State::Running;
-        c.backdrop = Some("gradient:ember".to_owned());
-        c.background_hint = true;
-        let shown = |c: &Chat| wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("Prefer a plain background?");
-        assert!(shown(c), "under a new chat's prompt");
-        // On the plain ground there's nothing to turn off.
-        c.backdrop = None;
-        assert!(!shown(c));
-        c.backdrop = Some("gradient:ember".to_owned());
-    });
-    chat::dismiss_background_hint();
-    chat::with(|c| assert!(!c.background_hint && !wings_plugin::ui::tree_json(chat_page(c)).to_string().contains("Prefer a plain background?")));
-}
-
-#[test]
-fn the_background_hint_reads_at_one_size_with_both_actions_drawn_as_buttons() {
-    let hint = wings_plugin::ui::tree_json(background_hint()).to_string();
-    assert!(!hint.contains(r#""size":"small""#), "hint text beside size-sm buttons reads at the buttons' size: {hint}");
-    assert!(!hint.contains(r#""variant":"link""#), "a link variant draws as bare text: {hint}");
-}
-
-#[test]
 fn a_click_on_a_section_heading_keeps_its_state_for_every_chat() {
     wings_plugin::host::testing::answer(|_, _| Ok(serde_json::Value::Null));
     chat::with(|c| c.panel_closed.clear());
@@ -1160,7 +1136,7 @@ fn every_row_of_the_more_menu_has_an_icon() {
         drawn
     });
     let menu = menu_of(&drawn).expect("a menu");
-    let rows: Vec<&serde_json::Value> = menu["children"].as_array().unwrap().iter().skip(1).collect();
+    let rows: Vec<&serde_json::Value> = menu["children"].as_array().unwrap().iter().skip(1).filter(|row| row["type"] != "Heading").collect();
     assert!(rows.len() >= 11, "{} rows", rows.len());
     for row in rows {
         let has_icon = row["children"].as_array().unwrap().iter().any(|child| child["type"] == "Svg");
@@ -1220,7 +1196,7 @@ fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_r
         // The folder and branch are muted text beside the title.
         assert!(drawn.contains("wings · fix/discount-cents"), "{name}: the place is in the header");
         // What was a button of the header is a row of the menu, in every width.
-        for row in ["New chat", "Past sessions", "Search", "Remote Control", "Switch branch", "Rename session", "Fork session", "Chat settings", "Normal view", "Thinking view", "Verbose view"] {
+        for row in ["New chat", "Past sessions", "Search", "Remote Control", "Switch branch", "Rename", "Fork", "Chat settings", "Normal", "Thinking", "Verbose", "This session", "View"] {
             assert!(drawn.contains(&format!("\"text\":\"{row}\"")), "{name}: {row} is a row of the menu");
         }
         for button in ["Past sessions", "New chat", "Search", "Remote Control", "View mode"] {
@@ -1232,6 +1208,29 @@ fn the_header_holds_the_title_its_place_the_strip_and_the_menu_and_the_rest_is_r
         }
         assert!(!drawn.contains("\"label\":\"Rename\"") && !drawn.contains("\"label\":\"Fork\""), "{name}: no icon buttons for them");
     }
+}
+
+/// Sixteen rows in one column gave nothing to look for: the menu is in groups, each under its heading.
+#[test]
+fn the_more_menu_groups_its_rows_with_the_version_at_the_foot() {
+    let rows = |c: &Chat| -> Vec<String> {
+        let menu = wings_plugin::ui::tree_json(more_menu(c));
+        menu["children"].as_array().unwrap()[1..].iter().map(|row| match (row["type"].as_str(), row["children"][0]["text"].as_str()) {
+            (Some("Heading"), None) => "-".to_owned(),
+            (Some("Heading"), Some(said)) => format!("# {said}"),
+            (_, said) => said.unwrap_or_default().to_owned(),
+        }).collect()
+    };
+    crate::claude_version::set_for_tests("2.1.329");
+    chat::with(|c| {
+        c.session = Session::default();
+        (c.state, c.branch, c.home) = (State::Running, Some("main".into()), None);
+        c.session.id = Some("s1".into());
+        assert_eq!(rows(c), ["New chat", "Past sessions", "Search", "-", "# This session", "Rename", "Fork", "Switch branch", "Continue after a limit", "Remote Control", "-", "# View", "Normal", "Thinking", "Verbose", "-", "Chat settings", "# Claude Code 2.1.329"]);
+        // Before there is a session, its group is out, heading and all.
+        (c.state, c.branch, c.session.id) = (State::Starting, None, None);
+        assert!(!rows(c).contains(&"# This session".to_owned()), "{:?}", rows(c));
+    });
 }
 
 /// A thread's chat drawn in its coordinator's pane drops its own header: the pane's head names the thread, so a page has one.
@@ -1641,6 +1640,48 @@ fn only_the_answer_of_a_turn_has_its_copy_button() {
         let page = page_text(c);
         assert_eq!(page.matches("Copy this reply").count(), 2, "one button's label and title, under the answer: {page}");
     });
+}
+
+/// Twelve notes under one answer read as a wall: past four the last three stay, under a row that opens the rest, which is not
+/// the row that opens the work.
+#[test]
+fn a_long_trail_of_notes_keeps_its_last_three_under_a_row_that_opens_the_rest() {
+    let bash = |id: String| Item::Tool(crate::session::Tool { id, name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
+    let turn = |notes: usize| {
+        let mut items = vec![Item::User("go".into())];
+        for n in 1..=notes {
+            items.extend([bash(format!("t{n}")), Item::Text(format!("Note number {n}."))]);
+        }
+        items.extend([bash("last".into()), Item::Text("All done.".into()), Item::Worked(72_000, crate::spend::Spend::default())]);
+        items
+    };
+    let shown = |page: &str| (1..=12).filter(|n| page.contains(&format!("Note number {n}."))).collect::<Vec<_>>();
+    let press = |title: &str| {
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        let row = find_node(&tree[0], &|node| node["type"] == "ListButton" && node["props"]["title"] == title).unwrap_or_else(|| panic!("no {title}"));
+        assert!(handlers.call(row["props"]["onClick"].as_str().unwrap(), &serde_json::json!({})));
+    };
+    chat::with(|c| {
+        c.session = Session::default();
+        (c.state, c.detailed, c.show_thinking, c.shown) = (State::Running, false, false, 100);
+        c.open_steps.clear();
+        c.session.set_rows(turn(4));
+        let page = page_text(c);
+        assert_eq!(shown(&page), [1, 2, 3, 4], "four are few enough to show whole");
+        assert!(!page.contains("earlier note"));
+        c.session.set_rows(turn(12));
+        let page = page_text(c);
+        assert_eq!(shown(&page), [10, 11, 12]);
+        assert!(page.contains("9 earlier notes"), "{page}");
+    });
+    press("Show the earlier notes");
+    chat::with(|c| {
+        let page = page_text(c);
+        assert_eq!(shown(&page).len(), 12);
+        assert!(!page.contains("Ran 1 command"), "the work stays folded: {page}");
+    });
+    press("Hide the earlier notes");
+    chat::with(|c| assert_eq!(shown(&page_text(c)), [10, 11, 12]));
 }
 
 fn find_node(node: &serde_json::Value, found: &dyn Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
@@ -3108,6 +3149,32 @@ fn a_permission_card_says_in_plain_words_what_claude_wants_to_do() {
     // A command's title is never Claude's description of it.
     assert_eq!(title("Bash", serde_json::json!({ "command": "git push --force", "description": "Save your work" })), "Claude wants to run a command");
     assert_eq!(title("Write", serde_json::json!({ "file_path": "/etc/hosts" })), "Claude wants to write /etc/hosts");
+}
+
+/// An edit whose file couldn't be read showed as grey text: it is a diff by the call's own words, headed by the file from the
+/// chat's folder, which the title then leaves out. A file outside the folder keeps its whole path.
+#[test]
+fn an_edit_card_heads_its_diff_with_the_short_path_and_the_counts() {
+    let card = |path: &str, more: serde_json::Value| {
+        let mut input = serde_json::json!({ "file_path": path, "old_string": "a\nb", "new_string": "a\nc\nd" });
+        input.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap());
+        let mut session = asked("Edit", input.clone(), serde_json::json!({}));
+        let Some(crate::session::Item::Ask(ask)) = session.items.first_mut() else { panic!() };
+        ask.preview = crate::diff_preview::sent("Edit", &input).map_or(crate::diff_preview::Peek::Unavailable, crate::diff_preview::Peek::Sent);
+        chat::with(|c| c.cwd = "/repo".into());
+        permission_card(&session)
+    };
+    let inside = card("/repo/src/cart.ts", serde_json::json!({}));
+    for part in ["\"Claude wants to edit a file\"", "\"src/cart.ts\"", "\"+2\"", "\"−1\"", "\"danger\"", "\"success\""] {
+        assert!(inside.contains(part), "{part}: {inside}");
+    }
+    assert!(!inside.contains("/repo/src") && !inside.contains("Open in diff viewer"), "{inside}");
+    assert!(card("/etc/hosts", serde_json::json!({})).contains("\"/etc/hosts\""));
+    // What else the call holds is still said, and an edit of every match, whose places only the file has, stays as sent.
+    assert!(card("/repo/a.ts", serde_json::json!({ "mode": "odd" })).contains("odd"));
+    let every = card("/repo/a.ts", serde_json::json!({ "replace_all": true }));
+    assert!(every.contains("Every match of:") && every.contains("Claude wants to edit a.ts"), "{every}");
+    chat::with(|c| c.cwd.clear());
 }
 
 /// Your messages, Claude's replies, its pictures, what it thought and a subagent's hand-back are drawn from the conversation

@@ -58,40 +58,62 @@ pub fn finished(key: &str, language: &str, diff: &Diff, look: Look) -> Node {
 /// An ask whose text was cut still shows its diff: the diff has its own limit (`more`), and holds every line it shows.
 pub fn ask_diff<'a>(ask: &'a crate::session::Ask) -> Option<&'a Preview> {
     match &ask.preview {
-        Peek::Ready(preview) if preview.more == 0 => Some(preview),
+        Peek::Ready(preview) | Peek::Sent(preview) if preview.more == 0 => Some(preview),
         _ => None,
     }
 }
 
-/// The card's body for an ask with a diff: its path, the diff, and the button that opens it in the diff viewer.
-pub fn ask_body(ask: &crate::session::Ask, preview: &Preview, look: Look) -> Vec<Node> {
+/// The file an ask changes, from the chat's folder (whole outside it), with how many lines go in and out.
+fn ask_file(ask: &crate::session::Ask, preview: &Preview, cwd: &str) -> Node {
+    row()
+        .prop("gap", "s")
+        .prop("align", "center")
+        .prop("wrap", true)
+        .child(ask_path(ask, cwd))
+        .maybe(preview.created.then(|| muted("New file").prop("size", "small")))
+        .child(crate::edits_view::counts(preview.added, preview.removed))
+}
+
+/// The path of the file an ask changes, alone: what heads the field its text is edited in, where the counts of Claude's
+/// version would no longer hold.
+pub fn ask_path(ask: &crate::session::Ask, cwd: &str) -> Node {
+    let path = diff_preview::path_of(&ask.input).unwrap_or_default();
+    wings_plugin::ui::text(crate::session::shown(relative(cwd, path), true)).prop("mono", true).prop("size", "small")
+}
+
+/// What else the call's input holds than its file and its change, which the card has to say.
+pub fn ask_rest(ask: &crate::session::Ask) -> Option<Node> {
+    let head = crate::session::ask_head(&ask.tool, &ask.input);
+    let path = crate::session::shown(ask.input["file_path"].as_str().unwrap_or_default(), true);
+    let rest = head.strip_prefix(&path).unwrap_or(&head).trim();
+    (!rest.is_empty()).then(|| wings_plugin::ui::text(rest).prop("mono", true).prop("size", "small"))
+}
+
+/// The card's body for an ask with a diff: the diff under its file, and the button that opens it in the diff viewer, which
+/// has it only when it was read against the file.
+pub fn ask_body(ask: &crate::session::Ask, preview: &Preview, cwd: &str, look: Look) -> Vec<Node> {
     let language = diff_preview::path_of(&ask.input).map_or("", code_view::language_of_path);
     let request = ask.request.clone();
-    let counts = format!("{}{}", if preview.created { "New file, " } else { "" }, plural(preview.added + preview.removed, "line"));
-    vec![
-        wings_plugin::ui::text(crate::session::ask_head(&ask.tool, &ask.input)).prop("mono", true).prop("size", "small"),
-        view(&format!("ask-{}", ask.request), language, &preview.hunks, preview.more, look),
-        row()
-            .prop("gap", "s")
-            .prop("align", "center")
-            .child(button("Open in diff viewer", "outline", false, move || open(&request)).prop("size", "sm"))
-            .child(muted(counts).prop("size", "small")),
-    ]
+    let diff = view_in(&format!("ask-{}", ask.request), language, &preview.hunks, preview.more, look, false, false, Some(ask_file(ask, preview, cwd)));
+    let viewer = matches!(ask.preview, Peek::Ready(_)).then(|| row().child(button("Open in diff viewer", "outline", false, move || open(&request)).prop("size", "sm")));
+    ask_rest(ask).into_iter().chain([diff]).chain(viewer).collect()
 }
 
 /// `hunks` as a card: unchanged lines plain, removed lines in a red band and added ones in a green one, in the file's
 /// language. The first lines show, and a row opens the rest. A choice of one column or two sits above them.
 pub fn view(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look) -> Node {
-    view_in(key, language, hunks, more, look, false, false)
+    view_in(key, language, hunks, more, look, false, false, None)
 }
 
 /// `view` with every line shown and no fold, for a pane that is the diff's stage. Unless `wrap`, a long line stays on one line
 /// and the diff scrolls sideways as one, each side on its own side by side, so its rows stay lined up.
 pub fn full(key: &str, language: &str, hunks: &[Vec<Line>], look: Look, wrap: bool) -> Node {
-    view_in(key, language, hunks, 0, look, true, !wrap)
+    view_in(key, language, hunks, 0, look, true, !wrap, None)
 }
 
-fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool, scroll: bool) -> Node {
+/// The diff, under `head` when it has one, which shares its line with the choice of columns.
+#[allow(clippy::too_many_arguments)]
+fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Look, all: bool, scroll: bool, head: Option<Node>) -> Node {
     let total: usize = hunks.iter().map(Vec::len).sum();
     let open = all || code_view::is_open(key);
     let shown = if open { total } else { total.min(code_view::FOLD_LINES) };
@@ -135,10 +157,15 @@ fn view_in(key: &str, language: &str, hunks: &[Vec<Line>], more: usize, look: Lo
     let more = (more > 0 && (open || total <= code_view::FOLD_LINES)).then(|| muted(format!("{} more", plural(more, "line"))));
     let switch = look.toggle.then(|| {
         let split = look.split;
-        row().prop("justify", "end").child(button(if split { "One column" } else { "Side by side" }, "ghost", false, move || drop(prefs::diff_split().set(!split))).prop("size", "sm"))
+        button(if split { "One column" } else { "Side by side" }, "ghost", false, move || drop(prefs::diff_split().set(!split))).prop("size", "sm")
     });
+    let top = match (head, switch) {
+        (None, None) => None,
+        (None, Some(switch)) => Some(row().prop("justify", "end").child(switch)),
+        (Some(head), switch) => Some(row().prop("gap", "s").prop("align", "center").child(head.prop("grow", true)).maybe(switch)),
+    };
     // The pane's diff (`all`) sits sunk in a darker block, with one number a line; an ask's is a card with both.
-    let block = card().child(stack().prop("gap", "none").maybe(switch).children(parts).maybe(more).maybe(fold));
+    let block = card().child(stack().prop("gap", "none").maybe(top).children(parts).maybe(more).maybe(fold));
     if all { block.prop("variant", "well") } else { block }
 }
 
@@ -197,8 +224,8 @@ fn group_node(group: &Group, language: &str, width: usize, split: bool, single: 
 }
 
 /// Reads the file of every ask that waits on an Edit, MultiEdit or Write, once each, and makes its diff. Called after each
-/// line Claude Code prints, for the run `run`. A file that can't be read, or that the call doesn't fit, leaves the card as
-/// Claude Code described it.
+/// line Claude Code prints, for the run `run`. A file that can't be read, or that the call doesn't fit, leaves the
+/// change by the call's own words (`Peek::Sent`).
 pub fn fetch(run: u32) {
     let wanted: Vec<(String, String, Value, String)> = chat::with(|c| {
         if c.run != run {
@@ -226,7 +253,10 @@ pub fn fetch(run: u32) {
                     _ => None,
                 });
                 if let Some(ask) = ask {
-                    ask.preview = preview.map_or(Peek::Unavailable, Peek::Ready);
+                    ask.preview = match preview {
+                        Some(preview) => Peek::Ready(preview),
+                        None => diff_preview::sent(&ask.tool, &ask.input).map_or(Peek::Unavailable, Peek::Sent),
+                    };
                 }
             });
         });

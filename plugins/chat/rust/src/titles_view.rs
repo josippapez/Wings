@@ -13,7 +13,7 @@ const WIDTH: u32 = 480;
 
 /// The "…" menu's Rename, while Claude Code runs in the chat.
 pub fn menu_item(c: &Chat) -> Option<Node> {
-    (c.state == State::Running).then(|| crate::view::menu_item("Rename session", open).prop("title", "Rename this session: the name Claude Code lists it by"))
+    (c.state == State::Running).then(|| crate::view::menu_item("Rename", open).prop("title", "Rename this session: the name Claude Code lists it by"))
 }
 
 /// The dialog, while it is open.

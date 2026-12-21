@@ -280,11 +280,6 @@ pub fn background() -> Setting<String> {
     Setting::new(BACKGROUND, "gradient:ember".to_owned(), background_of, |kind| json!(kind))
 }
 
-/// Whether you have seen, or put away, the hint under a new chat's prompt that Settings can turn the background plain.
-pub fn background_hint_seen() -> Setting<bool> {
-    Setting::boolean("background-hint-seen", false)
-}
-
 /// The page's `backdrop` for a value of the background setting: none for the plain ground, else the value itself.
 pub fn backdrop(kind: &str) -> Option<String> {
     (kind != "plain").then(|| kind.to_owned())
@@ -496,7 +491,6 @@ mod tests {
     fn the_background_is_ember_haze_unless_you_picked_another_and_a_change_reaches_the_chats() {
         assert_eq!(background().get(), "gradient:ember");
         assert_eq!(backdrop(&background().get()).as_deref(), Some("gradient:ember"));
-        assert!(!background_hint_seen().get());
         assert_eq!(background_of(&json!("plain")).as_deref(), Some("plain"));
         for (kind, _) in BACKGROUNDS {
             assert_eq!(background_of(&json!(kind)).as_deref(), Some(kind), "a listed look stands for itself");

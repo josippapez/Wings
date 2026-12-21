@@ -167,8 +167,6 @@ pub struct Chat {
     /// Your choice for every chat of what lies behind the conversation (`prefs::background`): the page's `backdrop`, the
     /// shader Wings draws, else none for the plain ground.
     pub backdrop: Option<String>,
-    /// A new chat says once, under its prompt, that Settings can turn the background plain (`prefs::background_hint_seen`).
-    pub background_hint: bool,
     /// The pane docked beside the conversation, if one is open (`pane.rs`): one at a time.
     pub pane: Option<crate::pane::Pane>,
     /// How wide the pane is, as the widen button or its dragged edge last set it (`pane::width_of`).
@@ -345,7 +343,6 @@ thread_local! {
         wrap_code: false,
         panel_closed: Vec::new(),
         backdrop: None,
-        background_hint: false,
         pane: None,
         pane_width: None,
         tab_width: None,
@@ -528,7 +525,6 @@ pub fn start() {
         c.wrap_code = prefs::wrap_code().get();
         c.panel_closed = prefs::panel_closed().get();
         c.backdrop = prefs::backdrop(&prefs::background().get());
-        c.background_hint = !prefs::background_hint_seen().get();
         c.login_hidden = prefs::login_hidden().get();
         c.chat_width = prefs::chat_width().get();
         c.usage_in_ring = prefs::usage_in_ring().get();
@@ -542,7 +538,6 @@ pub fn start() {
     prefs::wrap_code().on_change(|wrap| with(|c| c.wrap_code = *wrap));
     prefs::panel_closed().on_change(|closed| with(|c| c.panel_closed = closed.clone()));
     prefs::background().on_change(|kind| with(|c| c.backdrop = prefs::backdrop(kind)));
-    prefs::background_hint_seen().on_change(|seen| with(|c| c.background_hint = !seen));
     prefs::login_hidden().on_change(|key| with(|c| c.login_hidden = key.clone()));
     // A commit, checkout or reset in the chat's repo changes which of Claude's edits aren't committed.
     git::on_change(|_, roots| async move {
@@ -2226,18 +2221,6 @@ pub fn open_settings() {
     drop(host::open_settings());
 }
 
-/// The background hint's Settings link: opens Settings, and the hint is not shown again.
-pub fn open_settings_from_hint() {
-    dismiss_background_hint();
-    open_settings();
-}
-
-/// The background hint's Got it: not shown again, in any chat.
-pub fn dismiss_background_hint() {
-    with(|c| c.background_hint = false);
-    drop(prefs::background_hint_seen().set(true));
-}
-
 /// Switches to a model, from the Model group of the menu in the message box, keeping the effort where it takes it.
 pub fn pick_model(model: &str) {
     act(Action::SetModel(model));
@@ -2995,7 +2978,7 @@ pub fn set_panel_open(key: &str, open: bool) {
     drop(prefs::panel_closed().set(closed));
 }
 
-/// Opens or shuts a finished turn's work, by its key (`view::work_key`).
+/// Opens or shuts a finished turn's work, by its key (`view::work_key`), or the earlier notes of its trail.
 pub fn toggle_work(key: &str) {
     with(|c| {
         if !c.open_steps.remove(key) {

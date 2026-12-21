@@ -791,10 +791,32 @@
                           "type": "Button"
                         },
                         {
+                          "children": [],
+                          "id": 7806199384689025,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
+                        },
+                        {
+                          "children": [
+                            {
+                              "id": 5946500759135621,
+                              "text": "View",
+                              "type": "#text"
+                            }
+                          ],
+                          "id": 2483421102935973,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
+                        },
+                        {
                           "children": [
                             {
                               "id": 4820101718948121,
-                              "text": "Normal view",
+                              "text": "Normal",
                               "type": "#text"
                             },
                             {
@@ -833,7 +855,7 @@
                           "children": [
                             {
                               "id": 2283320386127913,
-                              "text": "Thinking view",
+                              "text": "Thinking",
                               "type": "#text"
                             },
                             {
@@ -885,7 +907,7 @@
                           "children": [
                             {
                               "id": 2979122688480625,
-                              "text": "Verbose view",
+                              "text": "Verbose",
                               "type": "#text"
                             },
                             {
@@ -949,6 +971,14 @@
                             "title": "every tool call with its output, and Claude's thinking. Ctrl+O goes on to Thinking"
                           },
                           "type": "Button"
+                        },
+                        {
+                          "children": [],
+                          "id": 2197081270586353,
+                          "props": {
+                            "level": 4
+                          },
+                          "type": "Heading"
                         },
                         {
                           "children": [

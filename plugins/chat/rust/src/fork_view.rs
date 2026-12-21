@@ -30,7 +30,7 @@ const WIDTH: u32 = 520;
 /// again, which would end the turn.
 pub fn menu_item(c: &Chat) -> Option<Node> {
     (c.session.id.is_some() && c.state == State::Running).then(|| {
-        crate::view::menu_item("Fork session", ask_fork)
+        crate::view::menu_item("Fork", ask_fork)
             .prop("title", "Fork: go on in a copy of this session, and leave this one as it is")
             .prop("disabled", c.session.working)
     })

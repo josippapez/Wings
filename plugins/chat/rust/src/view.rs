@@ -11,7 +11,7 @@ use wings_plugin::{
     pace,
     session_provider::{self as wire, TaskStatus},
     ui::{
-        Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, muted,
+        Entry, Node, badge, button, card, chip, confirm, disclosure, empty, entry, icon, icon_button, icons, list, list_button, loading, menu_heading, menu_separator, muted,
         notice, row, rows_card, select, slot, spinner, stack, text, text_input,
     },
 };
@@ -368,7 +368,6 @@ const REPEAT: [&str; 4] = ["m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-
 const MESSAGE_SQUARE: [&str; 1] = ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"];
 const LIGHTBULB: [&str; 3] = ["M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5", "M9 18h6", "M10 22h4"];
 const LIST: [&str; 6] = ["M3 5h.01", "M3 12h.01", "M3 19h.01", "M8 5h13", "M8 12h13", "M8 19h13"];
-const INFO: [&str; 3] = ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 16v-4", "M12 8h.01"];
 
 /// The picture in front of a More menu row's text, 16 points, which Wings draws muted in its own menu icon column (an older
 /// Wings leaves it out and shows the text).
@@ -383,9 +382,9 @@ fn menu_icon(label: &str) -> Option<Node> {
         "Past sessions" => &HISTORY,
         "Search" | "Close search" => &icons::SEARCH,
         "Session details" | "Hide session details" => &icons::PANEL_RIGHT,
-        "Rename session" => &icons::PENCIL,
-        "Fork session" => &crate::fork_view::FORK,
-        "Continue by itself after a limit" | "Stop continuing after a limit" => &REPEAT,
+        "Rename" => &icons::PENCIL,
+        "Fork" => &crate::fork_view::FORK,
+        "Continue after a limit" | "Stop continuing after a limit" => &REPEAT,
         "Switch branch" => &crate::branch::BRANCH,
         "Pull request" => &crate::pull_view::PR_ICON,
         "Side chat" => &MESSAGE_SQUARE,
@@ -415,12 +414,8 @@ pub(crate) fn mode_glyph(name: &str) -> Node {
     }
 }
 
-/// The More menu's icon for the Claude Code version row.
-pub(crate) fn version_glyph() -> Node {
-    menu_glyph(&INFO)
-}
-
-/// The header's "…" menu: what the session and the page need now and then. The Claude Code version, the view mode, search, Past
+/// The header's "…" menu: what the session and the page need now and then, in groups: going to another chat or a place in this
+/// one, what is done to this session, how the page shows it, then the settings, with the Claude Code version at the foot. The Claude Code version, the view mode, search, Past
 /// sessions and New chat were buttons of the header; their shortcuts are on these rows, and a tab in the Terminals view, whose
 /// header is the only place for them, reaches them here. Remote Control is a row while it is off.
 fn more_menu(c: &Chat) -> Node {
@@ -430,36 +425,25 @@ fn more_menu(c: &Chat) -> Node {
         (false, true) => ("New chat", "New chat in a new tab, this one keeps running"),
         (false, false) => ("New chat", "New chat"),
     };
-    let items: Vec<Node> = [
-        Some(menu_item(new_chat, chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n")),
-        Some(menu_item("Past sessions", chat::open_past).shortcut("cmd-y")),
-        Some(crate::search::menu_item(c)),
-        remote_item(c),
-        crate::titles_view::menu_item(c),
-        crate::fork_view::menu_item(c),
-        crate::auto_continue::menu_item(c),
-        crate::branch::menu_item(c),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(crate::view_mode::mode_items(c))
-    .chain(crate::open_in::menu_items(c))
-    .chain(crate::claude_version::menu_item())
-    .chain([menu_item("Chat settings", chat::open_settings)])
-    .collect();
+    let session: Vec<Node> = [crate::titles_view::menu_item(c), crate::fork_view::menu_item(c), crate::branch::menu_item(c), crate::auto_continue::menu_item(c), remote_item(c)]
+        .into_iter()
+        .flatten()
+        .chain(crate::open_in::menu_items(c))
+        .collect();
+    let mut items = vec![
+        menu_item(new_chat, chat::new_chat).prop("title", new_chat_title).shortcut("cmd-shift-n"),
+        menu_item("Past sessions", chat::open_past).shortcut("cmd-y"),
+        crate::search::menu_item(c),
+    ];
+    if !session.is_empty() {
+        items.extend([menu_separator().key("line-session"), menu_heading("This session").key("heading-session")]);
+        items.extend(session);
+    }
+    items.extend([menu_separator().key("line-view"), menu_heading("View").key("heading-view")]);
+    items.extend(crate::view_mode::mode_items(c));
+    items.extend([menu_separator().key("line-settings"), menu_item("Chat settings", chat::open_settings)]);
+    items.extend(crate::claude_version::menu_foot());
     wings_plugin::ui::menu(trigger, items, true)
-}
-
-/// Said once under a new chat's prompt: the moving background can be turned plain in Settings.
-fn background_hint() -> Node {
-    row()
-        .prop("gap", "s")
-        .prop("align", "center")
-        .prop("wrap", true)
-        .child(muted("Prefer a plain background? Change it in Settings, top right."))
-        .child(button("Open Settings", "outline", false, chat::open_settings_from_hint).prop("size", "sm"))
-        .child(button("Got it", "ghost", false, chat::dismiss_background_hint).prop("size", "sm"))
-        .key("background-hint")
 }
 
 fn column(c: &Chat) -> Node {
@@ -492,9 +476,11 @@ fn conversation(c: &Chat) -> (Node, Vec<(usize, usize)>, usize) {
                     Some(provider) => empty(&format!("What should {} do?", crate::link::agent_name(Some(provider))), "It works in this folder, and asks here before it does anything you haven't allowed."),
                 };
                 let new = new.prop("fill", true);
-                // Under the title: the agent to run it with, and the hint about the background.
-                let under: Vec<Node> = crate::agents::choice(c).into_iter().chain((c.background_hint && c.backdrop.is_some()).then(background_hint)).collect();
-                let new = if under.is_empty() { new } else { new.child(slot("children", stack().prop("gap", "m").prop("align", "center").children(under))) };
+                // Under the title: the agent to run it with.
+                let new = match crate::agents::choice(c) {
+                    Some(choice) => new.child(slot("children", choice)),
+                    None => new,
+                };
                 let new = if c.backdrop.is_some() { new } else { new.prop("backdrop", "glow") };
                 return (new, Vec::new(), 0);
             }
@@ -819,7 +805,7 @@ fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Ve
             continue;
         };
         if !answers(said) {
-            notes.push(said);
+            notes.push((reply, said));
             continue;
         }
         if let Some(node) = item_node(reply, row, c, true) {
@@ -831,18 +817,35 @@ fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Ve
     Some((start, blocks))
 }
 
-/// `node` with the progress notes after it, newest first in `notes`, on a quiet trail under it, which empties `notes`. Each is
-/// a row of its own, so they don't read as one text, and a click on one opens the work it was said in.
-fn trailed(node: Node, notes: &mut Vec<&str>, work: &Work, c: &Chat) -> Node {
-    if notes.is_empty() {
+/// The most progress notes a trail shows whole. A longer one keeps its last `NOTES_KEPT` in view, under a row that opens the rest.
+const NOTES_WHOLE: usize = 4;
+const NOTES_KEPT: usize = 3;
+
+/// `node` with the progress notes after it, newest first in `notes` with where each is, on a quiet trail under it, which
+/// empties `notes`. Each is a row of its own, so they don't read as one text, and a click on one opens the work it was said in.
+fn trailed(node: Node, notes: &mut Vec<(usize, &str)>, work: &Work, c: &Chat) -> Node {
+    let Some((newest, _)) = notes.first() else {
         return node;
-    }
+    };
+    // By the newest note: older ones come in as the page reaches further back.
+    let earlier_key = format!("notes-{}", c.row_key(*newest));
+    let hidden = if notes.len() > NOTES_WHOLE { notes.len() - NOTES_KEPT } else { 0 };
+    let open = c.open_steps.contains(&earlier_key);
+    let earlier = (hidden > 0).then(|| {
+        let head = row()
+            .prop("gap", "s")
+            .prop("align", "center")
+            .child(muted(format!("{} earlier {}", hidden, if hidden == 1 { "note" } else { "notes" })).prop("size", "small"))
+            .child(icon(24, 2.0, if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }).prop("size", 12).prop("tone", "muted"));
+        let key = earlier_key.clone();
+        list_button([head], move || chat::toggle_work(&key)).prop("title", if open { "Hide the earlier notes" } else { "Show the earlier notes" }).key(earlier_key)
+    });
     let key = work_key(c, work);
-    let lines = notes.drain(..).rev().map(|said| {
+    let lines = notes.drain(..).rev().skip(if open { 0 } else { hidden }).map(|(_, said)| {
         let key = key.clone();
         list_button([crate::edits_view::quiet_line(said, c)], move || chat::toggle_work(&key)).prop("title", "Show the work")
     });
-    stack().prop("gap", "s").child(node).child(wings_plugin::ui::quote([stack().prop("gap", "s").children(lines)]))
+    stack().prop("gap", "s").child(node).child(wings_plugin::ui::quote([stack().prop("gap", "s").maybe(earlier).children(lines)]))
 }
 
 /// Whether a reply Claude wrote on the way answers something, so it stays out of the fold: one with a list, a table or more
@@ -1774,6 +1777,12 @@ fn from_folder(title: &str, cwd: &str) -> String {
     title.replace(&format!(" {}/", cwd.trim_end_matches('/')), " ")
 }
 
+/// A card's title without the path of the file, which heads the card's diff.
+fn without_path(title: &str, input: &serde_json::Value) -> String {
+    let verb = crate::diff_preview::path_of(input).and_then(|path| title.strip_suffix(path));
+    verb.map_or_else(|| title.to_owned(), |verb| format!("{verb}a file"))
+}
+
 /// The text field for what Claude should hear along with a no.
 fn feedback_field(request: &str, draft: &Draft, label: &str, placeholder: &str) -> Node {
     let request = request.to_owned();
@@ -1820,15 +1829,15 @@ fn permission_node(request: &wire::Request, ask: &Ask, draft: &Draft, c: &Chat) 
     match diff {
         // While you edit, the field holds the proposed text, and the diff of Claude's version waits above it.
         _ if editing.is_some() => {
-            if let Some(preview) = diff {
-                body.push(wings_plugin::ui::text(crate::session::ask_head(&ask.tool, &ask.input)).prop("mono", true).prop("size", "small"));
-                let _ = preview;
+            if diff.is_some() {
+                body.push(crate::diff_view::ask_path(ask, &c.cwd));
+                body.extend(crate::diff_view::ask_rest(ask));
             }
             if let Some(edit) = &request.edit {
                 body.push(edit_field(&request.id, edit, editing.unwrap_or_default()));
             }
         }
-        Some(preview) => body.extend(crate::diff_view::ask_body(ask, preview, crate::diff_view::look(c))),
+        Some(preview) => body.extend(crate::diff_view::ask_body(ask, preview, &c.cwd, crate::diff_view::look(c))),
         // Past what a line of text reads well, the detail is one `Code` node, which holds far more than a text.
         None if detail.len() > LONG_DETAIL => body.push(wings_plugin::markdown::highlighted_code(&detail, "")),
         None => body.push(text(&*detail).prop("mono", true).prop("size", "small")),
@@ -1882,7 +1891,7 @@ fn permission_node(request: &wire::Request, ask: &Ask, draft: &Draft, c: &Chat) 
         .prop("align", "center")
         .prop("grow", true)
         .child(Node::new("Dot").prop("tone", "warn"))
-        .child(text(from_folder(&request.title, &c.cwd)).prop("weight", "strong").prop("grow", true))
+        .child(text(if diff.is_some() { without_path(&request.title, &ask.input) } else { from_folder(&request.title, &c.cwd) }).prop("weight", "strong").prop("grow", true))
         .children((asked > 0).then(|| muted("Waiting").prop("size", "small").prop("since", asked)));
     // A permission prompt's edge is the warning colour.
     Node::new("Confirm")

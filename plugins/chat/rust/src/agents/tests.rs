@@ -243,6 +243,24 @@ fn an_agent_that_is_not_installed_shows_an_add_plugin_row_that_opens_settings_at
     }
 }
 
+/// Four "Add … plugin" chips stood beside the one agent you have: the ones that aren't on are in one menu.
+#[test]
+fn the_empty_screen_has_a_chip_for_each_agent_you_have_and_one_menu_for_the_rest() {
+    let calls = both();
+    open();
+    let choice = with(|c| wings_plugin::ui::tree_json(choice(c).unwrap()));
+    let row = choice["children"][0]["children"].as_array().unwrap().clone();
+    let keys: Vec<&str> = row.iter().map(|node| node["props"]["key"].as_str().or(node["key"].as_str()).unwrap_or_default()).collect();
+    assert_eq!(row.iter().filter(|node| node["type"] == "Button").count(), 2, "{keys:?}");
+    let menu = row.last().unwrap().to_string();
+    assert!(row.last().unwrap()["type"] == "Menu" && menu.contains("Add an agent"), "{menu}");
+    for name in ["OpenCode", "Cursor", "Grok"] {
+        assert!(menu.contains(&format!("\"{name}\"")), "{name}: {menu}");
+    }
+    assert!(!menu.contains("Antigravity"), "one you have is no row of it: {menu}");
+    drop(calls);
+}
+
 #[test]
 fn each_acp_agent_can_be_picked_and_wears_its_own_mark() {
     for (provider, name, mark) in [(crate::agent_list::OPENCODE, "OpenCode", "opencode"), (crate::agent_list::CURSOR, "Cursor", "cursor"), (crate::agent_list::GROK, "Grok", "grok")] {

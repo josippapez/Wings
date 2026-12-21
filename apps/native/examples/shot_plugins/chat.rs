@@ -386,6 +386,20 @@ esac"##,
         text("Totals round once now, in cents.\n\n- `src/discount.ts` rounds the total.\n- Three tests cover it."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 154_000, "num_turns": 6, "result": "", "total_cost_usd": 0.22 }),
     ]);
+    // A long turn's twelve notes: the last three stay in view, under the row that opens the others.
+    let mut many = vec![init.clone(), user("Move the cart to whole cents, everywhere.")];
+    for (n, said) in [
+        "Reading the cart first.", "The cart keeps totals as floats in three places.", "Starting with `src/cart.ts`.", "The line total is in cents now.", "Next is the shipping rate, which has its own rounding.",
+        "Shipping rounds up, so it keeps that.", "Two tests fail on the old totals, as they should.", "Updating their expected values.", "The receipt formats cents itself, so nothing changes there.", "Running the whole suite now.",
+        "One snapshot differs by a cent, which is the fix.", "Everything passes. Checking the types last.",
+    ].into_iter().enumerate() {
+        many.extend([text(said), tool(&format!("m{n}"), "Bash", json!({ "command": "pnpm test cart" })), output(&format!("m{n}"), "ok", false)]);
+    }
+    many.extend([
+        text("The cart counts in whole cents now, and every test passes."),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 412_000, "num_turns": 14, "result": "", "total_cost_usd": 0.61 }),
+    ]);
+    let notes_many = opened(many);
     let asked = |name: &str, input: serde_json::Value, extra: serde_json::Value| {
         let mut request = json!({ "subtype": "can_use_tool", "tool_name": name, "input": input });
         request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -1985,7 +1999,7 @@ esac"##,
         ("helpers-finished-open", helpers_finished.clone(), None, Some("press:Helpers"), "Finished · 10 · 1 failed"),
         ("helpers-finished-unfolded", helpers_finished, None, Some("press:Helpers;row:Finished · "), "Survey the cart module"),
         ("helpers-ask", helpers_ask, None, None, "make deploy-preview"),
-        ("rename", renaming, None, Some("press:Rename session"), "Generate a name"),
+        ("rename", renaming, None, Some("press:Rename"), "Generate a name"),
         // The chat restarted on it: the call shows as interrupted, with no spinner and no Run in background.
         ("interrupted", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": CUT, "model": "claude-opus-5-5" })]), None, Some("row:Ran 1 command"), "Odgovor"),
         ("long", opened(vec![json!({ "type": "system", "subtype": "init", "session_id": LONG, "model": "claude-opus-5-5" })]), None, None, "Step 99 passes"),
@@ -2031,6 +2045,7 @@ esac"##,
         ("streaming", streaming, None, None, "token bucket"),
         ("thinking", thinking, None, None, "Thinking"),
         ("new", opened(vec![init.clone()]), None, None, "What should Claude do?"),
+        ("new-add-agent", opened(vec![init.clone()]), None, Some("menu:Add an agent"), "What should Claude do?"),
         // The header's account ring, open: the accounts with the one in use checked.
         ("accounts", opened(vec![init.clone()]), None, Some("press:Account and limits"), "me@work.example.com"),
         // The header's More menu, open: an icon in front of every row, the view in use checked at its end.
@@ -2229,6 +2244,8 @@ esac"##,
         ("work-notes", notes.clone(), None, None, "Writing the rounding tests now."),
         // A click on a note opens the work it was said in.
         ("work-notes-unfolded", notes, None, Some("row:Writing the rounding tests now."), "Ran 1 command"),
+        ("work-notes-many", notes_many.clone(), None, None, "9 earlier notes"),
+        ("work-notes-many-open", notes_many, None, Some("row:9 earlier notes"), "Reading the cart first."),
         ("work-open", work.clone(), None, Some("row:Ran 1 command"), "pnpm test discount"),
         // A click on a call's own row opens the whole call: its input whole, then its output.
         ("work-call-open", work.clone(), None, Some("row:Ran 1 command;row:pnpm test discount"), "pnpm test discount"),
@@ -2388,7 +2405,7 @@ esac"##,
         // Claude's, with Full screen and Close; at 640 there is no room beside the chat, so the header's Terminals button counts it.
         ("terminal", built.clone(), None, None, "beside the chat"),
         // The page's own dialog over a terminal beside the chat, which stays under it.
-        ("terminal-dialog", built.clone(), None, Some("press:Rename session"), "Generate a name"),
+        ("terminal-dialog", built.clone(), None, Some("press:Rename"), "Generate a name"),
         // The same in a wide window.
         ("terminal-wide", built.clone(), None, None, "beside the chat"),
         // The ring's popover over a terminal beside the chat: the card draws over the terminal.
@@ -2421,7 +2438,7 @@ esac"##,
         // The button beside your message forks before it, and asks first what that does.
         ("fork-from", rewound_again, None, Some("press:Fork from here"), "Start a new chat from this session"),
         // The header's Fork asks first, and says what a fork is.
-        ("fork-ask", worked_forking, None, Some("press:Fork session"), "A fork is a new session"),
+        ("fork-ask", worked_forking, None, Some("press:Fork"), "A fork is a new session"),
         // A long message that wraps keeps Rewind and Fork from here clear of it, under it at the right.
         ("long-message", wrapped, None, None, "which of the two places"),
         // A turn that changed files ends with a card of them, and the files its reply names are links.
