@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.241 · 2026-12-21
+
+- **Tables keep long words in their column**: a long name in code or in bold, as in a table in a subagent's reply, no longer runs over the next column or gets cut off at the table's edge. A table too wide for the chat scrolls sideways.
+- **Plugins since 0.2.240**: Chat 0.116.2 keeps a finished turn's progress notes in view, small and muted on a thread under "Worked for", so the answer is the only full-size text. Opening the account ring in the header no longer closes the card of where the chat works.
+
 ## 0.2.240 · 2026-12-20
 
 - **Closing the palette with nothing open leaves nothing open**: picking a command like Check for Updates, or closing the palette, a dialog or a floating terminal while the Chat view shows "Nothing open", no longer opens Issues.
