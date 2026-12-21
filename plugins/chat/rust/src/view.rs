@@ -2503,7 +2503,9 @@ pub(crate) fn pickers(c: &Chat) -> Vec<Node> {
         .prop("variant", "ghost")
         .prop("options", options)
         .prop("display", label)
-        .on("onOpen", |_| chat::refresh_models());
+        .on("onOpen", |_| chat::refresh_models())
+        // Keyed, so an open menu stays open as the Agent button before it comes and goes with a restart.
+        .key("model-menu");
         // The Model row in use is the value, so a Wings that doesn't know the groups still checks the model.
         if let Some(model) = session.current_model().or_else(|| session.models.iter().find(|model| model.value == "default")) {
             menu = menu.prop("value", format!("{MODEL}:{}", model.value));

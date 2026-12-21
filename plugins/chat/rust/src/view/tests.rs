@@ -902,6 +902,32 @@ fn the_older_models_claude_code_marks_overflow_fold_into_a_more_models_row() {
     assert_eq!((more["label"].as_str(), more["trailing"].as_str(), label.as_str()), (Some("More models"), Some("OPUS-4-8"), "OPUS-4-8"));
 }
 
+/// A restart empties the conversation until it is read back, which shows the Agent button before the model menu: the menu
+/// stays the same node, or the app would close it while it is open.
+#[test]
+fn the_model_menu_is_the_same_menu_while_the_chat_restarts() {
+    wings_plugin::host::testing::answer(|method, params| Ok(crate::link::testing::answer(method, params).unwrap_or(serde_json::Value::Null)));
+    crate::link::listen();
+    wings_plugin::task::block_on(async {});
+    let menu = |c: &Chat| {
+        let (tree, _) = wings_plugin::ui::export(pickers(c));
+        let nodes = tree.as_array().unwrap().clone();
+        (nodes.len(), nodes.iter().find(|node| node["props"]["label"] == "Model and effort").expect("the model menu")["id"].clone())
+    };
+    chat::with(|c| {
+        c.state = State::Running;
+        c.session = Session::default();
+        c.session.models = vec![crate::session::Model { value: "opus".into(), name: "Opus 5.5".into(), efforts: vec![], resolved: "claude-opus-5-5".into(), fast: false, description: String::new(), overflow: false }];
+        c.session.set_rows(vec![Item::User("Audit the discount code".into())]);
+        let before = menu(c);
+        c.session.set_rows(Vec::new());
+        c.state = State::Starting;
+        let during = menu(c);
+        assert_ne!(before.0, during.0, "the Agent button comes in");
+        assert_eq!(before.1, during.1);
+    });
+}
+
 /// A model Claude Code learns of while the chat runs is in the menu once you open it, and a version installed since is
 /// looked for then, not up to a minute later.
 #[test]
