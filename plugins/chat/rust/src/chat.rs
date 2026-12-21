@@ -740,7 +740,10 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
                     if c.run == run {
                         let read = entries.as_array().map(Vec::as_slice).unwrap_or_default();
                         c.session.read_back(read);
-                        read.iter().for_each(|entry| c.session.take_in(entry));
+                        // Claude Code starts again with no turn under way: the last one ended too.
+                        if let Some(last) = c.session.take_in_read(read) {
+                            c.session.end_read_turn(last);
+                        }
                         // The process that ran a call with no result here is gone.
                         c.session.stop_replayed();
                     }

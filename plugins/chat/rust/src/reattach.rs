@@ -240,7 +240,17 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
     .filter(|_| !dropped);
     let history = &entries[..cut.unwrap_or(entries.len())];
     session.read_back(entries);
-    history.iter().for_each(|entry| session.take_in(entry));
+    // The transcript's last turn is over when a message of the lines comes after it. Else it may be the turn under way,
+    // which is closed below only when the lines say nothing more of it and Claude Code isn't working.
+    let last = session.take_in_read(history);
+    let last = match last {
+        Some(last) if cut.is_some() => {
+            session.end_read_turn(last);
+            None
+        }
+        last => last,
+    };
+    let read = session.items.len();
     let shown: HashSet<&str> = match cut {
         Some(_) => HashSet::new(),
         None => entries.iter().filter_map(|entry| entry["uuid"].as_str()).collect(),
@@ -272,6 +282,9 @@ pub fn rebuild(session: &mut Session, entries: &[Value], note: Option<&Note>, li
             session.take_in(heard.as_ref().unwrap_or(line));
         }
         track.take(session, line);
+    }
+    if let Some(last) = last.filter(|_| !session.working && session.items.len() == read) {
+        session.end_read_turn(last);
     }
     // Your answers the page before had and kept no note of: a question the turn went on past was answered.
     if note.is_none() {

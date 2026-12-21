@@ -1421,6 +1421,64 @@ fn a_finished_turn_folds_its_steps_under_one_worked_for_line_with_its_notes_on_a
     });
 }
 
+/// A chat read back from its transcript, as every chat is again after Wings or the chat plugin updates, folds its finished
+/// turns as a live chat does: a transcript keeps no turn's end, so before none had its "Worked for" line and none folded.
+/// The line times the turn from your message to its answer. A turn you stopped, and the turn still under way when the
+/// transcript ends, aren't closed.
+#[test]
+fn a_chat_read_back_folds_each_turn_that_ended_with_an_answer() {
+    let at = |s: u32| format!("2026-12-21T08:{:02}:{:02}.000Z", s / 60, s % 60);
+    let you = |uuid: &str, s: u32, said: &str| serde_json::json!({ "type": "user", "uuid": uuid, "timestamp": at(s), "message": { "role": "user", "content": said } });
+    let said = |uuid: &str, s: u32, words: &str| serde_json::json!({ "type": "assistant", "uuid": uuid, "timestamp": at(s), "message": { "id": uuid, "role": "assistant", "model": "claude-opus", "content": [{ "type": "text", "text": words }] } });
+    let ran = |uuid: &str, s: u32, call: &str| {
+        [
+            serde_json::json!({ "type": "assistant", "uuid": format!("{uuid}-call"), "timestamp": at(s), "message": { "id": format!("{uuid}-call"), "role": "assistant", "model": "claude-opus", "content": [{ "type": "tool_use", "id": call, "name": "Bash", "input": { "command": "pnpm test" } }] } }),
+            serde_json::json!({ "type": "user", "uuid": format!("{uuid}-out"), "timestamp": at(s + 2), "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": call, "content": "ok" }] } }),
+        ]
+    };
+    let stopped = serde_json::json!({ "type": "user", "uuid": "stop", "timestamp": at(400), "message": { "role": "user", "content": [{ "type": "text", "text": "[Request interrupted by user]" }] } });
+    let mut entries = vec![you("u1", 0, "Round the discount in cents"), said("a1", 5, "Reading the cart first.")];
+    entries.extend(ran("r1", 10, "t1"));
+    entries.push(said("a2", 72, "Totals round once now."));
+    entries.push(you("u2", 300, "And the shipping line?"));
+    entries.extend(ran("r2", 310, "t2"));
+    entries.push(said("a3", 320, "Shipping isn't discounted."));
+    entries.push(stopped);
+    entries.push(you("u3", 500, "Check the tax too"));
+    entries.extend(ran("r3", 505, "t3"));
+    entries.push(said("a4", 530, "Tax rounds per line as well."));
+    entries.push(you("u4", 600, "Write it up"));
+    entries.extend(ran("r4", 605, "t4"));
+    chat::with(|c| {
+        c.session = Session::default();
+        (c.state, c.detailed, c.show_thinking, c.shown) = (State::Running, false, false, 100);
+        c.open_steps.clear();
+        c.session.read_back(&entries);
+        let under_way = c.session.take_in_read(&entries);
+        assert!(under_way.is_none(), "the last turn has no answer yet, so nothing is left to close");
+        let page = page_text(c);
+        assert!(page.contains("Worked for 1m 12s") && page.contains("Worked for 30s"), "each answered turn has its line: {page}");
+        // The prompt rail's mark previews the turn's first reply, before the conversation.
+        let line = page.find("Worked for 1m 12s").expect("the first turn's line");
+        let (note, answer) = (page[line..].find("Reading the cart first.").expect("the note on its trail"), page[line..].find("Totals round once now.").expect("the answer"));
+        assert!(note < answer, "the line, its note, then the answer: {page}");
+        assert_eq!(page.matches("Worked for").count(), 2, "the stopped turn and the one under way have none: {page}");
+        assert_eq!(page.matches("Ran 1 command").count(), 2, "the two closed turns fold their runs, the other two show them: {page}");
+        assert!(page.contains("Shipping isn't discounted."), "{page}");
+    });
+    // A turn that ends with its answer as the transcript ends is closed by whoever knows it is over.
+    entries.truncate(entries.len() - 3);
+    chat::with(|c| {
+        c.session = Session::default();
+        c.open_steps.clear();
+        let last = c.session.take_in_read(&entries).expect("the last turn ended with an answer");
+        c.session.end_read_turn(last);
+        let page = page_text(c);
+        assert!(page.contains("Worked for 1m 12s") && page.contains("Worked for 30s"), "{page}");
+        assert_eq!(page.matches("Ran 1 command").count(), 1, "only the stopped turn shows its run: {page}");
+    });
+}
+
 /// A turn Claude starts to answer a subagent's report or a message sent from elsewhere, a scheduled run or a background task
 /// that ended, folds its work under the message or the line it starts after, and those stay out, its note on the trail.
 #[test]

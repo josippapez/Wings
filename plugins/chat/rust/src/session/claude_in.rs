@@ -96,6 +96,40 @@ impl Session {
         }
     }
 
+    /// Takes in the entries of a transcript read back, closing each turn in them that ended with Claude's answer as a live
+    /// turn ends, with a result line timed from your message to the answer: a transcript keeps no result, so no turn of a
+    /// chat read back had its "Worked for" line, and none folded. A turn you stopped stays open. The last turn, which may
+    /// still be under way, is left to the caller: returned when it ended with an answer, for `end_read_turn`.
+    pub fn take_in_read(&mut self, entries: &[Value]) -> Option<ReadTurn> {
+        let mut turn: Option<ReadTurn> = None;
+        for entry in entries {
+            if entry["isSidechain"] == true {
+                self.take_in(entry);
+                continue;
+            }
+            let at = entry["timestamp"].as_str().and_then(wings_plugin::format::parse_time);
+            // A message that came while Claude worked is part of that turn. Once Claude has answered, it starts one.
+            let queued = entry["type"] == "attachment" && entry["attachment"]["type"] == "queued_command";
+            if opens_turn(entry) || (queued && turn.as_ref().is_some_and(|turn| turn.answered)) {
+                if let Some(ended) = turn.take().filter(|turn| turn.answered) {
+                    self.end_read_turn(ended);
+                }
+                turn = at.map(|at| ReadTurn { from: at, to: at, answered: false });
+            } else if let Some(turn) = turn.as_mut().filter(|_| in_turn(entry)) {
+                turn.to = at.unwrap_or(turn.to);
+                turn.answered = answers_turn(entry);
+            }
+            self.take_in(entry);
+        }
+        turn.filter(|turn| turn.answered)
+    }
+
+    /// Closes a turn read back that ended with Claude's answer (`take_in_read`), as its result line would have.
+    pub fn end_read_turn(&mut self, turn: ReadTurn) {
+        let took = (turn.to - turn.from).max(0.0).round();
+        self.take_in(&json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": took, "num_turns": 1, "result": "" }));
+    }
+
     /// Every card the session keeps waiting has its request open in the conversation the cards draw from, and every
     /// request open there has its card: a card the conversation lacked wouldn't be drawn, and the turn would wait on it.
     #[cfg(test)]
@@ -963,4 +997,44 @@ impl From<claude_code_parse::Said> for Item {
 /// task ended. A notice with no status, like a monitor's event, stays a note.
 pub(super) fn said_or_finished(text: &str) -> Vec<Item> {
     claude_code_parse::said_or_finished(text).into_iter().map(Item::from).collect()
+}
+
+/// A turn of a transcript read back: from your message (`from`) to its last entry (`to`), in ms since the epoch, and whether
+/// that entry is Claude's answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadTurn {
+    pub from: f64,
+    pub to: f64,
+    pub answered: bool,
+}
+
+/// Whether a transcript entry is a message Claude answers in a turn of its own: yours, one sent from elsewhere or a
+/// subagent's report. Not a call's result, what Claude Code adds on its own, a compaction's summary or where you stopped.
+fn opens_turn(entry: &Value) -> bool {
+    if entry["type"] != "user" {
+        return false;
+    }
+    if entry["origin"]["handback"] == true {
+        return true;
+    }
+    let content = &entry["message"]["content"];
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let stopped = blocks.iter().chain(std::iter::once(content)).any(|block| block["text"].as_str().or(block.as_str()).is_some_and(|text| text.starts_with("[Request interrupted by user")));
+    entry["isMeta"] != true && entry["isSynthetic"] != true && entry["isCompactSummary"] != true && !stopped && !blocks.iter().any(|block| block["type"] == "tool_result")
+}
+
+/// Whether a transcript entry is part of a turn's work: Claude's, or a call's result. Not what Claude Code notes beside it,
+/// like the session's name, which it writes after the answer.
+fn in_turn(entry: &Value) -> bool {
+    entry["type"] == "assistant" || (entry["type"] == "user" && entry["isMeta"] != true && entry["isSynthetic"] != true)
+}
+
+/// Whether a transcript entry ends a turn as its answer: words of Claude's with no call after them.
+fn answers_turn(entry: &Value) -> bool {
+    let message = &entry["message"];
+    let blocks = message["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    entry["type"] == "assistant"
+        && message["model"] != "<synthetic>"
+        && blocks.iter().any(|block| block["type"] == "text" && block["text"].as_str().is_some_and(|text| !text.trim().is_empty()))
+        && !blocks.iter().any(|block| block["type"] == "tool_use")
 }

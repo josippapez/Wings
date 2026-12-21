@@ -964,6 +964,7 @@ pub use claude_code_parse::{
 
 mod ask;
 mod claude_in;
+pub use claude_in::ReadTurn;
 mod claude_out;
 mod command;
 mod draft;
