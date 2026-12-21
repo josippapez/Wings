@@ -1060,10 +1060,12 @@ fn act_on_claude(action: Action) {
         Action::SetModel(model) => {
             write_commands(|c, n| c.session.provider().pick_model(model, n));
             keep_choice("model", model);
+            restore_once_running();
         }
         Action::SetEffort(effort) => {
             write_commands(|c, n| c.session.provider().pick_effort(effort, n));
             keep_choice("effort", effort);
+            restore_once_running();
         }
         Action::SetMode(mode) => write_commands(|c, n| c.session.provider().set_mode(mode, n)),
     }
@@ -2246,6 +2248,11 @@ pub(crate) fn switch_model(model: &str) {
 /// Sets how hard Claude thinks, from the Effort group of the model menu.
 pub fn pick_effort(effort: &str) {
     act(Action::SetEffort(effort));
+}
+
+/// A pick made while Claude Code starts reaches nothing: it is sent as it runs (`restore_choice`).
+fn restore_once_running() {
+    with(|c| c.choice_due |= c.input.is_none());
 }
 
 /// Keeps what you picked for the chat's account, for the next new chat under it, and for the chat's own session, for when

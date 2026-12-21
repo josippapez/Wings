@@ -192,9 +192,13 @@ pub fn launched() {
 fn restart() {
     let kept = crate::chat::with(|c| crate::fork_view::busy(c).is_none().then(|| (c.session.id.clone(), c.session.models.clone())));
     if let Some((resume, models)) = kept {
-        crate::chat::launch_with(resume, crate::fork::Launch::default());
-        // The model menu has no rows without them, so an open one would vanish until Claude Code answers with its own.
-        crate::chat::with(|c| c.session.models = models);
+        crate::chat::launch_with(resume.clone(), crate::fork::Launch::default());
+        crate::chat::with(|c| {
+            // The model menu has no rows without them, so an open one would vanish until Claude Code answers with its own.
+            c.session.models = models;
+            // What is picked in it meanwhile is kept for this session (`chat::keep_choice`).
+            c.session.id = resume;
+        });
     }
 }
 
@@ -214,6 +218,9 @@ fn quiet(c: &crate::chat::Chat) -> bool {
         && !c.session.tasks.iter().any(crate::session::Task::active)
         && c.panel.is_none()
         && c.drafts.is_empty()
+        // Enter sends nothing until Claude Code runs again.
+        && c.draft.trim().is_empty()
+        && c.images.is_empty()
         && !c.model_dialog
         && !c.fork_ask
         && c.help.is_none()
@@ -555,11 +562,23 @@ mod tests {
         read();
         assert_eq!(started(), 0, "it waits while Claude works");
         on_old(false);
+        chat::with(|c| c.draft = "And the totals".into());
+        read();
+        assert_eq!(started(), 0, "it waits for the message you are typing");
+        chat::with(|c| c.draft.clear());
         read();
         let spawned = crate::link::testing::spawned(&calls.borrow());
         assert_eq!(spawned.len(), 1, "{:?}", calls.borrow());
         assert!(spawned[0]["flags"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", spawned[0]["flags"]);
         assert_eq!(chat::with(|c| c.session.models.len()), 1, "an open model menu keeps its rows while the new one starts");
+        // A model picked while it starts has no Claude Code to go to: it is kept for the session and sent once one runs.
+        chat::with(|c| (c.input, c.state, c.choice_due) = (None, Run::Starting, false));
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(crate::prefs::Choices::new()));
+        let heard = kept.clone();
+        crate::prefs::session_choice().on_change(move |choices| *heard.borrow_mut() = choices.clone());
+        chat::pick_model("opus");
+        assert!(chat::with(|c| c.choice_due));
+        assert_eq!(kept.borrow()["abc"]["model"], "opus");
         on_old(false);
         read();
         assert_eq!(started(), 1, "a Claude Code that still says the old version isn't started again every minute");
