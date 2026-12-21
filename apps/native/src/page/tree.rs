@@ -1668,6 +1668,8 @@ pub struct Select {
     pub value: Option<String>,
     /// What to send back to the page, with the value picked. A select with none can still be opened.
     pub on_change: Option<String>,
+    /// What to send back to the page when a select's menu opens, so it can read its options again.
+    pub on_open: Option<String>,
     /// Chips drawn as `Tabs` of the "line" variant are: labels with a line under the picked one.
     pub line: bool,
     /// Chips drawn as a toggle on a faint track, as a sheet's header draws them, wherever they are.
@@ -2956,6 +2958,9 @@ impl Walk {
                     value: str_prop(&props, "value").map(|value| cut(value.to_owned())),
                     on_change: str_prop(&props, "onChange")
                         .filter(|handler| valid_handler(handler))
+                        .map(str::to_owned),
+                    on_open: str_prop(&props, "onOpen")
+                        .filter(|handler| kind == "Select" && valid_handler(handler))
                         .map(str::to_owned),
                     line: kind == "Chips" && on("line"),
                     segmented: kind == "Chips" && on("segmented"),

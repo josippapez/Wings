@@ -16,6 +16,8 @@ pub const UNNAMED: &str = "Unnamed tool";
 
 /// The ids of the requests the chat makes as Claude Code starts, which its answers come back under.
 pub const INITIALIZE: &str = "initialize";
+/// `initialize` sent again as the model menu opens: only the models of its answer are read.
+pub const MODELS: &str = "models";
 pub const CONTEXT: &str = "context";
 pub const SETTINGS: &str = "settings";
 pub const USAGE: &str = "usage";

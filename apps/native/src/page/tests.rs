@@ -1923,6 +1923,34 @@ fn a_select_menu_longer_than_the_window_scrolls_to_its_last_option() {
     settle(&app, &mut window, shows("Picked o59."));
 }
 
+/// A select that asks for its options again as its menu opens, as the Claude chat's model menu does. Each opening adds one.
+fn refreshed_select() -> String {
+    let mut opened = 0;
+    fake::page("page", move |event| {
+        if let Some(("1:onOpen", _)) = event {
+            opened += 1;
+        }
+        let options: Vec<Value> = (0..=opened).map(|i| json!({ "value": format!("m{i}"), "label": format!("Model {i}") })).collect();
+        json!({ "id": 0, "type": "#root", "children": [
+            { "id": 1, "type": "Select", "props": { "label": "Model", "value": "m0", "onChange": "1:change", "onOpen": "1:onOpen", "options": options } },
+            text(2, 3, format!("Opened {opened}.")) ] })
+    })
+}
+
+#[test]
+fn a_select_tells_the_page_when_its_menu_opens_not_when_it_closes_and_stays_open_over_new_options() {
+    let (app, mut window) = open_narrow(refreshed_select(), 300.0);
+    settle(&app, &mut window, shows("Opened 0."));
+    click(&mut window, (100.0, 30.0));
+    settle(&app, &mut window, shows("Opened 1."));
+    assert!(window.read(|view, _| view.menu_open()), "new options leave the menu open");
+    click(&mut window, (100.0, 30.0));
+    settle(&app, &mut window, |view| !view.menu_open());
+    assert!(window.read(|view, _| view.text().contains("Opened 1.")), "closing it isn't an opening");
+    click(&mut window, (100.0, 30.0));
+    settle(&app, &mut window, shows("Opened 2."));
+}
+
 /// A select whose menu has two rows that open their own options, as the Claude chat's model menu has More models and
 /// Effort.
 fn folded_select() -> String {
@@ -5130,6 +5158,32 @@ fn a_plain_click_on_a_clickable_span_still_clicks_and_selects_nothing() {
     window.simulate_click(point(px(10.0), px(8.0)), MouseButton::Left);
     settle(&app, &mut window, shows("Heard 3:onClick selection=none."));
     assert_eq!(window.read(|view, _| view.selected_text()), None);
+}
+
+/// A row that is a button, its words with a link in them, as a chat's progress notes are: a click on the words is the row's, a
+/// click on the link is the link's alone, and a drag over the words selects them.
+#[test]
+fn a_clickable_rows_link_and_a_drag_over_its_words_do_not_click_the_row() {
+    let mut heard = Vec::new();
+    let (app, mut window) = open(fake::page("page", move |event| {
+        heard.extend(event.map(|(handler, _)| handler.to_owned()));
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "ListButton", "props": { "onClick": "1:row" }, "children": [
+                { "id": 2, "type": "Text", "props": { "grow": true }, "children": [
+                    { "id": 3, "type": "Text", "props": { "href": "src/cart.ts", "onClick": "3:link" }, "children": [text_node(4, "src/cart.ts")] },
+                    text_node(5, " rounds each line first")] }] },
+            text(8, 9, format!("Heard {}.", heard.join(" then ")))] })
+    }));
+    settle(&app, &mut window, shows("Heard ."));
+    let (link, words, end) = (point(px(20.0), px(14.0)), point(px(140.0), px(14.0)), point(px(190.0), px(14.0)));
+    drag(&mut window, words, end);
+    assert!(window.read(|view, _| view.selected_text()).is_some());
+    click(&mut window, (f32::from(link.x), f32::from(link.y)));
+    settle(&app, &mut window, |view| view.text().contains("link"));
+    click(&mut window, (f32::from(words.x), f32::from(words.y)));
+    settle(&app, &mut window, |view| view.text().contains("row"));
+    let said = window.read(|view, _| view.text());
+    assert!(said.contains("Heard 3:link then 1:row."), "{said}");
 }
 
 /// A trackpad's tap: the press and the release at `at` come together, with no frame drawn between them.

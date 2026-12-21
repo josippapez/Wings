@@ -7,7 +7,7 @@ use serde_json::Value;
 use wings_plugin::format::parse_time;
 
 use crate::{
-    Check, LIMITS, Model, RELOAD, RENAME, UNNAMED, commands, texts, unwrapped, INITIALIZE, USAGE, CONTEXT, USAGE_VIEW, CONTEXT_VIEW, REWIND_CHECK, REWIND_FILES, REWIND_CONVERSATION,
+    Check, LIMITS, Model, RELOAD, RENAME, UNNAMED, commands, texts, unwrapped, INITIALIZE, MODELS, USAGE, CONTEXT, USAGE_VIEW, CONTEXT_VIEW, REWIND_CHECK, REWIND_FILES, REWIND_CONVERSATION,
     ask::{caution, reason},
     dialogs::{AutoFallback, Consent},
     elicitation::Elicitation,
@@ -300,6 +300,25 @@ fn agent_progress(line: &Value) -> AgentProgress {
 }
 
 
+/// The models an `initialize` answer lists.
+fn models(listed: &Value) -> Vec<Model> {
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|model| Model {
+            value: text(model, "value"),
+            name: text(model, "displayName"),
+            efforts: model["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+            resolved: text(model, "resolvedModel"),
+            fast: model["supportsFastMode"] == true,
+            description: text(model, "description"),
+            overflow: model["overflow"] == true,
+        })
+        .collect()
+}
+
 /// What Claude Code's answer to one of the chat's own requests says, by the request it answers: an event where the
 /// session format has a kind for it, else `Extension` for the parts that made the request.
 fn reply(response: &Value) -> Vec<Event<'_>> {
@@ -320,25 +339,10 @@ fn reply(response: &Value) -> Vec<Event<'_>> {
     let mut events = Vec::new();
     match id {
         INITIALIZE => {
-            let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
-            events.push(Event::Models(
-                answer["models"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|model| Model {
-                        value: text(model, "value"),
-                        name: text(model, "displayName"),
-                        efforts: model["supportedEffortLevels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
-                        resolved: text(model, "resolvedModel"),
-                        fast: model["supportsFastMode"] == true,
-                        description: text(model, "description"),
-                        overflow: model["overflow"] == true,
-                    })
-                    .collect(),
-            ));
+            events.push(Event::Models(models(&answer["models"])));
             events.push(Event::Commands(commands(&answer["commands"])));
         }
+        MODELS if !failed => return vec![Event::Models(models(&answer["models"]))],
         // A reload brings the commands as they are now: a plugin's skills come and go with it.
         RELOAD if response["subtype"] == "success" => events.push(Event::Commands(commands(&answer["commands"]))),
         USAGE => return vec![Event::LimitsRead(windows(&answer["rate_limits"]))],

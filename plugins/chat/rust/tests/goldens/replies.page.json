@@ -1217,6 +1217,7 @@
                                                             "display": "Default · High",
                                                             "label": "Model and effort",
                                                             "onChange": "977762576362217:onChange",
+                                                            "onOpen": "977762576362217:onOpen",
                                                             "options": [
                                                               {
                                                                 "heading": true,

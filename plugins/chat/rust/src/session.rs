@@ -984,7 +984,7 @@ pub fn files_found(tool: &str, output: &str) -> Option<usize> {
 }
 
 pub use claude_code_parse::{
-    CONTEXT, CONTEXT_VIEW, Check, Finished, HANDBACK, INITIALIZE, Model, OUTPUT_KEPT, PLAN_APPROVALS, Progress, REWIND_CHECK, REWIND_CONVERSATION,
+    CONTEXT, CONTEXT_VIEW, Check, Finished, HANDBACK, INITIALIZE, MODELS, Model, OUTPUT_KEPT, PLAN_APPROVALS, Progress, REWIND_CHECK, REWIND_CONVERSATION,
     REWIND_FILES, SETTINGS, SUMMARY_KEPT, START_MODE, SlashCommand, TASK_OUTPUT, TASK_STOP, UNNAMED, USAGE, USAGE_VIEW, commands, cut, exit_code, model_name, progress,
 };
 
@@ -1016,7 +1016,7 @@ pub use tool::{Writing, is_subagent_tool, summary};
 use tool::{detail, input_of};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use frames::Place;
-pub(crate) use claude_out::{answer, ask, cancel, encode, encode_all, shell, ui};
+pub(crate) use claude_out::{answer, ask, cancel, encode, encode_all, read_models, shell, ui};
 #[cfg(any(feature = "chat", test))]
 pub(crate) use claude_out::lines;
 pub(crate) use command::{Command, Flag, Mcp, Request, Ui};

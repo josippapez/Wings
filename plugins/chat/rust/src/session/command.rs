@@ -22,6 +22,8 @@ pub enum Ask {
     Context,
     Usage,
     Settings,
+    /// The models Claude Code offers now, for the model menu as it opens.
+    Models,
     /// The usage or context dialog's own read.
     View(Panel),
 }

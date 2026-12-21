@@ -2223,7 +2223,9 @@ esac"##,
         ("work-replies", two_asks.clone(), None, None, "Worked for 41s"),
         ("work-replies-unfolded", two_asks, None, Some("row:Worked for 41s"), "Ran 1 command"),
         // Progress notes stay in view on a quiet trail under the line, and the answer is the only full-size text.
-        ("work-notes", notes, None, None, "Writing the rounding tests now."),
+        ("work-notes", notes.clone(), None, None, "Writing the rounding tests now."),
+        // A click on a note opens the work it was said in.
+        ("work-notes-unfolded", notes, None, Some("row:Writing the rounding tests now."), "Ran 1 command"),
         ("work-open", work.clone(), None, Some("row:Ran 1 command"), "pnpm test discount"),
         // A click on a call's own row opens the whole call: its input whole, then its output.
         ("work-call-open", work.clone(), None, Some("row:Ran 1 command;row:pnpm test discount"), "pnpm test discount"),

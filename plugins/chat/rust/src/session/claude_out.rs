@@ -369,6 +369,9 @@ pub(crate) fn encode(command: &Command) -> String {
         Command::Ask(Ask::Context) => request(CONTEXT, json!({ "subtype": "get_context_usage" })),
         Command::Ask(Ask::Usage) => request(USAGE, json!({ "subtype": "get_usage" })),
         Command::Ask(Ask::Settings) => request(SETTINGS, json!({ "subtype": "get_settings" })),
+        // No request lists the models alone. A second `initialize` keeps the mode and model, runs no hooks and answers
+        // mid-turn, in about 10 ms (measured on 2.1.354).
+        Command::Ask(Ask::Models) => request(MODELS, initialize()),
         // Without `skip_behaviors`, so what fills the limits comes too.
         Command::Ask(Ask::View(Panel::Usage)) => request(USAGE_VIEW, json!({ "subtype": "get_usage" })),
         Command::Ask(Ask::View(Panel::Context)) => request(CONTEXT_VIEW, json!({ "subtype": "get_context_usage", "detail": "full" })),
@@ -483,6 +486,17 @@ fn ui_of(ui: &Ui) -> Value {
     }
 }
 
+/// Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
+/// Without `supportedDialogKinds`, Claude Code ends a refusal as an error instead of asking what to do.
+fn initialize() -> Value {
+    json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": crate::dialogs::KINDS })
+}
+
+/// The request for the models Claude Code offers now, for the model menu as it opens.
+pub(crate) fn read_models() -> String {
+    encode(&Command::Ask(Ask::Models))
+}
+
 /// What the chat asks Claude Code as it starts (`Command::Open`).
 fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, checklist: bool) -> String {
     // Without `CLAUDE_CODE_REPORT_FINDINGS`, /code-review prints its findings as text instead of calling `ReportFindings`.
@@ -494,9 +508,7 @@ fn opening(mode: Option<&str>, trusted: Option<&str>, tools: Option<&str>, check
         env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = json!("1");
     }
     let mode = mode.map(|mode| request(START_MODE, json!({ "subtype": "set_permission_mode", "mode": mode })));
-    // Without `forwardSubagentText`, Claude Code prints a subagent's calls and results but not what it says or thinks.
-    // Without `supportedDialogKinds`, Claude Code ends a refusal as an error instead of asking what to do.
-    let mut initialize = json!({ "subtype": "initialize", "forwardSubagentText": true, "supportedDialogKinds": crate::dialogs::KINDS });
+    let mut initialize = initialize();
     if let Some(directory) = trusted {
         initialize["workspaceTrust"] = json!({ "accepted": true, "directory": directory });
     }

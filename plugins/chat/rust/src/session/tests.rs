@@ -662,6 +662,25 @@ fn the_chat_starts_on_your_settings_model_and_effort_and_shows_your_limits() {
     assert!(session.send("hi", &[], 1, 1).contains(r#""request_id":"usage""#));
 }
 
+/// The model menu asks for the models again as it opens. Only they change: the mode, the commands and the rest that
+/// `initialize` also answers stay as the chat has them, and a refusal leaves the list there is.
+#[test]
+fn opening_the_model_menu_reads_the_models_again_and_nothing_else() {
+    let asked: Value = serde_json::from_str(read_models().trim()).unwrap();
+    assert_eq!((&asked["request_id"], &asked["request"]["subtype"]), (&json!("models"), &json!("initialize")));
+    let answer = |id: &str, response: Value| json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } });
+    let mut session = Session::default();
+    session.hear(&answer(INITIALIZE, json!({ "current_permission_mode": "plan", "commands": [{ "name": "review", "description": "Review" }],
+        "models": [{ "value": "opus", "displayName": "Opus 5.5", "resolvedModel": "claude-opus-5-5" }] })));
+    session.hear(&answer("models", json!({ "current_permission_mode": "default", "commands": [],
+        "models": [{ "value": "opus", "displayName": "Opus 5.6", "resolvedModel": "claude-opus-5-6" }] })));
+    let names = |session: &Session| session.models.iter().map(|model| model.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&session), ["Opus 5.6"]);
+    assert_eq!((session.mode.as_deref(), session.commands.len()), (Some("plan"), 1));
+    session.hear(&json!({ "type": "control_response", "response": { "subtype": "error", "request_id": "models", "error": "Unsupported" } }));
+    assert_eq!(names(&session), ["Opus 5.6"]);
+}
+
 #[test]
 fn the_model_stays_as_picked_once_claude_code_names_it_in_full_and_a_skills_text_isnt_yours() {
     let answer = |id: &str, response: Value| json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } });

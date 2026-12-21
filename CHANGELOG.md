@@ -2,6 +2,12 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.245 · 2026-12-21
+
+- **The chat's model menu is up to date when you open it**: opening it asks Claude Code for its models again, and looks for a Claude Code installed since the chat started. A quiet chat then starts again on the new one, on the same conversation, and the menu stays open meanwhile. A page's `Select` can now hear its menu open (`onOpen`).
+- **A link in a clickable row opens only the link**: it clicked the row too. Dragging over a row's words to select them no longer clicks the row either.
+- **Plugins since 0.2.244**: Chat 0.116.9 moves a quiet chat to a newly installed Claude Code by itself, within a minute while Wings is in front, so new models show without a restart by hand. Chat 0.116.10 reads the models again as the model menu opens, and sets a finished turn's progress notes apart, each a row that opens the turn's steps on a click.
+
 ## 0.2.244 · 2026-12-21
 
 - **Blocked MCP servers show in the chat's MCP dialog, and you can unblock them**: Claude Code hides a server that `deniedMcpServers` in your settings blocks, `/mcp` included, so a server set up in every account could be missing with no sign of why. The dialog now lists the servers your account's settings block under "Blocked in your settings", each with an Unblock button, and shows entries that block by command or address, and your organization's, without changing them. A server's "…" menu has Block. A change goes into the `settings.json` of the account the chat runs under, which Wings syncs to the accounts that share its setup, and takes effect when Claude Code starts again: a running chat keeps its servers, and the dialog says so and offers Restart Claude Code. A `settings.json` that isn't valid JSON is refused, not overwritten.

@@ -315,6 +315,10 @@ impl PageView {
                 }))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
+                    // A drag over the row's words selected them: its release is no click on the row.
+                    if view.selected_text().is_some() {
+                        return;
+                    }
                     if let Some(handler) = &handler {
                         view.act(handler, None);
                     }
@@ -626,6 +630,7 @@ impl PageView {
 
     pub(super) fn select(&self, select: &tree::Select, cx: &mut Context<Self>) -> AnyElement {
         let id = select.id;
+        let on_open = select.on_open.clone();
         let open = self.menu == Some(id);
         let name = if select.label.is_empty() {
             "Select"
@@ -661,7 +666,12 @@ impl PageView {
         .capture_any_mouse_down(cx.listener(move |view, _, _, _| {
             view.pressed_open = view.menu == Some(id);
         }))
-        .on_click(cx.listener(move |view, _, _, cx| view.toggle_menu(id, cx)));
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.toggle_menu(id, cx);
+            if let Some(handler) = on_open.as_deref().filter(|_| view.menu == Some(id)) {
+                view.act(handler, None);
+            }
+        }));
         let measure = Self::measure_menu(id, cx);
         // Closed, its menu fades out where it was (`motion::popup`'s exit) instead of vanishing.
         let phase = self.popovers.phase(format!("page-select-{id}"), open, |this: &mut Self| &mut this.popovers, cx);

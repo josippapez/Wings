@@ -823,21 +823,26 @@ fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Ve
             continue;
         }
         if let Some(node) = item_node(reply, row, c, true) {
-            blocks.push(Block { start: reply, end, node: placed(c, reply, end, trailed(node, &mut notes, c)), edited: None });
+            blocks.push(Block { start: reply, end, node: placed(c, reply, end, trailed(node, &mut notes, &work, c)), edited: None });
             end = reply;
         }
     }
-    blocks.push(Block { start, end, node: placed(c, start, end, trailed(work_line(&work, false, c), &mut notes, c)), edited: None });
+    blocks.push(Block { start, end, node: placed(c, start, end, trailed(work_line(&work, false, c), &mut notes, &work, c)), edited: None });
     Some((start, blocks))
 }
 
-/// `node` with the progress notes after it, newest first in `notes`, on a quiet trail under it, which empties `notes`.
-fn trailed(node: Node, notes: &mut Vec<&str>, c: &Chat) -> Node {
+/// `node` with the progress notes after it, newest first in `notes`, on a quiet trail under it, which empties `notes`. Each is
+/// a row of its own, so they don't read as one text, and a click on one opens the work it was said in.
+fn trailed(node: Node, notes: &mut Vec<&str>, work: &Work, c: &Chat) -> Node {
     if notes.is_empty() {
         return node;
     }
-    let lines = notes.drain(..).rev().map(|said| crate::edits_view::quiet_line(said, c));
-    stack().prop("gap", "s").child(node).child(wings_plugin::ui::quote([stack().prop("gap", "xs").children(lines)]))
+    let key = work_key(c, work);
+    let lines = notes.drain(..).rev().map(|said| {
+        let key = key.clone();
+        list_button([crate::edits_view::quiet_line(said, c)], move || chat::toggle_work(&key)).prop("title", "Show the work")
+    });
+    stack().prop("gap", "s").child(node).child(wings_plugin::ui::quote([stack().prop("gap", "s").children(lines)]))
 }
 
 /// Whether a reply Claude wrote on the way answers something, so it stays out of the fold: one with a list, a table or more
@@ -2497,7 +2502,8 @@ pub(crate) fn pickers(c: &Chat) -> Vec<Node> {
         })
         .prop("variant", "ghost")
         .prop("options", options)
-        .prop("display", label);
+        .prop("display", label)
+        .on("onOpen", |_| chat::refresh_models());
         // The Model row in use is the value, so a Wings that doesn't know the groups still checks the model.
         if let Some(model) = session.current_model().or_else(|| session.models.iter().find(|model| model.value == "default")) {
             menu = menu.prop("value", format!("{MODEL}:{}", model.value));

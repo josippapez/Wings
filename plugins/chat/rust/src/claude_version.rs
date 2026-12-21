@@ -190,9 +190,11 @@ pub fn launched() {
 /// Starts this chat's Claude Code again on its conversation, from the pill, so it runs the version installed since.
 #[cfg(feature = "chat")]
 fn restart() {
-    let resume = crate::chat::with(|c| crate::fork_view::busy(c).is_none().then(|| c.session.id.clone()));
-    if let Some(resume) = resume {
+    let kept = crate::chat::with(|c| crate::fork_view::busy(c).is_none().then(|| (c.session.id.clone(), c.session.models.clone())));
+    if let Some((resume, models)) = kept {
         crate::chat::launch_with(resume, crate::fork::Launch::default());
+        // The model menu has no rows without them, so an open one would vanish until Claude Code answers with its own.
+        crate::chat::with(|c| c.session.models = models);
     }
 }
 
@@ -531,6 +533,15 @@ mod tests {
                 c.session = crate::session::Session::default();
                 c.session.id = Some("abc".into());
                 c.session.options.version = Some("2.1.353".into());
+                c.session.models = vec![crate::session::Model {
+                    value: "opus".into(),
+                    name: "Opus 5.5".into(),
+                    efforts: Vec::new(),
+                    resolved: "claude-opus-5-5".into(),
+                    fast: false,
+                    description: String::new(),
+                    overflow: false,
+                }];
                 c.session.working = working;
             })
         };
@@ -548,6 +559,7 @@ mod tests {
         let spawned = crate::link::testing::spawned(&calls.borrow());
         assert_eq!(spawned.len(), 1, "{:?}", calls.borrow());
         assert!(spawned[0]["flags"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", spawned[0]["flags"]);
+        assert_eq!(chat::with(|c| c.session.models.len()), 1, "an open model menu keeps its rows while the new one starts");
         on_old(false);
         read();
         assert_eq!(started(), 1, "a Claude Code that still says the old version isn't started again every minute");

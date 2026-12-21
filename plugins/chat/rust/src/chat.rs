@@ -2223,6 +2223,17 @@ pub fn pick_model(model: &str) {
     act(Action::SetModel(model));
 }
 
+/// Reads the models again as the model menu opens: from the agent that runs, and, once a newer Claude Code is installed, by
+/// moving a quiet chat to it (`claude_version::check`).
+pub fn refresh_models() {
+    let (run, provider) = with(|c| (c.run, c.provider.clone()));
+    if let Some(provider) = provider {
+        return crate::agents::load_models(run, provider);
+    }
+    write(|_, _| Some(session::read_models()));
+    crate::claude_version::check();
+}
+
 /// Switches this chat's session to `model`, kept for the session alone: a project's model for its project chats leaves the
 /// account's pick for its other chats as it is.
 pub(crate) fn switch_model(model: &str) {

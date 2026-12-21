@@ -283,6 +283,8 @@ impl PageView {
         };
         let clicked = crate::ui::tap_text(ElementId::NamedInteger("page-rich-tap".into(), id), interactive, layout.clone(), ranges, move |index, window, cx| {
             if let Some(handler) = handlers.get(index) {
+                // In a row that is a button, the click is the link's alone.
+                cx.stop_propagation();
                 let _ = view.update(cx, |view, _| view.act(handler, Some(&super::clicked(window.modifiers()))));
             }
         });

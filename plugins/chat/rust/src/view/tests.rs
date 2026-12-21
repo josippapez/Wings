@@ -902,6 +902,33 @@ fn the_older_models_claude_code_marks_overflow_fold_into_a_more_models_row() {
     assert_eq!((more["label"].as_str(), more["trailing"].as_str(), label.as_str()), (Some("More models"), Some("OPUS-4-8"), "OPUS-4-8"));
 }
 
+/// A model Claude Code learns of while the chat runs is in the menu once you open it, and a version installed since is
+/// looked for then, not up to a minute later.
+#[test]
+fn opening_the_model_menu_asks_for_the_models_and_the_installed_version() {
+    use serde_json::{Value, json};
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, Value)>::new()));
+    let kept = calls.clone();
+    wings_plugin::host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(crate::link::testing::answer(method, params).unwrap_or(Value::Null))
+    });
+    let menu = chat::with(|c| {
+        c.state = chat::State::Running;
+        c.input = Some(crate::link::testing::input());
+        c.session = Session::default();
+        c.session.hear(&json!({ "type": "control_response", "response": { "subtype": "success", "request_id": crate::session::INITIALIZE,
+            "response": { "models": [{ "value": "opus", "displayName": "Opus 5.5", "resolvedModel": "claude-opus-5-5" }] } } }));
+        pickers(c)
+    });
+    let (tree, handlers) = wings_plugin::ui::export(menu);
+    let open = tree.as_array().unwrap().iter().find_map(|node| node["props"]["onOpen"].as_str()).expect("the model menu says when it opens").to_owned();
+    assert!(handlers.call(&open, &json!({})));
+    wings_plugin::task::block_on(async {});
+    assert!(crate::link::testing::writes(&calls.borrow()).iter().any(|line| line.contains(r#""request_id":"models""#)), "{:?}", calls.borrow());
+    assert!(calls.borrow().iter().any(|(method, params)| method == "exec" && params["program"] == "claude" && params["args"] == json!(["--version"])));
+}
+
 #[test]
 fn the_model_menu_lists_each_model_once_and_the_efforts_the_chosen_one_takes_in_their_own_group() {
     let model = |value: &str, name: &str, efforts: &[&str]| crate::session::Model {
@@ -1509,6 +1536,15 @@ fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only
             let (line, note, answer) = (page.find("Worked for 3s"), page.find("Checking the callers first.").expect("the note stays on its trail"), page.find("One place is left to fix.").expect("the answer"));
             assert!(page.find(said) < line && line < Some(note) && note < answer, "the message, the line, its note, then the answer: {page}");
         });
+        // A click on the note opens the steps, as one on the line does.
+        let (tree, handlers) = chat::with(|c| wings_plugin::ui::export(vec![chat_page(c)]));
+        fn row<'a>(node: &'a serde_json::Value, said: &str) -> Option<&'a str> {
+            let inner = node["children"].as_array().into_iter().flatten().find_map(|child| row(child, said));
+            inner.or_else(|| (node["type"] == "ListButton" && node.to_string().contains(said)).then(|| node["props"]["onClick"].as_str())?)
+        }
+        let click = tree.as_array().unwrap().iter().find_map(|node| row(node, "Checking the callers first.")).expect("the note takes a click").to_owned();
+        assert!(handlers.call(&click, &serde_json::json!({})));
+        chat::with(|c| assert!(page_text(c).contains("Ran 1 command"), "the steps show"));
     }
 }
 
