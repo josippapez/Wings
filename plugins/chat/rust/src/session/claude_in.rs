@@ -21,6 +21,7 @@ impl Session {
             files: std::mem::take(&mut self.files_touched) || said.files,
             restored: self.restored.take(),
             cleared: std::mem::take(&mut self.cleared),
+            moved: self.moved.take(),
             alerts: std::mem::take(&mut self.alerts),
             ..said
         }
@@ -531,6 +532,7 @@ impl Session {
                 self.user(&content);
                 crate::scheduled::answered(self, &content, result, replayed);
                 self.served_skill(&content, result);
+                self.moved_by(&content, result);
                 let said = (first..self.items.len()).find(|at| matches!(self.items[*at], Item::User(_) | Item::UserImages(..)));
                 if let (Some(at), Some(uuid)) = (said, uuid) {
                     self.prompts.push(Prompt { at, uuid, parent });

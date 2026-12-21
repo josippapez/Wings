@@ -25,6 +25,8 @@ pub struct Heard {
     pub restored: Option<String>,
     /// The conversation was cleared, so the page drops what it kept of it.
     pub cleared: bool,
+    /// Claude Code moved the session into a worktree or back out of it: the folder it works in now.
+    pub moved: Option<String>,
     /// What to tell you, as (title, body), when you aren't looking.
     pub alerts: Vec<(String, String)>,
     /// A mod's toast is shown, for this long (ms), after which it goes.

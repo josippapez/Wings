@@ -736,20 +736,25 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
     task::spawn(async move {
         if let Some(id) = &resume {
             if let Ok(entries) = host::transcript_cut(id, &HISTORY_KINDS, HISTORY_ALL, HISTORY_CUT).await {
-                with(|c| {
-                    if c.run == run {
-                        let read = entries.as_array().map(Vec::as_slice).unwrap_or_default();
-                        c.session.read_back(read);
-                        // Claude Code starts again with no turn under way: the last one ended too.
-                        if let Some(last) = c.session.take_in_read(read) {
-                            c.session.end_read_turn(last);
-                        }
-                        // The process that ran a call with no result here is gone.
-                        c.session.stop_replayed();
+                let moved = with(|c| {
+                    if c.run != run {
+                        return None;
                     }
+                    let read = entries.as_array().map(Vec::as_slice).unwrap_or_default();
+                    c.session.read_back(read);
+                    // Claude Code starts again with no turn under way: the last one ended too.
+                    if let Some(last) = c.session.take_in_read(read) {
+                        c.session.end_read_turn(last);
+                    }
+                    // The process that ran a call with no result here is gone.
+                    c.session.stop_replayed();
+                    c.session.moved.take()
                 });
-                // Git is asked again about the files the session changed, which it now knows.
-                load_git(run, cwd);
+                // A resumed session goes on in the worktree it was last moved to, whatever folder Claude Code starts in.
+                // Else git is asked again about the files the session changed, which it now knows.
+                if !moved.is_some_and(|folder| move_to(run, folder)) {
+                    load_git(run, cwd);
+                }
             }
             with(|c| c.session.id = Some(id.clone()));
         }
@@ -1335,6 +1340,27 @@ fn why(exit: &Value) -> String {
     }
 }
 
+/// Moves the chat of start `run` to `folder`, where Claude Code moved its session into a worktree or back out of it: the
+/// branch, pull request and changes are then that folder's, and the tab opens there again. Whether it moved.
+pub(crate) fn move_to(run: u32, folder: String) -> bool {
+    let moved = with(|c| {
+        if c.run != run || c.cwd == folder {
+            return false;
+        }
+        c.folder = basename(&folder).to_owned();
+        c.cwd = folder.clone();
+        c.branch = None;
+        c.uncommitted = None;
+        true
+    });
+    if moved {
+        load_files(run, folder.clone());
+        load_git(run, folder);
+        save_tab();
+    }
+    moved
+}
+
 /// One line Claude Code printed, from the start `run`. The tab keeps the session's id once Claude Code names it.
 pub(crate) fn hear(run: u32, line: &Value) {
     let heard = with(|c| {
@@ -1378,8 +1404,11 @@ pub(crate) fn hear(run: u32, line: &Value) {
         Some(heard)
     });
     // A line of a run replaced since is heard for what it says of the plan and the transcript only.
-    let Heard { named, ended, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, .. } =
+    let Heard { named, ended, limit_changed, plan_used, usage_answered, files, renamed, alerts, toast_ms, notify_in, moved, .. } =
         heard.unwrap_or_else(|| Heard::of_line(line, host::now() as u64));
+    if let Some(folder) = moved {
+        move_to(run, folder);
+    }
     if limit_changed {
         save_tab();
     }

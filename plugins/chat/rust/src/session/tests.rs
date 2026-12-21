@@ -930,6 +930,16 @@ fn a_skill_an_mcp_server_served_is_noted_from_its_result() {
     assert_eq!(marked, ["s1", "s2"]);
 }
 
+/// A transcript read back says the worktree the session's last EnterWorktree moved it to, where Claude Code goes on when it
+/// resumes it: `toolUseResult` there, as `tool_use_result` live.
+#[test]
+fn a_transcript_read_back_says_the_worktree_the_session_was_moved_to() {
+    let mut session = Session::default();
+    let entered = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": "Entered worktree" }] }, "toolUseResult": { "worktreePath": "/w/shop-wt" } });
+    session.take_in_read(&[json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "w1", "name": "EnterWorktree", "input": { "path": "/w/shop-wt" } }] } }), entered]);
+    assert_eq!(session.moved.as_deref(), Some("/w/shop-wt"));
+}
+
 /// A session read back: what you sent while Claude worked is an attachment of the turn that read it, with text or
 /// with pictures; another agent's message and a task's notice are not yours.
 #[test]

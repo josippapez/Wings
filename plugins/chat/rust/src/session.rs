@@ -471,6 +471,9 @@ pub struct Session {
     pub titled: bool,
     /// The conversation was cleared (`/clear`, `/new`, `/reset`), which the page reads once to drop what it kept of it.
     pub cleared: bool,
+    /// The folder Claude Code moved the session to with its own EnterWorktree or ExitWorktree, which the chat takes once to
+    /// work there too.
+    pub moved: Option<String>,
     /// The hand-backs already shown (their call, else their text), which stay known when a rewind or a clear takes their
     /// item away, so a transcript read again doesn't bring them back.
     pub reports_seen: Vec<String>,
@@ -844,6 +847,24 @@ impl Session {
         let ids = content.as_array().into_iter().flatten().filter_map(|block| block["tool_use_id"].as_str());
         let skills: Vec<String> = ids.filter(|id| self.items.iter().any(|item| matches!(item, Item::Tool(tool) if tool.id == *id && tool.name == "Skill"))).map(str::to_owned).collect();
         self.mcp_skills.extend(skills);
+    }
+
+    /// Notes the folder a worktree call of the session's own moved it to: EnterWorktree's `worktreePath`, ExitWorktree's
+    /// `restoredCwd` (none when the session stayed in the worktree). A subagent's calls are its own session's, not this one.
+    fn moved_by(&mut self, content: &Value, result: &Value) {
+        let ids = content.as_array().into_iter().flatten().filter_map(|block| block["tool_use_id"].as_str());
+        let called = ids.filter_map(|id| self.items.iter().find_map(|item| match item {
+            Item::Tool(tool) if tool.id == id => Some(tool.name.as_str()),
+            _ => None,
+        }));
+        let field = match called.last() {
+            Some("EnterWorktree") => "worktreePath",
+            Some("ExitWorktree") => "restoredCwd",
+            _ => return,
+        };
+        if let Some(folder) = result[field].as_str().filter(|folder| !folder.is_empty()) {
+            self.moved = Some(folder.to_owned());
+        }
     }
 
     /// Whether `tool` still runs: it has no result and was not cut off by the death of a Claude Code process.

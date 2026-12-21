@@ -479,12 +479,16 @@ mod page {
         let Some(waiting) = waiting else {
             return;
         };
-        let track = chat::with(|c| {
+        let (track, moved) = chat::with(|c| {
             c.session.now = host::now() as u64;
             let track = rebuild(&mut c.session, &waiting.entries, waiting.note.as_ref(), &waiting.lines, waiting.dropped);
             c.doing = (c.session.activity(), host::now() as u64);
-            track
+            (track, c.session.moved.take())
         });
+        // The session works in the worktree Claude Code moved it to, which a tab saved before that may not say.
+        if let Some(folder) = moved {
+            chat::move_to(run, folder);
+        }
         TRACKED.with(|followed| {
             if let Some(followed) = followed.borrow_mut().as_mut().filter(|followed| followed.run == run) {
                 followed.track = track;
@@ -693,6 +697,22 @@ mod page {
             task::block_on(async {});
             assert_eq!(chat::with(|c| c.session.id.clone()).as_deref(), Some(SESSION));
             assert!(chat::with(|c| c.session.working), "the new line was heard");
+        }
+
+        /// A chat that follows its Claude Code again works in the worktree Claude Code moved the session to, though the tab
+        /// was saved in the folder it started in.
+        #[test]
+        fn a_chat_that_follows_again_works_in_the_worktree_its_session_moved_to() {
+            let call = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "w1", "name": "EnterWorktree", "input": {} }] } });
+            let entered = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": "Entered" }] }, "tool_use_result": { "worktreePath": "/p-worktrees/badge" } });
+            let lines = json!([init(SESSION), call, entered]);
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "claude_session": SESSION, "note": null, "heard": 5, "lines": lines, "args": ["-p"] }));
+            crate::link::listen();
+            chat::with(|c| c.cwd = "/p".into());
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            assert_eq!(chat::with(|c| c.cwd.clone()), "/p-worktrees/badge");
+            assert_eq!(called(&calls, "setTabState").last().unwrap()["state"]["cwd"], "/p-worktrees/badge", "it opens there again");
         }
 
         /// A chat whose page ran its Claude Code itself when Wings was updated to one with the Claude Code plugin takes it

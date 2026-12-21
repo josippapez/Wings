@@ -230,6 +230,63 @@ fn changes_vs_the_target_read_the_merge_base_and_open_in_the_viewer() {
     done();
 }
 
+/// A session Claude Code moves into a worktree (EnterWorktree) has the card show the worktree's branch and changes, not those
+/// of the folder the chat started in, and the tab opens there again. ExitWorktree brings it back; a subagent's own move
+/// doesn't count.
+#[test]
+fn a_session_moved_into_a_worktree_shows_the_worktrees_branch_and_changes() {
+    const WORKTREE: &str = "/work/shop-worktrees/badge";
+    git::forget_repo_roots();
+    let calls: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if method != "exec" {
+            return Ok(json!({ "id": "chat:1" }));
+        }
+        let args: Vec<&str> = params["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let there = params["cwd"].as_str().is_some_and(|cwd| cwd.starts_with(WORKTREE));
+        let stdout = match args[0] {
+            "rev-parse" if args.contains(&"--show-toplevel") => if there { "/work/shop-worktrees/badge\n" } else { "/work/shop\n" },
+            "rev-parse" if args.contains(&"origin/HEAD") => "origin/main\n",
+            "rev-parse" => if there { "feature/badge\n" } else { "feature/old\n" },
+            "merge-base" => "c0ffee1\n",
+            "diff" if args.contains(&"--numstat") => if there { "40\t2\tsrc/badge.ts\0" } else { "637\t5\tsrc/old.ts\0" },
+            "diff" if args.contains(&"--name-status") => if there { "M\0src/badge.ts\0" } else { "M\0src/old.ts\0" },
+            _ => "",
+        };
+        Ok(json!({ "code": 0, "stdout": stdout, "stderr": "" }))
+    });
+    ready("feature/old");
+    let run = chat::with(|c| {
+        c.session = crate::session::Session::default();
+        c.run
+    });
+    toggle();
+    task::block_on(async {});
+    assert!(card_json().contains("+637"), "{}", card_json());
+    let call = |id: &str, name: &str, parent: Value| json!({ "type": "assistant", "parent_tool_use_id": parent, "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": {} }] } });
+    let result = |id: &str, said: Value, parent: Value| json!({ "type": "user", "parent_tool_use_id": parent, "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": "ok" }] }, "tool_use_result": said });
+    let enter = json!({ "worktreePath": WORKTREE, "worktreeBranch": "feature/badge" });
+    chat::hear(run, &call("w0", "EnterWorktree", json!("agent1")));
+    chat::hear(run, &result("w0", enter.clone(), json!("agent1")));
+    task::block_on(async {});
+    assert_eq!(chat::with(|c| c.cwd.clone()), "/work/shop", "a subagent's worktree is its own");
+    chat::hear(run, &call("w1", "EnterWorktree", Value::Null));
+    chat::hear(run, &result("w1", enter, Value::Null));
+    task::block_on(async {});
+    let card = card_json();
+    assert!(card.contains("feature/badge") && card.contains("Changes vs main") && card.contains("+40") && !card.contains("+637"), "{card}");
+    let saved = calls.borrow().iter().rev().find(|(method, _)| method == "setTabState").map(|(_, params)| params["state"]["cwd"].clone());
+    assert_eq!(saved, Some(json!(WORKTREE)), "the tab opens in the worktree again");
+    chat::hear(run, &call("w2", "ExitWorktree", Value::Null));
+    chat::hear(run, &result("w2", json!({ "action": "keep", "originalCwd": "/work/shop", "restoredCwd": "/work/shop", "worktreePath": WORKTREE }), Value::Null));
+    task::block_on(async {});
+    let card = card_json();
+    assert!(card.contains("feature/old") && card.contains("+637"), "{card}");
+    done();
+}
+
 /// On the target branch itself nothing is compared: the uncommitted changes show, as the card did before.
 #[test]
 fn on_the_target_branch_the_row_is_the_uncommitted_changes() {
