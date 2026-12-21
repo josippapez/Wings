@@ -119,6 +119,8 @@ pub struct Options {
     pub ultracode_available: bool,
     /// The agents a chat can start as (`--agent`), by name with what each is for, as `initialize` lists them.
     pub agent_types: Vec<(String, String)>,
+    /// The Claude Code version this session's process runs, as `initialize` says it (`claude_code_version`).
+    pub version: Option<String>,
 }
 
 /// The reason `initialize` gives for fast mode being off in a session an SDK started: it wants an opt in, which the flag
@@ -138,6 +140,7 @@ impl Options {
             .flatten()
             .filter_map(|agent| Some((agent["name"].as_str()?.to_owned(), agent["description"].as_str().unwrap_or_default().to_owned())))
             .collect();
+        self.version = answer["claude_code_version"].as_str().map(str::to_owned);
     }
 
     /// Takes in what `get_settings` says is in force: whether ultracode is on, and whether it can be.

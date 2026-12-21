@@ -12,8 +12,13 @@ use wings_plugin::{host, task::spawn, ui::Node};
 /// Where the newest version is, as plain text, and the pages it may be read from (`permissions.fetch`).
 const LATEST_URL: &str = "https://downloads.claude.ai/claude-code-releases/latest";
 
-/// How long a read of the newest version is kept, and how often a chat looks again while Wings is in front.
+/// How long a read of the newest version is kept.
 const KEEP_MS: f64 = 3_600_000.0;
+
+/// How often a chat reads the installed version again while Wings is in front: Claude Code updates itself, and an idle
+/// chat moves to the new one within this long. `claude --version` takes about 10 ms; the newest version is read from the
+/// network only once `KEEP_MS` has passed.
+const INSTALLED_MS: u32 = 60_000;
 
 /// Where the newest version is kept in the plugin's storage, as `{ "version", "at" }`, for every frame.
 const LATEST_KEY: &str = "claude-latest";
@@ -40,8 +45,12 @@ struct State {
     upgrading: bool,
     /// How the last click on the button ended: the line `claude upgrade` ended with, or why it failed.
     outcome: Option<Result<String, String>>,
-    /// The version this chat's Claude Code started as: one installed since needs a restart of the chat to be used.
+    /// The version this chat's Claude Code started as, when its session didn't say (`Options::version`): one installed
+    /// since needs a restart of the chat to be used.
     ran: Option<String>,
+    /// The installed version this chat last restarted for by itself, so a Claude Code that still says an older version
+    /// once started isn't started again every minute.
+    moved_to: Option<String>,
 }
 
 thread_local! {
@@ -150,15 +159,17 @@ pub fn check() {
             state.current = current;
             state.latest = latest;
         });
+        #[cfg(feature = "chat")]
+        move_on();
     });
 }
 
-/// Reads the versions as a chat starts, and again every hour while Wings is in front.
+/// Reads the versions as a chat starts, and again every minute while Wings is in front.
 #[cfg(feature = "chat")]
 #[cfg_attr(any(feature = "subagent", feature = "pane"), allow(dead_code))]
 pub fn start() {
     check();
-    wings_plugin::poll::while_focused(KEEP_MS as u32, false, check);
+    wings_plugin::poll::while_focused(INSTALLED_MS, false, check);
     host::on_broadcast(heard);
 }
 
@@ -185,11 +196,41 @@ fn restart() {
     }
 }
 
-/// The version installed since this chat's Claude Code started, when there is one.
+/// The version installed since this chat's Claude Code started, when there is one. `ran` is what its session says it runs.
 #[cfg(feature = "chat")]
-fn newer_installed(state: &State) -> Option<&str> {
-    let (ran, current) = (numbers(state.ran.as_deref()?)?, state.current.as_deref()?);
+fn newer_installed<'a>(state: &'a State, ran: Option<&str>) -> Option<&'a str> {
+    let (ran, current) = (numbers(ran.or(state.ran.as_deref())?)?, state.current.as_deref()?);
     (numbers(current)? > ran).then_some(current)
+}
+
+/// Whether the chat can start Claude Code again without you noticing more than its conversation loading again: Claude Code
+/// runs and has nothing under way or in the background, and nothing is open that a restart closes.
+#[cfg(feature = "chat")]
+fn quiet(c: &crate::chat::Chat) -> bool {
+    c.provider.is_none()
+        && crate::fork_view::busy(c).is_none()
+        && !c.session.tasks.iter().any(crate::session::Task::active)
+        && c.panel.is_none()
+        && c.drafts.is_empty()
+        && !c.model_dialog
+        && !c.fork_ask
+        && c.help.is_none()
+        && c.shown <= crate::chat::PAGE
+}
+
+/// Starts the chat's Claude Code again on its conversation once a newer one is installed and the chat is quiet, so it runs
+/// the new one: what a version brings, like new models in the model menu, comes only with a start. Once per version.
+#[cfg(feature = "chat")]
+fn move_on() {
+    let installed = crate::chat::with(|c| {
+        if !quiet(c) {
+            return None;
+        }
+        with(|state| newer_installed(state, c.session.options.version.as_deref()).filter(|installed| state.moved_to.as_deref() != Some(installed)).map(str::to_owned))
+    });
+    let Some(installed) = installed else { return };
+    with(|state| state.moved_to = Some(installed));
+    restart();
 }
 
 /// Runs `claude upgrade` from a click on its button, then reads the version again.
@@ -266,14 +307,14 @@ pub fn section() -> Node {
 /// The chat header's pill: the version in muted text, or, with a newer one out, a warn-toned button that updates. Narrow, the
 /// version is left out and only an update (or its result) shows. `None` while the version is unread or `claude` isn't there.
 #[cfg(feature = "chat")]
-pub fn pill(narrow: bool, busy: Option<&str>) -> Option<Node> {
+pub fn pill(narrow: bool, busy: Option<&str>, ran: Option<&str>) -> Option<Node> {
     use wings_plugin::ui::{badge, button, muted};
     let state = with(|state| state.clone());
     let version = state.current.as_deref()?;
     if state.upgrading {
         return Some(button("Updating", "ghost", true, upgrade).prop("size", "sm").prop("title", "Running `claude upgrade`").key("claude-update"));
     }
-    if let Some(installed) = newer_installed(&state) {
+    if let Some(installed) = newer_installed(&state, ran) {
         let label = if narrow { "Restart".to_owned() } else { format!("Restart to use {installed}") };
         let title = match busy {
             Some(why) => format!("Claude Code {installed} is installed. {why}"),
@@ -438,7 +479,7 @@ mod tests {
     #[cfg(feature = "chat")]
     fn pill_of(state: State, narrow: bool) -> Option<String> {
         STATE.with(|kept| *kept.borrow_mut() = state);
-        pill(narrow, None).map(|node| wings_plugin::ui::tree_json(node).to_string())
+        pill(narrow, None, None).map(|node| wings_plugin::ui::tree_json(node).to_string())
     }
 
     /// Claude Code was updated after the chat's started: the pill offers a restart that goes on with the conversation,
@@ -453,15 +494,63 @@ mod tests {
         let wide = pill_of(updated.clone(), false).unwrap();
         assert!(wide.contains("Restart to use 2.1.331"), "{wide}");
         STATE.with(|kept| *kept.borrow_mut() = updated);
-        let working = wings_plugin::ui::tree_json(pill(true, Some("Claude is working. Do that when its turn has ended.")).unwrap()).to_string();
+        let working = wings_plugin::ui::tree_json(pill(true, Some("Claude is working. Do that when its turn has ended."), None).unwrap()).to_string();
         assert!(working.contains("\"disabled\":true") && working.contains("Claude is working"), "{working}");
 
         STATE.with(|kept| *kept.borrow_mut() = ran.clone());
         heard(&json!({ INSTALLED: "2.1.331" }));
-        assert!(pill(true, None).map(|node| wings_plugin::ui::tree_json(node).to_string()).unwrap().contains("Restart"), "another chat's update");
+        assert!(pill(true, None, None).map(|node| wings_plugin::ui::tree_json(node).to_string()).unwrap().contains("Restart"), "another chat's update");
         launched();
         let after = pill_of(with(|state| state.clone()), true);
         assert!(!after.as_deref().unwrap_or_default().contains("Restart"), "a restarted chat runs the new one: {after:?}");
+    }
+
+    /// Claude Code updates itself, and a chat's model menu lists what the version its process started as knows: Opus 5.6
+    /// came with 2.1.354, and chats started on 2.1.353 never listed it. A quiet chat starts again on the new one by itself,
+    /// on its conversation, and only once per version; a chat that is working waits.
+    #[cfg(feature = "chat")]
+    #[test]
+    fn a_quiet_chat_moves_to_a_newer_claude_code_by_itself_once() {
+        use crate::chat::{self, State as Run};
+        let calls = std::rc::Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
+        let kept = calls.clone();
+        host::testing::answer(move |method, params| {
+            kept.borrow_mut().push((method.to_owned(), params.clone()));
+            if let Some(answer) = crate::link::testing::answer(method, params) {
+                return Ok(answer);
+            }
+            match params["program"].as_str() {
+                Some("claude") => Ok(json!({ "code": 0, "stdout": "2.1.354 (Claude Code)\n", "stderr": "" })),
+                _ => Ok(Value::Null),
+            }
+        });
+        let on_old = |working: bool| {
+            chat::with(|c| {
+                c.cwd = "/work/shop".into();
+                c.state = Run::Running;
+                c.session = crate::session::Session::default();
+                c.session.id = Some("abc".into());
+                c.session.options.version = Some("2.1.353".into());
+                c.session.working = working;
+            })
+        };
+        let started = || crate::link::testing::spawned(&calls.borrow()).len();
+        let read = || {
+            check();
+            wings_plugin::task::block_on(async {});
+        };
+        STATE.with(|kept| *kept.borrow_mut() = State::default());
+        on_old(true);
+        read();
+        assert_eq!(started(), 0, "it waits while Claude works");
+        on_old(false);
+        read();
+        let spawned = crate::link::testing::spawned(&calls.borrow());
+        assert_eq!(spawned.len(), 1, "{:?}", calls.borrow());
+        assert!(spawned[0]["flags"].as_array().unwrap().iter().any(|arg| arg == "--resume=abc"), "{}", spawned[0]["flags"]);
+        on_old(false);
+        read();
+        assert_eq!(started(), 1, "a Claude Code that still says the old version isn't started again every minute");
     }
 
     #[cfg(feature = "chat")]
@@ -516,7 +605,7 @@ mod tests {
             seen.borrow_mut().push(args.join(" "));
             Ok(json!({ "code": 0, "stdout": "2.1.331 (Claude Code)\n", "stderr": "" }))
         });
-        let (tree, handlers) = wings_plugin::ui::export(vec![pill(false, None).unwrap()]);
+        let (tree, handlers) = wings_plugin::ui::export(vec![pill(false, None, None).unwrap()]);
         let click = tree[0]["props"]["onClick"].as_str().expect("the pill has a click");
         assert!(handlers.call(click, &json!({})));
         wings_plugin::task::block_on(async {});
