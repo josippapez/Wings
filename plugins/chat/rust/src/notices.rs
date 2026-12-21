@@ -246,7 +246,7 @@ pub fn hear(session: &mut Session, line: &Value) -> bool {
 }
 
 /// `said` cut to `most` characters.
-fn cut(said: &str, most: usize) -> String {
+pub(crate) fn cut(said: &str, most: usize) -> String {
     let said = said.trim();
     if said.chars().count() > most { format!("{}…", said.chars().take(most).collect::<String>().trim_end()) } else { said.to_owned() }
 }

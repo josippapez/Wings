@@ -230,6 +230,38 @@ fn changes_vs_the_target_read_the_merge_base_and_open_in_the_viewer() {
     done();
 }
 
+/// A branch with no pull request is compared with the branch it was made from, as git recorded it, not the remote's default:
+/// a worktree cut from develop says "Changes vs develop".
+#[test]
+fn without_a_pull_request_the_changes_are_against_the_branch_it_was_made_from() {
+    git::forget_repo_roots();
+    let calls: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if method != "exec" {
+            return Ok(json!({ "id": "chat:1" }));
+        }
+        let args: Vec<&str> = params["args"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let stdout = match args[0] {
+            "rev-parse" if args.contains(&"--show-toplevel") => "/work/shop\n",
+            "rev-parse" => "origin/main\n",
+            "reflog" if args.contains(&"refs/heads/feature/pay") => "commit: Pay by card\nbranch: Created from origin/develop\n",
+            "merge-base" => "c0ffee1\n",
+            "diff" if args.contains(&"--numstat") => "12\t3\tsrc/cart.ts\0",
+            _ => "",
+        };
+        Ok(json!({ "code": 0, "stdout": stdout, "stderr": "" }))
+    });
+    ready("feature/pay");
+    toggle();
+    task::block_on(async {});
+    let card = card_json();
+    assert!(card.contains("Changes vs develop") && !card.contains("Changes vs main"), "{card}");
+    assert!(args_of(&calls).iter().any(|args| args == &["merge-base", "HEAD", "origin/develop"]));
+    done();
+}
+
 /// A session Claude Code moves into a worktree (EnterWorktree) has the card show the worktree's branch and changes, not those
 /// of the folder the chat started in, and the tab opens there again. ExitWorktree brings it back; a subagent's own move
 /// doesn't count.

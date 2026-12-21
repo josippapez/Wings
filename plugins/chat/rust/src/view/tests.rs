@@ -2370,6 +2370,28 @@ mod panes {
         chat::with(|c| (c.narrow, c.head_narrow) = (None, [None; 2]));
     }
 
+    /// The plugins' status stands in the header as its own text, cut to about 240 points of characters. In a box at most 240
+    /// points wide, a shorter line took all 240 while the header was measured with the line's own width, and the strip's last
+    /// button ran under the next one.
+    #[test]
+    fn the_plugins_status_is_as_wide_as_its_words() {
+        reset();
+        let status = |said: &str| {
+            chat::with(|c| {
+                c.session.mods.status.clear();
+                c.session.mods.status.insert("repo-docs".into(), said.into());
+            });
+            let header = chat::with(|c| tree_json(header(c)));
+            find_node(&header, &|node| node["props"]["title"].as_str().is_some_and(|title| title.starts_with("repo-docs · "))).expect("the status")
+        };
+        let short = status("indexing docs 0% (0/301)");
+        assert_eq!(short["type"], "Text", "no box round it: {short}");
+        assert!(short.to_string().contains("\"text\":\"repo-docs · indexing docs 0% (0/301)\""), "{short}");
+        let long = status("indexing docs 30% (90/301), embedding the changed ones");
+        assert!(long.to_string().contains("\"text\":\"repo-docs · indexing docs 30% (90/301),…\""), "{long}");
+        assert_eq!(long["props"]["title"], "repo-docs · indexing docs 30% (90/301), embedding the changed ones");
+    }
+
     /// The pane the header's buttons and the + menu open: nothing opens it by itself. Claude Code's lines go through
     /// `chat::hear`, as a running chat hears them.
     mod strip {

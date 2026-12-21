@@ -116,11 +116,26 @@ pub fn header_button(c: &chat::Chat) -> Node {
         .key("place")
 }
 
+/// The branch `branch` was made from, as git recorded it ("branch: Created from origin/develop"), on the remote: a worktree
+/// Wings cuts from develop goes back to develop. None for one made from HEAD, or once git has dropped the record.
+async fn made_from(root: &str, branch: &str) -> Option<String> {
+    let log = git::ok(root, &["reflog", "--format=%gs", &format!("refs/heads/{branch}")]).await?;
+    let from = log.lines().rev().find_map(|line| line.strip_prefix("branch: Created from "))?.trim();
+    let from = from.strip_prefix("refs/remotes/").or_else(|| from.strip_prefix("refs/heads/")).unwrap_or(from);
+    match from {
+        "" | "HEAD" => None,
+        _ if from.starts_with("origin/") => Some(from.to_owned()),
+        _ => Some(format!("origin/{from}")),
+    }
+}
+
 /// The target branch's commit that the branch left, from git: the branch an open pull request goes to (`base`, on any forge),
-/// else the remote's default branch (`origin/HEAD`). None where there is neither (no remote), or the chat is on that branch.
+/// else the one the branch was made from, else the remote's default branch (`origin/HEAD`). None where there is none (no
+/// remote), or the chat is on that branch.
 async fn compare_of(cwd: &str, branch: &str, base: Option<String>) -> Option<Compare> {
     let root = git::repo_root(cwd).await?;
     let mut targets: Vec<String> = base.map(|base| format!("origin/{base}")).into_iter().collect();
+    targets.extend(made_from(&root, branch).await);
     targets.extend(git::ok(&root, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await.filter(|head| !head.is_empty() && head != "origin/HEAD"));
     for target in targets {
         let label = target.split_once('/').map_or(target.as_str(), |(_, name)| name).to_owned();

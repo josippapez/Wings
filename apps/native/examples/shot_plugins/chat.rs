@@ -151,9 +151,15 @@ for answer in "$CHAT_ANSWERS"/component-*; do [ -f "$answer" ] && name=${answer#
     // the folder is on main, and a switch is refused as git refuses one with changes in the way. Else it is the Mac's own git.
     // `$CHAT_HEAD`, when a scene sets it, is the branch the folder is on.
     // `$CHAT_BASE`, when a scene sets it, gives the folder a remote whose default branch is main, which the branch is compared with.
+    // `$CHAT_MANY`, when a scene sets it, has 33 files changed with +11190 −29, a count as long as a big branch's.
     script(
         bin.join("git"),
-        r##"if [ -n "$CHAT_BASE" ] && [ "$1 $2 $3" = "rev-parse --abbrev-ref origin/HEAD" ]; then echo origin/main; exit 0; fi
+        r##"if [ -n "$CHAT_MANY" ] && [ "$1" = diff ]; then i=1; while [ $i -le 33 ]; do case " $* " in
+*" --numstat "*) if [ $i = 1 ]; then printf '11158\t29\tsrc/f1.ts\0'; else printf '1\t0\tsrc/f%s.ts\0' $i; fi;;
+*" --name-status "*) printf 'M\0src/f%s.ts\0' $i;;
+*) exec /usr/bin/git "$@";;
+esac; i=$((i+1)); done; exit 0; fi
+if [ -n "$CHAT_BASE" ] && [ "$1 $2 $3" = "rev-parse --abbrev-ref origin/HEAD" ]; then echo origin/main; exit 0; fi
 if [ -n "$CHAT_BASE" ] && [ "$1" = merge-base ]; then exec /usr/bin/git rev-parse HEAD; fi
 if [ -n "$CHAT_HEAD" ] && [ "$1 $2" = "rev-parse --abbrev-ref" ]; then echo "$CHAT_HEAD"; exit 0; fi
 if [ -n "$CHAT_BRANCHES" ]; then case "$1" in
@@ -1228,6 +1234,13 @@ esac"##,
         lines.insert(1, json!({ "type": "system", "subtype": "ui_status", "plugin": "feedback", "text": "46 open · 3 high · 12 new this week" }));
         lines
     };
+    // The same with a status line shorter than its 240 points: the chip took all 240 while the header was measured with the
+    // line's own width, and the helpers button ran under the next one.
+    let crowded_short = {
+        let mut lines = panes_session.clone();
+        lines.insert(1, json!({ "type": "system", "subtype": "ui_status", "plugin": "repo-docs", "text": "indexing docs 0% (0/301)" }));
+        lines
+    };
     // A run part way: a call auto mode blocked that waits, a checklist at 2 of 4, one helper at work and one done, and the two
     // files Claude changed.
     let live_run = |tasks_done: usize, helper_running: bool| {
@@ -2118,6 +2131,9 @@ esac"##,
         // The ring with the usage numbers beside it, and its popover with the switch.
         ("ring-numbers", panes_session.clone(), None, None, "Review"),
         ("header-crowded", crowded.clone(), None, None, "Review"),
+        // The same with the card of where the chat works open, as its button lights.
+        ("header-crowded-card", crowded.clone(), None, Some("wait:600;press:Where this chat works;wait:1500"), "Review"),
+        ("header-crowded-short", crowded_short, None, None, "Review"),
         ("ring-numbers-open", panes_session.clone(), None, Some("press:Account and limits"), "Show numbers in the top row"),
         // The header's concentric rings (this chat, the next 5 hours, the week): all three low, the chat's at its limit, and the
         // limits' own warn and danger tones; with the numbers beside them, and the popover whose bars they match.
@@ -2755,7 +2771,7 @@ esac"##,
             "bookmarks" => &bookmarks_host,
             "handback-folded" => &reports_folded,
             "panel-folded" => &folded,
-            "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" => &ring_numbers,
+            "ring-numbers" | "ring-numbers-open" | "rings-hot-numbers" | "header-crowded" | "header-crowded-card" | "header-crowded-short" => &ring_numbers,
             "place-card-script" | "place-card-form" => &scripts_host,
             "place-card-tasks" | "place-card-all" => &place_open,
             "chat-wide" => &wide_host,
@@ -2975,8 +2991,9 @@ esac"##,
             std::env::set_var("CHAT_AUTO", if name == "pull-request-auto" { "1" } else { "" });
             std::env::set_var("CHAT_BRANCHES", if name == "branch-switch" { branches.as_os_str() } else { std::ffi::OsStr::new("") });
             let placed = name.starts_with("pull-request-card") || name.starts_with("place-card");
-            std::env::set_var("CHAT_HEAD", if name == "header-crowded" { "feature/1972-round-the-discount-once-per-order" } else if placed { "feature/checkout-discounts" } else { "" });
+            std::env::set_var("CHAT_HEAD", if name.starts_with("header-crowded") { "feature/1972-round-the-discount-once-per-order-and-import-the-reminders-from-the-app" } else if placed { "feature/checkout-discounts" } else { "" });
             std::env::set_var("CHAT_BASE", if placed { "1" } else { "" });
+            std::env::set_var("CHAT_MANY", if name.starts_with("header-crowded") { "1" } else { "" });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);
             std::env::set_var("AGY_FIXTURE", &agy_fixture);
@@ -2991,8 +3008,8 @@ esac"##,
             &[1000.0, 640.0]
         } else if ["conversation", "work", "ask-bash", "tasks", "terminal", "terminal-wide", "terminal-dialog", "terminal-usage", "folder", "long-message", "subagents", "subagent"].contains(&name) {
             &[1600.0, 1280.0, 1000.0, 640.0]
-        } else if name == "header-crowded" {
-            &[1100.0, 1000.0, 900.0, 640.0]
+        } else if name.starts_with("header-crowded") {
+            &[1500.0, 1300.0, 1100.0, 1000.0, 900.0, 640.0]
         } else if name == "pane-shut" {
             // Tasks opened and put away with the close button.
             &[1280.0]
