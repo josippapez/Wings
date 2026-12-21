@@ -1343,20 +1343,26 @@ fn why(exit: &Value) -> String {
 /// Moves the chat of start `run` to `folder`, where Claude Code moved its session into a worktree or back out of it: the
 /// branch, pull request and changes are then that folder's, and the tab opens there again. Whether it moved.
 pub(crate) fn move_to(run: u32, folder: String) -> bool {
-    let moved = with(|c| {
-        if c.run != run || c.cwd == folder {
-            return false;
+    let (current, moved, home) = with(|c| {
+        let (current, moved) = (c.run == run, c.run == run && c.cwd != folder);
+        if moved {
+            c.folder = basename(&folder).to_owned();
+            c.cwd = folder.clone();
+            c.branch = None;
+            c.uncommitted = None;
         }
-        c.folder = basename(&folder).to_owned();
-        c.cwd = folder.clone();
-        c.branch = None;
-        c.uncommitted = None;
-        true
+        (current, moved, c.home.is_some())
     });
     if moved {
         load_files(run, folder.clone());
-        load_git(run, folder);
+        load_git(run, folder.clone());
         save_tab();
+    }
+    // The tab goes with it to the project that holds the folder, so its title's menu lists that worktree's tabs; also when
+    // the chat was there already, as a tab saved before Wings could move it is still in the project it started in. A
+    // project's own chat stays in its home.
+    if current && !home {
+        drop(host::move_tab(&folder));
     }
     moved
 }

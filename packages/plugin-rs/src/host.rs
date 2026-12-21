@@ -634,6 +634,14 @@ pub fn close_tab() -> Pending<Result<Value, String>> {
     call("closeTab", json!({}))
 }
 
+/// `wings.moveTab`: moves the tab this page shows in, with the tabs it opened, into the innermost Wings project that holds
+/// `folder`, an absolute path, as a chat whose agent went into a worktree belongs with that worktree's tabs. A tab on screen
+/// takes the window with it. Answers with that project's folder. A folder no project holds is refused, and the tab stays
+/// where it is. Needs Wings 0.2.242.
+pub fn move_tab(folder: &str) -> Pending<Result<Value, String>> {
+    call("moveTab", json!({ "folder": folder }))
+}
+
 /// `wings.closePane`: ends the program in a pane of the project on screen and closes the pane. Needs `panes`.
 pub fn close_pane(pane: &str) -> Pending<Result<Value, String>> {
     call("closePane", json!({ "paneId": pane }))

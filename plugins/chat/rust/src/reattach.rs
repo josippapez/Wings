@@ -715,6 +715,21 @@ mod page {
             assert_eq!(called(&calls, "setTabState").last().unwrap()["state"]["cwd"], "/p-worktrees/badge", "it opens there again");
         }
 
+        /// A chat that went into a worktree before Wings could move tabs asks as it follows its Claude Code again, so its
+        /// tab leaves the project it started in for the worktree's.
+        #[test]
+        fn a_chat_already_in_its_worktree_moves_its_tab_there_as_it_follows_again() {
+            let call = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": "w1", "name": "EnterWorktree", "input": {} }] } });
+            let entered = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": "Entered" }] }, "tool_use_result": { "worktreePath": "/p-worktrees/badge" } });
+            let lines = json!([init(SESSION), call, entered]);
+            let calls = wings_with_provider(json!([]), json!({ "running": true, "claude_session": SESSION, "note": null, "heard": 5, "lines": lines, "args": ["-p"] }));
+            crate::link::listen();
+            chat::with(|c| c.cwd = "/p-worktrees/badge".into());
+            task::spawn(async { assert!(crate::reattach::follow_again("k1", None).await) });
+            task::block_on(async {});
+            assert_eq!(called(&calls, "moveTab").last().map(|params| params["folder"].clone()), Some(json!("/p-worktrees/badge")));
+        }
+
         /// A chat whose page ran its Claude Code itself when Wings was updated to one with the Claude Code plugin takes it
         /// over as before, and the plugin starts none on its session.
         #[test]

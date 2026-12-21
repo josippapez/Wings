@@ -135,7 +135,7 @@ impl AppEnv {
         &self,
         initial: Option<serde_json::Value>,
     ) -> crate::page::plugin::FrameState {
-        let (events, redraw, closing, showing) = (self.events.clone(), self.events.clone(), self.events.clone(), self.events.clone());
+        let (events, redraw, closing, showing, moving) = (self.events.clone(), self.events.clone(), self.events.clone(), self.events.clone(), self.events.clone());
         crate::page::plugin::FrameState::new(
             crate::page::plugin::StatePlace::Tab,
             initial,
@@ -160,6 +160,16 @@ impl AppEnv {
         .on_show(move |state| {
             let state = state.clone();
             let _ = showing.try_send(UiEvent::Run(Box::new(move |workspace, window, cx| workspace.show_tab_of(&state, window, cx))));
+        })
+        .on_move(move |state, folder, reply| {
+            let (state, answer) = (state.clone(), reply.clone());
+            let moved = moving.try_send(UiEvent::Run(Box::new(move |workspace, window, cx| {
+                let project = workspace.move_tab_of(&state, &folder, window, cx);
+                answer.done(project.map(|project| serde_json::Value::from(project.to_string_lossy()).to_string()));
+            })));
+            if moved.is_err() {
+                reply.err("The Wings window is closed or busy".into());
+            }
         })
     }
     pub(super) fn new(

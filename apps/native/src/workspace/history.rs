@@ -774,7 +774,7 @@ impl Workspace {
     }
 
     /// The innermost project that holds `folder`.
-    fn holder(&self, folder: &Path) -> Option<PathBuf> {
+    pub(super) fn holder(&self, folder: &Path) -> Option<PathBuf> {
         let homes = self.homes.iter().map(|home| &home.path);
         self.projects
             .iter()

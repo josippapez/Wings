@@ -311,11 +311,14 @@ fn a_session_moved_into_a_worktree_shows_the_worktrees_branch_and_changes() {
     assert!(card.contains("feature/badge") && card.contains("Changes vs main") && card.contains("+40") && !card.contains("+637"), "{card}");
     let saved = calls.borrow().iter().rev().find(|(method, _)| method == "setTabState").map(|(_, params)| params["state"]["cwd"].clone());
     assert_eq!(saved, Some(json!(WORKTREE)), "the tab opens in the worktree again");
+    let moved = || calls.borrow().iter().filter(|(method, _)| method == "moveTab").map(|(_, params)| params["folder"].clone()).collect::<Vec<_>>();
+    assert_eq!(moved(), [json!(WORKTREE)], "the tab goes to the worktree's project, whose tabs its title's menu lists");
     chat::hear(run, &call("w2", "ExitWorktree", Value::Null));
     chat::hear(run, &result("w2", json!({ "action": "keep", "originalCwd": "/work/shop", "restoredCwd": "/work/shop", "worktreePath": WORKTREE }), Value::Null));
     task::block_on(async {});
     let card = card_json();
     assert!(card.contains("feature/old") && card.contains("+637"), "{card}");
+    assert_eq!(moved(), [json!(WORKTREE), json!("/work/shop")], "and back");
     done();
 }
 

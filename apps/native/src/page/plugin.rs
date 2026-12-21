@@ -520,6 +520,21 @@ impl Link for FrameLink {
             };
             return reply.done(state.close().map(|()| "null".into()));
         }
+        // A tab's page moves its own tab, and the tabs it opened, into the project that holds a folder: a chat whose agent
+        // went into a worktree belongs with that worktree's tabs.
+        if method == "moveTab" {
+            let Some(state) = self.state.clone() else {
+                return reply.err("Only a page shown as a tab can move its tab".into());
+            };
+            let Some(folder) = params
+                .get("folder")
+                .and_then(serde_json::Value::as_str)
+                .filter(|folder| folder.len() <= 4096 && std::path::Path::new(folder).is_absolute())
+            else {
+                return reply.err("moveTab takes the absolute path of a folder".into());
+            };
+            return state.move_to(folder.into(), reply);
+        }
         // A page in a window of its own sizes its window, as a person would drag its edge; Wings keeps it on the screen.
         if method == "resizeWindow" {
             let size = |key: &str| params.get(key).and_then(serde_json::Value::as_f64).filter(|points| points.is_finite());

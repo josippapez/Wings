@@ -1,5 +1,8 @@
 //! Where a plugin's tab goes when its page asks: `openView`'s `after: "self"` puts a new tab right after the tab of the
-//! page that opened it, as a chat's subagent opens beside the chat, and `showPage` brings a named page's tab to the front.
+//! page that opened it, as a chat's subagent opens beside the chat, `showPage` brings a named page's tab to the front, and
+//! `moveTab` moves a page's tab into the project that holds a folder.
+
+use std::path::{Path, PathBuf};
 
 use crate::workspace::NotifyWorkspace;
 use gpui::{Context, Window};
@@ -45,6 +48,58 @@ impl Workspace {
         }
         self.show(Active::Plugin(id), window, cx);
         cx.notify_workspace();
+    }
+
+    /// Moves the tab that holds `state`, with the tabs it opened, into the innermost project that holds `folder`, as a chat
+    /// whose agent went into a worktree belongs with that worktree's tabs. A tab on screen takes the window with it. The
+    /// project it is in then; a folder no project holds leaves it where it is.
+    pub(super) fn move_tab_of(&mut self, state: &FrameState, folder: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<PathBuf, String> {
+        let (from, id) = self
+            .all_plugin_tabs()
+            .find(|(_, tab)| tab.state.same(state))
+            .map(|(path, tab)| (path.to_path_buf(), tab.id))
+            .ok_or("The tab has closed")?;
+        let to = self.holder(folder).ok_or_else(|| format!("No project holds {}", folder.display()))?;
+        if to == from {
+            return Ok(to);
+        }
+        let on_screen = !self.welcome && from == self.config.project && self.shown.active == Active::Plugin(id);
+        let mut tabs = self.in_project(from, window, cx, |w, window, cx| {
+            let mut taken = Vec::new();
+            for opened in std::iter::once(id).chain(w.opened_tabs_of(id)) {
+                let Some(index) = w.shown.plugin_tabs.iter().position(|tab| tab.id == opened) else { continue };
+                // The terminals it was lent stay in the project they belong to, as tabs of their own.
+                w.release_page_terminals(opened);
+                taken.push(w.shown.plugin_tabs.remove(index));
+                w.after_closing(Active::Plugin(opened), w.shown.terminals.len() + index, window, cx);
+            }
+            w.sync_page_tabs(cx);
+            w.save(cx);
+            taken
+        });
+        for tab in &mut tabs {
+            tab.state.set_project(to.clone());
+            // Where it works now, which the plugins that follow the tab on screen follow (`page_tab_folder`).
+            if tab.id == id
+                && let Some(args) = tab.args.as_mut().and_then(serde_json::Value::as_object_mut)
+                && args.contains_key("cwd")
+            {
+                args.insert("cwd".into(), folder.to_string_lossy().into());
+            }
+        }
+        self.in_project(to.clone(), window, cx, move |w, _, cx| {
+            w.shown.plugin_tabs.extend(tabs);
+            w.sync_page_tabs(cx);
+            w.save(cx);
+        });
+        if on_screen {
+            self.switch_project(to.clone(), window, cx);
+            self.reveal_project(&to);
+            self.leave_loose(cx);
+            self.show(Active::Plugin(id), window, cx);
+        }
+        cx.notify_workspace();
+        Ok(to)
     }
 }
 
@@ -217,6 +272,47 @@ mod tests {
         window.read(|w, _| {
             assert_eq!(w.project(), shown);
             assert_eq!((w.shown.active, w.shown.terminals.len(), w.shown.plugin_tabs.len()), (active, terminals, 0));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A page that moves its tab into the project that holds the folder `to` its tab was opened with, and keeps the answer.
+    fn moving_to_its_folder() -> String {
+        fake::script("page", || {
+            let mut wait = fake::Pending::default();
+            move |cx: &mut Cx<'_>, hear: Hear<'_>| match hear {
+                Hear::Start => {
+                    let args: Value = cx.link().view_args().and_then(|args| serde_json::from_str(&args).ok()).unwrap_or_default();
+                    wait.call(cx, "moveTab", json!({ "folder": args["to"] }), ());
+                }
+                Hear::Deliver(kind, id, text) => {
+                    if let Some(((), answer)) = wait.answered(kind, id, text) {
+                        cx.save("moved", &answer.unwrap_or_else(|error| json!({ "error": error })));
+                    }
+                }
+                _ => {}
+            }
+        })
+    }
+
+    /// A chat whose agent went into a worktree moves its tab into the worktree's project, and the window that showed it goes
+    /// along: the tab stayed in the project it started in, so its title's menu listed that project's tabs, not the worktree's.
+    #[test]
+    fn a_tab_moved_to_a_folder_joins_the_project_that_holds_it_and_the_window_follows_it() {
+        let data = Data::temp();
+        let (dir, shown, other, (app, mut window)) = two_projects(&data, "openView", &moving_to_its_folder(), |other| {
+            let shown = other.parent().unwrap().join("shown");
+            json!({ "id": "chat", "as": "tab", "args": { "cwd": shown, "to": other.join("src") }, "newTab": true })
+        });
+        until(&app, &mut window, "the page's tab never moved", |_| data.saved("chatty", "chatty-scope", "moved").is_some());
+        assert_eq!(data.saved("chatty", "chatty-scope", "moved"), Some(json!(other)));
+        window.read(|w, _| {
+            assert_eq!(w.project(), other, "the window went with the tab it showed");
+            let tab = w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").expect("the tab, in the worktree's project");
+            assert_eq!(w.shown.active, Active::Plugin(tab.id));
+            assert_eq!(tab.state.project(), Some(other.clone()));
+            assert_eq!(tab.args.as_ref().unwrap()["cwd"], json!(other.join("src")));
+            assert!(w.parked.get(shown.as_path()).is_some_and(|parked| parked.tabs.plugin_tabs.is_empty()), "none left behind");
         });
         std::fs::remove_dir_all(dir).unwrap();
     }

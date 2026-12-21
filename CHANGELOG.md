@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.242 · 2026-12-21
+
+- **A chat goes with its session into a worktree**: when Claude Code moves a chat's session into a worktree, the chat's tab moves into that worktree's project, and back when it leaves. Its title's menu then lists the worktree's terminals and tabs, and the sidebar lists the chat under the worktree.
+- **Plugins since 0.2.241**: Chat 0.116.4 follows its session into the worktree Claude Code moves it to, so the card shows the worktree's branch and changes. Chat 0.116.5 compares a worktree with no pull request against the branch it was made from, not main, and a short plugin status line no longer pushes the header's buttons under each other. Chat 0.116.6 moves its tab with it, and a chat already in a worktree moves there when it starts again.
+
 ## 0.2.241 · 2026-12-21
 
 - **Tables keep long words in their column**: a long name in code or in bold, as in a table in a subagent's reply, no longer runs over the next column or gets cut off at the table's edge. A table too wide for the chat scrolls sideways.

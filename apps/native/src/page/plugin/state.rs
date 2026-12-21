@@ -43,6 +43,9 @@ struct State {
     show: Option<Box<dyn Fn(&FrameState) + Send + Sync>>,
     /// Sizes the window that holds this state to a width and height in points, and answers with the size it got.
     resize: Option<Box<dyn Fn(f64, f64, crate::page::runtime::Reply) + Send + Sync>>,
+    /// Moves the tab that holds this state into the project that holds a folder, when its page asks (`moveTab`), and
+    /// answers with that project.
+    move_to: Option<Box<dyn Fn(&FrameState, std::path::PathBuf, crate::page::runtime::Reply) + Send + Sync>>,
     /// The frame that runs the page now, whose programs are the page's.
     frame: Option<u64>,
     /// The tab's own name, which it keeps when Wings restarts: the programs the terminal server kept running for the tab
@@ -96,6 +99,7 @@ impl FrameState {
                 close: None,
                 show: None,
                 resize: None,
+                move_to: None,
                 frame: None,
                 key: new_key(),
                 project: None,
@@ -117,8 +121,13 @@ impl FrameState {
         self
     }
 
+    /// The tab now belongs to `project`, moved there (`moveTab`).
+    pub(crate) fn set_project(&self, project: std::path::PathBuf) {
+        self.state.lock().unwrap().project = Some(project);
+    }
+
     /// The project the tab belongs to, for a tab; none for a block or a tab made without one.
-    pub(super) fn project(&self) -> Option<std::path::PathBuf> {
+    pub(crate) fn project(&self) -> Option<std::path::PathBuf> {
         self.state.lock().unwrap().project.clone().filter(|_| self.is_tab())
     }
 
@@ -149,6 +158,19 @@ impl FrameState {
         match (&self.state.lock().unwrap().resize, self.place) {
             (Some(resize), StatePlace::Window) => resize(width, height, reply),
             _ => reply.err("Only a page in a window of its own can size its window".into()),
+        }
+    }
+
+    /// Calls `move_to` with this state and a folder when its tab's page asks to move the tab into the project that holds it.
+    pub fn on_move(self, move_to: impl Fn(&FrameState, std::path::PathBuf, crate::page::runtime::Reply) + Send + Sync + 'static) -> Self {
+        self.state.lock().unwrap().move_to = Some(Box::new(move_to));
+        self
+    }
+
+    pub(super) fn move_to(&self, folder: std::path::PathBuf, reply: crate::page::runtime::Reply) {
+        match (&self.state.lock().unwrap().move_to, self.place) {
+            (Some(move_to), StatePlace::Tab) => move_to(self, folder, reply),
+            _ => reply.err("Only a page shown as a tab can move its tab".into()),
         }
     }
 
