@@ -1,6 +1,6 @@
 //! Markdown as nodes, as `wings-plugin-ui/native`'s `Markdown` draws it from `markdown.js`'s parser. No HTML is parsed
-//! beyond a comment (hidden) and `<details>` (a fold); images show as their alt text; only https links are links. Emoji
-//! shortcodes stay as written.
+//! beyond a comment (hidden) and `<details>` (a fold); images show as their alt text, unless `set_image_hook` draws one;
+//! only https links are links. Emoji shortcodes stay as written.
 
 use serde_json::json;
 use crate::{
@@ -313,7 +313,14 @@ fn between<'a>(s: &'a str, mark: &str, stop: &[char]) -> Option<(&'a str, usize)
 }
 
 pub fn parse_inline(src: &str) -> Vec<Span> {
+    parse_inline_images(src).0
+}
+
+/// `parse_inline`, and for each image the index of its alt text in the spans and its address.
+fn parse_inline_images(src: &str) -> (Vec<Span>, Vec<(usize, String)>) {
     let mut out: Vec<Span> = Vec::new();
+    let mut pictures: Vec<(usize, String)> = Vec::new();
+    let mut picture: Option<String> = None;
     let mut plain = String::new();
     let mut at = 0;
     let push_text = |out: &mut Vec<Span>, plain: &mut String| {
@@ -339,9 +346,10 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
         }
         if span.is_none()
             && let Some(rest) = s.strip_prefix('!')
-            && let Some((alt, _, n)) = bracketed(rest, 200)
+            && let Some((alt, address, n)) = bracketed(rest, 200)
         {
             used = 1 + n;
+            picture = Some(address.to_owned());
             span = Some(Span::Text(alt.to_owned()));
         }
         if span.is_none()
@@ -391,6 +399,9 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
         match span {
             Some(span) => {
                 push_text(&mut out, &mut plain);
+                if let Some(address) = picture.take() {
+                    pictures.push((out.len(), address));
+                }
                 out.push(span);
                 at += used;
             }
@@ -402,12 +413,47 @@ pub fn parse_inline(src: &str) -> Vec<Span> {
         }
     }
     push_text(&mut out, &mut plain);
-    out
+    (out, pictures)
 }
 
 thread_local! {
     static LINK_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> bool>>> = const { std::cell::RefCell::new(None) };
     static LINK_CARD: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> Option<Node>>>> = const { std::cell::RefCell::new(None) };
+    static IMAGE_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> Option<Node>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Lets the page draw the pictures of the Markdown `markdown` draws: `hook` gets an image's address and alt text and
+/// returns the node to draw in its place (an `ui::image` of a picture it holds), or None to keep the alt text, which is
+/// what every image is without a hook, and what one that is still loading or can't be had stays. The picture goes on a
+/// line of its own, between the text before and after it. `hook` runs as the page draws, so it only looks up what the
+/// page has already fetched (`image_sources` lists the addresses to fetch).
+pub fn set_image_hook(hook: impl Fn(&str, &str) -> Option<Node> + 'static) {
+    IMAGE_HOOK.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(hook)));
+}
+
+/// The address of each image in `source`, in order and once each, outside code: what a page fetches for `set_image_hook`.
+pub fn image_sources(source: &str) -> Vec<String> {
+    fn walk(blocks: &[Block], found: &mut Vec<String>) {
+        fn inline(found: &mut Vec<String>, text: &str) {
+            for (_, address) in parse_inline_images(text).1 {
+                if !found.contains(&address) {
+                    found.push(address);
+                }
+            }
+        }
+        for block in blocks {
+            match block {
+                Block::Heading(_, text) | Block::Paragraph(text) => inline(found, text),
+                Block::List { items, .. } => items.iter().for_each(|item| inline(found, &item.text)),
+                Block::Table { head, rows } => head.iter().chain(rows.iter().flatten()).for_each(|cell| inline(found, cell)),
+                Block::Quote(blocks) | Block::Details { blocks, .. } => walk(blocks, found),
+                Block::Code { .. } | Block::Rule => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&parse_blocks(source, 0), &mut found);
+    found
 }
 
 /// Gives a link in the Markdown `markdown` draws a card of what it points to, which Wings shows while the pointer rests on
@@ -435,8 +481,34 @@ fn open_link(href: String) -> impl Fn(&serde_json::Value) {
 }
 
 fn spans(source: &str) -> Node {
+    let (parts, pictures) = parse_inline_images(source);
+    let hook = IMAGE_HOOK.with(|slot| slot.borrow().clone());
     let mut line = Node::new("Text").prop("grow", true);
-    for span in parse_inline(source) {
+    // Lines and pictures, when a picture is drawn: a picture can't sit inside a line of text.
+    let mut lines: Vec<Node> = Vec::new();
+    let mut filled = false;
+    for (at, span) in parts.into_iter().enumerate() {
+        let picture = match (&hook, &span, pictures.iter().find(|(index, _)| *index == at)) {
+            (Some(hook), Span::Text(alt), Some((_, address))) => hook(address, alt),
+            _ => None,
+        };
+        if let Some(picture) = picture {
+            if filled {
+                lines.push(std::mem::replace(&mut line, Node::new("Text").prop("grow", true)));
+                filled = false;
+            }
+            lines.push(picture);
+            continue;
+        }
+        // A line that starts after a picture starts at its first word, not at the space that followed the picture.
+        let span = match span {
+            Span::Text(t) if !filled && !lines.is_empty() => Span::Text(t.trim_start().to_owned()),
+            span => span,
+        };
+        if matches!(&span, Span::Text(t) if t.is_empty()) {
+            continue;
+        }
+        filled = true;
         line = match span {
             Span::Text(t) => line.text(t),
             Span::Em(t) => line.child(Node::new("Text").prop("italic", true).text(t)),
@@ -454,7 +526,13 @@ fn spans(source: &str) -> Node {
             }
         };
     }
-    line
+    if lines.is_empty() {
+        return line;
+    }
+    if filled {
+        lines.push(line);
+    }
+    stack().prop("gap", "s").children(lines)
 }
 
 /// Lines of code in a card, one monospace row each.
@@ -663,6 +741,20 @@ mod tests {
         let blocks = parse_blocks("| a | b |\n| - | - |\n| 1 | 2 |\n\n<details>\n<summary>More</summary>\n\nInside\n</details>", 0);
         assert_eq!(blocks[0], Block::Table { head: vec!["a".into(), "b".into()], rows: vec![vec!["1".into(), "2".into()]] });
         assert!(matches!(&blocks[1], Block::Details { summary, blocks } if summary == "More" && blocks == &[Block::Paragraph("Inside".into())]));
+    }
+
+    #[test]
+    fn a_picture_the_hook_gives_replaces_its_alt_text_on_a_line_of_its_own_and_the_rest_keeps_the_alt_text() {
+        let hook = |address: &str, _alt: &str| (address == "https://a.example/p.png").then(|| Node::new("Image").prop("src", "p"));
+        assert_eq!(image_sources("one ![a](https://a.example/p.png) two\n\n- ![b](https://a.example/q.png) ![a](https://a.example/p.png)\n\n```\n![c](https://a.example/r.png)\n```"), ["https://a.example/p.png", "https://a.example/q.png"]);
+        let plain = crate::ui::tree_json(markdown("one ![a](https://a.example/p.png) two"));
+        assert!(!plain.to_string().contains("Image"), "no hook, no picture: {plain}");
+        set_image_hook(hook);
+        let drawn = crate::ui::tree_json(markdown("one ![a](https://a.example/p.png) two ![b](https://a.example/q.png)")).to_string();
+        assert_eq!(drawn.matches("\"Image\"").count(), 1, "{drawn}");
+        assert!(drawn.contains("one ") && drawn.contains("\"two \"") && drawn.contains("\"b\""), "the text around it, from its first word, and the picture left out stay: {drawn}");
+        assert!(drawn.find("one ").unwrap() < drawn.find("Image").unwrap() && drawn.find("Image").unwrap() < drawn.find("two ").unwrap(), "{drawn}");
+        IMAGE_HOOK.with(|slot| *slot.borrow_mut() = None);
     }
 
     #[test]

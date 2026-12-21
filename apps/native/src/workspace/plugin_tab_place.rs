@@ -64,7 +64,7 @@ impl Workspace {
             return Ok(to);
         }
         let on_screen = !self.welcome && from == self.config.project && self.shown.active == Active::Plugin(id);
-        let mut tabs = self.in_project(from, window, cx, |w, window, cx| {
+        let mut tabs = self.in_project(from.clone(), window, cx, |w, window, cx| {
             let mut taken = Vec::new();
             for opened in std::iter::once(id).chain(w.opened_tabs_of(id)) {
                 let Some(index) = w.shown.plugin_tabs.iter().position(|tab| tab.id == opened) else { continue };
@@ -79,6 +79,8 @@ impl Workspace {
         });
         for tab in &mut tabs {
             tab.state.set_project(to.clone());
+            // Back where it came from, it was moved from nowhere.
+            tab.moved_from = (tab.moved_from.as_ref() != Some(&to)).then(|| from.clone());
             // Where it works now, which the plugins that follow the tab on screen follow (`page_tab_folder`).
             if tab.id == id
                 && let Some(args) = tab.args.as_mut().and_then(serde_json::Value::as_object_mut)
@@ -100,6 +102,41 @@ impl Workspace {
         }
         cx.notify_workspace();
         Ok(to)
+    }
+
+    /// Puts the tabs a page moved into a project being removed (`moveTab`) back in the project each came from, while that
+    /// one is listed: a chat that followed its agent into a worktree's project stays open when that project goes, as it did
+    /// before tabs moved. `tabs` are the removed project's open tabs and `saved` the pages it keeps unopened until it is
+    /// first shown after launch. The others close with the project.
+    pub(super) fn send_moved_tabs_back(
+        &mut self,
+        tabs: Vec<super::plugins::PluginTab>,
+        saved: Vec<crate::saved::SavedPluginTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let listed = |w: &Self, path: &Path| w.projects.iter().any(|project| project.path == path) || w.homes.iter().any(|home| home.path == path);
+        let mut back: std::collections::BTreeMap<PathBuf, (Vec<_>, Vec<_>)> = Default::default();
+        for mut tab in tabs {
+            if let Some(from) = tab.moved_from.take().filter(|from| listed(self, from)) {
+                tab.state.set_project(from.clone());
+                back.entry(from).or_default().0.push(tab);
+            }
+        }
+        for mut tab in saved {
+            if let Some(from) = tab.moved_from.take().filter(|from| listed(self, from)) {
+                back.entry(from).or_default().1.push(tab);
+            }
+        }
+        for (from, (tabs, saved)) in back {
+            let project = from.clone();
+            self.in_project(from, window, cx, move |w, _, cx| {
+                w.shown.plugin_tabs.extend(tabs);
+                w.restore_plugin_tabs(&saved, &project, cx);
+                w.sync_page_tabs(cx);
+                w.save(cx);
+            });
+        }
     }
 }
 
@@ -313,6 +350,31 @@ mod tests {
             assert_eq!(tab.state.project(), Some(other.clone()));
             assert_eq!(tab.args.as_ref().unwrap()["cwd"], json!(other.join("src")));
             assert!(w.parked.get(shown.as_path()).is_some_and(|parked| parked.tabs.plugin_tabs.is_empty()), "none left behind");
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Removing the project a chat moved into, a worktree's, closed the chat with that project's tabs: it goes back to the
+    /// project it came from instead, as it stayed there before tabs moved.
+    #[test]
+    fn a_moved_tab_goes_back_to_its_project_when_the_one_it_moved_into_is_removed() {
+        let data = Data::temp();
+        let (dir, shown, other, (app, mut window)) = two_projects(&data, "openView", &moving_to_its_folder(), |other| {
+            let shown = other.parent().unwrap().join("shown");
+            json!({ "id": "chat", "as": "tab", "args": { "cwd": shown, "to": other.join("src") }, "newTab": true })
+        });
+        until(&app, &mut window, "the page's tab never moved", |_| data.saved("chatty", "chatty-scope", "moved").is_some());
+        let id = window.read(|w, _| {
+            let tab = w.shown.plugin_tabs.iter().find(|tab| tab.plugin == "chatty").expect("the tab, in the worktree's project");
+            assert_eq!(tab.saved().moved_from, Some(shown.clone()), "kept through a restart");
+            tab.id
+        });
+        window.update(|w, window, cx| w.remove_project(other.clone(), window, cx));
+        window.read(|w, _| {
+            assert_eq!(w.project(), shown);
+            let tab = w.shown.plugin_tabs.iter().find(|tab| tab.id == id).expect("the same tab, open in the project it came from");
+            assert_eq!((tab.state.project(), tab.moved_from.clone()), (Some(shown.clone()), None));
+            assert!(!w.parked.contains_key(other.as_path()));
         });
         std::fs::remove_dir_all(dir).unwrap();
     }

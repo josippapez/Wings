@@ -281,6 +281,7 @@ impl Workspace {
                 state: tab.state.clone(),
                 key: None,
                 agent: None,
+                moved_from: None,
             });
         }
         for (space, project) in &mut projects {

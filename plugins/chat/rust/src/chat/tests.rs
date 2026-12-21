@@ -589,6 +589,38 @@ fn a_saved_folder_wins_over_the_transcript_and_a_new_chat_without_one_starts_in_
     assert_eq!(spawns(&calls)[0]["folder"], "/work/shown");
 }
 
+/// A tab whose session Claude Code moved into a worktree that was removed since starts again in the folder the session
+/// started in, as Claude Code does, and its tab goes back to that folder's project.
+#[test]
+fn a_chat_whose_worktree_was_removed_starts_again_where_its_session_started() {
+    const WORKTREE: &str = "/work/shop/.claude/worktrees/badge";
+    let saved = json!({ "sessionId": "s1", "cwd": WORKTREE });
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let (kept, state) = (calls.clone(), saved.clone());
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        if let Some(answer) = crate::link::testing::answer(method, params) {
+            return Ok(answer);
+        }
+        let entered = json!({ "worktreePath": WORKTREE, "worktreeBranch": "badge" });
+        match method {
+            "exec" if params["cwd"] == WORKTREE => Err(format!("{WORKTREE} is not a folder")),
+            "tabState" => Ok(state.clone()),
+            "transcript" => Ok(json!([
+                { "type": "user", "cwd": "/work/shop", "message": { "content": "Add a badge" } },
+                { "type": "assistant", "cwd": "/work/shop", "message": { "content": [{ "type": "tool_use", "id": "w1", "name": "EnterWorktree", "input": {} }] } },
+                { "type": "user", "cwd": WORKTREE, "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": "Entered" }] }, "toolUseResult": entered },
+            ])),
+            _ => Ok(Value::Null),
+        }
+    });
+    wings_plugin::task::block_on(super::open_with(json!({}), saved));
+    assert_eq!(spawns(&calls)[0]["folder"], "/work/shop");
+    assert_eq!(with(|c| c.cwd.clone()), "/work/shop");
+    assert_eq!(asked(&calls, "moveTab").last().map(|params| params["folder"].clone()), Some(json!("/work/shop")));
+    assert_eq!(asked(&calls, "setTabState").last().unwrap()["state"]["cwd"], "/work/shop", "it opens there next time too");
+}
+
 /// A tab saved by 0.2.202 keeps the Claude Code plugin's session key as "provider", which an update must still follow.
 #[test]
 fn a_tab_saved_with_the_old_session_key_follows_its_claude_code_again() {

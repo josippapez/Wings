@@ -7,7 +7,7 @@ use crate::{
     args::read_args,
     forge::ForgeError,
     forges::{self, Can},
-    ipc, problem,
+    ipc, pictures, problem,
     problem::Problem,
     remote::remote_of_args,
     types::{Comment, Failing, FailureDetail, Link, Overview, PrArgs, Push, Run, RunRef, RunStep, SnippetLine, Status},
@@ -132,6 +132,7 @@ async fn load_overview() {
                 run_view::status_loaded(&status);
             }
             ensure_snippets();
+            ensure_pictures();
         }
         Err(error) => {
             let shown = explain(&error).await;
@@ -155,6 +156,7 @@ async fn load_comments() {
                 p.comments = Some(comments);
             });
             ensure_snippets();
+            ensure_pictures();
         }
         Err(error) => {
             let hidden = explain(&error).await.is_some();
@@ -198,6 +200,7 @@ async fn load_all() {
     });
     keep_load();
     ensure_snippets();
+    ensure_pictures();
 }
 
 /// What the tab's timer does: reads again, unless a read started in the last half of its period. A tab opened before
@@ -287,6 +290,12 @@ pub fn ensure_snippets() {
             with(|p| p.snippets.insert((root.id, now), Snip::Done(lines)));
         });
     }
+}
+
+/// Starts fetching the pictures in the description and the comments, which show in place of their alt text when kept.
+fn ensure_pictures() {
+    let texts: Vec<String> = read(|p| p.overview.iter().map(|o| o.body.clone()).chain(p.comments.iter().flatten().map(|c| c.body.clone())).collect());
+    pictures::ensure_for(texts.iter().map(String::as_str));
 }
 
 /// Reads a thread's lines again after a read that found none.
@@ -436,6 +445,7 @@ fn view() -> Vec<wings_plugin::ui::Node> {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub fn start() {
     wings_plugin::run_filled(view);
+    wings_plugin::markdown::set_image_hook(pictures::hook);
     messages::hear(ipc::REFRESH, |_| {
         with(|p| p.link = None);
         if read(|p| p.args.is_some()) {

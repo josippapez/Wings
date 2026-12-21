@@ -236,6 +236,7 @@ fn the_desktops_workspace_becomes_native_tabs_and_settings() {
                     state: None,
                     key: None,
                     agent: None,
+                    moved_from: None,
                 },
                 SavedPluginTab {
                     plugin: "tasks".into(),
@@ -244,6 +245,7 @@ fn the_desktops_workspace_becomes_native_tabs_and_settings() {
                     state: None,
                     key: None,
                     agent: None,
+                    moved_from: None,
                 },
             ],
             active_plugin: Some(0),

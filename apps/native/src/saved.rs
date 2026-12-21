@@ -107,6 +107,9 @@ pub struct SavedPluginTab {
     /// The agent its page last showed (`TabAgent`), which the Agents list shows until the page opens again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<SavedTabAgent>,
+    /// The project its page moved it from (`moveTab`), where it goes back when this one is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<std::path::PathBuf>,
 }
 
 /// What the Agents list needs of a page's agent to show it before the page runs.
@@ -746,6 +749,7 @@ mod tests {
                     state: Some(serde_json::json!({ "view": "list" })),
                     key: Some("0123456789abcdef".into()),
                     agent: None,
+                    moved_from: None,
                 },
                 SavedPluginTab {
                     plugin: "notes".into(),
@@ -754,6 +758,7 @@ mod tests {
                     state: None,
                     key: None,
                     agent: None,
+                    moved_from: None,
                 },
             ],
             active_plugin: None,

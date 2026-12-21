@@ -748,12 +748,17 @@ pub fn launch_with(resume: Option<String>, how: Launch) {
                     }
                     // The process that ran a call with no result here is gone.
                     c.session.stop_replayed();
-                    c.session.moved.take()
+                    Some((c.session.moved.take(), c.session.started_in.clone()))
                 });
-                // A resumed session goes on in the worktree it was last moved to, whatever folder Claude Code starts in.
-                // Else git is asked again about the files the session changed, which it now knows.
-                if !moved.is_some_and(|folder| move_to(run, folder)) {
-                    load_git(run, cwd);
+                // A resumed session goes on in the worktree it was last moved to, whatever folder Claude Code starts in, and
+                // where it started once that worktree is gone. Else git is asked again about the files the session changed,
+                // which it now knows.
+                if let Some((moved, started)) = moved {
+                    let follows = moved.is_some();
+                    let folder = still_there(moved.unwrap_or_else(|| cwd.clone()), started).await;
+                    if !((follows || folder != cwd) && move_to(run, folder)) {
+                        load_git(run, cwd);
+                    }
                 }
             }
             with(|c| c.session.id = Some(id.clone()));
@@ -1338,6 +1343,21 @@ fn why(exit: &Value) -> String {
         Some(line) => format!("Claude Code stopped: {}", line.trim_start_matches("Error:").trim().replace(" · ", ". ")),
         None => format!("Claude Code stopped with code {}", exit["code"]),
     }
+}
+
+/// `folder`, unless it is gone, as a worktree Claude Code moved the session to is once it was removed: then `started`, the
+/// folder the session started in. Claude Code goes on there too, as it drops a worktree that is gone and works in the
+/// folder it starts in.
+async fn still_there(folder: String, started: Option<String>) -> String {
+    match started {
+        Some(started) if started != folder && gone(&folder).await => started,
+        _ => folder,
+    }
+}
+
+/// Whether `folder` is no longer there: Wings refuses to run anything in it, as it isn't a folder.
+async fn gone(folder: &str) -> bool {
+    git::run(folder, &["rev-parse", "--show-toplevel"]).await.is_err_and(|error| error.ends_with("is not a folder"))
 }
 
 /// Moves the chat of start `run` to `folder`, where Claude Code moved its session into a worktree or back out of it: the

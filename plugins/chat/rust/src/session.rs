@@ -474,6 +474,9 @@ pub struct Session {
     /// The folder Claude Code moved the session to with its own EnterWorktree or ExitWorktree, which the chat takes once to
     /// work there too.
     pub moved: Option<String>,
+    /// The folder the session started in, from the first line read back that names one, when the whole session was read:
+    /// where the chat goes on once the worktree Claude Code moved it to is gone.
+    pub started_in: Option<String>,
     /// The hand-backs already shown (their call, else their text), which stay known when a rewind or a clear takes their
     /// item away, so a transcript read again doesn't bring them back.
     pub reports_seen: Vec<String>,
@@ -613,6 +616,8 @@ impl Session {
     pub fn read_back(&mut self, entries: &[Value]) {
         if entries.len() >= HISTORY_ALL as usize {
             self.say(Item::Divider(EARLIER_NOT_LOADED.to_owned()));
+        } else {
+            self.started_in = entries.iter().find_map(|entry| entry["cwd"].as_str().filter(|cwd| !cwd.is_empty())).map(str::to_owned);
         }
         let blocks = entries.iter().flat_map(|entry| entry["message"]["content"].as_array().into_iter().flatten());
         self.read_calls.extend(blocks.filter(|block| block["type"] == "tool_use").filter_map(|block| block["id"].as_str().map(str::to_owned)));

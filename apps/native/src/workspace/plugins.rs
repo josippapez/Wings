@@ -37,6 +37,8 @@ pub(super) struct PluginTab {
     /// How many times a plain `openView` asked for this tab while the Chat view had its opener in front (`open_view_beside_chat`):
     /// the opener's page hears it with the tab (`asked`) and brings the tab to the front of its pane when it grows.
     pub(super) asked: u32,
+    /// The project its page moved it from (`moveTab`), where it goes back when the one it is in now is removed.
+    pub(super) moved_from: Option<std::path::PathBuf>,
 }
 
 impl PluginTab {
@@ -59,6 +61,7 @@ impl PluginTab {
                 session_id: agent.session_id,
                 opener: agent.opener,
             }),
+            moved_from: self.moved_from.clone(),
         }
     }
 }
@@ -200,6 +203,7 @@ impl Workspace {
             opener: None,
             own: false,
             asked: 0,
+            moved_from: None,
         });
         Some(id)
     }
@@ -243,7 +247,7 @@ impl Workspace {
         saved
             .iter()
             .map(|tab| {
-                self.new_plugin_tab_with_state(
+                let id = self.new_plugin_tab_with_state(
                     &tab.plugin,
                     &tab.view,
                     tab.args.clone(),
@@ -251,7 +255,11 @@ impl Workspace {
                     tab.key.clone(),
                     project,
                     cx,
-                )
+                )?;
+                if let Some(made) = self.shown.plugin_tabs.iter_mut().find(|made| made.id == id) {
+                    made.moved_from = tab.moved_from.clone();
+                }
+                Some(id)
             })
             .collect()
     }

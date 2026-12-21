@@ -605,6 +605,7 @@ fn after_a_relaunch_an_idle_chat_in_a_project_not_shown_is_in_the_agents_list() 
         state: Some(serde_json::json!({ "sessionId": "s1" })),
         key: Some("0123456789abcdef".into()),
         agent: Some(agent.clone()),
+        moved_from: None,
     };
     let beta = crate::saved::SavedProject { plugin_tabs: vec![chat], ..Default::default() };
     crate::saved::save(&projects.dir.join("workspace.json"), &projects.beta.to_string_lossy(), beta, crate::saved::Settings::default()).unwrap();

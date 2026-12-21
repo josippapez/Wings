@@ -548,7 +548,7 @@ mod keeps_a_job_tests {
     use super::*;
 
     fn tab(key: &str, state: serde_json::Value) -> saved::SavedPluginTab {
-        saved::SavedPluginTab { plugin: "chat".into(), view: "chat".into(), args: None, state: Some(state), key: Some(key.into()), agent: None }
+        saved::SavedPluginTab { plugin: "chat".into(), view: "chat".into(), args: None, state: Some(state), key: Some(key.into()), agent: None, moved_from: None }
     }
 
     #[test]

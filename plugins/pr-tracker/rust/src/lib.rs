@@ -28,6 +28,8 @@ mod news;
 mod pr_page;
 mod prefs;
 mod problem;
+#[cfg(feature = "pr")]
+mod pictures;
 mod providers;
 #[cfg(feature = "pulls")]
 mod pulls_page;

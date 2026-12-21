@@ -334,7 +334,7 @@ fn a_saved_chats_row_opens_its_project_and_then_its_tab() {
     data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views }, "permissions": { "panes": ["claude --resume"] } }),
         &fake::idle("main"), &[("chat", &agent_page())], "chatty-row");
     let agent = crate::saved::SavedTabAgent { name: "Fix the login".into(), mark: None, session_id: None, opener: None };
-    let chat = crate::saved::SavedPluginTab { plugin: "chatty".into(), view: "chat".into(), args: None, state: None, key: Some("0123456789abcdef".into()), agent: Some(agent) };
+    let chat = crate::saved::SavedPluginTab { plugin: "chatty".into(), view: "chat".into(), args: None, state: None, key: Some("0123456789abcdef".into()), agent: Some(agent), moved_from: None };
     let saved = crate::saved::SavedProject { plugin_tabs: vec![chat], ..Default::default() };
     crate::saved::save(&data.root.join("workspace.json"), &other.to_string_lossy(), saved, crate::saved::Settings::default()).unwrap();
     let (shown, data_root) = (project.clone(), data.root.clone());
@@ -353,6 +353,45 @@ fn a_saved_chats_row_opens_its_project_and_then_its_tab() {
     });
     // The page runs and lists its agent itself.
     until(&app, &mut window, "the opened page never showed its agent", |w| !w.tab_agents().is_empty());
+}
+
+/// A chat that moved into a project not shown since launch goes back to the project it came from when that one is
+/// removed, and the project's other pages close with it.
+#[test]
+fn a_moved_chat_not_opened_since_launch_goes_back_when_its_project_is_removed() {
+    let data = Data::temp();
+    let (project, other) = (data.root.join("project"), data.root.join("other"));
+    let spaces: Vec<_> = [&project, &other]
+        .iter()
+        .map(|folder| {
+            fs::create_dir_all(folder).unwrap();
+            json!({ "id": folder, "name": folder.file_name().unwrap().to_string_lossy(), "path": folder })
+        })
+        .collect();
+    fs::write(data.root.join("spaces.json"), serde_json::to_vec(&spaces).unwrap()).unwrap();
+    let views = json!([{ "id": "chat", "title": "Chat", "page": "dist/chat.html", "opens": ["tab"], "multiple": true }]);
+    data.install_script("chatty", json!({ "contributes": { "ui": ["agents"], "views": views }, "permissions": { "panes": ["claude --resume"] } }),
+        &fake::idle("main"), &[("chat", &agent_page())], "chatty-row");
+    let agent = crate::saved::SavedTabAgent { name: "Fix the login".into(), mark: None, session_id: None, opener: None };
+    let tab = |key: &str, moved_from: Option<std::path::PathBuf>| crate::saved::SavedPluginTab {
+        plugin: "chatty".into(), view: "chat".into(), args: None, state: None, key: Some(key.into()), agent: Some(agent.clone()), moved_from,
+    };
+    let saved = crate::saved::SavedProject { plugin_tabs: vec![tab("0123456789abcdef", Some(project.clone())), tab("fedcba9876543210", None)], ..Default::default() };
+    crate::saved::save(&data.root.join("workspace.json"), &other.to_string_lossy(), saved, crate::saved::Settings::default()).unwrap();
+    let (shown, data_root) = (project.clone(), data.root.clone());
+    let (_app, mut window) = open_plugins(&data, &Arc::default(), move |config| {
+        config.project = shown;
+        config.projects = Some(data_root.join("spaces.json"));
+        config.state = Some(data_root.join("workspace.json"));
+    });
+    assert!(window.read(|w, _| w.shown.plugin_tabs.is_empty() && w.parked.contains_key(other.as_path())));
+    window.update(|w, window, cx| w.remove_project(other.clone(), window, cx));
+    window.read(|w, _| {
+        assert_eq!(w.project(), project);
+        let keys: Vec<String> = w.shown.plugin_tabs.iter().map(|tab| tab.state.key()).collect();
+        assert_eq!(keys, ["0123456789abcdef"]);
+        assert_eq!(w.shown.plugin_tabs[0].state.project(), Some(project.clone()));
+    });
 }
 
 /// How many times the main column, the title bar and the sidebar drew.

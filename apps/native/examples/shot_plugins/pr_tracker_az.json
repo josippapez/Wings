@@ -1,6 +1,10 @@
 {
   "_comment": "Made-up answers of `az` for the native app's tests and screenshots of the PR tracker plugin (apps/native/examples/shot_plugins.rs --pr-tracker and the pr_tracker tests of src/page/plugin/shipped.rs), by the words in the call. The first key a call has the words of answers it. A string is printed as it is, anything else as JSON.",
   "account show": "ada@example.com\n",
+  "account get-access-token": {
+    "accessToken": "made-up-token",
+    "expires_on": 4102444800
+  },
   "repos pr policy list": [
     {
       "status": "rejected",
@@ -160,7 +164,7 @@
     "lastMergeTargetCommit": {
       "commitId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     },
-    "description": "## What\n\nThe sync client gave up on the first failed request. It now retries with **exponential backoff**, see [the guide](https://example.com/retries).\n\n- `SyncClient.send` retries up to 5 times\n- Delay doubles from 200 ms\n\n```ts\nconst delay = Math.min(base * 2 ** attempt, 30_000);\n```\n"
+    "description": "## What\n\nThe sync client gave up on the first failed request. It now retries with **exponential backoff**, see [the guide](https://example.com/retries).\n\n- `SyncClient.send` retries up to 5 times\n- Delay doubles from 200 ms\n\n```ts\nconst delay = Math.min(base * 2 ** attempt, 30_000);\n```\n\n## How a retry is scheduled\n\n![How a retry is scheduled](https://dev.azure.com/acme/Web/_apis/git/repositories/web/pullRequests/482/attachments/retry-flow.png)\n\nA failed row waits, then goes again: ![the retry timer](https://dev.azure.com/acme/Web/_apis/git/repositories/web/pullRequests/482/attachments/timer.png) is the clock.\n"
   },
   "--resource pullRequestThreads": {
     "value": [

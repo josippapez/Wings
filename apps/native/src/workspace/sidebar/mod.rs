@@ -488,7 +488,7 @@ impl Workspace {
 
     /// Takes the project off the list and closes its tabs. The project on screen gives way to the first other one; with
     /// none left, the window shows the welcome, as the desktop does with no project.
-    fn remove_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn remove_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.homes.iter().any(|home| home.path == project) {
             return self.remove_home(project, window, cx);
         }
@@ -499,15 +499,23 @@ impl Workspace {
                 None => self.show_welcome(cx),
             }
         }
-        let closed = self.parked.remove(&project).map(|parked| parked.tabs.terminals);
-        for tab in closed.into_iter().flatten() {
-            for pane in tab.layout.panes() {
-                self.panes.remove(&pane);
+        let (mut pages, mut unopened) = (Vec::new(), Vec::new());
+        if let Some(parked) = self.parked.remove(&project) {
+            for tab in parked.tabs.terminals {
+                for pane in tab.layout.panes() {
+                    self.panes.remove(&pane);
+                }
+            }
+            pages = parked.tabs.plugin_tabs;
+            // Not shown since launch, its pages are still only saved, unless they opened then for their programs.
+            if let Some(waiting) = parked.waiting.filter(|waiting| waiting.pages.is_none()) {
+                unopened = waiting.project.plugin_tabs;
             }
         }
         if let Some(folder) = project.to_str() {
             self.spaces.remove(folder);
         }
         self.projects_changed(cx);
+        self.send_moved_tabs_back(pages, unopened, window, cx);
     }
 }

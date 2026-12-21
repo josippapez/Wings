@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.243 · 2026-12-21
+
+- **Removing a worktree's project keeps the chat that moved into it**: a chat whose tab followed its session into a worktree's project goes back to the project it came from when you remove that project from the sidebar, instead of closing with it. That holds after a restart too.
+- **Plugins since 0.2.242**: PR tracker 0.41.0 shows the pictures in an Azure DevOps pull request's description and comments, downloaded with your `az` sign-in, where it showed only their alt text. Updating it asks you to approve it again, for the `az` token and the downloads from dev.azure.com. Chat 0.116.7 starts a chat again in the folder its session started in when the worktree it moved to was deleted, as Claude Code does, and moves its tab back there.
+
 ## 0.2.242 · 2026-12-21
 
 - **A chat goes with its session into a worktree**: when Claude Code moves a chat's session into a worktree, the chat's tab moves into that worktree's project, and back when it leaves. Its title's menu then lists the worktree's terminals and tabs, and the sidebar lists the chat under the worktree.
