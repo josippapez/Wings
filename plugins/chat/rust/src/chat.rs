@@ -238,6 +238,8 @@ pub struct Chat {
     /// A new chat still to be switched to the model and effort you last picked under its account, once both its Claude
     /// Code and its account are known (`restore_choice`).
     pub(crate) choice_due: bool,
+    /// Enter was pressed while the agent starts: the draft stays in the box and goes once it runs, unless you edit it first.
+    pub(crate) send_due: bool,
     /// The session a chat resumed, whose own last pick (`prefs::session_choice`) it comes back on instead of its account's.
     pub(crate) choice_session: Option<String>,
     /// Each request the chat writes gets the next number, for its id.
@@ -375,6 +377,7 @@ thread_local! {
         input: None,
         provider: None,
         choice_due: false,
+        send_due: false,
         choice_session: None,
         requests: 0,
         run: 0,
@@ -1112,6 +1115,8 @@ pub(crate) fn begin(c: &mut Chat) -> u32 {
     c.session = Session::default();
     c.uncommitted = None;
     c.session.start_mode = prefs::start_mode();
+    // A message held for a start that failed doesn't go by itself with a later one.
+    c.send_due &= c.state == State::Starting;
     c.state = State::Starting;
     c.shown = PAGE;
     c.until = None;
@@ -1156,6 +1161,9 @@ pub(crate) async fn follow(run: u32, input: crate::link::Input, process: impl Fu
     }
     // A chat moved into a worktree sends its first message once Claude Code runs there.
     crate::worktree::started(run);
+    if with(|c| std::mem::take(&mut c.send_due)) {
+        send();
+    }
     crate::auto_continue::started();
     let ended = match process.await {
         Ok(exit) if exit["code"] == 0 => State::Ended,
@@ -1853,7 +1861,17 @@ pub fn send() {
     if crate::terminals::read_first(&with(|c| c.draft.trim().to_owned()), send) {
         return;
     }
+    if with(hold) {
+        return;
+    }
     act(Action::Send);
+}
+
+/// Keeps the draft for once the agent runs, while it is still starting. Whether it did.
+fn hold(c: &mut Chat) -> bool {
+    let typed = !c.draft.trim().is_empty() || !c.images.is_empty() || !c.review.is_empty();
+    c.send_due = c.state == State::Starting && c.input.is_none() && typed;
+    c.send_due
 }
 
 /// Sends the draft and its pictures to the session of a provider that answers the contract's calls itself. Its provider
@@ -2853,9 +2871,10 @@ fn drawn_from(c: &Chat) -> Option<(bool, bool)> {
 /// the box nor is in a `/`, `@` or `#` word: the field shows what was typed itself.
 pub fn typed(value: &str) -> bool {
     let before = with(|c| drawn_from(c).zip(Some(c.session.suggestion.clone())));
-    with(|c| {
+    let held = with(|c| {
         c.draft = value.to_owned();
         c.slash_all = false;
+        std::mem::take(&mut c.send_due)
     });
     // A `#word` lists issues, which are read the first time and then once a minute at most.
     if with(|c| !c.draft.starts_with('/') && issues::active(&c.draft).is_some()) {
@@ -2867,7 +2886,7 @@ pub fn typed(value: &str) -> bool {
         write(|_, _| Some(session::ask(RELOAD_SKILLS, session::Request::ReloadSkills)));
     }
     let after = with(|c| drawn_from(c).zip(Some(c.session.suggestion.clone())));
-    before.is_none() || before != after
+    held || before.is_none() || before != after
 }
 
 /// Opens the usage or context dialog and reads what it shows: one request, from your click.

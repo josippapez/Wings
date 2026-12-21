@@ -2,6 +2,11 @@
 
 What changed in each Wings release, newest first.
 
+## 0.2.246 · 2026-12-21
+
+- **A plugin update that needs a newer Wings says so**: it was left out, so Settings, Plugins said everything was up to date. Its row and page now say which Wings it needs, with an Update Wings button, it counts under Updates, and Check for updates says it too.
+- **Plugins since 0.2.245**: Chat 0.116.11 takes a message while the agent is still starting: the message box was locked until then, and a message you send now goes by itself once the agent runs. Steps that failed or were interrupted are marked with a cross, not a red tick.
+
 ## 0.2.245 · 2026-12-21
 
 - **The chat's model menu is up to date when you open it**: opening it asks Claude Code for its models again, and looks for a Claude Code installed since the chat started. A quiet chat then starts again on the new one, on the same conversation, and the menu stays open meanwhile. A page's `Select` can now hear its menu open (`onOpen`).

@@ -218,7 +218,7 @@ fn quiet(c: &crate::chat::Chat) -> bool {
         && !c.session.tasks.iter().any(crate::session::Task::active)
         && c.panel.is_none()
         && c.drafts.is_empty()
-        // Enter sends nothing until Claude Code runs again.
+        // A message sent while it restarts waits until Claude Code runs again.
         && c.draft.trim().is_empty()
         && c.images.is_empty()
         && !c.model_dialog

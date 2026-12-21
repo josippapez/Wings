@@ -1350,7 +1350,8 @@ fn run(first: usize, parts: &[RunPart], c: &Chat) -> Node {
             let mark = if running {
                 spinner()
             } else {
-                icon(24, 2.0, &crate::pane::TASKS).prop("size", 16).prop("tone", if failed > 0 || cut > 0 { "danger" } else { "success" })
+                let (mark, tone) = if failed > 0 || cut > 0 { (&crate::forge_card::CIRCLE_X[..], "danger") } else { (&crate::pane::TASKS[..], "success") };
+                icon(24, 2.0, mark).prop("size", 16).prop("tone", tone)
             };
             let head = row()
                 .prop("gap", "s")
@@ -2045,7 +2046,10 @@ fn plan_node(request: &wire::Request, draft: &Draft, c: &Chat) -> Node {
 fn composer(c: &Chat) -> Node {
     let running = c.state == State::Running;
     // A stopped thread takes a message, which starts it again.
-    let open = running || (c.thread_stopped && c.state == State::Ended);
+    // One that is starting does too, and it waits till it runs (`chat::hold`), but not while the trust card asks.
+    let starting = c.state == State::Starting && crate::trust::card(c).is_none();
+    let open = running || starting || (c.thread_stopped && c.state == State::Ended);
+    let held = starting && c.send_due;
     // Claude Code's suggested next message shows as grey text in the empty box, and Tab fills the box with it.
     let suggested = chat::suggested(c);
     let agent = crate::link::agent_name(c.provider.as_deref());
@@ -2100,7 +2104,7 @@ fn composer(c: &Chat) -> Node {
             .prop("size", "icon-sm")
             .prop("label", if c.session.working { "Queue" } else { "Send" })
             .prop("title", if c.session.working { reads_after_step.as_str() } else { "Send (Enter)" })
-            .prop("disabled", !open || !typed)
+            .prop("disabled", !open || !typed || held)
             .child(icon(14, 2.0, &[SEND]))
     };
     // A key to press, drawn as a keycap, not a button that looks like one more control in the row. The keycap alone: with
@@ -2119,7 +2123,7 @@ fn composer(c: &Chat) -> Node {
         .prop("round", true)
         .prop("label", "Attach images")
         .prop("title", "Attach images")
-        .prop("disabled", !running)
+        .prop("disabled", !running && !starting)
         .child(icon(24, 2.0, &icons::PLUS).prop("size", 16));
     let controls = row()
         .prop("gap", "xs")
@@ -2151,6 +2155,7 @@ fn composer(c: &Chat) -> Node {
             .maybe(crate::trust::declined_line(c))
             .maybe(crate::signin::ending_line(c))
             .child(message_box)
+            .maybe(held.then(|| muted(format!("Sends as soon as {agent} has started. Edit it to hold it back.")).prop("size", "small").key("held")))
             .maybe(crate::mods_view::under_prompt(c)),
     )
 }

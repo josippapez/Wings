@@ -1331,7 +1331,7 @@
                                                           "props": {
                                                             "autoFocus": true,
                                                             "autoHighlight": true,
-                                                            "disabled": true,
+                                                            "disabled": false,
                                                             "grow": true,
                                                             "historyKeys": true,
                                                             "label": "Message",
@@ -1398,7 +1398,7 @@
                                                           ],
                                                           "id": 8382259503359765,
                                                           "props": {
-                                                            "disabled": true,
+                                                            "disabled": false,
                                                             "label": "Attach images",
                                                             "onClick": "8382259503359765:onClick",
                                                             "round": true,

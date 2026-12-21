@@ -78,6 +78,8 @@ fn github() -> Source {
 #[derive(Default)]
 pub(super) struct Updates {
     latest: Mutex<String>,
+    /// The Wings the newest version needs, when that is newer than this one.
+    needs_wings: Mutex<Option<String>>,
     pub(super) catalog: Mutex<Vec<wings_plugins::store::Available>>,
     /// What an Install downloads, by link.
     pub(super) packages: Mutex<std::collections::HashMap<String, Vec<u8>>>,
@@ -88,12 +90,15 @@ pub(super) struct Updates {
 }
 
 impl super::plugin_manage::UpdateSource for Updates {
-    fn latest(&self, repo: &str, _: Option<&str>) -> Result<Option<String>, String> {
+    fn latest(&self, repo: &str, _: Option<&str>) -> Result<Option<wings_plugins::store::Latest>, String> {
         self.queried.lock().unwrap().push(repo.into());
         if self.failed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("offline".into());
         }
-        Ok(Some(self.latest.lock().unwrap().clone()))
+        Ok(Some(wings_plugins::store::Latest {
+            version: self.latest.lock().unwrap().clone(),
+            needs_wings: self.needs_wings.lock().unwrap().clone(),
+        }))
     }
 
     fn available(&self) -> Result<Vec<wings_plugins::store::Available>, String> {
@@ -137,6 +142,31 @@ fn plugin_update_announcements_replace_the_previous_version() {
     assert!(window.read(|w, _| w.manage.announcements[0].title.contains("1.2.0")));
 }
 
+#[test]
+fn an_update_that_needs_a_newer_wings_is_said_until_this_wings_can_install_it() {
+    let data = Data::temp();
+    let (app, mut window) = open_plugins(&data, &Arc::default(), |_| {});
+    install(&mut window, package("demo", "1.0.0", &[]), github(), None).unwrap();
+    let source = Arc::new(Updates::default());
+    *source.latest.lock().unwrap() = "1.1.0".into();
+    *source.needs_wings.lock().unwrap() = Some("999.0.0".into());
+    window.update(|w, _, cx| {
+        w.manage.update_source = Some(source.clone());
+        w.check_plugin_updates(true, cx);
+    });
+    until(&app, &mut window, "check never completed", |w| !w.manage.checking);
+    window.read(|w, _| {
+        assert!(w.manage.updates.is_empty(), "nothing to install yet");
+        assert_eq!(w.manage.needs_wings["demo"].wings, "999.0.0");
+        let notice = w.plugin_ui.notices.last().expect("a check by hand says it");
+        assert!(notice.title.starts_with("Update ") && notice.body.contains("1.1.0 needs"), "{} {}", notice.title, notice.body);
+    });
+    *source.needs_wings.lock().unwrap() = None;
+    window.update(|w, _, cx| w.check_plugin_updates(true, cx));
+    until(&app, &mut window, "check never completed", |w| !w.manage.checking);
+    window.read(|w, _| assert!(w.manage.needs_wings.is_empty() && w.manage.updates["demo"] == "1.1.0"));
+}
+
 pub(super) fn offered(id: &str) -> wings_plugins::store::Available {
     wings_plugins::store::Available {
         id: id.into(),
@@ -175,9 +205,9 @@ impl Together {
 }
 
 impl super::plugin_manage::UpdateSource for Together {
-    fn latest(&self, _: &str, _: Option<&str>) -> Result<Option<String>, String> {
+    fn latest(&self, _: &str, _: Option<&str>) -> Result<Option<wings_plugins::store::Latest>, String> {
         self.wait()?;
-        Ok(Some("2.0.0".into()))
+        Ok(Some(wings_plugins::store::Latest { version: "2.0.0".into(), needs_wings: None }))
     }
 
     fn available(&self) -> Result<Vec<wings_plugins::store::Available>, String> {

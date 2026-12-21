@@ -3,7 +3,7 @@
 //! its settings page and its README, with an info column beside them when there is room.
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, ElementId, FontWeight, div, prelude::*, px, rgb, rgba,
+    AnyElement, ClipboardItem, Context, ElementId, FontWeight, SharedString, div, prelude::*, px, rgb, rgba,
 };
 use wings_plugins::store::{PluginView, Source};
 
@@ -140,7 +140,7 @@ impl Workspace {
                 )
                 .into_any_element()])
         });
-        let notice = |text: &'static str| ui::card([muted(text).px(px(16.0)).py(px(12.0)).into_any_element()]);
+        let notice = |text: SharedString| ui::card([muted(text).px(px(16.0)).py(px(12.0)).into_any_element()]);
         let error = manage.row_error.get(&id).cloned();
 
         let adds = adds_to_wings(&view.manifest);
@@ -242,13 +242,16 @@ impl Workspace {
                 page.child(div().text_size(px(12.0)).text_color(rgb(theme::danger())).child(error))
             })
             .when(!view.approved, |page| {
-                page.child(notice(if view.enabled {
+                page.child(notice(SharedString::from(if view.enabled {
                     "This version asks for different access than you approved before. Review it to turn the plugin on again."
                 } else {
                     "It is off until you review what it can access and turn it on."
-                }))
+                })))
             })
-            .when(javascript, |page| page.child(notice(super::plugin_manage_ui::BUILT_FOR_JAVASCRIPT)))
+            .when_some(manage.needs_wings.get(&id), |page, needs| {
+                page.child(notice(format!("Version {}. Update Wings to get it.", needs.words()).into()))
+            })
+            .when(javascript, |page| page.child(notice(super::plugin_manage_ui::BUILT_FOR_JAVASCRIPT.into())))
             .child(
                 div()
                     .flex()

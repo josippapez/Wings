@@ -89,6 +89,15 @@ pub(super) fn plugins_install(cx: &mut VisualTestAppContext, base: &Config, out:
         };
         list(cx, "installed", "", None);
         save(cx, window, &name("plugins-list"));
+        let needs = |cx: &mut VisualTestAppContext| {
+            handle.update(cx, |w, _, cx| w.show_plugin_needs_wings("tracker", "1.3.0", "9.0.0", cx)).unwrap();
+            wait(cx, window, Duration::from_millis(400));
+        };
+        needs(cx);
+        save(cx, window, &name("plugins-needs-wings"));
+        show(cx, "tracker");
+        needs(cx);
+        save(cx, window, &name("plugins-needs-wings-page"));
         list(cx, "installed", "board", None);
         save(cx, window, &name("plugins-search"));
         list(cx, "installed", "", Some("tracker"));

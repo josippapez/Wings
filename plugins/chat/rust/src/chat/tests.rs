@@ -1348,3 +1348,41 @@ fn a_coordinator_starts_again_with_the_new_repos_once_no_turn_runs_and_keeps_goi
     host::testing::deliver("projects", 0, &json!([]));
     assert_eq!(spawns(&calls).len(), 2);
 }
+
+/// Enter while the agent starts did nothing: the message now stays in the box and goes by itself once the agent runs.
+#[test]
+fn a_message_sent_while_the_agent_starts_goes_once_it_runs_unless_it_is_edited() {
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, Value)>::new()));
+    let kept = calls.clone();
+    host::testing::answer(move |method, params| {
+        kept.borrow_mut().push((method.to_owned(), params.clone()));
+        Ok(crate::link::testing::answer(method, params).unwrap_or(Value::Null))
+    });
+    let starting = |draft: &str| {
+        with(|c| {
+            (c.input, c.state, c.session) = (None, State::Starting, crate::session::Session::default());
+            c.draft = draft.into();
+        });
+        super::send();
+    };
+    let runs = || {
+        let run = with(|c| c.run);
+        wings_plugin::task::spawn(super::follow(run, crate::link::testing::input(), std::future::pending()));
+        wings_plugin::task::block_on(async {});
+        crate::link::testing::writes(&calls.borrow()).concat()
+    };
+    starting("Fix the totals");
+    assert!(with(|c| c.send_due && c.draft == "Fix the totals"));
+    assert!(super::typed("Fix the totals and"), "the page draws again without the note");
+    assert!(!runs().contains("Fix the totals"), "an edited message waits for Enter");
+    starting("Fix the totals");
+    assert!(runs().contains("Fix the totals"));
+    assert!(with(|c| !c.send_due && c.draft.is_empty()));
+    // One held for a start that failed stays in the box.
+    starting("Fix the totals");
+    with(|c| {
+        c.state = State::Failed("no".into());
+        super::begin(c);
+        assert!(!c.send_due && c.draft == "Fix the totals");
+    });
+}

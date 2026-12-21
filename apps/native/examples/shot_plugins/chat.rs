@@ -110,7 +110,8 @@ pub(super) fn chat(out: PathBuf) {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     // `claude plugin ...` is what the plugins dialog's Discover view runs: the list prints a made-up one, an install says it went well.
-    // `claude workspace-trust --json` says the folder is trusted, unless the scene sets `$CHAT_UNTRUSTED`.
+    // `claude workspace-trust --json` says the folder is trusted, unless the scene sets `$CHAT_UNTRUSTED`,
+    // and takes 15 s to say so with `$CHAT_SLOW`, so the chat is still starting.
     // `claude edit-...` is what a change in the /hooks, /memory and /permissions dialogs runs: it reads the edit to the end
     // of its input, and refuses it with the text of `$CHAT_ANSWERS/<subcommand>` when the scene has one, as Claude Code does.
     // `$CHAT_DRIP`, when set, is printed again every 20 ms, as Claude Code streams a reply.
@@ -132,7 +133,7 @@ pub(super) fn chat(out: PathBuf) {
     script(
         bin.join("claude"),
         r##"case "$1" in --version) if [ -f "$CHAT_FIXTURE.upgraded" ]; then echo '2.1.331 (Claude Code)'; else echo '2.1.329 (Claude Code)'; fi; exit 0;; upgrade) touch "$CHAT_FIXTURE.upgraded"; echo 'Successfully updated to 2.1.331'; exit 0;; esac
-if [ "$1" = workspace-trust ]; then if [ -n "$CHAT_UNTRUSTED" ]; then printf '{"trusted":false,"directory":"%s","root":"%s"}\n' "$PWD" "$PWD"; else printf '{"trusted":true,"directory":"%s"}\n' "$PWD"; fi; exit 0; fi
+if [ "$1" = workspace-trust ]; then if [ -n "$CHAT_SLOW" ]; then sleep 15; fi; if [ -n "$CHAT_UNTRUSTED" ]; then printf '{"trusted":false,"directory":"%s","root":"%s"}\n' "$PWD" "$PWD"; else printf '{"trusted":true,"directory":"%s"}\n' "$PWD"; fi; exit 0; fi
 if [ "$1" = plugin ]; then case "$2" in list) cat "$CHAT_AVAILABLE";; install) echo '{"command":"install","outcome":"ok","scope":"user"}';; esac; exit 0; fi
 case "$1" in edit-*) cat >/dev/null; if [ -f "$CHAT_ANSWERS/$1" ]; then cat "$CHAT_ANSWERS/$1" >&2; exit 1; fi; echo '{"ok":true}'; exit 0;; esac
 cat "$CHAT_FIXTURE"; if [ -n "$CHAT_DRIP" ]; then (n=0; while [ $n -lt 2000 ] && cat "$CHAT_DRIP" 2>/dev/null; do n=$((n+1)); sleep 0.02; done) & fi
@@ -2193,6 +2194,8 @@ esac"##,
         // close button and the two chips come first), and the filter leaves api-guard.
         ("discover", plugins, None, Some("type:/plugins;keys:enter;chip:Discover;keys:tab tab tab;type:guard"), "api-guard"),
         ("failed", vec![], Some(("1", "Error: Invalid API key · Please run /login")), None, "Invalid API key"),
+        // A message sent while Claude Code starts waits in the box and says so.
+        ("starting-held", opened(vec![init.clone()]), None, Some("type:Round the discount in cents;keys:enter"), "Sends as soon as"),
         // A folder Claude Code holds no trust for: the card asks before Claude Code starts there. Don't trust starts it
         // without the folder's hooks, MCP servers and settings, which the line above the message box says, and Review trust
         // there brings the card back over the chat.
@@ -3010,6 +3013,7 @@ esac"##,
             std::env::set_var("CHAT_BASE", if placed { "1" } else { "" });
             std::env::set_var("CHAT_MANY", if name.starts_with("header-crowded") { "1" } else { "" });
             std::env::set_var("CHAT_UNTRUSTED", if name.starts_with("trust") { "1" } else { "" });
+            std::env::set_var("CHAT_SLOW", if name == "starting-held" { "1" } else { "" });
             std::env::set_var("CHAT_FIXTURE", &fixture);
             std::env::set_var("AGY_FIXTURE", &agy_fixture);
             std::env::set_var("CHAT_ANSWERS", &answers);
@@ -3307,7 +3311,7 @@ esac"##,
                     let (sent, picker, disabled) = handle
                         .read_with(&cx, |view, cx| {
                             let disabled = view.input_field("Message").is_some_and(|field| field.read(cx).disabled);
-                            let ready = view.select_named("Model and effort").is_some() || view.text().contains("Trust this folder?") || view.text().contains("isn't signed in");
+                            let ready = name == "starting-held" || view.select_named("Model and effort").is_some() || view.text().contains("Trust this folder?") || view.text().contains("isn't signed in");
                             (view.trees_sent(), ready, disabled)
                         })
                         .unwrap();

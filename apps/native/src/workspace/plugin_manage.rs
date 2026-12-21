@@ -50,6 +50,8 @@ pub(super) struct Manage {
     pub(super) menu_bounds: Rc<RefCell<HashMap<String, gpui::Bounds<gpui::Pixels>>>>,
     /// Newer versions the last check found, by plugin id.
     pub(super) updates: HashMap<String, String>,
+    /// Newer versions the last check found that need a newer Wings than this one, by plugin id.
+    pub(super) needs_wings: HashMap<String, NeedsWings>,
     /// The official catalogue from the most recent successful check.
     pub(super) available: Vec<Available>,
     /// Why the most recent check couldn't load the catalogue.
@@ -120,8 +122,21 @@ pub(super) fn carries_package(paths: &ExternalPaths) -> bool {
     paths.paths().iter().any(|path| is_package(path))
 }
 
+/// A plugin update this Wings is too old for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NeedsWings {
+    pub(super) version: String,
+    pub(super) wings: String,
+}
+
+impl NeedsWings {
+    pub(super) fn words(&self) -> String {
+        format!("{} needs Wings {}", self.version, self.wings)
+    }
+}
+
 pub(super) trait UpdateSource: Send + Sync {
-    fn latest(&self, repo: &str, folder: Option<&str>) -> Result<Option<String>, String>;
+    fn latest(&self, repo: &str, folder: Option<&str>) -> Result<Option<store::Latest>, String>;
     fn available(&self) -> Result<Vec<Available>, String>;
     /// The package a GitHub link names, as an Install button downloads it.
     fn fetch(&self, link: &str) -> Result<(Vec<u8>, Source), String>;
@@ -130,7 +145,7 @@ pub(super) trait UpdateSource: Send + Sync {
 struct GithubUpdates;
 
 impl UpdateSource for GithubUpdates {
-    fn latest(&self, repo: &str, folder: Option<&str>) -> Result<Option<String>, String> {
+    fn latest(&self, repo: &str, folder: Option<&str>) -> Result<Option<store::Latest>, String> {
         store::latest_version(repo, folder)
     }
 
@@ -337,6 +352,7 @@ impl Workspace {
             self.forget_plugin_data(id, &old);
         }
         self.manage.updates.remove(id);
+        self.manage.needs_wings.remove(id);
         self.restart_plugin(id, window, cx);
         Ok(())
     }
@@ -1147,8 +1163,11 @@ impl Workspace {
                             let latest = source.latest(repo, folder.as_deref());
                             (
                                 id.clone(),
-                                latest
-                                    .map(|latest| store::newer_version(version, latest.as_deref())),
+                                latest.map(|latest| {
+                                    latest.filter(|latest| {
+                                        store::newer_version(version, Some(&latest.version)).is_some()
+                                    })
+                                }),
                             )
                         })
                     })
@@ -1177,8 +1196,15 @@ impl Workspace {
                         continue;
                     }
                     asked_count += 1;
+                    if latest.is_ok() {
+                        this.manage.needs_wings.remove(&id);
+                    }
                     match latest {
-                        Ok(Some(version)) => {
+                        Ok(Some(store::Latest { version, needs_wings: Some(wings) })) => {
+                            this.manage.updates.remove(&id);
+                            this.manage.needs_wings.insert(id, NeedsWings { version, wings });
+                        }
+                        Ok(Some(store::Latest { version, .. })) => {
                             found_updates.push((id.clone(), version.clone()));
                             if !manual && this.manage.announced.insert(format!("{id}@{version}")) {
                                 fresh.push((id.clone(), version.clone()));
@@ -1270,6 +1296,20 @@ impl Workspace {
                             String::new(),
                             cx,
                         );
+                    } else if found_updates.is_empty() && !this.manage.needs_wings.is_empty() {
+                        let waiting: Vec<_> = this
+                            .plugin_views()
+                            .into_iter()
+                            .filter_map(|view| {
+                                let needs = this.manage.needs_wings.get(&view.manifest.id)?;
+                                Some(format!("{} {}", view.manifest.name, needs.words()))
+                            })
+                            .collect();
+                        this.show_notice(
+                            "Update Wings to update your plugins".into(),
+                            waiting.join(", "),
+                            cx,
+                        );
                     } else if found_updates.is_empty() {
                         this.show_notice("All plugins are up to date".into(), String::new(), cx);
                     }
@@ -1336,6 +1376,13 @@ impl Workspace {
         for (id, version) in updates {
             self.manage.updates.insert((*id).to_owned(), (*version).to_owned());
         }
+        cx.notify_workspace();
+    }
+
+    /// A plugin's newer `version` that needs the newer Wings `wings`.
+    pub fn show_plugin_needs_wings(&mut self, id: &str, version: &str, wings: &str, cx: &mut Context<Self>) {
+        self.manage.updates.remove(id);
+        self.manage.needs_wings.insert(id.to_owned(), NeedsWings { version: version.to_owned(), wings: wings.to_owned() });
         cx.notify_workspace();
     }
 

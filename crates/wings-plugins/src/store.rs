@@ -748,17 +748,25 @@ pub fn download_github(repo: &str, folder: Option<&str>) -> Result<Vec<u8>, Stri
     response.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| e.to_string())
 }
 
-/// The version an update would install, without a leading `v`. For a repo that's the newest release's tag.
-/// A folder in a repo of several plugins has its own version, in its manifest on the default branch. One
-/// that needs a newer Wings than this one isn't offered.
-pub fn latest_version(repo: &str, folder: Option<&str>) -> Result<Option<String>, String> {
+/// A plugin's newest version, without a leading `v`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Latest {
+    pub version: String,
+    /// The Wings it needs, when that is newer than this one: it can't be installed before Wings is updated.
+    pub needs_wings: Option<String>,
+}
+
+/// The version an update would install. For a repo that's the newest release's tag. A folder in a repo of several plugins
+/// has its own version, in its manifest on the default branch.
+pub fn latest_version(repo: &str, folder: Option<&str>) -> Result<Option<Latest>, String> {
     let token = access();
     let Some(folder) = folder else {
-        return Ok(latest_release(repo, token.as_deref())?.map(|r| r.tag_name.trim_start_matches('v').to_string()));
+        let release = latest_release(repo, token.as_deref())?;
+        return Ok(release.map(|r| Latest { version: r.tag_name.trim_start_matches('v').to_string(), needs_wings: None }));
     };
     let mut response = get(&manifest_url(repo, folder), "application/vnd.github.raw+json", token.as_deref()).map_err(|e| github_error(repo, e))?;
     let text = response.body_mut().with_config().limit(1024 * 1024).read_to_string().map_err(|e| e.to_string())?;
-    Ok(manifest_version(&text))
+    Ok(manifest_latest(&text))
 }
 
 /// The repo whose `plugins/` folder Settings offers to install from.
@@ -863,7 +871,8 @@ fn available_with(fetch: impl Fn(&str, &str) -> Result<Option<String>, String> +
 }
 
 fn available_from(folder: &str, manifest_text: &str) -> Option<Available> {
-    let version = manifest_version(manifest_text)?;
+    // One this Wings is too old for can't be installed, so it isn't listed.
+    let version = manifest_latest(manifest_text).filter(|latest| latest.needs_wings.is_none())?.version;
     let manifest: serde_json::Value = serde_json::from_str(manifest_text).ok()?;
     let text = |key: &str| manifest[key].as_str().unwrap_or_default().to_string();
     Some(Available {
@@ -879,14 +888,13 @@ fn manifest_url(repo: &str, folder: &str) -> String {
     format!("{API}repos/{repo}/contents/{folder}/wings-plugin.json")
 }
 
-fn manifest_version(text: &str) -> Option<String> {
+fn manifest_latest(text: &str) -> Option<Latest> {
     let manifest: serde_json::Value = serde_json::from_str(text).ok()?;
-    if let Some(min) = manifest["minWingsVersion"].as_str() {
-        if !loading::runs_on_this_wings(min).ok()? {
-            return None;
-        }
-    }
-    Some(manifest["version"].as_str()?.trim_start_matches('v').to_string())
+    let needs_wings = match manifest["minWingsVersion"].as_str() {
+        Some(min) if !loading::runs_on_this_wings(min).ok()? => Some(min.trim_start_matches('v').to_string()),
+        _ => None,
+    };
+    Some(Latest { version: manifest["version"].as_str()?.trim_start_matches('v').to_string(), needs_wings })
 }
 
 #[cfg(test)]
@@ -1548,7 +1556,7 @@ mod tests {
             assert_eq!(pick("owner/repo", Some("plugins/hud"), release).unwrap().url, format!("{API}repos/owner/repo/zipball"));
         }
         assert_eq!(manifest_url("owner/repo", "plugins/hud"), format!("{API}repos/owner/repo/contents/plugins/hud/wings-plugin.json"));
-        assert_eq!(manifest_version(&manifest("hud", &[])).as_deref(), Some("1.0.0"));
+        assert_eq!(manifest_latest(&manifest("hud", &[])), Some(Latest { version: "1.0.0".into(), needs_wings: None }));
 
         // A whole repo still takes its one package, and asks which one when there are several.
         assert!(pick("owner/repo", None, Some(release("v1", &["demo.wings-plugin"]))).unwrap().url.ends_with("/demo.wings-plugin"));
@@ -1556,11 +1564,12 @@ mod tests {
     }
 
     #[test]
-    fn an_update_that_needs_a_newer_wings_is_not_offered() {
+    fn an_update_that_needs_a_newer_wings_says_which() {
         crate::set_wings_version(env!("CARGO_PKG_VERSION"));
         let with_min = |min: &str| manifest("hud", &[]).replacen('{', &format!("{{ \"minWingsVersion\": \"{min}\","), 1);
-        assert_eq!(manifest_version(&with_min(env!("CARGO_PKG_VERSION"))).as_deref(), Some("1.0.0"));
-        assert_eq!(manifest_version(&with_min("999.0.0")), None);
+        let needs = |min: &str| manifest_latest(&with_min(min)).map(|latest| (latest.version, latest.needs_wings));
+        assert_eq!(needs(env!("CARGO_PKG_VERSION")), Some(("1.0.0".into(), None)));
+        assert_eq!(needs("999.0.0"), Some(("1.0.0".into(), Some("999.0.0".into()))));
 
         // Installed anyway, from a file, it's refused.
         let (mut s, _dir) = store();

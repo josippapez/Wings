@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-use super::Workspace;
+use super::{Workspace, plugin_manage::NeedsWings};
 
 /// The desktop's names for a plugin's `ui` parts.
 fn ui_name(kind: &str) -> String {
@@ -329,16 +329,17 @@ pub(super) fn matches_query(query: &str, name: &str, description: &str) -> bool 
 }
 
 /// The installed plugins a tab lists, those matching `query`: all of them, or with Updates only those with a newer
-/// version found.
+/// version found, whether this Wings can install it or not.
 pub(super) fn listed(
     views: &[PluginView],
     updates: &HashMap<String, String>,
+    needs_wings: &HashMap<String, NeedsWings>,
     tab: PluginsTab,
     query: &str,
 ) -> Vec<PluginView> {
     views
         .iter()
-        .filter(|view| tab != PluginsTab::Updates || updates.contains_key(&view.manifest.id))
+        .filter(|view| tab != PluginsTab::Updates || updates.contains_key(&view.manifest.id) || needs_wings.contains_key(&view.manifest.id))
         .filter(|view| matches_query(query, &view.manifest.name, &view.manifest.description))
         .cloned()
         .collect()
@@ -670,10 +671,9 @@ impl Workspace {
                 cx.notify_workspace();
             }))
         };
-        let updates_label = if updatable.is_empty() {
-            "Updates".to_owned()
-        } else {
-            format!("Updates {}", updatable.len())
+        let updates_label = match updatable.len() + manage.needs_wings.len() {
+            0 => "Updates".to_owned(),
+            count => format!("Updates {count}"),
         };
         let bar = div()
             .flex()
@@ -699,7 +699,7 @@ impl Workspace {
                 .map(|(index, plugin)| self.browse_row(index, plugin, cx))
                 .collect()
         } else {
-            listed(&views, &manage.updates, tab, &query)
+            listed(&views, &manage.updates, &manage.needs_wings, tab, &query)
                 .into_iter()
                 .enumerate()
                 .map(|(index, view)| self.plugin_row(index, view, cx))
@@ -777,8 +777,9 @@ impl Workspace {
             .child(text)
     }
 
-    /// The slot at a row's end: Review while its access waits for you, Update when a newer version is found, else empty.
-    /// Always `ACTION_W` wide.
+    /// The slot at a row's end: Review while its access waits for you, Update when a newer version is found, Update Wings
+    /// when that one needs a newer Wings, else empty.
+    /// `ACTION_W` wide, or as wide as Update Wings.
     pub(super) fn action_slot(
         &self,
         scope: &'static str,
@@ -788,7 +789,7 @@ impl Workspace {
     ) -> gpui::Div {
         let id = view.manifest.id.clone();
         let busy = self.manage.busy.contains(&id);
-        let slot = div().w(px(ACTION_W)).flex_none().flex().justify_end();
+        let slot = div().min_w(px(ACTION_W)).flex_none().flex().justify_end();
         if !view.approved {
             let review = view.clone();
             return slot.child(
@@ -821,6 +822,15 @@ impl Workspace {
                     }))
                 }),
             ),
+            None if self.manage.needs_wings.contains_key(&id) => {
+                slot.child(
+                    small(ui::button(control_id(scope, "update-wings", index), "Update Wings", Variant::Secondary, false, "Update Wings"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_settings(window, cx);
+                            this.check_updates(true, window, cx);
+                        })),
+                )
+            }
             None => slot,
         }
     }
@@ -875,13 +885,15 @@ impl Workspace {
             "" => self.plugin_note(&view),
             description => description.to_owned(),
         };
-        // What went wrong with its switch shows in place of the description, where the row doesn't change height.
-        let about = match manage.row_error.get(&id).cloned() {
-            Some(error) => Self::clamped(error, theme::danger())
+        // What went wrong with its switch, or that its update needs a newer Wings, shows in place of the description, where
+        // the row doesn't change height.
+        let about = match (manage.row_error.get(&id).cloned(), manage.needs_wings.get(&id)) {
+            (Some(error), _) => Self::clamped(error, theme::danger())
                 .relative()
                 .children(ui::spot(move || format!("plugin-row-error-{index}")))
                 .into_any_element(),
-            None => Self::clamped(about, theme::muted_foreground()).into_any_element(),
+            (None, Some(needs)) => Self::clamped(format!("{}.", needs.words()), theme::info()).into_any_element(),
+            (None, None) => Self::clamped(about, theme::muted_foreground()).into_any_element(),
         };
         let select = id.clone();
         div()
@@ -1368,9 +1380,9 @@ mod tests {
         let views = [view("Notes", "Keeps notes."), view("Board", "A board.")];
         let updates = HashMap::from([("board".to_owned(), "2.0.0".to_owned())]);
         let names = |list: Vec<PluginView>| list.into_iter().map(|v| v.manifest.name).collect::<Vec<_>>();
-        assert_eq!(names(listed(&views, &updates, PluginsTab::Installed, "")), ["Notes", "Board"]);
-        assert_eq!(names(listed(&views, &updates, PluginsTab::Updates, "")), ["Board"]);
-        assert_eq!(names(listed(&views, &updates, PluginsTab::Installed, "keeps")), ["Notes"]);
+        assert_eq!(names(listed(&views, &updates, &HashMap::new(), PluginsTab::Installed, "")), ["Notes", "Board"]);
+        assert_eq!(names(listed(&views, &updates, &HashMap::new(), PluginsTab::Updates, "")), ["Board"]);
+        assert_eq!(names(listed(&views, &updates, &HashMap::new(), PluginsTab::Installed, "keeps")), ["Notes"]);
         let entry = |id: &str, description: &str| Available {
             id: id.into(),
             name: id.into(),

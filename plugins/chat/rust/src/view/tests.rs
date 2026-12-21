@@ -3592,3 +3592,19 @@ mod helper_messages {
         }
     }
 }
+
+/// A run with a failed call showed a red tick.
+#[test]
+fn a_run_with_a_failed_call_is_marked_with_a_cross() {
+    let mark = |failed: bool| {
+        chat::with(|c| {
+            c.session = Session::default();
+            let mut tool = call("t1", "Bash", Detail::Plain, "");
+            tool.output = Some(("out".into(), failed));
+            wings_plugin::ui::tree_json(run(0, &[RunPart::Call(&tool)], c)).to_string()
+        })
+    };
+    let cross = crate::forge_card::CIRCLE_X[1];
+    assert!(mark(true).contains(cross) && !mark(true).contains(crate::pane::TASKS[1]));
+    assert!(!mark(false).contains(cross) && mark(false).contains(crate::pane::TASKS[1]));
+}
