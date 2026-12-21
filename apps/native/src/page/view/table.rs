@@ -38,12 +38,17 @@ pub(super) fn columns(rows: &[Node], scale: f32) -> Vec<Column> {
     let count = rows.iter().map(|row| cells(row).len()).max().unwrap_or(0);
     (0..count)
         .map(|at| {
-            let longest = rows.iter().filter_map(|row| cells(row).get(at)).map(|cell| plain_text(std::slice::from_ref(cell)).chars().count()).max().unwrap_or(0);
+            let texts: Vec<String> = rows.iter().filter_map(|row| cells(row).get(at)).map(|cell| plain_text(std::slice::from_ref(cell))).collect();
+            let longest = texts.iter().map(|text| text.chars().count()).max().unwrap_or(0);
             let natural = longest.min(LONG) as f32 * char + GUTTER;
             let full = longest as f32 * char + GUTTER;
+            // A cell's text is never narrower than its longest word, up to `LONGEST_WORD_KEPT`, so neither is its column: a
+            // long name in code ran over the next column, or past the table's edge where no scroll reached it.
+            let word = texts.iter().flat_map(|text| text.split_whitespace()).map(|word| word.chars().count()).max().unwrap_or(0);
+            let holds = (word as f32 * char).min(LONGEST_WORD_KEPT) + GUTTER;
             match longest <= SHORT {
                 true => Column { basis: natural, grow: 0.0, min: natural, full },
-                false => Column { basis: natural, grow: natural, min: MIN_WORDS, full },
+                false => Column { basis: natural, grow: natural, min: MIN_WORDS.max(holds), full },
             }
         })
         .collect()

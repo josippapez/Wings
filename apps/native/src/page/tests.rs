@@ -5406,6 +5406,40 @@ fn a_table_lines_its_cells_up_in_columns_under_a_header() {
     assert!(short.left() == long.left());
 }
 
+/// A table in a narrow place whose cells hold long code names and bold words, as a chat's reply has them: each cell's text
+/// stays in its own column instead of running over the next one.
+#[test]
+fn a_tables_long_words_stay_in_their_column() {
+    let page = fake::page("page", move |_| {
+        let words = |id: usize, pieces: Vec<Value>| json!({ "id": id, "type": "Text", "props": { "grow": true }, "children": pieces });
+        let mono = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "mono": true }, "children": [text_node(id + 1, text)] });
+        let bold = |id: usize, text: &str| json!({ "id": id, "type": "Text", "props": { "weight": "strong" }, "children": [text_node(id + 1, text)] });
+        let row = |id: usize, cells: Vec<Value>| json!({ "id": id, "type": "Row", "props": {}, "children": cells });
+        json!({ "id": 0, "type": "#root", "props": { "fill": true }, "children": [
+            { "id": 1, "type": "Stack", "props": { "width": 480 }, "children": [{ "id": 2, "type": "Table", "props": {}, "children": [
+                row(100, vec![words(110, vec![text_node(111, "Column")]), words(120, vec![text_node(121, "Type")]), words(130, vec![text_node(131, "Detail and evidence")])]),
+                row(200, vec![
+                    words(210, vec![mono(211, "shop_regardingcustomer")]),
+                    words(220, vec![text_node(221, "Lookup to "), bold(222, "contact"), text_node(224, ", required")]),
+                    words(230, vec![mono(231, "[ENT]:446-484"), text_node(233, ". Relationship "), mono(234, "shop_customeractivity_RegardingCustomer_contact")]),
+                ]),
+                row(300, vec![
+                    words(310, vec![mono(311, "shop_customeractivitytype")]),
+                    words(320, vec![text_node(321, "Lookup to "), bold(322, "shop_subscriptionactivitytype"), text_node(324, ", required")]),
+                    words(330, vec![mono(331, "[CE]/ShopLayerCore/Other/Relationships/shop_subscriptionactivitytype.xml:3-36")]),
+                ]),
+            ] }] }] })
+    });
+    let (app, mut window) = open(page);
+    settle(&app, &mut window, shows("Detail and evidence"));
+    draws(&app, &mut window);
+    let at = |window: &mut View, words: &str| window.read(|view, _| view.text_bounds(words)).unwrap_or_else(|| panic!("{words}"));
+    for (left, right) in [("shop_regardingcustomer", "Lookup to contact"), ("shop_customeractivitytype", "Lookup to shop_sub"), ("Lookup to contact", "[ENT]"), ("Lookup to shop_sub", "[CE]")] {
+        let (left_cell, right_cell) = (at(&mut window, left), at(&mut window, right));
+        assert!(left_cell.right() <= right_cell.left(), "{left:?} ends at {:?}, over {right:?}, which starts at {:?}", left_cell.right(), right_cell.left());
+    }
+}
+
 /// A table of short names and codes is as wide as what it holds, so its second column sits beside the first instead of
 /// at the far edge of the page.
 #[test]
