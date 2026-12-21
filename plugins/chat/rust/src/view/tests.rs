@@ -1370,12 +1370,12 @@ fn thoughts_sit_in_the_run_of_calls_around_them_in_every_view_mode() {
     });
 }
 
-/// A finished turn folds what Claude did on the way, its runs and its notes, under one "Worked for" line, which opens them
-/// where they were. A reply on the way that answers something, with a list or more than one paragraph, stays, as an answer to
-/// the first of two questions does; a progress note folds with the steps. Before, every note stayed and the line sat alone
-/// at the top. Verbose starts it open, and a turn still under way never folds.
+/// A finished turn folds what Claude did on the way, its runs, under one "Worked for" line, which opens them where they
+/// were. A progress note stays in view, small and muted on a trail under the line, so the answer is the only full-size text;
+/// a reply on the way that answers something, with a list or more than one paragraph, stays full size, as an answer to the
+/// first of two questions does. Verbose starts it open, and a turn still under way never folds.
 #[test]
-fn a_finished_turn_folds_its_steps_and_notes_under_one_worked_for_line_and_keeps_the_replies_that_answer() {
+fn a_finished_turn_folds_its_steps_under_one_worked_for_line_with_its_notes_on_a_quiet_trail() {
     let bash = |id: &str| Item::Tool(crate::session::Tool { id: id.into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
     let turn = |worked: bool| {
         let mut items = vec![Item::User("Round the discount in cents".into()), bash("a"), Item::Text("Each line is rounded first.".into()), bash("b"), Item::Text("Two places round:\n\n- the line\n- the total".into()), bash("c"), Item::Text("Totals round once now.".into())];
@@ -1389,13 +1389,15 @@ fn a_finished_turn_folds_its_steps_and_notes_under_one_worked_for_line_and_keeps
         c.session.set_rows(turn(true));
         let page = page_text(c);
         assert!(page.contains("Round the discount in cents") && page.contains("Totals round once now.") && page.contains("Worked for 1m 12s"), "{page}");
-        assert!(!page.contains("Ran 1 command") && !page.contains("Each line is rounded first."), "the steps and the note are folded: {page}");
-        assert!(page.contains("Worked for 1m 12s · 1 note"), "the line counts the note it holds: {page}");
-        let (line, reply, answer) = (page.find("Worked for 1m 12s"), page.find("Two places round").expect("the reply that answers stays"), page.find("Totals round once now.").expect("the answer"));
-        assert!(line < Some(reply) && reply < answer, "the line, then the replies in order: {page}");
+        assert!(!page.contains("Ran 1 command") && !page.contains("note"), "the steps are folded, and the line counts no notes: {page}");
+        let (line, note, reply, answer) = (page.find("Worked for 1m 12s"), page.find("Each line is rounded first.").expect("the note stays in view"), page.find("Two places round").expect("the reply that answers stays"), page.find("Totals round once now.").expect("the answer"));
+        assert!(line < Some(note) && note < reply && reply < answer, "the line, its note, then the replies in order: {page}");
         assert_eq!(page.matches("Worked for").count(), 1, "the footer doesn't say it again: {page}");
         wings_plugin::ui::export(vec![chat_page(c)])
     });
+    let trail = find_node(&tree[0], &|node| node["props"]["quote"] == true && node.to_string().contains("Each line is rounded first.")).expect("the note on a trail");
+    assert!(find_node(&trail, &|node| node["type"] == "Text" && node["props"]["size"] == "small" && node["props"]["tone"] == "muted").is_some(), "small and muted: {trail}");
+    assert!(!trail.to_string().contains("Two places round"), "the reply that answers is full size: {trail}");
     // The line opens the work where it was, over the answer.
     let line = find_node(&tree[0], &|node| node["type"] == "ListButton" && node["props"]["title"] == "Show the work").expect("the line");
     assert!(handlers.call(line["props"]["onClick"].as_str().unwrap_or_default(), &serde_json::json!({})));
@@ -1420,7 +1422,7 @@ fn a_finished_turn_folds_its_steps_and_notes_under_one_worked_for_line_and_keeps
 }
 
 /// A turn Claude starts to answer a subagent's report or a message sent from elsewhere, a scheduled run or a background task
-/// that ended, folds its work under the message or the line it starts after, and those stay out.
+/// that ended, folds its work under the message or the line it starts after, and those stay out, its note on the trail.
 #[test]
 fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only_its_work() {
     let bash = || Item::Tool(crate::session::Tool { id: "a".into(), name: "Bash".into(), summary: String::new(), output: Some(("ok".into(), false)), detail: crate::session::Detail::Plain, input: Default::default(), images: Vec::new() });
@@ -1445,7 +1447,9 @@ fn a_turn_that_answers_a_report_a_message_a_schedule_or_an_ended_task_folds_only
             ]);
             let page = page_text(c);
             assert!(page.contains(said) && page.contains("One place is left to fix.") && page.contains("Worked for 3s"), "{page}");
-            assert!(!page.contains("Ran 1 command") && !page.contains("Checking the callers first."), "the steps and the note are folded: {page}");
+            assert!(!page.contains("Ran 1 command"), "the steps are folded: {page}");
+            let (line, note, answer) = (page.find("Worked for 3s"), page.find("Checking the callers first.").expect("the note stays on its trail"), page.find("One place is left to fix.").expect("the answer"));
+            assert!(page.find(said) < line && line < Some(note) && note < answer, "the message, the line, its note, then the answer: {page}");
         });
     }
 }
@@ -2854,6 +2858,40 @@ fn the_branch_list_floats_under_the_header_in_the_end_slot_and_shares_it_with_th
     assert!(!chat::with(|c| c.usage_open));
     let (end, _) = chat::with(|c| float_end(c));
     assert!(end.contains("Switch branch") && !end.contains("Where it goes"));
+    crate::branch::close();
+    chat::with(|c| c.session.conversation.set_usage(None, &[]));
+}
+
+/// The card of where the chat works stays open under the usage popover: the popover takes the slot while it is open, and the
+/// ring again or a press outside closes only the popover, so the card is back.
+#[test]
+fn the_usage_popover_leaves_the_card_of_where_the_chat_works_open_under_it() {
+    let float = |c: &Chat| {
+        let (tree, handlers) = wings_plugin::ui::export(vec![crate::ring::floating(c, wings_plugin::ui::stack())]);
+        let split = find_node(&tree[0], &|node| node["type"] == "Split" && node["props"]["float"] == true).expect("the float split");
+        let end = find_node(&split, &|node| node["type"] == "Slot" && node["props"]["name"] == "end").expect("its end slot");
+        (end.to_string(), split["props"]["onClose"].as_str().map(str::to_owned), handlers)
+    };
+    crate::branch::close();
+    chat::with(|c| {
+        c.state = State::Running;
+        c.session.working = false;
+        c.branch = Some("main".into());
+        c.usage_open = false;
+        c.session.conversation.set_usage(Some((50, 100)), &[]);
+    });
+    crate::branch::show(true);
+    crate::ring::toggle();
+    let (end, ..) = chat::with(|c| float(c));
+    assert!(end.contains("Where it goes") && crate::branch::is_open(), "the popover shows and the card stays open under it: {end}");
+    crate::ring::toggle();
+    let (end, ..) = chat::with(|c| float(c));
+    assert!(end.contains("Switch branch"), "the ring again brings the card back: {end}");
+    crate::ring::toggle();
+    let (_, close, handlers) = chat::with(|c| float(c));
+    assert!(handlers.call(&close.expect("a press outside closes the popover"), &serde_json::json!({})));
+    let (end, ..) = chat::with(|c| float(c));
+    assert!(!chat::with(|c| c.usage_open) && end.contains("Switch branch"), "a press outside closes only the popover: {end}");
     crate::branch::close();
     chat::with(|c| c.session.conversation.set_usage(None, &[]));
 }

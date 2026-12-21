@@ -363,6 +363,22 @@ esac"##,
         text("The test is in `src/discount.test.ts` and passes."),
         json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 41_000, "num_turns": 4, "result": "", "total_cost_usd": 0.08 }),
     ]);
+    // A finished turn with progress notes between its steps: they stay in view, small and muted on a trail under its line.
+    let notes = opened(vec![
+        init.clone(),
+        user("Round the discount in cents everywhere and test it."),
+        text("Three places apply a discount. Reading them now."),
+        tool("n1", "Grep", json!({ "pattern": "applyDiscount" })),
+        output("n1", "Found 3 files\nsrc/checkout.ts\nsrc/discount.ts\nsrc/cart.ts", false),
+        text("`src/cart.ts` rounds each line first, so it stays as it is."),
+        tool("n2", "Edit", json!({ "file_path": "/work/shop/src/discount.ts", "old_string": "total * (1 - rate)", "new_string": "Math.round(total * 100 * (1 - rate)) / 100" })),
+        output("n2", "The file has been updated.", false),
+        text("Writing the rounding tests now."),
+        tool("n3", "Bash", json!({ "command": "pnpm test discount" })),
+        output("n3", "3 passed", false),
+        text("Totals round once now, in cents.\n\n- `src/discount.ts` rounds the total.\n- Three tests cover it."),
+        json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 154_000, "num_turns": 6, "result": "", "total_cost_usd": 0.22 }),
+    ]);
     let asked = |name: &str, input: serde_json::Value, extra: serde_json::Value| {
         let mut request = json!({ "subtype": "can_use_tool", "tool_name": name, "input": input });
         request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -2182,9 +2198,11 @@ esac"##,
         ("work", worked.clone(), None, None, "Worked for 1m 23s"),
         // A finished turn folds to its answer; its line opens the work where it was.
         ("work-unfolded", worked, None, Some("row:Worked for 1m 23s"), "Ran 1 command"),
-        // What Claude wrote on the way stays over the folded steps, as the answer to the first of two questions.
+        // What Claude wrote on the way stays on the trail under the line, as the answer to the first of two questions.
         ("work-replies", two_asks.clone(), None, None, "Worked for 41s"),
         ("work-replies-unfolded", two_asks, None, Some("row:Worked for 41s"), "Ran 1 command"),
+        // Progress notes stay in view on a quiet trail under the line, and the answer is the only full-size text.
+        ("work-notes", notes, None, None, "Writing the rounding tests now."),
         ("work-open", work.clone(), None, Some("row:Ran 1 command"), "pnpm test discount"),
         // A click on a call's own row opens the whole call: its input whole, then its output.
         ("work-call-open", work.clone(), None, Some("row:Ran 1 command;row:pnpm test discount"), "pnpm test discount"),

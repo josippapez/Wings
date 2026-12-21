@@ -217,6 +217,13 @@ fn block_node(block: &Block, c: &Chat, known: &dyn Fn(&str) -> bool, scope: &str
     }
 }
 
+/// A progress note of Claude's as one small muted line, its files still links: a finished turn's notes on their trail.
+pub(crate) fn quiet_line(said: &str, c: &Chat) -> Node {
+    let known = file_links::known(c.session.edits.files(), &c.cwd, &c.files);
+    let words = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    spans_node(&words, &c.cwd, &known).prop("size", "small").prop("tone", "muted")
+}
+
 /// A line of inline Markdown, a file reference in its words or in backticks a link.
 fn spans_node(source: &str, cwd: &str, known: &dyn Fn(&str) -> bool) -> Node {
     let file = |shown: &str, reference: Reference, mono: bool| {

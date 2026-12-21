@@ -59,8 +59,11 @@ fn has_content(c: &Chat) -> bool {
 }
 
 pub fn toggle() {
-    // One floating card at a time: opening the usage popover closes the branch list.
-    crate::branch::close();
+    // One floating card at a time: opening the usage popover closes the branch list. The card of where the chat works stays
+    // open under it, and shows again once the popover closes.
+    if crate::branch::is_listing() {
+        crate::branch::close();
+    }
     if chat::with(|c| {
         c.usage_open = !c.usage_open;
         c.usage_open
@@ -229,10 +232,7 @@ pub fn floating(c: &Chat, main: Node) -> Node {
         .prop("collapseBelow", crate::view::head_full(c))
         .on("onNarrow", |payload| chat::set_narrow(payload["narrow"].as_bool().unwrap_or(false), false));
     // A press outside and Escape close it, so the handler is only there while it is open: it covers the page.
-    let split = if closes { split.on("onClose", |_| {
-        close();
-        crate::branch::close();
-    }) } else { split };
+    let split = if closes { split.on("onClose", move |_| if usage { close() } else { crate::branch::close() }) } else { split };
     split.child(Node::new("Slot").prop("name", "start").child(main)).child(Node::new("Slot").prop("name", "end").children(if usage { Some(popover(c)) } else { branches }))
 }
 

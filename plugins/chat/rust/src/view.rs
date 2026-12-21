@@ -786,15 +786,10 @@ pub(crate) fn work_open(c: &Chat, work: &Work) -> bool {
 
 /// The line a finished turn's work folds under, over its answer: "Worked for 1m 12s", with what the turn spent as the
 /// footer said it before. A click opens the work where it was, and shuts it again.
-/// `notes` is how many of Claude's replies on the way the shut line holds, which it counts.
-fn work_line(work: &Work, open: bool, notes: usize, c: &Chat) -> Node {
+fn work_line(work: &Work, open: bool, c: &Chat) -> Node {
     let (said, hover) = match c.session.row_at(work.worked) {
         Some(Row::Worked(ms, spend)) => crate::spend::worked(&took(ms), &spend, c.session.meter.per_token),
         _ => ("Worked".to_owned(), None),
-    };
-    let said = match notes {
-        0 => said,
-        notes => format!("{said} · {}", plural(notes, "note")),
     };
     let words = text(said).prop("tone", "muted").prop("truncate", true);
     let words = match hover {
@@ -813,26 +808,36 @@ fn work_line(work: &Work, open: bool, notes: usize, c: &Chat) -> Node {
 
 /// The blocks of a finished turn's shut work that ends at its answer, `at`, not reaching before `from`, newest first, and
 /// where they start: each reply on the way that answers something (`answers`), up to the next, under the "Worked for" line
-/// the rest folds into, its runs and its progress notes alike. None when no turn's work ends there, or it shows open.
+/// its runs fold into. Its progress notes stay in view, small and muted on a trail under the line or the reply before them,
+/// so the answer is the only full-size text. None when no turn's work ends there, or it shows open.
 fn shut_work(c: &Chat, walk: &Walk, at: usize, from: usize) -> Option<(usize, Vec<Block>)> {
     let work = work_before(c, walk, at).filter(|work| !work_open(c, work))?;
     let start = work.start.max(from);
-    let (mut blocks, mut end, mut notes) = (Vec::new(), at, 0);
+    let (mut blocks, mut end, mut notes) = (Vec::new(), at, Vec::new());
     for reply in walk.within(start, at).rev() {
         let Some(row @ Row::Reply(said)) = c.session.row_at(reply) else {
             continue;
         };
         if !answers(said) {
-            notes += 1;
+            notes.push(said);
             continue;
         }
         if let Some(node) = item_node(reply, row, c, true) {
-            blocks.push(Block { start: reply, end, node: placed(c, reply, end, node), edited: None });
+            blocks.push(Block { start: reply, end, node: placed(c, reply, end, trailed(node, &mut notes, c)), edited: None });
             end = reply;
         }
     }
-    blocks.push(Block { start, end, node: placed(c, start, end, work_line(&work, false, notes, c)), edited: None });
+    blocks.push(Block { start, end, node: placed(c, start, end, trailed(work_line(&work, false, c), &mut notes, c)), edited: None });
     Some((start, blocks))
+}
+
+/// `node` with the progress notes after it, newest first in `notes`, on a quiet trail under it, which empties `notes`.
+fn trailed(node: Node, notes: &mut Vec<&str>, c: &Chat) -> Node {
+    if notes.is_empty() {
+        return node;
+    }
+    let lines = notes.drain(..).rev().map(|said| crate::edits_view::quiet_line(said, c));
+    stack().prop("gap", "s").child(node).child(wings_plugin::ui::quote([stack().prop("gap", "xs").children(lines)]))
 }
 
 /// Whether a reply Claude wrote on the way answers something, so it stays out of the fold: one with a list, a table or more
@@ -862,7 +867,7 @@ pub(crate) fn window(c: &Chat, walk: &Walk, end: usize, from: usize) -> (Vec<Blo
         at = start;
         made.extend(shown);
         // Over an open turn's work, once its first block is in: the line that shuts it.
-        made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, 0, c), edited: None }));
+        made.extend(work_from(c, walk, at).filter(|work| work_open(c, work)).map(|work| Block { start: at, end: at, node: work_line(&work, true, c), edited: None }));
         for block in made {
             let size = block.size();
             if spent + size > budget {
